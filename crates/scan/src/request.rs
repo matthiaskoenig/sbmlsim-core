@@ -436,6 +436,11 @@ pub struct ScanRequest {
     pub model_changes: Ordered<Ordered<Value>>,
     /// The selections of the model, sbmlsim's `SBMLModel.selections`, `time` among them.
     pub selections: Vec<String>,
+    /// The units the host defines beyond the builtin table, the name and its expression in the
+    /// order of their definitions (sbmlsim's `define_unit`, e.g. `IU_insulin = 0.0347 * mg`),
+    /// which the registry of every model of the scan reads, as the registry of the host does.
+    #[serde(default, skip_serializing_if = "Ordered::is_empty")]
+    pub units: Ordered<String>,
 }
 
 /// What a point which fails does.

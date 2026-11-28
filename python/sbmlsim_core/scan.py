@@ -115,7 +115,7 @@ def compile_plans(
     """The plans of a scan, `plan/1`: every simulation compiled against every model.
 
     The request is a request `scan/1` (a mapping or its JSON text), of which only `scan`,
-    `changes` and `model_changes` decide the plans, so `{"contract": "scan/1", "scan": ...}`
+    `changes`, `model_changes` and `units` decide the plans, so `{"contract": "scan/1", "scan": ...}`
     is one. A model is a `CompiledModel` (nothing has to be loaded to plan), a `LoadedModel`
     or the description `model/2` as a dict; a scan with a dimension of models takes the model of
     every key of the dimension (`models`) instead of the model of the run.

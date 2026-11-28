@@ -80,6 +80,22 @@ pub(crate) const UNITS: &[(&str, Builtin, &[&str])] = &[
         &["Å", "ångström"],
     ),
     ("micron", Builtin::Derived("micrometer"), &["μ", "µ"]),
+    // the international yard and its inch and foot, of the heights of the data of a study
+    (
+        "yard",
+        Builtin::Derived("0.9144 * meter"),
+        &["yd", "international_yard"],
+    ),
+    (
+        "inch",
+        Builtin::Derived("yard / 36"),
+        &["in", "international_inch", "inches", "international_inches"],
+    ),
+    (
+        "foot",
+        Builtin::Derived("12 * inch"),
+        &["ft", "international_foot", "feet", "international_feet"],
+    ),
     // mass
     (
         "atomic_mass_constant",
@@ -87,6 +103,18 @@ pub(crate) const UNITS: &[(&str, Builtin, &[&str])] = &[
         &["m_u"],
     ),
     ("dalton", Builtin::Derived("atomic_mass_constant"), &["Da"]),
+    // the avoirdupois pound and its grain and ounce, of the body weights of the data of a study
+    ("grain", Builtin::Derived("64.79891 * milligram"), &["gr"]),
+    (
+        "pound",
+        Builtin::Derived("7e3 * grain"),
+        &["lb", "avoirdupois_pound"],
+    ),
+    (
+        "ounce",
+        Builtin::Derived("pound / 16"),
+        &["oz", "avoirdupois_ounce"],
+    ),
     // time
     ("minute", Builtin::Derived("60 * second"), &["min"]),
     ("hour", Builtin::Derived("60 * minute"), &["h", "hr"]),

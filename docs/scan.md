@@ -123,13 +123,14 @@ Every check which needs no simulation runs when the scan is planned, so a reques
 | `model_settings` | the integrator settings of the models of a dimension of models by their key, `settings` for a model without; optional |
 | `changes` | the changes of the model of the run (target to value, sbmlsim's `AbstractModel.changes`), the defaults of the pre-initialization of its simulations; optional, none with a dimension of models |
 | `model_changes` | the changes of the models of a dimension of models by their key (target to value), the defaults of the pre-initialization of their simulations; optional |
+| `units` | the units the host defines beyond the builtin table, name to expression in the order of their definitions (sbmlsim's `define_unit`, e.g. `{"IU_insulin": "0.0347 * mg"}`), which the registry of every model reads; optional (since 0.45.1) |
 | `selections` | the selections of the model |
 
 A number which is not finite is the text `"inf"`, `"-inf"` or `"NaN"` (or `null` for NaN, see [Numbers which are not finite](#numbers-which-are-not-finite)), also as the value of a change, which is then that number and no formula; `request_text` of python writes them so. The times and the values of a request are given in the units it names (a quantity `{"value": ..., "unit": ...}`) or in the units of the model, and converted into the units of the model with the registry of [Units](units.md), pint's numbers to the last bit. The changes of a model (sbmlsim's `AbstractModel.changes`) are the defaults of the pre-initialization of its simulations (`Simulation.with_preinit_defaults`): `changes` of the model of the run and `model_changes` of the models of a dimension of models.
 
 ## The plans `plan/1`
 
-`scan.compile_plans(request, model, *, models=None)` compiles the plans of a request instead of running it, for a host which simulates them itself (sbmlsim's executors of roadrunner, COPASI and AMICI and its fit): every simulation of the scan (or every simulation of its dimension of simulations) against the model of the run (or every model of its dimension of models), as the planner compiles them before it plans the requests of the engine. A model is a `CompiledModel` (nothing has to be loaded to plan), a `LoadedModel` or the description `model/2` as a dict; of the request only `scan`, `changes` and `model_changes` decide the plans, so `{"contract": "scan/1", "scan": ...}` is a request:
+`scan.compile_plans(request, model, *, models=None)` compiles the plans of a request instead of running it, for a host which simulates them itself (sbmlsim's executors of roadrunner, COPASI and AMICI and its fit): every simulation of the scan (or every simulation of its dimension of simulations) against the model of the run (or every model of its dimension of models), as the planner compiles them before it plans the requests of the engine. A model is a `CompiledModel` (nothing has to be loaded to plan), a `LoadedModel` or the description `model/2` as a dict; of the request only `scan`, `changes`, `model_changes` and `units` decide the plans, so `{"contract": "scan/1", "scan": ...}` is a request:
 
 ```python
 compiled = sbmlsim_core.compile_sbml(sbml)

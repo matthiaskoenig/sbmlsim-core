@@ -7,6 +7,7 @@ use sbmlsim_abi::{EntityKind, ModelDescription};
 use sbmlsim_units::Registry;
 
 use crate::error::ScanError;
+use crate::request::Ordered;
 
 /// The kind of a target of a change, sbmlsim's `TargetKind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +118,24 @@ impl ModelInfo {
     /// The registry of the units, with the units of the entities of the model.
     pub fn registry(&self) -> &Registry {
         &self.registry
+    }
+
+    /// Defines the units of the host in the registry, in their order
+    /// ([`crate::ScanRequest::units`]).
+    ///
+    /// # Errors
+    ///
+    /// A [`ScanError`] of the units for a definition the registry refuses: a name which is no
+    /// identifier, an expression it does not read or a name defined with another value.
+    pub fn define_units(&mut self, units: &Ordered<String>) -> Result<(), ScanError> {
+        for (name, expression) in &units.0 {
+            self.registry.define(name, expression).map_err(|err| {
+                ScanError::units(format!(
+                    "The unit '{name}' = '{expression}' of the host: {err}"
+                ))
+            })?;
+        }
+        Ok(())
     }
 
     /// The entity of a target, the species of a concentration `[S]`.

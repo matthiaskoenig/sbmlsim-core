@@ -255,7 +255,7 @@ impl Scan {
         // models, as sbmlsim's `Scan` checks itself before a run reads it
         expand::check_scan(&request.scan)?;
         let settings: Vec<&str> = request.model_settings.keys().collect();
-        let (infos, keys, labels) = resolve_models(
+        let (mut infos, keys, labels) = resolve_models(
             &request.scan,
             &settings,
             &request.changes,
@@ -263,6 +263,9 @@ impl Scan {
             description,
             models,
         )?;
+        for info in &mut infos {
+            info.define_units(&request.units)?;
+        }
         let changes = changes_of(&keys, &request.changes, &request.model_changes);
         let expanded = Expanded::new(&request.scan, &infos, &labels, &changes)?;
         let mut first_points = Vec::with_capacity(expanded.plans.len());
