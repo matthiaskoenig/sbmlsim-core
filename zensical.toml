@@ -22,6 +22,7 @@ nav = [
   { "Sensitivity analysis" = "sensitivity.md" },
   { "Statistics" = "stats.md" },
   { "Sampling" = "sampling.md" },
+  { "Uncertainty" = "uncertainty.md" },
   { "Units" = "units.md" },
   { "Scans" = "scan.md" },
   { "Delay equations" = "delays.md" },

@@ -116,6 +116,40 @@ enum Kind {
     Fixed { value: Number },
 }
 
+/// The fields of a distribution which the moments of a covariance and of an uncertain value
+/// read (`_moments` of `sbmlsim.uncertainty.draws` and of `sbmlsim.uncertainty.quantity`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Shape<'a> {
+    /// A normal distribution.
+    Normal {
+        mean: Option<&'a Number>,
+        sd: Option<&'a Number>,
+        cv: Option<&'a Number>,
+    },
+    /// A log-normal distribution.
+    LogNormal {
+        median: Option<&'a Number>,
+        cv: Option<&'a Number>,
+    },
+    /// An empirical distribution: its sorted values and their unit.
+    Empirical {
+        values: &'a [f64],
+        unit: Option<&'a str>,
+    },
+    /// A single value.
+    Fixed { value: &'a Number },
+    /// Any other distribution.
+    Other,
+}
+
+/// The factor of a unit into another one, as pint converts it (`sbmlsim-units`).
+pub(crate) fn unit_factor(
+    from: &str,
+    to: &str,
+) -> std::result::Result<f64, sbmlsim_units::UnitError> {
+    REGISTRY.factor(from, to)
+}
+
 /// The unit of the first quantity, `None` without one (`_unit_of`).
 fn unit_of<'a>(numbers: &[Option<&'a Number>]) -> Option<&'a str> {
     numbers.iter().flatten().find_map(|n| n.unit.as_deref())
@@ -385,6 +419,27 @@ impl Distribution {
             Kind::Fixed { value } => add("value", value.to_datum()),
         }
         Datum::Map(entries)
+    }
+
+    /// The fields of a normal, a log-normal, an empirical or a fixed distribution.
+    pub(crate) fn shape(&self) -> Shape<'_> {
+        match &self.kind {
+            Kind::Normal { mean, sd, cv } => Shape::Normal {
+                mean: mean.as_ref(),
+                sd: sd.as_ref(),
+                cv: cv.as_ref(),
+            },
+            Kind::LogNormal { median, cv } => Shape::LogNormal {
+                median: median.as_ref(),
+                cv: cv.as_ref(),
+            },
+            Kind::Empirical { values, unit } => Shape::Empirical {
+                values,
+                unit: unit.as_deref(),
+            },
+            Kind::Fixed { value } => Shape::Fixed { value },
+            _ => Shape::Other,
+        }
     }
 
     /// The name of the class of the distribution, its `type`.

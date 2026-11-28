@@ -34,6 +34,7 @@ var sbmlsimCore = (() => {
     SamplingError: () => SamplingError,
     SensitivityError: () => SensitivityError,
     StatsError: () => StatsError,
+    UncertaintyError: () => UncertaintyError,
     WORKER_SOURCE: () => WORKER_SOURCE,
     attachFigure: () => attachFigure,
     blobWorkers: () => blobWorkers,
@@ -44,6 +45,7 @@ var sbmlsimCore = (() => {
     createSampling: () => createSampling,
     createSensitivity: () => createSensitivity,
     createStats: () => createStats,
+    createUncertainty: () => createUncertainty,
     formatValue: () => formatValue,
     hydrateFigures: () => hydrateFigures,
     loadPlot: () => loadPlot,
@@ -4500,6 +4502,233 @@ var sbmlsimCore = (() => {
     return Object.freeze(
       createCalls({ compiler, call: "chaos_call", feature: "chaos", ErrorClass: ChaosError, functions: FUNCTIONS3 })
     );
+  }
+
+  // uncertainty.mjs
+  var EXPORTS = ["allocate", "deallocate", "memory", "sampling_call"];
+  var UncertaintyError = class extends Error {
+    /**
+     * @param {string} kind the class of the exception of python, `ValueError` mostly
+     * @param {string} message the message of python
+     */
+    constructor(kind, message) {
+      super(message);
+      this.name = "UncertaintyError";
+      this.kind = kind;
+    }
+  };
+  var LITTLE_ENDIAN6 = new Uint8Array(new Float64Array([1]).buffer)[7] === 63;
+  var Doubles = class {
+    constructor() {
+      this.chunks = [];
+      this.length = 0;
+    }
+    /** A vector of numbers as `{at, shape}`. */
+    vector(values, what) {
+      const isView = ArrayBuffer.isView(values) && !(values instanceof DataView);
+      if (!isView && !Array.isArray(values)) throw new TypeError(`${what} is an array of numbers`);
+      const flat = Float64Array.from(values, (x) => {
+        if (typeof x !== "number") throw new TypeError(`${what} is an array of numbers`);
+        return x;
+      });
+      const at = this.length;
+      this.chunks.push(flat);
+      this.length += flat.length;
+      return { at, shape: [flat.length] };
+    }
+    /** The little-endian bytes of the doubles. */
+    bytes() {
+      const values = new Float64Array(this.length);
+      let at = 0;
+      for (const chunk of this.chunks) {
+        values.set(chunk, at);
+        at += chunk.length;
+      }
+      if (!LITTLE_ENDIAN6) {
+        const view = new DataView(values.buffer);
+        for (let k = 0; k < values.length; k += 1) view.setFloat64(8 * k, values[k], true);
+      }
+      return new Uint8Array(values.buffer);
+    }
+  };
+  function toJson2(value) {
+    if (typeof value === "bigint") return value.toString();
+    if (typeof value === "number") {
+      if (Number.isNaN(value)) return "nan";
+      if (value === Infinity) return "inf";
+      if (value === -Infinity) return "-inf";
+      return value;
+    }
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return Array.from(value, toJson2);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toJson2(item)]));
+    }
+    return value === void 0 ? null : value;
+  }
+  function isDoubles4(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 2 && typeof value.at === "number" && Array.isArray(value.shape);
+  }
+  function decode4(value, values, key = "") {
+    if (Array.isArray(value)) return value.map((item) => decode4(item, values));
+    if (isDoubles4(value)) {
+      if (value.shape.length === 0) return values[value.at];
+      return values.slice(value.at, value.at + value.shape.reduce((a, b) => a * b, 1));
+    }
+    if (key === "seed" && typeof value === "string" && /^[0-9]+$/.test(value)) return BigInt(value);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([k, item]) => [k, decode4(item, values, k)]));
+    }
+    return value;
+  }
+  function toDoubles4(bytes) {
+    if (LITTLE_ENDIAN6) return new Float64Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    return Float64Array.from({ length: bytes.length / 8 }, (_, k) => view.getFloat64(8 * k, true));
+  }
+  function drawSeed2() {
+    const [high, low] = globalThis.crypto.getRandomValues(new Uint32Array(2));
+    return (high & 2097151) * 2 ** 32 + low;
+  }
+  var Interface4 = class {
+    constructor(compiler) {
+      const exports = compiler?.exports;
+      const missing = EXPORTS.filter((name) => exports?.[name] === void 0);
+      if (missing.length > 0) {
+        throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature sampling`);
+      }
+      this.exports = exports;
+    }
+    /** Runs `sampling_call` of a request: the decoded answer, or the error thrown. */
+    call(json2, doubles = new Doubles()) {
+      const encoded = new TextEncoder().encode(JSON.stringify(json2));
+      const bytes = doubles.bytes();
+      const { status, answer, values } = withBuffers(this.exports, "compiler.wasm", (buffers) => {
+        const input = buffers.put(encoded);
+        const given = buffers.put(bytes);
+        const out = buffers.allocate(16);
+        const status2 = this.exports.sampling_call(...input, ...given, out);
+        const [answer2, values2] = buffers.results(out, 2);
+        return { status: status2, answer: answer2, values: values2 };
+      });
+      const parsed = JSON.parse(new TextDecoder().decode(answer));
+      if (status !== 1) {
+        if (parsed.kind === "TypeError") throw new TypeError(parsed.message);
+        throw new UncertaintyError(parsed.kind, parsed.message);
+      }
+      return decode4(parsed, toDoubles4(values));
+    }
+  };
+  function createUncertainty({ compiler } = {}) {
+    if (!compiler) throw new TypeError("createUncertainty needs the compiler of createCompiler");
+    const api = new Interface4(compiler);
+    class Propagation {
+      #request;
+      #asks = 0;
+      #tells = [];
+      constructor(request) {
+        if (request === null || typeof request !== "object" || Array.isArray(request)) {
+          throw new TypeError("Propagation(): the request is an object");
+        }
+        const drawn = { ...request };
+        if (drawn.seed === void 0 || drawn.seed === null) drawn.seed = drawSeed2();
+        this.#request = toJson2(drawn);
+        this.#call("state");
+      }
+      /** A call of the propagation of its asks and tells, `outputs` the tells of the call. */
+      #call(operation, { tells = this.#tells, ...options } = {}) {
+        const doubles = new Doubles();
+        const encoded = tells.map(({ start, stop, outputs }) => ({
+          start,
+          stop,
+          outputs: Object.fromEntries(
+            Object.entries(outputs).map(([scenario, byOutput]) => [
+              scenario,
+              Object.fromEntries(
+                Object.entries(byOutput).map(([output, values]) => [
+                  output,
+                  doubles.vector(values, `tell(): the values of the output '${output}' of the scenario '${scenario}'`)
+                ])
+              )
+            ])
+          )
+        }));
+        const extra = {};
+        if (options.outputs !== void 0 && options.outputs !== null) extra.outputs = Array.from(options.outputs, String);
+        if (options.quantiles !== void 0 && options.quantiles !== null) {
+          extra.quantiles = doubles.vector(options.quantiles, "summary(): the quantiles");
+        }
+        if (options.level !== void 0 && options.level !== null) {
+          extra.level = { ...doubles.vector([options.level], "summary(): the level"), shape: [1] };
+        }
+        return api.call(
+          { function: "propagation", request: this.#request, asks: this.#asks, tells: encoded, operation, ...extra },
+          doubles
+        );
+      }
+      /** The next ask: the draws of a block of a scenario, the pending blocks or done. */
+      ask() {
+        const answer = this.#call("ask");
+        if (answer.kind !== "draws") return answer;
+        this.#asks += 1;
+        return { ...answer, values: Object.fromEntries(answer.values) };
+      }
+      /** Tells the outputs of the draws `start..stop` in every scenario. */
+      tell(start, stop, outputs) {
+        if (!Number.isInteger(start) || !Number.isInteger(stop) || start < 0 || stop < 0) {
+          throw new TypeError("tell(): start and stop are draws, integers which are not negative");
+        }
+        if (outputs === null || typeof outputs !== "object") {
+          throw new TypeError("tell(): the outputs are an object of the scenarios");
+        }
+        const tell = { start, stop, outputs };
+        this.#call("state", { tells: [...this.#tells, tell] });
+        this.#tells.push(tell);
+      }
+      /** The summaries of the outputs with their Monte Carlo errors, a row each. */
+      summary({ outputs, quantiles, level } = {}) {
+        return this.#call("summary", { outputs, quantiles, level });
+      }
+      /** The report of the hypotheses, a row each. */
+      report() {
+        return this.#call("report");
+      }
+      /** The record of the propagation. */
+      record() {
+        return this.#call("state").record;
+      }
+      /** The rounds of the adaptive number of draws. */
+      rounds() {
+        return this.#call("state").rounds;
+      }
+      /** The warnings, which python logs. */
+      get warnings() {
+        return this.#call("state").warnings;
+      }
+      /** The number of draws. */
+      get n() {
+        return this.#call("state").n;
+      }
+      /** The outputs told, in the order of the first tell. */
+      get outputs() {
+        return this.#call("state").outputs;
+      }
+    }
+    const uncertainMoments = (distribution, unit = null) => {
+      if (distribution === null || typeof distribution !== "object") {
+        throw new TypeError("uncertainMoments(): the distribution is an object of its to_dict");
+      }
+      if (unit !== null && typeof unit !== "string") throw new TypeError("uncertainMoments(): the unit is a string");
+      return api.call({ function: "uncertain_moments", distribution: toJson2(distribution), unit });
+    };
+    Object.defineProperty(uncertainMoments, "name", { value: "uncertainMoments" });
+    const constants = api.call({ function: "uncertainty_constants" });
+    return Object.freeze({
+      Propagation,
+      uncertainMoments,
+      ...constants,
+      DESIGNS: Object.freeze(constants.DESIGNS),
+      QUANTILES: Object.freeze(Array.from(constants.QUANTILES))
+    });
   }
 
   // inline.mjs

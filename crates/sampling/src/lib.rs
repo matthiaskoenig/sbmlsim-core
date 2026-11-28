@@ -61,6 +61,8 @@ mod error;
 pub mod fit;
 pub mod iman_conover;
 pub mod local;
+pub mod propagation;
+pub mod uncertain;
 
 pub use datum::{Datum, Number};
 pub use distributions::{Distribution, EPS, Quantity};

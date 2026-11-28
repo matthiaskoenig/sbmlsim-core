@@ -563,3 +563,29 @@ def the_scan(model: LoadedModel, request: dict[str, Any]) -> None:
     scan.compile_plans(request, None, models={"fast": compiled, "slow": model})
     contract: str = scan.PLAN_CONTRACT
     del result, done, total, plans, contract
+
+
+def the_uncertainty() -> None:
+    """The propagation of uncertainty and the moments of an uncertain value."""
+    from sbmlsim_core import uncertainty
+
+    uniform: dict[str, Any] = {"type": "Uniform", "lower": 0.0, "upper": 1.0}
+    propagation = uncertainty.Propagation(
+        {
+            "scenarios": ["a"],
+            "variables": [{"key": "k", "distribution": uniform}],
+            "n": 4,
+        }
+    )
+    ask: dict[str, Any] = propagation.ask()
+    propagation.tell(0, 4, {"a": {"y": numpy.ones(4)}})
+    rows: list[dict[str, Any]] = propagation.summary(["y"], [0.5], level=0.9)
+    report: list[dict[str, Any]] = propagation.report()
+    record: dict[str, Any] = propagation.record()
+    rounds: list[dict[str, Any]] = propagation.rounds()
+    warnings: list[str] = propagation.warnings
+    n: int = propagation.n
+    mean, sd = uncertainty.uncertain_moments(uniform, None)
+    contract: str = uncertainty.PROPAGATION_CONTRACT
+    propagation.tell("0", 4, {})  # ty: ignore[invalid-argument-type]
+    del ask, rows, report, record, rounds, warnings, n, mean, sd, contract

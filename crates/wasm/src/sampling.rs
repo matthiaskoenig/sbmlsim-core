@@ -39,6 +39,10 @@ use sbmlsim_sampling::domains::{self, DOMAIN, Domain, Values as ValueSet};
 use sbmlsim_sampling::fit::{TAIL_POINTS, TAIL_RISE, draw_profile, profile_density};
 use sbmlsim_sampling::iman_conover::MAX_REDRAWS;
 use sbmlsim_sampling::local::{REFERENCE, local_index};
+use sbmlsim_sampling::propagation::{
+    Ask, DESIGNS, MARGIN, N_MAX, N_START, PROPAGATION_CONTRACT, QUANTILES, REL_TOL, Tell, replay,
+};
+use sbmlsim_sampling::uncertain::{MAX_INTERVALS, RTOL, moments};
 use sbmlsim_sampling::{Datum, Distribution, EPS, Number, SamplingError};
 
 pub use crate::doubles::{Answer, Failure};
@@ -168,6 +172,139 @@ fn quantities_json(out: &mut Out, entries: Vec<(String, Quantity)>) -> Value {
             .map(|(target, q)| json!([target, {"values": out.vector(q.values), "unit": q.unit}]))
             .collect(),
     )
+}
+
+/// A request of `propagation/1` of JavaScript: its distributions, references and bounds as
+/// doubles, a seed of the string of its digits as the integer.
+fn propagation_request(datum: Datum) -> Datum {
+    let fields = match seed_of_digits(datum) {
+        Datum::Map(fields) => fields,
+        other => return other,
+    };
+    Datum::Map(
+        fields
+            .into_iter()
+            .map(|(key, value)| match key.as_str() {
+                "variables" | "references" | "covariance" | "hypotheses" => {
+                    let value = doubles(&value);
+                    (key, value)
+                }
+                _ => (key, value),
+            })
+            .collect(),
+    )
+}
+
+/// The doubles of a value of a request which refers to them, `{"at", "shape"}`.
+fn doubles_of(v: &Values, datum: &Datum, what: &str) -> Result<Vec<f64>, Failure> {
+    let (Some(Datum::Int(at)), Some(Datum::List(shape))) = (datum.get("at"), datum.get("shape"))
+    else {
+        return Err(type_error(format!(
+            "{what} are doubles {{at, shape}}, not {}",
+            datum.repr()
+        )));
+    };
+    let shape = shape
+        .iter()
+        .map(|n| match n {
+            Datum::Int(n) => usize::try_from(*n).map_err(|_| type_error("a negative dimension")),
+            _ => Err(type_error("a dimension is an integer")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let at = usize::try_from(*at).map_err(|_| type_error("a negative index of doubles"))?;
+    Ok(v.vector(&Doubles { at, shape })?.to_vec())
+}
+
+/// The tells of a replay of JavaScript: `[{start, stop, outputs: {scenario: {output:
+/// doubles}}}]`, in the order of the dictionaries.
+fn tells_of(v: &Values, datum: Option<&Datum>) -> Result<Vec<Tell>, Failure> {
+    let items = match datum {
+        None | Some(Datum::Null) => return Ok(Vec::new()),
+        Some(Datum::List(items)) => items,
+        Some(other) => {
+            return Err(type_error(format!(
+                "the tells are a list, not {}",
+                other.repr()
+            )));
+        }
+    };
+    let index = |datum: Option<&Datum>, what: &str| match datum {
+        Some(Datum::Int(i)) => {
+            usize::try_from(*i).map_err(|_| type_error(format!("a negative {what}")))
+        }
+        _ => Err(type_error(format!("the {what} of a tell is an integer"))),
+    };
+    items
+        .iter()
+        .map(|tell| {
+            let start = index(tell.get("start"), "start")?;
+            let stop = index(tell.get("stop"), "stop")?;
+            let Some(Datum::Map(scenarios)) = tell.get("outputs") else {
+                return Err(type_error(
+                    "the outputs of a tell are an object of the scenarios",
+                ));
+            };
+            let outputs = scenarios
+                .iter()
+                .map(|(scenario, by_output)| {
+                    let Datum::Map(by_output) = by_output else {
+                        return Err(type_error(format!(
+                            "the outputs of the scenario '{scenario}' are an object of the outputs"
+                        )));
+                    };
+                    let values = by_output
+                        .iter()
+                        .map(|(output, values)| {
+                            Ok((
+                                output.clone(),
+                                doubles_of(v, values, "the values of an output")?,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, Failure>>()?;
+                    Ok((scenario.clone(), values))
+                })
+                .collect::<Result<Vec<_>, Failure>>()?;
+            Ok((start, stop, outputs))
+        })
+        .collect()
+}
+
+/// A value of the answer of a propagation for JavaScript: every float a double of the answer
+/// (`{"at", "shape"}`), an integer past `Number.MAX_SAFE_INTEGER` (a seed) the string of its
+/// digits; serialized as a datum, its dictionaries keep their order, which a JSON object of the
+/// crate does not.
+fn datum_doubles(out: &mut Out, datum: &Datum) -> Datum {
+    match datum {
+        Datum::Float(x) => {
+            let at = out.0.len();
+            out.0.push(*x);
+            Datum::Map(vec![
+                ("at".into(), Datum::Int(at as i128)),
+                ("shape".into(), Datum::List(Vec::new())),
+            ])
+        }
+        Datum::Int(i) if u64::try_from(*i).is_ok_and(|u| u > MAX_SAFE_INTEGER) => {
+            Datum::Text(i.to_string())
+        }
+        Datum::List(items) => Datum::List(items.iter().map(|d| datum_doubles(out, d)).collect()),
+        Datum::Map(entries) => Datum::Map(
+            entries
+                .iter()
+                .map(|(k, d)| (k.clone(), datum_doubles(out, d)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The answer of a datum whose dictionaries keep their order, see [`datum_doubles`].
+fn ordered_answer(mut out: Out, datum: &Datum) -> Result<Answer, Failure> {
+    let datum = datum_doubles(&mut out, datum);
+    Ok(Answer {
+        json: serde_json::to_string(&datum)
+            .map_err(|error| type_error(format!("propagation(): {error}")))?,
+        values: out.0,
+    })
 }
 
 /// A domain of the request.
@@ -309,6 +446,27 @@ struct DrawProfile {
     x: Doubles,
     density: Doubles,
     u: Doubles,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Moments {
+    distribution: Datum,
+    unit: Option<String>,
+}
+
+/// The fields of a call of a propagation, read again as an ordered datum.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct PropagationArgument {
+    request: Datum,
+    asks: Option<Datum>,
+    tells: Option<Datum>,
+    operation: String,
+    outputs: Option<Datum>,
+    quantiles: Option<Datum>,
+    level: Option<Datum>,
 }
 
 /// Runs a function of `sbmlsim_core.sampling`: the request, its JSON and the bytes of its
@@ -497,6 +655,113 @@ pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
         "domain_text" => {
             let a: OfDomain = arguments(function, request)?;
             json!(a.domain.domain(&v)?.to_string())
+        }
+        "uncertainty_constants" => json!({
+            "PROPAGATION_CONTRACT": PROPAGATION_CONTRACT,
+            "DESIGNS": DESIGNS,
+            "QUANTILES": out.vector(QUANTILES.to_vec()),
+            "REL_TOL": out.number(REL_TOL),
+            "N_START": N_START,
+            "N_MAX": N_MAX,
+            "MARGIN": out.number(MARGIN),
+            "MOMENTS_RTOL": out.number(RTOL),
+            "MOMENTS_MAX_INTERVALS": MAX_INTERVALS,
+        }),
+        "uncertain_moments" => {
+            let a: Moments = arguments(function, request)?;
+            let (mean, sd) = moments(&distribution(&a.distribution)?, a.unit.as_deref())?;
+            json!([out.number(mean), out.number(sd)])
+        }
+        "propagation" => {
+            // the request read again as a datum, which keeps the order of its dictionaries (the
+            // outputs of the first tell are the order of the summary)
+            let _: PropagationArgument = arguments(function, request)?;
+            let ordered: Datum = serde_json::from_slice(bytes_of_request)
+                .map_err(|error| type_error(format!("propagation(): {error}")))?;
+            let field = |name: &str| ordered.get(name).filter(|d| !matches!(d, Datum::Null));
+            let asks = match field("asks") {
+                None => 0,
+                Some(Datum::Int(n)) => usize::try_from(*n)
+                    .map_err(|_| type_error("propagation(): asks is not negative"))?,
+                Some(_) => return Err(type_error("propagation(): asks is an integer")),
+            };
+            let tells = tells_of(&v, field("tells"))?;
+            let request = propagation_request(field("request").cloned().unwrap_or(Datum::Null));
+            let mut propagation = replay(&request, asks, &tells)?;
+            match field("operation").and_then(|d| match d {
+                Datum::Text(t) => Some(t.as_str()),
+                _ => None,
+            }) {
+                Some("ask") => match propagation.ask()? {
+                    Ask::Draws(draws) => json!({
+                        "kind": "draws",
+                        "scenario": draws.scenario,
+                        "start": draws.start,
+                        "stop": draws.stop,
+                        "values": quantities_json(&mut out, draws.values),
+                    }),
+                    Ask::Pending(blocks) => json!({"kind": "pending", "blocks": blocks}),
+                    Ask::Done => json!({"kind": "done"}),
+                },
+                Some("state") => {
+                    let texts = |items: &[String]| {
+                        Datum::List(items.iter().cloned().map(Datum::Text).collect())
+                    };
+                    let state = Datum::Map(vec![
+                        ("n".into(), Datum::Int(propagation.n() as i128)),
+                        ("outputs".into(), texts(propagation.outputs())),
+                        ("warnings".into(), texts(propagation.warnings())),
+                        (
+                            "rounds".into(),
+                            Datum::List(
+                                propagation.rounds().iter().map(|r| r.to_datum()).collect(),
+                            ),
+                        ),
+                        ("record".into(), propagation.record()),
+                    ]);
+                    return ordered_answer(out, &state);
+                }
+                Some("summary") => {
+                    let outputs = match field("outputs") {
+                        None => None,
+                        Some(Datum::List(names)) => Some(
+                            names
+                                .iter()
+                                .map(|n| match n {
+                                    Datum::Text(t) => Ok(t.clone()),
+                                    _ => Err(type_error("summary(): an output is a string")),
+                                })
+                                .collect::<Result<Vec<_>, _>>()?,
+                        ),
+                        Some(_) => return Err(type_error("summary(): the outputs are a list")),
+                    };
+                    let quantiles = match field("quantiles") {
+                        None => QUANTILES.to_vec(),
+                        Some(d) => doubles_of(&v, d, "the quantiles")?,
+                    };
+                    let level = match field("level") {
+                        None => 0.95,
+                        Some(d) => doubles_of(&v, d, "the level")?
+                            .first()
+                            .copied()
+                            .unwrap_or(0.95),
+                    };
+                    let rows = propagation.summary(outputs.as_deref(), &quantiles, level)?;
+                    let rows = Datum::List(rows.iter().map(|r| r.to_datum()).collect());
+                    return ordered_answer(out, &rows);
+                }
+                Some("report") => {
+                    let rows = propagation.report()?;
+                    let rows = Datum::List(rows.iter().map(|r| r.to_datum()).collect());
+                    return ordered_answer(out, &rows);
+                }
+                other => {
+                    return Err(type_error(format!(
+                        "propagation(): the operation {other:?} is none of ask, state, summary \
+                         and report"
+                    )));
+                }
+            }
         }
         _ => {
             return Err(type_error(format!(

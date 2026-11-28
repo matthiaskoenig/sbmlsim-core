@@ -1621,3 +1621,71 @@ class UnitRegistry:
         """
     def unit_of(self, entity: str) -> str | None:
         """The unit expression of an entity of the model, none without one."""
+
+UNCERTAINTY_PROPAGATION_CONTRACT: str
+"""The contract of a propagation, `propagation/1` (since 0.46.0)."""
+
+UNCERTAINTY_DESIGNS: list[str]
+"""The designs of the draws of a propagation (since 0.46.0)."""
+
+UNCERTAINTY_QUANTILES: list[float]
+"""The quantiles of a summary by default (since 0.46.0)."""
+
+UNCERTAINTY_REL_TOL: float
+"""The tolerance of the adaptive number of draws by default (since 0.46.0)."""
+
+UNCERTAINTY_N_START: int
+"""The draws of the first round of the adaptive number of draws by default (since 0.46.0)."""
+
+UNCERTAINTY_N_MAX: int
+"""The most draws of the adaptive number of draws by default (since 0.46.0)."""
+
+UNCERTAINTY_MARGIN: float
+"""The margin of the threshold of a hypothesis by default (since 0.46.0)."""
+
+UNCERTAINTY_MOMENTS_RTOL: float
+"""The relative tolerance of an integral of the moments of a distribution (since 0.46.0)."""
+
+UNCERTAINTY_MOMENTS_MAX_INTERVALS: int
+"""The most subintervals of an integral of the moments of a distribution (since 0.46.0)."""
+
+class UncertaintyPropagation:
+    """A propagation of `propagation/1`, driven by its asks and tells (since 0.46.0)."""
+
+    def __init__(self, request: Mapping[str, Any]) -> None: ...
+    def ask(self) -> dict[str, Any]:
+        """The next ask: draws of a block of a scenario, the pending blocks or done."""
+    def tell(
+        self,
+        start: int,
+        stop: int,
+        outputs: Mapping[str, Mapping[str, numpy.typing.ArrayLike]],
+    ) -> None:
+        """Tells the outputs of the draws `start..stop` in every scenario."""
+    def summary(
+        self,
+        outputs: list[str] | None = None,
+        quantiles: list[float] | None = None,
+        level: float = 0.95,
+    ) -> list[dict[str, Any]]:
+        """The summaries of the outputs with their Monte Carlo errors."""
+    def report(self) -> list[dict[str, Any]]:
+        """The report of the hypotheses."""
+    def record(self) -> dict[str, Any]:
+        """The record of the propagation."""
+    def rounds(self) -> list[dict[str, Any]]:
+        """The rounds of the adaptive number of draws."""
+    @property
+    def warnings(self) -> list[str]:
+        """The warnings, which sbmlsim logs."""
+    @property
+    def n(self) -> int:
+        """The number of draws."""
+    @property
+    def outputs(self) -> list[str]:
+        """The outputs told, in the order of the first tell."""
+
+def uncertainty_moments(
+    distribution: Mapping[str, Any], unit: str | None = None
+) -> tuple[float, float]:
+    """The mean and the standard deviation of a distribution in a unit (since 0.46.0)."""

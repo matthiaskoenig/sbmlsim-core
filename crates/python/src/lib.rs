@@ -84,6 +84,7 @@ mod sensitivity;
 mod simulate;
 mod stats;
 mod thin;
+mod uncertainty;
 mod units;
 
 use pyo3::prelude::*;
@@ -174,6 +175,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     stats::register(m)?;
     // the distributions, the grammar of distrib and the domains, `sbmlsim_core.sampling`
     sampling::register(m)?;
+    // the propagation of uncertainty and the moments of an uncertain value,
+    // `sbmlsim_core.uncertainty`
+    uncertainty::register(m)?;
     m.add_function(wrap_pyfunction!(
         sensitivity::sensitivity_sobol_sequence,
         m

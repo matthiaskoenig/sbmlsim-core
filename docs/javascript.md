@@ -11,6 +11,7 @@
 | `sampling.mjs` (since 0.46.0) | `./sampling` | the [designs, the distributions, the distrib formulas, the domains and the local index](sampling.md) of sbmlsim, every function of `sbmlsim_core.sampling` with the bits of python |
 | `sensitivity.mjs` (since 0.46.0) | `./sensitivity` | the [global sensitivity analysis](sensitivity.md) and the classes of the IPCS, every function of `sbmlsim_core.sensitivity` with the bits of python, see [The sensitivity analysis and the chaos expansion](#the-sensitivity-analysis-and-the-chaos-expansion) |
 | `chaos.mjs` (since 0.46.0) | `./chaos` | the [polynomial chaos expansion](sensitivity.md#polynomial-chaos), its fit and its surrogate, every function of `sbmlsim_core.chaos` with the bits of python |
+| `uncertainty.mjs` (since 0.46.0) | `./uncertainty` | the [propagation of uncertainty](uncertainty.md) (`propagation/1`, asks and tells) and the moments of an uncertain value, every name of `sbmlsim_core.uncertainty` with the bits of python |
 | `units.mjs` (since 0.45.0) | `./units` | the units of pint, see [Units](units.md) |
 | `scan.mjs` (since 0.45.0) | `./scan` | a scan of sbmlsim planned in `compiler.wasm`, simulated with the loader or a pool, and the references of the targets of a design (0.46.0), see [Scans](scan.md) |
 | `kernel.mjs` (since 0.41.0) | `./kernel` | instantiates the [batched kernel](#the-batched-kernel) of a model, which advances many instances of it per call |
