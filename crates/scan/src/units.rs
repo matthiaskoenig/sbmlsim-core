@@ -4,7 +4,9 @@
 //! A conversion is the value times the factor of the pair of units ([`Registry::factor`],
 //! pint's factor bitwise), which is what sbmlsim's path through pint computes: a quantity
 //! `value * factor(unit, model unit)` and a number of a simulation with a time unit
-//! `value * factor(time unit, model time unit)`.
+//! `value * factor(time unit, model time unit)`. The value of a change, a pre-initialization or
+//! a dimension in a temperature with an offset (`degC`) converts affinely into the unit of its
+//! target ([`Registry::convert`]), as pint converts the quantity.
 
 use sbmlsim_units::Registry;
 
@@ -73,17 +75,20 @@ impl<'m> Converter<'m> {
     }
 }
 
-/// The factor of a quantity into the unit of its target in the model.
+/// Converts the values of a quantity into the unit of its target in the model, as pint
+/// converts the quantity: by the factor of the two units, or affinely for a temperature with an
+/// offset (`37 degC` into `kelvin` is `310.15`).
 ///
 /// # Errors
 ///
 /// A target without a unit in the model, or a unit which cannot be converted into it.
-pub(crate) fn model_factor(
+fn convert_to_model(
     model: &ModelInfo,
     target: &str,
+    values: &mut [f64],
     unit: &str,
     shown: &dyn Fn() -> String,
-) -> Result<f64, ScanError> {
+) -> Result<(), ScanError> {
     let Some(model_unit) = model.unit(target) else {
         return Err(ScanError::units(format!(
             "'{target}' has no unit in the model, its value '{}' cannot be converted: give a \
@@ -96,13 +101,16 @@ pub(crate) fn model_factor(
     } else {
         model_unit
     };
-    model.registry().factor(unit, model_unit).map_err(|err| {
-        ScanError::units(format!(
-            "The value '{}' of '{target}' cannot be converted into the unit '{model_unit}' of \
-             the model: {err}",
-            shown()
-        ))
-    })
+    model
+        .registry()
+        .convert(values, unit, model_unit)
+        .map_err(|err| {
+            ScanError::units(format!(
+                "The value '{}' of '{target}' cannot be converted into the unit '{model_unit}' \
+                 of the model: {err}",
+                shown()
+            ))
+        })
 }
 
 /// A quantity in the unit of its target in the model.
@@ -112,10 +120,11 @@ pub(crate) fn in_model_unit(
     value: f64,
     unit: &str,
 ) -> Result<f64, ScanError> {
-    let factor = model_factor(model, target, unit, &|| {
+    let mut values = [value];
+    convert_to_model(model, target, &mut values, unit, &|| {
         format!("{} {unit}", text::number(value))
     })?;
-    Ok(value * factor)
+    Ok(values[0])
 }
 
 /// The values of a dimension of a target as numbers in the unit of the target in the model.
@@ -132,11 +141,12 @@ pub(crate) fn target_values(
     match values {
         Values::Numbers(xs) => Ok(xs.clone()),
         Values::Quantity { value, unit } => {
-            let factor = model_factor(model, target, unit, &|| {
+            let mut converted = value.clone();
+            convert_to_model(model, target, &mut converted, unit, &|| {
                 let numbers: Vec<String> = value.iter().map(|x| text::number(*x)).collect();
                 format!("[{}] {unit}", numbers.join(" "))
             })?;
-            Ok(value.iter().map(|x| x * factor).collect())
+            Ok(converted)
         }
     }
 }

@@ -11,6 +11,14 @@
 //! The points of a chunk are analysed in groups of the same number of doses and the same
 //! padded length, the next power of two of their number of time points (at least
 //! `sbmlsim_timecourse::MIN_PADDED_LENGTH`), padded with `NaN`, so a parameter depends on its point alone.
+//!
+//! The kernel reads the units of its own registry, the builtin units of pint, and not the units
+//! the host defines (the field `units` of a request, `IU_insulin = 0.0347 * mg`). A curve, a dose
+//! or a time in a unit of the host is analysed in the expansion of that unit into builtin units
+//! ([`KernelUnit`]): its values are converted by the factor of the unit into its expansion and
+//! the kernel gets the expansion, so the parameters are named in builtin units of pint (`cmax`
+//! of a curve in `milliIU_insulin/ml` in `milligram / milliliter`), which the registry of the
+//! host reads as well. A unit of builtin units goes to the kernel as it is.
 
 use pkpdutils_core::pkpdutils_abi::{
     BATCH_CONTRACT, Batch, NcaOptions, Route, TerminalMethod, UncertaintyMethod,
@@ -21,6 +29,7 @@ use crate::error::ScanError;
 use crate::plan::{Assigned, Plan};
 use crate::text;
 use sbmlsim_timecourse::{kept_rows, padded_length};
+use sbmlsim_units::Registry;
 
 /// The time points of the synthetic timecourse which finds the parameters.
 const PROBE_POINTS: u64 = 97;
@@ -31,6 +40,54 @@ pub(crate) const FLAGS: &str = "flags";
 /// The variable of the kernel which the host of pkpdutils writes itself, no parameter.
 const HOST_VARIABLES: [&str; 1] = ["n"];
 
+/// A unit as the kernel gets it: the unit itself, or for a unit with units the host defines its
+/// expansion into builtin units and the factor of the unit into it, by which the values are
+/// converted before the analysis.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KernelUnit {
+    /// The unit the kernel reads.
+    pub unit: String,
+    /// The factor of the values into `unit`, `None` for a unit the kernel gets as it is.
+    pub factor: Option<f64>,
+}
+
+impl KernelUnit {
+    /// The unit as the kernel gets it.
+    ///
+    /// # Errors
+    ///
+    /// A unit with units of the host which does not convert into its expansion.
+    pub fn of(registry: &Registry, unit: &str) -> Result<KernelUnit, String> {
+        let as_it_is = || KernelUnit {
+            unit: unit.to_string(),
+            factor: None,
+        };
+        // a unit the registry does not read goes to the kernel, which names what it refuses
+        let (Ok(named), Ok(builtin)) = (registry.named(unit), registry.builtin_named(unit)) else {
+            return Ok(as_it_is());
+        };
+        if named.units == builtin.units {
+            return Ok(as_it_is());
+        }
+        let expansion = builtin.to_string();
+        let factor = registry
+            .factor(unit, &expansion)
+            .map_err(|err| err.to_string())?;
+        Ok(KernelUnit {
+            unit: expansion,
+            factor: Some(factor),
+        })
+    }
+
+    /// Values in the unit, converted into the unit of the kernel.
+    fn values(&self, values: impl Iterator<Item = f64>) -> Vec<f64> {
+        match self.factor {
+            None => values.collect(),
+            Some(factor) => values.map(|x| x * factor).collect(),
+        }
+    }
+}
+
 /// Where the doses of a PK observable come from.
 #[derive(Debug, Clone)]
 pub(crate) struct DoseSpec {
@@ -38,8 +95,8 @@ pub(crate) struct DoseSpec {
     pub target: Option<String>,
     /// The fixed dose at the start.
     pub amount: f64,
-    /// The unit of the amounts.
-    pub unit: String,
+    /// The unit of the amounts, as the kernel gets it.
+    pub unit: KernelUnit,
 }
 
 /// A PK observable compiled against the model.
@@ -47,8 +104,10 @@ pub(crate) struct DoseSpec {
 pub(crate) struct PkNode {
     pub id: String,
     pub selection: String,
-    pub time_unit: String,
-    pub unit: String,
+    /// The time unit of the timecourse, as the kernel gets it.
+    pub time_unit: KernelUnit,
+    /// The unit of the timecourse, as the kernel gets it.
+    pub unit: KernelUnit,
     pub dose: Option<DoseSpec>,
     pub route: Option<Route>,
     pub options: NcaOptions,
@@ -160,33 +219,35 @@ fn batch(node: &PkNode, samples: &[&Sample], length: usize, count: usize) -> Bat
         sample_dims: vec!["_sim".to_string()],
         sample_shape: vec![n],
         n_time: length,
-        times: samples
-            .iter()
-            .flat_map(|s| s.times.iter().copied())
-            .collect(),
-        values: samples
-            .iter()
-            .flat_map(|s| s.values.iter().copied())
-            .collect(),
+        times: node
+            .time_unit
+            .values(samples.iter().flat_map(|s| s.times.iter().copied())),
+        values: node
+            .unit
+            .values(samples.iter().flat_map(|s| s.values.iter().copied())),
         sd: None,
         se: None,
         n: None,
         nominal_time: None,
         lloq: None,
         max_doses: count,
-        dose_amount: samples
-            .iter()
-            .flat_map(|s| s.dose_amounts.iter().copied())
-            .collect(),
-        dose_time: samples
-            .iter()
-            .flat_map(|s| s.dose_times.iter().copied())
-            .collect(),
+        dose_amount: match &node.dose {
+            Some(dose) => dose
+                .unit
+                .values(samples.iter().flat_map(|s| s.dose_amounts.iter().copied())),
+            None => samples
+                .iter()
+                .flat_map(|s| s.dose_amounts.iter().copied())
+                .collect(),
+        },
+        dose_time: node
+            .time_unit
+            .values(samples.iter().flat_map(|s| s.dose_times.iter().copied())),
         dose_duration: vec![f64::NAN; n * count],
-        time_unit: node.time_unit.clone(),
-        unit: node.unit.clone(),
+        time_unit: node.time_unit.unit.clone(),
+        unit: node.unit.unit.clone(),
         dose_unit: if dosed {
-            node.dose.as_ref().map(|d| d.unit.clone())
+            node.dose.as_ref().map(|d| d.unit.unit.clone())
         } else {
             None
         },

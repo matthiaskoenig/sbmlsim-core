@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use sbmlsim_units::{Registry, UnitError};
 
 #[test]
-fn refuses_offset_units() {
+fn refuses_offset_units_where_pint_does() {
     let registry = Registry::new();
     for (from, to) in [
         ("degC", "K"),
@@ -19,15 +19,15 @@ fn refuses_offset_units() {
             "{from} {to}: {err}"
         );
     }
-    let err = registry.parse("degC/min").unwrap_err();
+    let err = registry.parse("mdegC/min").unwrap_err();
     assert_eq!(
         err,
         UnitError::Offset {
-            expression: "degC/min".to_owned(),
-            unit: "degree_Celsius".to_owned(),
+            expression: "mdegC/min".to_owned(),
+            unit: "millidegree_Celsius".to_owned(),
         }
     );
-    assert!(err.to_string().contains("degree_Celsius"), "{err}");
+    assert!(err.to_string().contains("millidegree_Celsius"), "{err}");
     // a temperature without an offset converts
     assert_eq!(registry.factor("K", "mK").unwrap(), 1000.0);
 }

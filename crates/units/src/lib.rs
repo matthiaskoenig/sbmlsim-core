@@ -19,8 +19,12 @@
 //! units in the last place (the corpus of sbmlsim, `testdata/units_corpus.json`, holds it to
 //! 1e-15 relative). A conversion ([`factor`](Registry::factor)) is the factor of the quotient
 //! of the two expressions, as pint converts, which is exactly 1000 for `l` to `ml`. Two
-//! expressions of other dimensions are an error naming both, and a unit with an offset
-//! (`degC`) is known and refused, since no factor converts it.
+//! expressions of other dimensions are an error naming both.
+//!
+//! A temperature with an offset (`degC`, `degF`) alone converts affinely as pint converts a
+//! quantity of it ([`convert`](Registry::convert): `37 degC` is `310.15 K`) and has no factor;
+//! in a product, a quotient or a power it is a temperature difference as pint reads it
+//! (`degC/min` is `delta_degree_Celsius / minute`), which converts by a factor.
 //!
 //! The powers are integers: pint reads `m**0.5`, which no unit of sbmlsim has, and this crate
 //! refuses it.
@@ -260,10 +264,13 @@ pub enum UnitError {
         /// The name.
         name: String,
     },
-    /// A unit with an offset, which converts no value by a factor.
+    /// A unit with an offset where pint refuses it: a temperature with an offset alone, which
+    /// converts affinely and has no factor, an offset unit under a prefix or times a number,
+    /// and a temperature into a temperature difference or back.
     #[error(
-        "the unit '{unit}' of '{expression}' has an offset, so no factor converts it; \
-         use kelvin"
+        "the unit '{unit}' of '{expression}' has an offset: a value in it converts affinely \
+         into a temperature, alone, and no factor converts it; an offset unit under a prefix, \
+         times a number or into a temperature difference ('delta_{unit}') does not convert"
     )]
     Offset {
         /// The expression.

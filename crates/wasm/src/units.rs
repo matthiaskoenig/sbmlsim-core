@@ -7,17 +7,21 @@
 //!    dimensions, the JSON `{"factor": f, "dimensions": {"[length]": 3}}`,
 //! 4. [`factor`] gives the factor which converts a value between two units, from the JSON
 //!    `{"from": ..., "to": ...}`, as the JSON `{"factor": f}`,
-//! 5. [`with_model_units`] makes a copy of a registry with the units of a model, from the JSON
+//! 5. [`convert`] converts values between two units, from the JSON `{"from": ..., "to": ...,
+//!    "values": [...]}`, as the JSON `{"values": [...]}`: by the factor, or affinely for a
+//!    temperature with an offset (`degC`), as pint converts a quantity,
+//! 6. [`with_model_units`] makes a copy of a registry with the units of a model, from the JSON
 //!    `{"units": {...}, "unit_ids": {...}}`, and gives its handle,
-//! 6. [`unit_of`] gives the unit expression of an entity of the model of a registry, the JSON
+//! 7. [`unit_of`] gives the unit expression of an entity of the model of a registry, the JSON
 //!    `{"unit": "mmol/l"}` (`null` without one),
-//! 7. [`close`] drops the registry.
+//! 8. [`close`] drops the registry.
 //!
 //! The C ABI carries the same calls as `units_open`, `units_define`, `units_parse`,
-//! `units_factor`, `units_with_model_units`, `units_unit_of` and `units_close`, every text as UTF-8 in the buffers of
-//! [`crate::allocate`] and every answer, or the message of an error, in the two words of
-//! `out` (the status is 1 for an answer and 0 for an error). A factor is a JSON number, which
-//! `JSON.parse` reads back as the same double.
+//! `units_factor`, `units_convert`, `units_with_model_units`, `units_unit_of` and
+//! `units_close`, every text as UTF-8 in the buffers of [`crate::allocate`] and every answer,
+//! or the message of an error, in the two words of `out` (the status is 1 for an answer and 0
+//! for an error). A factor or a value is a JSON number, which `JSON.parse` reads back as the
+//! same double, or one of the strings `"NaN"`, `"Infinity"` and `"-Infinity"`.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -47,6 +51,15 @@ struct DefineRequest {
 struct FactorRequest {
     from: String,
     to: String,
+}
+
+/// What [`convert`] reads: the values numbers or the strings of a number which is not finite.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConvertRequest {
+    from: String,
+    to: String,
+    values: Vec<Value>,
 }
 
 /// What [`with_model_units`] reads.
@@ -185,6 +198,45 @@ pub fn factor(handle: usize, request: &[u8]) -> Result<String, String> {
     })
 }
 
+/// A value of a request: a number, or `"NaN"`, `"Infinity"` and `"-Infinity"` (and `null`, which
+/// `JSON.stringify` writes for a number which is not finite, as `NaN`).
+fn value_of(value: &Value) -> Result<f64, String> {
+    match value {
+        Value::Number(x) => x.as_f64().ok_or_else(|| format!("{x} is no double")),
+        Value::Null => Ok(f64::NAN),
+        Value::String(text) => match text.as_str() {
+            "NaN" => Ok(f64::NAN),
+            "Infinity" => Ok(f64::INFINITY),
+            "-Infinity" => Ok(f64::NEG_INFINITY),
+            other => Err(format!("'{other}' is no number")),
+        },
+        other => Err(format!("{other} is no number")),
+    }
+}
+
+/// The values of the JSON `{"from": ..., "to": ..., "values": [...]}` converted between the
+/// units, `{"values": [...]}`: by the factor, or affinely for a temperature with an offset.
+///
+/// # Errors
+///
+/// A request which is no such JSON, a handle of no registry and the errors of
+/// [`Registry::convert`].
+pub fn convert(handle: usize, request: &[u8]) -> Result<String, String> {
+    let request: ConvertRequest = serde_json::from_slice(request).map_err(|err| err.to_string())?;
+    let mut values = request
+        .values
+        .iter()
+        .map(value_of)
+        .collect::<Result<Vec<f64>, String>>()?;
+    with_registry(handle, |registry| {
+        registry
+            .convert(&mut values, &request.from, &request.to)
+            .map_err(|err| err.to_string())?;
+        let values: Vec<Value> = values.into_iter().map(number).collect();
+        Ok(json!({ "values": values }).to_string())
+    })
+}
+
 /// Drops a registry; a handle of none is ignored.
 pub fn close(handle: usize) {
     REGISTRIES.with(|registries| {
@@ -249,6 +301,22 @@ pub unsafe extern "C" fn units_factor(
     unsafe { answer(factor(handle, bytes(pointer, len)), out) }
 }
 
+/// [`convert`] of the C ABI, the JSON at `pointer`, with the result of [`units_define`].
+///
+/// # Safety
+///
+/// As [`units_define`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn units_convert(
+    handle: usize,
+    pointer: *const u8,
+    len: usize,
+    out: *mut usize,
+) -> u32 {
+    // SAFETY: the buffers are the caller's, as documented
+    unsafe { answer(convert(handle, bytes(pointer, len)), out) }
+}
+
 /// [`with_model_units`] of the C ABI, the JSON at `pointer`, with the result of
 /// [`units_define`]: the answer is the handle of the copy as text.
 ///
@@ -292,7 +360,7 @@ pub extern "C" fn units_close(handle: usize) {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{close, define, factor, open, parse, unit_of, with_model_units};
+    use super::{close, convert, define, factor, open, parse, unit_of, with_model_units};
 
     fn read(answer: &str) -> Value {
         serde_json::from_str(answer).unwrap()
@@ -324,6 +392,26 @@ mod tests {
             parse(handle, b"degC")
                 .unwrap_err()
                 .contains("degree_Celsius")
+        );
+        // a temperature with an offset converts affinely, as pint converts it
+        assert_eq!(
+            read(
+                &convert(
+                    handle,
+                    br#"{"from": "degC", "to": "K", "values": [37, "NaN", null]}"#
+                )
+                .unwrap()
+            ),
+            json!({"values": [310.15, "NaN", "NaN"]})
+        );
+        assert_eq!(
+            read(&convert(handle, br#"{"from": "hr", "to": "min", "values": [1, 2]}"#).unwrap()),
+            json!({"values": [60.0, 120.0]})
+        );
+        assert!(
+            convert(handle, br#"{"from": "degC", "to": "kg", "values": [1]}"#)
+                .unwrap_err()
+                .contains("cannot convert")
         );
         close(handle);
         assert!(

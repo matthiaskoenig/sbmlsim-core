@@ -10,6 +10,8 @@ from sbmlsim_core import units
 
 #: the corpus of sbmlsim, the factors and dimensions of `sbmlsim.units.ureg`
 CORPUS = Path(__file__).parents[2] / "testdata" / "units_corpus.json"
+#: the temperatures with an offset of `sbmlsim.units.ureg`, `scripts/units_offset.py`
+OFFSET = Path(__file__).parents[2] / "testdata" / "units_offset.json"
 
 
 def corpus() -> list[dict]:
@@ -78,3 +80,23 @@ def test_convert() -> None:
     assert registry.convert(np.array([1.0]), "l", "ml").tolist() == [1000.0]
     with pytest.raises(units.UnitError, match="cannot convert"):
         registry.convert([1.0], "mg", "ml")
+
+
+def test_temperatures_with_an_offset_convert_as_pint() -> None:
+    fixture = json.loads(OFFSET.read_text(encoding="utf-8"))
+    registry = units.Registry()
+    for entry in fixture["conversions"]:
+        converted = registry.convert(entry["values"], entry["from"], entry["to"])
+        # the bits of pint
+        assert converted.tolist() == entry["converted"], entry
+    for entry in fixture["differences"]:
+        factor, dimensions = registry.parse(entry["expression"])
+        assert factor == entry["factor_to_root"], entry
+        assert dimensions == entry["dimensions"], entry
+    for entry in fixture["refused"]:
+        with pytest.raises(units.UnitError):
+            registry.convert([1.0], entry["from"], entry["to"])
+    # an affine map has no factor
+    with pytest.raises(units.UnitError, match="degree_Celsius"):
+        registry.factor("degC", "kelvin")
+    np.testing.assert_array_equal(registry.convert([37.0], "degC", "kelvin"), [310.15])
