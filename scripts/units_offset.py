@@ -150,7 +150,8 @@ def main(path: Path) -> None:
         "differences": [difference(e) for e in DIFFERENCES],
         "refused": [refused(s, t) for s, t in REFUSED],
     }
-    path.write_text(json.dumps(fixture, indent=1, ensure_ascii=False) + "\n")
+    text = json.dumps(fixture, indent=1, ensure_ascii=False) + "\n"
+    path.write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":

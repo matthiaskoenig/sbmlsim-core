@@ -83,7 +83,7 @@ def test_convert() -> None:
 
 
 def test_temperatures_with_an_offset_convert_as_pint() -> None:
-    fixture = json.loads(OFFSET.read_text())
+    fixture = json.loads(OFFSET.read_text(encoding="utf-8"))
     registry = units.Registry()
     for entry in fixture["conversions"]:
         converted = registry.convert(entry["values"], entry["from"], entry["to"])
