@@ -511,6 +511,27 @@ def chaos_predict(
 ) -> numpy.typing.NDArray[numpy.float64]:
     """The values of a polynomial chaos expansion at points of the unit cube."""
 
+def chaos_fit(
+    u: numpy.typing.ArrayLike,
+    y: numpy.typing.ArrayLike,
+    *,
+    degree: int = 5,
+    q: float = 1.0,
+    max_interaction: int | None = None,
+    parameters: list[str] | None = None,
+    threads: int | None = None,
+) -> dict[str, Any]:
+    """The fit of a polynomial chaos expansion of every element of an output (since 0.46.0)."""
+
+CHAOS_MAX_TERMS: int
+"""The largest basis of an expansion (since 0.46.0)."""
+
+CHAOS_POINTS_PER_TERM: float
+"""The fewest points per term of the basis of a candidate degree of a fit (since 0.46.0)."""
+
+CHAOS_RANK_TOLERANCE: float
+"""The relative tolerance of the rank of the design matrix of a fit (since 0.46.0)."""
+
 def render_svg(spec: str) -> str:
     """The SVG of a figure given as the JSON text of a `figure/1` spec.
 
@@ -718,6 +739,19 @@ def sensitivity_morris_effects(
     Raises `ValueError` for points which are no trajectories, and unless one of `seed` and
     `resamples` is given.
     """
+
+SENSITIVITY_CLASSES: dict[str, list[tuple[str, float]]]
+"""The classes of the IPCS with the lower bounds of their absolute values (since 0.46.0)."""
+
+def sensitivity_classify(
+    values: numpy.typing.ArrayLike, kind: str = "sensitivity"
+) -> list[str | None]:
+    """The class of the IPCS of every value, `None` of `NaN` (since 0.46.0)."""
+
+def sensitivity_classification_symbols(
+    values: numpy.typing.ArrayLike, kind: str = "sensitivity"
+) -> list[str]:
+    """The symbol of the class of the IPCS of every value (since 0.46.0)."""
 
 STATS_MIN_POINTS_SUBSET_AGREEMENT: int
 """The points with a ratio `stats_subset_agreement` needs, 10 (since 0.42.0)."""
@@ -1480,6 +1514,18 @@ def sampling_domain_text(domain: Mapping[str, Any]) -> str:
 
 def sampling_design(request: Mapping[str, Any]) -> dict[str, Any]:
     """The design of a scan of a request of `design/1` (since 0.46.0)."""
+
+SAMPLING_REFERENCE: str
+"""The label of the point of the reference of a local design (since 0.46.0)."""
+
+def sampling_local_index(
+    record: Mapping[str, Any],
+    labels: list[str],
+    values: numpy.typing.ArrayLike,
+    *,
+    dim: str = "local",
+) -> dict[str, Any]:
+    """The local index of the values of the points of a local design (since 0.46.0)."""
 
 def sampling_unit_cube(
     record: Mapping[str, Any], d: int

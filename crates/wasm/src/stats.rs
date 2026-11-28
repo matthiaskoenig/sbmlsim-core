@@ -25,7 +25,6 @@
 //! gives the constants of `sbmlsim_core.stats`.
 
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use sbmlsim_stats::correlation::{self, NEAREST_MAX_ITERATIONS, NEAREST_TOL, PSD_RTOL};
@@ -35,8 +34,7 @@ use sbmlsim_stats::testing::{self, MARGIN, Side};
 use sbmlsim_stats::{Scale, StatsError, binding, metrics, posterior, uncertainty};
 
 pub use crate::doubles::{Answer, Failure};
-use crate::doubles::{Doubles, Out, Values, type_error};
-use crate::{bytes, give};
+use crate::doubles::{Doubles, Integer, Out, Values, arguments, run_call, type_error};
 
 impl From<StatsError> for Failure {
     fn from(error: StatsError) -> Self {
@@ -47,29 +45,7 @@ impl From<StatsError> for Failure {
     }
 }
 
-/// An integer of the request, from the string of its digits.
-#[derive(Deserialize)]
-#[serde(try_from = "String")]
-struct Integer(i128);
-
-impl TryFrom<String> for Integer {
-    type Error = String;
-
-    fn try_from(digits: String) -> Result<Self, String> {
-        digits
-            .parse()
-            .map(Self)
-            .map_err(|_| format!("{digits:?} is not an integer"))
-    }
-}
-
 impl Integer {
-    /// The integer as an `i64`, which every integer argument of python is but the seed.
-    fn i64(&self) -> Result<i64, Failure> {
-        i64::try_from(self.0)
-            .map_err(|_| type_error(format!("the integer {} is out of range", self.0)))
-    }
-
     /// The seed of a stream: a negative one is the error of numpy.
     fn seed(&self) -> Result<u64, Failure> {
         if self.0 < 0 {
@@ -111,15 +87,6 @@ fn scales(names: &[Value]) -> Result<Vec<Scale>, Failure> {
         .iter()
         .map(|value| named(value, Scale::from_name, binding::unknown_scale))
         .collect()
-}
-
-/// The arguments of a function, the fields of its request but `function`.
-fn arguments<T: DeserializeOwned>(
-    function: &str,
-    request: Map<String, Value>,
-) -> Result<T, Failure> {
-    serde_json::from_value(Value::Object(request))
-        .map_err(|error| type_error(format!("{function}(): {error}")))
 }
 
 // The arguments of the functions, by their names of python.
@@ -969,22 +936,5 @@ pub unsafe extern "C" fn stats_call(
     out: *mut usize,
 ) -> u32 {
     // SAFETY: the buffers are the caller's, as documented
-    let (request, values) = unsafe { (bytes(request, request_len), bytes(values, values_len)) };
-    let (status, text, values) = match call(request, values) {
-        Ok(answer) => {
-            let bytes: Vec<u8> = answer.values.iter().flat_map(|x| x.to_le_bytes()).collect();
-            (1, answer.json, bytes)
-        }
-        Err(failure) => (
-            0,
-            json!({ "kind": failure.kind, "message": failure.message }).to_string(),
-            Vec::new(),
-        ),
-    };
-    // SAFETY: the caller gives four words of its own memory
-    unsafe {
-        give(text.into_bytes(), out);
-        give(values, out.add(2));
-    }
-    status
+    unsafe { run_call(call, request, request_len, values, values_len, out) }
 }

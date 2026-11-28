@@ -158,6 +158,10 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(chaos::chaos_expansion, m)?)?;
     m.add_function(wrap_pyfunction!(chaos::chaos_design_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(chaos::chaos_predict, m)?)?;
+    m.add_function(wrap_pyfunction!(chaos::chaos_fit, m)?)?;
+    m.add("CHAOS_MAX_TERMS", sbmlsim_chaos::MAX_TERMS)?;
+    m.add("CHAOS_POINTS_PER_TERM", sbmlsim_chaos::POINTS_PER_TERM)?;
+    m.add("CHAOS_RANK_TOLERANCE", sbmlsim_chaos::RANK_TOLERANCE)?;
     m.add_function(wrap_pyfunction!(plot::render_svg, m)?)?;
     m.add_function(wrap_pyfunction!(plot::render_png, m)?)?;
     m.add_function(wrap_pyfunction!(plot::figure_geometry, m)?)?;
@@ -183,6 +187,12 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         sensitivity::sensitivity_morris_effects,
         m
     )?)?;
+    m.add_function(wrap_pyfunction!(sensitivity::sensitivity_classify, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        sensitivity::sensitivity_classification_symbols,
+        m
+    )?)?;
+    m.add("SENSITIVITY_CLASSES", sensitivity::classes(m.py())?)?;
     Ok(())
 }
 

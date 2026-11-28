@@ -20,6 +20,8 @@
 //!   `uniform(lower, upper)`), their support and their distributions.
 //! - [`domains`]: the domain of a quantity, its interval and value set, the clip of a value and
 //!   of an interval onto it, and the domains an SBML model states with distrib.
+//! - [`local`]: the local sensitivity index of a scan over a local design, the central
+//!   differences of its values over the steps of its targets (`raw` and `normalized`).
 //! - [`datum`]: the values a host gives and takes, a dictionary of python or JSON
 //!   ([`Datum`]), and a number or a quantity of a distribution ([`Number`]).
 //!
@@ -58,6 +60,7 @@ pub mod domains;
 mod error;
 pub mod fit;
 pub mod iman_conover;
+pub mod local;
 
 pub use datum::{Datum, Number};
 pub use distributions::{Distribution, EPS, Quantity};

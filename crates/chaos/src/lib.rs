@@ -10,8 +10,10 @@
 //! This crate is the part of the expansion which is regular and cheap per entry: the
 //! multi-indices of a truncated basis ([`expansion`]), the design matrix of a basis at the
 //! points of a sample ([`Basis::design_matrix`]) and the values of an expansion at any points,
-//! its surrogate ([`Basis::predict`]). The least squares of the fit stay with sbmlsim, whose
-//! decomposition is a blocked, threaded QR of LAPACK (#86).
+//! its surrogate ([`Basis::predict`]), and the fit of an expansion to the values of a sample
+//! ([`fit()`]): its least squares, the choice of its degree by the corrected leave-one-out error
+//! and the indices of Sobol of its coefficients ([`ChaosFit`]), those of
+//! `sbmlsim.sensitivity.chaos.fit_chaos` of sbmlsim 0.56.
 //!
 //! The multi-indices are those of sbmlsim in its order, and a value of the design matrix is
 //! the product of the same factors in the same order, so the design matrix is bitwise the one
@@ -21,6 +23,13 @@
 //! cost.
 
 use std::ops::Range;
+
+pub mod binding;
+pub mod fit;
+
+pub use fit::{
+    ChaosFit, DEFAULT_DEGREE, FitOptions, POINTS_PER_TERM, RANK_TOLERANCE, Shape, fit, supported,
+};
 
 /// The largest basis [`expansion`] builds, a guard against a degree of a high dimension which
 /// no number of points supports; the `MAX_TERMS` of sbmlsim.
@@ -46,7 +55,7 @@ pub enum ChaosError {
     Truncation(f64),
     /// A cap on the interaction of no input.
     #[error("The interaction order must be at least 1, not {0}.")]
-    Interaction(usize),
+    Interaction(i64),
     /// A basis of more than [`MAX_TERMS`] terms.
     #[error(
         "The basis of the degree {degree} over {inputs} inputs has more than {MAX_TERMS} \
@@ -61,6 +70,35 @@ pub enum ChaosError {
     /// Multi-indices, points or coefficients whose shapes do not fit each other.
     #[error("{0}")]
     Shape(String),
+    /// A fit of a degree below 1.
+    #[error("The degree of an expansion is at least 1, not {0}.")]
+    Degree(i64),
+    /// Names of the inputs of a fit which are not one per input.
+    #[error("The points have {inputs} inputs, the parameters are {parameters}.")]
+    Parameters {
+        /// The inputs of the points.
+        inputs: usize,
+        /// The names, as python writes their list.
+        parameters: String,
+    },
+    /// A fit of a sample which supports no candidate degree, or in which no element has a
+    /// finite leave-one-out error.
+    #[error(
+        "No degree of the basis is supported by {0} points: a basis needs {POINTS_PER_TERM:?} \
+         points per term. Add points, lower the degree, lower q or cap max_interaction."
+    )]
+    Unsupported(usize),
+    /// An argument of a binding which is out of range or of another shape, see [`binding`].
+    #[error("{0}")]
+    Argument(String),
+    /// Values of a fit of another number of rows than its points.
+    #[error("The points have {points} rows, the values {values}.")]
+    Rows {
+        /// The rows of the points.
+        points: usize,
+        /// The rows of the values.
+        values: usize,
+    },
 }
 
 /// The terms of a polynomial chaos expansion over a number of inputs.
@@ -230,6 +268,20 @@ impl Basis {
         Ok(basis)
     }
 
+    /// The basis of the first `terms` terms of this one (all of them for more), the basis of a
+    /// candidate degree of a fit.
+    pub fn prefix(&self, terms: usize) -> Basis {
+        let terms = terms.min(self.len());
+        let factors = self.factors[..self.starts[terms]].to_vec();
+        let max_degree = factors.iter().map(|&(_, a)| a).max().unwrap_or(0);
+        Basis {
+            inputs: self.inputs,
+            starts: self.starts[..=terms].to_vec(),
+            factors,
+            max_degree,
+        }
+    }
+
     /// The inputs of the basis.
     pub fn inputs(&self) -> usize {
         self.inputs
@@ -379,7 +431,7 @@ impl Basis {
         fill: impl Fn(Range<usize>, &mut [f64]) + Sync,
     ) -> Vec<f64> {
         let mut out = vec![0.0; n * width];
-        let threads = threads.min(n.div_ceil(POINTS_PER_THREAD)).max(1);
+        let threads = usable(threads).min(n.div_ceil(POINTS_PER_THREAD)).max(1);
         if threads == 1 || width == 0 {
             fill(0..n, &mut out);
             return out;
@@ -393,6 +445,16 @@ impl Basis {
             }
         });
         out
+    }
+}
+
+/// The threads a host can start of `threads`: one in wasm, which starts none, so a value of a
+/// function, which does not depend on its threads, is the same there.
+pub(crate) fn usable(threads: usize) -> usize {
+    if cfg!(target_family = "wasm") {
+        1
+    } else {
+        threads.max(1)
     }
 }
 
@@ -555,6 +617,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn the_threads_do_not_change_a_bit() {
         let basis = expansion(8, 3, 0.75, Some(2)).unwrap();

@@ -97,6 +97,17 @@ The designs draw from the streams of sbmlsim-core, never from numpy or scipy, so
 
 The tests hold the designs to sbmlsim 0.56 (`testdata/sampling/designs.json`): the record, the labels and the errors of every design with their class and message, the values of `local` and `fit_repeats` to the bit, the unit cubes of `sobol`, `fast` and `morris` to the bit and their values within 4 units in the last place, the density of a profile within 4 units and its inversion to the bit. The draws of the changed generators are held to their statistics: every one of the `n` strata of every column of a hypercube holds one point, with and without a correlation (also for `n` one more than the targets, the fewest points a correlated hypercube takes), the rank correlation of Iman and Conover within 0.03 of the asked one on 2000 points and its mean over 200 seeds within 0.05 on 16 and 50 points, the one of the copula within 0.05 on 4000 points, the mean and the covariance of the normal draws of a fit, and the hashes of their bits, natively and in wasm32-wasip1.
 
+## The local index
+
+`local_index(record, labels, values, dim="local")` (since 0.46.0) is the local sensitivity index of a scan over a `local` design, `sbmlsim.sensitivity.indices.local` without its units: `values` are the values of the points of the dimension of the design with the axis of the labels first (`REFERENCE` and `<target>+`, `<target>-` of every target, in any order) and any shape after it, the time points of a timecourse or the conditions of a scan. It gives `{"parameters", "raw", "normalized", "failed"}`, the indices of a row per target over the shape of an element:
+
+- `raw = (y(+) - y(-)) / (2 delta p_ref)`, in the unit of the output per unit of the target, and `normalized = (y(+) - y(-)) / (2 delta y_ref)`;
+- a step which the design clamped to the domain of its target (the `clamped` of its record) is differentiated over the two values it reached, the one-sided difference it is;
+- a target whose reference is zero, which the design does not move, and one whose two steps were clamped to one value have `NaN` indices, a value at the reference or a moved point which is not finite (a failed simulation) gives a `NaN` index of its element, a zero `y_ref` a `NaN` normalized index, and `failed` counts the elements with a value which is not finite, which sbmlsim names in one warning;
+- labels which are not the points of the design (a result which was cut or whose labels changed) are refused with the message of sbmlsim.
+
+The arithmetic is the one of sbmlsim in its order, so the indices are its bits on the cases of `testdata/sampling/local.json` (references 0 and negative, clamped steps, timecourses, failed points, a cut result).
+
 ## The formulas of distrib
 
 A fitted parameter carries the distribution of its draws as a formula of distrib: `normal(mean, sd[, lower, upper])`, `lognormal(mu, sigma[, lower, upper])` (mu and sigma of the natural logarithm) and `uniform(lower, upper)`, with numbers as arguments, truncated to the bounds of the fit when they are given (`ARGUMENTS`). `parse_distrib(formula)` gives `{"name", "args", "bounds"}`, `support(formula)` the values its draws can take (the bounds, else the real line, positive for a lognormal; a formula `parse_distrib` refuses is unbounded) and `distribution_from_formula(formula)` the dictionary of its distribution: a lognormal of mu and sigma is the log-normal distribution of the median `exp(mu)` and the coefficient of variation `sqrt(expm1(sigma²))`, refused from a sigma of `MAX_SIGMA` (26) on, where the variance overflows. A formula is read as sbmlsim reads it, with the regular expression `^\s*(\w+)\s*\((.*)\)\s*$` and every argument as `float` of python reads it (whitespace around it, underscores between digits, `inf` and `nan`).
@@ -136,6 +147,7 @@ const [values, unit] = sampling.ppf(normal, [0.025, 0.5, 0.975], { value: 2, uni
 const truncated = sampling.distributionFromFormula("lognormal(-1.2, 0.3, 0.1, 1)");
 const domains = sampling.domains(sbmlText); // { stage: { lower: 0, upper: 3, values: "integer" }, ... }
 sampling.clip(domains.stage, 0.2, 2.6, { warn: (message) => console.info(message) }); // [0, 3]
+const { raw, normalized } = sampling.localIndex(record, labels, values); // a local design
 ```
 
 `design` takes the request `design/1` of python and gives its values and coordinates by target as `{values: Float64Array, unit}`; a seed is an integer number or, past `Number.MAX_SAFE_INTEGER`, a `BigInt`, which a record of such a seed gives back, and a design which draws and has no seed gets one of 53 bits of `crypto.getRandomValues`. The references of its targets come from `references` of `sbmlsim-core/scan`.

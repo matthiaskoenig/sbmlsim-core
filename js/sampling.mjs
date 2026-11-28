@@ -16,6 +16,7 @@
 //   const { values, record } = sampling.design({
 //     method: "lhs", distributions: { k: normal }, options: { n: 16 }, seed: 1, references: { k: 2 },
 //   }); // values.k.values: a Float64Array of 16 points
+//   const { raw, normalized } = sampling.localIndex(record, labels, values); // a local design
 //
 // The functions are those of python with their names in camelCase (`parse_distrib` is
 // `parseDistrib`), their values and their errors: the module only converts the arguments and the
@@ -45,6 +46,9 @@
 //   past it a `BigInt`; a design which draws and has no seed gets one drawn of 53 bits by
 //   `crypto.getRandomValues`. The references of a design come from `references` of
 //   `sbmlsim-core/scan`, computed by the engine core.
+// - The local index of a local design (`localIndex(record, labels, values, {dim})`) takes the
+//   values of its points with the axis of the labels first and gives `{parameters, raw,
+//   normalized, failed}`, the indices of a row per target.
 //
 // The probabilities, values and bounds cross the boundary as their bits; a number of a
 // distribution or of a reference crosses as JSON (`Infinity` and `NaN` as their strings), where
@@ -350,6 +354,15 @@ export function createSampling({ compiler } = {}) {
     unitCube: (record, d) => {
       if (!Number.isInteger(d) || d < 0) throw new TypeError("unitCube(): d is a number of targets");
       return run("unit_cube", () => ({ record: toJson(record), d }));
+    },
+    localIndex: (record, labels, values, { dim = "local" } = {}) => {
+      if (!Array.isArray(labels)) throw new TypeError("localIndex(): the labels are an array of strings");
+      return run("local_index", (r) => ({
+        record: toJson(record),
+        labels: labels.map(String),
+        values: r.array(values, "values"),
+        dim: text("localIndex", dim, "dim"),
+      }));
     },
     profileDensity: (profile) => run("profile_density", () => ({ profile: toJson(profile) })),
     drawProfile: (x, density, u) =>

@@ -4,9 +4,10 @@ The calls of `sbmlsim_core.sampling` and what python gives for them, natively, w
 `js/test/sampling.test.mjs` holds `compiler.wasm` to bit for bit.
 
 The calls are built from the inputs of the oracle fixtures of sbmlsim
-(`testdata/sampling/{distributions,distrib,domains,designs}.json`): every distribution with its
-probabilities and values, every formula of distrib, every domain with its values and
-intervals and every design with the unit cube of its record and the density of a profile, the
+(`testdata/sampling/{distributions,distrib,domains,designs,local}.json`): every distribution with
+its probabilities and values, every formula of distrib, every domain with its values and
+intervals, every design with the unit cube of its record and the density of a profile and the
+local index of every observable of a local design, the
 errors of every kind included (the requests of the designs as `python/tests/test_designs.py`
 builds them; without the cases whose seed or message JavaScript cannot write as python does,
 `JS_UNLIKE`). A call is `{"name", "function", "args"}` and
@@ -235,6 +236,21 @@ def designs() -> None:
     call("other method", "unit_cube", {"method": "local", "options": {}}, 2)
 
 
+def local() -> None:
+    """The local index of every observable of `local.json`, a cut result included."""
+    for case in load("local.json"):
+        given = case["input"]
+        for observable, data in given["observables"].items():
+            values = np.asarray(decoded(data["values"]), dtype=float)
+            call(
+                f"{case['case']} {observable}",
+                "local_index",
+                given["record"],
+                given["labels"],
+                values,
+            )
+
+
 def main() -> None:
     """Writes `sampling.json` next to this script."""
     # the warnings of the intervals `clip` widens are part of the calls, not of the output
@@ -243,6 +259,7 @@ def main() -> None:
     formulas()
     domains()
     designs()
+    local()
     functions = sorted(
         name for name in sampling.__all__ if callable(getattr(sampling, name))
     )

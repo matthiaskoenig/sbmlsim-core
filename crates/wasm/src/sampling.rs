@@ -27,7 +27,6 @@
 //! `TypeError`. `{"function": "constants"}` gives the constants of `sbmlsim_core.sampling`.
 
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use sbmlsim_sampling::design::{
@@ -39,11 +38,11 @@ use sbmlsim_sampling::distributions::TYPES;
 use sbmlsim_sampling::domains::{self, DOMAIN, Domain, Values as ValueSet};
 use sbmlsim_sampling::fit::{TAIL_POINTS, TAIL_RISE, draw_profile, profile_density};
 use sbmlsim_sampling::iman_conover::MAX_REDRAWS;
+use sbmlsim_sampling::local::{REFERENCE, local_index};
 use sbmlsim_sampling::{Datum, Distribution, EPS, Number, SamplingError};
 
 pub use crate::doubles::{Answer, Failure};
-use crate::doubles::{Doubles, Out, Values, type_error};
-use crate::{bytes, give};
+use crate::doubles::{Doubles, Out, Values, arguments, request_of, run_call, type_error};
 
 impl From<SamplingError> for Failure {
     fn from(error: SamplingError) -> Self {
@@ -52,15 +51,6 @@ impl From<SamplingError> for Failure {
             message: error.message,
         }
     }
-}
-
-/// The arguments of a function, the fields of its request but `function`.
-fn arguments<T: DeserializeOwned>(
-    function: &str,
-    request: Map<String, Value>,
-) -> Result<T, Failure> {
-    serde_json::from_value(Value::Object(request))
-        .map_err(|error| type_error(format!("{function}(): {error}")))
 }
 
 /// A value of JavaScript, whose every number is a double: an integer of its JSON is a float, so
@@ -293,6 +283,15 @@ struct DesignArgument {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LocalIndex {
+    record: Datum,
+    labels: Vec<String>,
+    values: Doubles,
+    dim: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct UnitCube {
     record: Datum,
     d: usize,
@@ -321,15 +320,7 @@ struct DrawProfile {
 /// `TypeError` of a request the binding cannot read.
 pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
     let bytes_of_request = request;
-    let request: Value = serde_json::from_slice(request)
-        .map_err(|error| type_error(format!("the request is no JSON: {error}")))?;
-    let Value::Object(mut request) = request else {
-        return Err(type_error("the request is no JSON object"));
-    };
-    let function = match request.remove("function") {
-        Some(Value::String(function)) => function,
-        _ => return Err(type_error("the request names no function")),
-    };
+    let (function, request) = request_of(request)?;
     let function = function.as_str();
     let v = Values::of(values)?;
     let mut out = Out::default();
@@ -358,6 +349,7 @@ pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
                 "MAX_REDRAWS": MAX_REDRAWS,
                 "TAIL_RISE": out.number(TAIL_RISE),
                 "TAIL_POINTS": TAIL_POINTS,
+                "REFERENCE": REFERENCE,
             })
         }
         "design" => {
@@ -377,6 +369,27 @@ pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
                 "coordinates": quantities_json(&mut out, output.coordinates),
                 "record": record_json(&output.record),
                 "warnings": output.warnings,
+            })
+        }
+        "local_index" => {
+            let a: LocalIndex = arguments(function, request)?;
+            let (values, shape) = v.array(&a.values)?;
+            if shape.first() != Some(&a.labels.len()) {
+                return Err(SamplingError::value(format!(
+                    "The values of the shape {shape:?} have no row per label of the {} labels.",
+                    a.labels.len()
+                ))
+                .into());
+            }
+            let dim = a.dim.as_deref().unwrap_or("local");
+            let index = local_index(&doubles(&a.record), &a.labels, values, dim)?;
+            let mut indices_shape = vec![index.parameters.len()];
+            indices_shape.extend(&shape[1..]);
+            json!({
+                "parameters": index.parameters,
+                "raw": out.array(index.raw, &indices_shape),
+                "normalized": out.array(index.normalized, &indices_shape),
+                "failed": index.failed,
             })
         }
         "unit_cube" => {
@@ -514,22 +527,5 @@ pub unsafe extern "C" fn sampling_call(
     out: *mut usize,
 ) -> u32 {
     // SAFETY: the buffers are the caller's, as documented
-    let (request, values) = unsafe { (bytes(request, request_len), bytes(values, values_len)) };
-    let (status, text, values) = match call(request, values) {
-        Ok(answer) => {
-            let bytes: Vec<u8> = answer.values.iter().flat_map(|x| x.to_le_bytes()).collect();
-            (1, answer.json, bytes)
-        }
-        Err(failure) => (
-            0,
-            json!({ "kind": failure.kind, "message": failure.message }).to_string(),
-            Vec::new(),
-        ),
-    };
-    // SAFETY: the caller gives four words of its own memory
-    unsafe {
-        give(text.into_bytes(), out);
-        give(values, out.add(2));
-    }
-    status
+    unsafe { run_call(call, request, request_len, values, values_len, out) }
 }

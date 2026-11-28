@@ -14,6 +14,8 @@
 //! - Morris: the trajectories of Morris 1991 on a grid of levels ([`morris_sample`]) and their
 //!   elementary effects with the `mu_star` of Campolongo et al. 2007 ([`morris_effects`]).
 //!
+//! The classes of the IPCS of a sensitivity or an uncertainty are [`Classification`].
+//!
 //! An estimator takes the values as a matrix of a row per point of the design and a column per
 //! element (the time points of a timecourse, the conditions of a scan), and estimates every
 //! column in the same pass. The intervals are the bootstrap of SALib: `z(conf_level)` times
@@ -45,7 +47,9 @@
 //! - Herman, J., Usher, W. (2017). SALib: An open-source Python library for sensitivity
 //!   analysis. Journal of Open Source Software 2(9):97.
 
+pub mod binding;
 mod bootstrap;
+mod classification;
 mod fast;
 mod morris;
 mod normal;
@@ -53,6 +57,7 @@ pub mod random;
 mod sobol;
 
 pub use bootstrap::{Bootstrap, Resamples};
+pub use classification::{Classification, classify, symbols};
 pub use fast::{FastIndices, fast_indices, fast_phases, fast_sample, fast_sample_with_phases};
 pub use morris::{MorrisEffects, morris_delta, morris_effects, morris_sample};
 pub use normal::normal_quantile;

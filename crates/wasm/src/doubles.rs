@@ -1,10 +1,15 @@
-//! What the calls of the analyses share (`stats_call` of [`crate::stats`] and `sampling_call` of
-//! [`crate::sampling`]): the doubles of a request and of an answer, which cross the boundary as
-//! the little-endian bytes of their bits and are referred to from the JSON as `{"at", "shape"}`,
-//! the answer and the error of a call.
+//! What the calls of the analyses share (`stats_call` of [`crate::stats`], `sampling_call` of
+//! [`crate::sampling`], `sensitivity_call` of [`crate::sensitivity`] and `chaos_call` of
+//! [`crate::chaos`]): the doubles of a request and of an answer, which cross the boundary as the
+//! little-endian bytes of their bits and are referred to from the JSON as `{"at", "shape"}`, the
+//! integers of a request as the strings of their digits, the arguments of a function, the answer
+//! and the error of a call and the call of the C ABI.
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+
+use crate::{bytes, give};
 
 /// The error of a call: the name of the class of the exception of python (the kind of the error
 /// of the crate of the call, or `TypeError` of a request the binding cannot read) and its
@@ -100,6 +105,7 @@ impl Values {
     }
 
     /// The doubles of an array of any shape, in the order numpy ravels it.
+    #[cfg(any(feature = "stats", feature = "sampling", feature = "sensitivity"))]
     pub(crate) fn vector<'a>(&'a self, doubles: &'a Doubles) -> Result<&'a [f64], Failure> {
         Ok(self.array(doubles)?.0)
     }
@@ -114,7 +120,7 @@ impl Values {
         }
     }
 
-    #[cfg(feature = "stats")]
+    #[cfg(any(feature = "stats", feature = "sensitivity", feature = "chaos"))]
     /// A double alone which may be absent, the default then.
     pub(crate) fn number_or(
         &self,
@@ -145,6 +151,7 @@ impl Out {
     }
 
     /// A vector.
+    #[cfg(any(feature = "stats", feature = "sampling", feature = "chaos"))]
     pub(crate) fn vector(&mut self, values: Vec<f64>) -> Value {
         let n = values.len();
         self.array(values, &[n])
@@ -154,4 +161,91 @@ impl Out {
     pub(crate) fn number(&mut self, x: f64) -> Value {
         self.array(vec![x], &[])
     }
+}
+
+/// An integer of the request, from the string of its digits.
+#[cfg(any(feature = "stats", feature = "sensitivity", feature = "chaos"))]
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) struct Integer(pub(crate) i128);
+
+#[cfg(any(feature = "stats", feature = "sensitivity", feature = "chaos"))]
+impl TryFrom<String> for Integer {
+    type Error = String;
+
+    fn try_from(digits: String) -> Result<Self, String> {
+        digits
+            .parse()
+            .map(Self)
+            .map_err(|_| format!("{digits:?} is not an integer"))
+    }
+}
+
+#[cfg(any(feature = "stats", feature = "sensitivity", feature = "chaos"))]
+impl Integer {
+    /// The integer as an `i64`, which every integer argument of python is but a seed.
+    pub(crate) fn i64(&self) -> Result<i64, Failure> {
+        i64::try_from(self.0)
+            .map_err(|_| type_error(format!("the integer {} is out of range", self.0)))
+    }
+}
+
+/// The arguments of a function, the fields of its request but `function`.
+pub(crate) fn arguments<T: DeserializeOwned>(
+    function: &str,
+    request: Map<String, Value>,
+) -> Result<T, Failure> {
+    serde_json::from_value(Value::Object(request))
+        .map_err(|error| type_error(format!("{function}(): {error}")))
+}
+
+/// The function a request names and its other fields.
+#[cfg(any(feature = "sampling", feature = "sensitivity", feature = "chaos"))]
+pub(crate) fn request_of(request: &[u8]) -> Result<(String, Map<String, Value>), Failure> {
+    let request: Value = serde_json::from_slice(request)
+        .map_err(|error| type_error(format!("the request is no JSON: {error}")))?;
+    let Value::Object(mut request) = request else {
+        return Err(type_error("the request is no JSON object"));
+    };
+    match request.remove("function") {
+        Some(Value::String(function)) => Ok((function, request)),
+        _ => Err(type_error("the request names no function")),
+    }
+}
+
+/// Runs `call` of the C ABI: writes the JSON of the answer and the little-endian bytes of its
+/// doubles to the four words at `out` and gives 1, or the JSON of the error (`kind`,
+/// `message`), no values and 0.
+///
+/// # Safety
+///
+/// `request` is a buffer of [`crate::allocate`] of `request_len` bytes, `values` one of
+/// `values_len` bytes (or null of none) and `out` four words of the caller.
+pub(crate) unsafe fn run_call(
+    call: fn(&[u8], &[u8]) -> Result<Answer, Failure>,
+    request: *const u8,
+    request_len: usize,
+    values: *const u8,
+    values_len: usize,
+    out: *mut usize,
+) -> u32 {
+    // SAFETY: the buffers are the caller's, as documented
+    let (request, values) = unsafe { (bytes(request, request_len), bytes(values, values_len)) };
+    let (status, text, values) = match call(request, values) {
+        Ok(answer) => {
+            let bytes: Vec<u8> = answer.values.iter().flat_map(|x| x.to_le_bytes()).collect();
+            (1, answer.json, bytes)
+        }
+        Err(failure) => (
+            0,
+            json!({ "kind": failure.kind, "message": failure.message }).to_string(),
+            Vec::new(),
+        ),
+    };
+    // SAFETY: the caller gives four words of its own memory
+    unsafe {
+        give(text.into_bytes(), out);
+        give(values, out.add(2));
+    }
+    status
 }

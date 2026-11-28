@@ -96,7 +96,7 @@ function run(sampling, entry) {
 test("every function of python is a function of the sampling", async () => {
   const sampling = await samplingOf();
   const functions = new Set(FIXTURE.functions.map(camel));
-  assert.equal(functions.size, 18);
+  assert.equal(functions.size, 19);
   assert.deepEqual(new Set(FIXTURE.calls.map((entry) => camel(entry.function))), functions);
   const own = Object.keys(sampling).filter((key) => typeof sampling[key] === "function");
   assert.deepEqual(own.sort(), [...functions].sort());
@@ -125,6 +125,7 @@ test("the constants are those of python", async () => {
   assert.equal(sampling.MAX_REDRAWS, 100);
   assert.equal(sampling.TAIL_RISE, 8);
   assert.equal(sampling.TAIL_POINTS, 20);
+  assert.equal(sampling.REFERENCE, "reference");
 });
 
 test("every call of the fixture gives the bits and the errors of python", async () => {

@@ -68,6 +68,7 @@ from sbmlsim_core._core import SAMPLING_GENERATOR as GENERATOR
 from sbmlsim_core._core import SAMPLING_MAX_REDRAWS as MAX_REDRAWS
 from sbmlsim_core._core import SAMPLING_MAX_SIGMA as MAX_SIGMA
 from sbmlsim_core._core import SAMPLING_METHODS as METHODS
+from sbmlsim_core._core import SAMPLING_REFERENCE as REFERENCE
 from sbmlsim_core._core import SAMPLING_TAIL_POINTS as TAIL_POINTS
 from sbmlsim_core._core import SAMPLING_TAIL_RISE as TAIL_RISE
 from sbmlsim_core._core import SAMPLING_TYPES as TYPES
@@ -81,6 +82,7 @@ from sbmlsim_core._core import (
     sampling_clip_value,
     sampling_design,
     sampling_domains,
+    sampling_local_index,
     sampling_unit_cube,
 )
 from sbmlsim_core._core import sampling_contains as contains
@@ -109,6 +111,7 @@ __all__ = [
     "MAX_REDRAWS",
     "MAX_SIGMA",
     "METHODS",
+    "REFERENCE",
     "TAIL_POINTS",
     "TAIL_RISE",
     "TYPES",
@@ -125,6 +128,7 @@ __all__ = [
     "domains",
     "draw_profile",
     "is_relative",
+    "local_index",
     "normalize",
     "parse_distrib",
     "ppf",
@@ -237,6 +241,44 @@ def design(request: Mapping[str, Any]) -> dict[str, Any]:
     ):
         plain["seed"] = secrets.randbits(64)
     return sampling_design(plain)
+
+
+def local_index(
+    record: Mapping[str, Any],
+    labels: "list[str] | tuple[str, ...]",
+    values: numpy.typing.ArrayLike,
+    *,
+    dim: str = "local",
+) -> dict[str, Any]:
+    """The local index of the values of the points of a local design (since 0.46.0).
+
+    `sbmlsim.sensitivity.indices.local` without its units: `raw = (y(+) - y(-)) / (2 delta
+    p_ref)` and `normalized = (y(+) - y(-)) / (2 delta y_ref)` of every target, a step which
+    the design clamped to the domain of its target taken over the values it reached. A target
+    whose reference is zero or whose steps were clamped to one value has `NaN` indices, a value
+    which is not finite gives a `NaN` index of its element, a zero `y_ref` a `NaN` normalized
+    index.
+
+    Args:
+        record: the record of the local design (the `record` of `design`).
+        labels: the labels of the points of the dimension of the design, in the order of the
+            values: `REFERENCE` and `<target>+`, `<target>-` of every target.
+        values: the values of the points, the axis of the labels first.
+        dim: the name of the dimension, for the message of labels which are not the points of
+            the design.
+
+    Returns:
+        `{"parameters", "raw", "normalized", "failed"}`: the targets, the indices of the shape
+        `(targets, *values.shape[1:])` and the number of elements with a value which is not
+        finite.
+
+    Raises:
+        ValueError: for a record which is not of a local design, and for labels which are not
+            the points of the design (a cut result), with the message of sbmlsim.
+    """
+    return sampling_local_index(
+        _plain(record), [str(label) for label in labels], values, dim=dim
+    )
 
 
 def unit_cube(record: Mapping[str, Any], d: int) -> numpy.typing.NDArray[numpy.float64]:

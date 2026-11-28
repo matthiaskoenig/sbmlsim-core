@@ -204,7 +204,16 @@ def a_polynomial_chaos_expansion(u: numpy.typing.NDArray[numpy.float64]) -> None
     )
     sbmlsim_core.chaos_expansion(22, 4, 0.75)  # ty: ignore[too-many-positional-arguments]
     sbmlsim_core.chaos_design_matrix(u, basis, threads=1.5)  # ty: ignore[invalid-argument-type]
-    print(x, values)
+    from sbmlsim_core import chaos
+
+    fit: dict[str, Any] = chaos.fit(
+        u, u[:, :2], degree=4, q=0.75, max_interaction=2, parameters=None, threads=2
+    )
+    surrogate = chaos.predict(u, fit["multi_indices"], fit["coefficients"])
+    same: numpy.typing.NDArray[numpy.int64] = chaos.expansion(2, 3)
+    budget: float = chaos.POINTS_PER_TERM
+    chaos.fit(u, u, degree=4.5)  # ty: ignore[invalid-argument-type]
+    print(x, values, surrogate, same, budget)
 
 
 def a_global_sensitivity_analysis() -> None:
@@ -220,7 +229,10 @@ def a_global_sensitivity_analysis() -> None:
     effects = sensitivity.morris_effects(cube, cube[:, :1], num_resamples=50, seed=2)
     sensitivity.saltelli(3, 64)  # ty: ignore[missing-argument]
     sensitivity.sobol_indices(u, 3, seed=1.5)  # ty: ignore[invalid-argument-type]
-    print(base, found["S1"], effects["mu_star"])
+    classes: list[str | None] = sensitivity.classify(found["S1"], "sensitivity")
+    symbols: list[str] = sensitivity.classification_symbols([0.5], kind="uncertainty")
+    bounds: list[tuple[str, float]] = sensitivity.CLASSES["sensitivity"]
+    print(base, found["S1"], effects["mu_star"], classes, symbols, bounds)
 
 
 def the_statistics(y: list[float], f: numpy.typing.NDArray[numpy.float64]) -> None:
@@ -454,6 +466,15 @@ def the_sampling(sbml: str, path: Path) -> None:
     notation: str = sampling.domain_text(domain)
     eps: float = sampling.EPS
     sampling.support(1.0)  # ty: ignore[invalid-argument-type]
+    record: dict[str, Any] = {
+        "method": "local",
+        "options": {"delta": 0.1, "targets": ["k"]},
+    }
+    index: dict[str, Any] = sampling.local_index(
+        record, ["reference", "k+", "k-"], numpy.ones((3, 4)), dim="local"
+    )
+    label: str = sampling.REFERENCE
+    del index, label
     del unit, p, relative, text, parsed, low, high, from_formula, by_id, value
     del interval, accepted, notation, eps
 

@@ -26,6 +26,7 @@ use sbmlsim_sampling::distributions::TYPES;
 use sbmlsim_sampling::domains::{self, DOMAIN, Domain, Values};
 use sbmlsim_sampling::fit::{TAIL_POINTS, TAIL_RISE, draw_profile, profile_density};
 use sbmlsim_sampling::iman_conover::MAX_REDRAWS;
+use sbmlsim_sampling::local::{REFERENCE, local_index};
 use sbmlsim_sampling::{Datum, Distribution, EPS, ErrorKind, Number, SamplingError};
 
 /// The array of values of numpy the functions take, of any shape.
@@ -362,6 +363,39 @@ pub(crate) fn sampling_draw_profile<'py>(
     Ok(PyArray1::from_vec(py, draws))
 }
 
+/// The local index of the values of the points of a local design, the axis of the labels first:
+/// `{"parameters", "raw", "normalized", "failed"}`, the indices of the shape `(targets,
+/// *values.shape[1:])` (`sbmlsim.sensitivity.indices.local` without its units).
+#[pyfunction]
+#[pyo3(signature = (record, labels, values, *, dim="local"))]
+pub(crate) fn sampling_local_index<'py>(
+    py: Python<'py>,
+    record: &Bound<'py, PyAny>,
+    labels: Vec<String>,
+    values: Array<'py>,
+    dim: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let record = datum(record)?;
+    let (flat, shape) = values_and_shape(&values);
+    if shape.first() != Some(&labels.len()) {
+        return Err(PyValueError::new_err(format!(
+            "The values of the shape {shape:?} have no row per label of the {} labels.",
+            labels.len()
+        )));
+    }
+    let index = py
+        .detach(|| local_index(&record, &labels, &flat, dim))
+        .map_err(sampling_error)?;
+    let mut indices_shape = vec![index.parameters.len()];
+    indices_shape.extend(&shape[1..]);
+    let answer = PyDict::new(py);
+    answer.set_item("parameters", &index.parameters)?;
+    answer.set_item("raw", shaped(py, index.raw, &indices_shape)?)?;
+    answer.set_item("normalized", shaped(py, index.normalized, &indices_shape)?)?;
+    answer.set_item("failed", index.failed)?;
+    Ok(answer)
+}
+
 /// Registers the functions and the constants of the sampling.
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SAMPLING_EPS", EPS)?;
@@ -388,6 +422,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SAMPLING_MAX_REDRAWS", MAX_REDRAWS)?;
     m.add("SAMPLING_TAIL_RISE", TAIL_RISE)?;
     m.add("SAMPLING_TAIL_POINTS", TAIL_POINTS)?;
+    m.add("SAMPLING_REFERENCE", REFERENCE)?;
+    m.add_function(wrap_pyfunction!(sampling_local_index, m)?)?;
     m.add_function(wrap_pyfunction!(sampling_ppf, m)?)?;
     m.add_function(wrap_pyfunction!(sampling_cdf, m)?)?;
     m.add_function(wrap_pyfunction!(sampling_unit, m)?)?;
