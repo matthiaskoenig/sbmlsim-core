@@ -4621,58 +4621,34 @@ var sbmlsimCore = (() => {
   function createUncertainty({ compiler } = {}) {
     if (!compiler) throw new TypeError("createUncertainty needs the compiler of createCompiler");
     const api = new Interface4(compiler);
+    const closing = new FinalizationRegistry((handle) => {
+      try {
+        api.call({ function: "propagation_close", handle });
+      } catch {
+      }
+    });
     class Propagation {
-      #request;
-      #asks = 0;
-      #tells = [];
+      #handle;
       constructor(request) {
         if (request === null || typeof request !== "object" || Array.isArray(request)) {
           throw new TypeError("Propagation(): the request is an object");
         }
         const drawn = { ...request };
         if (drawn.seed === void 0 || drawn.seed === null) drawn.seed = drawSeed2();
-        this.#request = toJson2(drawn);
-        this.#call("state");
+        this.#handle = api.call({ function: "propagation_open", request: toJson2(drawn) }).handle;
+        closing.register(this, this.#handle, this);
       }
-      /** A call of the propagation of its asks and tells, `outputs` the tells of the call. */
-      #call(operation, { tells = this.#tells, ...options } = {}) {
-        const doubles = new Doubles();
-        const encoded = tells.map(({ start, stop, outputs }) => ({
-          start,
-          stop,
-          outputs: Object.fromEntries(
-            Object.entries(outputs).map(([scenario, byOutput]) => [
-              scenario,
-              Object.fromEntries(
-                Object.entries(byOutput).map(([output, values]) => [
-                  output,
-                  doubles.vector(values, `tell(): the values of the output '${output}' of the scenario '${scenario}'`)
-                ])
-              )
-            ])
-          )
-        }));
-        const extra = {};
-        if (options.outputs !== void 0 && options.outputs !== null) extra.outputs = Array.from(options.outputs, String);
-        if (options.quantiles !== void 0 && options.quantiles !== null) {
-          extra.quantiles = doubles.vector(options.quantiles, "summary(): the quantiles");
-        }
-        if (options.level !== void 0 && options.level !== null) {
-          extra.level = { ...doubles.vector([options.level], "summary(): the level"), shape: [1] };
-        }
-        return api.call(
-          { function: "propagation", request: this.#request, asks: this.#asks, tells: encoded, operation, ...extra },
-          doubles
-        );
+      /** A call of the open propagation. */
+      #call(name, fields = {}, doubles = new Doubles()) {
+        if (this.#handle === null) throw new Error("The propagation is closed.");
+        return api.call({ function: `propagation_${name}`, handle: this.#handle, ...fields }, doubles);
       }
       /** The next ask: the draws of a block of a scenario, the pending blocks or done. */
       ask() {
         const answer = this.#call("ask");
-        if (answer.kind !== "draws") return answer;
-        this.#asks += 1;
-        return { ...answer, values: Object.fromEntries(answer.values) };
+        return answer.kind === "draws" ? { ...answer, values: Object.fromEntries(answer.values) } : answer;
       }
-      /** Tells the outputs of the draws `start..stop` in every scenario. */
+      /** Tells the outputs of the draws `start..stop` in every scenario; only they cross. */
       tell(start, stop, outputs) {
         if (!Number.isInteger(start) || !Number.isInteger(stop) || start < 0 || stop < 0) {
           throw new TypeError("tell(): start and stop are draws, integers which are not negative");
@@ -4680,13 +4656,33 @@ var sbmlsimCore = (() => {
         if (outputs === null || typeof outputs !== "object") {
           throw new TypeError("tell(): the outputs are an object of the scenarios");
         }
-        const tell = { start, stop, outputs };
-        this.#call("state", { tells: [...this.#tells, tell] });
-        this.#tells.push(tell);
+        const doubles = new Doubles();
+        const encoded = Object.fromEntries(
+          Object.entries(outputs).map(([scenario, byOutput]) => {
+            if (byOutput === null || typeof byOutput !== "object") {
+              throw new TypeError(`tell(): the outputs of the scenario '${scenario}' are an object of the outputs`);
+            }
+            return [
+              scenario,
+              Object.fromEntries(
+                Object.entries(byOutput).map(([output, values]) => [
+                  output,
+                  doubles.vector(values, `tell(): the values of the output '${output}' of the scenario '${scenario}'`)
+                ])
+              )
+            ];
+          })
+        );
+        this.#call("tell", { start, stop, outputs: encoded }, doubles);
       }
       /** The summaries of the outputs with their Monte Carlo errors, a row each. */
       summary({ outputs, quantiles, level } = {}) {
-        return this.#call("summary", { outputs, quantiles, level });
+        const doubles = new Doubles();
+        const fields = {};
+        if (outputs !== void 0 && outputs !== null) fields.names = Array.from(outputs, String);
+        if (quantiles !== void 0 && quantiles !== null) fields.quantiles = doubles.vector(quantiles, "summary(): the quantiles");
+        if (level !== void 0 && level !== null) fields.level = doubles.vector([level], "summary(): the level");
+        return this.#call("summary", fields, doubles);
       }
       /** The report of the hypotheses, a row each. */
       report() {
@@ -4712,13 +4708,22 @@ var sbmlsimCore = (() => {
       get outputs() {
         return this.#call("state").outputs;
       }
+      /** Drops the propagation from the module; a later call throws. */
+      close() {
+        if (this.#handle === null) return;
+        closing.unregister(this);
+        api.call({ function: "propagation_close", handle: this.#handle });
+        this.#handle = null;
+      }
     }
-    const uncertainMoments = (distribution, unit = null) => {
+    const uncertainMoments = (distribution, unit = null, { warn = (message) => console.warn(message) } = {}) => {
       if (distribution === null || typeof distribution !== "object") {
         throw new TypeError("uncertainMoments(): the distribution is an object of its to_dict");
       }
       if (unit !== null && typeof unit !== "string") throw new TypeError("uncertainMoments(): the unit is a string");
-      return api.call({ function: "uncertain_moments", distribution: toJson2(distribution), unit });
+      const { moments, warnings } = api.call({ function: "uncertain_moments", distribution: toJson2(distribution), unit });
+      if (typeof warn === "function") for (const warning of warnings) warn(warning);
+      return moments;
     };
     Object.defineProperty(uncertainMoments, "name", { value: "uncertainMoments" });
     const constants = api.call({ function: "uncertainty_constants" });

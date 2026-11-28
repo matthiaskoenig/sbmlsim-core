@@ -432,6 +432,17 @@ fn an_adaptive_propagation_without_draws_which_did_not_fail_is_refused() {
         "The output 'y' of the scenario 'default' has no draw which did not fail, see the \
          attribute 'errors' of its result."
     );
+    // the refused first tell is not kept, its outputs neither: another tell of the block is
+    assert!(propagation.outputs().is_empty());
+    let told = vec![(
+        "default".to_owned(),
+        vec![
+            ("y".to_owned(), (0..8).map(f64::from).collect()),
+            ("z".to_owned(), vec![1.0; 8]),
+        ],
+    )];
+    propagation.tell(0, 8, &told).unwrap();
+    assert_eq!(propagation.outputs(), ["y", "z"]);
 }
 
 #[test]

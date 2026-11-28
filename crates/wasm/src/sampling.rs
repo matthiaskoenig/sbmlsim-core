@@ -20,11 +20,22 @@
 //! "values": <name>}`. Every number of JavaScript is a double, so an integer of the JSON of a
 //! distribution is read as a float (python writes the float `1.0` into a message, the int `1`).
 //!
+//! The propagation of uncertainty (`propagation/1`, `js/uncertainty.mjs`) keeps its state in
+//! the module between the calls of a page: `propagation_open` (`{request}`) gives the handle of
+//! a new propagation, `propagation_ask`, `propagation_tell` (`{handle, start, stop, outputs}`,
+//! the outputs of one block as doubles), `propagation_state`, `propagation_summary` (`{handle,
+//! names, quantiles, level}`) and `propagation_report` work on it, and `propagation_close` drops
+//! it; a call carries only its own outputs, so a propagation of many blocks costs the page what
+//! it costs natively. `uncertain_moments` (`{distribution, unit}`) and `uncertainty_constants`
+//! are calls of their own.
+//!
 //! The call writes four words to `out`: for a result 1 and the JSON of the answer and the bytes
 //! of its doubles in the same form (a tuple of python an array, a dictionary of a distribution
 //! its JSON); for an error 0 and the JSON of `{"kind": <the class of the exception of python>,
 //! "message": ...}` and no values. The kind of a request the binding cannot read is
 //! `TypeError`. `{"function": "constants"}` gives the constants of `sbmlsim_core.sampling`.
+
+use std::cell::RefCell;
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -40,9 +51,10 @@ use sbmlsim_sampling::fit::{TAIL_POINTS, TAIL_RISE, draw_profile, profile_densit
 use sbmlsim_sampling::iman_conover::MAX_REDRAWS;
 use sbmlsim_sampling::local::{REFERENCE, local_index};
 use sbmlsim_sampling::propagation::{
-    Ask, DESIGNS, MARGIN, N_MAX, N_START, PROPAGATION_CONTRACT, QUANTILES, REL_TOL, Tell, replay,
+    Ask, DESIGNS, MARGIN, N_MAX, N_START, PROPAGATION_CONTRACT, Propagation, QUANTILES, REL_TOL,
+    Tell,
 };
-use sbmlsim_sampling::uncertain::{MAX_INTERVALS, RTOL, moments};
+use sbmlsim_sampling::uncertain::{MAX_INTERVALS, RTOL, WARN_TOLERANCE, moments};
 use sbmlsim_sampling::{Datum, Distribution, EPS, Number, SamplingError};
 
 pub use crate::doubles::{Answer, Failure};
@@ -215,58 +227,217 @@ fn doubles_of(v: &Values, datum: &Datum, what: &str) -> Result<Vec<f64>, Failure
     Ok(v.vector(&Doubles { at, shape })?.to_vec())
 }
 
-/// The tells of a replay of JavaScript: `[{start, stop, outputs: {scenario: {output:
-/// doubles}}}]`, in the order of the dictionaries.
-fn tells_of(v: &Values, datum: Option<&Datum>) -> Result<Vec<Tell>, Failure> {
-    let items = match datum {
-        None | Some(Datum::Null) => return Ok(Vec::new()),
-        Some(Datum::List(items)) => items,
-        Some(other) => {
-            return Err(type_error(format!(
-                "the tells are a list, not {}",
-                other.repr()
-            )));
-        }
-    };
+/// A tell of JavaScript: `{start, stop, outputs: {scenario: {output: doubles}}}`, in the order
+/// of the dictionaries.
+fn tell_of(v: &Values, tell: &Datum) -> Result<Tell, Failure> {
     let index = |datum: Option<&Datum>, what: &str| match datum {
         Some(Datum::Int(i)) => {
             usize::try_from(*i).map_err(|_| type_error(format!("a negative {what}")))
         }
         _ => Err(type_error(format!("the {what} of a tell is an integer"))),
     };
-    items
+    let start = index(tell.get("start"), "start")?;
+    let stop = index(tell.get("stop"), "stop")?;
+    let Some(Datum::Map(scenarios)) = tell.get("outputs") else {
+        return Err(type_error(
+            "the outputs of a tell are an object of the scenarios",
+        ));
+    };
+    let outputs = scenarios
         .iter()
-        .map(|tell| {
-            let start = index(tell.get("start"), "start")?;
-            let stop = index(tell.get("stop"), "stop")?;
-            let Some(Datum::Map(scenarios)) = tell.get("outputs") else {
-                return Err(type_error(
-                    "the outputs of a tell are an object of the scenarios",
-                ));
+        .map(|(scenario, by_output)| {
+            let Datum::Map(by_output) = by_output else {
+                return Err(type_error(format!(
+                    "the outputs of the scenario '{scenario}' are an object of the outputs"
+                )));
             };
-            let outputs = scenarios
+            let values = by_output
                 .iter()
-                .map(|(scenario, by_output)| {
-                    let Datum::Map(by_output) = by_output else {
-                        return Err(type_error(format!(
-                            "the outputs of the scenario '{scenario}' are an object of the outputs"
-                        )));
-                    };
-                    let values = by_output
-                        .iter()
-                        .map(|(output, values)| {
-                            Ok((
-                                output.clone(),
-                                doubles_of(v, values, "the values of an output")?,
-                            ))
-                        })
-                        .collect::<Result<Vec<_>, Failure>>()?;
-                    Ok((scenario.clone(), values))
+                .map(|(output, values)| {
+                    Ok((
+                        output.clone(),
+                        doubles_of(v, values, "the values of an output")?,
+                    ))
                 })
                 .collect::<Result<Vec<_>, Failure>>()?;
-            Ok((start, stop, outputs))
+            Ok((scenario.clone(), values))
         })
-        .collect()
+        .collect::<Result<Vec<_>, Failure>>()?;
+    Ok((start, stop, outputs))
+}
+
+thread_local! {
+    /// The open propagations of a page, by their handle, their index: a page keeps its
+    /// propagation in the module between its calls, so a call carries only its own outputs.
+    static PROPAGATIONS: RefCell<Vec<Option<Propagation>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The fields every call of a propagation may have.
+const PROPAGATION_FIELDS: [&str; 9] = [
+    "function",
+    "request",
+    "handle",
+    "start",
+    "stop",
+    "outputs",
+    "quantiles",
+    "level",
+    "names",
+];
+
+/// Runs a call `propagation_*` of an open propagation, see the module: `open` gives the handle
+/// of a new propagation, `ask`, `tell`, `state`, `summary` and `report` work on it and `close`
+/// drops it.
+fn propagation_call(function: &str, ordered: &Datum, v: &Values) -> Result<Answer, Failure> {
+    let Datum::Map(entries) = ordered else {
+        return Err(type_error(format!(
+            "{function}(): the request is an object"
+        )));
+    };
+    if let Some((key, _)) = entries
+        .iter()
+        .find(|(key, _)| !PROPAGATION_FIELDS.contains(&key.as_str()))
+    {
+        return Err(type_error(format!("{function}() has no argument {key:?}")));
+    }
+    let field = |name: &str| ordered.get(name).filter(|d| !matches!(d, Datum::Null));
+    let mut out = Out::default();
+    if function == "propagation_open" {
+        let request = propagation_request(field("request").cloned().unwrap_or(Datum::Null));
+        let propagation = Propagation::open(&request)?;
+        let handle = PROPAGATIONS.with(|all| {
+            let mut all = all.borrow_mut();
+            match all.iter().position(Option::is_none) {
+                Some(free) => {
+                    all[free] = Some(propagation);
+                    free
+                }
+                None => {
+                    all.push(Some(propagation));
+                    all.len() - 1
+                }
+            }
+        });
+        return Ok(Answer {
+            json: json!({ "handle": handle }).to_string(),
+            values: Vec::new(),
+        });
+    }
+    let handle = match field("handle") {
+        Some(Datum::Int(h)) => usize::try_from(*h)
+            .map_err(|_| type_error(format!("{function}(): a handle is not negative")))?,
+        _ => {
+            return Err(type_error(format!(
+                "{function}(): the handle is an integer"
+            )));
+        }
+    };
+    if function == "propagation_close" {
+        PROPAGATIONS.with(|all| {
+            if let Some(slot) = all.borrow_mut().get_mut(handle) {
+                *slot = None;
+            }
+        });
+        return Ok(Answer {
+            json: "null".to_owned(),
+            values: Vec::new(),
+        });
+    }
+    PROPAGATIONS.with(|all| {
+        let mut all = all.borrow_mut();
+        let propagation = all
+            .get_mut(handle)
+            .and_then(Option::as_mut)
+            .ok_or_else(|| {
+                Failure::from(SamplingError::value(format!(
+                    "There is no open propagation {handle}, it was closed."
+                )))
+            })?;
+        match function {
+            "propagation_ask" => {
+                let json = match propagation.ask()? {
+                    Ask::Draws(draws) => json!({
+                        "kind": "draws",
+                        "scenario": draws.scenario,
+                        "start": draws.start,
+                        "stop": draws.stop,
+                        "values": quantities_json(&mut out, draws.values),
+                    }),
+                    Ask::Pending(blocks) => json!({"kind": "pending", "blocks": blocks}),
+                    Ask::Done => json!({"kind": "done"}),
+                };
+                Ok(Answer {
+                    json: json.to_string(),
+                    values: out.0,
+                })
+            }
+            "propagation_tell" => {
+                let (start, stop, outputs) = tell_of(v, ordered)?;
+                propagation.tell(start, stop, &outputs)?;
+                Ok(Answer {
+                    json: "null".to_owned(),
+                    values: Vec::new(),
+                })
+            }
+            "propagation_state" => {
+                let texts = |items: &[String]| {
+                    Datum::List(items.iter().cloned().map(Datum::Text).collect())
+                };
+                let state = Datum::Map(vec![
+                    ("n".into(), Datum::Int(propagation.n() as i128)),
+                    ("outputs".into(), texts(propagation.outputs())),
+                    ("warnings".into(), texts(propagation.warnings())),
+                    (
+                        "rounds".into(),
+                        Datum::List(propagation.rounds().iter().map(|r| r.to_datum()).collect()),
+                    ),
+                    ("record".into(), propagation.record()),
+                ]);
+                ordered_answer(out, &state)
+            }
+            "propagation_summary" => {
+                let names = match field("names") {
+                    None => None,
+                    Some(Datum::List(names)) => Some(
+                        names
+                            .iter()
+                            .map(|n| match n {
+                                Datum::Text(t) => Ok(t.clone()),
+                                _ => Err(type_error("summary(): an output is a string")),
+                            })
+                            .collect::<Result<Vec<_>, _>>()?,
+                    ),
+                    Some(_) => return Err(type_error("summary(): the outputs are a list")),
+                };
+                let quantiles = match field("quantiles") {
+                    None => QUANTILES.to_vec(),
+                    Some(d) => doubles_of(v, d, "the quantiles")?,
+                };
+                let level = match field("level") {
+                    None => 0.95,
+                    Some(d) => doubles_of(v, d, "the level")?
+                        .first()
+                        .copied()
+                        .unwrap_or(0.95),
+                };
+                let rows = propagation.summary(names.as_deref(), &quantiles, level)?;
+                ordered_answer(
+                    out,
+                    &Datum::List(rows.iter().map(|r| r.to_datum()).collect()),
+                )
+            }
+            "propagation_report" => {
+                let rows = propagation.report()?;
+                ordered_answer(
+                    out,
+                    &Datum::List(rows.iter().map(|r| r.to_datum()).collect()),
+                )
+            }
+            other => Err(type_error(format!(
+                "sbmlsim_core.sampling has no function {other:?}"
+            ))),
+        }
+    })
 }
 
 /// A value of the answer of a propagation for JavaScript: every float a double of the answer
@@ -453,20 +624,6 @@ struct DrawProfile {
 struct Moments {
     distribution: Datum,
     unit: Option<String>,
-}
-
-/// The fields of a call of a propagation, read again as an ordered datum.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code)]
-struct PropagationArgument {
-    request: Datum,
-    asks: Option<Datum>,
-    tells: Option<Datum>,
-    operation: String,
-    outputs: Option<Datum>,
-    quantiles: Option<Datum>,
-    level: Option<Datum>,
 }
 
 /// Runs a function of `sbmlsim_core.sampling`: the request, its JSON and the bytes of its
@@ -666,102 +823,22 @@ pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
             "MARGIN": out.number(MARGIN),
             "MOMENTS_RTOL": out.number(RTOL),
             "MOMENTS_MAX_INTERVALS": MAX_INTERVALS,
+            "MOMENTS_WARN_TOLERANCE": out.number(WARN_TOLERANCE),
         }),
         "uncertain_moments" => {
             let a: Moments = arguments(function, request)?;
-            let (mean, sd) = moments(&distribution(&a.distribution)?, a.unit.as_deref())?;
-            json!([out.number(mean), out.number(sd)])
+            let found = moments(&distribution(&a.distribution)?, a.unit.as_deref())?;
+            json!({
+                "moments": [out.number(found.mean), out.number(found.sd)],
+                "warnings": found.warnings,
+            })
         }
-        "propagation" => {
+        name if name.starts_with("propagation_") => {
             // the request read again as a datum, which keeps the order of its dictionaries (the
             // outputs of the first tell are the order of the summary)
-            let _: PropagationArgument = arguments(function, request)?;
             let ordered: Datum = serde_json::from_slice(bytes_of_request)
-                .map_err(|error| type_error(format!("propagation(): {error}")))?;
-            let field = |name: &str| ordered.get(name).filter(|d| !matches!(d, Datum::Null));
-            let asks = match field("asks") {
-                None => 0,
-                Some(Datum::Int(n)) => usize::try_from(*n)
-                    .map_err(|_| type_error("propagation(): asks is not negative"))?,
-                Some(_) => return Err(type_error("propagation(): asks is an integer")),
-            };
-            let tells = tells_of(&v, field("tells"))?;
-            let request = propagation_request(field("request").cloned().unwrap_or(Datum::Null));
-            let mut propagation = replay(&request, asks, &tells)?;
-            match field("operation").and_then(|d| match d {
-                Datum::Text(t) => Some(t.as_str()),
-                _ => None,
-            }) {
-                Some("ask") => match propagation.ask()? {
-                    Ask::Draws(draws) => json!({
-                        "kind": "draws",
-                        "scenario": draws.scenario,
-                        "start": draws.start,
-                        "stop": draws.stop,
-                        "values": quantities_json(&mut out, draws.values),
-                    }),
-                    Ask::Pending(blocks) => json!({"kind": "pending", "blocks": blocks}),
-                    Ask::Done => json!({"kind": "done"}),
-                },
-                Some("state") => {
-                    let texts = |items: &[String]| {
-                        Datum::List(items.iter().cloned().map(Datum::Text).collect())
-                    };
-                    let state = Datum::Map(vec![
-                        ("n".into(), Datum::Int(propagation.n() as i128)),
-                        ("outputs".into(), texts(propagation.outputs())),
-                        ("warnings".into(), texts(propagation.warnings())),
-                        (
-                            "rounds".into(),
-                            Datum::List(
-                                propagation.rounds().iter().map(|r| r.to_datum()).collect(),
-                            ),
-                        ),
-                        ("record".into(), propagation.record()),
-                    ]);
-                    return ordered_answer(out, &state);
-                }
-                Some("summary") => {
-                    let outputs = match field("outputs") {
-                        None => None,
-                        Some(Datum::List(names)) => Some(
-                            names
-                                .iter()
-                                .map(|n| match n {
-                                    Datum::Text(t) => Ok(t.clone()),
-                                    _ => Err(type_error("summary(): an output is a string")),
-                                })
-                                .collect::<Result<Vec<_>, _>>()?,
-                        ),
-                        Some(_) => return Err(type_error("summary(): the outputs are a list")),
-                    };
-                    let quantiles = match field("quantiles") {
-                        None => QUANTILES.to_vec(),
-                        Some(d) => doubles_of(&v, d, "the quantiles")?,
-                    };
-                    let level = match field("level") {
-                        None => 0.95,
-                        Some(d) => doubles_of(&v, d, "the level")?
-                            .first()
-                            .copied()
-                            .unwrap_or(0.95),
-                    };
-                    let rows = propagation.summary(outputs.as_deref(), &quantiles, level)?;
-                    let rows = Datum::List(rows.iter().map(|r| r.to_datum()).collect());
-                    return ordered_answer(out, &rows);
-                }
-                Some("report") => {
-                    let rows = propagation.report()?;
-                    let rows = Datum::List(rows.iter().map(|r| r.to_datum()).collect());
-                    return ordered_answer(out, &rows);
-                }
-                other => {
-                    return Err(type_error(format!(
-                        "propagation(): the operation {other:?} is none of ask, state, summary \
-                         and report"
-                    )));
-                }
-            }
+                .map_err(|error| type_error(format!("{name}(): {error}")))?;
+            return propagation_call(name, &ordered, &v);
         }
         _ => {
             return Err(type_error(format!(

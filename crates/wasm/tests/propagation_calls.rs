@@ -1,7 +1,8 @@
 //! The propagation (`propagation/1`) and the moments of an uncertain value of `sampling_call`
-//! natively: a page holds no propagation between its calls, so a call replays the asks and the
-//! tells it is given; the draws, the summary and the record are the ones of the crate. That the
-//! replays give what python gives is held by `js/test/uncertainty.test.mjs` on the wasm build.
+//! natively: a page keeps its propagation in the module between its calls (`propagation_open`
+//! gives its handle), so a tell carries the outputs of its block only; the draws, the summary
+//! and the record are the ones of the crate. That the propagations give what python gives is
+//! held by `js/test/uncertainty.test.mjs` on the wasm build.
 
 #![cfg(feature = "sampling")]
 
@@ -42,64 +43,72 @@ fn request() -> Value {
     })
 }
 
+/// A call of `sampling_call`: the answer as JSON and its doubles.
+fn call(body: &Value, values: &[f64]) -> (Value, Vec<f64>) {
+    let answer = sampling::call(body.to_string().as_bytes(), &bytes(values)).unwrap();
+    (
+        serde_json::from_str::<Value>(&answer.json).unwrap(),
+        answer.values,
+    )
+}
+
 #[test]
-fn a_call_replays_the_asks_and_the_tells_of_a_page() {
-    let call = |body: Value, values: &[f64]| {
-        let answer = sampling::call(body.to_string().as_bytes(), &bytes(values)).unwrap();
-        (
-            serde_json::from_str::<Value>(&answer.json).unwrap(),
-            answer.values,
-        )
-    };
-    // the second ask, of the scenario b, after one
-    let (ask, values) = call(
-        json!({"function": "propagation", "request": request(), "asks": 1, "operation": "ask"}),
+fn a_page_keeps_its_propagation_in_the_module() {
+    let (opened, _) = call(
+        &json!({"function": "propagation_open", "request": request()}),
         &[],
     );
-    assert_eq!(
-        (ask["kind"].as_str(), ask["scenario"].as_str()),
-        (Some("draws"), Some("b"))
-    );
+    let handle = opened["handle"].clone();
+    let ask = |h: &Value| call(&json!({"function": "propagation_ask", "handle": h}), &[]);
     let mut native = Propagation::open(&{
         let mut r = request();
         r["seed"] = json!(u64::MAX);
         serde_json::from_value::<Datum>(r).unwrap()
     })
     .unwrap();
-    native.ask().unwrap();
-    let Ask::Draws(draws) = native.ask().unwrap() else {
-        panic!("draws")
-    };
-    let (key, quantity) = (&ask["values"][0][0], &ask["values"][0][1]);
-    assert_eq!(key, "k");
+    // the asks of both blocks in both scenarios, the draws the ones of the crate
+    for k in 0..4 {
+        let (answer, values) = ask(&handle);
+        let Ask::Draws(draws) = native.ask().unwrap() else {
+            panic!("draws")
+        };
+        assert_eq!(answer["scenario"], draws.scenario.as_str(), "{k}");
+        let quantity = &answer["values"][0][1];
+        assert_eq!(answer["values"][0][0], "k");
+        assert_eq!(
+            doubles(&quantity["values"], &values),
+            draws.values[0].1.values.as_slice()
+        );
+    }
+    let (pending, _) = ask(&handle);
     assert_eq!(
-        doubles(&quantity["values"], &values),
-        draws.values[0].1.values.as_slice()
+        pending,
+        json!({"kind": "pending", "blocks": [[0, 8], [8, 16]]})
     );
-    // the outputs of both blocks, then the state and the summary
+    // a tell carries the outputs of its block only
     let y: Vec<f64> = (0..32).map(|k| f64::from(k) / 4.0).collect();
-    let tells = json!([
-        {"start": 0, "stop": 8, "outputs": {"a": {"y": {"at": 0, "shape": [8]}}, "b": {"y": {"at": 8, "shape": [8]}}}},
-        {"start": 8, "stop": 16, "outputs": {"a": {"y": {"at": 16, "shape": [8]}}, "b": {"y": {"at": 24, "shape": [8]}}}},
-    ]);
-    let (ask, _) = call(
-        json!({"function": "propagation", "request": request(), "asks": 4, "tells": tells, "operation": "ask"}),
-        &y,
-    );
-    assert_eq!(ask, json!({"kind": "done"}));
+    for (start, stop, at) in [(0, 8, 0), (8, 16, 16)] {
+        let (told, _) = call(
+            &json!({"function": "propagation_tell", "handle": handle, "start": start, "stop": stop,
+                    "outputs": {"a": {"y": {"at": 0, "shape": [8]}}, "b": {"y": {"at": 8, "shape": [8]}}}}),
+            &[&y[at..at + 8], &y[at + 8..at + 16]].concat(),
+        );
+        assert_eq!(told, Value::Null);
+    }
+    assert_eq!(ask(&handle).0, json!({"kind": "done"}));
     let (state, _) = call(
-        json!({"function": "propagation", "request": request(), "asks": 4, "tells": tells, "operation": "state"}),
-        &y,
+        &json!({"function": "propagation_state", "handle": handle}),
+        &[],
     );
     assert_eq!(state["n"], 16);
     assert_eq!(state["outputs"], json!(["y"]));
     // the record in the order of sbmlsim, the seed past a double the string of its digits
     assert_eq!(state["record"]["seed"], "18446744073709551615");
     let text = sampling::call(
-        json!({"function": "propagation", "request": request(), "asks": 4, "tells": tells, "operation": "state"})
+        json!({"function": "propagation_state", "handle": handle})
             .to_string()
             .as_bytes(),
-        &bytes(&y),
+        &[],
     )
     .unwrap()
     .json;
@@ -108,34 +117,57 @@ fn a_call_replays_the_asks_and_the_tells_of_a_page() {
         "{text}"
     );
     let (summary, values) = call(
-        json!({"function": "propagation", "request": request(), "asks": 4, "tells": tells, "operation": "summary", "quantiles": {"at": 32, "shape": [1]}}),
-        &[y.clone(), vec![0.5]].concat(),
+        &json!({"function": "propagation_summary", "handle": handle, "quantiles": {"at": 0, "shape": [1]}}),
+        &[0.5],
     );
     assert_eq!(summary[0]["scenario"], "a");
     assert_eq!(doubles(&summary[0]["mean"], &values), &[2.875]);
     let (report, _) = call(
-        json!({"function": "propagation", "request": request(), "asks": 4, "tells": tells, "operation": "report"}),
-        &y,
+        &json!({"function": "propagation_report", "handle": handle}),
+        &[],
     );
     assert_eq!(report[0]["hypothesis"], "P(y:b-a > 1 mg) >= 0.5");
-}
-
-#[test]
-fn a_replay_which_does_not_fit_is_refused() {
+    // a closed propagation is gone, its handle is taken by the next one
+    call(
+        &json!({"function": "propagation_close", "handle": handle}),
+        &[],
+    );
     let failure = sampling::call(
-        json!({"function": "propagation", "request": request(), "asks": 5, "operation": "ask"})
+        json!({"function": "propagation_ask", "handle": handle})
             .to_string()
             .as_bytes(),
         &[],
     )
     .unwrap_err();
     assert_eq!(failure.kind, "ValueError");
-    assert_eq!(
-        failure.message,
-        "The replay asks 5 times, the propagation has 4 asks before its next tell."
+    assert!(
+        failure.message.contains("There is no open propagation"),
+        "{}",
+        failure.message
     );
+    let (again, _) = call(
+        &json!({"function": "propagation_open", "request": request()}),
+        &[],
+    );
+    assert_eq!(again["handle"], handle);
+    call(
+        &json!({"function": "propagation_close", "handle": again["handle"]}),
+        &[],
+    );
+}
+
+#[test]
+fn a_call_which_does_not_fit_is_refused() {
     let failure = sampling::call(
-        json!({"function": "propagation", "request": request(), "operation": "other"})
+        json!({"function": "propagation_open", "request": {"scenarios": []}})
+            .to_string()
+            .as_bytes(),
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(failure.kind, "ValueError");
+    let failure = sampling::call(
+        json!({"function": "propagation_ask", "handle": 0, "other": 1})
             .to_string()
             .as_bytes(),
         &[],
@@ -153,6 +185,7 @@ fn the_moments_of_a_truncated_distribution() {
     });
     let answer = sampling::call(body.to_string().as_bytes(), &[]).unwrap();
     let json: Value = serde_json::from_str(&answer.json).unwrap();
-    let mean = doubles(&json[0], &answer.values)[0];
+    let mean = doubles(&json["moments"][0], &answer.values)[0];
+    assert_eq!(json["warnings"], json!([]));
     assert!((mean - 1.163_380_367_118_941_4).abs() < 1e-12, "{mean}");
 }

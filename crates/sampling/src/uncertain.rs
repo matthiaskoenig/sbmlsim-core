@@ -16,7 +16,7 @@
 //! [`Distribution::ppf`], the bits of sbmlsim's, whose probabilities 0 and 1 are clipped, so the
 //! integrand is finite.
 
-use sbmlsim_stats::python::python_pow;
+use sbmlsim_stats::python::{python_pow, python_repr};
 
 use crate::datum::Number;
 use crate::distributions::{Distribution, Shape, unit_factor};
@@ -27,6 +27,34 @@ pub const RTOL: f64 = 1e-13;
 
 /// The most subintervals of an integral, after which its estimate is the moment.
 pub const MAX_INTERVALS: usize = 2000;
+
+/// The tolerance of an integral which sbmlsim asked of `scipy.integrate.quad` (its `epsabs` and
+/// `epsrel`, 1.49e-8): an integral which stops at [`MAX_INTERVALS`] or at an interval which
+/// cannot be bisected with an estimated error above it gives a warning, as `quad` warns.
+pub const WARN_TOLERANCE: f64 = 1.49e-8;
+
+/// The mean and the standard deviation of a distribution, and the warnings of their integrals.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Moments {
+    /// The mean.
+    pub mean: f64,
+    /// The standard deviation.
+    pub sd: f64,
+    /// An integral which did not reach the tolerance of `quad` ([`WARN_TOLERANCE`]), with its
+    /// estimate and its error, which the host logs.
+    pub warnings: Vec<String>,
+}
+
+impl Moments {
+    /// Moments without warnings.
+    fn exact(mean: f64, sd: f64) -> Self {
+        Self {
+            mean,
+            sd,
+            warnings: Vec::new(),
+        }
+    }
+}
 
 /// The abscissae of the Kronrod rule of 21 points on `[-1, 1]`, the positive ones and 0
 /// (QUADPACK `qk21`); the odd indices are the abscissae of the Gauss rule of 10 points.
@@ -82,13 +110,13 @@ const WG: [f64; 5] = [
 /// A quantity which does not fit the unit (`The value 1.0 second does not fit the unit
 /// milligram of the value.`), one of a number which is not dimensionless, and the errors of
 /// [`Distribution::ppf`], e.g. of a relative distribution, which has no reference here.
-pub fn moments(distribution: &Distribution, unit: Option<&str>) -> Result<(f64, f64)> {
+pub fn moments(distribution: &Distribution, unit: Option<&str>) -> Result<Moments> {
     match distribution.shape() {
         Shape::Normal {
             mean: Some(mean),
             sd: Some(sd),
             ..
-        } => Ok((magnitude(mean, unit)?, magnitude(sd, unit)?)),
+        } => Ok(Moments::exact(magnitude(mean, unit)?, magnitude(sd, unit)?)),
         Shape::LogNormal {
             median: Some(median),
             cv: Some(cv),
@@ -96,9 +124,9 @@ pub fn moments(distribution: &Distribution, unit: Option<&str>) -> Result<(f64, 
             let median = magnitude(median, unit)?;
             let sigma2 = libm::log1p(python_pow(cv.value, 2)?);
             let mean = median * libm::exp(sigma2 / 2.0);
-            Ok((mean, mean * cv.value))
+            Ok(Moments::exact(mean, mean * cv.value))
         }
-        Shape::Fixed { value } => Ok((magnitude(value, unit)?, 0.0)),
+        Shape::Fixed { value } => Ok(Moments::exact(magnitude(value, unit)?, 0.0)),
         Shape::Empirical { values, unit: own } => {
             let factor = factor(own, unit)?;
             #[allow(clippy::cast_precision_loss)]
@@ -109,7 +137,7 @@ pub fn moments(distribution: &Distribution, unit: Option<&str>) -> Result<(f64, 
                 .map(|v| (v * factor - mean).powi(2))
                 .sum::<f64>()
                 / n;
-            Ok((mean, libm::sqrt(second)))
+            Ok(Moments::exact(mean, libm::sqrt(second)))
         }
         _ => {
             let value = |u: &[f64]| -> Result<Vec<f64>> {
@@ -119,7 +147,25 @@ pub fn moments(distribution: &Distribution, unit: Option<&str>) -> Result<(f64, 
             };
             let mean = integrate(&value)?;
             let second = integrate(&|u: &[f64]| Ok(value(u)?.iter().map(|v| v * v).collect()))?;
-            Ok((mean, libm::sqrt((second - mean * mean).max(0.0))))
+            let warnings = [("E[X]", mean), ("E[X^2]", second)]
+                .into_iter()
+                .filter(|(_, integral)| !integral.converged)
+                .map(|(what, integral)| {
+                    format!(
+                        "The integral of {what} of {distribution} did not reach the tolerance \
+                         {WARN_TOLERANCE:e}: its estimate {} has the estimated error {} after \
+                         {} subintervals.",
+                        python_repr(integral.value),
+                        python_repr(integral.error),
+                        integral.intervals
+                    )
+                })
+                .collect();
+            Ok(Moments {
+                mean: mean.value,
+                sd: libm::sqrt((second.value - mean.value * mean.value).max(0.0)),
+                warnings,
+            })
         }
     }
 }
@@ -223,14 +269,34 @@ fn kronrod(f: &dyn Fn(&[f64]) -> Result<Vec<f64>>, a: f64, b: f64) -> Result<Pie
     })
 }
 
+/// An integral, its estimated error, its subintervals and whether it reached the tolerance of
+/// `quad` ([`WARN_TOLERANCE`]).
+#[derive(Debug, Clone, Copy)]
+struct Integral {
+    value: f64,
+    error: f64,
+    intervals: usize,
+    converged: bool,
+}
+
 /// The integral of a function over the unit interval by the adaptive rule of the module.
-fn integrate(f: &dyn Fn(&[f64]) -> Result<Vec<f64>>) -> Result<f64> {
+fn integrate(f: &dyn Fn(&[f64]) -> Result<Vec<f64>>) -> Result<Integral> {
     let mut pieces = vec![kronrod(f, 0.0, 1.0)?];
+    let integral = |pieces: &[Piece]| {
+        let value: f64 = pieces.iter().map(|p| p.result).sum();
+        let error: f64 = pieces.iter().map(|p| p.error).sum();
+        Integral {
+            value,
+            error,
+            intervals: pieces.len(),
+            converged: error <= WARN_TOLERANCE.max(WARN_TOLERANCE * value.abs()),
+        }
+    };
     loop {
         let total: f64 = pieces.iter().map(|p| p.result).sum();
         let error: f64 = pieces.iter().map(|p| p.error).sum();
         if !total.is_finite() || error <= RTOL * total.abs() || pieces.len() >= MAX_INTERVALS {
-            return Ok(total);
+            return Ok(integral(&pieces));
         }
         // the piece of the largest error, the first of equal ones
         let worst = pieces
@@ -241,7 +307,7 @@ fn integrate(f: &dyn Fn(&[f64]) -> Result<Vec<f64>>) -> Result<f64> {
         let middle = 0.5 * (a + b);
         if !(a < middle && middle < b) {
             // the interval cannot be bisected further
-            return Ok(total);
+            return Ok(integral(&pieces));
         }
         pieces[worst] = kronrod(f, a, middle)?;
         pieces.push(kronrod(f, middle, b)?);
@@ -255,13 +321,26 @@ mod tests {
     #[test]
     fn the_rule_integrates_a_polynomial_and_a_steep_function() {
         let square = |u: &[f64]| Ok(u.iter().map(|x| x * x).collect());
-        assert!((integrate(&square).unwrap() - 1.0 / 3.0).abs() < 1e-15);
+        assert!((integrate(&square).unwrap().value - 1.0 / 3.0).abs() < 1e-15);
         // the quantile of a normal distribution near 1, a logarithmic singularity clipped
         let steep = |u: &[f64]| {
             Ok(u.iter()
                 .map(|x| -libm::log(1.0 - x.min(1.0 - 1e-12)))
                 .collect())
         };
-        assert!((integrate(&steep).unwrap() - 1.0).abs() < 1e-10);
+        assert!((integrate(&steep).unwrap().value - 1.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn an_integral_past_its_subintervals_is_reported() {
+        // 5000 alternating steps, which the subintervals cannot resolve to the tolerance of quad
+        let steps = |u: &[f64]| {
+            Ok(u.iter()
+                .map(|x| libm::fmod(libm::floor(x * 5000.0), 2.0))
+                .collect())
+        };
+        let integral = integrate(&steps).unwrap();
+        assert_eq!(integral.intervals, MAX_INTERVALS);
+        assert!(!integral.converged, "{integral:?}");
     }
 }

@@ -51,9 +51,10 @@
 //! [`Ask::Done`] ends the propagation. A tell gives the outputs of one block in every scenario,
 //! by scenario and output, a value per draw.
 //!
-//! A host which holds no propagation between its calls (a page, through the stateless calls of
-//! `compiler.wasm`) keeps the request, the number of its asks and its tells, and [`replay`]
-//! makes the propagation of them again.
+//! A host which keeps the request, the number of its asks and its tells (e.g. in a checkpoint)
+//! makes the propagation of them again with [`replay`], which counts the asks without drawing
+//! them. The points of a given `n` are drawn once, at the first ask, and kept, so the blocks of a
+//! propagation draw the cube and its copula once whatever their number.
 //!
 //! # Numbers
 //!
@@ -580,6 +581,8 @@ pub struct Propagation {
     done: bool,
     warnings: Vec<String>,
     cube: Option<Vec<f64>>,
+    /// The draws of the cube of `n`, one at most.
+    cube_draws: usize,
 }
 
 /// A field of a request, `None` where it is absent or `None`.
@@ -1302,6 +1305,7 @@ impl Propagation {
             done: false,
             warnings: Vec::new(),
             cube: None,
+            cube_draws: 0,
         })
     }
 
@@ -1461,6 +1465,7 @@ impl Propagation {
                 let mut cube = draws::unit_points(d, n, self.design, self.seed, 0)?;
                 draws::copula(&mut cube, n, d, &self.correlation)?;
                 self.cube = Some(cube);
+                self.cube_draws += 1;
             }
             let cube = self.cube.as_ref().expect("the cube was drawn");
             return Ok(cube[start * d..stop * d].to_vec());
@@ -1619,14 +1624,20 @@ impl Propagation {
                     python_str_list(&known)
                 )));
             }
-            self.names = Some(names);
         }
+        // the outputs of a first tell are the outputs of the propagation once it is kept
+        let first = self.names.is_none();
+        self.names = Some(names);
         self.blocks[index].told = Some(told);
         if self.n.is_none() && index + 1 == self.blocks.len() && !self.done {
             match self.judge(stop) {
                 Ok(round) => self.next_round(round),
                 Err(error) => {
+                    // a refused tell is not kept: its block and its outputs
                     self.blocks[index].told = None;
+                    if first {
+                        self.names = None;
+                    }
                     return Err(error);
                 }
             }
@@ -2077,6 +2088,13 @@ impl Propagation {
         self.asked
     }
 
+    /// The correlation of the normal scores of the variables, row-major in the order of the
+    /// variables: `normal_score_correlation` of sbmlsim of the covariances of the request.
+    #[must_use]
+    pub fn correlation(&self) -> &[f64] {
+        &self.correlation
+    }
+
     /// The seed.
     #[must_use]
     pub fn seed(&self) -> u64 {
@@ -2137,4 +2155,24 @@ pub fn replay(request: &Datum, asks: usize, tells: &[Tell]) -> Result<Propagatio
         )));
     }
     Ok(propagation)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cube_of_a_given_number_of_draws_is_drawn_once() {
+        let request: Datum = serde_json::from_str(
+            r#"{"scenarios": ["a", "b"], "seed": 1, "n": 4096, "block_size": 64,
+                "variables": [{"key": "k", "distribution": {"type": "Uniform", "lower": 0.0, "upper": 1.0}}]}"#,
+        )
+        .unwrap();
+        let mut propagation = Propagation::open(&request).unwrap();
+        let mut asks = 0;
+        while let Ask::Draws(_) = propagation.ask().unwrap() {
+            asks += 1;
+        }
+        assert_eq!((asks, propagation.cube_draws), (128, 1));
+    }
 }

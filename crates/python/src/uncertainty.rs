@@ -14,7 +14,7 @@ use sbmlsim_sampling::propagation::{
     Ask, DESIGNS, MARGIN, N_MAX, N_START, PROPAGATION_CONTRACT, Propagation, QUANTILES, REL_TOL,
     Told,
 };
-use sbmlsim_sampling::uncertain::{MAX_INTERVALS, RTOL, moments};
+use sbmlsim_sampling::uncertain::{MAX_INTERVALS, RTOL, WARN_TOLERANCE, moments};
 use sbmlsim_sampling::{Datum, Distribution, ErrorKind, SamplingError};
 
 /// The error of the crate as the exception sbmlsim raised, by its kind.
@@ -184,15 +184,17 @@ impl UncertaintyPropagation {
     }
 }
 
-/// The mean and the standard deviation of the distribution of an uncertain value in its unit.
+/// The mean and the standard deviation of the distribution of an uncertain value in its unit,
+/// and the warnings of an integral which did not reach the tolerance of `quad`.
 #[pyfunction]
 #[pyo3(signature = (distribution, unit = None))]
 pub(crate) fn uncertainty_moments(
     distribution: &Bound<'_, PyAny>,
     unit: Option<&str>,
-) -> PyResult<(f64, f64)> {
+) -> PyResult<(f64, f64, Vec<String>)> {
     let distribution = Distribution::from_datum(&datum(distribution)?).map_err(error)?;
-    moments(&distribution, unit).map_err(error)
+    let found = moments(&distribution, unit).map_err(error)?;
+    Ok((found.mean, found.sd, found.warnings))
 }
 
 /// Registers the class, the function and the constants of the uncertainty.
@@ -208,5 +210,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("UNCERTAINTY_MARGIN", MARGIN)?;
     m.add("UNCERTAINTY_MOMENTS_RTOL", RTOL)?;
     m.add("UNCERTAINTY_MOMENTS_MAX_INTERVALS", MAX_INTERVALS)?;
+    m.add("UNCERTAINTY_MOMENTS_WARN_TOLERANCE", WARN_TOLERANCE)?;
     Ok(())
 }

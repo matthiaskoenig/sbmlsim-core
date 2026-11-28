@@ -27,7 +27,9 @@ fn every_moment_is_the_one_of_sbmlsim() {
         let distribution =
             Distribution::from_datum(&datum(&output["to_dict"]["distribution"])).unwrap();
         let unit = output["unit"].as_str();
-        let (mean, sd) = moments(&distribution, unit).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let found = moments(&distribution, unit).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(found.warnings, Vec::<String>::new(), "{name}");
+        let (mean, sd) = (found.mean, found.sd);
         bits.extend([mean, sd]);
         let rule = &case["compare"]["default"];
         for (found, wanted) in [(mean, &output["mean"]), (sd, &output["sd"])] {
@@ -62,13 +64,14 @@ fn the_moments_of_an_empirical_and_a_fixed_distribution_are_exact() {
         &json!({"type": "Empirical", "values": [8.0, 10.0, 10.0, 12.0]}),
     ))
     .unwrap();
-    let (mean, sd) = moments(&empirical, None).unwrap();
+    let (mean, sd) = moments(&empirical, None).map(|m| (m.mean, m.sd)).unwrap();
     assert!(
         (mean - 10.0).abs() < 1e-12 && (sd - 2.0_f64.sqrt()).abs() < 1e-12,
         "{mean} {sd}"
     );
     let fixed = Distribution::from_datum(&datum(&json!({"type": "Fixed", "value": 3.0}))).unwrap();
-    assert_eq!(moments(&fixed, None).unwrap(), (3.0, 0.0));
+    let fixed = moments(&fixed, None).unwrap();
+    assert_eq!((fixed.mean, fixed.sd), (3.0, 0.0));
 }
 
 #[test]

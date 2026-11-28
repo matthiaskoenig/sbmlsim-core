@@ -31,6 +31,7 @@ of 64 bits, which the record keeps. The draws of a Sobol' and of a random design
 sbmlsim 0.56, a Latin hypercube draws from the streams of sbmlsim-core.
 """
 
+import logging
 import secrets
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -44,6 +45,9 @@ from sbmlsim_core._core import (
     UNCERTAINTY_MOMENTS_MAX_INTERVALS as MOMENTS_MAX_INTERVALS,
 )
 from sbmlsim_core._core import UNCERTAINTY_MOMENTS_RTOL as MOMENTS_RTOL
+from sbmlsim_core._core import (
+    UNCERTAINTY_MOMENTS_WARN_TOLERANCE as MOMENTS_WARN_TOLERANCE,
+)
 from sbmlsim_core._core import UNCERTAINTY_N_MAX as N_MAX
 from sbmlsim_core._core import UNCERTAINTY_N_START as N_START
 from sbmlsim_core._core import UNCERTAINTY_PROPAGATION_CONTRACT as PROPAGATION_CONTRACT
@@ -56,6 +60,7 @@ __all__ = [
     "MARGIN",
     "MOMENTS_MAX_INTERVALS",
     "MOMENTS_RTOL",
+    "MOMENTS_WARN_TOLERANCE",
     "N_MAX",
     "N_START",
     "PROPAGATION_CONTRACT",
@@ -64,6 +69,9 @@ __all__ = [
     "Propagation",
     "uncertain_moments",
 ]
+
+
+logger = logging.getLogger(__name__)
 
 
 def _plain(value: Any) -> Any:
@@ -177,7 +185,14 @@ def uncertain_moments(
         distribution: the dictionary of the distribution (`to_dict` of sbmlsim).
         unit: the unit of the uncertain value, `None` for a number.
 
+    An integral which does not reach the tolerance of `scipy.integrate.quad`
+    (`MOMENTS_WARN_TOLERANCE`) within `MOMENTS_MAX_INTERVALS` subintervals is logged as a warning
+    of the logger `sbmlsim_core.uncertainty`, as `quad` warns, and its estimate returned.
+
     Raises:
         ValueError: for a quantity which does not fit the unit, and a relative distribution.
     """
-    return uncertainty_moments(_plain(distribution), unit)
+    mean, sd, warnings = uncertainty_moments(_plain(distribution), unit)
+    for warning in warnings:
+        logger.warning("%s", warning)
+    return mean, sd

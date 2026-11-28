@@ -1687,5 +1687,8 @@ class UncertaintyPropagation:
 
 def uncertainty_moments(
     distribution: Mapping[str, Any], unit: str | None = None
-) -> tuple[float, float]:
-    """The mean and the standard deviation of a distribution in a unit (since 0.46.0)."""
+) -> tuple[float, float, list[str]]:
+    """The mean, the standard deviation and the warnings of a distribution (since 0.46.0)."""
+
+UNCERTAINTY_MOMENTS_WARN_TOLERANCE: float
+"""The tolerance of `quad` below which an integral of the moments warns (since 0.46.0)."""

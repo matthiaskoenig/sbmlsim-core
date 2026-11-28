@@ -154,6 +154,10 @@ test("the moments of every uncertain value are those of python", async () => {
     assert.equal(difference(canonical(uncertainty.uncertainMoments(...args)), entry.result), null, entry.name);
   }
   assert.equal(errors, 2);
+  // the warnings of an integral go to `warn`, none of these
+  const warnings = [];
+  uncertainty.uncertainMoments(fromFixture(FIXTURE.moments[0].args)[0], null, { warn: (m) => warnings.push(m) });
+  assert.deepEqual(warnings, []);
 });
 
 test("a propagation refuses what python refuses and keeps a seed of 64 bits", async () => {
@@ -176,4 +180,38 @@ test("a propagation refuses what python refuses and keeps a seed of 64 bits", as
   const [row] = drawn.summary({ quantiles: [0.5] });
   assert.deepEqual([row.n, row.n_failed, row["q0.5"]], [3, 1, 3]);
   assert.deepEqual(drawn.ask(), { kind: "done" });
+});
+
+test("a propagation of many blocks keeps its state in the module, a tell sends its block only", async () => {
+  const compiler = await createCompiler({ compiler: compilerWasm() });
+  const calls = [];
+  const exports = Object.assign(Object.create(null), compiler.exports, {
+    sampling_call: (request, requestLength, values, valuesLength, out) => {
+      calls.push({ requestLength, valuesLength });
+      return compiler.exports.sampling_call(request, requestLength, values, valuesLength, out);
+    },
+  });
+  const uncertainty = createUncertainty({ compiler: { ...compiler, exports } });
+  const variables = [{ key: "k", distribution: { type: "Uniform", lower: 0, upper: 1, relative: null } }];
+  const propagation = new uncertainty.Propagation({ scenarios: ["a"], variables, n: 4096, block_size: 32, seed: 5 });
+  const blocks = [];
+  for (let ask = propagation.ask(); ask.kind === "draws"; ask = propagation.ask()) blocks.push(ask);
+  assert.equal(blocks.length, 128);
+  const tells = [];
+  for (const { start, stop, values } of blocks) {
+    const before = calls.length;
+    propagation.tell(start, stop, { a: { y: values.k.values } });
+    assert.equal(calls.length, before + 1);
+    tells.push(calls.at(-1));
+  }
+  // every tell the same bytes: its 32 doubles and a request of the same length, none of the tells before
+  assert.ok(tells.every((call) => call.valuesLength === 32 * 8));
+  const lengths = tells.map((call) => call.requestLength);
+  assert.ok(Math.max(...lengths) - Math.min(...lengths) < 16, `${Math.min(...lengths)}..${Math.max(...lengths)}`);
+  assert.deepEqual(propagation.ask(), { kind: "done" });
+  const [row] = propagation.summary({ quantiles: [0.5] });
+  assert.equal(row.n, 4096);
+  propagation.close();
+  assert.throws(() => propagation.ask(), /closed/);
+  propagation.close();
 });

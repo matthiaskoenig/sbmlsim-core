@@ -24,13 +24,16 @@
 //   scenario, start, stop, values}` with the values of every variable as `{values: Float64Array,
 //   unit}`, `{kind: "pending", blocks}` or `{kind: "done"}`), `tell(start, stop, outputs)` (scenario
 //   to output to an array of its value per draw, a failed draw NaN), `summary({outputs, quantiles,
-//   level})`, `report()`, `record()`, `rounds()` and `warnings`, `n`, `outputs`. A page holds no
-//   propagation of `compiler.wasm` between its calls: the object keeps the request, the number of
-//   its asks and its tells, and every call replays them in Rust, so a call costs the judgement of
-//   every round before it. A request without a seed gets one drawn of 53 bits by
+//   level})`, `report()`, `record()`, `rounds()`, `close()` and `warnings`, `n`, `outputs`. The
+//   propagation lives in the module of `compiler.wasm` between the calls of the page (a handle of
+//   `propagation_open`), so a tell carries the outputs of its block only and a propagation of
+//   many blocks costs the page what it costs natively; `close()` drops it (a propagation which is
+//   collected without it is closed then). A request without a seed gets one drawn of 53 bits by
 //   `crypto.getRandomValues`; a seed past `Number.MAX_SAFE_INTEGER` is a `BigInt`, and so is the one
 //   of the record.
-// - `uncertainMoments(distribution, unit)` is `uncertain_moments` of python, `[mean, sd]`.
+// - `uncertainMoments(distribution, unit, {warn})` is `uncertain_moments` of python, `[mean, sd]`;
+//   an integral which does not reach the tolerance of `quad` is reported to `warn` (a function of
+//   the message, `console.warn` by default, `null` for none), as python logs it.
 // - A value python refuses throws an `UncertaintyError` with the message of python and `kind`, the
 //   class of its exception; a value of a type python refuses a `TypeError`.
 
@@ -192,11 +195,18 @@ export function createUncertainty({ compiler } = {}) {
   if (!compiler) throw new TypeError("createUncertainty needs the compiler of createCompiler");
   const api = new Interface(compiler);
 
+  // a propagation the page lets go without `close()` is closed in the module when it is collected
+  const closing = new FinalizationRegistry((handle) => {
+    try {
+      api.call({ function: "propagation_close", handle });
+    } catch {
+      // the module of a page which is gone
+    }
+  });
+
   /** A propagation of a request `propagation/1`, see the module. */
   class Propagation {
-    #request;
-    #asks = 0;
-    #tells = [];
+    #handle;
 
     constructor(request) {
       if (request === null || typeof request !== "object" || Array.isArray(request)) {
@@ -204,52 +214,24 @@ export function createUncertainty({ compiler } = {}) {
       }
       const drawn = { ...request };
       if (drawn.seed === undefined || drawn.seed === null) drawn.seed = drawSeed();
-      this.#request = toJson(drawn);
-      // the request checked as python checks it
-      this.#call("state");
+      // the request checked as python checks it, the propagation kept in the module
+      this.#handle = api.call({ function: "propagation_open", request: toJson(drawn) }).handle;
+      closing.register(this, this.#handle, this);
     }
 
-    /** A call of the propagation of its asks and tells, `outputs` the tells of the call. */
-    #call(operation, { tells = this.#tells, ...options } = {}) {
-      const doubles = new Doubles();
-      const encoded = tells.map(({ start, stop, outputs }) => ({
-        start,
-        stop,
-        outputs: Object.fromEntries(
-          Object.entries(outputs).map(([scenario, byOutput]) => [
-            scenario,
-            Object.fromEntries(
-              Object.entries(byOutput).map(([output, values]) => [
-                output,
-                doubles.vector(values, `tell(): the values of the output '${output}' of the scenario '${scenario}'`),
-              ]),
-            ),
-          ]),
-        ),
-      }));
-      const extra = {};
-      if (options.outputs !== undefined && options.outputs !== null) extra.outputs = Array.from(options.outputs, String);
-      if (options.quantiles !== undefined && options.quantiles !== null) {
-        extra.quantiles = doubles.vector(options.quantiles, "summary(): the quantiles");
-      }
-      if (options.level !== undefined && options.level !== null) {
-        extra.level = { ...doubles.vector([options.level], "summary(): the level"), shape: [1] };
-      }
-      return api.call(
-        { function: "propagation", request: this.#request, asks: this.#asks, tells: encoded, operation, ...extra },
-        doubles,
-      );
+    /** A call of the open propagation. */
+    #call(name, fields = {}, doubles = new Doubles()) {
+      if (this.#handle === null) throw new Error("The propagation is closed.");
+      return api.call({ function: `propagation_${name}`, handle: this.#handle, ...fields }, doubles);
     }
 
     /** The next ask: the draws of a block of a scenario, the pending blocks or done. */
     ask() {
       const answer = this.#call("ask");
-      if (answer.kind !== "draws") return answer;
-      this.#asks += 1;
-      return { ...answer, values: Object.fromEntries(answer.values) };
+      return answer.kind === "draws" ? { ...answer, values: Object.fromEntries(answer.values) } : answer;
     }
 
-    /** Tells the outputs of the draws `start..stop` in every scenario. */
+    /** Tells the outputs of the draws `start..stop` in every scenario; only they cross. */
     tell(start, stop, outputs) {
       if (!Number.isInteger(start) || !Number.isInteger(stop) || start < 0 || stop < 0) {
         throw new TypeError("tell(): start and stop are draws, integers which are not negative");
@@ -257,14 +239,34 @@ export function createUncertainty({ compiler } = {}) {
       if (outputs === null || typeof outputs !== "object") {
         throw new TypeError("tell(): the outputs are an object of the scenarios");
       }
-      const tell = { start, stop, outputs };
-      this.#call("state", { tells: [...this.#tells, tell] });
-      this.#tells.push(tell);
+      const doubles = new Doubles();
+      const encoded = Object.fromEntries(
+        Object.entries(outputs).map(([scenario, byOutput]) => {
+          if (byOutput === null || typeof byOutput !== "object") {
+            throw new TypeError(`tell(): the outputs of the scenario '${scenario}' are an object of the outputs`);
+          }
+          return [
+            scenario,
+            Object.fromEntries(
+              Object.entries(byOutput).map(([output, values]) => [
+                output,
+                doubles.vector(values, `tell(): the values of the output '${output}' of the scenario '${scenario}'`),
+              ]),
+            ),
+          ];
+        }),
+      );
+      this.#call("tell", { start, stop, outputs: encoded }, doubles);
     }
 
     /** The summaries of the outputs with their Monte Carlo errors, a row each. */
     summary({ outputs, quantiles, level } = {}) {
-      return this.#call("summary", { outputs, quantiles, level });
+      const doubles = new Doubles();
+      const fields = {};
+      if (outputs !== undefined && outputs !== null) fields.names = Array.from(outputs, String);
+      if (quantiles !== undefined && quantiles !== null) fields.quantiles = doubles.vector(quantiles, "summary(): the quantiles");
+      if (level !== undefined && level !== null) fields.level = doubles.vector([level], "summary(): the level");
+      return this.#call("summary", fields, doubles);
     }
 
     /** The report of the hypotheses, a row each. */
@@ -296,14 +298,24 @@ export function createUncertainty({ compiler } = {}) {
     get outputs() {
       return this.#call("state").outputs;
     }
+
+    /** Drops the propagation from the module; a later call throws. */
+    close() {
+      if (this.#handle === null) return;
+      closing.unregister(this);
+      api.call({ function: "propagation_close", handle: this.#handle });
+      this.#handle = null;
+    }
   }
 
-  const uncertainMoments = (distribution, unit = null) => {
+  const uncertainMoments = (distribution, unit = null, { warn = (message) => console.warn(message) } = {}) => {
     if (distribution === null || typeof distribution !== "object") {
       throw new TypeError("uncertainMoments(): the distribution is an object of its to_dict");
     }
     if (unit !== null && typeof unit !== "string") throw new TypeError("uncertainMoments(): the unit is a string");
-    return api.call({ function: "uncertain_moments", distribution: toJson(distribution), unit });
+    const { moments, warnings } = api.call({ function: "uncertain_moments", distribution: toJson(distribution), unit });
+    if (typeof warn === "function") for (const warning of warnings) warn(warning);
+    return moments;
   };
   Object.defineProperty(uncertainMoments, "name", { value: "uncertainMoments" });
 
