@@ -1,5 +1,6 @@
 // The units of pint in a JavaScript host (since 0.45.0): unit expressions parsed, their factors
-// to the root units and their dimensions, and the factors between two units.
+// to the root units and their dimensions, the factors between two units and conversions, a
+// temperature with an offset (`degC`) affinely as pint converts it (since 0.45.2).
 //
 // Plain ECMAScript without dependencies and without APIs of Node, so it runs in browsers as well:
 //
@@ -7,6 +8,7 @@
 //   import { createUnits, UnitError } from "sbmlsim-core/units";
 //   const units = await createUnits(await createCompiler({ compiler: compilerWasm }));
 //   units.factor("mg/min", "g/hr"); // 0.06
+//   units.convert([37], "degC", "kelvin"); // Float64Array [310.15]
 //   units.parse("mg/l"); // { factor: 0.9999999999999999, dimensions: { "[length]": -3, "[mass]": 1 } }
 //   units.define("IU_insulin", "0.0347 * mg");
 //   units.convert([1, 2], "hr", "min"); // Float64Array [60, 120]
@@ -16,8 +18,8 @@
 //   units.close();
 //
 // The registry is the Rust of `sbmlsim-units` in `compiler.wasm` (the calls `units_open`,
-// `units_define`, `units_parse`, `units_factor`, `units_with_model_units`, `units_unit_of` and
-// `units_close` of `crates/wasm/src/units.rs`),
+// `units_define`, `units_parse`, `units_factor`, `units_convert`, `units_with_model_units`,
+// `units_unit_of` and `units_close` of `crates/wasm/src/units.rs`),
 // the registry of python (`sbmlsim_core.units`) and of the scan planner, so a page converts with
 // the numbers of pint as sbmlsim does.
 
@@ -30,14 +32,16 @@ const UNITS_EXPORTS = [
   "units_define",
   "units_parse",
   "units_factor",
+  "units_convert",
   "units_with_model_units",
   "units_unit_of",
   "units_close",
 ];
 
 /**
- * A unit expression which is no unit, a unit with an offset (`degC`), two units of other
- * dimensions, whose message names both, or a unit defined again with another value.
+ * A unit expression which is no unit, a temperature with an offset (`degC`) where it has no
+ * factor, two units of other dimensions, whose message names both, or a unit defined again with
+ * another value.
  */
 export class UnitError extends Error {
   constructor(message) {
@@ -125,7 +129,9 @@ class Units {
   }
 
   /**
-   * Values converted from the unit `from` into the unit `to`, each multiplied by the factor.
+   * Values converted from the unit `from` into the unit `to`: each multiplied by the factor, or
+   * affinely as pint converts a quantity when either unit is a temperature with an offset alone
+   * (`[37]` in `degC` into `kelvin` is `[310.15]`), which has no factor.
    *
    * @param {ArrayLike<number>} values
    * @param {string} from
@@ -134,8 +140,14 @@ class Units {
    * @throws {UnitError}
    */
   convert(values, from, to) {
-    const factor = this.factor(from, to);
-    return Float64Array.from(values, (value) => value * factor);
+    // a number which is not finite as the string of `Number`, which JSON has no number for
+    const written = Array.from(values, (value) => {
+      const x = Number(value);
+      return Number.isFinite(x) ? x : String(x);
+    });
+    const request = JSON.stringify({ from: String(from), to: String(to), values: written });
+    const answer = JSON.parse(this.call("units_convert", request)).values;
+    return Float64Array.from(answer, number);
   }
 
   /**

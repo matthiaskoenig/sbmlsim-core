@@ -12,14 +12,17 @@ registry = units.Registry()
 registry.factor("mg/min", "g/hr")  # 0.06
 registry.parse("mg/l")  # (0.9999999999999999, {"[length]": -3.0, "[mass]": 1.0})
 registry.convert([1.0, 2.0], "hr", "min")  # array([ 60., 120.])
+registry.convert([37.0], "degC", "kelvin")  # array([310.15])
 registry.define("IU_insulin", "0.0347 * mg")
 model = registry.with_model_units(unit_ids={"mg_per_min": "mg/min"})
 model.factor("mg_per_min/kg", "mg/min/kg")  # 1.0
 ```
 
-Two units of other dimensions, a unit with an offset (`degC`), a name the registry does not
-know and a unit defined again with another value raise `UnitError`. See the page Units of the
-documentation.
+A temperature with an offset (`degC`, `degF`) alone converts affinely with `convert`, as pint
+converts a quantity of it (since 0.45.2), and has no factor; in a product, a quotient or a power
+it is a temperature difference (`degC/min`), which has one. Two units of other dimensions, a
+temperature with an offset where it has no factor, a name the registry does not know and a unit
+defined again with another value raise `UnitError`. See the page Units of the documentation.
 """
 
 from sbmlsim_core._core import UnitError

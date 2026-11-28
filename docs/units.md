@@ -8,6 +8,7 @@ The units of sbmlsim are those of [pint](https://pint.readthedocs.io), its regis
 | factor and dimensions | `parse(expr)` | `parse(expr)` | `parse(expr)` |
 | conversion factor | `factor(from, to)` | `factor(from_, to)` | `factor(from, to)` |
 | values converted | `convert(&mut values, from, to)` | `convert(values, from_, to)` | `convert(values, from, to)` |
+| units of the host expanded | `builtin_named(expr)` | - | - |
 | a unit defined | `define(name, expr)` | `define(name, expr)` | `define(name, expr)` |
 | the units of a model | `with_model_units(&units, &unit_ids)` | `with_model_units(units, unit_ids)` | `withModelUnits({ units, unitIds })` |
 | the unit of an entity | `unit_of(id)` | `unit_of(id)` | `unitOf(id)` |
@@ -77,6 +78,8 @@ registry.define("IU_insulin", "0.045 * mg")  # UnitError: defined as '0.0347 * m
 
 A name which is a unit already, also under a prefix or as a plural (`mg`, `hours`), is refused unless the expression gives it the same factor and dimensions.
 
+`builtin_named(expression)` (Rust) is the expression with every unit a caller defined replaced by its definition, down to the builtin units, as pint names them: `milliIU_insulin/ml` with `IU_insulin = 0.0347 * mg` is `milligram / milliliter`. The scan planner analyses a PK observable of a unit of the host in this expansion, since the kernel of pkpdutils reads builtin units only ([Scans](scan.md)).
+
 ## The units of a model
 
 `with_model_units(units, unit_ids)` is a copy of the registry with the units of a model: `units` the unit expressions of its entities by id (the `units` of its `model/2` description, which `unit_of(id)` gives), `unit_ids` its unit definitions, an id with its expression. A unit id names a unit in every expression the copy parses, replaced by its expression as a whole and only once, as `UnitsInformation.quantity` of sbmlsim does:
@@ -90,6 +93,23 @@ In a page `withModelUnits({ units, unitIds })` gives the copy, a registry of its
 
 A unit id wins over a unit of the registry of the same name, since the model defines what its id means, and an empty expression is dimensionless.
 
+## Temperatures with an offset
+
+The temperatures with an offset, `degC` (`degree_Celsius`, `°C`, `celsius`, `degreeC`) and `degF` (`degree_Fahrenheit`, `°F`, `fahrenheit`, `degreeF`), are read as pint reads them in `Quantity(value, unit)`, the path of sbmlsim for the value of a change, a pre-initialization or a dimension (since 0.45.2):
+
+- alone, an offset unit is a temperature, which `convert` converts affinely as pint converts a quantity: into its reference, `value * scale + offset`, by the factor of the references, and from the reference of the target, `(value - offset) / scale`. `37 degC` is `310.15 kelvin` and `98.6 degF` is `37.00000000000006 degC`, the bits of pint. An affine map has no factor, so `parse` and `factor` refuse a temperature alone;
+- in a product, a quotient or a power, an offset unit is a temperature difference, the unit pint names `delta_degree_Celsius` and the registry has as well (`delta_degC`, `ΔdegC`): `degC/min` is `delta_degree_Celsius / minute`, which converts into `K/min` by 1 and into `degF/min` by `1.7999999999999998`;
+- under a prefix (`mdegC`), times a number other than one (`2*degC`) and from a temperature into a temperature difference or back (`degC` into `delta_degC`), an offset unit is refused, as pint refuses it.
+
+```python
+registry.convert([37.0, 98.6], "degC", "kelvin")  # array([310.15, 371.75])
+registry.convert([98.6], "degF", "degC")  # array([37.00000000000006])
+registry.factor("degC/min", "K/hr")  # 60.0
+registry.factor("degC", "kelvin")  # UnitError: a temperature has no factor
+```
+
+`testdata/units_offset.json` holds these conversions, differences and refusals as pint computes them (`scripts/units_offset.py`, run in the environment of sbmlsim), and the tests in Rust, python and JavaScript hold the registry to their bits.
+
 ## Errors
 
-Every error names the expressions it is about: an expression which does not parse, a name the registry does not know, a power which is no integer, a number of zero or one which is not finite, two units of other dimensions (`cannot convert 'mg' ([mass]) to 'ml' ([length] ** 3)`), a unit defined again with another value, and a unit with an offset. The temperatures with an offset (`degC`, `degF`) are known to the parser and refused, naming the unit (`degree_Celsius`), since no factor converts them; `kelvin` and `degR` convert. The error is `UnitError` in Rust, `sbmlsim_core.UnitError` (a `SbmlsimCoreError`) in python and `UnitError` of `units.mjs` in JavaScript.
+Every error names the expressions it is about: an expression which does not parse, a name the registry does not know, a power which is no integer, a number of zero or one which is not finite, two units of other dimensions (`cannot convert 'mg' ([mass]) to 'ml' ([length] ** 3)`), a unit defined again with another value, and a temperature with an offset where pint refuses it or where it has no factor ([Temperatures with an offset](#temperatures-with-an-offset)), naming the unit (`degree_Celsius`). The error is `UnitError` in Rust, `sbmlsim_core.UnitError` (a `SbmlsimCoreError`) in python and `UnitError` of `units.mjs` in JavaScript.

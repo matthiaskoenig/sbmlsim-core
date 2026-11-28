@@ -12,6 +12,8 @@ import { UnitError, createUnits } from "../units.mjs";
 import { ROOT, compilerWasm } from "./helpers.mjs";
 
 const CORPUS = JSON.parse(readFileSync(path.join(ROOT, "testdata", "units_corpus.json"), "utf8"));
+// the temperatures with an offset of `sbmlsim.units.ureg` (`scripts/units_offset.py`)
+const OFFSET = JSON.parse(readFileSync(path.join(ROOT, "testdata", "units_offset.json"), "utf8"));
 
 test("every expression of the corpus is the factor and the dimensions of pint", async () => {
   const units = await createUnits(await createCompiler({ compiler: compilerWasm() }));
@@ -70,5 +72,24 @@ test("a registry with the units of a model", async () => {
   assert.equal(units.unitOf("k"), null);
   model.close();
   assert.equal(units.factor("l", "ml"), 1000);
+  units.close();
+});
+
+test("a temperature with an offset converts affinely to the bits of pint", async () => {
+  const units = await createUnits(await createCompiler({ compiler: compilerWasm() }));
+  for (const { from, to, values, converted } of OFFSET.conversions) {
+    assert.deepEqual(Array.from(units.convert(values, from, to)), converted, `${from} -> ${to}`);
+  }
+  for (const { expression, factor_to_root: factor, dimensions } of OFFSET.differences) {
+    const parsed = units.parse(expression);
+    assert.equal(parsed.factor, factor, expression);
+    assert.deepEqual(parsed.dimensions, dimensions, expression);
+  }
+  for (const { from, to } of OFFSET.refused) {
+    assert.throws(() => units.convert([1], from, to), UnitError, `${from} -> ${to}`);
+  }
+  // an affine map has no factor; values which are not finite pass through
+  assert.throws(() => units.factor("degC", "K"), /degree_Celsius/);
+  assert.deepEqual(Array.from(units.convert([37, NaN, Infinity], "degC", "K")), [310.15, NaN, Infinity]);
   units.close();
 });

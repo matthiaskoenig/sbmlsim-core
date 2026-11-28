@@ -21,7 +21,7 @@ use crate::derive::{Units, at_times, quantity_of, value_at_ones};
 use crate::error::ScanError;
 use crate::host_observables::{HostObservables, HostObserved, HostPoint};
 use crate::model::ModelInfo;
-use crate::pk::{self, DoseSpec, PkNode, PkPoint};
+use crate::pk::{self, DoseSpec, KernelUnit, PkNode, PkPoint};
 use crate::plan::{Plan, time_tolerance};
 use crate::reduce::{self, Reduced, Times, Val};
 use crate::request::{Dose, Observable};
@@ -603,6 +603,16 @@ fn compile_pk(
     model: &ModelInfo,
     plans: &[Plan],
 ) -> Result<(PkNode, Vec<(String, String)>), ScanError> {
+    // a unit the host defines is analysed in its expansion into builtin units, which the
+    // kernel reads
+    let kernel_unit = |id: &str, what: &str, unit: &str| {
+        KernelUnit::of(model.registry(), unit).map_err(|err| {
+            ScanError::units(format!(
+                "The {what} unit '{unit}' of the observable '{id}' does not convert into the \
+                 builtin units the analysis reads: {err}"
+            ))
+        })
+    };
     let unit = units.get(selection).cloned().unwrap_or_default();
     if unit.is_empty() {
         return Err(ScanError::request(format!(
@@ -633,26 +643,29 @@ fn compile_pk(
             Some(DoseSpec {
                 target: Some(target.clone()),
                 amount: 0.0,
-                unit,
+                unit: kernel_unit(id, "dose", &unit)?,
             })
         }
-        Some(Dose::Quantity { value, unit }) => Some(DoseSpec {
-            target: None,
-            amount: *value,
-            unit: model
+        Some(Dose::Quantity { value, unit }) => {
+            let named = model
                 .registry()
                 .named(unit)
                 .map_err(|err| {
                     ScanError::units(format!("The dose of the observable '{id}': {err}"))
                 })?
-                .to_string(),
-        }),
+                .to_string();
+            Some(DoseSpec {
+                target: None,
+                amount: *value,
+                unit: kernel_unit(id, "dose", &named)?,
+            })
+        }
     };
     let mut node = PkNode {
         id: id.to_string(),
         selection: selection.to_string(),
-        time_unit: units.get(TIME).cloned().unwrap_or_default(),
-        unit,
+        time_unit: kernel_unit(id, "time", &units.get(TIME).cloned().unwrap_or_default())?,
+        unit: kernel_unit(id, "timecourse", &unit)?,
         dose,
         route,
         options: pk::options_of(id, options)?,

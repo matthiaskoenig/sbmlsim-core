@@ -534,6 +534,171 @@ fn a_unit_of_the_host_converts_as_it_defines_it() {
     assert!(err.message.contains("'tablet_hctz'"), "{err}");
 }
 
+#[test]
+fn a_temperature_with_an_offset_converts_as_pint_converts_it() {
+    // a value of a change, a pre-initialization or a dimension in degC or degF converts
+    // affinely into kelvin, as `Quantity(value, unit).to(model unit)` of pint and sbmlsim 0.55
+    // do (the expected numbers are pint's bits); a temperature difference by its factor
+    let mut f = fixture("pk_oral");
+    for target in ["Mr_hctz", "PODOSE_hctz", "IVDOSE_hctz", "BW"] {
+        f.description
+            .units
+            .insert(target.to_string(), "kelvin".to_string());
+    }
+    f.description
+        .units
+        .insert("Mr_cl".to_string(), "kelvin / hour".to_string());
+    let mut request = serde_json::to_value(&f.request).unwrap();
+    request["observables"] = serde_json::json!([]);
+    request["scan"]["simulation"]["preinit_changes"] = serde_json::json!({
+        "Mr_hctz": {"value": 37.0, "unit": "degC"},
+        "Mr_cl": {"value": 2.0, "unit": "degC/min"},
+    });
+    request["scan"]["simulation"]["changes"][0]["values"] =
+        serde_json::json!({"PODOSE_hctz": {"value": 98.6, "unit": "degF"}});
+    request["scan"]["dimensions"][0]["values"] =
+        serde_json::json!({"IVDOSE_hctz": {"value": [36.6, 40.0], "unit": "degC"}});
+    let plans: sbmlsim_scan::PlanRequest = serde_json::from_value(request.clone()).unwrap();
+    let compiled =
+        sbmlsim_scan::compile_plans(&plans, Some(f.description.clone()), Vec::new()).unwrap();
+    let plan = &compiled.plans[0];
+    let preinit: BTreeMap<&str, Option<f64>> = plan
+        .plan
+        .preinit
+        .iter()
+        .map(|a| (a.target.as_str(), a.value))
+        .collect();
+    assert_eq!(preinit["Mr_hctz"], Some(310.15));
+    assert_eq!(preinit["Mr_cl"], Some(120.0));
+    assert_eq!(
+        plan.plan.events[0].assignments[0].value,
+        Some(310.150_000_000_000_03)
+    );
+    assert_eq!(plan.values[0][0].values, [309.75, 313.15]);
+    let scan: ScanRequest = serde_json::from_value(request.clone()).unwrap();
+    Scan::open(scan, f.description.clone()).unwrap();
+
+    // an offset unit under a prefix or times a number is refused, as pint refuses it
+    for unit in ["mdegC", "2*degC"] {
+        request["scan"]["simulation"]["preinit_changes"] =
+            serde_json::json!({"Mr_hctz": {"value": 37.0, "unit": unit}});
+        let scan: ScanRequest = serde_json::from_value(request.clone()).unwrap();
+        let err = Scan::open(scan, f.description.clone()).unwrap_err();
+        assert_eq!(err.kind, ScanErrorKind::Units);
+        assert!(err.message.contains("has an offset"), "{err}");
+    }
+}
+
+/// Runs the scan of `pk_oral` with a curve `cp` in `unit`, its PK with a fixed dose, and the
+/// units of the host; the variables of the result by their names.
+fn run_pk_in(
+    f: &Fixture,
+    units: &[(&str, &str)],
+    unit: &str,
+    dose: (f64, &str),
+) -> BTreeMap<String, sbmlsim_scan::Variable> {
+    let mut request = f.request.clone();
+    request.units = sbmlsim_scan::Ordered(
+        units
+            .iter()
+            .map(|(n, e)| ((*n).to_string(), (*e).to_string()))
+            .collect(),
+    );
+    request.observables = vec![
+        sbmlsim_scan::Observable::Formula {
+            id: "cp".to_string(),
+            formula: "[Cve_hctz] * Mr_hctz".to_string(),
+            unit: Some(unit.to_string()),
+        },
+        sbmlsim_scan::Observable::Pk {
+            id: "pk".to_string(),
+            selection: "cp".to_string(),
+            dose: Some(sbmlsim_scan::Dose::Quantity {
+                value: dose.0,
+                unit: dose.1.to_string(),
+            }),
+            route: Some("oral".to_string()),
+            options: None,
+            parameters: Some(vec![
+                "cmax".to_string(),
+                "auc_inf_obs".to_string(),
+                "cl_f".to_string(),
+            ]),
+        },
+    ];
+    let runtime = sbmlsim_host::Runtime::embedded().unwrap();
+    let mut instance = runtime
+        .load(&f.wasm, &f.description)
+        .unwrap()
+        .instantiate()
+        .unwrap();
+    let mut scan = Scan::open(request, f.description.clone())
+        .unwrap_or_else(|err| panic!("a PK of a curve in {unit}: {err}"));
+    run_with_host(&mut scan, &mut instance, &BTreeMap::new()).unwrap();
+    scan.result()
+        .unwrap()
+        .variables
+        .into_iter()
+        .map(|v| (v.name.clone(), v))
+        .collect()
+}
+
+#[test]
+fn a_pk_in_a_unit_of_the_host_is_analysed_in_its_expansion() {
+    // the kernel of pkpdutils reads the builtin units of pint and not a unit the host defines,
+    // so a curve or a dose in a unit of the host is analysed in its expansion into builtin
+    // units, the parameters named in them
+    let f = fixture("pk_oral");
+    let reference = run_pk_in(&f, &[], "mg/ml", (25.0, "milligram"));
+    for parameter in ["pk.cmax", "pk.auc_inf_obs", "pk.cl_f"] {
+        assert!(reference[parameter].values.iter().all(|x| x.is_finite()));
+    }
+    assert_eq!(reference["pk.cmax"].unit, "milligram / milliliter");
+
+    // a unit of the host of the factor one and a dose in tablets: the bits of the builtin units
+    let host = run_pk_in(
+        &f,
+        &[("IU_x", "1 * mg"), ("tablet_hctz", "25 * mg")],
+        "IU_x/ml",
+        (1.0, "tablet_hctz"),
+    );
+    assert_eq!(host["cp"].unit, "IU_x / milliliter");
+    for parameter in ["pk.cmax", "pk.auc_inf_obs", "pk.cl_f"] {
+        assert_eq!(
+            host[parameter].unit, reference[parameter].unit,
+            "{parameter}"
+        );
+        assert_eq!(
+            host[parameter].values, reference[parameter].values,
+            "{parameter}"
+        );
+    }
+
+    // the international unit of insulin: the values of the curve in milliIU_insulin/ml, the
+    // parameters in its expansion into mg, which agree with the builtin run within the
+    // rounding of the two conversions
+    let insulin = run_pk_in(
+        &f,
+        &[("IU_insulin", "0.0347 * mg")],
+        "milliIU_insulin/ml",
+        (25.0, "milligram"),
+    );
+    assert_eq!(insulin["cp"].unit, "milliIU_insulin / milliliter");
+    for parameter in ["pk.cmax", "pk.auc_inf_obs", "pk.cl_f"] {
+        assert_eq!(
+            insulin[parameter].unit, reference[parameter].unit,
+            "{parameter}"
+        );
+        for (a, b) in insulin[parameter]
+            .values
+            .iter()
+            .zip(&reference[parameter].values)
+        {
+            assert!((a - b).abs() <= 1e-13 * b.abs(), "{parameter}: {a} {b}");
+        }
+    }
+}
+
 /// A failure of the integration, as the engine answers it.
 fn integration_failure() -> PointError {
     PointError {
