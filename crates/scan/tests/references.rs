@@ -148,3 +148,33 @@ fn the_request_of_the_references_outputs_the_state_after_the_preinitialization_a
         "The contract of the request is 'references/0', not 'references/1'."
     );
 }
+
+#[test]
+fn the_request_of_the_references_converts_with_the_units_of_the_host() {
+    let sbml = std::fs::read_to_string(testdata().join("models/pk.xml")).unwrap();
+    let compiled = sbmlsim_compiler::compile(&sbml, &Default::default()).unwrap();
+    let request: ReferencesRequest = serde_json::from_value(json!({
+        "contract": REFERENCES_CONTRACT,
+        "targets": ["V"],
+        "changes": {"V": {"value": 3.0, "unit": "pot"}},
+        "units": {"pot": "2 * litre"},
+    }))
+    .unwrap();
+    let simulation = references_request(&request, &compiled.description).unwrap();
+    assert_eq!(simulation.preinit, [("V".to_owned(), 6.0)]);
+    // without the definition the unit is unknown to the planner
+    let mut undefined = request.clone();
+    undefined.units = Default::default();
+    let err = references_request(&undefined, &compiled.description).unwrap_err();
+    assert!(err.message.contains("pot"), "{}", err.message);
+    // a definition the registry refuses
+    let mut refused = request.clone();
+    refused.units = serde_json::from_value(json!({"pot": "2 * flagon"})).unwrap();
+    let err = references_request(&refused, &compiled.description).unwrap_err();
+    assert!(
+        err.message
+            .contains("The unit 'pot' = '2 * flagon' of the host"),
+        "{}",
+        err.message
+    );
+}

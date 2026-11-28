@@ -560,10 +560,11 @@ function referencesText(request) {
  * the simulation at the time 0, which the engine core simulates.
  *
  * @param {object|string} request `{contract: "references/1", targets, simulation, changes,
- *   settings}`, an object or its JSON text: the targets (selections of the model), the simulation
- *   whose pre-initialization counts (sbmlsim's `Simulation.to_dict()`, `Simulation(end=1)`
- *   without one), the changes of the model and the settings of the integrator (the defaults of
- *   roadrunner without them)
+ *   settings, units}`, an object or its JSON text: the targets (selections of the model), the
+ *   simulation whose pre-initialization counts (sbmlsim's `Simulation.to_dict()`,
+ *   `Simulation(end=1)` without one), the changes of the model, the settings of the integrator
+ *   (the defaults of roadrunner without them) and the units the host defines (as `units` of a
+ *   scan)
  * @param {object} options
  * @param {object} options.compiler a compiler of `compile.mjs`
  * @param {{description: object|string}} options.model the compiled model

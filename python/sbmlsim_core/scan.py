@@ -154,11 +154,12 @@ def references_request(
     """The request `simulation/1` of the references of the targets of a request `references/1`.
 
     The request is `{"contract": "references/1", "targets": [...], "simulation": ...,
-    "changes": ..., "settings": ...}`: the targets (selections of the model, `k1`, `S`,
-    `[S]`), the simulation whose pre-initialization counts (sbmlsim's `Simulation.to_dict()`,
-    `Simulation(end=1)` without one), the changes of the model (the defaults of its
-    pre-initialization) and the settings of the integrator (the defaults of roadrunner without
-    them). The request written outputs the targets at the time 0 after the pre-initialization.
+    "changes": ..., "settings": ..., "units": ...}`: the targets (selections of the model, `k1`,
+    `S`, `[S]`), the simulation whose pre-initialization counts (sbmlsim's
+    `Simulation.to_dict()`, `Simulation(end=1)` without one), the changes of the model (the
+    defaults of its pre-initialization), the settings of the integrator (the defaults of
+    roadrunner without them) and the units the host defines (name to expression, as `units` of
+    a scan). The request written outputs the targets at the time 0 after the pre-initialization.
 
     Raises `ScanError` (`kind` `request`, `units` or `unsupported`) for a request which does not
     fit the model, `'<target>' is no target of the model.` for a target which is no selection.

@@ -16,7 +16,8 @@
 //! `Simulation(end=1)` without one), `changes` (the changes of the model, sbmlsim's
 //! `AbstractModel.changes`, the defaults of the pre-initialization of the simulation) and
 //! `settings` (the settings of the integrator, the defaults of roadrunner without them; the
-//! request integrates nothing).
+//! request integrates nothing) and `units` (the units the host defines, the field of a scan,
+//! [`crate::ScanRequest::units`]).
 
 use sbmlsim_abi::{
     IntegratorSettings, ModelDescription, Output, SIMULATION_CONTRACT, SimulationRequest,
@@ -51,6 +52,10 @@ pub struct ReferencesRequest {
     /// The settings of the integrator, the defaults of roadrunner without them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<IntegratorSettings>,
+    /// The units the host defines beyond the builtin table, in the order of their definitions,
+    /// see [`crate::ScanRequest::units`].
+    #[serde(default, skip_serializing_if = "Ordered::is_empty")]
+    pub units: Ordered<String>,
 }
 
 /// The reference of a target.
@@ -98,8 +103,8 @@ fn targets_of(request: &ReferencesRequest) -> Vec<String> {
 ///
 /// # Errors
 ///
-/// Another contract, a description the planner cannot read, a simulation which does not compile
-/// against the model (a target a change cannot set, a time or a unit which does not convert), a
+/// Another contract, a description the planner cannot read, a unit of the host the registry
+/// refuses, a simulation which does not compile against the model (a target a change cannot set, a time or a unit which does not convert), a
 /// formula before the initialization which cannot be folded, and a target which is no selection
 /// of the model (sbmlsim's `'<target>' is no target of the model.`).
 pub fn references_request(
@@ -112,7 +117,8 @@ pub fn references_request(
             request.contract
         )));
     }
-    let model = ModelInfo::new(description)?;
+    let mut model = ModelInfo::new(description)?;
+    model.define_units(&request.units)?;
     let simulation = request
         .simulation
         .clone()
