@@ -225,3 +225,31 @@ def test_the_classes_are_those_of_the_ipcs() -> None:
     assert sensitivity.classify(numpy.array([[0.6], [-0.15]])) == ["high", "low"]
     with pytest.raises(ValueError, match="'sensitivity' or 'uncertainty'"):
         sensitivity.classify([0.1], "risk")
+
+
+@pytest.mark.parametrize("columns", [1, 3])
+def test_a_constant_element_is_the_one_numpy_finds_constant(columns: int) -> None:
+    # sbmlsim's `fit_chaos` takes an element as constant (an infinite error, the degree 0)
+    # where `numpy.var(axis=0)` of it is zero, also of a constant whose sum is inexact, which
+    # numpy sums pairwise in an output of one element and point by point in one of several
+    rng = numpy.random.default_rng(7)
+    decided = {True: 0, False: 0}
+    for n in range(8, 160, 3):
+        for value in (0.1, 1.0 / 3.0, 0.7, 2.2, 3.0):
+            u = rng.random((n, 1))
+            y = numpy.column_stack(
+                [numpy.full(n, value)] + [u[:, 0] ** k for k in range(1, columns)]
+            )
+            constant = bool(numpy.var(y, axis=0)[0] == 0.0)
+            decided[constant] += 1
+            if columns == 1 and constant:
+                with pytest.raises(
+                    ValueError, match="No degree of the basis is supported"
+                ):
+                    chaos.fit(u, y, degree=1)
+                continue
+            fit = chaos.fit(u, y, degree=1)
+            assert bool(numpy.isinf(fit["loo"][0])) == constant, (n, value)
+            assert (fit["degree"][0] == 0) == constant, (n, value)
+    # both decisions occur, so the test tells the two orders of the sums apart
+    assert decided[True] > 0 and decided[False] > 0, decided

@@ -58,6 +58,11 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# the least squares of a chaos fit are arithmetic in loops, which `opt-level = "z"` runs about
+# 1.7 times slower than `3` (a fit of 782 terms: 20 s against 11 s); `3` costs 5 kB of the module
+[profile.wasm.package.sbmlsim-chaos]
+opt-level = 3
+
 # the clock of basin is web-time, which is wasm-bindgen in wasm32-unknown-unknown: the time of
 # the standard library under its name instead, see `crates/web-time`
 [patch.crates-io]

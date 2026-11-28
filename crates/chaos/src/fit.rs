@@ -25,6 +25,9 @@
 //! coefficient on the fixtures of sbmlsim) and are the same bits on every target, natively and
 //! in wasm, whatever the threads: every operation runs in a fixed order, a product of two
 //! vectors in four fixed partial sums, and the threads split whole columns and whole elements.
+//! The variance and the mean squares of an element are summed as numpy sums them (pairwise for
+//! an output of one element, in the order of the points for several), so the decision that an
+//! element is constant is numpy's, bitwise.
 
 use crate::{Basis, ChaosError, expansion, usable};
 
@@ -363,6 +366,44 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     sum
 }
 
+/// The sum of values as numpy's `add.reduce` over the axis of the points sums a column of them:
+/// pairwise (`pairwise_sum` of numpy: eight partial sums in blocks of up to 128 values, halves of
+/// a multiple of eight above) where the column is contiguous, the one column of an output of one
+/// element, and in the order of the points where it is strided, a column of several.
+fn numpy_sum(values: &[f64], pairwise: bool) -> f64 {
+    if pairwise {
+        pairwise_sum(values)
+    } else {
+        values.iter().fold(0.0, |sum, &x| sum + x)
+    }
+}
+
+/// `pairwise_sum` of numpy for doubles.
+fn pairwise_sum(a: &[f64]) -> f64 {
+    let n = a.len();
+    if n < 8 {
+        a.iter().fold(0.0, |sum, &x| sum + x)
+    } else if n <= 128 {
+        let mut r = [0.0; 8];
+        r.copy_from_slice(&a[..8]);
+        let blocks = n - n % 8;
+        for chunk in a[8..blocks].as_chunks::<8>().0 {
+            for (rj, &x) in r.iter_mut().zip(chunk) {
+                *rj += x;
+            }
+        }
+        let mut sum = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+        for &x in &a[blocks..] {
+            sum += x;
+        }
+        sum
+    } else {
+        let half = n / 2;
+        let half = half - half % 8;
+        pairwise_sum(&a[..half]) + pairwise_sum(&a[half..])
+    }
+}
+
 /// Applies the reflector `I - tau v v'` (`v[0] = 1` implied) to the columns of `columns`, each
 /// of the length of `v`, on at most `threads` threads.
 fn reflect(v: &[f64], tau: f64, columns: &mut [f64], stride: usize, offset: usize, threads: usize) {
@@ -433,6 +474,9 @@ impl Qr {
             if sigma == 0.0 {
                 continue;
             }
+            // the norm without the scaling of `dlarfg` against an overflow of its squares: the
+            // values of a design matrix are products of orthonormal Legendre polynomials of the
+            // unit cube, bounded by `sqrt(2k + 1)` per factor, far from it
             let norm = (alpha * alpha + sigma).sqrt();
             let beta = if alpha >= 0.0 { -norm } else { norm };
             taus[k] = (beta - alpha) / beta;
@@ -548,7 +592,7 @@ impl Qr {
                     for (i, yi) in y.iter_mut().enumerate() {
                         *yi = values[i * elements + element];
                     }
-                    self.element(&y, fitted, &factors, &held)
+                    self.element(&y, fitted, &factors, &held, elements == 1)
                 })
                 .collect()
         };
@@ -588,13 +632,25 @@ impl Qr {
     }
 
     /// The fit of one element of the values `y`, one per point.
-    fn element(&self, y: &[f64], fitted: &[usize], factors: &[f64], held: &[f64]) -> ElementFit {
+    ///
+    /// `pairwise` is whether numpy reduces the values of the element pairwise, which it does for
+    /// the one column of an output of one element, and in the order of the points otherwise.
+    fn element(
+        &self,
+        y: &[f64],
+        fitted: &[usize],
+        factors: &[f64],
+        held: &[f64],
+        pairwise: bool,
+    ) -> ElementFit {
         let n = self.n;
         let largest = fitted.last().copied().unwrap_or(0);
-        // the variance of numpy, `y.var()`: the mean, then the mean square of the deviations,
-        // each summed in the order of the points
-        let mean = y.iter().sum::<f64>() / n as f64;
-        let variance = y.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / n as f64;
+        // the variance of numpy, `y.var(axis=0)`: the mean, then the mean square of the
+        // deviations, summed as numpy sums them, so an element is constant (an infinite error)
+        // exactly where its variance of numpy is zero, also of a constant whose sum is inexact
+        let mean = numpy_sum(y, pairwise) / n as f64;
+        let mut squares: Vec<f64> = y.iter().map(|&v| (v - mean) * (v - mean)).collect();
+        let variance = numpy_sum(&squares, pairwise) / n as f64;
         let z: Vec<f64> = (0..largest)
             .map(|column| dot(&self.q[column * n..][..n], y))
             .collect();
@@ -610,16 +666,16 @@ impl Qr {
                 }
             }
             from = terms;
-            let error = y
-                .iter()
+            for (((square, &yi), &fi), &hi) in squares
+                .iter_mut()
+                .zip(y)
                 .zip(&prediction)
                 .zip(&held[c * n..][..n])
-                .map(|((&yi, &fi), &hi)| {
-                    let held_out = (yi - fi) / hi;
-                    held_out * held_out
-                })
-                .sum::<f64>()
-                / n as f64;
+            {
+                let held_out = (yi - fi) / hi;
+                *square = held_out * held_out;
+            }
+            let error = numpy_sum(&squares, pairwise) / n as f64;
             let loo = if variance > 0.0 {
                 factors[c] * error / variance
             } else {

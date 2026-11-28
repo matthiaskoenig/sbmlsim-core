@@ -323,5 +323,5 @@ fn the_fits_have_the_same_bits_on_every_target() {
                 })
         });
     println!("hash: {found:#018x}");
-    assert_eq!(found, 0xee67_8612_c19a_7580);
+    assert_eq!(found, 0x56d7_8fb7_1d4b_b684);
 }
