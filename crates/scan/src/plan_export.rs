@@ -480,6 +480,9 @@ pub struct PlanRequest {
     /// pre-initialization of their simulations.
     #[serde(default)]
     pub model_changes: Ordered<Ordered<Value>>,
+    /// The units the host defines, see [`crate::ScanRequest::units`].
+    #[serde(default)]
+    pub units: Ordered<String>,
 }
 
 /// Compiles every simulation of a scan against every one of its models, see the module.
@@ -506,7 +509,7 @@ pub fn compile_plans(
         )));
     }
     check_scan(&request.scan)?;
-    let (infos, keys, labels) = resolve_models(
+    let (mut infos, keys, labels) = resolve_models(
         &request.scan,
         &[],
         &request.changes,
@@ -514,6 +517,9 @@ pub fn compile_plans(
         description,
         models,
     )?;
+    for info in &mut infos {
+        info.define_units(&request.units)?;
+    }
     let changes = changes_of(&keys, &request.changes, &request.model_changes);
     let expanded = Expanded::new(&request.scan, &infos, &labels, &changes)?;
     Ok(compiled_plans(&expanded, &keys))

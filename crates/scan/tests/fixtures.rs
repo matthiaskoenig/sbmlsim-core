@@ -498,6 +498,42 @@ fn a_pk_of_a_molar_concentration_opens() {
     }
 }
 
+#[test]
+fn a_unit_of_the_host_converts_as_it_defines_it() {
+    // a unit the host defines beyond the builtin table (sbmlsim's `define_unit`, e.g. the
+    // international unit of a substance) is unknown to the registry without its definition
+    let f = fixture("pk_oral");
+    let mut request = f.request.clone();
+    request.observables.clear();
+    // the doses of the dimension in tablets of 12.5 mg, 25 mg and 50 mg in the model
+    request.scan.dimensions[0].values.0[0].1 = sbmlsim_scan::Values::Quantity {
+        value: vec![2.0, 4.0],
+        unit: "tablet_hctz".to_string(),
+    };
+    let err = Scan::open(request.clone(), f.description.clone()).unwrap_err();
+    assert!(err.message.contains("'tablet_hctz'"), "{err}");
+
+    request.units =
+        sbmlsim_scan::Ordered(vec![("tablet_hctz".to_string(), "12.5 * mg".to_string())]);
+    Scan::open(request.clone(), f.description.clone()).unwrap();
+    let plans: sbmlsim_scan::PlanRequest =
+        serde_json::from_value(serde_json::to_value(&request).unwrap()).unwrap();
+    let compiled =
+        sbmlsim_scan::compile_plans(&plans, Some(f.description.clone()), Vec::new()).unwrap();
+    let doses = &compiled.plans[0].values[0][0];
+    assert_eq!(doses.target, "PODOSE_hctz");
+    assert_eq!(doses.values, [25.0, 50.0]);
+
+    // a definition the registry refuses is an error of the units which names it
+    request.units = sbmlsim_scan::Ordered(vec![(
+        "tablet_hctz".to_string(),
+        "12.5 * nonsense".to_string(),
+    )]);
+    let err = Scan::open(request, f.description.clone()).unwrap_err();
+    assert_eq!(err.kind, ScanErrorKind::Units);
+    assert!(err.message.contains("'tablet_hctz'"), "{err}");
+}
+
 /// A failure of the integration, as the engine answers it.
 fn integration_failure() -> PointError {
     PointError {

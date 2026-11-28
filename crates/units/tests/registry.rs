@@ -158,6 +158,34 @@ fn syntax_and_undefined_name_the_expression() {
 }
 
 #[test]
+fn the_imperial_units_of_the_data_of_a_study_are_those_of_pint() {
+    // the factors to the root units are those of `ureg.Quantity(1, unit).to_root_units()`
+    // of pint, bit for bit, since the definitions are pint's chain; a body weight in `lb`
+    // and a height in `in` are what a study of the data of pkdb_models reports
+    let r = sbmlsim_units::Registry::new();
+    for (expression, factor, name) in [
+        ("lb", 453.592_370_000_000_1, "pound"),
+        ("pound", 453.592_370_000_000_1, "pound"),
+        ("oz", 28.349_523_125_000_005, "ounce"),
+        ("gr", 0.064_798_91, "grain"),
+        ("in", 0.0254, "inch"),
+        ("inch", 0.0254, "inch"),
+        ("ft", 0.304_799_999_999_999_96, "foot"),
+        ("yd", 0.9144, "yard"),
+    ] {
+        let unit = r.parse(expression).unwrap();
+        assert_eq!(unit.factor, factor, "{expression}");
+        assert_eq!(
+            r.named(expression).unwrap().to_string(),
+            name,
+            "{expression}"
+        );
+    }
+    // a bare spelling wins, so `min` stays a minute and not a milli-inch
+    assert_eq!(r.named("min").unwrap().to_string(), "minute");
+}
+
+#[test]
 fn units_named_as_pint_formats_them() {
     let r = sbmlsim_units::Registry::new();
     let cases = [

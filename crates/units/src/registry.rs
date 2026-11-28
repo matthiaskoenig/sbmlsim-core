@@ -549,7 +549,8 @@ mod tests {
         assert_eq!(r.parse("grams").unwrap().factor, 1.0);
         assert_eq!(r.parse("milligrams").unwrap().factor, 1e-3);
         assert_eq!(r.parse("mmHg").unwrap().factor, 133_322.387_415);
-        assert!(r.parse("ft").is_err());
+        assert_eq!(r.parse("ft").unwrap().factor, 0.304_799_999_999_999_96);
+        assert!(r.parse("mile").is_err());
     }
 
     #[test]
