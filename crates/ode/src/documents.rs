@@ -329,7 +329,7 @@ pub(super) fn build(
         analysis,
         symbols,
     };
-    let system = analysis.typeset_prepared(prepared, dialect, options.symbols == "name")?;
+    let system = analysis.typeset_prepared(prepared, dialect, options.symbols == "name", false)?;
     let model = &analysis.model;
     let sid = model.element.id.as_deref();
     let title = model

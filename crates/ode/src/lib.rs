@@ -1,6 +1,8 @@
 //! Pure Rust equation analysis and linked LaTeX for the existing report contract.
 mod ast;
 pub mod code;
+mod expansion;
+pub use expansion::{ExpandedRow, ExpansionRequest, ExpansionSection, expand_equations};
 mod flatten;
 pub use flatten::flatten;
 mod context;
@@ -939,9 +941,9 @@ impl Analysis<'_> {
             size_maths,
         })
     }
-    fn output(&mut self) -> Result<Value, String> {
+    fn output(&mut self, include_expansion: bool) -> Result<Value, String> {
         let prepared = self.prepare()?;
-        self.typeset_prepared(&prepared, Dialect::Latex, false)
+        self.typeset_prepared(&prepared, Dialect::Latex, false, include_expansion)
     }
     fn named_symbols(
         &self,
@@ -1081,28 +1083,31 @@ impl Analysis<'_> {
         }
         Ok((plain, symbols))
     }
+    fn shows_ode(&self, ode: &Ode, prepared: &PreparedSystem) -> bool {
+        !ode.size_rate.as_ref().is_some_and(|rate| {
+            self.size_rates.iter().any(|(cid, sid)| {
+                sid == rate && prepared.size_maths.get(cid).is_some_and(Option::is_none)
+            })
+        })
+    }
     fn typeset_prepared(
         &self,
         prepared: &PreparedSystem,
         dialect: Dialect,
         by_name: bool,
+        include_expansion: bool,
     ) -> Result<Value, String> {
         let PreparedSystem {
             state_rhs,
             events,
             assignments,
             initial,
-            size_maths,
+            ..
         } = prepared;
         let (plain, symbols) = self.presentation_symbols(prepared, dialect, by_name)?;
         let mut ode_rows = Vec::new();
         for ode in &self.odes {
-            if let Some(rate) = &ode.size_rate
-                && self
-                    .size_rates
-                    .iter()
-                    .any(|(cid, s)| s == rate && size_maths.get(cid).is_some_and(Option::is_none))
-            {
+            if !self.shows_ode(ode, prepared) {
                 continue;
             }
             let rhs = state_rhs.get(&ode.sid).unwrap_or(&ode.rhs);
@@ -1259,9 +1264,12 @@ impl Analysis<'_> {
                 json!({"kind":kind,"element":by_meta.or(by_id)})
             })
             .collect::<Vec<_>>();
-        Ok(
-            json!({"odes":ode_rows,"reactions":reactions,"assignments":assignments,"functions":functions,"initial":initial,"events":events,"unsupported":unsupported}),
-        )
+        let mut result = json!({"odes":ode_rows,"reactions":reactions,"assignments":assignments,"functions":functions,"initial":initial,"events":events,"unsupported":unsupported});
+        if include_expansion && !self.reactions.is_empty() {
+            result["expansionPlan"] =
+                expansion::plan(self, prepared, &symbols).map_or(Value::Null, Value::String);
+        }
+        Ok(result)
     }
     fn analyze_events(&mut self) -> Result<Vec<PreparedEvent>, String> {
         let mut events = Vec::new();
@@ -1398,9 +1406,18 @@ pub struct Links {
 
 /// Typeset a normalized model, optionally decorating its symbols with caller-supplied links.
 pub fn typeset(model: &Model, links: &Links) -> Result<Value, String> {
+    typeset_impl(model, links, false)
+}
+
+/// Typeset a normalized model with a bounded plan for rendering expanded pages.
+pub fn typeset_with_expansion(model: &Model, links: &Links) -> Result<Value, String> {
+    typeset_impl(model, links, true)
+}
+
+fn typeset_impl(model: &Model, links: &Links, expansion: bool) -> Result<Value, String> {
     let mut analysis = Analysis::new(model, links);
     analysis.read()?;
-    analysis.output()
+    analysis.output(expansion)
 }
 
 /// Caller-provided resolution of comp model references within a closed set of documents.
