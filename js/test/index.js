@@ -20,6 +20,7 @@ import "./figure.test.mjs";
 import "./hydrate.test.mjs";
 import "./petab.test.mjs";
 import "./stats.test.mjs";
+import "./sampling.test.mjs";
 import "./units.test.mjs";
 import "./scan.test.mjs";
 import "./kernel.test.mjs";

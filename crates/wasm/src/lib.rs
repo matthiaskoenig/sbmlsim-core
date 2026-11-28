@@ -27,8 +27,9 @@
 //!    the interface is a slice of bytes of exactly its length, so one function frees them all.
 //!
 //! The features `petab` and `fit` add the calls of a PEtab problem and its fit ([`petab`]), and
-//! the feature `stats` the statistics of the analyses, `stats_call` ([`stats`]), all on by
-//! default.
+//! the feature `stats` the statistics of the analyses, `stats_call` ([`stats`]), and the feature
+//! `sampling` the distributions, the distrib formulas and the domains, `sampling_call`
+//! ([`sampling`]), all on by default.
 //!
 //! The options of `compile` are `{"optimize": true, "jacobian": "auto", "parameter_jacobian":
 //! true, "driven": []}`, each optional with that default: whether the optimizer of the compiler
@@ -53,8 +54,12 @@
 
 use std::alloc::{Layout, alloc, dealloc};
 
+#[cfg(any(feature = "stats", feature = "sampling"))]
+mod doubles;
 #[cfg(feature = "petab")]
 pub mod petab;
+#[cfg(feature = "sampling")]
+pub mod sampling;
 #[cfg(feature = "scan")]
 pub mod scan;
 #[cfg(feature = "stats")]

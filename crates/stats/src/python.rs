@@ -7,7 +7,7 @@ use crate::{ErrorKind, Result, StatsError};
 /// The text python gives a double, `repr`: the shortest digits which read back as it, in
 /// decimals from 1e-4 to below 1e16 and with an exponent of a sign and two digits at least
 /// outside (`1e-05`, `1e+16`), `nan`, `inf` and `-inf`.
-pub(crate) fn python_repr(x: f64) -> String {
+pub fn python_repr(x: f64) -> String {
     if x.is_nan() {
         return "nan".to_owned();
     }
@@ -27,7 +27,7 @@ pub(crate) fn python_repr(x: f64) -> String {
 /// double rounded to `precision` significant digits, in decimals for a decimal exponent from
 /// -4 to below `precision` and with an exponent of a sign and two digits at least outside,
 /// without trailing zeros (`-0.8`, `1.23e-05`, `1e+03`, `-0`), `nan`, `inf` and `-inf`.
-pub(crate) fn python_format_g(x: f64, precision: usize) -> String {
+pub fn python_format_g(x: f64, precision: usize) -> String {
     if x.is_nan() {
         return "nan".to_owned();
     }
@@ -60,7 +60,7 @@ pub(crate) fn python_format_g(x: f64, precision: usize) -> String {
 /// The text python gives a string, `repr`, as it writes it in a list: in single quotes, in
 /// double quotes where it has a single and no double quote, the backslash, the quote and the
 /// control characters escaped (`\n`, `\r`, `\t`, `\xNN`, `\uNNNN`).
-pub(crate) fn python_str_repr(text: &str) -> String {
+pub fn python_str_repr(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
     } else {
@@ -94,7 +94,7 @@ pub(crate) fn python_str_repr(text: &str) -> String {
 }
 
 /// The text python gives a list of strings, `str(list)`: their `repr`s in brackets.
-pub(crate) fn python_str_list<S: AsRef<str>>(items: &[S]) -> String {
+pub fn python_str_list<S: AsRef<str>>(items: &[S]) -> String {
     let items: Vec<String> = items
         .iter()
         .map(|item| python_str_repr(item.as_ref()))
@@ -120,25 +120,25 @@ pub fn shape_text(shape: &[usize]) -> String {
 
 /// The message of the OverflowError of a power of python past the largest double
 /// (`OverflowError(34, 'Numerical result out of range')`, of the errno `ERANGE`).
-pub(crate) const POWER_OVERFLOW: &str = "(34, 'Numerical result out of range')";
+pub const POWER_OVERFLOW: &str = "(34, 'Numerical result out of range')";
 
 /// The message of the OverflowError of a function of `math` past the largest double.
-pub(crate) const MATH_RANGE: &str = "math range error";
+pub const MATH_RANGE: &str = "math range error";
 
 /// The message of the ZeroDivisionError of a division of floats by zero (python 3.14).
-pub(crate) const DIVISION_BY_ZERO: &str = "division by zero";
+pub const DIVISION_BY_ZERO: &str = "division by zero";
 
 /// The message of the ValueError of `round` of a float which is not a number.
-pub(crate) const FLOAT_NAN: &str = "cannot convert float NaN to integer";
+pub const FLOAT_NAN: &str = "cannot convert float NaN to integer";
 
 /// The message of the OverflowError of `round` of an infinite float.
-pub(crate) const FLOAT_INFINITY: &str = "cannot convert float infinity to integer";
+pub const FLOAT_INFINITY: &str = "cannot convert float infinity to integer";
 
 /// The sum of floats of python, `sum` of an iterable of floats from the start 0: the first
 /// value, then the improved Kahan-Babuska sum of Neumaier (python 3.12 and later), the
 /// compensation added at the end where it is finite and not zero, so an infinite or
 /// overflowed sum is not turned into a not a number.
-pub(crate) fn python_sum(values: impl IntoIterator<Item = f64>) -> f64 {
+pub fn python_sum(values: impl IntoIterator<Item = f64>) -> f64 {
     let mut values = values.into_iter();
     let Some(first) = values.next() else {
         return 0.0;
@@ -161,25 +161,25 @@ pub(crate) fn python_sum(values: impl IntoIterator<Item = f64>) -> f64 {
 
 /// The larger of two floats as python's `max(a, b)`: `b` only where `b > a`, so a not a number
 /// `a` is kept.
-pub(crate) fn python_max(a: f64, b: f64) -> f64 {
+pub fn python_max(a: f64, b: f64) -> f64 {
     if b > a { b } else { a }
 }
 
 /// The smaller of two floats as python's `min(a, b)`: `b` only where `b < a`.
-pub(crate) fn python_min(a: f64, b: f64) -> f64 {
+pub fn python_min(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
 /// The largest of floats as python's `max` of a list: the first, replaced by every later one
 /// which is larger.
-pub(crate) fn python_max_of(values: &[f64]) -> f64 {
+pub fn python_max_of(values: &[f64]) -> f64 {
     values[1..].iter().fold(values[0], |m, &x| python_max(m, x))
 }
 
 /// The power `x ** n` of a float and an integer exponent as python computes it, `pow` of the
 /// C library: an error with the message of the OverflowError python raises where a finite
 /// `x` gives an infinite power.
-pub(crate) fn python_pow(x: f64, n: i32) -> Result<f64> {
+pub fn python_pow(x: f64, n: i32) -> Result<f64> {
     let power = libm::pow(x, f64::from(n));
     if x.is_finite() && power.is_infinite() {
         return Err(StatsError::new(ErrorKind::Overflow, POWER_OVERFLOW));
@@ -188,12 +188,12 @@ pub(crate) fn python_pow(x: f64, n: i32) -> Result<f64> {
 }
 
 /// `math.exp`: the error of the OverflowError of python past the largest double.
-pub(crate) fn math_exp(x: f64) -> Result<f64> {
+pub fn math_exp(x: f64) -> Result<f64> {
     checked_range(x, libm::exp(x))
 }
 
 /// `math.expm1`: the error of the OverflowError of python past the largest double.
-pub(crate) fn math_expm1(x: f64) -> Result<f64> {
+pub fn math_expm1(x: f64) -> Result<f64> {
     checked_range(x, libm::expm1(x))
 }
 
@@ -207,7 +207,7 @@ fn checked_range(x: f64, value: f64) -> Result<f64> {
 
 /// `math.log`: the error of the ValueError of python of an argument which is not positive
 /// (python 3.14), `nan` of a not a number and infinity of infinity.
-pub(crate) fn math_log(x: f64) -> Result<f64> {
+pub fn math_log(x: f64) -> Result<f64> {
     if x <= 0.0 {
         return Err(StatsError::value(format!(
             "expected a positive input, got {}",
@@ -218,7 +218,7 @@ pub(crate) fn math_log(x: f64) -> Result<f64> {
 }
 
 /// The quotient of floats as python divides them: the error of the ZeroDivisionError by zero.
-pub(crate) fn python_div(a: f64, b: f64) -> Result<f64> {
+pub fn python_div(a: f64, b: f64) -> Result<f64> {
     if b == 0.0 {
         return Err(StatsError::new(ErrorKind::ZeroDivision, DIVISION_BY_ZERO));
     }

@@ -1,0 +1,23 @@
+[package]
+name = "sbmlsim-sampling"
+version.workspace = true
+edition.workspace = true
+# not on crates.io yet, as the rest of the workspace
+publish = false
+license.workspace = true
+authors.workspace = true
+description = "The sampling of sbmlsim-core: the distributions of the designs, the grammar of the distrib formulas and the domains of the quantities of a model"
+
+[dependencies]
+# every transcendental function (log10, pow, exp, log, log1p, sqrt), the same bits on every target
+libm = "0.2"
+# the values of a distribution which a host gives as a dictionary (python) or as JSON (JavaScript)
+serde.workspace = true
+serde_json.workspace = true
+# the uncertainties of distrib on the elements of a model, the domains
+sbmlsim-sbml = { path = "../sbml" }
+# the normal distribution, the texts and the arithmetic of python and the sizes of numpy
+sbmlsim-stats = { path = "../stats" }
+# the units of the quantities of a distribution, converted as pint converts them
+sbmlsim-units = { path = "../units" }
+thiserror.workspace = true

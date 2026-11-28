@@ -1365,6 +1365,96 @@ def stats_bands(
     outside `[0, 1]` and numpy's (`array is too big`) for bands past what an array holds.
     """
 
+SAMPLING_EPS: float
+"""The distance of the clipped probabilities 0 and 1 of an unbounded distribution from the
+ends of the unit interval, 1e-12 (since 0.46.0)."""
+
+SAMPLING_MAX_SIGMA: float
+"""The largest sigma of a lognormal of distrib whose variance is a number, 26.0 (since
+0.46.0)."""
+
+SAMPLING_UNCERTAINTY_DIMENSION: str
+"""The id of the dimension of the draws of the fitted parameters of a model, `uncertainty`
+(since 0.46.0)."""
+
+SAMPLING_DOMAIN: str
+"""The name of the uncertainty of distrib which carries a domain, `domain` (since 0.46.0)."""
+
+SAMPLING_TYPES: list[str]
+"""The types of the distributions, sorted (since 0.46.0)."""
+
+SAMPLING_ARGUMENTS: dict[str, tuple[int, ...]]
+"""The distributions of distrib and their numbers of arguments (since 0.46.0)."""
+
+SAMPLING_VALUE_SET_URL: dict[str, str]
+"""The `definitionURL` which states the value set of a domain, by its name (since 0.46.0)."""
+
+def sampling_ppf(
+    distribution: Mapping[str, Any],
+    u: numpy.typing.ArrayLike,
+    reference: float | Mapping[str, Any] | None = None,
+) -> tuple[numpy.typing.NDArray[numpy.float64], str | None]:
+    """The values of a distribution at probabilities and their unit (since 0.46.0).
+
+    `Distribution.ppf` of sbmlsim: the distribution is the dictionary of its `to_dict`, the
+    reference of a relative distribution a number or a quantity `{"value", "unit"}`, and the
+    values an array of the shape of `u`. Raises the `ValueError` and the `TypeError` of
+    sbmlsim with their messages.
+    """
+
+def sampling_cdf(
+    distribution: Mapping[str, Any],
+    x: numpy.typing.ArrayLike,
+    reference: float | Mapping[str, Any] | None = None,
+) -> numpy.typing.NDArray[numpy.float64]:
+    """The probabilities of values of a distribution, numbers in its unit (since 0.46.0)."""
+
+def sampling_unit(
+    distribution: Mapping[str, Any],
+    reference: float | Mapping[str, Any] | None = None,
+) -> str | None:
+    """The unit of the values of a distribution, none without one (since 0.46.0)."""
+
+def sampling_is_relative(distribution: Mapping[str, Any]) -> bool:
+    """Whether the location of a distribution is the reference of its target (since 0.46.0)."""
+
+def sampling_normalize(distribution: Mapping[str, Any]) -> dict[str, Any]:
+    """The dictionary of a distribution checked as sbmlsim checks it (since 0.46.0)."""
+
+def sampling_distribution_text(distribution: Mapping[str, Any]) -> str:
+    """The `repr` of a distribution in sbmlsim (since 0.46.0)."""
+
+def sampling_parse_distrib(formula: str) -> dict[str, Any]:
+    """A formula of distrib parsed, `{"name", "args", "bounds"}` (since 0.46.0)."""
+
+def sampling_support(formula: str) -> tuple[float, float]:
+    """The values the draws of a formula of distrib can take (since 0.46.0)."""
+
+def sampling_distribution_from_formula(formula: str) -> dict[str, Any]:
+    """The dictionary of the distribution of a formula of distrib (since 0.46.0)."""
+
+def sampling_domain(
+    lower: float, upper: float, values: str = "continuous"
+) -> dict[str, Any]:
+    """The dictionary of a domain checked as sbmlsim checks it (since 0.46.0)."""
+
+def sampling_domains(sbml: str) -> dict[str, dict[str, Any]]:
+    """The domains the elements of the SBML of a model state, by their ids (since 0.46.0)."""
+
+def sampling_clip_value(domain: Mapping[str, Any], value: float) -> float:
+    """A value clipped to a domain (since 0.46.0)."""
+
+def sampling_clip_interval(
+    domain: Mapping[str, Any], lower: float, upper: float
+) -> tuple[float, float, str | None]:
+    """An interval clipped to a domain and the warning of a widened one (since 0.46.0)."""
+
+def sampling_contains(domain: Mapping[str, Any], value: float) -> bool:
+    """Whether a domain accepts a value (since 0.46.0)."""
+
+def sampling_domain_text(domain: Mapping[str, Any]) -> str:
+    """The interval notation of a domain, `[0, 3] integer` (since 0.46.0)."""
+
 ODE_CONTRACT: str
 
 class _EquationSystem:

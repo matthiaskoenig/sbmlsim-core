@@ -78,6 +78,7 @@ mod ode;
 mod petab;
 mod plot;
 mod runtime;
+mod sampling;
 mod scan;
 mod sensitivity;
 mod simulate;
@@ -164,6 +165,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(thin::thin_kept_points, m)?)?;
     // the statistics of the analyses, `sbmlsim_core.stats`
     stats::register(m)?;
+    // the distributions, the grammar of distrib and the domains, `sbmlsim_core.sampling`
+    sampling::register(m)?;
     m.add_function(wrap_pyfunction!(
         sensitivity::sensitivity_sobol_sequence,
         m

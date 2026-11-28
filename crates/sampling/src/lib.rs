@@ -1,0 +1,53 @@
+//! The sampling of sbmlsim-core: the distributions of the designs, the grammar of the distrib
+//! formulas and the domains of the quantities of a model, which replace the python of
+//! `sbmlsim.simulation.sampling.distributions`, `sbmlsim.distrib` and `sbmlsim.domains`.
+//!
+//! The crate knows no simulation: a function takes numbers, a dictionary of a distribution or
+//! the text of an SBML model and returns numbers, and the caller (the python bindings, the
+//! JavaScript ones of `compiler.wasm`) keeps the flow. The modules:
+//!
+//! - [`distributions`]: the distributions (`Uniform`, `LogUniform`, `Normal`, `LogNormal`,
+//!   `Truncated`, `Empirical`, `Fixed`), built from the dictionary of their `to_dict` of
+//!   sbmlsim, with their quantiles (`ppf`), distribution functions (`cdf`) and units.
+//! - [`distrib`]: the formulas of the distributions of the fitted parameters of distrib
+//!   (`normal(mean, sd[, lower, upper])`, `lognormal(mu, sigma[, lower, upper])`,
+//!   `uniform(lower, upper)`), their support and their distributions.
+//! - [`domains`]: the domain of a quantity, its interval and value set, the clip of a value and
+//!   of an interval onto it, and the domains an SBML model states with distrib.
+//! - [`datum`]: the values a host gives and takes, a dictionary of python or JSON
+//!   ([`Datum`]), and a number or a quantity of a distribution ([`Number`]).
+//!
+//! # Accuracy
+//!
+//! The tests hold every function to the values and the errors of sbmlsim 0.56, computed once
+//! by `scripts/sampling_fixtures.py` of sbmlsim and stored in `testdata/sampling`
+//! (`tests/fixtures.rs`): the bits where sbmlsim computes with the same operations (the
+//! uniform, normal, truncated normal, empirical and fixed distributions, whose normal
+//! distribution sbmlsim took from sbmlsim-core already, the grammar and the domains), and 4
+//! units in the last place where numpy or the C library computed a logarithm, a power or an
+//! exponential (the log-uniform and the log-normal distribution).
+//!
+//! # Errors and sizes
+//!
+//! An error is a [`SamplingError`]: the message of the exception sbmlsim raised and its
+//! [`ErrorKind`], the class of that exception (a `ValueError` mostly, a `TypeError` of a field
+//! a distribution does not have), set where the error is made. A message names a distribution
+//! as python writes it (`Normal(mean=1, sd=0, cv=None) needs a positive standard deviation.`).
+//! An array a function makes is reserved as numpy reserves it (`sbmlsim_stats::size`), so one
+//! past what an array holds is numpy's `ValueError` (`array is too big`).
+//!
+//! # Determinism
+//!
+//! Every transcendental function comes from the crate libm, so one input gives the same bits on
+//! every target, natively and in wasm: the tests hold the hashes of the bits of the values of
+//! every fixture, natively and under wasmtime (`--target wasm32-wasip1`).
+
+pub mod datum;
+pub mod distrib;
+pub mod distributions;
+pub mod domains;
+mod error;
+
+pub use datum::{Datum, Number};
+pub use distributions::{Distribution, EPS, Quantity};
+pub use error::{ErrorKind, Result, SamplingError};

@@ -51,6 +51,10 @@ jobs:
       # give the bits of their native tests in wasm
       - run: cargo clippy -p sbmlsim-stats --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo test -p sbmlsim-stats --target wasm32-wasip1
+      # the distributions, the distrib grammar and the domains give the bits of their native tests
+      # in wasm
+      - run: cargo clippy -p sbmlsim-sampling --all-targets --target wasm32-wasip1 -- -D warnings
+      - run: cargo test -p sbmlsim-sampling --target wasm32-wasip1
   test:
     # the tests of the workspace with every feature, the command line and the math library
     runs-on: ubuntu-latest

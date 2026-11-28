@@ -433,6 +433,31 @@ def petab_problem(directory: Path, files: Mapping[str, bytes]) -> None:
     del names, evaluation, llh, objective, answer
 
 
+def the_sampling(sbml: str, path: Path) -> None:
+    """The distributions, the distrib grammar and the domains of sbmlsim."""
+    from sbmlsim_core import sampling
+
+    normal: dict[str, Any] = {"type": "Normal", "mean": None, "sd": None, "cv": 0.2}
+    values, unit = sampling.ppf(normal, [0.1, 0.5], {"value": 2.0, "unit": "mg"})
+    p: numpy.typing.NDArray[numpy.float64] = sampling.cdf(normal, values, 2.0)
+    relative: bool = sampling.is_relative(normal)
+    checked: dict[str, Any] = sampling.normalize(normal)
+    text: str = sampling.distribution_text(checked)
+    parsed: dict[str, Any] = sampling.parse_distrib("normal(0.3, 0.05, 0.01, 0.6)")
+    low, high = sampling.support("lognormal(-1.2, 0.3)")
+    from_formula: dict[str, Any] = sampling.distribution_from_formula("uniform(1, 2)")
+    domain: dict[str, Any] = sampling.domain(0.0, 3.0, "integer")
+    by_id: dict[str, dict[str, Any]] = sampling.domains(sbml) | sampling.domains(path)
+    value: float = sampling.clip(domain, 1.4)
+    interval: tuple[float, float] = sampling.clip(domain, 0.2, 2.6)
+    accepted: bool = sampling.contains(domain, 2.0)
+    notation: str = sampling.domain_text(domain)
+    eps: float = sampling.EPS
+    sampling.support(1.0)  # ty: ignore[invalid-argument-type]
+    del unit, p, relative, text, parsed, low, high, from_formula, by_id, value
+    del interval, accepted, notation, eps
+
+
 def the_units() -> None:
     """The units of pint in Rust."""
     from sbmlsim_core import units

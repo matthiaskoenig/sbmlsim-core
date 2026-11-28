@@ -40,6 +40,10 @@
 //! - [`variability`]: the virtual groups of subjects and the bands of the visual predictive
 //!   check, as `predictive_check` of `sbmlsim.fit.variability` gives them, the groups resampled
 //!   from the streams of sbmlsim-core rather than numpy's.
+//! - [`python`]: the arithmetic and the texts of python where they differ from those of Rust
+//!   (`repr` of a double and of a string, `max`, `min`, `sum`, the errors of `math`), and
+//!   [`size`]: the sizes of the arrays counted and reserved as numpy does, which the crates
+//!   built on this one (`sbmlsim-sampling`) share.
 //!
 //! # Accuracy
 //!
@@ -90,8 +94,8 @@ pub mod linalg;
 pub mod metrics;
 mod numpy;
 pub mod posterior;
-mod python;
-mod size;
+pub mod python;
+pub mod size;
 pub mod special;
 pub mod testing;
 pub mod uncertainty;

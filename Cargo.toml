@@ -21,6 +21,7 @@ members = [
     "crates/thin",
     "crates/sensitivity",
     "crates/stats",
+    "crates/sampling",
     "crates/units",
     "crates/timecourse",
     "crates/scan",
