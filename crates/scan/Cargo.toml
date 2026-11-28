@@ -23,7 +23,7 @@ sbmlsim-sbml = { path = "../sbml" }
 # the non-compartmental analysis of a PK observable, the kernel the python package of pkpdutils
 # runs as well; the crate is not on crates.io, so it is a dependency on the tag of a release
 # (the one of `sbmlsim-fit`)
-pkpdutils-core = { git = "https://github.com/matthiaskoenig/pkpdutils-core", tag = "v0.7.0" }
+pkpdutils-core = { git = "https://github.com/matthiaskoenig/pkpdutils-core", tag = "v0.7.1" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

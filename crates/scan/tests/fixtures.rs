@@ -459,6 +459,45 @@ fn unknown_target_names_it() {
     assert!(err.message.contains("'nope'"), "{err}");
 }
 
+#[test]
+fn a_pk_of_a_molar_concentration_opens() {
+    // a model writes the concentration of a species in mM, uM or nM, which the registry
+    // names `millimolar`; the kernel of pkpdutils reads it since pkpdutils-core 0.7.1
+    // (matthiaskoenig/pkpdutils-core#23) and refused the scan before
+    let f = fixture("pk_oral");
+    for unit in ["mM", "\u{b5}M", "nM"] {
+        let mut request = f.request.clone();
+        request.observables = vec![
+            sbmlsim_scan::Observable::Custom {
+                id: "c".to_string(),
+                function: "scripts.scan_fixtures:doubled_c".to_string(),
+                unit: unit.to_string(),
+                symbols: vec!["[Cve_hctz]".to_string()],
+                kind: "timecourse".to_string(),
+            },
+            sbmlsim_scan::Observable::Pk {
+                id: "pk".to_string(),
+                selection: "c".to_string(),
+                dose: Some(sbmlsim_scan::Dose::Quantity {
+                    value: 25.0,
+                    unit: "milligram".to_string(),
+                }),
+                route: Some("oral".to_string()),
+                options: None,
+                parameters: Some(vec!["cmax".to_string(), "auc_inf_obs".to_string()]),
+            },
+            sbmlsim_scan::Observable::Formula {
+                id: "cmax".to_string(),
+                formula: "pk.cmax".to_string(),
+                unit: Some(unit.to_string()),
+            },
+        ];
+        if let Err(err) = Scan::open(request, f.description.clone()) {
+            panic!("a PK of a concentration in {unit}: {err}");
+        }
+    }
+}
+
 /// A failure of the integration, as the engine answers it.
 fn integration_failure() -> PointError {
     PointError {
