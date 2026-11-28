@@ -458,6 +458,28 @@ def the_sampling(sbml: str, path: Path) -> None:
     del interval, accepted, notation, eps
 
 
+def the_designs(model: LoadedModel) -> None:
+    """The designs of a scan and the references of their targets."""
+    from sbmlsim_core import sampling, scan
+
+    request: dict[str, Any] = {"contract": scan.REFERENCES_CONTRACT, "targets": ["k"]}
+    simulation: dict[str, Any] = scan.references_request(request, model)
+    references: dict[str, float | dict[str, Any]] = scan.references(request, model)
+    read = scan.references_of(request, model, model.instance().simulate(simulation))
+    answer: dict[str, Any] = sampling.design(
+        {"method": "local", "targets": ["k"], "references": references}
+    )
+    cube: numpy.typing.NDArray[numpy.float64] = sampling.unit_cube(answer["record"], 1)
+    profile: dict[str, Any] = {"pid": "k", "values": [1.0, 2.0], "costs": [0.0, 1.0]}
+    x, density = sampling.profile_density(profile)
+    draws: numpy.typing.NDArray[numpy.float64] = sampling.draw_profile(
+        x, density, [0.5]
+    )
+    methods: list[str] = sampling.METHODS
+    sampling.unit_cube(answer["record"], "1")  # ty: ignore[invalid-argument-type]
+    del read, cube, draws, methods
+
+
 def the_units() -> None:
     """The units of pint in Rust."""
     from sbmlsim_core import units

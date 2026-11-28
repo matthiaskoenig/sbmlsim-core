@@ -36,6 +36,8 @@ SCAN_CONTRACT: str
 """The contract of the request of a scan, `scan/1` (since 0.45.0)."""
 SCAN_RESULT_CONTRACT: str
 """The contract of the result of a scan, `scanresult/1` (since 0.45.0)."""
+REFERENCES_CONTRACT: str
+"""The contract of the request of the references of a design, `references/1` (since 0.46.0)."""
 SIMULATION_CONTRACT: str
 THIRD_PARTY: str
 __version__: str
@@ -1389,6 +1391,27 @@ SAMPLING_ARGUMENTS: dict[str, tuple[int, ...]]
 SAMPLING_VALUE_SET_URL: dict[str, str]
 """The `definitionURL` which states the value set of a domain, by its name (since 0.46.0)."""
 
+SAMPLING_DESIGN_CONTRACT: str
+"""The contract of the request of a design, `design/1` (since 0.46.0)."""
+
+SAMPLING_GENERATOR: str
+"""The generator of the record of a design, `sbmlsim-core` (since 0.46.0)."""
+
+SAMPLING_METHODS: list[str]
+"""The methods of a design (since 0.46.0)."""
+
+SAMPLING_CUBE_METHODS: list[str]
+"""The methods whose unit cube follows from the record of the design (since 0.46.0)."""
+
+SAMPLING_MAX_REDRAWS: int
+"""How often the orders of the scores of Iman and Conover are drawn again (since 0.46.0)."""
+
+SAMPLING_TAIL_RISE: float
+"""The rise of the cost a closed side of a profile is continued to (since 0.46.0)."""
+
+SAMPLING_TAIL_POINTS: int
+"""The points of the quadratic tail of a closed side of a profile (since 0.46.0)."""
+
 def sampling_ppf(
     distribution: Mapping[str, Any],
     u: numpy.typing.ArrayLike,
@@ -1454,6 +1477,38 @@ def sampling_contains(domain: Mapping[str, Any], value: float) -> bool:
 
 def sampling_domain_text(domain: Mapping[str, Any]) -> str:
     """The interval notation of a domain, `[0, 3] integer` (since 0.46.0)."""
+
+def sampling_design(request: Mapping[str, Any]) -> dict[str, Any]:
+    """The design of a scan of a request of `design/1` (since 0.46.0)."""
+
+def sampling_unit_cube(
+    record: Mapping[str, Any], d: int
+) -> numpy.typing.NDArray[numpy.float64]:
+    """The points of the unit cube of a recorded design, `(n, d)` (since 0.46.0)."""
+
+def sampling_profile_density(
+    profile: Mapping[str, Any],
+) -> tuple[numpy.typing.NDArray[numpy.float64], numpy.typing.NDArray[numpy.float64]]:
+    """The points and the density of a profile in the space of its scale (since 0.46.0)."""
+
+def sampling_draw_profile(
+    x: numpy.typing.ArrayLike,
+    density: numpy.typing.ArrayLike,
+    u: numpy.typing.ArrayLike,
+) -> numpy.typing.NDArray[numpy.float64]:
+    """The draws of a piecewise linear density at probabilities (since 0.46.0)."""
+
+def scan_references_request(
+    request: Mapping[str, Any], model: CompiledModel | LoadedModel | Mapping[str, Any]
+) -> dict[str, Any]:
+    """The request `simulation/1` of the references of `references/1` (since 0.46.0)."""
+
+def scan_references_of(
+    request: Mapping[str, Any],
+    model: CompiledModel | LoadedModel | Mapping[str, Any],
+    output: SimulationOutput,
+) -> dict[str, float | dict[str, Any]]:
+    """The references of the targets of a request from its output (since 0.46.0)."""
 
 ODE_CONTRACT: str
 

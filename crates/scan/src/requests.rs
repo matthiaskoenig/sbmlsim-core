@@ -154,7 +154,7 @@ pub(crate) fn base_request(
 
 /// The pre-initialization assignments of a number by their target, the ones of the steady
 /// state after the ones of the plan.
-fn plain_values<'a>(assignments: &[&'a Assignment]) -> Vec<(&'a str, &'a Assignment)> {
+pub(crate) fn plain_values<'a>(assignments: &[&'a Assignment]) -> Vec<(&'a str, &'a Assignment)> {
     let mut plain: Vec<(&str, &Assignment)> = Vec::new();
     for a in assignments.iter().filter(|a| a.number().is_some()) {
         match plain.iter_mut().find(|(t, _)| *t == a.target) {
@@ -167,7 +167,7 @@ fn plain_values<'a>(assignments: &[&'a Assignment]) -> Vec<(&'a str, &'a Assignm
 
 /// Pre-initialization assignments as the `(id, value)` pairs of the request, a formula
 /// folded.
-fn preinit_values(
+pub(crate) fn preinit_values(
     assignments: &[Assignment],
     plain: &[(&str, &Assignment)],
     model: &ModelInfo,

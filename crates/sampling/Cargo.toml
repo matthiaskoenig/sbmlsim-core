@@ -6,7 +6,7 @@ edition.workspace = true
 publish = false
 license.workspace = true
 authors.workspace = true
-description = "The sampling of sbmlsim-core: the distributions of the designs, the grammar of the distrib formulas and the domains of the quantities of a model"
+description = "The sampling of sbmlsim-core: the designs of a scan, their distributions, the grammar of the distrib formulas and the domains of the quantities of a model"
 
 [dependencies]
 # every transcendental function (log10, pow, exp, log, log1p, sqrt), the same bits on every target
@@ -16,6 +16,9 @@ serde.workspace = true
 serde_json.workspace = true
 # the uncertainties of distrib on the elements of a model, the domains
 sbmlsim-sbml = { path = "../sbml" }
+# the streams of sbmlsim-core (xoshiro256++) and the samplers of Saltelli, FAST and Morris of the
+# designs
+sbmlsim-sensitivity = { path = "../sensitivity" }
 # the normal distribution, the texts and the arithmetic of python and the sizes of numpy
 sbmlsim-stats = { path = "../stats" }
 # the units of the quantities of a distribution, converted as pint converts them

@@ -96,7 +96,7 @@ function run(sampling, entry) {
 test("every function of python is a function of the sampling", async () => {
   const sampling = await samplingOf();
   const functions = new Set(FIXTURE.functions.map(camel));
-  assert.equal(functions.size, 14);
+  assert.equal(functions.size, 18);
   assert.deepEqual(new Set(FIXTURE.calls.map((entry) => camel(entry.function))), functions);
   const own = Object.keys(sampling).filter((key) => typeof sampling[key] === "function");
   assert.deepEqual(own.sort(), [...functions].sort());
@@ -118,6 +118,13 @@ test("the constants are those of python", async () => {
     boolean: "http://www.w3.org/2001/XMLSchema#boolean",
   });
   assert.ok(Object.isFrozen(sampling.TYPES));
+  assert.equal(sampling.DESIGN_CONTRACT, "design/1");
+  assert.equal(sampling.GENERATOR, "sbmlsim-core");
+  assert.deepEqual(sampling.CUBE_METHODS, ["sobol", "fast", "morris", "random", "lhs"]);
+  assert.equal(sampling.METHODS.length, 11);
+  assert.equal(sampling.MAX_REDRAWS, 100);
+  assert.equal(sampling.TAIL_RISE, 8);
+  assert.equal(sampling.TAIL_POINTS, 20);
 });
 
 test("every call of the fixture gives the bits and the errors of python", async () => {
@@ -188,4 +195,26 @@ test("the values keep the shape of the probabilities and the distributions their
     assert.equal(error.message, "Normal(mean=1.0, sd=0.0, cv=None) needs a positive standard deviation.");
     return true;
   });
+});
+
+test("a design takes and records every seed of 64 bits, a drawn one of 53", async () => {
+  const sampling = await samplingOf();
+  const uniform = { type: "Uniform", lower: 0, upper: 1, relative: null };
+  const request = { method: "lhs", distributions: { a: uniform, b: uniform }, options: { n: 8 } };
+  const largest = sampling.design({ ...request, seed: 2n ** 64n - 1n });
+  assert.equal(largest.record.options.seed, 2n ** 64n - 1n);
+  assert.deepEqual(Object.keys(largest.values), ["a", "b"]);
+  assert.ok(largest.values.a.values instanceof Float64Array);
+  // the cube of the record is the cube of the values
+  const cube = sampling.unitCube(largest.record, 2);
+  assert.deepEqual(cube.map((row) => row[1]), Array.from(largest.values.b.values));
+  assert.throws(() => sampling.design({ ...request, seed: 2n ** 64n }), /below 2\*\*64/);
+  const drawn = sampling.design(request);
+  assert.ok(Number.isSafeInteger(drawn.record.options.seed));
+  const again = sampling.design({ ...request, seed: drawn.record.options.seed });
+  assert.deepEqual(again.values, drawn.values);
+  // a record of sbmlsim 0.56, without the generator of sbmlsim-core
+  const { generator, ...old } = drawn.record;
+  assert.equal(generator, "sbmlsim-core");
+  assert.throws(() => sampling.unitCube(old, 2), (error) => error instanceof SamplingError && /sbmlsim 0\.56/.test(error.message));
 });

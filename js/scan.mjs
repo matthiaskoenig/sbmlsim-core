@@ -131,24 +131,10 @@ function modelsText(models) {
   return `{${entries.join(",")}}`;
 }
 
-/** A scan open in an instance of `compiler.wasm`, see `openScan`. */
-class OpenScan {
-  constructor(exports, request, description, models) {
+/** The calls of the functions of the scan of an instance of `compiler.wasm`. */
+class ModuleCalls {
+  constructor(exports) {
     this.exports = exports;
-    this.closed = false;
-    const encoder = new TextEncoder();
-    const text = typeof request === "string" ? request : JSON.stringify(request);
-    const answer = this.call("scan_open", [], [
-      encoder.encode(text),
-      encoder.encode(description === undefined ? "" : descriptionText(description)),
-      encoder.encode(modelsText(models)),
-    ]);
-    /** The handle of the scan in the module. */
-    this.handle = answer.json.handle;
-    /** The number of the points which run. */
-    this.points = answer.json.points;
-    /** The points which ran and the points which run, `[done, total]`. */
-    this.progress = [0, this.points];
   }
 
   /** Copies bytes into a new buffer of the module: `[pointer, length]`, `[0, 0]` for none. */
@@ -190,8 +176,36 @@ class OpenScan {
     }
     const json = JSON.parse(text);
     if (status !== 1) throw new ScanError(json.kind, json.message, json.point);
-    if (json.progress !== undefined) this.progress = json.progress;
     return { json, values };
+  }
+
+}
+
+/** A scan open in an instance of `compiler.wasm`, see `openScan`. */
+class OpenScan extends ModuleCalls {
+  constructor(exports, request, description, models) {
+    super(exports);
+    this.closed = false;
+    const encoder = new TextEncoder();
+    const text = typeof request === "string" ? request : JSON.stringify(request);
+    const answer = this.call("scan_open", [], [
+      encoder.encode(text),
+      encoder.encode(description === undefined ? "" : descriptionText(description)),
+      encoder.encode(modelsText(models)),
+    ]);
+    /** The handle of the scan in the module. */
+    this.handle = answer.json.handle;
+    /** The number of the points which run. */
+    this.points = answer.json.points;
+    /** The points which ran and the points which run, `[done, total]`. */
+    this.progress = [0, this.points];
+  }
+
+  /** A call of the module (`ModuleCalls.call`) which keeps the progress the scan answered. */
+  call(name, head, inputs) {
+    const answer = super.call(name, head, inputs);
+    if (answer.json.progress !== undefined) this.progress = answer.json.progress;
+    return answer;
   }
 
   /** Throws for a closed scan. */
@@ -517,4 +531,105 @@ export async function runScan(
     for (const engine of engines.values()) engine?.close();
     scan.close();
   }
+}
+
+/** The contract of the request of the references of the targets of a design. */
+export const REFERENCES_CONTRACT = "references/1";
+
+/** The exports of `compiler.wasm` the references need, the feature `scan` of `sbmlsim-wasm`. */
+const REFERENCES_EXPORTS = ["allocate", "deallocate", "memory", "scan_references_request", "scan_references_of"];
+
+/** The calls of the references of a compiler, or the error of a `compiler.wasm` without them. */
+function referenceCalls(compiler) {
+  const exports = compiler?.exports;
+  const missing = REFERENCES_EXPORTS.filter((name) => exports?.[name] === undefined);
+  if (missing.length > 0) {
+    throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature scan`);
+  }
+  return new ModuleCalls(exports);
+}
+
+/** The JSON text of a request `references/1`: a text as it is, an object as its JSON. */
+function referencesText(request) {
+  return typeof request === "string" ? request : JSON.stringify(request);
+}
+
+/**
+ * The request `simulation/1` of the references of the targets of a request `references/1`
+ * (sbmlsim's `references(model, targets, simulation)`): the state after the pre-initialization of
+ * the simulation at the time 0, which the engine core simulates.
+ *
+ * @param {object|string} request `{contract: "references/1", targets, simulation, changes,
+ *   settings}`, an object or its JSON text: the targets (selections of the model), the simulation
+ *   whose pre-initialization counts (sbmlsim's `Simulation.to_dict()`, `Simulation(end=1)`
+ *   without one), the changes of the model and the settings of the integrator (the defaults of
+ *   roadrunner without them)
+ * @param {object} options
+ * @param {object} options.compiler a compiler of `compile.mjs`
+ * @param {{description: object|string}} options.model the compiled model
+ * @returns {object} the request `simulation/1`
+ * @throws {ScanError} for a request which does not fit the model, a target which is no selection
+ *   of the model among them (`'<target>' is no target of the model.`)
+ */
+export function referencesRequest(request, { compiler, model }) {
+  if (model?.description === undefined) throw new TypeError("referencesRequest needs the compiled model");
+  const encoder = new TextEncoder();
+  const { json } = referenceCalls(compiler).call(
+    "scan_references_request",
+    [],
+    [encoder.encode(referencesText(request)), encoder.encode(descriptionText(model.description))],
+  );
+  return json;
+}
+
+/**
+ * The references of the targets of a request `references/1` from the table of its request
+ * (`referencesRequest`) on the model: target to its value, a number, or `{value, unit}` with the
+ * unit of the target in the model, the references a request `design/1` takes.
+ *
+ * @param {object|string} request the request `references/1`
+ * @param {{columns: string[], nRows: number, values: Float64Array}} table the table of the
+ *   simulation of its request, as an instance of the loader gives it
+ * @param {object} options
+ * @param {object} options.compiler a compiler of `compile.mjs`
+ * @param {{description: object|string}} options.model the compiled model
+ * @returns {Object<string, number|{value: number, unit: string}>} the references
+ */
+export function referencesOf(request, table, { compiler, model }) {
+  if (model?.description === undefined) throw new TypeError("referencesOf needs the compiled model");
+  const encoder = new TextEncoder();
+  const { json, values } = referenceCalls(compiler).call(
+    "scan_references_of",
+    [],
+    [
+      encoder.encode(referencesText(request)),
+      encoder.encode(descriptionText(model.description)),
+      encoder.encode(JSON.stringify({ columns: table.columns, n_rows: table.nRows })),
+      bytesOf([Float64Array.from(table.values)]),
+    ],
+  );
+  const numbers = doubles(values);
+  return Object.fromEntries(
+    json.references.map(([target, unit], k) => [target, unit === null ? numbers[k] : { value: numbers[k], unit }]),
+  );
+}
+
+/**
+ * The references of the targets of a request `references/1`, computed by the engine core: the
+ * request of `referencesRequest` simulated by an instance of the model on the runtime and read by
+ * `referencesOf`.
+ *
+ * @param {object|string} request the request `references/1`
+ * @param {object} options
+ * @param {object} options.compiler a compiler of `compile.mjs`
+ * @param {object} options.runtime a runtime of `loader.mjs`
+ * @param {{wasm: BufferSource|WebAssembly.Module, description: object|string}} options.model the
+ *   compiled model
+ * @returns {Promise<Object<string, number|{value: number, unit: string}>>} the references
+ */
+export async function references(request, { compiler, runtime, model }) {
+  if (runtime === undefined) throw new TypeError("references simulates with a runtime");
+  const simulation = referencesRequest(request, { compiler, model });
+  const instance = await runtime.instantiate(model.wasm, model.description);
+  return referencesOf(request, instance.simulate(simulation), { compiler, model });
 }

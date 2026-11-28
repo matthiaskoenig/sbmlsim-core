@@ -154,6 +154,29 @@ It returns one plan per simulation and model, every model of a simulation and th
 
 An assignment is `{"target", "kind", "value"}` of a number in the unit of its target in the model or `{"target", "kind", "formula"}` of a formula of the math of PEtab, which stays text; `kind` is `parameter`, `compartment`, `species amount` or `species concentration`. A steady state is `{"preinit", "absolute_tolerance", "relative_tolerance", "max_time"}`. A number is a number, `NaN` is `null` and the infinities are `"inf"` and `"-inf"`, as in `scanresult/1`, so the JSON reads back as the plans, every number by its bits. The plan of a point of the scan is the plan of its simulation and model with the values of the point applied: the values of the dimensions without `at` replace the assignment of their target wherever the plan has one and are added before the initialization otherwise, the values of a dimension with `at` are a change at its time (sbmlsim's `Plan.with_values`, `Plan::with_values` in Rust). The errors are the ones of a scan which does not fit its models (`ScanError` of the kind `request` or `units`).
 
+## The references of a design
+
+The reference of a target of a design is the value the model gives it after the pre-initialization of a simulation (sbmlsim's `references(model, targets, simulation)`): the changes of the model and of the simulation set, the initial assignments which read them evaluated again. A relative distribution is centred on it and a local design varies around it ([Sampling](sampling.md#the-designs)). The engine core computes them for every engine, so the draws of a design are the same whatever engine runs the scan: `references_request` of `sbmlsim-scan` writes the request `simulation/1` whose output is the state after the pre-initialization at the time 0 (the pre-initialization of the simulation and of its steady state, a formula folded as a scan folds it, no change, no steady state, the targets as the selections), the host simulates it, and `references_of` reads the references of its output with the unit of every target in the model.
+
+```python
+from sbmlsim_core import scan
+
+request = {"contract": "references/1", "targets": ["ke", "V", "[C]"], "simulation": simulation}
+scan.references(request, model)  # {"ke": {"value": 0.2, "unit": "1/hr"}, "V": ..., "[C]": ...}
+simulation_request = scan.references_request(request, model)  # the request of simulation/1
+scan.references_of(request, model, model.instance().simulate(simulation_request))  # the same
+```
+
+| field of `references/1` | |
+|---|---|
+| `contract` | `"references/1"` (`REFERENCES_CONTRACT`) |
+| `targets` | the targets, selections of the model (`k1`, `S`, `[S]`), each once |
+| `simulation` | sbmlsim's `Simulation.to_dict()` whose pre-initialization counts, `Simulation(end=1)` without one |
+| `changes` | the changes of the model (target to value), the defaults of the pre-initialization of the simulation; optional |
+| `settings` | the integrator settings of `simulation/1`, the defaults of roadrunner without them; the request integrates nothing |
+
+A reference is a float of a target without a unit in the model and `{"value", "unit"}` with its unit otherwise, the references a request `design/1` takes. A target which is no selection of the model is `'<target>' is no target of the model.` and a simulation which does not compile against the model the error of the planner (a `ScanError` of the kind `request` or `units`). The references of the engine core are the ones sbmlsim 0.56 read with roadrunner (`testdata/sampling/references.json`, the packaged models of sbmlsim with and without a pre-initialization, of numbers, quantities and initial assignments) within 1e-8 relative, the agreement of the two engines, and on every model of the fixtures to the bit. In JavaScript `sbmlsim-core/scan` has `referencesRequest(request, { compiler, model })`, `referencesOf(request, table, { compiler, model })` and `references(request, { compiler, runtime, model })`, the calls `scan_references_request` and `scan_references_of` of `compiler.wasm`.
+
 ## The units of `model/2`
 
 The planner needs nothing of the model but its description, and reads from `model/2`: `units` and `time_unit`, the units sbmlsim gives the entities of the model (`time`, every compartment, species `S` and `[S]`, parameter and reaction), which convert the request and are the units of the result, read with `unit_definitions`, the unit definitions the units name by their id because pint has no unit of them; the kinds of the entities and which ones a change may set; their values as loaded; the states; `initial_assignments`, the parameters, compartments and species references whose value an initial assignment computes; whether the model has events; and `time_dependent`, whether a math reads the time or a delay or an event has a delay. A description of a release before 0.45.0 has no `time_unit`, `initial_assignments` and `time_dependent`, and the planner refuses it: compile the model again.

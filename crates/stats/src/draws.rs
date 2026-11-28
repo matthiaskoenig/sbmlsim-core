@@ -73,7 +73,7 @@ pub fn unit_points(d: usize, n: usize, design: Design, seed: u64, start: u64) ->
         Design::Sobol => sobol_sequence(d, n, Some(seed), start)
             .map(|points| points.data)
             .map_err(|error| StatsError::value(error.0)),
-        Design::Lhs => latin_hypercube(d, n, len, seed),
+        Design::Lhs => latin_hypercube(d, n, &mut Stream::new(seed)),
         Design::Random => {
             let mut stream = Stream::new(seed);
             stream.advance(u128::from(start) * d as u128);
@@ -84,11 +84,19 @@ pub fn unit_points(d: usize, n: usize, design: Design, seed: u64, start: u64) ->
     }
 }
 
-/// A Latin hypercube of `n` points of `d` dimensions (`len` values) of the stream of `seed`:
-/// the point of the stratum `p` of a column is `(p + u) / n`, kept below the end of its
-/// stratum, `(p + 1) / n`, which the rounding of the sum could reach.
-fn latin_hypercube(d: usize, n: usize, len: usize, seed: u64) -> Result<Vec<f64>> {
-    let mut stream = Stream::new(seed);
+/// A Latin hypercube of `n` points of `d` dimensions, `n` rows of `d` columns, row-major, of a
+/// stream, which the draws advance: the `n * d` positions in the strata, row-major, then the
+/// permutation of the strata of every column. The point of the stratum `p` of a column is
+/// `(p + u) / n`, kept below the end of its stratum, `(p + 1) / n`, which the rounding of the sum
+/// could reach. [`unit_points`] of [`Design::Lhs`] is this hypercube of the stream of its seed;
+/// a design which draws more after the hypercube (the orders of Iman and Conover) continues the
+/// stream.
+///
+/// # Errors
+///
+/// `n x d` points past what an array holds.
+pub fn latin_hypercube(d: usize, n: usize, stream: &mut Stream) -> Result<Vec<f64>> {
+    let len = array_len::<f64>(&[n, d])?;
     let mut points = buffer(len)?;
     points.extend((0..len).map(|_| stream.uniform()));
     let size = n as f64;

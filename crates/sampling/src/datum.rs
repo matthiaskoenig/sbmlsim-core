@@ -23,8 +23,8 @@ pub enum Datum {
     Null,
     /// A boolean.
     Bool(bool),
-    /// An integer.
-    Int(i64),
+    /// An integer, of 128 bits, so every seed of 64 bits and one past them are exact.
+    Int(i128),
     /// A float.
     Float(f64),
     /// A string.
@@ -53,7 +53,7 @@ impl Datum {
         match self {
             Self::Null => Value::Null,
             Self::Bool(b) => Value::Bool(*b),
-            Self::Int(i) => Value::from(*i),
+            Self::Int(i) => int_json(*i),
             Self::Float(x) => float_json(*x),
             Self::Text(s) => Value::String(s.clone()),
             Self::List(items) => Value::Array(items.iter().map(Self::to_json).collect()),
@@ -95,7 +95,7 @@ impl Datum {
     #[must_use]
     pub fn as_f64(&self) -> Option<f64> {
         match self {
-            // an integer of python is converted as `float` converts it
+            // an integer of python is converted as `float` converts it, to the nearest double
             #[allow(clippy::cast_precision_loss)]
             Self::Int(i) => Some(*i as f64),
             Self::Float(x) => Some(*x),
@@ -107,6 +107,19 @@ impl Datum {
             },
             _ => None,
         }
+    }
+}
+
+/// An integer as JSON: one of 64 bits as itself, a larger one as the nearest double, which JSON
+/// readers take a number of so many digits as.
+fn int_json(i: i128) -> Value {
+    if let Ok(i) = i64::try_from(i) {
+        Value::from(i)
+    } else if let Ok(u) = u64::try_from(i) {
+        Value::from(u)
+    } else {
+        #[allow(clippy::cast_precision_loss)]
+        float_json(i as f64)
     }
 }
 
@@ -126,7 +139,10 @@ impl Serialize for Datum {
         match self {
             Self::Null => serializer.serialize_none(),
             Self::Bool(b) => serializer.serialize_bool(*b),
-            Self::Int(i) => serializer.serialize_i64(*i),
+            Self::Int(i) => match i64::try_from(*i) {
+                Ok(i) => serializer.serialize_i64(i),
+                Err(_) => serializer.serialize_i128(*i),
+            },
             Self::Float(x) => serializer.serialize_f64(*x),
             Self::Text(s) => serializer.serialize_str(s),
             Self::List(items) => {
@@ -168,13 +184,23 @@ impl<'de> Visitor<'de> for DatumVisitor {
     }
 
     fn visit_i64<E: de::Error>(self, v: i64) -> std::result::Result<Datum, E> {
-        Ok(Datum::Int(v))
+        Ok(Datum::Int(i128::from(v)))
     }
 
     fn visit_u64<E: de::Error>(self, v: u64) -> std::result::Result<Datum, E> {
         // an integer past the integers of 64 bits is the float python converts it to
         #[allow(clippy::cast_precision_loss)]
-        Ok(i64::try_from(v).map_or(Datum::Float(v as f64), Datum::Int))
+        Ok(Datum::Int(i128::from(v)))
+    }
+
+    fn visit_i128<E: de::Error>(self, v: i128) -> std::result::Result<Datum, E> {
+        Ok(Datum::Int(v))
+    }
+
+    fn visit_u128<E: de::Error>(self, v: u128) -> std::result::Result<Datum, E> {
+        // an integer past the integers of 128 bits is the float python converts it to
+        #[allow(clippy::cast_precision_loss)]
+        Ok(i128::try_from(v).map_or(Datum::Float(v as f64), Datum::Int))
     }
 
     fn visit_f64<E: de::Error>(self, v: f64) -> std::result::Result<Datum, E> {
@@ -313,7 +339,7 @@ impl Number {
             let int = self.value as i64;
             #[allow(clippy::cast_precision_loss)]
             if int as f64 == self.value {
-                return Datum::Int(int);
+                return Datum::Int(i128::from(int));
             }
         }
         Datum::Float(self.value)

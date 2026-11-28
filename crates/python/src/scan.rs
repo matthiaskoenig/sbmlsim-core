@@ -600,3 +600,71 @@ pub(crate) fn compile_plans(
     serde_json::to_string(&compiled)
         .map_err(|error| PyRuntimeError::new_err(format!("the plans as JSON: {error}")))
 }
+
+/// The request of the references of targets of `references/1` of a dict.
+fn references_request_of(request: &Bound<'_, PyAny>) -> PyResult<sbmlsim_scan::ReferencesRequest> {
+    pythonize::depythonize(request).map_err(|error| {
+        scan_error(ScanError::request(format!(
+            "The request is no request of {}: {error}",
+            sbmlsim_scan::REFERENCES_CONTRACT
+        )))
+    })
+}
+
+/// The request `simulation/1` (a dict) whose output is the state after the pre-initialization
+/// of the targets of a request of `references/1` (a dict) on a model (a `CompiledModel`, a
+/// `LoadedModel` or the description `model/2` as a dict).
+///
+/// Raises `ScanError` for a request which does not fit the model, a target which is no
+/// selection of the model among them.
+#[pyfunction]
+pub(crate) fn scan_references_request<'py>(
+    py: Python<'py>,
+    request: &Bound<'py, PyAny>,
+    model: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let request = references_request_of(request)?;
+    let description = description_of(model, "the model")?;
+    let simulation =
+        sbmlsim_scan::references_request(&request, &description).map_err(scan_error)?;
+    pythonize::pythonize(py, &simulation)
+        .map_err(|error| PyRuntimeError::new_err(format!("the request as a dict: {error}")))
+}
+
+/// The references of the targets of a request of `references/1` from the `SimulationOutput` of
+/// its request on the model: target to its value, a float, or `{"value", "unit"}` with the unit
+/// of the target in the model.
+#[pyfunction]
+pub(crate) fn scan_references_of<'py>(
+    py: Python<'py>,
+    request: &Bound<'py, PyAny>,
+    model: &Bound<'py, PyAny>,
+    output: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let request = references_request_of(request)?;
+    let description = description_of(model, "the model")?;
+    let result = match answer_of(output, 0)? {
+        Ok(result) => result,
+        Err(error) => {
+            return Err(scan_error(ScanError::request(format!(
+                "The request of the references failed: {}",
+                error.message
+            ))));
+        }
+    };
+    let references =
+        sbmlsim_scan::references_of(&request, &description, &result).map_err(scan_error)?;
+    let dict = PyDict::new(py);
+    for reference in references {
+        match reference.unit {
+            None => dict.set_item(reference.target, reference.value)?,
+            Some(unit) => {
+                let quantity = PyDict::new(py);
+                quantity.set_item("value", reference.value)?;
+                quantity.set_item("unit", unit)?;
+                dict.set_item(reference.target, quantity)?;
+            }
+        }
+    }
+    Ok(dict)
+}

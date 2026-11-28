@@ -1,6 +1,6 @@
 # Sampling
 
-The numbers of the sampling of sbmlsim run here (0.46.0): the distributions of the designs, the formulas of the distributions of the fitted parameters of the SBML package distrib and the domains of the quantities of a model, in the crate `sbmlsim-sampling`, in python as `sbmlsim_core.sampling` and in JavaScript as `sbmlsim-core/sampling`. They replace the python of `sbmlsim.simulation.sampling.distributions`, `sbmlsim.distrib` and `sbmlsim.domains` with the same values and the same messages: a value sbmlsim refuses raises the exception of sbmlsim with its message (a `ValueError`, a `TypeError` of a field a distribution does not have, an `OverflowError` of an exponential past the largest double), and a message names a distribution as python writes it (`Normal(mean=1, sd=0, cv=None) needs a positive standard deviation.`).
+The numbers of the sampling of sbmlsim run here (0.46.0): the designs of a scan, the distributions of the designs, the formulas of the distributions of the fitted parameters of the SBML package distrib and the domains of the quantities of a model, in the crate `sbmlsim-sampling`, in python as `sbmlsim_core.sampling` and in JavaScript as `sbmlsim-core/sampling`. They replace the python of `sbmlsim.simulation.sampling` (the designs and the distributions), `sbmlsim.distrib` and `sbmlsim.domains` with the same values and the same messages: a value sbmlsim refuses raises the exception of sbmlsim with its message (a `ValueError`, a `TypeError` of a field a distribution does not have, an `OverflowError` of an exponential past the largest double), and a message names a distribution as python writes it (`Normal(mean=1, sd=0, cv=None) needs a positive standard deviation.`).
 
 ```python
 from sbmlsim_core import sampling
@@ -44,6 +44,59 @@ A truncated distribution maps the probabilities onto the part of the inner distr
 
 The numbers are those of sbmlsim 0.56: a uniform, normal, truncated, empirical and fixed distribution gives its bits (the normal distribution is `norm_ppf` and `norm_cdf` of the statistics, which sbmlsim took from sbmlsim-core already), a log-uniform and a log-normal one are within 4 units in the last place of numpy's logarithms, powers and exponentials (the crate computes them with libm, the same bits natively and in WebAssembly).
 
+## The designs
+
+A design is a dimension of a scan whose values follow a sampling, sbmlsim's `sbmlsim.simulation.sampling`: the request `design/1` (`DESIGN_CONTRACT`) names its method and its arguments, and `design(request)` gives the values of every target, the labels of the points, the coordinates of a population, the record of the design (sbmlsim's `Design.to_dict()` with `generator: "sbmlsim-core"`, which the scan writes into the provenance of its result) and the warnings sbmlsim logs:
+
+```python
+from sbmlsim_core import sampling, scan
+
+references = scan.references({"contract": "references/1", "targets": ["ke", "V"]}, model)
+answer = sampling.design({
+    "method": "lhs",
+    "distributions": {
+        "ka": {"type": "Uniform", "lower": 0.5, "upper": 1.5, "relative": None},
+        "ke": {"type": "Normal", "mean": None, "sd": None, "cv": 0.2},
+    },
+    "options": {"n": 100},
+    "seed": 1,
+    "correlation": [[1.0, 0.5], [0.5, 1.0]],
+    "references": references,
+})
+answer["values"]["ke"]  # {"values": array of 100, "unit": "1/hr"}
+sampling.unit_cube(answer["record"], 2)  # the points of the unit cube again, (100, 2)
+```
+
+| field | |
+|---|---|
+| `method` | one of `METHODS`, see below |
+| `targets` | the targets of a `local` design |
+| `distributions` | target to its distribution (the dictionary of `to_dict`), in the order of the columns of the unit cube; the covariates of a `population` |
+| `options` | the other arguments of the function of sbmlsim by their names, and the numbers of the record of a fit of its designs |
+| `seed` | the seed of a design which draws, an integer of `[0, 2^64)`; `None` draws one in the python and JavaScript modules, which the record keeps |
+| `correlation` | the Spearman rank correlation of the values of `random` and `lhs`, a matrix in the order of `distributions` |
+| `references` | the reference of a target (a number or `{"value", "unit"}`): of the targets of `local` and of the relative distributions, see [the references](scan.md#the-references-of-a-design) |
+| `domains` | target to its domain, which `local` clamps its steps to; the domains of the model (`domains(sbml)`) unless the caller gives others |
+| `id` | the id of the dimension, which a warning names; the name of sbmlsim's dimension by default (`fit` of `fit_parameters`) |
+
+| method | options | the values |
+|---|---|---|
+| `local` | `delta` (0.1) | the reference and every target alone at `1 ± delta` times it, `2 k + 1` points labelled `reference`, `<target>+`, `<target>-`; a step which leaves the domain of its target is clamped to it (a step of an integer class rounded, so the target stays at its reference), the two values of a clamped target are kept in the record (`clamped`) and the clamp and a reference outside its domain are warnings |
+| `random` | `n` | `n` uniform points of the stream of the seed; with a correlation their normal scores times the Cholesky factor of the correlation of normal scores `2 sin(pi rho / 6)`, back through the normal distribution function (a Gaussian copula) |
+| `lhs` | `n` | a Latin hypercube of the stream of the seed, one point per stratum of every target; with a correlation the columns reordered by the method of Iman and Conover on the same stream, which keeps the strata |
+| `sobol`, `fast`, `morris` | `n` and `second_order`, `n` and `m` (4), `trajectories` and `levels` (4) | the designs of SALib of the samplers of `sbmlsim-sensitivity`: the matrix of Saltelli, the curves of the extended FAST, the trajectories of Morris at the centres of the strata of their levels |
+| `population` | `n`, `method` (`random` or `lhs`), `function` | the covariates drawn as `random` or `lhs`, the coordinates of the dimension; the host maps them to the values of the targets with its function, whose name the record keeps |
+| `fit_parameters` | `n`, `opid`, `sid`, `alpha`, `pids`, `scales`, `values`, `units`, `defaults`, `targets`, `information`, `sigma2`, `rank`, `n_data`, `scaled` | the normal of the Fisher covariance around the fitted values in the space of the scales, drawn in the `rank` directions the information `J'J` constrains (the variance `sigma2 / eigenvalue`), back in the units of the model |
+| `profile_parameters` | `n`, `opid`, `alpha`, `sid`, `targets`, `profiles` | every parameter from the likelihood of its profile, `exp(-(cost - cost_min))` linear between its points in the space of its scale, a closed side continued by its quadratic tail (`TAIL_RISE`, `TAIL_POINTS`), an open side to the bound of the parameter (`profile_density`, `draw_profile`) |
+| `posterior_parameters` | `n`, `opid`, `sid`, `method`, `objective`, `pids`, `scales`, `values`, `units`, `defaults`, `targets`, `covariance` | the multivariate normal of the Laplace approximation of the posterior in the space of the scales, back in the units of the model |
+| `fit_repeats` | `size`, `sets`, `units`, `defaults`, `targets` | the best `size` parameter sets of the repeats of a fit, labelled with their ids |
+
+The designs of a fit take the numbers the host reads of the records of the fit, the values in the units of the model of their targets as floats with the unit texts the record keeps: `scales` names the scale of every parameter (`LINEAR`, `LOG` or `LOG10`), `defaults` its default target (`FitParameter.target_id`, a list; for `fit_repeats` a dictionary by pid), and `targets` maps a pid to another target; two parameters of one target are refused. A profile is `{"pid", "values", "costs", "converged", "index_optimum", "ci_lower", "ci_upper", "bounds", "scale", "unit", "value", "target"}`, a parameter set of `fit_repeats` `{"sid", "cost", "values"}`, the best first.
+
+The designs draw from the streams of sbmlsim-core, never from numpy or scipy, so a seed gives the same points natively and in WebAssembly. `sobol`, `fast` and `morris` drew from them in sbmlsim 0.56 already and give its points to the bit. `random`, `lhs`, `population` and the draws of the designs of a fit drew with the generators of numpy there and give other points for a seed now: a uniform point is the double of the upper 53 bits of xoshiro256++, a normal draw its normal score, a hypercube the one of `unit_points` of the statistics, and the orders of Iman and Conover permutations of the same stream (the van der Waerden scores drawn again while their correlation has no Cholesky factor, `MAX_REDRAWS`). `unit_cube(record, d)` recreates the points of the unit cube of a record of `CUBE_METHODS` (`sobol`, `fast`, `morris`, `random`, `lhs`) for an analysis; a record of `random` or `lhs` without `generator` was written by sbmlsim 0.56 or earlier, whose points numpy and scipy drew, and is refused with the message that names sbmlsim 0.56 as the version to read it with. The values of such a result stay readable, they are in the result.
+
+The tests hold the designs to sbmlsim 0.56 (`testdata/sampling/designs.json`): the record, the labels and the errors of every design with their class and message, the values of `local` and `fit_repeats` to the bit, the unit cubes of `sobol`, `fast` and `morris` to the bit and their values within 4 units in the last place, the density of a profile within 4 units and its inversion to the bit. The draws of the changed generators are held to their statistics: every one of the `n` strata of every column of a hypercube holds one point, with and without a correlation (also for `n` one more than the targets, the fewest points a correlated hypercube takes), the rank correlation of Iman and Conover within 0.03 of the asked one on 2000 points and its mean over 200 seeds within 0.05 on 16 and 50 points, the one of the copula within 0.05 on 4000 points, the mean and the covariance of the normal draws of a fit, and the hashes of their bits, natively and in wasm32-wasip1.
+
 ## The formulas of distrib
 
 A fitted parameter carries the distribution of its draws as a formula of distrib: `normal(mean, sd[, lower, upper])`, `lognormal(mu, sigma[, lower, upper])` (mu and sigma of the natural logarithm) and `uniform(lower, upper)`, with numbers as arguments, truncated to the bounds of the fit when they are given (`ARGUMENTS`). `parse_distrib(formula)` gives `{"name", "args", "bounds"}`, `support(formula)` the values its draws can take (the bounds, else the real line, positive for a lognormal; a formula `parse_distrib` refuses is unbounded) and `distribution_from_formula(formula)` the dictionary of its distribution: a lognormal of mu and sigma is the log-normal distribution of the median `exp(mu)` and the coefficient of variation `sqrt(expm1(sigma²))`, refused from a sigma of `MAX_SIGMA` (26) on, where the variance overflows. A formula is read as sbmlsim reads it, with the regular expression `^\s*(\w+)\s*\((.*)\)\s*$` and every argument as `float` of python reads it (whitespace around it, underscores between digits, `inf` and `nan`).
@@ -85,6 +138,8 @@ const domains = sampling.domains(sbmlText); // { stage: { lower: 0, upper: 3, va
 sampling.clip(domains.stage, 0.2, 2.6, { warn: (message) => console.info(message) }); // [0, 3]
 ```
 
+`design` takes the request `design/1` of python and gives its values and coordinates by target as `{values: Float64Array, unit}`; a seed is an integer number or, past `Number.MAX_SAFE_INTEGER`, a `BigInt`, which a record of such a seed gives back, and a design which draws and has no seed gets one of 53 bits of `crypto.getRandomValues`. The references of its targets come from `references` of `sbmlsim-core/scan`.
+
 The probabilities, values and bounds cross into the module and back as their bits, so a page gives the bits of python: `js/test/sampling.test.mjs` holds `compiler.wasm` to the calls of python built from the oracle fixtures of sbmlsim, bit for bit, the errors by class and message. A number of a distribution crosses as JSON (an infinity and `NaN` as the strings `"inf"`, `"-inf"` and `"nan"`, which the module writes and reads), and since JavaScript cannot tell 1 from 1.0 a message writes such a number as the double (`1.0`) where python writes the int it was given (`1`). An interval which `clip` widens is reported to the option `warn` (`console.warn` by default, `null` for none).
 
 ## Rust
@@ -100,4 +155,4 @@ let domain = domains::Domain::new(0.0, 3.0, domains::Values::Integer)?;
 assert_eq!(domain.clip_value(2.6)?, 3.0);
 ```
 
-A `Datum` is a value of a dictionary of python or of JSON which keeps the order of its keys, an int apart from a float and the doubles JSON cannot hold; the python bindings give it the dictionaries of python through `pythonize`, the JavaScript ones their JSON.
+A `Datum` is a value of a dictionary of python or of JSON which keeps the order of its keys, an int (of 128 bits, so every seed of 64 bits is exact) apart from a float and the doubles JSON cannot hold; the python bindings give it the dictionaries of python through `pythonize`, the JavaScript ones their JSON. `sbmlsim_sampling::design::design(&Datum) -> Result<DesignOutput>` is a design and `unit_cube(&Datum, d)` the unit cube of a record.

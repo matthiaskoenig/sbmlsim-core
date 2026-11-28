@@ -1,6 +1,6 @@
-//! The sampling (`sbmlsim-sampling`): the distributions of the designs, the grammar of the
-//! distrib formulas and the domains of the quantities of a model; `sbmlsim_core.sampling`
-//! names them.
+//! The sampling (`sbmlsim-sampling`): the designs of a scan (`design/1`), the distributions of
+//! the designs, the grammar of the distrib formulas and the domains of the quantities of a model;
+//! `sbmlsim_core.sampling` names them.
 //!
 //! A distribution is the dictionary of its `to_dict` of sbmlsim, a domain the dictionary
 //! `{"lower", "upper", "values"}`, a number of either a float, an int or a quantity
@@ -10,13 +10,22 @@
 //! `ValueError` mostly, a `TypeError` of a field a distribution does not have).
 
 use numpy::ndarray::{ArrayD, IxDyn};
-use numpy::{AllowTypeChange, PyArrayDyn, PyArrayLikeDyn, PyUntypedArrayMethods};
+use numpy::{
+    AllowTypeChange, PyArray1, PyArray2, PyArrayDyn, PyArrayLike1, PyArrayLikeDyn,
+    PyUntypedArrayMethods,
+};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use sbmlsim_sampling::design::{
+    CUBE_METHODS, DESIGN_CONTRACT, DesignOutput, GENERATOR, METHODS, design, unit_cube,
+};
 use sbmlsim_sampling::distrib::{self, ARGUMENTS, MAX_SIGMA, UNCERTAINTY_DIMENSION};
+use sbmlsim_sampling::distributions::Quantity;
 use sbmlsim_sampling::distributions::TYPES;
 use sbmlsim_sampling::domains::{self, DOMAIN, Domain, Values};
+use sbmlsim_sampling::fit::{TAIL_POINTS, TAIL_RISE, draw_profile, profile_density};
+use sbmlsim_sampling::iman_conover::MAX_REDRAWS;
 use sbmlsim_sampling::{Datum, Distribution, EPS, ErrorKind, Number, SamplingError};
 
 /// The array of values of numpy the functions take, of any shape.
@@ -269,6 +278,90 @@ pub(crate) fn sampling_domain_text(domain: &Bound<'_, PyAny>) -> PyResult<String
     Ok(self::domain(domain)?.to_string())
 }
 
+/// The quantities of an answer of a design as a dict of python: target to
+/// `{"values": array, "unit": str | None}`.
+fn quantities<'py>(
+    py: Python<'py>,
+    entries: Vec<(String, Quantity)>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    for (target, quantity) in entries {
+        let entry = PyDict::new(py);
+        entry.set_item("values", PyArray1::from_vec(py, quantity.values))?;
+        entry.set_item("unit", quantity.unit)?;
+        dict.set_item(target, entry)?;
+    }
+    Ok(dict)
+}
+
+/// The design of a request of `design/1` (a dict, see the crate): `{"values", "labels",
+/// "coordinates", "record", "warnings"}`, the values of every target and the coordinates as
+/// `{"values": array, "unit": str | None}`.
+#[pyfunction]
+pub(crate) fn sampling_design<'py>(
+    py: Python<'py>,
+    request: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let request = datum(request)?;
+    let output: DesignOutput = py.detach(|| design(&request)).map_err(sampling_error)?;
+    let answer = PyDict::new(py);
+    answer.set_item("values", quantities(py, output.values)?)?;
+    answer.set_item("labels", output.labels)?;
+    answer.set_item("coordinates", quantities(py, output.coordinates)?)?;
+    answer.set_item("record", to_python(py, &output.record)?)?;
+    answer.set_item("warnings", output.warnings)?;
+    Ok(answer)
+}
+
+/// The points of the unit cube of a recorded design of `d` targets, `(n, d)`: `unit_cube` of
+/// sbmlsim.
+#[pyfunction]
+pub(crate) fn sampling_unit_cube<'py>(
+    py: Python<'py>,
+    record: &Bound<'py, PyAny>,
+    d: usize,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let record = datum(record)?;
+    let points = py
+        .detach(|| unit_cube(&record, d))
+        .map_err(sampling_error)?;
+    let n = points.len().checked_div(d).unwrap_or(0);
+    shaped(py, points, &[n, d])?
+        .cast_into::<PyArray2<f64>>()
+        .map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
+/// Two vectors of numpy.
+type Pair<'py> = (Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>);
+
+/// The points and the density of the profile of a parameter in the space of its scale, the
+/// entry of a profile of `profile_parameters`: `_density` of sbmlsim.
+#[pyfunction]
+pub(crate) fn sampling_profile_density<'py>(
+    py: Python<'py>,
+    profile: &Bound<'py, PyAny>,
+) -> PyResult<Pair<'py>> {
+    let profile = datum(profile)?;
+    let (x, density) = profile_density(&profile).map_err(sampling_error)?;
+    Ok((PyArray1::from_vec(py, x), PyArray1::from_vec(py, density)))
+}
+
+/// The draws of a piecewise linear density at probabilities of the unit interval: `_draw_profile`
+/// of sbmlsim.
+#[pyfunction]
+pub(crate) fn sampling_draw_profile<'py>(
+    py: Python<'py>,
+    x: PyArrayLike1<'py, f64, AllowTypeChange>,
+    density: PyArrayLike1<'py, f64, AllowTypeChange>,
+    u: PyArrayLike1<'py, f64, AllowTypeChange>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let x: Vec<f64> = x.as_array().iter().copied().collect();
+    let density: Vec<f64> = density.as_array().iter().copied().collect();
+    let u: Vec<f64> = u.as_array().iter().copied().collect();
+    let draws = draw_profile(&x, &density, &u).map_err(sampling_error)?;
+    Ok(PyArray1::from_vec(py, draws))
+}
+
 /// Registers the functions and the constants of the sampling.
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SAMPLING_EPS", EPS)?;
@@ -288,6 +381,13 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         }
     }
     m.add("SAMPLING_VALUE_SET_URL", urls)?;
+    m.add("SAMPLING_DESIGN_CONTRACT", DESIGN_CONTRACT)?;
+    m.add("SAMPLING_GENERATOR", GENERATOR)?;
+    m.add("SAMPLING_METHODS", METHODS.to_vec())?;
+    m.add("SAMPLING_CUBE_METHODS", CUBE_METHODS.to_vec())?;
+    m.add("SAMPLING_MAX_REDRAWS", MAX_REDRAWS)?;
+    m.add("SAMPLING_TAIL_RISE", TAIL_RISE)?;
+    m.add("SAMPLING_TAIL_POINTS", TAIL_POINTS)?;
     m.add_function(wrap_pyfunction!(sampling_ppf, m)?)?;
     m.add_function(wrap_pyfunction!(sampling_cdf, m)?)?;
     m.add_function(wrap_pyfunction!(sampling_unit, m)?)?;
@@ -303,5 +403,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sampling_clip_interval, m)?)?;
     m.add_function(wrap_pyfunction!(sampling_contains, m)?)?;
     m.add_function(wrap_pyfunction!(sampling_domain_text, m)?)?;
+    m.add_function(wrap_pyfunction!(sampling_design, m)?)?;
+    m.add_function(wrap_pyfunction!(sampling_unit_cube, m)?)?;
+    m.add_function(wrap_pyfunction!(sampling_profile_density, m)?)?;
+    m.add_function(wrap_pyfunction!(sampling_draw_profile, m)?)?;
     Ok(())
 }

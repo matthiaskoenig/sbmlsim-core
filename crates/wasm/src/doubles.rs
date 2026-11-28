@@ -99,7 +99,6 @@ impl Values {
         }
     }
 
-    #[cfg(feature = "stats")]
     /// The doubles of an array of any shape, in the order numpy ravels it.
     pub(crate) fn vector<'a>(&'a self, doubles: &'a Doubles) -> Result<&'a [f64], Failure> {
         Ok(self.array(doubles)?.0)
@@ -146,7 +145,6 @@ impl Out {
     }
 
     /// A vector.
-    #[cfg(feature = "stats")]
     pub(crate) fn vector(&mut self, values: Vec<f64>) -> Value {
         let n = values.len();
         self.array(values, &[n])

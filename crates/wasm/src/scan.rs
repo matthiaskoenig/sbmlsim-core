@@ -23,6 +23,11 @@
 //! the changes) are written as `scanresult/1` writes them: a number, `null` for `NaN` and the
 //! strings `"inf"` and `"-inf"`.
 //!
+//! The references of the targets of a design (`sbmlsim_scan::references_request`,
+//! `references_of`) are two calls without a scan: [`references_request`] writes the request
+//! `simulation/1` of a request `references/1` on a description, which the host simulates, and
+//! [`references_of`] reads the references of its table.
+//!
 //! The C ABI carries the same calls as `scan_open`, `scan_ask`, `scan_tell`, `scan_observed`,
 //! `scan_result` and `scan_close`. A call gives 1 with its answer, or 0 with the error of the
 //! scan as the JSON `{"kind": ..., "message": ..., "point": ...}` (the kinds of
@@ -390,6 +395,84 @@ pub fn result(handle: usize) -> Answer {
     Ok((text, values))
 }
 
+/// A request of `references/1` and a description of its JSON.
+fn references_inputs(
+    request: &[u8],
+    description: &[u8],
+) -> Result<(sbmlsim_scan::ReferencesRequest, ModelDescription), ScanError> {
+    let request = serde_json::from_slice(request).map_err(|err| {
+        ScanError::request(format!(
+            "The request is no request of {}: {err}",
+            sbmlsim_scan::REFERENCES_CONTRACT
+        ))
+    })?;
+    let description = serde_json::from_slice(description).map_err(|err| {
+        ScanError::request(format!(
+            "The description is no description of model/2: {err}"
+        ))
+    })?;
+    Ok((request, description))
+}
+
+/// The request `simulation/1` (its JSON) of the references of a request `references/1` (its
+/// JSON) on the description of a compiled model (the JSON of `model.json`).
+///
+/// # Errors
+///
+/// A request or a description which is no such JSON, and a request which does not fit the
+/// model, a target which is no selection of the model among them.
+pub fn references_request(request: &[u8], description: &[u8]) -> Answer {
+    let (request, description) = references_inputs(request, description)?;
+    let simulation = sbmlsim_scan::references_request(&request, &description)?;
+    Ok((json!(simulation).to_string(), Vec::new()))
+}
+
+/// What [`references_of`] reads of the table of the request of the references.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferencesTable {
+    columns: Vec<String>,
+    n_rows: usize,
+}
+
+/// The references of the targets of a request `references/1` (its JSON) from the table of its
+/// request on the model (the JSON `{"columns": [...], "n_rows": n}` and its values row-major as
+/// the bytes of their `f64`s): the JSON `{"references": [[target, unit], ...]}`, the unit of
+/// the target in the model or `null`, and the value of every target as the bytes of its `f64`.
+///
+/// # Errors
+///
+/// An input which is no such JSON, values which are not the ones of the table, and a table
+/// without a row or without the column of a target.
+pub fn references_of(request: &[u8], description: &[u8], table: &[u8], values: &[u8]) -> Answer {
+    let (request, description) = references_inputs(request, description)?;
+    let table: ReferencesTable = serde_json::from_slice(table)
+        .map_err(|err| ScanError::request(format!("The table is no such JSON: {err}")))?;
+    let values = numbers_of(values)?;
+    if table.n_rows.checked_mul(table.columns.len()) != Some(values.len()) {
+        return Err(ScanError::request(
+            "The values are not the ones of the table of the references.",
+        ));
+    }
+    let result = SimulationResult {
+        columns: table.columns,
+        n_rows: table.n_rows,
+        values,
+        sensitivities: None,
+        local_errors: None,
+    };
+    let references = sbmlsim_scan::references_of(&request, &description, &result)?;
+    let bytes = references
+        .iter()
+        .flat_map(|r| r.value.to_le_bytes())
+        .collect();
+    let pairs: Vec<Value> = references
+        .into_iter()
+        .map(|r| json!([r.target, r.unit]))
+        .collect();
+    Ok((json!({ "references": pairs }).to_string(), bytes))
+}
+
 /// Drops a scan; a handle of none is ignored.
 pub fn close(handle: usize) {
     SCANS.with(|scans| {
@@ -523,4 +606,65 @@ pub unsafe extern "C" fn scan_result(handle: usize, out: *mut usize) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn scan_close(handle: usize) {
     close(handle);
+}
+
+/// [`references_request`] of the C ABI: the request and the description in two buffers, the
+/// answer in the four words at `out`.
+///
+/// # Safety
+///
+/// `request` and `description` are buffers of [`crate::allocate`] of their lengths, `out` four
+/// words of the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scan_references_request(
+    request: *const u8,
+    request_len: usize,
+    description: *const u8,
+    description_len: usize,
+    out: *mut usize,
+) -> u32 {
+    // SAFETY: the buffers are the caller's, as documented
+    unsafe {
+        deliver(
+            references_request(
+                bytes(request, request_len),
+                bytes(description, description_len),
+            ),
+            out,
+        )
+    }
+}
+
+/// [`references_of`] of the C ABI: the request, the description, the JSON of the table and the
+/// bytes of its values in four buffers, the answer in the four words at `out`.
+///
+/// # Safety
+///
+/// `request`, `description`, `table` and `values` are buffers of [`crate::allocate`] of their
+/// lengths (or null and 0), `out` four words of the caller.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scan_references_of(
+    request: *const u8,
+    request_len: usize,
+    description: *const u8,
+    description_len: usize,
+    table: *const u8,
+    table_len: usize,
+    values: *const u8,
+    values_len: usize,
+    out: *mut usize,
+) -> u32 {
+    // SAFETY: the buffers are the caller's, as documented
+    unsafe {
+        deliver(
+            references_of(
+                bytes(request, request_len),
+                bytes(description, description_len),
+                bytes(table, table_len),
+                bytes(values, values_len),
+            ),
+            out,
+        )
+    }
 }

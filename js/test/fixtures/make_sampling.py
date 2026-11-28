@@ -4,9 +4,12 @@ The calls of `sbmlsim_core.sampling` and what python gives for them, natively, w
 `js/test/sampling.test.mjs` holds `compiler.wasm` to bit for bit.
 
 The calls are built from the inputs of the oracle fixtures of sbmlsim
-(`testdata/sampling/{distributions,distrib,domains}.json`): every distribution with its
-probabilities and values, every formula of distrib and every domain with its values and
-intervals, the errors of every kind included. A call is `{"name", "function", "args"}` and
+(`testdata/sampling/{distributions,distrib,domains,designs}.json`): every distribution with its
+probabilities and values, every formula of distrib, every domain with its values and
+intervals and every design with the unit cube of its record and the density of a profile, the
+errors of every kind included (the requests of the designs as `python/tests/test_designs.py`
+builds them; without the cases whose seed or message JavaScript cannot write as python does,
+`JS_UNLIKE`). A call is `{"name", "function", "args"}` and
 either `"result"` or `"error": {"kind", "message"}`; the arguments are the positional ones of
 python, as the JavaScript functions take them. A double which JSON cannot hold is
 `{"$": "nan"}`, `{"$": "inf"}` or `{"$": "-inf"}`, every other number is written by `repr`, so
@@ -17,6 +20,7 @@ with the python package of this checkout:
     .venv/bin/python js/test/fixtures/make_sampling.py
 """
 
+import importlib.util
 import json
 import logging
 import math
@@ -188,6 +192,49 @@ def domains() -> None:
     call("unknown values", "domain", 0.0, 1.0, "real")
 
 
+#: the cases of `designs.json` whose request or message JavaScript cannot write as python does:
+#: a seed past the integers a double holds and a float which is an integer (`1.0`, `0.0`), which
+#: JavaScript gives as the integer
+JS_UNLIKE = {
+    "sobol_seed_largest",
+    "sobol_seed_too_large",
+    "sobol_seed_float",
+    "local_delta_zero",
+    "local_delta_one",
+}
+
+
+def designs() -> None:
+    """Every design of `designs.json`, the unit cube of its record and the density of a profile."""
+    spec = importlib.util.spec_from_file_location(
+        "test_designs", ROOT / "python" / "tests" / "test_designs.py"
+    )
+    assert spec is not None and spec.loader is not None
+    tests = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tests)
+    for case in load("designs.json"):
+        name = case["case"]
+        if name in JS_UNLIKE:
+            continue
+        built = tests.request(case)
+        call(name, "design", built)
+        try:
+            answer = sampling.design(built)
+        except (ValueError, TypeError):
+            continue
+        if answer["record"]["method"] in sampling.CUBE_METHODS:
+            call(name, "unit_cube", answer["record"], len(answer["values"]))
+        if name.startswith("profile_parameters"):
+            entry = tests.profile_entry(case["input"])
+            call(name, "profile_density", entry)
+            try:
+                x, density = sampling.profile_density(entry)
+            except ValueError:
+                continue
+            call(name, "draw_profile", x, density, case["input"]["u"])
+    call("other method", "unit_cube", {"method": "local", "options": {}}, 2)
+
+
 def main() -> None:
     """Writes `sampling.json` next to this script."""
     # the warnings of the intervals `clip` widens are part of the calls, not of the output
@@ -195,6 +242,7 @@ def main() -> None:
     distributions()
     formulas()
     domains()
+    designs()
     functions = sorted(
         name for name in sampling.__all__ if callable(getattr(sampling, name))
     )

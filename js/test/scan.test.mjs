@@ -15,7 +15,16 @@ import { test } from "node:test";
 
 import { createCompiler } from "../compile.mjs";
 import { createPool } from "../pool.mjs";
-import { SCAN_CONTRACT, SCAN_RESULT_CONTRACT, ScanError, openScan, runScan } from "../scan.mjs";
+import {
+  REFERENCES_CONTRACT,
+  SCAN_CONTRACT,
+  SCAN_RESULT_CONTRACT,
+  ScanError,
+  openScan,
+  references,
+  referencesRequest,
+  runScan,
+} from "../scan.mjs";
 import { ROOT, compilerWasm, loaderRuntime, nodeWorker, runtimeBytes } from "./helpers.mjs";
 
 const TESTDATA = path.join(ROOT, "testdata", "scan");
@@ -473,4 +482,41 @@ test("a dimension of models runs every model on its own engine, on a runtime and
     runScan(request, { compiler: await compiler(), runtime: await runtime(), model: fast, models }),
     (error) => error instanceof ScanError && error.kind === "request" && error.message.includes("replaces the model of the run"),
   );
+});
+
+test("the references of the engine core are the ones of roadrunner within 1e-8", async () => {
+  const fixture = JSON.parse(readFileSync(path.join(ROOT, "testdata", "sampling", "references.json"), "utf8"));
+  const bits = (hex) => new DataView(new BigUint64Array([BigInt(hex)]).buffer).getFloat64(0, true);
+  const compiled = new Map();
+  let checked = 0;
+  for (const entry of fixture.cases.filter((c) => !c.case.startsWith("parameters_of"))) {
+    const { model: file, targets, simulation } = entry.input;
+    if (!compiled.has(file)) {
+      const sbml = readFileSync(path.join(ROOT, "testdata", "sampling", "models", file), "utf8");
+      compiled.set(file, (await compiler()).compile(sbml));
+    }
+    const request = { contract: REFERENCES_CONTRACT, targets, simulation };
+    const options = { compiler: await compiler(), runtime: await runtime(), model: compiled.get(file) };
+    checked += 1;
+    if (entry.error !== null) {
+      await assert.rejects(references(request, options), (error) => {
+        assert.ok(error instanceof ScanError);
+        assert.equal(error.message, entry.error.message);
+        return true;
+      });
+      continue;
+    }
+    const found = await references(request, options);
+    assert.deepEqual(Object.keys(found), Object.keys(entry.output.references));
+    for (const [target, hex] of Object.entries(entry.output.references)) {
+      const expected = bits(hex);
+      const value = typeof found[target] === "number" ? found[target] : found[target].value;
+      assert.ok(Math.abs(value - expected) <= 1e-8 * Math.abs(expected), `${entry.case} ${target}`);
+      assert.equal(typeof found[target] === "object", entry.output.units[target] !== null);
+    }
+    // the request and the reading on their own
+    const simulation1 = referencesRequest(request, options);
+    assert.deepEqual(simulation1.output, { times: [0] });
+  }
+  assert.equal(checked, 12);
 });

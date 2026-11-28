@@ -2864,6 +2864,7 @@ version = "0.45.2"
 dependencies = [
  "libm",
  "sbmlsim-sbml",
+ "sbmlsim-sensitivity",
  "sbmlsim-stats",
  "sbmlsim-units",
  "serde",

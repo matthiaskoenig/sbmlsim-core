@@ -1,6 +1,13 @@
 //! The sampling (`sbmlsim-sampling`) in a browser: every function of `sbmlsim_core.sampling` of
 //! python, which `js/sampling.mjs` calls by its name.
 //!
+//! The request `design/1` of `design` is its JSON: the distributions and the references read as
+//! the doubles of JavaScript (every integer a float, as a distribution of `ppf`), the options,
+//! the seed and the correlation as JSON has them (an integer of the JSON an integer, so `n: 8`
+//! is the int python gives); a seed past the integers a double holds exactly is the string of
+//! its decimal digits. The values and the coordinates of the answer are doubles, its record
+//! JSON.
+//!
 //! One call of the C ABI, `sampling_call(request, request_len, values, values_len, out)`, runs a
 //! function as `stats_call` of [`crate::stats`] does: the request is the UTF-8 JSON of
 //! `{"function": <the name of python>, <its arguments by their names of python>...}` and the
@@ -23,9 +30,15 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
+use sbmlsim_sampling::design::{
+    CUBE_METHODS, DESIGN_CONTRACT, GENERATOR, METHODS, design, unit_cube,
+};
 use sbmlsim_sampling::distrib::{self, ARGUMENTS, MAX_SIGMA, UNCERTAINTY_DIMENSION};
+use sbmlsim_sampling::distributions::Quantity;
 use sbmlsim_sampling::distributions::TYPES;
 use sbmlsim_sampling::domains::{self, DOMAIN, Domain, Values as ValueSet};
+use sbmlsim_sampling::fit::{TAIL_POINTS, TAIL_RISE, draw_profile, profile_density};
+use sbmlsim_sampling::iman_conover::MAX_REDRAWS;
 use sbmlsim_sampling::{Datum, Distribution, EPS, Number, SamplingError};
 
 pub use crate::doubles::{Answer, Failure};
@@ -79,6 +92,92 @@ fn reference(datum: Option<&Datum>) -> Result<Option<Number>, Failure> {
         None => Ok(None),
         Some(datum) => Ok(Number::from_datum(&doubles(datum))?),
     }
+}
+
+/// A request of `design/1` of JavaScript: its distributions and references as doubles, a seed of
+/// the string of its digits as the integer.
+fn design_request(datum: Datum) -> Datum {
+    let fields = match seed_of_digits(datum) {
+        Datum::Map(fields) => fields,
+        other => return other,
+    };
+    Datum::Map(
+        fields
+            .into_iter()
+            .map(|(key, value)| match key.as_str() {
+                "distributions" | "references" => {
+                    let value = doubles(&value);
+                    (key, value)
+                }
+                _ => (key, value),
+            })
+            .collect(),
+    )
+}
+
+/// The largest integer every double up to which holds exactly, `Number.MAX_SAFE_INTEGER`.
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+/// A record of JavaScript: the seed of its options of the string of its digits the integer.
+fn record_request(record: Datum) -> Datum {
+    let Datum::Map(fields) = record else {
+        return record;
+    };
+    Datum::Map(
+        fields
+            .into_iter()
+            .map(|(key, value)| match key.as_str() {
+                "options" => (key, seed_of_digits(value)),
+                _ => (key, value),
+            })
+            .collect(),
+    )
+}
+
+/// The entry `seed` of a dictionary of the string of its digits as the integer.
+fn seed_of_digits(datum: Datum) -> Datum {
+    let Datum::Map(entries) = datum else {
+        return datum;
+    };
+    Datum::Map(
+        entries
+            .into_iter()
+            .map(|(key, value)| match (key.as_str(), value) {
+                ("seed", Datum::Text(digits))
+                    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    let value = digits
+                        .parse::<i128>()
+                        .map_or(Datum::Text(digits), Datum::Int);
+                    (key, value)
+                }
+                (_, value) => (key, value),
+            })
+            .collect(),
+    )
+}
+
+/// The JSON of a record for JavaScript: a seed past `Number.MAX_SAFE_INTEGER` the string of its
+/// digits, which a double would round.
+fn record_json(record: &Datum) -> Value {
+    let mut json = record.to_json();
+    if let Some(seed) = json.pointer_mut("/options/seed")
+        && let Some(value) = seed.as_u64()
+        && value > MAX_SAFE_INTEGER
+    {
+        *seed = Value::String(value.to_string());
+    }
+    json
+}
+
+/// The quantities of an answer of a design: target to `{values, unit}`, the values doubles.
+fn quantities_json(out: &mut Out, entries: Vec<(String, Quantity)>) -> Value {
+    Value::Array(
+        entries
+            .into_iter()
+            .map(|(target, q)| json!([target, {"values": out.vector(q.values), "unit": q.unit}]))
+            .collect(),
+    )
 }
 
 /// A domain of the request.
@@ -185,6 +284,34 @@ struct OfDomain {
     domain: DomainArgument,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DesignArgument {
+    #[allow(dead_code)]
+    request: Datum,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnitCube {
+    record: Datum,
+    d: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    profile: Datum,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DrawProfile {
+    x: Doubles,
+    density: Doubles,
+    u: Doubles,
+}
+
 /// Runs a function of `sbmlsim_core.sampling`: the request, its JSON and the bytes of its
 /// doubles, see the module.
 ///
@@ -193,6 +320,7 @@ struct OfDomain {
 /// The error of the function with the class of its exception and its message, and a
 /// `TypeError` of a request the binding cannot read.
 pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
+    let bytes_of_request = request;
     let request: Value = serde_json::from_slice(request)
         .map_err(|error| type_error(format!("the request is no JSON: {error}")))?;
     let Value::Object(mut request) = request else {
@@ -223,7 +351,49 @@ pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
                 "TYPES": TYPES,
                 "ARGUMENTS": arguments,
                 "VALUE_SET_URL": urls,
+                "DESIGN_CONTRACT": DESIGN_CONTRACT,
+                "GENERATOR": GENERATOR,
+                "METHODS": METHODS,
+                "CUBE_METHODS": CUBE_METHODS,
+                "MAX_REDRAWS": MAX_REDRAWS,
+                "TAIL_RISE": out.number(TAIL_RISE),
+                "TAIL_POINTS": TAIL_POINTS,
             })
+        }
+        "design" => {
+            // the request read again as a datum, which keeps the order of its dictionaries (the
+            // order of the distributions is the order of the columns of the unit cube), which a
+            // JSON object of the crate does not
+            let _: DesignArgument = arguments(function, request)?;
+            let ordered: Datum = serde_json::from_slice(bytes_of_request)
+                .map_err(|error| type_error(format!("design(): {error}")))?;
+            let request = ordered.get("request").cloned().unwrap_or(Datum::Null);
+            let output = design(&design_request(request))?;
+            // the dictionaries of targets as pairs, in the order of sbmlsim, which a JSON object
+            // of the crate does not keep
+            json!({
+                "values": quantities_json(&mut out, output.values),
+                "labels": output.labels,
+                "coordinates": quantities_json(&mut out, output.coordinates),
+                "record": record_json(&output.record),
+                "warnings": output.warnings,
+            })
+        }
+        "unit_cube" => {
+            let a: UnitCube = arguments(function, request)?;
+            let points = unit_cube(&record_request(a.record), a.d)?;
+            let n = points.len().checked_div(a.d).unwrap_or(0);
+            out.array(points, &[n, a.d])
+        }
+        "profile_density" => {
+            let a: Profile = arguments(function, request)?;
+            let (x, density) = profile_density(&a.profile)?;
+            json!([out.vector(x), out.vector(density)])
+        }
+        "draw_profile" => {
+            let a: DrawProfile = arguments(function, request)?;
+            let draws = draw_profile(v.vector(&a.x)?, v.vector(&a.density)?, v.vector(&a.u)?)?;
+            out.vector(draws)
         }
         "ppf" => {
             let a: Probabilities = arguments(function, request)?;

@@ -132,6 +132,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("PLAN_CONTRACT", sbmlsim_scan::PLAN_CONTRACT)?;
     m.add_class::<scan::ScanPlanner>()?;
     m.add_function(wrap_pyfunction!(scan::compile_plans, m)?)?;
+    m.add("REFERENCES_CONTRACT", sbmlsim_scan::REFERENCES_CONTRACT)?;
+    m.add_function(wrap_pyfunction!(scan::scan_references_request, m)?)?;
+    m.add_function(wrap_pyfunction!(scan::scan_references_of, m)?)?;
     m.add_class::<CompiledModel>()?;
     m.add_class::<Runtime>()?;
     m.add_class::<LoadedModel>()?;

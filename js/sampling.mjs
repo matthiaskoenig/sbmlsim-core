@@ -1,7 +1,7 @@
 // The sampling of sbmlsim in a JavaScript host (since 0.46.0): every function of
 // `sbmlsim_core.sampling` of python, the Rust of the crate `sbmlsim-sampling` in `compiler.wasm`:
-// the distributions of the designs, the grammar of the distrib formulas and the domains of the
-// quantities of a model.
+// the designs of a scan (`design/1`), the distributions of the designs, the grammar of the
+// distrib formulas and the domains of the quantities of a model.
 //
 // Plain ECMAScript without dependencies and without APIs of Node, so it runs in browsers as well:
 //
@@ -13,6 +13,9 @@
 //   const truncated = sampling.distributionFromFormula("lognormal(-1.2, 0.3, 0.1, 1)");
 //   const domains = sampling.domains(sbmlText); // { k: { lower: 0, upper: Infinity, values: "continuous" }, ... }
 //   sampling.clip(domains.k, -1); // 0
+//   const { values, record } = sampling.design({
+//     method: "lhs", distributions: { k: normal }, options: { n: 16 }, seed: 1, references: { k: 2 },
+//   }); // values.k.values: a Float64Array of 16 points
 //
 // The functions are those of python with their names in camelCase (`parse_distrib` is
 // `parseDistrib`), their values and their errors: the module only converts the arguments and the
@@ -34,6 +37,14 @@
 // - An interval which `clip` widens onto the integers of a domain is reported to the option
 //   `warn` (a function of the message, `console.warn` by default, `null` for none), as python logs
 //   it as a warning.
+//
+// - A design (`design`) is the request `design/1` of python with the same fields; its values and
+//   coordinates come back by target as `{values: Float64Array, unit}`, in the order of the
+//   targets, with the labels, the record and the warnings (which python logs). A seed is an
+//   integer number or, past `Number.MAX_SAFE_INTEGER`, a `BigInt`, and a seed of the record
+//   past it a `BigInt`; a design which draws and has no seed gets one drawn of 53 bits by
+//   `crypto.getRandomValues`. The references of a design come from `references` of
+//   `sbmlsim-core/scan`, computed by the engine core.
 //
 // The probabilities, values and bounds cross the boundary as their bits; a number of a
 // distribution or of a reference crosses as JSON (`Infinity` and `NaN` as their strings), where
@@ -141,6 +152,7 @@ class Request {
 
 /** The JSON of a distribution or a reference: a double JSON cannot hold as its string. */
 function toJson(value) {
+  if (typeof value === "bigint") return value.toString();
   if (typeof value === "number") {
     if (Number.isNaN(value)) return "nan";
     if (value === Infinity) return "inf";
@@ -167,6 +179,23 @@ function fromJson(value, key = "") {
     return Object.fromEntries(Object.entries(value).map(([k, item]) => [k, fromJson(item, k)]));
   }
   return value;
+}
+
+/** The record of a design of its JSON: a seed past the integers a double holds is a `BigInt`. */
+function recordOf(json) {
+  const record = fromJson(json);
+  const seed = record?.options?.seed;
+  if (typeof seed === "string" && /^[0-9]+$/.test(seed)) record.options.seed = BigInt(seed);
+  return record;
+}
+
+/** The methods of a design which draw no points and take no seed. */
+const SEEDLESS = new Set(["local", "fit_repeats"]);
+
+/** A seed of 53 bits of `crypto.getRandomValues`, which a double holds exactly. */
+function drawSeed() {
+  const [high, low] = globalThis.crypto.getRandomValues(new Uint32Array(2));
+  return (high & 0x1fffff) * 2 ** 32 + low;
 }
 
 /** Whether a value of an answer is an array of its doubles, `{at, shape}`. */
@@ -305,6 +334,26 @@ export function createSampling({ compiler } = {}) {
     contains: (domain, value) =>
       run("contains", (r) => ({ domain: r.domain(domain), value: r.number(value, "value") })),
     domainText: (domain) => run("domain_text", (r) => ({ domain: r.domain(domain) })),
+    design: (request) => {
+      if (request === null || typeof request !== "object") throw new TypeError("design(): the request is an object");
+      const drawn = { ...request };
+      if ((drawn.seed === undefined || drawn.seed === null) && !SEEDLESS.has(drawn.method)) drawn.seed = drawSeed();
+      const answer = run("design", () => ({ request: toJson(drawn) }));
+      return {
+        values: Object.fromEntries(answer.values),
+        labels: answer.labels,
+        coordinates: Object.fromEntries(answer.coordinates),
+        record: recordOf(answer.record),
+        warnings: answer.warnings,
+      };
+    },
+    unitCube: (record, d) => {
+      if (!Number.isInteger(d) || d < 0) throw new TypeError("unitCube(): d is a number of targets");
+      return run("unit_cube", () => ({ record: toJson(record), d }));
+    },
+    profileDensity: (profile) => run("profile_density", () => ({ profile: toJson(profile) })),
+    drawProfile: (x, density, u) =>
+      run("draw_profile", (r) => ({ x: r.array(x, "x"), density: r.array(density, "density"), u: r.array(u, "u") })),
   };
   for (const [name, fn] of Object.entries(sampling)) Object.defineProperty(fn, "name", { value: name });
   const constants = run("constants", () => ({}));
@@ -312,6 +361,8 @@ export function createSampling({ compiler } = {}) {
     TYPES: Object.freeze(constants.TYPES),
     ARGUMENTS: Object.freeze(Object.fromEntries(Object.entries(constants.ARGUMENTS).map(([k, v]) => [k, Object.freeze(v)]))),
     VALUE_SET_URL: Object.freeze(constants.VALUE_SET_URL),
+    METHODS: Object.freeze(constants.METHODS),
+    CUBE_METHODS: Object.freeze(constants.CUBE_METHODS),
   });
   return Object.freeze(sampling);
 }
