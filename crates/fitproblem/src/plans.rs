@@ -27,13 +27,25 @@ pub(crate) struct GroupPlan {
     pub plan: Plan,
     /// The end of a group which outputs the times of its data, [`until`] after the values.
     pub end: Option<f64>,
-    /// Whether the group outputs the times of its data.
-    pub at_data: bool,
     /// The observables of a group of one point which reads observables at the times of its
     /// data, every one a formula of the values at a time.
     pub pointwise: Option<CompiledObservables>,
     /// The points of a group of a scan.
     pub points: Option<Points>,
+    /// The observables of a group which keeps its output, compiled on the plan of its first
+    /// point, which its curves reduce.
+    pub kept: Option<CompiledObservables>,
+}
+
+impl GroupPlan {
+    /// The plan of a point of the group without the values of the parameters, sbmlsim's
+    /// `point_plan_of`.
+    pub fn point_plan(&self, k: usize, model: &ModelInfo) -> Result<Plan, FitProblemError> {
+        match &self.points {
+            None => Ok(self.plan.clone()),
+            Some(points) => points.plan(&self.plan, k, model),
+        }
+    }
 }
 
 /// The points of a group of a scan, by their position in the group.
@@ -193,6 +205,19 @@ pub(crate) fn group_plan(
         formulas.then_some(observables)
     };
     let at_data = at_data_selections || pointwise.is_some();
+    let kept = if at_data {
+        None
+    } else {
+        let mut scan = group.scan.clone();
+        if let Some(keep) = &mut scan.keep {
+            keep.retain(|k| k != TIME);
+        }
+        Some(sbmlsim_scan::compile_observables(
+            &scan,
+            model,
+            std::slice::from_ref(&first),
+        )?)
+    };
     let before = document.settings.data_at_change == DataAtChange::Before;
     let mut end = None;
     if !at_data {
@@ -289,8 +314,8 @@ pub(crate) fn group_plan(
     Ok(GroupPlan {
         plan,
         end,
-        at_data,
         pointwise,
         points,
+        kept,
     })
 }

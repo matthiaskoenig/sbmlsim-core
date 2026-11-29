@@ -9,7 +9,8 @@
 
 use sbmlsim_abi::ModelDescription;
 use sbmlsim_fit::{
-    ConditionRequest, CurveRequest, FIT_CONTRACT, FitRequest, ParameterRequest, PinnedRequest,
+    ConditionRequest, CurveRequest, DimensionRequest, FIT_CONTRACT, FitRequest, ParameterRequest,
+    PinnedRequest, Reduction,
 };
 use sbmlsim_sbml::Document;
 use sbmlsim_scan::ModelInfo;
@@ -17,6 +18,7 @@ use sbmlsim_scan::ModelInfo;
 use crate::conditions::{derived_of, evaluated_plan, request_of};
 use crate::document::{FitProblem, Kind};
 use crate::entities::{Entities, Symbols, add_formula, add_observable, add_scaled_formula};
+use crate::kept::{KeptCurve, KeptGroup, kept_group};
 use crate::names::{group_observable, log_observable};
 use crate::noise::{is_log, likelihood, likelihood_of, noise_column, noise_helper, noise_of};
 use crate::parts::{Part, observable_names, parts_of, placeholder_rows};
@@ -447,6 +449,149 @@ fn curve_of(
     })
 }
 
+/// The curves of a group which keeps its output on the plan of a point, the gap `observable`
+/// where a mapping is no curve.
+fn kept_of(
+    resolved: &Resolved<'_>,
+    g: usize,
+    selected: &[usize],
+    point: usize,
+) -> Result<KeptGroup, FitProblemError> {
+    let gp = &resolved.groups[g];
+    let model = &resolved.infos[resolved.model_at(&resolved.document.groups[g].model)];
+    let plan = gp.point_plan(point, model)?;
+    let observables = gp.kept.as_ref().expect("a group which keeps its output");
+    kept_group(
+        resolved.document,
+        g,
+        selected,
+        observables,
+        &plan,
+        &resolved.mappings,
+    )
+    .map_err(|reason| {
+        FitProblemError::gaps(
+            &resolved.document.id,
+            vec![crate::Gap::new(
+                "observable",
+                format!(
+                    "the data of the group {g} is read from observables of its experiment which \
+                     need the output of its simulation: {reason}"
+                ),
+            )],
+        )
+    })
+}
+
+/// The curve of a mapping of a group which keeps its output, sbmlsim's `_reduced_curve`.
+fn reduced_curve(
+    resolved: &Resolved<'_>,
+    k: usize,
+    condition: &str,
+    kept: &KeptGroup,
+    part: &Part,
+    numbered: bool,
+) -> Result<CurveRequest, FitProblemError> {
+    let document = resolved.document;
+    let mapping = &document.mappings[k];
+    let curve = kept.curve(k);
+    let noise = noise_of(document, k)?;
+    Ok(CurveRequest {
+        id: Some(curve_id(&mapping.mapping, part, numbered)),
+        condition: condition.to_string(),
+        column: curve.column.clone(),
+        times: if curve.times.is_empty() {
+            Vec::new()
+        } else {
+            part.at.iter().map(|&i| curve.times[i]).collect()
+        },
+        values: part.at.iter().map(|&i| mapping.data.y[i]).collect(),
+        noise: Some(part.at.iter().map(|&i| noise[i]).collect()),
+        weight: 1.0,
+        after_change: None,
+        likelihood: likelihood_of(document, k),
+        reduction: Some(curve.reduction.clone()),
+        dimension: None,
+    })
+}
+
+/// The curve over a dimension of a mapping whose data is between the points of its scan,
+/// sbmlsim's `_dimension_curve`.
+fn dimension_curve<'k>(
+    resolved: &Resolved<'_>,
+    k: usize,
+    part: &Part,
+    condition_of: &dyn Fn(usize, usize) -> String,
+    kept_at: &dyn Fn(usize) -> Option<&'k KeptGroup>,
+) -> Result<CurveRequest, FitProblemError> {
+    let document = resolved.document;
+    let mapping = &document.mappings[k];
+    let g = mapping.group;
+    let kept: Vec<&KeptCurve> = part
+        .over
+        .iter()
+        .map(|&point| {
+            kept_at(point).map(|kept| kept.curve(k)).ok_or_else(|| {
+                FitProblemError::unsupported(format!(
+                    "the mapping '{}' is a curve over a dimension of a group which outputs \
+                         the times of its data",
+                    mapping.id
+                ))
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let first = kept[0];
+    if kept
+        .iter()
+        .any(|c| c.column != first.column || c.times != first.times)
+    {
+        return Err(FitProblemError::gaps(
+            &document.id,
+            vec![crate::Gap::new(
+                "observable",
+                format!(
+                    "the points of the scan of the mapping '{}' reduce other columns or at other \
+                     times, which a curve over a dimension reads alike",
+                    mapping.mapping
+                ),
+            )],
+        ));
+    }
+    let as_json = |r: &Reduction| serde_json::to_value(r).ok();
+    let same = kept
+        .iter()
+        .all(|c| as_json(&c.reduction) == as_json(&first.reduction));
+    let values = mapping.dimension_values.clone().unwrap_or_default();
+    let x = mapping.data.x.clone().unwrap_or_default();
+    let noise = noise_of(document, k)?;
+    Ok(CurveRequest {
+        id: Some(mapping.mapping.clone()),
+        condition: String::new(),
+        column: first.column.clone(),
+        times: if first.times.is_empty() {
+            Vec::new()
+        } else {
+            part.at.iter().map(|&i| first.times[i]).collect()
+        },
+        values: part.at.iter().map(|&i| mapping.data.y[i]).collect(),
+        noise: Some(part.at.iter().map(|&i| noise[i]).collect()),
+        weight: 1.0,
+        after_change: None,
+        likelihood: likelihood_of(document, k),
+        reduction: same.then(|| first.reduction.clone()),
+        dimension: Some(DimensionRequest {
+            conditions: part.over.iter().map(|&p| condition_of(g, p)).collect(),
+            values: part.over.iter().map(|&p| values[p]).collect(),
+            x: part.at.iter().map(|&i| x[i]).collect(),
+            reductions: if same {
+                Vec::new()
+            } else {
+                kept.iter().map(|c| c.reduction.clone()).collect()
+            },
+        }),
+    })
+}
+
 /// The id of a curve: the key of its mapping, with the positions of its measurements for a
 /// mapping of several curves.
 fn curve_id(key: &str, part: &Part, numbered: bool) -> String {
@@ -509,6 +654,26 @@ fn entities_of(
             let target = group_observable(g, id);
             add_scaled_formula(&target, formula, *factor, &symbols, &mut entities, &names)?;
             names.push((id.clone(), target));
+        }
+    }
+    for (g, gp) in resolved.groups.iter().enumerate() {
+        if gp.kept.is_none() || resolved.model_at(&document.groups[g].model) != at {
+            continue;
+        }
+        let group_selected = selected_of(resolved, g, of);
+        if group_selected.is_empty() {
+            continue;
+        }
+        let kept = kept_of(resolved, g, &group_selected, 0)?;
+        for formula in &kept.formulas {
+            add_scaled_formula(
+                &formula.target,
+                &formula.formula,
+                formula.factor,
+                &symbols,
+                &mut entities,
+                &formula.names,
+            )?;
         }
     }
     for &k in &selected {
@@ -582,8 +747,10 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
     };
     let targets = parameter_targets(document);
     let mut conditions: Vec<ConditionRequest> = Vec::new();
-    // the condition of every group and point
+    // the condition of every group and point, and the curves of a group which keeps its
+    // output on the plan of every point
     let mut of_point: Vec<(usize, usize, String)> = Vec::new();
+    let mut reduced: Vec<(usize, usize, KeptGroup)> = Vec::new();
     for (g, group) in document.groups.iter().enumerate() {
         let selected = selected_of(resolved, g, of);
         if selected.is_empty() {
@@ -592,12 +759,6 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
         let at = resolved.model_at(&group.model);
         let model = &resolved.infos[at];
         let gp = &resolved.groups[g];
-        if !gp.at_data {
-            return Err(FitProblemError::unsupported(format!(
-                "the group {g} keeps the output of its simulation, whose curves are reductions \
-                 the planner does not build yet"
-            )));
-        }
         let mut points: Vec<usize> = selected
             .iter()
             .flat_map(|&k| {
@@ -626,7 +787,15 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
             let with_point = gp.points.as_ref().map(|p| (p, point));
             let plan = evaluated_plan(&gp.plan, group, &starts, with_point, gp.end, model)?;
             let (plan, derived) = derived_of(&plan, &free, model)?;
-            let selections = selections_of(resolved, g, &selected, &parts);
+            let selections = match &gp.kept {
+                None => selections_of(resolved, g, &selected, &parts),
+                Some(_) => {
+                    let kept = kept_of(resolved, g, &selected, point)?;
+                    let columns = kept.columns();
+                    reduced.push((g, point, kept));
+                    columns
+                }
+            };
             let id = condition_id(resolved, g, selected[0], gp.points.as_ref().map(|_| point));
             let request = request_of(&plan, model, &selections, &group.scan.settings)?;
             let pinned: Vec<PinnedRequest> = match &gp.points {
@@ -666,16 +835,24 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
             continue;
         }
         let g = document.mappings[k].group;
+        let kept_at = |point: usize| {
+            reduced
+                .iter()
+                .find(|(a, b, _)| *a == g && *b == point)
+                .map(|(_, _, kept)| kept)
+        };
         for part in &parts[k] {
             if !part.over.is_empty() {
-                return Err(FitProblemError::unsupported(format!(
-                    "the mapping '{}' is a curve over a dimension, which the planner does not \
-                     build yet",
-                    document.mappings[k].id
-                )));
+                curves.push(dimension_curve(resolved, k, part, &condition_of, &kept_at)?);
+                continue;
             }
             let condition = condition_of(g, part.point);
-            curves.push(curve_of(resolved, k, &condition, part, parts[k].len() > 1)?);
+            curves.push(match kept_at(part.point) {
+                Some(kept) => {
+                    reduced_curve(resolved, k, &condition, kept, part, parts[k].len() > 1)?
+                }
+                None => curve_of(resolved, k, &condition, part, parts[k].len() > 1)?,
+            });
         }
     }
     let models = document

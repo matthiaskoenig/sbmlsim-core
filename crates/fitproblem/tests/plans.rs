@@ -27,5 +27,10 @@ fn every_plan_is_the_one_of_sbmlsim() {
             failed.push(format!("{name}: {}", found.join("\n  ")));
         }
     }
-    assert!(failed.is_empty(), "{} cases differ:\n{}", failed.len(), failed.join("\n"));
+    assert!(
+        failed.is_empty(),
+        "{} cases differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
 }

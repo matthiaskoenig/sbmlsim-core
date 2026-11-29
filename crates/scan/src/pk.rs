@@ -458,3 +458,57 @@ pub(crate) fn evaluate(node: &PkNode, points: &[PkPoint<'_>]) -> Vec<Result<Vec<
 fn failure(node: &PkNode, error: &str) -> String {
     format!("The PK observable '{}' failed: {error}", node.id)
 }
+
+/// The batch of the analysis of a PK observable a curve of a fit reduces, sbmlsim's
+/// `fit.reductions.pk_batch`: one sample of the synthetic timecourse of the probe dosed at the
+/// positive doses the plan assigns to the target of the dose, padded with `NaN` to the length
+/// of its points ([`sbmlsim_timecourse::padded_length`]), with those doses and the route; the
+/// engine replaces its time points and values with the ones of every simulation.
+pub(crate) fn reduction_batch(node: &PkNode, plan: &Plan) -> Result<Batch, String> {
+    let (times, amounts) = match &node.dose {
+        None => (Vec::new(), Vec::new()),
+        Some(dose) => doses_of(plan, dose, false)?,
+    };
+    let start = plan.start + plan.time_shift;
+    let end = plan.end + plan.time_shift;
+    let t = crate::plan::linspace(start, end, PROBE_POINTS - 1);
+    let ke = 8.0 / (end - start);
+    let ka = 4.0 * ke;
+    let mut c = vec![0.0; t.len()];
+    let at_times = if times.is_empty() {
+        vec![start]
+    } else {
+        times.clone()
+    };
+    for at in at_times {
+        for (ci, ti) in c.iter_mut().zip(&t) {
+            let tau = (ti - at).max(0.0);
+            let shape = if node.route == Some(Route::IvBolus) {
+                (-ke * tau).exp()
+            } else {
+                (-ke * tau).exp() - (-ka * tau).exp()
+            };
+            if *ti >= at {
+                *ci += shape;
+            }
+        }
+    }
+    let length = sbmlsim_timecourse::padded_length(t.len());
+    let mut padded_t = vec![f64::NAN; length];
+    let mut padded_c = vec![f64::NAN; length];
+    padded_t[..t.len()].copy_from_slice(&t);
+    padded_c[..c.len()].copy_from_slice(&c);
+    let dosed = node.dose.is_some() && !times.is_empty();
+    let sample = Sample {
+        times: padded_t,
+        values: padded_c,
+        dose_times: if dosed { times.clone() } else { Vec::new() },
+        dose_amounts: if dosed { amounts } else { Vec::new() },
+    };
+    Ok(batch(
+        node,
+        &[&sample],
+        length,
+        if dosed { times.len() } else { 0 },
+    ))
+}

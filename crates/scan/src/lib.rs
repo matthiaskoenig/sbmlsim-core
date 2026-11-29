@@ -125,7 +125,8 @@ pub use plan_export::{
     PlanRequest, SteadyStateDocument, TargetValues, compile_plans,
 };
 pub use planning::{
-    CompiledObservable, CompiledObservables, ObservableKind, compile_observables, scan_points,
+    CompiledObservable, CompiledObservables, ObservableKind, ReducedParts, compile_observables,
+    reduced_parts, scan_points,
 };
 pub use references::{
     REFERENCES_CONTRACT, Reference, ReferencesRequest, references_of, references_request,

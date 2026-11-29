@@ -98,6 +98,7 @@ fn number(value: &Value) -> Option<f64> {
         Value::Null => Some(f64::NAN),
         Value::String(s) if s == "inf" => Some(f64::INFINITY),
         Value::String(s) if s == "-inf" => Some(f64::NEG_INFINITY),
+        Value::String(s) if s == "NaN" => Some(f64::NAN),
         _ => None,
     }
 }
@@ -147,6 +148,36 @@ pub fn differences(got: &Value, want: &Value, path: &str, out: &mut Vec<String>)
 /// The request of a record read as the engine reads it and written again, so that the
 /// defaults of the contract are written on both sides.
 pub fn normalized(request: &Value) -> Value {
-    let read: sbmlsim_fit::FitRequest = serde_json::from_value(request.clone()).unwrap();
+    let mut request = request.clone();
+    batches(&mut request);
+    let read: sbmlsim_fit::FitRequest = serde_json::from_value(request).unwrap();
     serde_json::to_value(&read).unwrap()
+}
+
+/// The batches of pkpdutils of a request, whose `NaN` the record writes as `null` and the
+/// contract of the batch as `"NaN"`.
+fn batches(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map.iter_mut() {
+                if key == "batch" {
+                    if let Value::Object(batch) = inner {
+                        for field in batch.values_mut() {
+                            if let Value::Array(items) = field {
+                                for item in items.iter_mut() {
+                                    if item.is_null() {
+                                        *item = Value::String("NaN".to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    batches(inner);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(batches),
+        _ => {}
+    }
 }

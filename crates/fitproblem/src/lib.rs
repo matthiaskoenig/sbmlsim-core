@@ -36,6 +36,7 @@ pub mod document;
 mod entities;
 mod error;
 mod gaps;
+mod kept;
 mod linear;
 pub mod names;
 mod noise;

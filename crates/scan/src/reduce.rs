@@ -29,6 +29,16 @@ impl Function {
         }
     }
 
+    /// The name of the function.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Function::Max => "max",
+            Function::Min => "min",
+            Function::Mean => "mean",
+            Function::At => "at",
+        }
+    }
+
     /// How it is called, for a message.
     fn call(self) -> &'static str {
         match self {
@@ -198,7 +208,7 @@ impl Reduced {
 
 /// The text with every reduction replaced by its symbol, the inner ones first, sbmlsim's
 /// `_replace_reductions`.
-fn replace(
+pub(crate) fn replace(
     chars: &[char],
     formula: &str,
     reductions: &mut Vec<(Function, Vec<String>)>,
