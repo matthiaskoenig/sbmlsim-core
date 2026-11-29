@@ -185,3 +185,39 @@ fn the_optima_of_the_trust_region_are_the_ones_of_scipy() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// `x - 1` where it has a value and `NaN` below `0.5`, the half-life of a `PK` analysis
+/// without a terminal phase, which sbmlsim scores as the failure of its point.
+struct Undefined;
+
+impl Objective for Undefined {
+    type Error = FitError;
+
+    fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
+        Ok(points
+            .iter()
+            .map(|x| vec![if x[0] < 0.5 { f64::NAN } else { x[0] - 1.0 }])
+            .collect())
+    }
+
+    fn sensitive(&self) -> bool {
+        false
+    }
+
+    fn jacobian(&mut self, _: &[f64]) -> Result<Vec<f64>, FitError> {
+        unreachable!("the jacobian of the differences")
+    }
+}
+
+/// A run which starts where a residual has no value continues, from the failure of its
+/// point, as the optimizer of sbmlsim did on its residuals; scipy itself refuses such a start.
+#[test]
+fn a_start_whose_residuals_have_no_value_is_a_failed_point_and_no_error() {
+    let settings = settings(&serde_json::json!({}));
+    let failed = minimize(&mut Undefined, &settings, &[0.2], &[0.0], &[2.0], 0).unwrap();
+    // the failure residual of every difference of the start: no gradient, the run ends there
+    assert_eq!(failed.x, vec![0.2]);
+    assert_eq!(failed.residuals, vec![sbmlsim_fit::FAILED_RESIDUAL]);
+    let defined = minimize(&mut Undefined, &settings, &[0.8], &[0.0], &[2.0], 0).unwrap();
+    assert!((defined.x[0] - 1.0).abs() < 1e-6, "{:?}", defined.x);
+}

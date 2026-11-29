@@ -743,6 +743,7 @@ fn a_differential_evolution_of_an_infinite_bound_is_refused_when_it_is_built() {
         min_bound: sbmlsim_fitproblem::MIN_BOUND,
         max_seconds: None,
         arguments: serde_json::Map::new(),
+        indices: None,
     };
     let err = build_with(
         &case.document(),

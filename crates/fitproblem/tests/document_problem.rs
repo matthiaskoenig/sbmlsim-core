@@ -970,3 +970,97 @@ fn the_curves_of_an_evaluation_which_is_no_request_are_the_ones_of_the_training_
         assert_eq!(curve.y, numbers(&recorded[k]["y"]), "{k}");
     }
 }
+
+/// The runs of `indices` of a fit of a document are the runs of the whole fit: every one keeps
+/// its start and, of an evolution, its stream, and `on_run` names it by its index; a request,
+/// which numbers its runs by its starts, refuses them, and so does the check of the options.
+#[test]
+fn the_runs_of_some_indices_are_the_runs_of_the_whole_fit() {
+    use sbmlsim_fitproblem::{FitOptions, Options, build_with, check_fit_options};
+    let case = Case::read("toy_decay");
+    let problem = problem_of(&case, 2).unwrap();
+    let options =
+        |value: serde_json::Value| -> FitOptions { serde_json::from_value(value).unwrap() };
+    let runs_of = |fit: &sbmlsim_fitproblem::native::DocumentFit| -> Vec<serde_json::Value> {
+        fit.fit
+            .runs
+            .iter()
+            .map(|run| {
+                let mut run = serde_json::to_value(run).unwrap();
+                run.as_object_mut().unwrap().remove("seconds");
+                run
+            })
+            .collect()
+    };
+    for algorithm in [
+        serde_json::json!({"seed": 3, "size": 3}),
+        serde_json::json!({
+            "seed": 3, "size": 3, "algorithm": "DIFFERENTIAL_EVOLUTION",
+            "arguments": {"maxiter": 3}
+        }),
+    ] {
+        let stop = sbmlsim_fit::Stop::new();
+        let whole = problem
+            .fit(&options(algorithm.clone()), &stop, None, None)
+            .unwrap();
+        let mut some = algorithm.clone();
+        some["indices"] = serde_json::json!([0, 2]);
+        let reported = Mutex::new(Vec::new());
+        let report =
+            |index: usize, _: &sbmlsim_fit::RunAnswer| reported.lock().unwrap().push(index);
+        let part = problem
+            .fit(&options(some.clone()), &stop, Some(&report), None)
+            .unwrap();
+        let whole = runs_of(&whole);
+        // the runs differ, so a run numbered by its position would be another run
+        assert_ne!(whole[1], whole[2], "{algorithm}");
+        assert_eq!(
+            runs_of(&part),
+            vec![whole[0].clone(), whole[2].clone()],
+            "{algorithm}"
+        );
+        let mut reported = reported.into_inner().unwrap();
+        reported.sort_unstable();
+        assert_eq!(reported, vec![0, 2]);
+        let refused = build_with(
+            &case.document(),
+            &case.models(),
+            &Options {
+                fit: Some(options(some)),
+            },
+        )
+        .unwrap_err();
+        assert!(refused.message.contains("'indices'"), "{}", refused.message);
+    }
+    for (indices, words) in [
+        (serde_json::json!([3]), "the run 3"),
+        (serde_json::json!([1, 1]), "increasing"),
+        (serde_json::json!([]), "selects no run"),
+    ] {
+        let given = options(serde_json::json!({"seed": 3, "size": 3, "indices": indices}));
+        let message = check_fit_options(&given).unwrap_err().message;
+        assert!(message.contains(words), "{message}");
+        let stop = sbmlsim_fit::Stop::new();
+        assert!(problem.fit(&given, &stop, None, None).is_err());
+    }
+    let lm = options(serde_json::json!({"seed": 1, "arguments": {"method": "lm"}}));
+    assert!(
+        check_fit_options(&lm)
+            .unwrap_err()
+            .message
+            .contains("'method'")
+    );
+    let polish = options(serde_json::json!({
+        "seed": 1, "algorithm": "DIFFERENTIAL_EVOLUTION", "arguments": {"polish": true}
+    }));
+    assert!(
+        check_fit_options(&polish)
+            .unwrap_err()
+            .message
+            .contains("'polish'")
+    );
+    check_fit_options(&options(
+        serde_json::json!({"seed": 1, "arguments": {"x_scale": "jac"}}),
+    ))
+    .unwrap();
+}

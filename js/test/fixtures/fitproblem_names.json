@@ -3,6 +3,7 @@
   "names": {
     "analyses": "analyses",
     "build": "build",
+    "check_options": null,
     "document_problem": null,
     "DocumentProblem": null,
     "fisher": "fisher",
@@ -20,6 +21,7 @@
     "starts": null
   },
   "absent": {
+    "check_options": "a page checks the options of a fit where it builds the request of the cost, `build(..., {fit})`, which refuses an argument the engine does not run by its name",
     "document_problem": "see `DocumentProblem`",
     "DocumentProblem": "the problem of a document on the batch of the engine, natively: a page evaluates, fits and analyses a document with `build`, `fit` and `analyses`, whose optimizers ask the page for their simulations, and has no native batch to hold",
     "loaded_models": "a page loads the model of a fit with `compileFitModel` and the runtime of `loader.mjs`, whose instances are its own",

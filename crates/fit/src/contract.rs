@@ -343,7 +343,35 @@ pub fn fit_reporting_problem(
     stop: &Stop,
     on_run: Option<OnRun<'_>>,
 ) -> Result<FitAnswer, FitError> {
+    fit_reporting_runs(problem, request, &[], stop, on_run)
+}
+
+/// Runs a fit of the contract `fit/1` on a problem resolved already whose starts are some of
+/// the runs of a larger fit, see [`fit_reporting_problem`]: `runs` is the index of the run of
+/// every start in that fit, which the stream of an evolution and `on_run` take instead of the
+/// position of the start, so a run is the one it is in the whole fit; the positions of the
+/// starts when it is empty.
+///
+/// # Errors
+///
+/// As [`fit_reporting_problem`], and for `runs` which are not one per start.
+pub fn fit_reporting_runs(
+    problem: &Problem,
+    request: &FitRequest,
+    runs: &[u64],
+    stop: &Stop,
+    on_run: Option<OnRun<'_>>,
+) -> Result<FitAnswer, FitError> {
     let starts = starts_of(request, problem)?;
+    if !runs.is_empty() && runs.len() != starts.len() {
+        return Err(FitError::Request(format!(
+            "has {} starts and the indices of {} runs",
+            starts.len(),
+            runs.len()
+        )));
+    }
+    let run_of =
+        |position: usize| -> u64 { runs.get(position).copied().unwrap_or(position as u64) };
     // the simulations of this fit, of a problem which may have run some before
     let before = problem.simulations();
     // the optimizer of the request is refused before a run starts, and so is a Fisher
@@ -376,13 +404,13 @@ pub fn fit_reporting_problem(
                         &request.optimizer,
                         &start.point,
                         stop,
-                        index as u64,
+                        run_of(index),
                     )?;
                     let run = answer_of(start, &fit, problem.jacobian_of());
                     // the run is reported where it finished, before the starts beside it
                     // finished, which is what a caller of a long fit follows it by
                     if let Some(on_run) = on_run {
-                        on_run(index, &run);
+                        on_run(run_of(index) as usize, &run);
                     }
                     Ok((fit, run))
                 })

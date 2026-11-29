@@ -80,6 +80,7 @@ fn fits_of(name: &str) -> Vec<Fitted> {
             min_bound: sbmlsim_fitproblem::MIN_BOUND,
             max_seconds: None,
             arguments: arguments_of(&runs[0]),
+            indices: None,
         };
         let built = build_with(&document, &case.models(), &Options { fit: Some(options) }).unwrap();
         // the starts of the seed are the ones of sbmlsim, which every run records
@@ -356,6 +357,7 @@ fn a_run_of_the_second_start_of_hctz_ends_where_the_noise_of_its_steps_takes_it(
         min_bound: sbmlsim_fitproblem::MIN_BOUND,
         max_seconds: None,
         arguments: arguments_of(&fit["runs"][1]),
+        indices: None,
     };
     let built = build_with(
         &case.document(),
@@ -429,6 +431,7 @@ fn decay_fits() -> Vec<sbmlsim_fitproblem::Built> {
             min_bound: sbmlsim_fitproblem::MIN_BOUND,
             max_seconds: None,
             arguments: arguments.as_object().unwrap().clone(),
+            indices: None,
         };
         let built = build_with(&document, &case.models(), &Options { fit: Some(options) }).unwrap();
         fits.push(built);

@@ -896,6 +896,43 @@ def test_the_analyses_and_the_fit_of_a_document_problem() -> None:
     assert len(answer["runs"]) == 2
 
 
+def test_the_runs_of_some_indices_of_a_document_problem() -> None:
+    """A fit of `indices` runs those runs of the whole fit, `on_run` names them by index."""
+    problem = _document_problem("toy_decay")
+
+    def timeless(runs: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        return [{k: v for k, v in run.items() if k != "seconds"} for run in runs]
+
+    whole = problem.fit(seed=7, size=3)
+    reported: list[int] = []
+    part = problem.fit(
+        seed=7, size=3, indices=[1, 2], on_run=lambda k, run: reported.append(k)
+    )
+    assert timeless(part["runs"]) == timeless(whole["runs"][1:])
+    assert sorted(reported) == [1, 2]
+    with pytest.raises(fitproblem.FitProblemError, match="the run 3"):
+        problem.fit(seed=7, size=3, indices=[3])
+
+
+def test_the_options_of_a_fit_are_checked_without_a_document() -> None:
+    """`check_options` refuses an argument the engine does not run by its name."""
+    fitproblem.check_options({"seed": 1, "arguments": {"x_scale": "jac", "max_nfev": 5}})
+    fitproblem.check_options(
+        {"seed": 1, "algorithm": "DIFFERENTIAL_EVOLUTION", "arguments": {"maxiter": 2}}
+    )
+    for options, name in [
+        ({"seed": 1, "arguments": {"method": "lm"}}, "'method'"),
+        ({"seed": 1, "arguments": {"loss": "huber"}}, "'loss'"),
+        ({"seed": 1, "size": 0}, "'size'"),
+        ({"seed": 1, "max_seconds": -1.0}, "max_seconds"),
+        ({"seed": 1, "size": 2, "indices": [2]}, "the run 2"),
+    ]:
+        with pytest.raises(fitproblem.FitProblemError, match=name):
+            fitproblem.check_options(options)
+    assert "PopulationConverged" in sbmlsim_core.FIT_CONVERGED
+    assert "MaxIter" not in sbmlsim_core.FIT_CONVERGED
+
+
 def test_a_fit_problem_names_a_refused_jacobian() -> None:
     """`jacobian_of` says `refused` where `jacobian` raises, and the optimizer has one."""
     record = _record("gap_observable_x")

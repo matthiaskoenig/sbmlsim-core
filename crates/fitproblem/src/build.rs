@@ -314,6 +314,14 @@ pub fn build_with(
     }
     let mut cost = planned(&resolved, Of::Cost)?;
     if let Some(fit) = &options.fit {
+        if fit.indices.is_some() {
+            // the runs of a request are numbered by its starts, which an evolution draws its
+            // streams by, so a request cannot carry some of the runs of a fit
+            return Err(FitProblemError::unsupported(
+                "'indices' runs some of the runs of a fit, which the fit of a document \
+                 problem does (DocumentProblem::fit); a request numbers its runs by its starts.",
+            ));
+        }
         let run = crate::fit_run(document, fit)?;
         cost.request.optimizer = run.optimizer;
         cost.request.starts = run.starts;

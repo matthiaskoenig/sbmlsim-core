@@ -535,6 +535,42 @@ pub(crate) struct Driver {
     started: bool,
 }
 
+/// The objective an optimizer steps on: every residual which is not finite is
+/// [`crate::FAILED_RESIDUAL`], a failed evaluation of its point, as a failed integration is.
+///
+/// A prediction which has no value, e.g. the half-life of a `PK` analysis without a terminal
+/// phase or an observable of the host which answers `NaN`, is no residual an optimizer can step
+/// from: sbmlsim scores it as the failure of its point (`_sanitized` of
+/// `sbmlsim.fit.optimization`), so a run which starts there, or a member of a population which
+/// lands there, continues where scipy would refuse the start of the run.
+struct Finite<'a, O>(&'a mut O);
+
+impl<O: Objective> Objective for Finite<'_, O> {
+    type Error = O::Error;
+
+    fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Self::Error> {
+        let mut residuals = self.0.residuals(points)?;
+        for value in residuals.iter_mut().flatten() {
+            if !value.is_finite() {
+                *value = crate::FAILED_RESIDUAL;
+            }
+        }
+        Ok(residuals)
+    }
+
+    fn sensitive(&self) -> bool {
+        self.0.sensitive()
+    }
+
+    fn jacobian(&mut self, x: &[f64]) -> Result<Vec<f64>, Self::Error> {
+        self.0.jacobian(x)
+    }
+
+    fn completed(&mut self) {
+        self.0.completed();
+    }
+}
+
 impl Driver {
     /// The optimizer of the settings from a point of the search space, the run `run` of a fit;
     /// `names` are the parameters a refusal of a bound names.
@@ -586,6 +622,8 @@ impl Driver {
         objective: &mut O,
         halt: &mut dyn FnMut() -> Option<Halt>,
     ) -> Result<Minimum, O::Error> {
+        // a residual which is not finite is a failed evaluation of the point, see `Finite`
+        let objective = &mut Finite(objective);
         loop {
             if self.started
                 && let Some(halt) = halt()

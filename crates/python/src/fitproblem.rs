@@ -99,6 +99,18 @@ fn fit_options(text: &str) -> PyResult<sbmlsim_fitproblem::FitOptions> {
     })
 }
 
+/// Checks the options of a fit (the JSON text of a dict) without a document, see
+/// `sbmlsim_fitproblem::check_fit_options`.
+///
+/// Raises `FitProblemError` for an argument of scipy the fit does not take, naming it, and
+/// for a size, runs or a time the fit refuses.
+#[pyfunction]
+#[pyo3(signature = (options))]
+pub(crate) fn fitproblem_check_options(options: &str) -> PyResult<()> {
+    let options = fit_options(options)?;
+    sbmlsim_fitproblem::check_fit_options(&options).map_err(fitproblem_error)
+}
+
 /// The start values of `size` runs of a document, `create_samples` of sbmlsim: the rows, one
 /// per run, of the values of the parameters in their units.
 ///

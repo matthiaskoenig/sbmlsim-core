@@ -69,6 +69,7 @@ from sbmlsim_core._core import (
     Runtime,
     fitproblem_analyses,
     fitproblem_build,
+    fitproblem_check_options,
     fitproblem_document_problem,
     fitproblem_plans,
     fitproblem_starts,
@@ -82,6 +83,7 @@ __all__ = [
     "FitProblemError",
     "analyses",
     "build",
+    "check_options",
     "document_problem",
     "fisher",
     "fit",
@@ -219,6 +221,18 @@ def build(
         if planned is not None:
             planned["request"] = _floats(planned["request"])
     return built
+
+
+def check_options(options: Mapping[str, Any]) -> None:
+    """Checks the options of a fit without a document (since 0.47.0).
+
+    The options of `fit` and `DocumentProblem.fit` (`seed` with any of `algorithm`, `size`,
+    `sampling`, `min_bound`, `max_seconds`, `arguments` and `indices`), so a host refuses an
+    argument of scipy the engine does not run, naming it, before it builds a problem. What
+    depends on the document, the bounds of an evolution and the starts of the sampling, is
+    checked when the fit runs. Raises `FitProblemError`.
+    """
+    fitproblem_check_options(json.dumps(_texts(dict(options)), allow_nan=False))
 
 
 def starts(
@@ -682,7 +696,12 @@ class DocumentProblem:
         identifiability: Mapping[str, Any] | None = None,
         **options: Any,
     ) -> dict[str, Any]:
-        """Fits the document on the problems of the handle, see `fit`."""
+        """Fits the document on the problems of the handle, see `fit`.
+
+        `indices` of the options (since 0.47.0) runs some of the `size` runs of the fit,
+        every one with its index, its start and the stream of an evolution, so the runs of
+        the pieces of a fit are the runs of the whole fit; `on_run` is called with that index.
+        """
         answer: dict[str, Any] = self._native.fit(
             json.dumps(_texts({"seed": seed, **options}), allow_nan=False),
             on_run=on_run,

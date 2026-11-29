@@ -112,6 +112,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("FIT_CONTRACT", sbmlsim_fit::FIT_CONTRACT)?;
     m.add("FIT_REDUCTIONS", sbmlsim_fit::REDUCTIONS.to_vec())?;
     m.add("FIT_FIELDS", sbmlsim_fit::FIELDS.to_vec())?;
+    m.add("FIT_CONVERGED", sbmlsim_fit::CONVERGED.to_vec())?;
     m.add("FIGURE_CONTRACT", sbmlsim_plot::FIGURE_CONTRACT)?;
     m.add("COLOR_SCALES", sbmlsim_plot::COLOR_SCALES.to_vec())?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
@@ -145,6 +146,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fitproblem::fitproblem_analyses, m)?)?;
     m.add_function(wrap_pyfunction!(fitproblem::fitproblem_plans, m)?)?;
     m.add_function(wrap_pyfunction!(fitproblem::fitproblem_starts, m)?)?;
+    m.add_function(wrap_pyfunction!(fitproblem::fitproblem_check_options, m)?)?;
     m.add_class::<fitproblem::DocumentProblemPy>()?;
     m.add_function(wrap_pyfunction!(
         fitproblem::fitproblem_document_problem,

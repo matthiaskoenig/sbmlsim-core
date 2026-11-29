@@ -27,7 +27,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sbmlsim_abi::SimulationRequest;
-use sbmlsim_fit::{FitRequest, Observe, OnRun, Reduction, Stop, fit_reporting_problem};
+use sbmlsim_fit::{FitRequest, Observe, OnRun, Reduction, Stop, fit_reporting_runs};
 use sbmlsim_sampling::datum::Datum;
 use sbmlsim_scan::Ordered;
 use serde::Serialize;
@@ -1145,7 +1145,9 @@ impl DocumentProblem {
 
     /// Fits the document from the starts of `options` on the problem of the cost of the handle,
     /// which is prepared once ([`DocumentProblem::new`]): the optimizer and the starts of the fit
-    /// ([`crate::fit_run`]) on that problem, `sbmlsim_fit::fit_reporting_problem`, and the
+    /// ([`crate::fit_run`]) on that problem, `sbmlsim_fit::fit_reporting_runs` (a run of
+    /// [`FitOptions::indices`] keeps its index, its start and its stream, and `on_run` is
+    /// called with that index), and the
     /// analyses of `identifiability` at the best run, see [`crate::native::fit_document`]: what
     /// they refuse is refused before a start runs.
     ///
@@ -1173,7 +1175,8 @@ impl DocumentProblem {
             let problem = engines
                 .problem(Of::Cost)
                 .map_err(|miss| DocumentFitError::Analyses(failed(miss)))?;
-            fit_reporting_problem(problem, &request, stop, on_run).map_err(DocumentFitError::Fit)?
+            fit_reporting_runs(problem, &request, &run.runs, stop, on_run)
+                .map_err(DocumentFitError::Fit)?
         };
         let identifiability = match identifiability {
             None => None,

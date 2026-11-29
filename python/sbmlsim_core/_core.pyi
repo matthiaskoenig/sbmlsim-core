@@ -26,6 +26,8 @@ condition which is an expression of the parameters, and `loss`, the loss of the 
 of a least squares fit, whose fit a release before refuses. A release before 0.35.0 has no
 such constant, so a host reads it before it sends such a field.
 """
+FIT_CONVERGED: list[str]
+"""The statuses of a run of a fit which converged, scipy's `success`."""
 FIT_REDUCTIONS: list[str]
 """The kinds of the `reduction` of a curve of `fit/1` this build fits.
 
@@ -166,6 +168,9 @@ def fitproblem_build(
     text of the options of a fit of the document, gives the request of the cost its optimizer
     and its starts.
     """
+
+def fitproblem_check_options(options: str) -> None:
+    """Checks the JSON text of the options of a fit without a document."""
 
 def fitproblem_starts(
     document: str, size: int, sampling: str, seed: int, min_bound: float

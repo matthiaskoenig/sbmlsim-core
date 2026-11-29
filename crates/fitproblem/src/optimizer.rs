@@ -72,6 +72,13 @@ pub struct FitOptions {
     /// The arguments of the optimizer of scipy, by their names.
     #[serde(default)]
     pub arguments: Map<String, Value>,
+    /// The runs of the `size` runs of the fit which run, increasing, `run_indices` of
+    /// sbmlsim: every one keeps its index, its start and the stream of an evolution, so the
+    /// runs of the pieces of a fit are the runs of the whole fit; all of them when absent.
+    /// Only the fit of a document problem ([`crate::DocumentProblem::fit`]) runs some of the
+    /// runs: a request numbers its runs by their starts.
+    #[serde(default)]
+    pub indices: Option<Vec<usize>>,
 }
 
 fn min_bound() -> f64 {
@@ -124,15 +131,34 @@ pub struct FitRun {
     pub optimizer: Settings,
     /// The start of every run, the values of the parameters of the request.
     pub starts: Vec<Vec<f64>>,
+    /// The index of the run of every start in the whole fit, its position without
+    /// [`FitOptions::indices`].
+    pub runs: Vec<u64>,
 }
 
-/// The optimizer and the starts of a fit of a document.
+/// Checks the options of a fit without a document: the arguments of scipy the fit does not
+/// take (named), a value of one it refuses, no run, the runs of `indices` and the time of a
+/// run, which [`fit_run`] refuses as well. What depends on the document, the bounds of an
+/// evolution and the starts of the sampling, is checked by [`fit_run`].
 ///
 /// # Errors
 ///
-/// An argument of scipy the fit does not take (named), a value of one it refuses, no run, and
-/// the errors of the sampling of the starts.
-pub fn fit_run(document: &FitProblem, options: &FitOptions) -> Result<FitRun, FitProblemError> {
+/// As [`fit_run`] for what does not depend on the document.
+pub fn check_fit_options(options: &FitOptions) -> Result<(), FitProblemError> {
+    check_runs(options)?;
+    // the refusals of the arguments do not depend on the number of the parameters and on
+    // the tolerance of the integrator, which only give the defaults
+    match options.algorithm {
+        FitAlgorithm::LeastSquare => least_squares(&options.arguments, 1, 1e-6).map(|_| ()),
+        FitAlgorithm::DifferentialEvolution => {
+            evolution(&options.arguments, 1, 1e-6, options.seed).map(|_| ())
+        }
+    }
+}
+
+/// The time, the size and the runs of the options of a fit, see [`fit_run`]; the index of
+/// the run of every start.
+fn check_runs(options: &FitOptions) -> Result<Vec<usize>, FitProblemError> {
     if let Some(seconds) = options.max_seconds
         && (seconds.is_nan() || seconds < 0.0)
     {
@@ -146,6 +172,38 @@ pub fn fit_run(document: &FitProblem, options: &FitOptions) -> Result<FitRun, Fi
             options.size
         )));
     }
+    let Some(indices) = &options.indices else {
+        return Ok((0..options.size).collect());
+    };
+    if indices.is_empty() {
+        return Err(crate::starts::refused(
+            "'indices' selects no run, give at least one or none for all of them.".to_string(),
+        ));
+    }
+    if let Some(index) = indices.iter().find(|&&index| index >= options.size) {
+        return Err(crate::starts::refused(format!(
+            "'indices' has the run {index}, and a fit of 'size' {} has the runs 0 to {}.",
+            options.size,
+            options.size - 1
+        )));
+    }
+    if indices.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(crate::starts::refused(format!(
+            "'indices' must be increasing without a run twice, but {indices:?} given."
+        )));
+    }
+    Ok(indices.clone())
+}
+
+/// The optimizer and the starts of a fit of a document.
+///
+/// # Errors
+///
+/// An argument of scipy the fit does not take (named), a value of one it refuses, no run, and
+/// the errors of the sampling of the starts.
+pub fn fit_run(document: &FitProblem, options: &FitOptions) -> Result<FitRun, FitProblemError> {
+    let selected = check_runs(options)?;
+    let runs: Vec<u64> = selected.iter().map(|&k| k as u64).collect();
     let n = document.parameters.len();
     let rtol = document.settings.relative_tolerance;
     let factors = crate::build::factors_of(document);
@@ -162,9 +220,14 @@ pub fn fit_run(document: &FitProblem, options: &FitOptions) -> Result<FitRun, Fi
                 options.seed,
                 options.min_bound,
             )?;
+            // the starts of every run of the whole fit, of which the selected ones run
             Ok(FitRun {
                 optimizer,
-                starts: samples.iter().map(|row| in_model_units(row)).collect(),
+                starts: selected
+                    .iter()
+                    .map(|&k| in_model_units(&samples[k]))
+                    .collect(),
+                runs,
             })
         }
         FitAlgorithm::DifferentialEvolution => {
@@ -195,7 +258,8 @@ pub fn fit_run(document: &FitProblem, options: &FitOptions) -> Result<FitRun, Fi
                 .collect();
             Ok(FitRun {
                 optimizer,
-                starts: vec![start; options.size],
+                starts: vec![start; selected.len()],
+                runs,
             })
         }
     }
