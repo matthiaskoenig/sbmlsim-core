@@ -232,6 +232,10 @@ class DocumentProblem:
         """The evaluation of every evaluated mapping at a point."""
     def curves(self, x: Sequence[float]) -> list[dict[str, Any]]:
         """The curve of a report of every evaluated mapping at a point."""
+    def predictions(
+        self, x: Sequence[float], indices: Sequence[int]
+    ) -> tuple[list[list[float]], bool]:
+        """The predictions of the mappings `indices` at a point and whether they failed."""
     def subject_predictions(
         self,
         subjects: Sequence[tuple[Sequence[float], Sequence[float]]],

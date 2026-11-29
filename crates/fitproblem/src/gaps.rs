@@ -539,7 +539,17 @@ fn group_gaps(inputs: &Inputs<'_>, g: usize, training: &[usize]) -> Vec<Gap> {
         let reason = gp
             .point_plan(0, model)
             .map_err(|e| e.message)
-            .and_then(|plan| kept_group(document, g, training, observables, &plan, inputs.mappings))
+            .and_then(|plan| {
+                kept_group(
+                    document,
+                    g,
+                    training,
+                    observables,
+                    &plan,
+                    inputs.mappings,
+                    &gp.added,
+                )
+            })
             .err();
         if let Some(reason) = reason {
             gaps.push(Gap::new(
@@ -552,9 +562,7 @@ fn group_gaps(inputs: &Inputs<'_>, g: usize, training: &[usize]) -> Vec<Gap> {
         }
     }
     for &k in training {
-        if gp.kept.is_none()
-            && let Some(gap) = observable_gap(inputs, k)
-        {
+        if let Some(gap) = observable_gap(inputs, k) {
             gaps.push(gap);
             continue;
         }

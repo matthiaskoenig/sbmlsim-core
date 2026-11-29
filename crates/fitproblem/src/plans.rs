@@ -38,6 +38,10 @@ pub(crate) struct GroupPlan {
     /// The observables of a group which keeps its output, compiled on the plan of its first
     /// point, which its curves reduce.
     pub kept: Option<CompiledObservables>,
+    /// The times of the changes (in the time of the plan) a group which keeps its explicit
+    /// output times outputs besides them for its timecourses, which its values per simulation
+    /// are reduced without (the `skip` of their reductions); empty for every other group.
+    pub added: Vec<f64>,
 }
 
 impl GroupPlan {
@@ -224,6 +228,7 @@ pub(crate) fn group_plan(
     };
     let before = document.settings.data_at_change == DataAtChange::Before;
     let mut end = None;
+    let mut added = Vec::new();
     if !at_data {
         for &k in &group.mappings {
             let mapping = &document.mappings[k];
@@ -245,16 +250,28 @@ pub(crate) fn group_plan(
             mappings[k].x_at_data = Some(x_at_data);
         }
         if plan.output == OutputMode::Times && !plan.times.is_empty() {
-            let output = &plan.times;
+            // the times of the changes between the output times are output times of the
+            // timecourses as well, whose values per simulation are reduced without them,
+            // as a run of the plan has no row there (sbmlsim's `_group_added`)
+            let output = plan.times.clone();
             let (lo, hi) = (output[0], output[output.len() - 1]);
-            let missing = changes
+            let mut missing: Vec<f64> = changes
                 .iter()
-                .any(|&c| c > lo && c < hi && !output.contains(&c));
-            if missing {
-                return Err(FitProblemError::unsupported(format!(
-                    "the group {g} keeps the output times of its simulation and has changes \
-                     between them, whose timecourses the planner does not add"
-                )));
+                .copied()
+                .filter(|&c| c > lo && c < hi && !output.contains(&c))
+                .collect();
+            missing.sort_by(f64::total_cmp);
+            missing.dedup();
+            if !missing.is_empty() {
+                if points.is_some() {
+                    return Err(FitProblemError::unsupported(format!(
+                        "the group {g} of a scan keeps the output times of its simulation and \
+                         has changes between them, whose times its points may move"
+                    )));
+                }
+                plan.times.extend_from_slice(&missing);
+                plan.times.sort_by(f64::total_cmp);
+                added = missing;
             }
         }
     } else {
@@ -322,5 +339,6 @@ pub(crate) fn group_plan(
         pointwise,
         points,
         kept,
+        added,
     })
 }

@@ -119,6 +119,7 @@ pub(crate) fn curve_of(
         likelihood: likelihood_of(document, k, part),
         reduction: None,
         baseline: baseline(document),
+        skip: Vec::new(),
         dimension: None,
     })
 }
@@ -135,7 +136,14 @@ pub(crate) fn reduced_curve(
     let document = resolved.document;
     let mapping = &document.mappings[k];
     let curve = kept.curve(k);
-    let noise = noise_of(document, k)?;
+    // a noise which is a column of the simulation is read at the time of every measurement
+    let noise = match noise_column(document, k) {
+        Some(_) => None,
+        None => {
+            let noise = noise_of(document, k)?;
+            Some(part.at.iter().map(|&i| noise[i]).collect())
+        }
+    };
     Ok(CurveRequest {
         id: Some(curve_id(&mapping.mapping, part, numbered)),
         condition: condition.to_string(),
@@ -146,12 +154,13 @@ pub(crate) fn reduced_curve(
             part.at.iter().map(|&i| curve.times[i]).collect()
         },
         values: part.at.iter().map(|&i| mapping.data.y[i]).collect(),
-        noise: Some(part.at.iter().map(|&i| noise[i]).collect()),
+        noise,
         weight: 1.0,
         after_change: None,
         likelihood: likelihood_of(document, k, part),
         reduction: Some(curve.reduction.clone()),
         baseline: baseline(document),
+        skip: curve.skip.clone(),
         dimension: None,
     })
 }
@@ -221,6 +230,7 @@ pub(crate) fn dimension_curve<'k>(
         likelihood: likelihood_of(document, k, part),
         reduction: same.then(|| first.reduction.clone()),
         baseline: false,
+        skip: Vec::new(),
         dimension: Some(DimensionRequest {
             conditions: part.over.iter().map(|&p| condition_of(g, p)).collect(),
             values: part.over.iter().map(|&p| values[p]).collect(),

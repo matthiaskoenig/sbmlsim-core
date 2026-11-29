@@ -1007,6 +1007,55 @@ impl DocumentProblem {
             .collect())
     }
 
+    /// The predictions of the mappings `indices` at a point of the search space of the problem
+    /// (`x`, as [`DocumentProblem::evaluate`] reads it), simulating the conditions their curves
+    /// read and no other, as sbmlsim simulates no group of no chosen mapping: per mapping of the
+    /// document its predictions as simulated (no baseline subtracted), `NaN` of one not
+    /// predicted, and whether the simulation failed. The value of every parameter is the one
+    /// of the evaluation at `x` (its scale undone as the fit undoes it), so the predictions are
+    /// the ones of [`DocumentProblem::evaluate`] by their bits.
+    ///
+    /// # Errors
+    ///
+    /// A point of another number of values, an index which is no evaluated mapping, and the
+    /// errors of the engine.
+    pub fn predictions(
+        &self,
+        x: &[f64],
+        indices: &[usize],
+    ) -> Result<SubjectPredictions, FitProblemError> {
+        let document = self.document();
+        if x.len() != document.parameters.len() {
+            return Err(FitProblemError::analysis(format!(
+                "'{}': a point of {} values of the {} parameters",
+                document.id,
+                x.len(),
+                document.parameters.len()
+            )));
+        }
+        let source = self.subject_source(&[], Some(indices))?;
+        let prepared = source
+            .analyses
+            .subjects()
+            .expect("prepared for the variability");
+        // the request of the subjects searches every parameter on the linear scale: the value
+        // the evaluation sets is the one of its point in the scale of the parameter
+        let point: Vec<f64> = document
+            .parameters
+            .iter()
+            .zip(self.analyses.engine_point(x))
+            .map(|(parameter, at)| parameter.scale.to_model(at))
+            .collect();
+        let mut rows = locked(&source.engines)
+            .residuals(Of::Subjects, &[point])
+            .map_err(failed)?;
+        let rows = rows.remove(0);
+        Ok((
+            source.analyses.predictions_by(&rows.values, &prepared.rows),
+            rows.failed,
+        ))
+    }
+
     /// The number of the sets of targets and mappings whose subjects the handle prepared, see
     /// [`DocumentProblem::subject_predictions`].
     #[must_use]

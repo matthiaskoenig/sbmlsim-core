@@ -582,6 +582,142 @@ fn a_subject_of_no_targets_is_the_simulation_of_the_parameters() {
 }
 
 #[test]
+fn a_factor_of_a_target_one_model_sets_reaches_the_conditions_of_every_model() {
+    // `two_models` with the simulation of the group of `m2` setting `ka` before its
+    // initialization and the one of `m` not: the factor of a subject is set in every condition,
+    // so every model of the evaluation holds it, the factor times the value of the simulation
+    // in the one and times the value of the model in the other, and a factor of one is the
+    // typical subject
+    let case = Case::read("two_models");
+    let from = "\"ke\": {\n          \"value\": 0.4,\n          \"unit\": \"1 / hour\"\n         }";
+    let to = "\"ke\": {\n          \"value\": 0.4,\n          \"unit\": \"1 / hour\"\n         }, \
+              \"ka\": {\"value\": 2.0, \"unit\": \"1 / hour\"}";
+    let document = case.document_replaced(from, to);
+    assert!(
+        serde_json::to_string(&document.groups[1])
+            .unwrap()
+            .contains("\"ka\""),
+        "the replacement reached the group of m2"
+    );
+    let inputs = case.models();
+    let built = build(&document, &inputs).unwrap();
+    let evaluation = built.evaluation.as_ref().ok().map(loaded);
+    let problem = DocumentProblem::new(
+        &document,
+        &inputs,
+        loaded(&built.cost),
+        evaluation,
+        Some(1),
+        None,
+        None,
+    )
+    .unwrap();
+    let x = numbers(&case.problem()["points"][0]["x"]);
+    let targets = ["ka".to_string()];
+    let answers = problem
+        .subject_predictions(
+            &[(x.clone(), vec![1.0]), (x.clone(), vec![1.5])],
+            &targets,
+            None,
+        )
+        .unwrap();
+    assert!(!answers[0].1 && !answers[1].1);
+    let evaluated = problem.evaluate(&x).unwrap();
+    let mut moved = 0;
+    for e in &evaluated {
+        let (typical, scaled) = (&answers[0].0[e.mapping], &answers[1].0[e.mapping]);
+        for (a, b) in typical.iter().zip(&e.simulated) {
+            assert!(
+                (a - b).abs() <= 1e-12 * b.abs(),
+                "mapping {}: {a} != {b}",
+                e.mapping
+            );
+        }
+        if typical != scaled {
+            moved += 1;
+        }
+    }
+    assert_eq!(
+        moved,
+        evaluated.len(),
+        "the factor of ka moves every mapping"
+    );
+}
+
+#[test]
+fn a_factor_of_an_amount_scales_the_concentration_a_simulation_sets() {
+    // `two_models` with the simulation of the group of `m2` setting the concentration `[C]`
+    // before its initialization: a factor of the species `C` scales that value, and the subject
+    // of a factor of one is the typical subject, where a parameter of the request of `C` would
+    // set its amount of the model over it
+    let case = Case::read("two_models");
+    let from = "\"ke\": {\n          \"value\": 0.4,\n          \"unit\": \"1 / hour\"\n         }";
+    let to = "\"ke\": {\n          \"value\": 0.4,\n          \"unit\": \"1 / hour\"\n         }, \
+              \"[C]\": {\"value\": 0.5, \"unit\": \"milligram / litre\"}";
+    let document = case.document_replaced(from, to);
+    let inputs = case.models();
+    let built = build(&document, &inputs).unwrap();
+    let evaluation = built.evaluation.as_ref().ok().map(loaded);
+    let problem = DocumentProblem::new(
+        &document,
+        &inputs,
+        loaded(&built.cost),
+        evaluation,
+        Some(1),
+        None,
+        None,
+    )
+    .unwrap();
+    let x = numbers(&case.problem()["points"][0]["x"]);
+    let answers = problem
+        .subject_predictions(&[(x.clone(), vec![1.0])], &["C".to_string()], None)
+        .unwrap();
+    assert!(!answers[0].1);
+    for e in problem.evaluate(&x).unwrap() {
+        for (a, b) in answers[0].0[e.mapping].iter().zip(&e.simulated) {
+            assert!(
+                (a - b).abs() <= 1e-12 * b.abs(),
+                "mapping {}: {a} != {b}",
+                e.mapping
+            );
+        }
+    }
+}
+
+#[test]
+fn the_predictions_of_some_mappings_are_the_ones_of_the_evaluation() {
+    // the predictions of a subset of the mappings simulate only the conditions their curves
+    // read, at the values the evaluation sets: the simulated values of the evaluation bitwise
+    for name in ["hctz_pk", "toy_decay", "scan_between"] {
+        let case = Case::read(name);
+        let problem = problem_of(&case, 2).unwrap();
+        let x = numbers(&case.problem()["points"][0]["x"]);
+        let evaluation = problem.evaluate(&x).unwrap();
+        let chosen = evaluation[0].mapping;
+        let (predictions, failed) = problem.predictions(&x, &[chosen]).unwrap();
+        assert!(!failed, "{name}");
+        assert_eq!(
+            predictions[chosen]
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            evaluation[0]
+                .simulated
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            "{name}"
+        );
+        // a mapping which is not chosen is not predicted
+        for (k, values) in predictions.iter().enumerate() {
+            if k != chosen {
+                assert!(values.iter().all(|v| v.is_nan()), "{name}: mapping {k}");
+            }
+        }
+    }
+}
+
+#[test]
 fn every_answer_is_the_same_for_every_number_of_threads() {
     for name in ["gap_derived", "hctz_iv", "scan_between", "toy_decay"] {
         let case = Case::read(name);

@@ -233,7 +233,7 @@ pub(crate) fn assigned_targets(
         for k in 0..n {
             let plan = gp.point_plan(k, model)?;
             for (t, target) in targets.iter().enumerate() {
-                of[t] |= plan.assigns(target);
+                of[t] |= plan.assigns_entity(target);
             }
         }
         assigned.push(of);
@@ -241,20 +241,17 @@ pub(crate) fn assigned_targets(
     Ok((assigned, resolved.infos))
 }
 
-/// The entities the simulations of the groups of the model `at` set (before the
-/// initialization, in a steady state, at a change or by a point of a scan), sorted, without
-/// the targets of the parameters of the fit: the targets a subject of a predictive check scales
-/// by its factor, whose holders the models of the evaluation carry
-/// ([`crate::names::factor_holder`]).
-fn assigned_entities(resolved: &Resolved<'_>, at: usize) -> Result<Vec<String>, FitProblemError> {
+/// The entities the simulations of the groups of every model set (before the initialization,
+/// in a steady state, at a change or by a point of a scan), sorted, without the targets of the
+/// parameters of the fit: the targets a subject of a predictive check scales by its factor,
+/// whose holders every model of the evaluation carries ([`crate::names::factor_holder`]), since
+/// the request of the subjects sets the factor in every condition, of every model.
+fn assigned_entities(resolved: &Resolved<'_>) -> Result<Vec<String>, FitProblemError> {
     let document = resolved.document;
-    let model = &resolved.infos[at];
     let targets = parameter_targets(document);
     let mut assigned: Vec<String> = Vec::new();
     for (g, group) in document.groups.iter().enumerate() {
-        if resolved.model_at(&group.model) != at {
-            continue;
-        }
+        let model = &resolved.infos[resolved.model_at(&group.model)];
         let gp = &resolved.groups[g];
         let n = gp.points.as_ref().map_or(1, |p| p.flat.len());
         for k in 0..n {
@@ -262,8 +259,10 @@ fn assigned_entities(resolved: &Resolved<'_>, at: usize) -> Result<Vec<String>, 
             let steady = plan.steady_state.iter().flat_map(|s| s.preinit.iter());
             let events = plan.events.iter().flat_map(|e| e.assignments.iter());
             for a in plan.preinit.iter().chain(steady).chain(events) {
-                if !assigned.contains(&a.target) && !targets.iter().any(|(t, _)| *t == a.target) {
-                    assigned.push(a.target.clone());
+                // the entity, an amount and a concentration of a species alike
+                let entity = ModelInfo::entity(&a.target).to_string();
+                if !assigned.contains(&entity) && !targets.iter().any(|(t, _)| *t == entity) {
+                    assigned.push(entity);
                 }
             }
         }
@@ -618,6 +617,7 @@ fn kept_of(
         observables,
         &plan,
         &resolved.mappings,
+        &gp.added,
     )
     .map_err(|reason| {
         FitProblemError::gaps(
@@ -845,7 +845,17 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
                 None => selections_of(resolved, g, &selected, &parts),
                 Some(_) => {
                     let kept = kept_of(resolved, g, &selected, point)?;
-                    let columns = kept.columns();
+                    let mut columns = kept.columns();
+                    // the noise columns of the timecourses of the group, read at their times
+                    for &k in &selected {
+                        for (at, _) in parts[k].iter().enumerate() {
+                            if let Some(column) = part_noise_column(document, k, &parts[k], at)
+                                && !columns.contains(&column)
+                            {
+                                columns.push(column);
+                            }
+                        }
+                    }
                     reduced.push((g, point, kept));
                     columns
                 }
@@ -981,7 +991,7 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
             // the models of the evaluation hold the factor of a subject of every target a
             // simulation of the model sets, which a predictive check scales
             if of == Of::Evaluation {
-                for target in assigned_entities(resolved, at)? {
+                for target in assigned_entities(resolved)? {
                     entities
                         .constants
                         .push((crate::names::factor_holder(&target), 1.0));

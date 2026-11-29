@@ -538,6 +538,8 @@ class DocumentProblem:
       of a likelihood and `offset`; `curves(x)`: per evaluated mapping the curve of a report
       over the output of the simulation of its group (`x`, `y`), or why it has none
       (`refused`).
+    - `predictions(x, indices)`: the predictions of the mappings `indices` at a point, which
+      simulate the conditions their curves read and no other, the bits of `evaluate`.
     - `subject_predictions(subjects, targets, indices=)`: the predictions of subjects whose
       inputs are the ones of the simulations times the factors of `targets`, one batch, the
       values of the parameters in their units.
@@ -622,6 +624,18 @@ class DocumentProblem:
         """The curve of a report of every evaluated mapping at a point."""
         curves: list[dict[str, Any]] = self._native.curves(_point(x))
         return curves
+
+    def predictions(self, x: Any, indices: list[int]) -> tuple[list[list[float]], bool]:
+        """The predictions of the mappings `indices` at a point (since 0.47.0).
+
+        The conditions their curves read are simulated and no other; per mapping of the
+        document its predictions as simulated, `NaN` of one not predicted, and whether the
+        simulation failed: the predictions of `evaluate` by their bits.
+        """
+        predictions: tuple[list[list[float]], bool] = self._native.predictions(
+            _point(x), [int(k) for k in indices]
+        )
+        return predictions
 
     def subject_predictions(
         self,

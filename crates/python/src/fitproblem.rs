@@ -650,6 +650,21 @@ impl DocumentProblemPy {
         .map_err(fitproblem_error)
     }
 
+    /// The predictions of the mappings `indices` at a point of the search space, simulating the
+    /// conditions their curves read and no other: per mapping of the document its predictions as
+    /// simulated (`NaN` of one not predicted) and whether the simulation failed; the bits of the
+    /// predictions of `evaluate`.
+    fn predictions(
+        &self,
+        py: Python<'_>,
+        x: Vec<f64>,
+        indices: Vec<usize>,
+    ) -> PyResult<(Vec<Vec<f64>>, bool)> {
+        let x = self.point(x)?;
+        py.detach(|| self.problem.predictions(&x, &indices))
+            .map_err(fitproblem_error)
+    }
+
     /// The number of the sets of targets and mappings whose subjects the handle prepared.
     #[getter]
     fn subject_problems(&self) -> usize {

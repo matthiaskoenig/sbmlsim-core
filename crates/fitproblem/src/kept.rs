@@ -53,6 +53,8 @@ pub(crate) struct KeptCurve {
     pub reduction: Reduction,
     /// The times of an interpolation, empty for a reduction to one value.
     pub times: Vec<f64>,
+    /// The times of the simulation whose rows the reduction skips, the `skip` of the curve.
+    pub skip: Vec<f64>,
 }
 
 /// The columns and the curves of a group which keeps its output.
@@ -102,6 +104,11 @@ struct Builder<'a> {
     group: usize,
     observables: &'a CompiledObservables,
     formulas: Vec<KeptFormula>,
+    /// The time shift of the plan, which a reduction reads its times with.
+    time_shift: f64,
+    /// The times of the changes the group outputs besides its explicit output times, whose
+    /// rows a value per simulation skips ([`crate::plans::GroupPlan::added`]).
+    skip: Vec<f64>,
 }
 
 impl Builder<'_> {
@@ -283,6 +290,7 @@ impl Builder<'_> {
                         column: column.clone(),
                         reduction: None,
                         time: None,
+                        skip: Vec::new(),
                     }],
                     at: Some(over),
                 });
@@ -294,6 +302,7 @@ impl Builder<'_> {
             column: x_column,
             reduction: None,
             time: None,
+            skip: Vec::new(),
         });
         let position = formula.arguments.len() - 1;
         if let Some(at) = &mut formula.at {
@@ -304,6 +313,7 @@ impl Builder<'_> {
             column,
             reduction: Reduction::Formula(formula),
             times,
+            skip: Vec::new(),
         })
     }
 
@@ -321,6 +331,61 @@ impl Builder<'_> {
         let parts = reduced_parts(formula)?;
         let mut arguments: Vec<FormulaArgument> = Vec::new();
         let mut symbols: Vec<String> = Vec::new();
+        // a value per simulation of the plan is reduced without the rows of the changes the
+        // timecourses of the group output besides its times, a reduction inside a timecourse
+        // over every row of the output of that timecourse
+        let skip = if at.is_none() {
+            self.skip.clone()
+        } else {
+            Vec::new()
+        };
+        self.reductions_into(
+            id,
+            formula,
+            &parts,
+            time_shift,
+            &skip,
+            &mut symbols,
+            &mut arguments,
+        )?;
+        let node = sbmlsim_petab::math::parse(&parts.outer).map_err(|e| e.message)?;
+        let reduced = symbols.len();
+        let expression = self.expression(&node, formula, &mut symbols, &mut arguments)?;
+        if at.is_none() && symbols.len() > reduced {
+            return Err(format!(
+                "the formula '{formula}' is a value per simulation and reads '{}' outside of a \
+                 reduction, a column at a row, which no value per simulation of a curve reads",
+                symbols[reduced]
+            ));
+        }
+        let column = arguments
+            .first()
+            .map(|a| a.column.clone())
+            .ok_or_else(|| format!("the formula '{formula}' reads no column"))?;
+        Ok((
+            column,
+            Reduction::Formula(Box::new(FormulaReduction {
+                factor,
+                expression,
+                arguments,
+                at,
+            })),
+        ))
+    }
+
+    /// The reductions of a formula (`reduced_parts`) as arguments of a formula reduction, each
+    /// under its symbol in `symbols`, which skip the rows at the times `skip`.
+    #[allow(clippy::too_many_arguments)]
+    fn reductions_into(
+        &mut self,
+        id: &str,
+        formula: &str,
+        parts: &sbmlsim_scan::ReducedParts,
+        time_shift: f64,
+        skip: &[f64],
+        symbols: &mut Vec<String>,
+        arguments: &mut Vec<FormulaArgument>,
+    ) -> Result<(), KeptGap> {
         let several = parts.reductions.len() > 1;
         for (n, (symbol, function, texts)) in parts.reductions.iter().enumerate() {
             let owner = if several {
@@ -362,32 +427,84 @@ impl Builder<'_> {
                 column,
                 reduction: Some(reduction),
                 time,
+                skip: skip.to_vec(),
             });
             symbols.push(symbol.clone());
         }
-        let node = sbmlsim_petab::math::parse(&parts.outer).map_err(|e| e.message)?;
+        Ok(())
+    }
+
+    /// The expression of an observable which is a value per simulation of the plan (a formula
+    /// of reductions of the kind `scalar`), which a timecourse formula of the group reads: its
+    /// reductions as arguments of the formula, over the rows of the run without the changes
+    /// the group adds (`skip`), its outer formula an expression of them of its own symbols,
+    /// times the factor of its declared unit, as sbmlsim evaluates the observable on the run
+    /// and the timecourse with its value.
+    fn inlined(
+        &mut self,
+        name: &str,
+        formula: &str,
+        factor: f64,
+        arguments: &mut Vec<FormulaArgument>,
+    ) -> Result<Expression, KeptGap> {
+        let parts = reduced_parts(formula)?;
+        // the symbols of the inner formula, aligned with the arguments
+        let mut symbols: Vec<String> = vec![String::new(); arguments.len()];
+        let skip = self.skip.clone();
+        let time_shift = self.time_shift;
+        self.reductions_into(
+            name,
+            formula,
+            &parts,
+            time_shift,
+            &skip,
+            &mut symbols,
+            arguments,
+        )?;
         let reduced = symbols.len();
-        let expression = self.expression(&node, formula, &mut symbols, &mut arguments)?;
-        if at.is_none() && symbols.len() > reduced {
+        let node = sbmlsim_petab::math::parse(&parts.outer).map_err(|e| e.message)?;
+        let expression = self.expression(&node, formula, &mut symbols, arguments)?;
+        if symbols.len() > reduced {
             return Err(format!(
-                "the formula '{formula}' is a value per simulation and reads '{}' outside of a \
-                 reduction, a column at a row, which no value per simulation of a curve reads",
+                "the observable '{name}' is a value per simulation and reads '{}' outside of a \
+                 reduction, a column at a row",
                 symbols[reduced]
             ));
         }
-        let column = arguments
-            .first()
-            .map(|a| a.column.clone())
-            .ok_or_else(|| format!("the formula '{formula}' reads no column"))?;
-        Ok((
-            column,
-            Reduction::Formula(Box::new(FormulaReduction {
+        Ok(if factor == 1.0 {
+            expression
+        } else {
+            Expression::Apply {
+                op: Op::Times,
+                args: vec![Expression::Number(factor), expression],
+            }
+        })
+    }
+
+    /// Whether a formula reads an observable of the group which is a value per simulation of
+    /// the plan, which a timecourse formula reads as an inlined expression ([`Self::inlined`]).
+    fn reads_scalar(&self, formula: &str) -> bool {
+        CompiledFormula::new(formula).is_ok_and(|compiled| {
+            compiled
+                .symbols()
+                .iter()
+                .any(|symbol| self.scalar(symbol).is_some())
+        })
+    }
+
+    /// The formula and the factor of an observable of the group which is a value per simulation
+    /// of reductions, `None` for any other name.
+    fn scalar(&self, name: &str) -> Option<(String, f64)> {
+        match self.node(name) {
+            Some(CompiledObservable::Formula {
+                formula,
+                reductions,
+                kind: ObservableKind::Scalar,
                 factor,
-                expression,
-                arguments,
-                at,
-            })),
-        ))
+                ..
+            }) if *reductions > 0 => Some((formula.clone(), *factor)),
+            _ => None,
+        }
     }
 
     /// The expression of the parse tree of the outer formula: a reduction is its argument, a
@@ -410,12 +527,22 @@ impl Builder<'_> {
             Node::Number { value, .. } => Expression::Number(*value),
             Node::Symbol(name) => match symbols.iter().position(|s| s == name) {
                 Some(at) => Expression::Argument(at),
+                None if self.scalar(name).is_some() => {
+                    let (inner, factor) = self.scalar(name).expect("a value per simulation");
+                    let expression = self.inlined(name, &inner, factor, arguments)?;
+                    // the arguments of the inlined observable are no symbols of this formula
+                    while symbols.len() < arguments.len() {
+                        symbols.push(String::new());
+                    }
+                    expression
+                }
                 None => {
                     let column = self.column_of(name)?;
                     arguments.push(FormulaArgument {
                         column,
                         reduction: None,
                         time: None,
+                        skip: Vec::new(),
                     });
                     symbols.push(name.clone());
                     Expression::Argument(arguments.len() - 1)
@@ -529,6 +656,7 @@ fn with_doses_set(plan: &Plan, dose: &str) -> Plan {
 /// # Errors
 ///
 /// A mapping which no curve reads, with the reason.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn kept_group(
     document: &FitProblem,
     group: usize,
@@ -536,13 +664,16 @@ pub(crate) fn kept_group(
     observables: &CompiledObservables,
     plan: &Plan,
     mappings: &[MappingPlan],
+    added: &[f64],
 ) -> Result<KeptGroup, KeptGap> {
+    let time_shift = plan.time_shift;
     let mut builder = Builder {
         group,
         observables,
         formulas: Vec::new(),
+        time_shift,
+        skip: added.to_vec(),
     };
-    let time_shift = plan.time_shift;
     let changes: Vec<f64> = plan.change_times().iter().map(|t| t + time_shift).collect();
     let targets: Vec<&str> = document
         .parameters
@@ -553,17 +684,51 @@ pub(crate) fn kept_group(
     for &k in selected {
         let mapping = &document.mappings[k];
         let key = &mapping.mapping;
-        if mapping.observable_model.is_some() {
+        let over_the_time = mapping.observation == Observation::Timecourse
+            && mapping.x.as_ref().is_some_and(|x| x.id == TIME);
+        if is_log(document, k) {
             return Err(format!(
-                "the mapping '{key}' reads an observable model of a group which keeps its output"
+                "the noise of the mapping '{key}' is logarithmic, whose logarithm of the \
+                 observable a reduction has no row of"
             ));
         }
-        if is_log(document, k) || noise_column(document, k).is_some() {
+        if noise_column(document, k).is_some() && !over_the_time {
             return Err(format!(
-                "the noise of the mapping '{key}' is logarithmic or a column of the \
-                 simulation, which a reduction has no row of"
+                "the noise of the mapping '{key}' is a column of the simulation, which a \
+                 reduction to one value has no time of"
             ));
         }
+        // the column of an observable model, a parameter of the model of the fit of the one row
+        // of its placeholders, which the curve interpolates at the times of its data as the
+        // column of a selection
+        let observable_column = match &mapping.observable_model {
+            None => None,
+            Some(observable) => {
+                if !over_the_time {
+                    return Err(format!(
+                        "the mapping '{key}' reads an observable model of a group which keeps \
+                         its output, which is no timecourse over the time"
+                    ));
+                }
+                let rows = crate::parts::placeholder_rows(observable, mapping.data.y.len())
+                    .ok_or_else(|| {
+                        format!(
+                            "the observable model of the mapping '{key}' has placeholders \
+                             without a value per measurement"
+                        )
+                    })?;
+                if rows.len() != 1 {
+                    return Err(format!(
+                        "the observable model of the mapping '{key}' of a group which keeps its \
+                         output has placeholders of {} rows of values, which are {} curves of \
+                         a request",
+                        rows.len(),
+                        rows.len()
+                    ));
+                }
+                Some(crate::parts::observable_names(key, 1).remove(0))
+            }
+        };
         let y = &mapping.y.id;
         if mapping.observation == Observation::Timecourse {
             let Some(x) = mapping.x.as_ref() else {
@@ -576,14 +741,17 @@ pub(crate) fn kept_group(
                 curves.push(builder.over(k, &x.id, y, times, time_shift)?);
                 continue;
             }
-            let reduced = match builder.node(y) {
+            // a timecourse of reductions, or of an observable which is a value per simulation
+            let reduced = match builder.node(y).filter(|_| observable_column.is_none()) {
                 Some(CompiledObservable::Formula {
                     formula,
                     reductions,
                     kind: ObservableKind::Timecourse,
                     factor,
                     ..
-                }) if *reductions > 0 => Some((formula.clone(), *factor)),
+                }) if *reductions > 0 || builder.reads_scalar(formula) => {
+                    Some((formula.clone(), *factor))
+                }
                 _ => None,
             };
             let times = mappings[k]
@@ -597,7 +765,11 @@ pub(crate) fn kept_group(
                 .filter(|b| b.iter().any(|c| *c >= 0))
                 .map(|b| b.iter().map(|c| *c >= 0).collect());
             let tolerance = time_tolerance(plan.start, plan.end);
-            if let Some(CompiledObservable::Custom { id }) = builder.node(y).cloned() {
+            if let Some(CompiledObservable::Custom { id }) = builder
+                .node(y)
+                .filter(|_| observable_column.is_none())
+                .cloned()
+            {
                 // a timecourse of the host, interpolated at the times of its data
                 let at = Interpolation {
                     time_shift,
@@ -613,6 +785,7 @@ pub(crate) fn kept_group(
                     column,
                     reduction,
                     times,
+                    skip: Vec::new(),
                 });
                 continue;
             }
@@ -633,10 +806,14 @@ pub(crate) fn kept_group(
                     column,
                     reduction,
                     times,
+                    skip: Vec::new(),
                 });
                 continue;
             }
-            let column = builder.column_of(y)?;
+            let column = match &observable_column {
+                Some(column) => column.clone(),
+                None => builder.column_of(y)?,
+            };
             curves.push(KeptCurve {
                 mapping: k,
                 column,
@@ -648,17 +825,26 @@ pub(crate) fn kept_group(
                     before,
                 },
                 times,
+                skip: Vec::new(),
             });
             continue;
         }
         match builder.node(y).cloned() {
             Some(CompiledObservable::Custom { id }) => {
+                if !added.is_empty() {
+                    return Err(format!(
+                        "the mapping '{key}' reads the Custom observable '{id}', a value per \
+                         simulation of a group which outputs the times of its changes besides \
+                         its output times, which the function of the host would read"
+                    ));
+                }
                 let reduction = builder.host(document, &id, time_shift, None)?;
                 curves.push(KeptCurve {
                     mapping: k,
                     column: host_column(&reduction),
                     reduction,
                     times: Vec::new(),
+                    skip: Vec::new(),
                 });
             }
             Some(CompiledObservable::Formula {
@@ -677,6 +863,7 @@ pub(crate) fn kept_group(
                         column,
                         reduction,
                         times: Vec::new(),
+                        skip: Vec::new(),
                     });
                     continue;
                 }
@@ -711,6 +898,7 @@ pub(crate) fn kept_group(
                     column,
                     reduction,
                     times,
+                    skip: builder.skip.clone(),
                 });
             }
             _ => {
@@ -741,6 +929,13 @@ pub(crate) fn kept_group(
                 // a dose which is a parameter of the fit is read from the column of its target
                 // at every evaluation, the doses of the batch at the times the plan sets it
                 let dose_column = dose.filter(|d| targets.contains(&d.as_str()));
+                if dose_column.is_some() && !added.is_empty() {
+                    return Err(format!(
+                        "the mapping '{key}' reads the PK observable '{id}' of a dose of the \
+                         fit in a group which outputs the times of its changes besides its \
+                         output times"
+                    ));
+                }
                 let (batch, options) = match &dose_column {
                     None => observables.pk_batch(&id, plan)?,
                     Some(dose) => {
@@ -761,6 +956,7 @@ pub(crate) fn kept_group(
                         dose_column,
                     })),
                     times: Vec::new(),
+                    skip: builder.skip.clone(),
                 });
             }
         }
