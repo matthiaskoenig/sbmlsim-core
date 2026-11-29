@@ -161,10 +161,20 @@ The reference of a target of a design is the value the model gives it after the 
 ```python
 from sbmlsim_core import scan
 
-request = {"contract": "references/1", "targets": ["ke", "V", "[C]"], "simulation": simulation}
-scan.references(request, model)  # {"ke": {"value": 0.2, "unit": "1/hr"}, "V": ..., "[C]": ...}
-simulation_request = scan.references_request(request, model)  # the request of simulation/1
-scan.references_of(request, model, model.instance().simulate(simulation_request))  # the same
+request = {
+    "contract": "references/1",
+    "targets": ["ke", "V", "[C]"],
+    "simulation": simulation,
+}
+scan.references(
+    request, model
+)  # {"ke": {"value": 0.2, "unit": "1/hr"}, "V": ..., "[C]": ...}
+simulation_request = scan.references_request(
+    request, model
+)  # the request of simulation/1
+scan.references_of(
+    request, model, model.instance().simulate(simulation_request)
+)  # the same
 ```
 
 | field of `references/1` | |

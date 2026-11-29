@@ -51,18 +51,22 @@ A design is a dimension of a scan whose values follow a sampling, sbmlsim's `sbm
 ```python
 from sbmlsim_core import sampling, scan
 
-references = scan.references({"contract": "references/1", "targets": ["ke", "V"]}, model)
-answer = sampling.design({
-    "method": "lhs",
-    "distributions": {
-        "ka": {"type": "Uniform", "lower": 0.5, "upper": 1.5, "relative": None},
-        "ke": {"type": "Normal", "mean": None, "sd": None, "cv": 0.2},
-    },
-    "options": {"n": 100},
-    "seed": 1,
-    "correlation": [[1.0, 0.5], [0.5, 1.0]],
-    "references": references,
-})
+references = scan.references(
+    {"contract": "references/1", "targets": ["ke", "V"]}, model
+)
+answer = sampling.design(
+    {
+        "method": "lhs",
+        "distributions": {
+            "ka": {"type": "Uniform", "lower": 0.5, "upper": 1.5, "relative": None},
+            "ke": {"type": "Normal", "mean": None, "sd": None, "cv": 0.2},
+        },
+        "options": {"n": 100},
+        "seed": 1,
+        "correlation": [[1.0, 0.5], [0.5, 1.0]],
+        "references": references,
+    }
+)
 answer["values"]["ke"]  # {"values": array of 100, "unit": "1/hr"}
 sampling.unit_cube(answer["record"], 2)  # the points of the unit cube again, (100, 2)
 ```

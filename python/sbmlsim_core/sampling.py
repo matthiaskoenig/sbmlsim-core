@@ -152,7 +152,7 @@ logger = logging.getLogger(__name__)
 _NO_MODEL = "The SBML is no SBML model, it states no domains."
 
 
-def domains(sbml: "str | os.PathLike[str]") -> dict[str, dict[str, Any]]:
+def domains(sbml: str | os.PathLike[str]) -> dict[str, dict[str, Any]]:
     """The domains of the parameters, compartments and species of a model, by their ids.
 
     The parameters first, then the compartments and the species, each in the order of the
@@ -271,7 +271,7 @@ def design(request: Mapping[str, Any]) -> dict[str, Any]:
 
 def local_index(
     record: Mapping[str, Any],
-    labels: "list[str] | tuple[str, ...]",
+    labels: list[str] | tuple[str, ...],
     values: numpy.typing.ArrayLike,
     *,
     dim: str = "local",

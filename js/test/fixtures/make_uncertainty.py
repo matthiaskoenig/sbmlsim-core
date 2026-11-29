@@ -101,7 +101,10 @@ def moments(module: Any) -> list[dict[str, Any]]:
     calls.append(
         {
             "name": "unit",
-            "args": [{"type": "Normal", "mean": {"value": 1.0, "unit": "mg"}, "sd": 0.1}, "s"],
+            "args": [
+                {"type": "Normal", "mean": {"value": 1.0, "unit": "mg"}, "sd": 0.1},
+                "s",
+            ],
         }
     )
     for entry in calls:

@@ -221,7 +221,7 @@ def designs() -> None:
         call(name, "design", built)
         try:
             answer = sampling.design(built)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             continue
         if answer["record"]["method"] in sampling.CUBE_METHODS:
             call(name, "unit_cube", answer["record"], len(answer["values"]))

@@ -7,30 +7,56 @@ The driver knows no simulation. It asks for the draws of a block of a scenario, 
 ```python
 from sbmlsim_core import uncertainty
 
-propagation = uncertainty.Propagation({
-    "scenarios": ["low", "high"],
-    "variables": [
-        {"key": "dose", "distribution": {"type": "Normal", "mean": 100.0, "sd": 10.0, "cv": None},
-         "by_scenario": {"high": {"type": "Normal", "mean": 200.0, "sd": 20.0, "cv": None}}},
-        {"key": "ke", "distribution": {"type": "Uniform", "lower": 0.1, "upper": 0.3, "relative": None}},
-    ],
-    "outputs": ["cmax"],
-    "rel_tol": 0.1,
-    "seed": 3,
-})
+propagation = uncertainty.Propagation(
+    {
+        "scenarios": ["low", "high"],
+        "variables": [
+            {
+                "key": "dose",
+                "distribution": {
+                    "type": "Normal",
+                    "mean": 100.0,
+                    "sd": 10.0,
+                    "cv": None,
+                },
+                "by_scenario": {
+                    "high": {"type": "Normal", "mean": 200.0, "sd": 20.0, "cv": None}
+                },
+            },
+            {
+                "key": "ke",
+                "distribution": {
+                    "type": "Uniform",
+                    "lower": 0.1,
+                    "upper": 0.3,
+                    "relative": None,
+                },
+            },
+        ],
+        "outputs": ["cmax"],
+        "rel_tol": 0.1,
+        "seed": 3,
+    }
+)
 while (ask := propagation.ask())["kind"] != "done":
     if ask["kind"] == "draws":
         # the values of every variable of a block of a scenario, with its unit
         simulate(ask["scenario"], ask["start"], ask["stop"], ask["values"])
     else:
         for start, stop in ask["blocks"]:
-            propagation.tell(start, stop, {"low": {"cmax": cmax_low}, "high": {"cmax": cmax_high}})
+            propagation.tell(
+                start, stop, {"low": {"cmax": cmax_low}, "high": {"cmax": cmax_high}}
+            )
 propagation.summary()  # a row per scenario and output with its Monte Carlo errors
-propagation.record()   # the seed, the design, the number of draws, the history of the rounds, ...
+propagation.record()  # the seed, the design, the number of draws, the history of the rounds, ...
 
 uncertainty.uncertain_moments(
-    {"type": "Truncated", "distribution": {"type": "LogNormal", "median": 0.8944271909999159, "cv": 0.5},
-     "lower": 0.8, "upper": None}
+    {
+        "type": "Truncated",
+        "distribution": {"type": "LogNormal", "median": 0.8944271909999159, "cv": 0.5},
+        "lower": 0.8,
+        "upper": None,
+    }
 )  # (1.2820342398881497, 0.4612484930927055)
 ```
 

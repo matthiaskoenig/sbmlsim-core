@@ -73,11 +73,18 @@ import numpy
 from sbmlsim_core import chaos
 
 u = numpy.random.default_rng(1).random((300, 3))
-y = numpy.column_stack([1.0 / (1.2 + u[:, 0] + u[:, 1] * u[:, 2]), u[:, 0] + u[:, 2] ** 2])
+y = numpy.column_stack(
+    [1.0 / (1.2 + u[:, 0] + u[:, 1] * u[:, 2]), u[:, 0] + u[:, 2] ** 2]
+)
 fit = chaos.fit(u, y, degree=5, parameters=["ka", "ke", "fu"])
-fit["degree"], fit["loo"]  # the degree of every element, its corrected leave-one-out error
+(
+    fit["degree"],
+    fit["loo"],
+)  # the degree of every element, its corrected leave-one-out error
 fit["first_order"], fit["total_order"], fit["second_order"]  # (3, 2), (3, 2), (3, 3, 2)
-chaos.predict(numpy.full((1, 3), 0.5), fit["multi_indices"], fit["coefficients"])  # the surrogate
+chaos.predict(
+    numpy.full((1, 3), 0.5), fit["multi_indices"], fit["coefficients"]
+)  # the surrogate
 ```
 
 - **Every element at once.** The candidate degrees are `1..degree`, whose bases are the prefixes of the basis of `degree`, so one decomposition of the design matrix of the largest candidate the points support serves every candidate and every element of the output; the observables of one scan are columns of one `y`. A candidate needs `POINTS_PER_TERM` (2) points per term and a degree of freedom, and a leading block of `R` of full rank (no diagonal value at most `RANK_TOLERANCE` times the largest); the first candidate which has neither ends the candidates.
