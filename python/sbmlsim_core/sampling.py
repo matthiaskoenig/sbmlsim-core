@@ -182,11 +182,27 @@ def domains(sbml: "str | os.PathLike[str]") -> dict[str, dict[str, Any]]:
 
 
 @overload
-def clip(domain: dict[str, Any], lower: float, upper: None = None) -> float: ...
-@overload
-def clip(domain: dict[str, Any], lower: float, upper: float) -> tuple[float, float]: ...
 def clip(
-    domain: dict[str, Any], lower: float, upper: float | None = None
+    domain: dict[str, Any],
+    lower: float,
+    upper: None = None,
+    *,
+    log: logging.Logger | None = None,
+) -> float: ...
+@overload
+def clip(
+    domain: dict[str, Any],
+    lower: float,
+    upper: float,
+    *,
+    log: logging.Logger | None = None,
+) -> tuple[float, float]: ...
+def clip(
+    domain: dict[str, Any],
+    lower: float,
+    upper: float | None = None,
+    *,
+    log: logging.Logger | None = None,
 ) -> float | tuple[float, float]:
     """Move a value or an interval which lies outside a domain onto it, `Domain.clip`.
 
@@ -194,7 +210,9 @@ def clip(
     to the nearest integer the domain contains. An interval has each bound limited to the
     domain on its own side, so reversed bounds are returned as they are; an interval of an
     integer or boolean domain which is not reversed has each finite bound widened onto a value
-    of the domain, the lower one down and the upper one up, which is logged as a warning.
+    of the domain, the lower one down and the upper one up, which is logged as a warning on
+    `log`, the logger of the host (sbmlsim gives `sbmlsim.domains`), the logger of this module
+    without one.
 
     Raises:
         ValueError: for a single value which is not a number.
@@ -203,7 +221,7 @@ def clip(
         return sampling_clip_value(domain, lower)
     low, high, warning = sampling_clip_interval(domain, lower, upper)
     if warning is not None:
-        logger.warning("%s", warning)
+        (logger if log is None else log).warning("%s", warning)
     return low, high
 
 

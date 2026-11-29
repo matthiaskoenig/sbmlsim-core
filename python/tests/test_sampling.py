@@ -251,6 +251,11 @@ def test_an_interval_widened_onto_integers_is_logged(
         "holds integral values only, so the interval (0.2, 2.6) is widened"
         in caplog.text
     )
+    caplog.clear()
+    host = logging.getLogger("host.domains")
+    with caplog.at_level(logging.WARNING):
+        sampling.clip(domain, 0.2, 2.6, log=host)
+    assert [r.name for r in caplog.records] == ["host.domains"]
 
 
 def test_the_values_keep_the_shape_of_the_probabilities() -> None:
