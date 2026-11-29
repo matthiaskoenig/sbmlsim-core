@@ -4,8 +4,10 @@
 # by the runs of develop only (`save-if`), which every pull request restores: the cache of the
 # repository has a limit of 10 GB, and caches of pull requests evicted those of develop. The
 # three jobs of the release build of the command line share one cache (`shared-key`), which
-# one of them saves; every other job keeps a cache of its own, since a shared cache of the dev
-# profile made python-bindings and testsuite-cases rebuild most of their crates.
+# one of them saves, and testsuite-cases-optimizer restores the cache of testsuite-cases, whose
+# build it is; every other job keeps a cache of its own, since a shared cache of the dev profile
+# made python-bindings and testsuite-cases rebuild most of their crates. The job prune-caches of a
+# push to develop deletes the entries which no run restores again (scripts/prune_caches.py).
 name: ci
 on:
   push:
@@ -59,7 +61,8 @@ jobs:
       - run: cargo clippy -p sbmlsim-chaos --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo test -p sbmlsim-chaos --target wasm32-wasip1
   test:
-    # the tests of the workspace with every feature, the command line and the math library
+    # the tests of the workspace with every feature but those of sbmlsim-host (the job test-host),
+    # the command line and the math library
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -93,11 +96,30 @@ jobs:
       - name: Download the PEtab benchmark collection
         if: steps.petab-benchmark.outputs.cache-hit != 'true'
         run: uv run scripts/petab_benchmark.py download
-      # the tests of sbmlsim-host and sbmlsim-cli build engine.wasm and mathlib.wasm (WASI_SDK_PATH)
-      - run: cargo test --all-features
+      # the tests of sbmlsim-cli build engine.wasm and mathlib.wasm (WASI_SDK_PATH)
+      - run: cargo test --all-features --workspace --exclude sbmlsim-host
       - run: cargo run -p sbmlsim-cli -- simulate crates/host/tests/decay-model crates/host/tests/decay-model/request.json
       - run: cargo build -p sbmlsim-mathlib --target wasm32-unknown-unknown --release
       - run: cargo test -p sbmlsim-mathlib wasm_has_no_imports
+  test-host:
+    # the tests of sbmlsim-host with every feature, the slowest crate of the workspace (the module
+    # cache and the limit of the memory take a minute and a half each), in a job of its own so
+    # that it runs next to the job test instead of after it
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      # the tests build engine.wasm and mathlib.wasm (WASI_SDK_PATH)
+      - uses: ./.github/actions/wasi-sdk
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - run: cargo test --all-features -p sbmlsim-host
   compiler_builds_for_wasm32_unknown_unknown:
     # the compiler (and the crates it is made of) does no file system or OS access, so it runs
     # in a browser as wasm32-unknown-unknown; needs no wasi-sdk
@@ -300,7 +322,8 @@ jobs:
         env:
           SBMLSIM_C_CACHE: ${{ runner.temp }}/sbmlsim-c
   testsuite-cases:
-    # the prepared cases of the SBML Test Suite and the tests of the runner which read them
+    # the prepared cases of the SBML Test Suite and the tests of the runner which read them, but
+    # the test optimized_bits_equal (the job testsuite-cases-optimizer)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -314,6 +337,9 @@ jobs:
       - uses: ./.github/actions/wasi-sdk
       - uses: Swatinem/rust-cache@v2
         with:
+          # the build of testsuite-cases-optimizer is this one, so it restores this cache (the key
+          # is the one of the job id, v0-rust-testsuite-cases-...)
+          shared-key: testsuite-cases
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -329,8 +355,51 @@ jobs:
       - name: The prepared cases are present
         run: test -f testdata/cases/00001/case.json
       # the tests of the runner (of both model codes), of the reader, the IR and the compiler,
-      # and of the C target over the cases
-      - run: cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native
+      # and of the C target over the cases; `--skip` takes every test whose name contains
+      # optimized_bits_equal, which the job testsuite-cases-optimizer runs with the same filter, so
+      # the two jobs together run every test once
+      - run: cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native -- --skip optimized_bits_equal
+  testsuite-cases-optimizer:
+    # the test optimized_bits_equal of sbmlsim-cli, the longest of the job testsuite-cases (a minute
+    # and a half on every core): every passing case of the SBML Test Suite compiled with and
+    # without the optimizer gives the same bits, with the default Jacobian and with the colored
+    # difference quotient
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SBMLSIM_CORE_REQUIRE_CASES: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/wasi-sdk
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # the cache of testsuite-cases, whose build this is
+          shared-key: testsuite-cases
+          save-if: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Cache the prepared cases
+        uses: actions/cache@v6
+        with:
+          path: testdata/cases
+          key: testsuite-cases-${{ hashFiles('scripts/prepare_testsuite.py', 'testdata/testsuite_baseline.json') }}
+      - name: Prepare the cases
+        run: test -f testdata/cases/SUITE_COMMIT || uv run scripts/prepare_testsuite.py --out testdata/cases
+      - name: The prepared cases are present
+        run: test -f testdata/cases/00001/case.json
+      # the command of testsuite-cases with the filter of its `--skip`; a filter which matches no
+      # test passes, so the job fails unless the test ran (the test itself would then run in
+      # testsuite-cases, whose `--skip` would no longer match)
+      - name: cargo test ... -- optimized_bits_equal
+        run: |
+          set -o pipefail
+          cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native -- optimized_bits_equal 2>&1 | tee "$RUNNER_TEMP/test.log"
+          grep -q '^test optimized_bits_equal \.\.\. ok$' "$RUNNER_TEMP/test.log"
   python-bindings:
     # the python package sbmlsim_core (crates/python, built with maturin): the lint, the tests and
     # the type check of its stub on an editable install; the wheels of every platform are built
@@ -377,3 +446,52 @@ jobs:
   wheels:
     # the wheels which `publish` publishes, built and tested on every platform
     uses: ./.github/workflows/wheels.yml
+  prune-caches:
+    # a push to develop: deletes the entries of the cache which no run restores again (an older
+    # hash of a key, or unused for three days, scripts/prune_caches.py), so that the cache stays
+    # under its limit of 10 GB and GitHub does not evict the fresh entries of develop instead; it
+    # runs after every other job and keeps every entry created or used since the start of the run,
+    # those the run saved and restored. A failure of it does not fail the run, which `publish`
+    # waits for. A new job of this workflow goes into `needs`.
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    needs:
+      - lint
+      - test
+      - test-host
+      - compiler_builds_for_wasm32_unknown_unknown
+      - plot_wasm_same_bytes
+      - same_bits_as_wasmtime
+      - testsuite-parity
+      - testsuite-c-target
+      - testsuite-cases
+      - testsuite-cases-optimizer
+      - python-bindings
+      - wheels
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/prune_caches.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: false
+      - name: Delete the entries of the cache which no run restores again
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # the start of the oldest run of ci on develop in progress, this one included: a run
+        # before this one may still restore and save
+        run: |
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=develop&event=push&status=in_progress&per_page=100" \
+            --jq '[.workflow_runs[].run_started_at] | min // empty')
+          if [ -z "$started" ]; then
+            started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          fi
+          echo "keeping the entries created or used since $started"
+          uv run scripts/prune_caches.py --run-started "$started"

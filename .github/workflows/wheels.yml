@@ -102,8 +102,13 @@ jobs:
         with:
           name: runtime
           path: runtime
+      # a uv cache of its own: on ubuntu-latest the key of setup-uv is the one of the jobs of ci,
+      # one of which saved it first and nearly empty, so maturin and zig were downloaded into a
+      # new directory every run, which changed the linker of every crate and rebuilt all 241
+      # crates of the wheel of linux-x86_64 (4 to 5 minutes) despite a full hit of its rust cache
       - uses: astral-sh/setup-uv@v10.4.0
         with:
+          cache-suffix: wheel-${{ matrix.name }}
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - uses: Swatinem/rust-cache@v2
         with:
