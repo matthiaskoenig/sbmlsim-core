@@ -17,9 +17,10 @@
 //!   of `GU__HCTZABS_k` whose direction is the noise of the integration (the column of that
 //!   parameter in the jacobian of its second iteration is a change of `2e-6` of a cost of 271.7,
 //!   of which the residuals of two points `2e-11` apart differ by `7e-7`) and ends in another
-//!   minimum, as scipy's run of that start moved by `1e-12` or `1e-9` of itself does; it is
-//!   held to converge below its start, and the sensitivity of its end to its start is a test
-//!   of its own.
+//!   minimum, as scipy's runs of that start moved by 1e-12 to 1e-9 of itself do: its cost is
+//!   held within the costs of those runs of scipy (`data/hctz_pk_second_start.json`, 15
+//!   offsets of both signs) widened by the tolerance of the ridge, and the end of the engine
+//!   from that start moved by `1e-12` on scipy's ridge is a test of its own.
 //! - `hctz_pk` (`de_polish`): a differential evolution draws from the streams of sbmlsim-core
 //!   and not from numpy, so its trajectory is not scipy's: its polished optimum is on the same
 //!   ridge, its cost within the tolerance of the ridge of the record.
@@ -210,12 +211,22 @@ fn the_optima_of_the_ridge_of_hctz_are_the_ones_of_scipy() {
                 run["status"]
             );
             // every run converged: the trust region at a tolerance of scipy, an evolution in
-            // its polish, which converged at a tolerance as well
-            let converged = status
-                .rsplit(", polish ")
-                .next()
-                .is_some_and(|last| sbmlsim_fit::CONVERGED.contains(&last));
-            assert!(converged, "{name} run {k}: {status}");
+            // its polish, whose status is a field of its own (the one of the evolution of
+            // `maxiter` 10 is `MaxIter`, as scipy's), which converged at a tolerance as well
+            let converged = match got.get("polish_status").and_then(Value::as_str) {
+                Some(polish) => {
+                    assert!(
+                        ["MaxIter", "PopulationConverged"].contains(&status),
+                        "{name} run {k}: {status}"
+                    );
+                    polish
+                }
+                None => status,
+            };
+            assert!(
+                sbmlsim_fit::CONVERGED.contains(&converged),
+                "{name} run {k}: {status} {converged}"
+            );
             // and ended no higher than it started
             let start = point_of(&fitted.problem, &got["start"]);
             let start_cost = fitted.problem.cost(&start).unwrap();
@@ -286,6 +297,42 @@ fn the_starts_of_a_linear_scale_of_its_own_are_the_ones_of_sbmlsim() {
     )
     .unwrap();
     assert_ne!(without[0][0], recorded[0]);
+}
+
+#[test]
+fn the_runs_of_the_second_start_of_hctz_end_where_scipy_ends_from_it_moved() {
+    // `data/hctz_pk_second_start.json` (`scripts/optimizer_oracles.py` of sbmlsim): scipy's
+    // runs of `lsq_linear` and `lsq_soft_l1` from the second start moved by 15 relative offsets
+    // of both signs from 1e-12 to 1e-9. They end on the ridge or in the other minimum the noise
+    // of their steps takes them to; the run of the engine from the start itself ends within
+    // the costs they reach, widened by the tolerance of the ridge
+    let nudged: Value =
+        serde_json::from_str(include_str!("data/hctz_pk_second_start.json")).unwrap();
+    let fits = fits_of("hctz_pk");
+    let tolerance = ridge_tolerance(&fits);
+    for record in nudged["fits"].as_array().unwrap() {
+        let name = record["name"].as_str().unwrap();
+        let runs = record["runs"].as_array().unwrap();
+        assert!(runs.len() >= 10);
+        let costs: Vec<f64> = runs
+            .iter()
+            .map(|run| run["cost"].as_f64().unwrap())
+            .collect();
+        let (low, high) = costs
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), c| {
+                (l.min(*c), h.max(*c))
+            });
+        let fitted = fits.iter().find(|fitted| fitted.name == name).unwrap();
+        // the same start as the record of the fit
+        assert_eq!(record["start"], fitted.record["runs"][1]["start"]);
+        let cost = fitted.answer["runs"][1]["cost"].as_f64().unwrap();
+        println!("hctz_pk {name} second start: {cost} within scipy's moved [{low}, {high}]");
+        assert!(
+            cost >= low * (1.0 - tolerance) && cost <= high * (1.0 + tolerance),
+            "{name}: {cost} outside [{low}, {high}]"
+        );
+    }
 }
 
 #[test]

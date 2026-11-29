@@ -3657,8 +3657,10 @@ var sbmlsimCore = (() => {
      * @param {(step: {start: number, step: number, simulations: number, seconds: number}) => void} [options.onStep]
      *   called after the simulations of every step of every fit
      * @returns {Promise<{x: Float64Array, objective: number, cost: number, iterations: number,
-     *   evaluations: number, jacobians: number, status: string, simulations: number,
-     *   seconds: number, start: Float64Array, runs: object[]}>} the best fit, the one of the
+     *   evaluations: number, jacobians: number, status: string, polishStatus: string|null,
+     *   simulations: number, seconds: number, start: Float64Array, runs: object[]}>} the best
+     *   fit (`status` one name of the optimizer, of an evolution the one of its population,
+     *   `polishStatus` the status of its polish), the one of the
      *   lowest `objective` (the negative log posterior, the negative log-likelihood of a problem
      *   without priors), and every fit as `runs`, in the order of the starts
      */
@@ -3748,6 +3750,7 @@ var sbmlsimCore = (() => {
             evaluations: done.evaluations,
             jacobians: done.jacobians,
             status: done.status,
+            polishStatus: done.polish_status ?? null,
             simulations,
             start: Float64Array.from(start)
           };

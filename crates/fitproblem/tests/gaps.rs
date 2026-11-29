@@ -713,7 +713,10 @@ fn a_differential_evolution_of_an_infinite_bound_is_refused_when_it_is_built() {
     .unwrap_err();
     assert_eq!(err.kind, ErrorKind::Unsupported);
     assert!(
-        err.message.contains("differential evolution") && err.message.contains("'"),
+        err.message.contains("differential evolution")
+            && err
+                .message
+                .contains("The parameter 'ke' has the bounds [0.01, inf]"),
         "{}",
         err.message
     );
@@ -734,6 +737,9 @@ fn a_differential_evolution_of_an_infinite_bound_is_refused_when_it_is_built() {
     )
     .unwrap_err()
     .to_string();
-    assert!(err.contains("differential evolution"), "{err}");
+    assert!(
+        err.contains("differential evolution") && err.contains("'ke'"),
+        "{err}"
+    );
     assert_eq!(reported.load(std::sync::atomic::Ordering::Relaxed), 0);
 }

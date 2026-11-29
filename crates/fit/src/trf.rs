@@ -60,7 +60,8 @@ pub(crate) enum Status {
 
 /// The statuses of a fit whose optimizer converged, scipy's `success`: the trust region at its
 /// `gtol`, `ftol`, `xtol` or both of the latter, and a differential evolution whose population
-/// converged (whose polish appends `, polish` and the status of the trust region). The one
+/// converged. The status of a run is always one name, of an evolution the one of its
+/// population, and the status of its polish a field of its own (`polish_status`). The one
 /// vocabulary of the statuses a host reads, the `CONVERGED` of sbmlsim's `fit_core` among
 /// them.
 pub const CONVERGED: [&str; 5] = [

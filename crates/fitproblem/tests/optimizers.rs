@@ -76,6 +76,13 @@ fn numbers(minimum: &Minimum, out: &mut Vec<f64>) {
         minimum.jacobians as f64,
     ]);
     out.extend(minimum.status.bytes().map(f64::from));
+    out.extend(
+        minimum
+            .polish_status
+            .iter()
+            .flat_map(|s| s.bytes())
+            .map(f64::from),
+    );
 }
 
 fn least_squares() -> Settings {
@@ -146,10 +153,10 @@ fn the_optimizers_have_the_same_bits_on_every_target() {
     }
     for run in 0..2 {
         let minimum = minimize(&mut Decay::new(), &evolution, &start, &lower, &upper, run).unwrap();
-        assert!(minimum.status.contains("polish"), "{}", minimum.status);
+        assert!(minimum.polish_status.is_some(), "{}", minimum.status);
         numbers(&minimum, &mut values);
     }
     let hash = hash(&values);
     println!("hash: {hash:#018x}");
-    assert_eq!(hash, 0x42d2_cb48_a50b_88c7);
+    assert_eq!(hash, 0x1b76_947a_cefd_14af);
 }

@@ -294,8 +294,12 @@ pub struct Minimum {
     pub evaluations: u64,
     /// The jacobians it took.
     pub jacobians: u64,
-    /// Why it stopped.
+    /// Why it stopped: one name of the statuses of the optimizer, of an evolution the one of
+    /// its population, which decides whether it converged (scipy's `success`).
     pub status: String,
+    /// Why the polish of an evolution stopped, a status of the trust region; `None` without a
+    /// polish.
+    pub polish_status: Option<String>,
 }
 
 /// What a fit found.
@@ -317,8 +321,12 @@ pub struct Fit {
     pub evaluations: u64,
     /// The jacobians it took.
     pub jacobians: u64,
-    /// Why the optimizer stopped, its termination code.
+    /// Why the optimizer stopped, one name of its statuses: of an evolution the one of its
+    /// population (see [`crate::CONVERGED`]).
     pub status: String,
+    /// Why the polish of an evolution stopped, a status of the trust region; `None` without a
+    /// polish.
+    pub polish_status: Option<String>,
     /// The time the fit took.
     pub seconds: f64,
 }
@@ -487,6 +495,7 @@ fn minimum_of(ended: crate::trf::Ended) -> Minimum {
         evaluations: ended.evaluations,
         jacobians: ended.jacobians,
         status: ended.status.name().to_string(),
+        polish_status: None,
     }
 }
 
@@ -602,6 +611,7 @@ impl Driver {
                     }
                     Some(evolved) => Some(Phase::Residuals(Minimum {
                         status: evolved.status.name().to_string(),
+                        polish_status: None,
                         x: evolved.x,
                         residuals: Vec::new(),
                         cost: evolved.cost,
@@ -649,6 +659,7 @@ impl Driver {
             Phase::Trust(trf) => trf.stopped(status.clone()).map(minimum_of),
             Phase::Evolving { evolution, .. } => evolution.stopped().map(|evolved| Minimum {
                 status: status.name().to_string(),
+                polish_status: None,
                 x: evolved.x,
                 residuals: Vec::new(),
                 cost: evolved.cost,
@@ -670,14 +681,11 @@ impl Driver {
 }
 
 /// The end of an evolution and its polish: the polish where it converged to a lower cost, as
-/// scipy keeps one, else the best member, whose residuals are still to be evaluated.
+/// scipy keeps one, else the best member, whose residuals are still to be evaluated. Its status
+/// is the one of the population, which decides whether it converged as scipy's `success`
+/// does, and the one of the polish is a field of its own.
 fn polished_minimum(evolved: &crate::evolution::Ended, polished: crate::trf::Ended) -> Minimum {
     let cost = 0.5 * crate::loss::dot(&polished.residuals, &polished.residuals);
-    let status = format!(
-        "{}, polish {}",
-        evolved.status.name(),
-        polished.status.name()
-    );
     let kept = polished.status.success() && cost < evolved.cost;
     Minimum {
         x: if kept { polished.x } else { evolved.x.clone() },
@@ -686,7 +694,8 @@ fn polished_minimum(evolved: &crate::evolution::Ended, polished: crate::trf::End
         iterations: evolved.generations + polished.iterations,
         evaluations: evolved.evaluations + polished.evaluations,
         jacobians: polished.jacobians,
-        status,
+        status: evolved.status.name().to_string(),
+        polish_status: Some(polished.status.name().to_string()),
     }
 }
 
@@ -801,6 +810,7 @@ pub(crate) fn run(
         evaluations: minimum.evaluations,
         jacobians: minimum.jacobians,
         status: minimum.status,
+        polish_status: minimum.polish_status,
         seconds: began.elapsed().as_secs_f64(),
     })
 }
@@ -846,5 +856,6 @@ fn levenberg_marquardt_run(
         evaluations: counts.residual_evals.max(counts.cost_evals),
         jacobians: counts.jacobian_evals,
         status: format!("{:?}", result.report.code()),
+        polish_status: None,
     })
 }

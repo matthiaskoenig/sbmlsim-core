@@ -28,6 +28,9 @@ const SUITE_COMMIT = "d09985e7bb03280b461599a24337137533d931e2";
 /** The statuses of a fit which stopped at a tolerance of its step or of its cost. */
 const CONVERGED = /^Relative(Cost|Param|CostAndParam)Tolerance$/;
 
+/** The statuses of a trust region which converged, its gradient as well. */
+const CONVERGED_OR_GRADIENT = /^(SolverConverged|Relative(Cost|Param|CostAndParam)Tolerance)$/;
+
 /**
  * The cases of the PEtab test suite whose objective has no minimum: the noise of their
  * observable is estimated with a lower bound of zero and runs to it, so the fits stop at the
@@ -210,7 +213,9 @@ test("a fit of several starts gives the best of their runs", async () => {
       algorithm: { differentialEvolution: { seed: 2, population: 8 } },
       maxIterations: 5,
     });
-    assert.match(evolution.status, /polish/);
+    // one status of the population, the polish's a field of its own
+    assert.ok(["PopulationConverged", "MaxIter"].includes(evolution.status), evolution.status);
+    assert.match(evolution.polishStatus, CONVERGED_OR_GRADIENT);
     assert.throws(() => problem.starts([[1]]), /estimates 2 parameters/);
     await assert.rejects(problem.fit({ maxIteration: 3 }), /unknown options maxIteration/);
   } finally {

@@ -36,8 +36,8 @@
 //!   of the observables of the host of the simulations told last as `scan_ask` writes it (its
 //!   numbers the bytes of the second buffer), or `{"done": {...}}`, the fit: the best of its
 //!   runs, the first of the lowest cost, with `runs`, every run in the order of its starts in
-//!   the shape of a run of a native fit (`start`, `values`, `cost`, `status`, `iterations`,
-//!   `evaluations`, `jacobians`, `jacobian`, `seconds`);
+//!   the shape of a run of a native fit (`start`, `values`, `cost`, `status`, `polish_status`,
+//!   `iterations`, `evaluations`, `jacobians`, `jacobian`, `seconds`);
 //! - `fitproblem_fit_tell` of the handle, `{"results": [...]}` (the shape of a table or
 //!   `{"error", "kind"}` per simulation) and the values of the tables as the bytes of their
 //!   `f64`s, as `petab_fit_tell` takes them;
@@ -338,6 +338,7 @@ fn fit_ask(fit: usize) -> Result<(String, Vec<u8>), String> {
                             "values": numbers(&run.values),
                             "cost": number(run.cost),
                             "status": run.status,
+                            "polish_status": run.polish_status,
                             "iterations": run.iterations,
                             "evaluations": run.evaluations,
                             "jacobians": run.jacobians,
@@ -360,6 +361,7 @@ fn fit_ask(fit: usize) -> Result<(String, Vec<u8>), String> {
                         "evaluations": fit.evaluations,
                         "jacobians": fit.jacobians,
                         "status": fit.status,
+                        "polish_status": fit.polish_status,
                         "runs": runs,
                     }
                 })

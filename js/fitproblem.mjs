@@ -180,8 +180,9 @@ function fitNumber(value) {
  * @returns {Promise<{x: number[], cost: number, residuals: number[], iterations: number,
  *   evaluations: number, jacobians: number, status: string, runs: object[]}>} the fit, `x` the
  *   values of the parameters, and every run of it in the order of its start, in the shape of a
- *   run of a native fit (`start`, `values`, `cost`, `status`, `iterations`, `evaluations`,
- *   `jacobians`, `jacobian`, `seconds`)
+ *   run of a native fit (`start`, `values`, `cost`, `status`, `polish_status`, `iterations`,
+ *   `evaluations`, `jacobians`, `jacobian`, `seconds`); `status` is one name of the optimizer,
+ *   of an evolution the one of its population, and `polish_status` the one of its polish
  * @throws {FitProblemError} of the kind `fit` for a request the fit refuses or a host which
  *   answers what it was not asked
  */

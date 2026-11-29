@@ -287,6 +287,7 @@ struct Ended {
     evaluations: u64,
     jacobians: u64,
     status: String,
+    polish_status: Option<String>,
 }
 
 impl Ended {
@@ -298,6 +299,7 @@ impl Ended {
             evaluations: minimum.evaluations,
             jacobians: minimum.jacobians,
             status: minimum.status,
+            polish_status: minimum.polish_status,
         }
     }
 }
@@ -376,6 +378,7 @@ impl Marquardt {
             evaluations: counts.residual_evals.max(counts.cost_evals),
             jacobians: counts.jacobian_evals,
             status: format!("{:?}", report.code()),
+            polish_status: None,
         })
     }
 
@@ -759,6 +762,7 @@ impl Asking {
             evaluations: ended.evaluations,
             jacobians: ended.jacobians,
             status: ended.status,
+            polish_status: ended.polish_status,
             seconds: 0.0,
         });
         // a run needs none of the evaluations of the one before it

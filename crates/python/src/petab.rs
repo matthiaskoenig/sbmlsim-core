@@ -277,7 +277,8 @@ impl PetabProblemPy {
     /// `step_tolerance` and `cost_tolerance` are the relative tolerance of the integrator, at
     /// least `1e-8`, where it gives none. Gives a dict of the values `x`,
     /// PEtab's `objective` (the negative log posterior, the negative log-likelihood of a
-    /// problem without priors), the `status` of the optimizer and its counts.
+    /// problem without priors), the `status` of the optimizer, the `polish_status` of the polish of
+    /// an evolution (`None` without one) and its counts.
     #[pyo3(signature = (settings=None, *, threads=None))]
     fn fit<'py>(
         &self,
@@ -303,6 +304,7 @@ impl PetabProblemPy {
         out.set_item("objective", answer.objective)?;
         out.set_item("cost", answer.fit.cost)?;
         out.set_item("status", answer.fit.status)?;
+        out.set_item("polish_status", answer.fit.polish_status)?;
         out.set_item("iterations", answer.fit.iterations)?;
         out.set_item("evaluations", answer.fit.evaluations)?;
         out.set_item("seconds", answer.fit.seconds)?;

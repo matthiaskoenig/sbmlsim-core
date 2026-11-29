@@ -387,7 +387,8 @@ pub fn fit_open(handle: usize, input: &[u8]) -> Result<String, String> {
 /// answers in their order, or `{"done": {...}}`, the fit: the values of the estimated
 /// parameters at the optimum (`x`), the `objective` of PEtab there (the negative log posterior,
 /// the negative log-likelihood of a problem without priors), the `cost` of `sbmlsim-fit`, the
-/// `iterations`, the `evaluations` and the `jacobians` the optimizer took and its `status`.
+/// `iterations`, the `evaluations` and the `jacobians` the optimizer took, its `status` and the
+/// `polish_status` of the polish of an evolution (`null` without one).
 ///
 /// # Errors
 ///
@@ -419,6 +420,7 @@ pub fn fit_ask(fit: usize) -> Result<String, String> {
                     "evaluations": fit.evaluations,
                     "jacobians": fit.jacobians,
                     "status": fit.status,
+                    "polish_status": fit.polish_status,
                 }
             })
             .to_string()),

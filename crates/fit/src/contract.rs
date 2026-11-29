@@ -25,8 +25,13 @@ struct Start {
 pub struct FitAnswer {
     /// The contract, [`FIT_CONTRACT`].
     pub contract: String,
-    /// Why the optimizer of the best run stopped.
+    /// Why the optimizer of the best run stopped, one name of its statuses, of an evolution the
+    /// one of its population ([`crate::CONVERGED`] are the ones which converged).
     pub status: String,
+    /// Why the polish of the evolution of the best run stopped, a status of the trust region;
+    /// absent without a polish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polish_status: Option<String>,
     /// Half the sum of the squares of the residuals of the optimum.
     pub cost: f64,
     /// The parameters of the optimum.
@@ -80,8 +85,12 @@ pub struct RunAnswer {
     pub values: Vec<f64>,
     /// Half the sum of the squares of its residuals there.
     pub cost: f64,
-    /// Why its optimizer stopped.
+    /// Why its optimizer stopped, one name of its statuses, of an evolution the one of its
+    /// population.
     pub status: String,
+    /// Why the polish of its evolution stopped; absent without a polish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polish_status: Option<String>,
     /// The iterations it took.
     pub iterations: u64,
     /// The evaluations of the objective it took.
@@ -356,6 +365,7 @@ pub fn fit_reporting_models_observed(
     Ok(FitAnswer {
         contract: FIT_CONTRACT.to_string(),
         status: best.status,
+        polish_status: best.polish_status,
         cost: best.cost,
         parameters: request
             .parameters
@@ -409,6 +419,7 @@ fn answer_of(start: &Start, fit: &Fit, jacobian: JacobianChoice) -> RunAnswer {
         values: fit.values.clone(),
         cost: fit.cost,
         status: fit.status.clone(),
+        polish_status: fit.polish_status.clone(),
         iterations: fit.iterations,
         evaluations: fit.evaluations,
         jacobians: fit.jacobians,

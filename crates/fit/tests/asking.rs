@@ -101,7 +101,8 @@ fn the_evolution_and_its_polish_asked_for_their_evaluations_are_the_ones_of_the_
     };
     let (fit, asks) = asked(&settings);
     assert_same(&batch(&settings), &fit);
-    assert!(fit.status.contains("polish"), "{}", fit.status);
+    assert!(fit.polish_status.is_some(), "{}", fit.status);
+    assert!(!fit.status.contains("polish"), "{}", fit.status);
     // a generation is one ask of all of its members
     assert!(asks >= 1 + 1 + 6, "{asks}");
 }
