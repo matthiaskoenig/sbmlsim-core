@@ -74,6 +74,7 @@ mod chaos;
 mod compile;
 mod errors;
 mod fit;
+mod fitproblem;
 mod ode;
 mod petab;
 mod plot;
@@ -131,6 +132,17 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SCAN_CONTRACT", sbmlsim_scan::SCAN_CONTRACT)?;
     m.add("SCAN_RESULT_CONTRACT", sbmlsim_scan::RESULT_CONTRACT)?;
     m.add("PLAN_CONTRACT", sbmlsim_scan::PLAN_CONTRACT)?;
+    m.add(
+        "FITPROBLEM_CONTRACT",
+        sbmlsim_fitproblem::FITPROBLEM_CONTRACT,
+    )?;
+    m.add(
+        "FitProblemError",
+        m.py().get_type::<errors::FitProblemError>(),
+    )?;
+    m.add_class::<fitproblem::FitModelPy>()?;
+    m.add_function(wrap_pyfunction!(fitproblem::fitproblem_build, m)?)?;
+    m.add_function(wrap_pyfunction!(fitproblem::fitproblem_plans, m)?)?;
     m.add_class::<scan::ScanPlanner>()?;
     m.add_function(wrap_pyfunction!(scan::compile_plans, m)?)?;
     m.add("REFERENCES_CONTRACT", sbmlsim_scan::REFERENCES_CONTRACT)?;

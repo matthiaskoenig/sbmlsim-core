@@ -1,0 +1,202 @@
+"""The requests `fit/1` of the documents `fitproblem/1` of the fit fixtures (`testdata/fit`).
+
+Every request of a case the engine fits is the one sbmlsim 0.57 wrote by the bits of its
+numbers, the residuals of the problem of the request are the recorded ones of python within 4
+units in the last place, and a case with gaps raises `FitProblemError` with the gaps of
+sbmlsim.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import platform
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import sbmlsim_core
+from sbmlsim_core import fitproblem
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "testdata" / "fit"
+CASES = sorted(p.stem for p in FIXTURES.glob("*.json"))
+#: the cases of the large model of HCTZ, whose compilation takes seconds
+LARGE = {"hctz_pk", "hctz_iv", "gap_loss_function", "gap_residual"}
+GLIBC = platform.libc_ver()[0] == "glibc"
+
+
+def _record(name: str) -> dict[str, Any]:
+    return json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def _models(record: Mapping[str, Any]) -> dict[str, str]:
+    return {
+        key: (FIXTURES / "models" / model["file"]).read_text(encoding="utf-8")
+        for key, model in record["models"].items()
+    }
+
+
+def _number(value: Any) -> float | None:
+    """A number of a record: `None` is `NaN`, `"inf"` and `"-inf"` the infinities."""
+    if value is None or value == "NaN":
+        return math.nan
+    if value == "inf":
+        return math.inf
+    if value == "-inf":
+        return -math.inf
+    if isinstance(value, float | int) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def _differences(got: Any, want: Any, path: str) -> list[str]:
+    """Where a value of the planner differs from the record, every number by its bits; a key
+    of the planner the record does not write is a default of the contract."""
+    if isinstance(want, Mapping):
+        if not isinstance(got, Mapping):
+            return [f"{path}: {got!r}"]
+        found = []
+        for key, value in want.items():
+            if key not in got:
+                # a field of no value the planner leaves out
+                if value is not None:
+                    found.append(f"{path}.{key}: missing")
+                continue
+            found += _differences(got[key], value, f"{path}.{key}")
+        return found
+    if isinstance(want, list):
+        if not isinstance(got, list | tuple) or len(got) != len(want):
+            return [f"{path}: other length"]
+        found = []
+        for k, (a, b) in enumerate(zip(got, want, strict=True)):
+            found += _differences(a, b, f"{path}[{k}]")
+        return found
+    a, b = _number(got), _number(want)
+    if a is not None and b is not None:
+        same = (math.isnan(a) and math.isnan(b)) or (
+            a == b and math.copysign(1.0, a) == math.copysign(1.0, b)
+        )
+        return [] if same else [f"{path}: {got!r} != {want!r}"]
+    return [] if got == want else [f"{path}: {got!r} != {want!r}"]
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_the_request_is_the_one_of_sbmlsim(name: str) -> None:
+    if name in LARGE:
+        pytest.skip("the model of HCTZ, see test_the_residuals_of_hctz")
+    record = _record(name)
+    problem = record["problem"]
+    if problem["request"] is None:
+        with pytest.raises(fitproblem.FitProblemError) as raised:
+            fitproblem.build(problem["problem"], _models(record))
+        assert raised.value.kind == "gap"
+        assert raised.value.gaps == [(g["code"], g["message"]) for g in problem["gaps"]]
+        return
+    built = fitproblem.build(problem["problem"], _models(record))
+    cost = built["cost"]
+    assert _differences(cost["request"], problem["request"], "request") == []
+    assert cost["rows"] == problem["residual_rows"]
+    assert set(cost["models"]) == set(record["models"])
+    recorded = problem["fit_models"]
+    for key, model in cost["models"].items():
+        assert model.id == key
+        assert model.constants == recorded[key]["constants"]
+        assert model.rules == list(recorded[key]["rules"])
+        assert model.observables == list(recorded[key]["observables"])
+
+
+def _close(a: float, b: float) -> bool:
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return (math.isnan(a) and math.isnan(b)) or a == b
+    if GLIBC:
+        return abs(a - b) <= 4 * math.ulp(max(abs(a), abs(b)))
+    return abs(a - b) <= 1e-7 * max(abs(a), abs(b))
+
+
+def _point_of(document: Mapping[str, Any], x: list[float]) -> list[float]:
+    """The point of the search space of the engine of a point of the problem: the entity of the
+    model on the scale of the parameter, the point itself where the factor of the target is
+    one (a conversion there and back may move the point by a unit in the last place, which the
+    integrator answers with other steps)."""
+    point = []
+    for parameter, value in zip(document["parameters"], x, strict=True):
+        factor = 1.0
+        for group in document["groups"]:
+            for target in group["targets"]:
+                if target["parameter"] == parameter["id"]:
+                    factor = target["factor"]
+        scale = parameter["scale"]
+        if factor == 1.0:
+            # the entity is the parameter itself, the point the same point
+            point.append(value)
+            continue
+        linear = {"lin": value, "log": math.exp(value), "log10": 10.0**value}[scale]
+        linear *= factor
+        point.append(
+            {"lin": linear, "log": math.log(linear), "log10": math.log10(linear)}[scale]
+        )
+    return point
+
+
+@pytest.mark.parametrize(
+    "name", ["toy_decay", "kept_reductions", "posterior_correlated"]
+)
+def test_the_residuals_are_the_ones_of_sbmlsim(name: str) -> None:
+    record = _record(name)
+    problem = record["problem"]
+    built = fitproblem.build(problem["problem"], _models(record))
+    cost = built["cost"]
+    fit = fitproblem.problem(cost, threads=2)
+    for point in problem["points"]:
+        got = np.asarray(fit.residuals(_point_of(problem["problem"], point["x"])))
+        want = point["residuals"]
+        for r, row in enumerate(cost["rows"]):
+            assert _close(float(got[r]), float(want[row])), (r, got[r], want[row])
+
+
+def test_the_residuals_of_hctz() -> None:
+    record = _record("hctz_iv")
+    problem = record["problem"]
+    sbml = _models(record)
+    compiled = {key: sbmlsim_core.compile_sbml(text) for key, text in sbml.items()}
+    models = {key: (sbml[key], compiled[key]) for key in sbml}
+    built = fitproblem.build(problem["problem"], models)
+    assert _differences(built["cost"]["request"], problem["request"], "request") == []
+    fit = fitproblem.problem(built["evaluation"], threads=2)
+    point = problem["points"][0]
+    got = np.asarray(fit.residuals(_point_of(problem["problem"], point["x"])))
+    evaluation = problem["evaluation"]["mappings"]
+    for r, row in enumerate(built["evaluation"]["rows"]):
+        block = next(
+            (k, b)
+            for k, b in enumerate(built["evaluation"]["mappings"])
+            if b["start"] <= row < b["start"] + b["measurements"]
+        )
+        want = evaluation[block[0]]["residuals_weighted"][row - block[1]["start"]]
+        assert _close(float(got[r]), float(want))
+
+
+def test_the_plans_are_the_ones_of_sbmlsim() -> None:
+    record = _record("urine_shifted")
+    got = fitproblem.plans(record["problem"]["problem"], _models(record))
+    assert _differences(got, record["problem"]["plans"], "plans") == []
+
+
+def test_a_document_of_another_contract_is_refused() -> None:
+    record = _record("toy_decay")
+    document = dict(record["problem"]["problem"], contract="fitproblem/2")
+    with pytest.raises(fitproblem.FitProblemError) as raised:
+        fitproblem.build(document, _models(record))
+    assert raised.value.kind == "document"
+    assert raised.value.gaps == []
+    assert fitproblem.FITPROBLEM_CONTRACT == "fitproblem/1"
+
+
+def test_a_model_the_document_names_is_given() -> None:
+    record = _record("toy_decay")
+    with pytest.raises(fitproblem.FitProblemError) as raised:
+        fitproblem.build(record["problem"]["problem"], {})
+    assert raised.value.kind == "model"

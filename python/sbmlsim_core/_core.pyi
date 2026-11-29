@@ -31,6 +31,7 @@ constant nor denies the field, so a host reads the constant before it sends a re
 """
 MODEL_CONTRACT: str
 PLAN_CONTRACT: str
+FITPROBLEM_CONTRACT: str
 """The contract of the plans of a scan, `plan/1` (since 0.45.0)."""
 SCAN_CONTRACT: str
 """The contract of the request of a scan, `scan/1` (since 0.45.0)."""
@@ -95,6 +96,48 @@ class ScanError(SbmlsimCoreError):
     """`request`, `units`, `unsupported` or `point`."""
     point: int | None
     """The flat index of the failed point of an error of the kind `point`, else none."""
+
+class FitProblemError(SbmlsimCoreError):
+    """A document `fitproblem/1` which cannot be planned into requests `fit/1` (since 0.47.0)."""
+
+    kind: str
+    """`document`, `model`, `gap` or `unsupported`."""
+    gaps: list[tuple[str, str]]
+    """The `(code, message)` of every gap of the kind `gap`, else empty."""
+
+class FitModel:
+    """The model of a fit: a model of a document with the observables of its requests."""
+
+    @property
+    def id(self) -> str:
+        """The id of the model in the document."""
+    @property
+    def constants(self) -> dict[str, float]:
+        """The constant helper parameters the model of the fit adds, id to value."""
+    @property
+    def rules(self) -> list[str]:
+        """The helper parameters of an assignment rule the model of the fit adds."""
+    @property
+    def observables(self) -> list[str]:
+        """The observables of an assignment rule the model of the fit adds."""
+    def compile(self) -> CompiledModel:
+        """Compiles the model of the fit."""
+
+def fitproblem_build(
+    document: str,
+    models: Mapping[
+        str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
+    ],
+) -> dict[str, dict[str, Any]]:
+    """The requests `fit/1` of the cost and of the evaluation of the JSON text of a document."""
+
+def fitproblem_plans(
+    document: str,
+    models: Mapping[
+        str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
+    ],
+) -> str:
+    """The JSON text of the plan every group of the JSON text of a document simulates."""
 
 class ScanPlanner:
     """The planner of a scan against a loaded model, which `sbmlsim_core.scan` wraps."""

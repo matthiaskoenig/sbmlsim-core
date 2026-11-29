@@ -68,6 +68,12 @@ fn point_of(document: &FitProblem, x: &[f64]) -> Vec<f64> {
                 .flat_map(|g| g.targets.iter())
                 .rfind(|t| t.parameter == p.id)
                 .map_or(1.0, |t| t.factor);
+            // the entity is the parameter itself, the point the same point: a conversion
+            // there and back may move it by a unit in the last place, which the integrator
+            // answers with other steps
+            if factor == 1.0 {
+                return x;
+            }
             let value = match p.scale {
                 Scale::Lin => x,
                 Scale::Log => libm::exp(x),

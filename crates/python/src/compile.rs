@@ -15,6 +15,11 @@ pub(crate) struct CompiledModel {
 }
 
 impl CompiledModel {
+    /// The compiled model of a model compiled in Rust.
+    pub(crate) fn of(compiled: Compiled) -> CompiledModel {
+        CompiledModel { compiled }
+    }
+
     /// The description of the model.
     pub(crate) fn model_description(&self) -> &sbmlsim_abi::ModelDescription {
         &self.compiled.description
