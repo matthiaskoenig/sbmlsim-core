@@ -180,10 +180,10 @@ impl ParameterSet {
 /// A row of the residual vector of the predictions: its mapping, its measurement and whether
 /// the column of the curve is the logarithm of the prediction.
 #[derive(Clone, Copy, Debug)]
-struct PredictionRow {
-    mapping: usize,
-    measurement: usize,
-    log: bool,
+pub(crate) struct PredictionRow {
+    pub(crate) mapping: usize,
+    pub(crate) measurement: usize,
+    pub(crate) log: bool,
 }
 
 /// A document prepared for its analyses: its requests, the layout of their residuals and the
@@ -294,7 +294,10 @@ impl Analyses {
     }
 
     /// The analyses prepared for the subjects of a variability, which a predictive check of it
-    /// reads ([`Of::Subjects`]); the models are the ones the document was built against.
+    /// reads ([`Of::Subjects`]), of the mappings `indices` (every evaluated mapping without):
+    /// the request of the subjects simulates the conditions their curves read and no other, as
+    /// sbmlsim simulates no group of no chosen mapping, so a subject fails where a simulation of
+    /// a chosen mapping fails; the models are the ones the document was built against.
     ///
     /// # Errors
     ///
@@ -306,9 +309,18 @@ impl Analyses {
         &self,
         models: &[crate::ModelInput],
         variability: &Variability,
+        indices: Option<&[usize]>,
     ) -> Result<Analyses, FitProblemError> {
         let simulated = self.request(Of::Simulated)?;
-        let subjects = predictive::subjects_of(&self.document, models, simulated, variability)?;
+        let subjects = predictive::subjects_of(
+            &self.document,
+            models,
+            simulated,
+            &self.prediction_rows,
+            &self.evaluated()?,
+            variability,
+            indices,
+        )?;
         let mut analyses = self.clone();
         analyses.subjects = Some(subjects);
         Ok(analyses)
@@ -351,13 +363,19 @@ impl Analyses {
 
     /// The predictions of every mapping of the rows of a request of the predictions.
     pub(crate) fn predictions_of(&self, rows: &[f64]) -> Vec<Vec<f64>> {
+        self.predictions_by(rows, &self.prediction_rows)
+    }
+
+    /// The predictions of every mapping of rows of the layout `layout`, `NaN` of a measurement of
+    /// no row.
+    pub(crate) fn predictions_by(&self, rows: &[f64], layout: &[PredictionRow]) -> Vec<Vec<f64>> {
         let mut predictions: Vec<Vec<f64>> = self
             .document
             .mappings
             .iter()
             .map(|m| vec![f64::NAN; m.data.y.len()])
             .collect();
-        for (value, row) in rows.iter().zip(&self.prediction_rows) {
+        for (value, row) in rows.iter().zip(layout) {
             predictions[row.mapping][row.measurement] =
                 if row.log { libm::exp(*value) } else { *value };
         }

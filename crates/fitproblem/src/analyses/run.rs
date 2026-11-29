@@ -109,8 +109,15 @@ impl AnalysisRequest {
             analyses.evaluation()?;
         }
         if let Some(check) = &self.predictive_check {
-            let prepared = analyses.subjects().map(|s| s.targets.clone());
-            if prepared != Some(check.variability.all_targets()) {
+            let prepared = analyses
+                .subjects()
+                .map(|s| (s.targets.clone(), s.indices.clone()));
+            if prepared
+                != Some((
+                    check.variability.all_targets(),
+                    check.options.indices.clone(),
+                ))
+            {
                 return Err(FitProblemError::analysis(
                     "the analyses of the document were not prepared for the variability of the \
                      predictive check",

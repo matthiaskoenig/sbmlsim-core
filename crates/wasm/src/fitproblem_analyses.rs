@@ -78,7 +78,11 @@ fn open(input: &[u8]) -> Result<String, String> {
     let mut analyses = Analyses::new(&document, &built).map_err(of_error)?;
     if let Some(check) = &request.predictive_check {
         analyses = analyses
-            .with_variability(&models, &check.variability)
+            .with_variability(
+                &models,
+                &check.variability,
+                check.options.indices.as_deref(),
+            )
             .map_err(of_error)?;
     }
     // a page hands in tables, which carry no forward sensitivities

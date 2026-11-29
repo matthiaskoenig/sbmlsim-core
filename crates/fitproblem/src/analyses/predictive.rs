@@ -153,7 +153,15 @@ pub(crate) enum SubjectTarget {
 pub(crate) struct Subjects {
     pub targets: Vec<String>,
     pub of: Vec<SubjectTarget>,
+    /// The request of the subjects: the curves of the chosen mappings and the conditions they
+    /// read.
     pub request: sbmlsim_fit::FitRequest,
+    /// The mappings of the check, every evaluated mapping without a choice.
+    pub indices: Option<Vec<usize>>,
+    /// The chosen mappings.
+    pub chosen: Vec<usize>,
+    /// The mapping and the measurement of every row of the request.
+    pub rows: Vec<super::PredictionRow>,
 }
 
 /// The design of a name.
@@ -336,8 +344,23 @@ pub(crate) fn subjects_of(
     document: &FitProblem,
     models: &[ModelInput],
     simulated: &sbmlsim_fit::FitRequest,
+    layout: &[super::PredictionRow],
+    evaluated: &[usize],
     variability: &Variability,
+    indices: Option<&[usize]>,
 ) -> Result<Subjects, FitProblemError> {
+    let chosen: Vec<usize> = match indices {
+        None => evaluated.to_vec(),
+        Some(indices) => {
+            if let Some(bad) = indices.iter().find(|i| !evaluated.contains(i)) {
+                return Err(FitProblemError::analysis(format!(
+                    "'{}': the index '{bad}' is no index of an evaluated fit mapping.",
+                    document.id
+                )));
+            }
+            indices.to_vec()
+        }
+    };
     variability.distributions()?;
     variability.correlation()?;
     if let Some(between) = &variability.between {
@@ -346,6 +369,8 @@ pub(crate) fn subjects_of(
     }
     let targets = variability.all_targets();
     let (assigned, infos) = assigned_targets(document, models, &targets)?;
+    // the groups of the chosen mappings, the ones a subject of sbmlsim scales
+    let groups: Vec<usize> = chosen.iter().map(|&k| document.mappings[k].group).collect();
     // the request searches every parameter on the linear scale, so the value of a subject is
     // the value of the parameter times the factors as sbmlsim computes it, with no logarithm
     // and power between them
@@ -365,7 +390,7 @@ pub(crate) fn subjects_of(
         // a simulation which sets the target itself (a value before the initialization, a
         // change, a steady state, a dimension of a scan, which also pins a parameter of the fit),
         // whose values a subject of sbmlsim scales, is refused, the target of a parameter too
-        if let Some(g) = assigned.iter().position(|a| a[t]) {
+        if let Some(g) = (0..assigned.len()).find(|&g| groups.contains(&g) && assigned[g][t]) {
             return Err(FitProblemError::unsupported(format!(
                 "'{}': the simulation of the group '{}' sets '{target}', whose values a subject \
                  of the variability scales; the predictive check of sbmlsim-core takes a target \
@@ -378,7 +403,12 @@ pub(crate) fn subjects_of(
             continue;
         }
         let mut value: Option<f64> = None;
-        for group in &document.groups {
+        for (_, group) in document
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|(g, _)| groups.contains(g))
+        {
             let at = document
                 .models
                 .iter()
@@ -417,10 +447,42 @@ pub(crate) fn subjects_of(
         });
         of.push(SubjectTarget::Value(value));
     }
+    // the curves of the chosen mappings and the conditions they read: sbmlsim simulates no
+    // group of no chosen mapping (`evaluations`), so a subject fails where a simulation of a
+    // chosen mapping fails and nowhere else
+    let mut rows = Vec::new();
+    let mut curves = Vec::new();
+    let mut offset = 0;
+    for curve in std::mem::take(&mut request.curves) {
+        let n = curve.values.len();
+        let of_curve = &layout[offset..offset + n];
+        offset += n;
+        if of_curve.iter().any(|row| chosen.contains(&row.mapping)) {
+            rows.extend_from_slice(of_curve);
+            curves.push(curve);
+        }
+    }
+    let read: Vec<String> = curves
+        .iter()
+        .flat_map(|curve| {
+            let mut ids = vec![curve.condition.clone()];
+            if let Some(dimension) = &curve.dimension {
+                ids.extend(dimension.conditions.iter().cloned());
+            }
+            ids
+        })
+        .collect();
+    request
+        .conditions
+        .retain(|condition| read.contains(&condition.id));
+    request.curves = curves;
     Ok(Subjects {
         targets,
         of,
         request,
+        indices: indices.map(<[usize]>::to_vec),
+        chosen,
+        rows,
     })
 }
 
@@ -513,19 +575,13 @@ pub fn predictive_check(
             "the analyses of the document were prepared for another variability".to_string(),
         ));
     }
-    let evaluated = analyses.evaluated()?;
-    let chosen: Vec<usize> = match &options.indices {
-        None => evaluated.clone(),
-        Some(indices) => {
-            if let Some(bad) = indices.iter().find(|i| !evaluated.contains(i)) {
-                return Err(refused(format!(
-                    "'{}': the index '{bad}' is no index of an evaluated fit mapping.",
-                    document.id
-                )));
-            }
-            indices.clone()
-        }
-    };
+    if subjects.indices != options.indices {
+        return Err(refused(
+            "the analyses of the document were prepared for the mappings of another check"
+                .to_string(),
+        ));
+    }
+    let chosen = subjects.chosen.clone();
     let seed = options.seed;
     let n_subjects = options.n_subjects;
     let n_studies = if variability.between.is_none() {
@@ -585,7 +641,7 @@ pub fn predictive_check(
                     failed += 1;
                     continue;
                 }
-                let of = analyses.predictions_of(&rows.values);
+                let of = analyses.predictions_by(&rows.values, &subjects.rows);
                 for &m in &chosen {
                     predictions[m][i].clone_from(&of[m]);
                 }
@@ -604,7 +660,7 @@ pub fn predictive_check(
     if typical.failed {
         return Err(analyses.failed_evaluation("predictions of the typical subject", "parameters"));
     }
-    let typical = analyses.predictions_of(&typical.values);
+    let typical = analyses.predictions_by(&typical.values, &subjects.rows);
     let columns: Vec<String> = qs.iter().map(|q| quantile_column(*q)).collect();
     let mut rows: Vec<Vec<Value>> = Vec::new();
     let mut inside_of: Vec<(usize, Option<bool>)> = Vec::new();

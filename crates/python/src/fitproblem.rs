@@ -340,7 +340,11 @@ pub(crate) fn fitproblem_analyses(
         let built = sbmlsim_fitproblem::build(&document, &inputs)?;
         let mut analyses = Analyses::new(&document, &built)?;
         if let Some(predictive) = &request.predictive_check {
-            analyses = analyses.with_variability(&inputs, &predictive.variability)?;
+            analyses = analyses.with_variability(
+                &inputs,
+                &predictive.variability,
+                predictive.options.indices.as_deref(),
+            )?;
         }
         let mut engines = Engines::new(&analyses, cost, evaluation, threads, observe);
         if check {

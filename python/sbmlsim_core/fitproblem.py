@@ -359,6 +359,9 @@ _ANSWER_NUMBERS = frozenset(
         "step",
         "upper_bounds",
         "values",
+        # the echoed settings of a profile and of the fit, whose texts are names of enums
+        "settings",
+        "fit_settings",
     }
 )
 
@@ -374,22 +377,60 @@ def _number_of(value: Any) -> Any:
     return value
 
 
+#: the columns of numbers of the tables of the analyses (the metrics and the predictive check),
+#: the quantiles of a check `q<percent>` besides them; every other column (an id, a kind, a unit,
+#: a field of the metadata of a mapping) is a column of texts
+_TABLE_NUMBERS = frozenset(
+    {
+        "AFE",
+        "AIC",
+        "BIC",
+        "DV",
+        "DV_SD",
+        "GMFE",
+        "IPRED",
+        "IRES",
+        "IWRES",
+        "MSE",
+        "N",
+        "NRES",
+        "NRMSE",
+        "PRED",
+        "R2",
+        "RES",
+        "RMSE",
+        "RMSE_w",
+        "cost",
+        "coverage",
+        "index",
+        "k",
+        "n",
+        "within_1.25fold",
+        "within_1.5fold",
+        "within_1sd",
+        "within_2fold",
+        "within_2sd",
+        "x",
+    }
+)
+
+
+def _numeric_column(name: str) -> bool:
+    """Whether a column of a table of the analyses holds numbers, by its name."""
+    if name in _TABLE_NUMBERS:
+        return True
+    return name.startswith("q") and name[1:].replace(".", "", 1).isdigit()
+
+
 def _table_of(table: Mapping[str, Any]) -> dict[str, Any]:
     """A table of an answer, the texts of the numbers which are not finite floats.
 
-    Only in its columns of numbers, the columns of no text but those texts; every other column
-    is as it is.
+    Only in its columns of numbers, decided by their names (`_numeric_column`), a column of no
+    value but infinities among them; every other column is as it is.
     """
     rows = [list(row) for row in table["rows"]]
-    for c in range(len(table["columns"])):
-        cells = [row[c] for row in rows]
-        numeric = all(
-            cell is None
-            or isinstance(cell, int | float)
-            or (isinstance(cell, str) and cell in _ANSWER_TEXTS)
-            for cell in cells
-        ) and any(not isinstance(cell, str) and cell is not None for cell in cells)
-        if numeric:
+    for c, name in enumerate(table["columns"]):
+        if _numeric_column(str(name)):
             for row in rows:
                 row[c] = _number_of(row[c])
     return {"columns": list(table["columns"]), "rows": rows}

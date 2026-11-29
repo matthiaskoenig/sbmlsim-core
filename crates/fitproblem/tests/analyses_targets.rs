@@ -130,7 +130,9 @@ fn answers() -> String {
         .unwrap();
         let toy = name == "toy_decay";
         if toy {
-            analyses = analyses.with_variability(&models, &variability).unwrap();
+            analyses = analyses
+                .with_variability(&models, &variability, None)
+                .unwrap();
         }
         let request = AnalysisRequest {
             parameter_set: Some(ParameterSet {

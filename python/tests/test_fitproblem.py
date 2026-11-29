@@ -632,3 +632,19 @@ def test_a_predictive_check_draws_a_seed_it_is_not_given() -> None:
         groups=5,
     )
     assert isinstance(check["seed"], int)
+
+
+def test_a_column_of_infinities_is_a_column_of_numbers() -> None:
+    # the AIC of a perfect fit is -inf in every row, a column of numbers by its name; a field
+    # of the metadata of no other value stays a text, and so do the names of the settings
+    table = {"columns": ["AIC", "tissue", "q97.5"], "rows": [["-inf", "inf", "inf"]]}
+    answer = fitproblem._answer(
+        {
+            "summary": table,
+            "settings": {"timeout": "inf", "alpha": 0.95},
+            "fit_settings": {"residual": "ABSOLUTE", "relative_tolerance": 1e-6},
+        }
+    )
+    assert answer["summary"]["rows"] == [[-math.inf, "inf", math.inf]]
+    assert answer["settings"]["timeout"] == math.inf
+    assert answer["fit_settings"]["residual"] == "ABSOLUTE"

@@ -322,7 +322,7 @@ fn the_predictive_checks_are_the_ones_of_sbmlsim() {
         let variability = &check.variability;
         let analyses = Analyses::new(&document, &built)
             .unwrap()
-            .with_variability(&models, variability)
+            .with_variability(&models, variability, check.options.indices.as_deref())
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let mut engines = Engines::new(
             &analyses,
@@ -384,7 +384,10 @@ fn every_analysis(name: &str, threads: usize) -> Value {
         let document = case.document();
         let models = case.models();
         let built = build(&document, &models).unwrap();
-        s.analyses = s.analyses.with_variability(&models, &variability).unwrap();
+        s.analyses = s
+            .analyses
+            .with_variability(&models, &variability, None)
+            .unwrap();
         s.engines = Engines::new(
             &s.analyses,
             loaded(&built.cost),
@@ -593,7 +596,7 @@ fn a_factor_of_a_target_a_simulation_sets_is_refused_naming_it() {
     .unwrap();
     let err = Analyses::new(&document, &built)
         .unwrap()
-        .with_variability(&models, &variability)
+        .with_variability(&models, &variability, None)
         .unwrap_err();
     assert_eq!(err.kind, sbmlsim_fitproblem::ErrorKind::Unsupported);
     assert!(
@@ -610,7 +613,7 @@ fn a_factor_of_a_target_a_simulation_sets_is_refused_naming_it() {
     .unwrap();
     let err = Analyses::new(&document, &built)
         .unwrap()
-        .with_variability(&models, &variability)
+        .with_variability(&models, &variability, None)
         .unwrap_err();
     assert!(
         err.message.contains("takes a correlation"),
@@ -637,7 +640,9 @@ fn the_analyses_of_a_page_are_the_ones_of_the_engine() {
         .unwrap();
         let toy = name == "toy_decay";
         let analyses = if toy {
-            s.analyses.with_variability(&models, &variability).unwrap()
+            s.analyses
+                .with_variability(&models, &variability, None)
+                .unwrap()
         } else {
             s.analyses.clone()
         };
@@ -920,7 +925,7 @@ fn a_subject_which_fails_is_counted_by_its_flag() {
     .unwrap();
     let analyses = Analyses::new(&document, &built)
         .unwrap()
-        .with_variability(&models, &variability)
+        .with_variability(&models, &variability, None)
         .unwrap();
     let mut engines = Engines::new(
         &analyses,
@@ -1134,4 +1139,80 @@ fn the_cost_of_a_point_of_a_profile_is_the_one_its_fit_evaluated() {
         vec![&optimum],
         "a point of a scan was asked for twice"
     );
+}
+
+#[test]
+fn a_predictive_check_simulates_the_groups_of_its_mappings_alone() {
+    // `two_models`, of one mapping per group, the integration of the second group allowed one
+    // step, which fails: a check of the first mapping simulates no condition of the second, as
+    // sbmlsim simulates no group of no chosen mapping, and answers with no failed subject; a
+    // check of the second mapping fails where its simulations fail
+    let case = Case::read("two_models");
+    let mut document = case.document();
+    document.groups[1].scan.settings.maximum_num_steps = 1;
+    let models = case.models();
+    let built = build(&document, &models).unwrap();
+    let variability: Variability = serde_json::from_str(
+        r#"{"factors": {"ka": {"type": "LogNormal", "median": null, "cv": 0.2}}}"#,
+    )
+    .unwrap();
+    let values: Vec<f64> = document.parameters.iter().map(|p| p.start).collect();
+    let check = |indices: Option<Vec<usize>>| {
+        let analyses = Analyses::new(&document, &built)
+            .unwrap()
+            .with_variability(&models, &variability, indices.as_deref())
+            .unwrap();
+        let mut engines = Engines::new(
+            &analyses,
+            loaded(&built.cost),
+            built.evaluation.as_ref().ok().map(loaded),
+            Some(1),
+            None,
+        );
+        let options = PredictiveOptions {
+            indices,
+            groups: 5,
+            ..PredictiveOptions::new(4, 2)
+        };
+        predictive_check(
+            &analyses,
+            &mut engines,
+            std::slice::from_ref(&values),
+            &variability,
+            &options,
+        )
+    };
+    let first = check(Some(vec![0])).unwrap();
+    assert_eq!(first.failed, 0);
+    let index = first
+        .points
+        .columns
+        .iter()
+        .position(|c| c == "index")
+        .unwrap();
+    let pred = first
+        .points
+        .columns
+        .iter()
+        .position(|c| c == "PRED")
+        .unwrap();
+    assert!(
+        first
+            .points
+            .rows
+            .iter()
+            .all(|r| r[index] == serde_json::json!(0))
+    );
+    assert!(first.points.rows.iter().all(|r| r[pred].is_number()));
+    for indices in [Some(vec![1]), None] {
+        let sbmlsim_fitproblem::analyses::Miss::Failed(err) = check(indices.clone()).unwrap_err()
+        else {
+            panic!("a failure")
+        };
+        assert!(
+            err.message.contains("cannot be simulated") || err.message.contains("failed"),
+            "{indices:?}: {}",
+            err.message
+        );
+    }
 }
