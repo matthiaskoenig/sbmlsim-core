@@ -175,7 +175,7 @@ impl LoadedModel {
     /// them (the reduction `host`, sbmlsim's `Custom`), see `fit_problem_of_models`; such a
     /// request without it raises `ValueError` before the fit runs. `derive(question)` derives
     /// the targets of the host of the conditions of a request (`derive` of a condition of
-    /// `fit/1`, since 0.47.0), see `fit_problem_of_models`.
+    /// `fit/1`, since 0.48.0), see `fit_problem_of_models`.
     #[pyo3(signature = (request, *, threads=None, on_run=None, observe=None, derive=None))]
     fn fit<'py>(
         &self,
@@ -499,7 +499,7 @@ pub(crate) fn host_of(observe: Bound<'_, PyAny>) -> Arc<sbmlsim_fit::Observe> {
 /// `observe(question)` answers the observables of the host of a request whose curves read
 /// them (the reduction `host`, sbmlsim's `Custom`), see the module `fitproblem`, and
 /// `derive(question)` derives the targets of the host of its conditions (`derive` of a condition
-/// of `fit/1`, sbmlsim's hybridizations, since 0.47.0), see `derive_of`; a request of such
+/// of `fit/1`, sbmlsim's hybridizations, since 0.48.0), see `derive_of`; a request of such
 /// conditions without it raises `ValueError`.
 ///
 /// Raises the errors of `fit_models`: the starts of the request are not read here.

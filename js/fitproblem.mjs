@@ -1,4 +1,4 @@
-// The requests `fit/1` of a fit of sbmlsim planned in `compiler.wasm` (since 0.47.0), the
+// The requests `fit/1` of a fit of sbmlsim planned in `compiler.wasm` (since 0.48.0), the
 // planner of `sbmlsim-fitproblem` which `sbmlsim_core.fitproblem` of python calls as well.
 //
 //   import { createCompiler } from "./compile.mjs";
@@ -114,7 +114,7 @@ export function compileFitModel(document, models, { compiler, request = "cost", 
 }
 
 /**
- * The fit of a request `fit/1` driven ask/tell (since 0.47.0): the optimizer of the request in
+ * The fit of a request `fit/1` driven ask/tell: the optimizer of the request in
  * `compiler.wasm`, the simulations and the observables of the host (sbmlsim's `Custom`, the
  * curves of the reduction `host`) in the page.
  *

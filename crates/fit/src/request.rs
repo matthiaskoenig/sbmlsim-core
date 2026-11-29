@@ -42,7 +42,7 @@ pub const FIT_CONTRACT: &str = "fit/1";
 /// - `"derived.expression"`: a derived value of a condition which is no linear form of the
 ///   parameters, an expression of them ([`DerivedRequest::expression`]);
 /// - `"loss"`: the loss of the residuals of a least squares fit, which a release before
-///   refuses to fit ([`FitRequest::loss`]);
+///   would not apply, fitting the residuals as they are ([`FitRequest::loss`]);
 /// - `"condition.derive"`: the targets of a condition whose values a function of the host
 ///   derives from the parameters at every evaluation ([`ConditionRequest::derive`]);
 /// - `"reduction.skip"`: the rows a reduction to one value skips, of a curve
@@ -114,8 +114,10 @@ pub struct FitRequest {
     /// `sign(r) * sqrt(rho(r^2))` of the residual `r` before the loss, with the `rho` of scipy,
     /// so the cost of the fit is `0.5 * sum(rho(r^2))`, the residuals and the jacobian a fit
     /// answers are the ones through the loss, and the rows of the priors have none (since
-    /// 0.47.0, which [`FIELDS`] names as `"loss"`; a release before refuses the fit of such a
-    /// request). None, or `"linear"`, is the residuals as they are. The robust loss of the
+    /// 0.48.0, which [`FIELDS`] names as `"loss"`: the `FitRequest` of a release before denies
+    /// no unknown field, so it would fit the residuals without the loss, and a host sends the
+    /// field only to a build which names `"loss"` in [`FIELDS`]). None, or `"linear"`, is the
+    /// residuals as they are. The robust loss of the
     /// optimizer, scipy's `loss` with its `f_scale`, is [`Settings::loss`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loss: Option<String>,
@@ -137,7 +139,7 @@ pub struct FitRequest {
 /// which is no claim about the cost of such a point, and the bounds of a prior cover the ones
 /// of its parameter, so it is no point an optimizer of the fit takes. The row of a value
 /// inside them whose density is zero, e.g. outside the support of a uniform prior narrower
-/// than its parameter, is the penalty `1e3` of a failed point (since 0.47.0; `NaN` before).
+/// than its parameter, is the penalty `1e3` of a failed point (since 0.48.0; `NaN` before).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PriorRequest {
     /// The position of the parameter in the parameters of the fit.
@@ -360,7 +362,7 @@ pub struct ConditionRequest {
     /// finite differences and a request of the sensitivities is refused.
     ///
     /// Absent, which is every request written before the field existed, there are none. A
-    /// release before 0.47.0 does not deny the field and would simulate the condition without
+    /// release before 0.48.0 does not deny the field and would simulate the condition without
     /// them, so a host sends it only to a build which names `"condition.derive"` in
     /// [`crate::FIELDS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]

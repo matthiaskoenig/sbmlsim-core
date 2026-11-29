@@ -1,4 +1,4 @@
-"""The requests `fit/1` of a fit of sbmlsim planned in Rust (since 0.47.0).
+"""The requests `fit/1` of a fit of sbmlsim planned in Rust (since 0.48.0).
 
 A fit of sbmlsim resolves into the declarative document `fitproblem/1`
 (`sbmlsim.fit.problem_contract.fit_problem`): the settings, the parameters, the simulation of
@@ -27,14 +27,14 @@ of the priors, the last ones) and `models` (the `FitModel` of every model, the m
 document with the observables, logarithmic columns, scales of a noise and their helper
 parameters written in, which `FitModel.compile` compiles, so a host writes no SBML).
 
-`analyses` runs the analyses of a document at a parameter set in the engine (since 0.47.0): the
+`analyses` runs the analyses of a document at a parameter set in the engine: the
 Fisher information (`fisher`), the Laplace posterior (`posterior`), the tables of the metrics
 (`metrics`), the profiles of the likelihood (`profile`) and a predictive check
 (`predictive_check`), shaped as sbmlsim 0.57's `to_dict()` and tables; `fit` runs them at its
 best run where `identifiability` asks for them.
 
 `document_problem` builds the problem of a document once and gives one handle of everything a
-host which keeps its optimizer or its reports reads of it (since 0.47.0, `DocumentProblem`):
+host which keeps its optimizer or its reports reads of it (`DocumentProblem`):
 the residual vector and the cost of points, the jacobians, the evaluation and the curves of a
 report of every mapping, the predictions of a subject, the analyses and the fit, on the same
 problems of the engine.
@@ -42,7 +42,7 @@ problems of the engine.
 A group of a document may name the entities its derived changes set (`derived`, sbmlsim's
 hybridizations, functions of python of the parameters): the engine asks the host for their
 values before every simulation, `derive(question)` of `problem`, `fit`, `analyses` and
-`document_problem` (since 0.47.0), see `DocumentProblem`.
+`document_problem`, see `DocumentProblem`.
 
 A model is given by its id as its SBML, which is compiled to plan the document, or as the pair
 of its SBML and its `CompiledModel`, `LoadedModel` or description `model/2`. A problem the
@@ -224,7 +224,7 @@ def build(
 
 
 def check_options(options: Mapping[str, Any]) -> None:
-    """Checks the options of a fit without a document (since 0.47.0).
+    """Checks the options of a fit without a document.
 
     The options of `fit` and `DocumentProblem.fit` (`seed` with any of `algorithm`, `size`,
     `sampling`, `min_bound`, `max_seconds`, `arguments` and `indices`), so a host refuses an
@@ -271,7 +271,7 @@ def fit(
     from the starts of the seed, and the answer the one of `sbmlsim_core.fit_models`: the best
     run, every run in `runs` in the order of its start. `identifiability` is a request of the
     analyses without a parameter set (see `analyses`), which run at the best run, the parameter
-    set `fit`, into the answer's `identifiability` (since 0.47.0); what they refuse is refused
+    set `fit`, into the answer's `identifiability`; what they refuse is refused
     before the first start runs. The fit runs on the problem of `document_problem`, whose
     `derive` answers the derived values of the groups of the document.
     """
@@ -505,7 +505,7 @@ def analyses(
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """The analyses of a document at a parameter set, in the engine (since 0.47.0).
+    """The analyses of a document at a parameter set, in the engine.
 
     `request` asks for any of them, each absent where it is not asked for:
     `{"parameter_set": {"sid", "values": {pid: value}}, "fisher": {...}, "posterior": {...},
@@ -531,7 +531,7 @@ def analyses(
 
 
 class DocumentProblem:
-    """The problem of a document on the batch of the engine, built once (since 0.47.0).
+    """The problem of a document on the batch of the engine, built once.
 
     `document_problem(document, models)` builds it. A point is a point of the search space of
     the problem: the values of the parameters on their scales, in the order of `parameters`.
@@ -640,7 +640,7 @@ class DocumentProblem:
         return curves
 
     def predictions(self, x: Any, indices: list[int]) -> tuple[list[list[float]], bool]:
-        """The predictions of the mappings `indices` at a point (since 0.47.0).
+        """The predictions of the mappings `indices` at a point.
 
         The conditions their curves read are simulated and no other; per mapping of the
         document its predictions as simulated, `NaN` of one not predicted, and whether the
@@ -698,7 +698,7 @@ class DocumentProblem:
     ) -> dict[str, Any]:
         """Fits the document on the problems of the handle, see `fit`.
 
-        `indices` of the options (since 0.47.0) runs some of the `size` runs of the fit,
+        `indices` of the options runs some of the `size` runs of the fit,
         every one with its index, its start and the stream of an evolution, so the runs of
         the pieces of a fit are the runs of the whole fit; `on_run` is called with that index.
         """
@@ -732,7 +732,7 @@ def document_problem(
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
 ) -> DocumentProblem:
-    """The problem of a document on the batch of the engine, built once (since 0.47.0).
+    """The problem of a document on the batch of the engine, built once.
 
     The models of the fit of the requests of the document are compiled and loaded here and
     the problem of the cost is resolved, so a problem the engine does not fit raises

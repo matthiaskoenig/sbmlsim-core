@@ -401,7 +401,7 @@ fn document_derive_of(derive: Bound<'_, PyAny>) -> Arc<sbmlsim_fitproblem::deriv
 
 /// The problem of a document on the batch of the engine, built once: the residual vector, the
 /// cost, the jacobians, the evaluation and the curves of its mappings, the predictions of a
-/// subject, its analyses and its fit (since 0.47.0), see `sbmlsim_core.fitproblem`.
+/// subject, its analyses and its fit (since 0.48.0), see `sbmlsim_core.fitproblem`.
 #[pyclass(frozen, module = "sbmlsim_core", name = "DocumentProblem")]
 pub(crate) struct DocumentProblemPy {
     problem: sbmlsim_fitproblem::DocumentProblem,

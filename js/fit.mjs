@@ -1,4 +1,4 @@
-// The fit of a document `fitproblem/1` and the analyses of a fit in a page (since 0.47.0), the
+// The fit of a document `fitproblem/1` and the analyses of a fit in a page (since 0.48.0), the
 // arithmetic in `compiler.wasm` and the simulations and the observables of the host (sbmlsim's
 // `Custom`) in the page, the functions of `sbmlsim_core.fitproblem` of python by the same names:
 //

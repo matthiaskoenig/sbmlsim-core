@@ -20,11 +20,14 @@ FIT_FIELDS: list[str]
 
 Since 0.35.0: `curve.dimension`, a curve over the points of a dimension of a scan which
 interpolates between their conditions, and `condition.pinned`, a parameter whose target
-a condition holds at a value of its own. Since 0.47.0: `curve.baseline`, a curve whose
+a condition holds at a value of its own. Since 0.48.0: `curve.baseline`, a curve whose
 residuals subtract its first prediction, `derived.expression`, a derived value of a
-condition which is an expression of the parameters, and `loss`, the loss of the residuals
-of a least squares fit, whose fit a release before refuses. A release before 0.35.0 has no
-such constant, so a host reads it before it sends such a field.
+condition which is an expression of the parameters, `loss`, the loss of the residuals of
+a least squares fit, which a release before would not apply (its request denies no unknown
+field, so it would fit the residuals without the loss), `condition.derive`, the targets of
+a condition a function of the host derives, and `reduction.skip`, the rows a reduction to
+one value skips. A release before 0.35.0 has no such constant, so a host reads it before
+it sends such a field.
 """
 FIT_CONVERGED: list[str]
 """The statuses of a run of a fit which converged, scipy's `success`."""
@@ -33,7 +36,7 @@ FIT_FAILED_RUN: str
 FIT_REDUCTIONS: list[str]
 """The kinds of the `reduction` of a curve of `fit/1` this build fits.
 
-Since 0.32.0: `max`, `min`, `mean`, `at` and `pk`; since 0.47.0 `formula`, a formula of
+Since 0.32.0: `max`, `min`, `mean`, `at` and `pk`; since 0.48.0 `formula`, a formula of
 columns and of reductions of columns, and `host`, a value of a function of the host
 (sbmlsim's `Custom`), which the host answers at every evaluation (`observe` of a
 problem). A release before 0.32.0 neither has this constant nor denies the field, so a
@@ -108,7 +111,7 @@ class ScanError(SbmlsimCoreError):
     """The flat index of the failed point of an error of the kind `point`, else none."""
 
 class FitProblemError(SbmlsimCoreError):
-    """A document `fitproblem/1` which cannot be planned into requests `fit/1` (since 0.47.0)."""
+    """A document `fitproblem/1` which cannot be planned into requests `fit/1` (since 0.48.0)."""
 
     kind: str
     """`document`, `model`, `gap` or `unsupported`."""
@@ -191,10 +194,10 @@ def fitproblem_document_problem(
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
 ) -> DocumentProblem:
-    """The problem of the JSON text of a document on the batch of the engine (since 0.47.0)."""
+    """The problem of the JSON text of a document on the batch of the engine (since 0.48.0)."""
 
 class DocumentProblem:
-    """The problem of a document on the batch of the engine, built once (since 0.47.0)."""
+    """The problem of a document on the batch of the engine, built once (since 0.48.0)."""
 
     @property
     def parameters(self) -> list[str]:
@@ -439,7 +442,7 @@ class LoadedModel:
         `observe(question)` answers the observables of the host of a request whose curves
         read them (the reduction `host`), see `fit_problem_of_models`; such a request
         without it raises `ValueError` before the fit runs; `derive(question)` derives the
-        targets of the host of its conditions (since 0.47.0).
+        targets of the host of its conditions (since 0.48.0).
         """
 
     def fit_problem(

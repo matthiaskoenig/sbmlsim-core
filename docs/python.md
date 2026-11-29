@@ -145,7 +145,7 @@ The multi-indices are those of `sbmlsim.sensitivity.chaos.expansion` in its orde
 
 `sbmlsim_core.scan` (since 0.45.0) runs a scan of sbmlsim, the request `scan/1`, with the planner of the crate `sbmlsim-scan`: `scan.run(request, model, threads=, observe=, on_batch=)` on a batch executor of the model, or `scan.Scan(request, model)` asked for its rounds and told their answers. The result `scanresult/1` is a dict whose arrays are arrays of numpy of float64. See [Scans](scan.md).
 
-`sbmlsim_core.fitproblem` (since 0.47.0) plans the requests `fit/1` of a fit of sbmlsim from its document `fitproblem/1` with the crate `sbmlsim-fitproblem`: `fitproblem.build(document, models)` gives the request of the cost and of the evaluation with the layout of their residuals and the models of the fit, `fitproblem.problem(planned)` the `FitProblem` of a request. See [Fit problems](fitproblem.md).
+`sbmlsim_core.fitproblem` (since 0.48.0) plans the requests `fit/1` of a fit of sbmlsim from its document `fitproblem/1` with the crate `sbmlsim-fitproblem`: `fitproblem.build(document, models)` gives the request of the cost and of the evaluation with the layout of their residuals and the models of the fit, `fitproblem.problem(planned)` the `FitProblem` of a request. See [Fit problems](fitproblem.md).
 
 ## A page of one file
 
