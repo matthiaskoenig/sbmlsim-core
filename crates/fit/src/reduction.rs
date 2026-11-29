@@ -297,9 +297,10 @@ pub struct Interpolation {
     /// (the `times` of the curve) over the values of that column at the rows, as sbmlsim
     /// interpolates it (`interp1d` of scipy, which is `numpy.interp` of the column in the
     /// order of the rows, its arithmetic operation for operation, see [`numpy_interp`]): no
-    /// jump of a change is read, so `tolerance`, `changes` and `before` are none, and an x
-    /// outside of the first and the last value of the column has no value (`NaN`), where
-    /// sbmlsim fails the evaluation.
+    /// jump of a change is read, so `tolerance`, `changes` and `before` are none. An x outside
+    /// of the first and the last value of the column, where `interp1d` raises and sbmlsim
+    /// fails the evaluation (residuals `5 * y`), fails the curve: its residuals are
+    /// [`crate::FAILED_RESIDUAL`], as the ones of a failed integration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<usize>,
 }
@@ -511,6 +512,20 @@ impl FormulaReduction {
                 Ok(())
             }
         }
+    }
+
+    /// Whether a measurement of a curve which interpolates over a column is outside of the
+    /// values of that column, `[x[0], x[last]]`, where sbmlsim's `interp1d` raises and fails
+    /// the evaluation: the curve is then a failed one ([`crate::FAILED_RESIDUAL`]), as the
+    /// curve of a failed integration is, and no `NaN` of a cost. `false` for every other
+    /// formula.
+    pub(crate) fn outside<'a>(&self, column: &dyn Fn(usize) -> Column<'a>, grid: &[f64]) -> bool {
+        let Some(over) = self.at.as_ref().and_then(|at| at.over) else {
+            return false;
+        };
+        let x = column(over);
+        let xp: Vec<f64> = (0..x.rows()).map(|row| x.at(row)).collect();
+        numpy_found(grid, &xp).contains(&Found::Outside)
     }
 
     /// The value of every measurement of a curve, with the factor applied: `column(k)` is the

@@ -1,5 +1,5 @@
 {
-  "_comment": "The names of `sbmlsim_core.fitproblem.__all__` and their counterparts of `js/fitproblem.mjs`, `null` where JavaScript has none, with the reason. `python/tests/test_fitproblem.py` holds the keys to `__all__`, `js/test/fitproblem.test.mjs` the values to the exports of the module.",
+  "_comment": "The names of `sbmlsim_core.fitproblem.__all__` and their counterparts of `js/fitproblem.mjs`, `null` where JavaScript has none, with the reason, and the exports of JavaScript which python has none of (`javascript`), with the reason. `python/tests/test_fitproblem.py` holds the keys of `names` to `__all__`, `js/test/fitproblem.test.mjs` the values of `names` and the keys of `javascript` to the exports of the module.",
   "names": {
     "FITPROBLEM_CONTRACT": "FITPROBLEM_CONTRACT",
     "FitModel": "compileFitModel",
@@ -7,9 +7,13 @@
     "build": "build",
     "loaded_models": null,
     "plans": "plans",
-    "problem": "fit"
+    "problem": null
   },
   "absent": {
-    "loaded_models": "a page loads the model of a fit with `compileFitModel` and the runtime of `loader.mjs`, whose instances are its own"
+    "loaded_models": "a page loads the model of a fit with `compileFitModel` and the runtime of `loader.mjs`, whose instances are its own",
+    "problem": "the residuals of a request in a page are simulated by the instances of `loader.mjs` of the models of `compileFitModel`; a problem of the engine with its batch runs natively, and a page fits a request with `fit`, whose optimizer asks the page for its simulations"
+  },
+  "javascript": {
+    "fit": "the fit of a request ask/tell, its optimizer in `compiler.wasm` and its simulations and observables of the host in the page; python fits a request natively (`sbmlsim_core.fit_models`, `fitproblem.problem`)"
   }
 }

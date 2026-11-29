@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use sbmlsim_abi::ModelDescription;
+use sbmlsim_abi::{HostObservables, HostObserved, ModelDescription};
 
 use crate::errors::{InternalError, LoadError, fit_error};
 use crate::simulate::{BatchExecutor, Instance, PreparedSimulation, batch, request_of};
@@ -170,13 +170,18 @@ impl LoadedModel {
     /// cannot run (a curve of a condition the fit has not, a parameter the model has not, a
     /// start outside the bounds), and the errors of a simulation for a failure of the engine;
     /// a failed integration is no error, it is a point the optimizer may not take.
-    #[pyo3(signature = (request, *, threads=None, on_run=None))]
+    ///
+    /// `observe(question)` answers the observables of the host of a request whose curves read
+    /// them (the reduction `host`, sbmlsim's `Custom`), see `fit_problem_of_models`; such a
+    /// request without it raises `ValueError` before the fit runs.
+    #[pyo3(signature = (request, *, threads=None, on_run=None, observe=None))]
     fn fit<'py>(
         &self,
         py: Python<'py>,
         request: &Bound<'_, PyAny>,
         threads: Option<usize>,
         on_run: Option<Bound<'py, PyAny>>,
+        observe: Option<Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         run_fit(
             py,
@@ -184,6 +189,7 @@ impl LoadedModel {
             request,
             threads,
             on_run,
+            observe,
         )
     }
 
@@ -213,13 +219,12 @@ impl LoadedModel {
                     PyValueError::new_err(format!("request: {}: {}", error.path(), error.inner()))
                 })?;
         let model = self.model.clone();
+        let observe = observe.map(host_of);
+        let models = vec![(sbmlsim_fit::DEFAULT_MODEL.to_string(), model)];
         let problem = py
-            .detach(|| sbmlsim_fit::problem_of(&request, model, threads))
+            .detach(|| sbmlsim_fit::problem_of_models_observed(&request, models, threads, observe))
             .map_err(fit_error)?;
-        Ok(crate::fit::FitProblem::new(match observe {
-            Some(observe) => problem.with_host(host_of(observe)),
-            None => problem,
-        }))
+        Ok(crate::fit::FitProblem::new(problem))
     }
 
     /// A persistent batch executor, with at most eight workers by default.
@@ -280,7 +285,9 @@ fn run_fit<'py>(
     request: &Bound<'_, PyAny>,
     threads: Option<usize>,
     on_run: Option<Bound<'py, PyAny>>,
+    observe: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
+    let observe = observe.map(host_of);
     let request: sbmlsim_fit::FitRequest =
         serde_path_to_error::deserialize(&mut pythonize::Depythonizer::from_object(request))
             .map_err(|error| {
@@ -296,7 +303,9 @@ fn run_fit<'py>(
             .spawn(move || {
                 if !reporting {
                     drop(sender);
-                    return sbmlsim_fit::fit_models(&request, models, threads, &stop);
+                    return sbmlsim_fit::fit_reporting_models_observed(
+                        &request, models, threads, &stop, None, observe,
+                    );
                 }
                 // the runs are reported from the threads of the pool and are sent to the
                 // thread of the caller, which is the one that may hold the GIL, so the
@@ -306,7 +315,14 @@ fn run_fit<'py>(
                     let sender = sender.lock().unwrap_or_else(|held| held.into_inner());
                     drop(sender.send((index, run.clone())));
                 };
-                sbmlsim_fit::fit_reporting_models(&request, models, threads, &stop, Some(&report))
+                sbmlsim_fit::fit_reporting_models_observed(
+                    &request,
+                    models,
+                    threads,
+                    &stop,
+                    Some(&report),
+                    observe,
+                )
             })
             .map_err(|error| InternalError::new_err(format!("the fit has no thread: {error}")))?
     };
@@ -369,29 +385,30 @@ fn models_of(
 ///
 /// Raises `ValueError` for a mapping which is empty or holds something which is no loaded
 /// model, for a condition which names a model the fit has not or names none at all, and
-/// otherwise as `LoadedModel.fit`.
+/// otherwise as `LoadedModel.fit`, whose `observe` it takes as well.
 #[pyfunction]
-#[pyo3(signature = (models, request, *, threads=None, on_run=None))]
+#[pyo3(signature = (models, request, *, threads=None, on_run=None, observe=None))]
 pub(crate) fn fit_models<'py>(
     py: Python<'py>,
     models: &Bound<'_, PyDict>,
     request: &Bound<'_, PyAny>,
     threads: Option<usize>,
     on_run: Option<Bound<'py, PyAny>>,
+    observe: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    run_fit(py, models_of(models)?, request, threads, on_run)
+    run_fit(py, models_of(models)?, request, threads, on_run, observe)
 }
 
 /// The function of the host of a problem from a callable of python, `observe(question)`: the
-/// question of the observables of the host of an evaluation as `Scan.ask` gives it, `{"observables":
-/// [id, ...], "points": [{"index", "time", "columns"}, ...], "scalars": []}`, answered as
-/// `Scan.tell_observed` takes it, `{"values": {id: [value of every point]}, "errors": [...]}`.
-/// The callable is called with the GIL, from the thread of the evaluation; an exception of it
-/// fails the evaluation.
+/// question of the observables of the host of an evaluation as `Scan.ask` gives it,
+/// `{"observables": [id, ...], "points": [{"index", "time", "columns"}, ...], "scalars": []}`,
+/// answered as `Scan.tell_observed` takes it, `{"values": {id: [value of every point]},
+/// "errors": [...]}`. The callable is called with the GIL, from the thread of the evaluation;
+/// an exception of it fails the evaluation.
 fn host_of(observe: Bound<'_, PyAny>) -> Arc<sbmlsim_fit::Observe> {
     let observe: Py<PyAny> = observe.unbind();
     Arc::new(
-        move |question: &sbmlsim_abi::HostObservables| -> Result<sbmlsim_abi::HostObserved, String> {
+        move |question: &HostObservables| -> Result<HostObserved, String> {
             Python::attach(|py| {
                 let question =
                     crate::scan::question_dict(py, question.clone()).map_err(|e| e.to_string())?;
@@ -426,11 +443,9 @@ pub(crate) fn fit_problem_of_models(
                 PyValueError::new_err(format!("request: {}: {}", error.path(), error.inner()))
             })?;
     let models = models_of(models)?;
+    let observe = observe.map(host_of);
     let problem = py
-        .detach(|| sbmlsim_fit::problem_of_models(&request, models, threads))
+        .detach(|| sbmlsim_fit::problem_of_models_observed(&request, models, threads, observe))
         .map_err(fit_error)?;
-    Ok(crate::fit::FitProblem::new(match observe {
-        Some(observe) => problem.with_host(host_of(observe)),
-        None => problem,
-    }))
+    Ok(crate::fit::FitProblem::new(problem))
 }

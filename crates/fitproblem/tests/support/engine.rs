@@ -113,13 +113,13 @@ pub fn problem(
 ) -> Result<sbmlsim_fit::Problem, String> {
     let mut request = planned.request.clone();
     request.jacobian = jacobian;
-    let problem = sbmlsim_fit::problem_of_models(&request, loaded(planned), Some(2))
-        .map_err(|e| e.to_string())?;
-    Ok(if problem.observes() {
-        problem.with_host(Arc::new(observe))
-    } else {
-        problem
-    })
+    sbmlsim_fit::problem_of_models_observed(
+        &request,
+        loaded(planned),
+        Some(2),
+        Some(Arc::new(observe)),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// The `Custom` functions of the observables of the fixtures, the functions of sbmlsim's tests
@@ -127,7 +127,9 @@ pub fn problem(
 /// an exception of a function an error of its point, as sbmlsim's host answers.
 ///
 /// - `peak`: `tests.fit.test_scalar_mappings:peak_below_20_litre`, the largest value of `[C]`
-///   (`numpy.max`, `NaN` where one is), which fails for a volume `V` above 20.
+///   (`numpy.max`, `NaN` where one is), which fails for a volume `V` above 20;
+/// - `twice`: `tests.fit.fit_fixture_studies:twice_concentration`, twice `[C]` at every time
+///   point, a timecourse.
 pub fn observe(question: &HostObservables) -> Result<HostObserved, String> {
     let mut values = std::collections::BTreeMap::new();
     let mut errors = Vec::new();
@@ -135,6 +137,10 @@ pub fn observe(question: &HostObservables) -> Result<HostObserved, String> {
         let mut of = Vec::with_capacity(question.points.len());
         for point in &question.points {
             match id.as_str() {
+                "twice" => {
+                    let twice: Vec<f64> = point.columns["[C]"].iter().map(|c| 2.0 * c).collect();
+                    of.push(twice);
+                }
                 "peak" => {
                     if point.columns["V"][0] > 20.0 {
                         errors.push(HostError {

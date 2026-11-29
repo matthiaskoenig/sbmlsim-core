@@ -19,19 +19,20 @@ FIT_FIELDS: list[str]
 """The additive fields of `fit/1` this build reads which an older release would not refuse.
 
 Since 0.35.0: `curve.dimension`, a curve over the points of a dimension of a scan which
-interpolates between their conditions, and `condition.pinned`, a parameter whose target a
-condition holds at a value of its own. Since 0.47.0: `curve.baseline`, a curve whose
+interpolates between their conditions, and `condition.pinned`, a parameter whose target
+a condition holds at a value of its own. Since 0.47.0: `curve.baseline`, a curve whose
 residuals subtract its first prediction, and `derived.expression`, a derived value of a
-condition which is an expression of the parameters. A release before 0.35.0 has no such constant, so a
-host reads it before it sends such a field.
+condition which is an expression of the parameters. A release before 0.35.0 has no such
+constant, so a host reads it before it sends such a field.
 """
 FIT_REDUCTIONS: list[str]
 """The kinds of the `reduction` of a curve of `fit/1` this build fits.
 
 Since 0.32.0: `max`, `min`, `mean`, `at` and `pk`; since 0.47.0 `formula`, a formula of
-columns and of reductions of columns, and `host`, a value of a function of the host (sbmlsim's
-`Custom`), which the host answers at every evaluation (`observe` of a problem). A release before 0.32.0 neither has this constant nor
-denies the field, so a host reads the constant before it sends a reduction.
+columns and of reductions of columns, and `host`, a value of a function of the host
+(sbmlsim's `Custom`), which the host answers at every evaluation (`observe` of a
+problem). A release before 0.32.0 neither has this constant nor denies the field, so a
+host reads the constant before it sends a reduction.
 """
 MODEL_CONTRACT: str
 PLAN_CONTRACT: str
@@ -307,8 +308,14 @@ class LoadedModel:
         *,
         threads: int | None = None,
         on_run: Callable[[int, dict[str, Any]], None] | None = None,
+        observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Fits the parameters of the model to data with a request of the contract `fit/1`."""
+        """Fits the parameters of the model to data with a request of the contract `fit/1`.
+
+        `observe(question)` answers the observables of the host of a request whose curves
+        read them (the reduction `host`), see `fit_problem_of_models`; such a request
+        without it raises `ValueError` before the fit runs.
+        """
 
     def fit_problem(
         self,
@@ -536,8 +543,12 @@ def fit_models(
     *,
     threads: int | None = None,
     on_run: Callable[[int, dict[str, Any]], None] | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Fits several models to data, each condition of the request on the model it names."""
+    """Fits several models to data, each condition of the request on the model it names.
+
+    `observe` answers the observables of the host, as `LoadedModel.fit` takes it.
+    """
 
 def fit_problem_of_models(
     models: Mapping[str, LoadedModel],

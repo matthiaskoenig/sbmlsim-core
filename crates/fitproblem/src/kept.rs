@@ -6,12 +6,13 @@
 //! reduction of a column of the condition: a value per simulation of a `Formula` of one
 //! reduction (`max`, `min`, `mean`, `at` of a number) times the factor of its declared unit, a
 //! parameter of a `PK` observable (the batch of the analysis of pkpdutils, with the doses of
-//! the plan, read from the simulation where the dose is a parameter of the fit), a timecourse over the time interpolated at the times of its data, or a
-//! timecourse over another column interpolated at the x of its data over the values of that
-//! column (a `formula` reduction which interpolates over an argument). The column
-//! is a selection, or a formula the model of the fit carries: a timecourse observable without
-//! a reduction (`sbmlsim_observable__g<g>__<id>`) or the argument of a reduction which is no
-//! selection (`..__<id>__reduced`). What no curve reads is the gap `observable`.
+//! the plan, read from the simulation where the dose is a parameter of the fit), a timecourse
+//! over the time interpolated at the times of its data, or a timecourse over another column
+//! interpolated at the x of its data over the values of that column (a `formula` reduction
+//! which interpolates over an argument). The column is a selection, or a formula the model of
+//! the fit carries: a timecourse observable without a reduction
+//! (`sbmlsim_observable__g<g>__<id>`) or the argument of a reduction which is no selection
+//! (`..__<id>__reduced`). What no curve reads is the gap `observable`.
 
 use sbmlsim_fit::{
     Expression, FormulaArgument, FormulaReduction, HostReduction, Interpolation, Op, PkReduction,

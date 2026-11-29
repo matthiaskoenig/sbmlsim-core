@@ -296,10 +296,31 @@ def test_a_custom_observable_is_a_curve_of_the_host() -> None:
     # the jacobian is one question of the evaluations of the finite differences
     fit.jacobian(_point_of(problem["problem"], problem["points"][0]["x"]))
     assert len(asked[-1]["points"]) == 2
-    # a problem without a host is refused
-    alone = fitproblem.problem(cost, threads=2)
-    with pytest.raises(ValueError, match="no function of the host"):
-        alone.residuals(_point_of(problem["problem"], problem["points"][0]["x"]))
+    # a problem without a host is refused at construction, naming `observe=` and the fit
+    # ask/tell
+    with pytest.raises(ValueError, match="`observe=`"):
+        fitproblem.problem(cost, threads=2)
+
+
+def test_an_engine_fit_of_a_custom_observable_takes_its_host() -> None:
+    """`fit_models` asks `observe` at every evaluation, and refuses the fit without it."""
+    record = _record("gap_observable_custom")
+    built = fitproblem.build(record["problem"]["problem"], _models(record))
+    cost = built["cost"]
+    models = fitproblem.loaded_models(cost)
+    request = dict(cost["request"])
+    request["optimizer"] = {**request.get("optimizer", {}), "max_iterations": 3}
+    with pytest.raises(ValueError, match="ask/tell"):
+        sbmlsim_core.fit_models(models, request, threads=1)
+    asked: list[Any] = []
+
+    def observe(question: Mapping[str, Any]) -> dict[str, Any]:
+        asked.append(question)
+        return _observe(question)
+
+    answer = sbmlsim_core.fit_models(models, request, threads=1, observe=observe)
+    assert asked
+    assert math.isfinite(answer["cost"])
 
 
 def test_a_custom_observable_of_validation_data_is_evaluated_by_the_host() -> None:

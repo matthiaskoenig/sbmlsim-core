@@ -152,13 +152,13 @@ def build(
     which the host applies itself (sbmlsim's `apply_loss_function`); the request carries the
     loss as `loss`, and the fit of the engine refuses such a request.
 
-    Returns `{"cost": ..., "evaluation": ..., "evaluation_error": ...}`, see the module; every
-    number of a request is a float, an infinite noise the float `inf`. `evaluation` is `None`
-    where a validation or outlier mapping is no curve of a request (e.g. the flags of a PK
-    analysis), whose residuals a host evaluates itself, and `evaluation_error` then the
-    `kind` and the `message` of why; a `Custom` observable is a curve of the reduction `host`,
-    whose values the host answers (`problem(..., observe=)`). Raises `FitProblemError` for a document which cannot be
-    planned.
+    Returns `{"cost": ..., "evaluation": ..., "evaluation_error": ...}`, see the module;
+    every number of a request is a float, an infinite noise the float `inf`. `evaluation` is
+    `None` where a validation or outlier mapping is no curve of a request (e.g. the flags of
+    a PK analysis), whose residuals a host evaluates itself, and `evaluation_error` then the
+    `kind` and the `message` of why; a `Custom` observable is a curve of the reduction
+    `host`, whose values the host answers (`problem(..., observe=)`). Raises
+    `FitProblemError` for a document which cannot be planned.
     """
     built = fitproblem_build(_text(document), dict(models), optimizer)
     for name in ("cost", "evaluation"):

@@ -14,6 +14,7 @@
     "gap_objective_prior_unit_chisquare",
     "gap_objective_prior_unit_inside",
     "gap_observable_custom",
+    "gap_observable_custom_timecourse",
     "gap_observable_fitted_dose",
     "gap_observable_fitted_dose_parameters",
     "gap_observable_reduction",

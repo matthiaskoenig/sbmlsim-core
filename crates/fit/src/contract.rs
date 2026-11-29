@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     DEFAULT_MODEL, FIT_CONTRACT, Fisher, Fit, FitError, FitRequest, Identifiability,
-    JacobianChoice, Problem, Profile, Stop, fisher, profiles,
+    JacobianChoice, Observe, Problem, Profile, Stop, fisher, profiles,
 };
 
 /// A start of a fit: the values of its parameters as a caller gave them and the point of the
@@ -143,6 +143,22 @@ pub fn problem_of_models(
     models: Vec<(String, Arc<LoadedModel>)>,
     threads: Option<usize>,
 ) -> Result<Problem, FitError> {
+    problem_of_models_observed(request, models, threads, None)
+}
+
+/// The problem of a request of `fit/1` of several models with the function of the host which
+/// answers its curves of the host ([`crate::Reduction::Host`], see [`Problem::with_host`]).
+///
+/// # Errors
+///
+/// As [`problem_of_models`], and for a request with curves of the host and no function of the
+/// host, which is refused here and not at its first evaluation.
+pub fn problem_of_models_observed(
+    request: &FitRequest,
+    models: Vec<(String, Arc<LoadedModel>)>,
+    threads: Option<usize>,
+    observe: Option<Arc<Observe>>,
+) -> Result<Problem, FitError> {
     if request.contract != FIT_CONTRACT {
         return Err(FitError::Request(format!(
             "is of the contract {} and not of {FIT_CONTRACT}",
@@ -153,8 +169,19 @@ pub fn problem_of_models(
     let threads = threads
         .or(request.threads)
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, Into::into));
-    Problem::of_models(definition, models, threads)
+    let problem = Problem::of_models(definition, models, threads)?;
+    match observe {
+        Some(observe) => Ok(problem.with_host(observe)),
+        None if problem.observes() => Err(FitError::Request(NO_HOST.to_string())),
+        None => Ok(problem),
+    }
 }
+
+/// The refusal of a request with curves of the host and no function of the host.
+const NO_HOST: &str = "has curves of the observables of the host (Custom), and no function \
+                       of the host which answers them: give one (`observe=` of python, \
+                       `Problem::with_host`), or fit the request ask/tell (`Asking`, `fit` of \
+                       `fitproblem.mjs`), whose host answers them in a round of its own";
 
 /// What a fit calls with a run of it which finished, see [`fit_reporting`].
 ///
@@ -231,13 +258,27 @@ pub fn fit_reporting_models(
     stop: &Stop,
     on_run: Option<OnRun<'_>>,
 ) -> Result<FitAnswer, FitError> {
-    if let Some(loss) = request.loss.as_deref().filter(|loss| *loss != "linear") {
-        return Err(FitError::Request(format!(
-            "carries the loss function '{loss}', which the optimizers of the engine do not \
-             apply: its residuals are the ones before the loss, which a host transforms itself"
-        )));
-    }
-    let problem = problem_of_models(request, models, threads)?;
+    fit_reporting_models_observed(request, models, threads, stop, on_run, None)
+}
+
+/// Runs a fit of the contract `fit/1` of several models with the function of the host which
+/// answers its curves of the host, see [`fit_reporting_models`] and
+/// [`problem_of_models_observed`].
+///
+/// # Errors
+///
+/// As [`fit_reporting_models`], and for a request with curves of the host and no function of
+/// the host, refused before a start runs.
+pub fn fit_reporting_models_observed(
+    request: &FitRequest,
+    models: Vec<(String, Arc<LoadedModel>)>,
+    threads: Option<usize>,
+    stop: &Stop,
+    on_run: Option<OnRun<'_>>,
+    observe: Option<Arc<Observe>>,
+) -> Result<FitAnswer, FitError> {
+    crate::definition::check_loss(request)?;
+    let problem = problem_of_models_observed(request, models, threads, observe)?;
     let starts = starts_of(request, &problem)?;
     let began = std::time::Instant::now();
     // the starts do not depend on each other, so they run next to each other on the pool of

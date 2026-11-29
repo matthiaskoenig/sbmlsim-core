@@ -12,6 +12,24 @@ use crate::{
     FitRequest, Likelihood, Parameter, Pinned, Prior, Term,
 };
 
+/// Refuses a request whose least squares go through a loss function other than the linear one:
+/// the residuals of a request are the ones before the loss, which the optimizers of the engine do
+/// not apply, so a fit of the engine (native or of a page) refuses it rather than fit other
+/// residuals.
+///
+/// # Errors
+///
+/// A loss function other than `"linear"`.
+pub fn check_loss(request: &FitRequest) -> Result<(), FitError> {
+    match request.loss.as_deref().filter(|loss| *loss != "linear") {
+        Some(loss) => Err(FitError::Request(format!(
+            "carries the loss function '{loss}', which the optimizers of the engine do not \
+             apply: its residuals are the ones before the loss, which a host transforms itself"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Resolves a request into the definition of a fit: the ids of its conditions into their
 /// index, and the defaults of its curves.
 pub fn definition(request: &FitRequest) -> Result<Definition, FitError> {

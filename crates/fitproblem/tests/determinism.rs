@@ -69,6 +69,7 @@ const CLOSED: &[(&str, &str)] = &[
 /// column and of a fitted dose, and the expression of a value before an initialization.
 const CLOSED_OBSERVABLES: &[(&str, &str)] = &[
     fixture!("gap_observable_custom"),
+    fixture!("gap_observable_custom_timecourse"),
     fixture!("gap_observable_fitted_dose"),
     fixture!("gap_observable_fitted_dose_parameters"),
     fixture!("gap_observable_x"),
@@ -168,5 +169,5 @@ fn the_requests_of_the_closed_gaps_have_the_same_bits_on_every_target() {
 fn the_requests_of_the_closed_observables_have_the_same_bits_on_every_target() {
     let hash = hash(&numbers_of(CLOSED_OBSERVABLES));
     println!("hash: {hash:#018x}");
-    assert_eq!(hash, 0x8c0d_b7cb_4c95_ae9c);
+    assert_eq!(hash, 0x6243_1998_fce9_61d8);
 }

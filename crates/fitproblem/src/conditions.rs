@@ -56,9 +56,9 @@ pub(crate) fn evaluated_plan(
 
 /// The derived values of a condition and its plan without them, sbmlsim's `_derived_of`: a
 /// pre-initialization whose formula is a linear form over the targets of the parameters which
-/// the condition reads from the search, or an expression of them ([`derived_form`]) (`targets`, the position of the parameter of every
-/// such target), with the numbers the pre-initialization sets and the constant parameters of
-/// the model known.
+/// the condition reads from the search, or an expression of them ([`derived_form`]) (`targets`,
+/// the position of the parameter of every such target), with the numbers the pre-initialization
+/// sets and the constant parameters of the model known.
 pub(crate) fn derived_of(
     plan: &Plan,
     targets: &[(String, usize)],

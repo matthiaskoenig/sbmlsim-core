@@ -207,7 +207,7 @@ fn expression(
                 (Op::Ln, 1) => Fit::Ln,
                 (Op::Abs, 1) => Fit::Abs,
                 (Op::Root, 1) => Fit::Sqrt,
-                (Op::Log, 2) if matches!(&args[0], Node::Number { value, .. } if *value == 10.0) => {
+                (Op::Log, 2) if is_ten(&args[0]) => {
                     return Some(Expression::Apply {
                         op: Fit::Log10,
                         args: vec![expression(&args[1], targets, known)?],
@@ -229,6 +229,11 @@ fn expression(
 
 /// The constant, the terms and the expression of a derived value, see [`derived_form`].
 pub(crate) type DerivedForm = (f64, Vec<(usize, f64)>, Option<Expression>);
+
+/// Whether a node is the number ten, the base of `log10`.
+fn is_ten(node: &Node) -> bool {
+    matches!(node, Node::Number { value, .. } if *value == 10.0)
+}
 
 /// A value before an initialization which follows the parameters of the fit: the linear form
 /// of its formula ([`linear_form`]), else its expression ([`expression_of`]) with the constant

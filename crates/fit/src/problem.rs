@@ -158,6 +158,21 @@ pub enum Scale {
     Log10,
 }
 
+impl JacobianChoice {
+    /// The choice a problem resolves this one to, [`JacobianChoice::Sensitivities`] or
+    /// [`JacobianChoice::DifferenceQuotient`]: `Auto` is the differences today, see
+    /// [`JacobianChoice::Auto`]. Every refusal of a choice reads the resolved one.
+    #[must_use]
+    pub fn resolved(self) -> JacobianChoice {
+        match self {
+            JacobianChoice::Sensitivities => JacobianChoice::Sensitivities,
+            JacobianChoice::Auto | JacobianChoice::DifferenceQuotient => {
+                JacobianChoice::DifferenceQuotient
+            }
+        }
+    }
+}
+
 impl Scale {
     /// The value of the parameter of a point of the search space.
     #[must_use]
@@ -1602,6 +1617,16 @@ impl Point {
                 out.extend(std::iter::repeat_n(0.0, curve.n_rows()));
                 continue;
             }
+            if let Some(Reduction::Formula(formula)) = &curve.reduction
+                && formula.outside(
+                    &|k| curve.argument(formula, table, self.columns, k),
+                    &curve.grid,
+                )
+            {
+                // an interpolation over a column outside of its values fails the curve
+                out.extend(std::iter::repeat_n(FAILED_RESIDUAL, curve.n_rows()));
+                continue;
+            }
             if curve.likelihood.is_none() && curve.reduction.is_none() && !curve.baseline {
                 for ((row, value), noise) in curve
                     .rows
@@ -2095,6 +2120,9 @@ pub struct Problem {
     /// The function which answers the questions of the host of a native evaluation, see
     /// [`Problem::with_host`]; `None` for a problem without one.
     host: Option<Arc<Observe>>,
+    /// Why the problem has no jacobian of the engine, see [`refused_jacobian`]; `None` for a
+    /// problem which has one.
+    refused_jacobian: Option<String>,
     /// The pool of the batch, shared with those problems as well: the instance of a thread is
     /// made once, whatever is fitted on it; `None` for a problem whose tables a host hands in
     /// ([`Opening::resolve`]), which evaluates nothing itself.
@@ -2146,6 +2174,47 @@ pub struct Opening {
     varyings: Vec<Vec<String>>,
     /// The model of every condition, its index in the models of the fit.
     models: Vec<usize>,
+    /// Why the problem has no jacobian of the engine, see [`refused_jacobian`].
+    refused_jacobian: Option<String>,
+}
+
+/// Why a fit has no jacobian of the engine: a curve which interpolates over another column than
+/// the time ([`crate::Interpolation::over`]) on a condition which outputs the steps of the
+/// integrator. Its rows move along that column with the parameters, so the sensitivities of the
+/// rows held are no derivative of its residuals (3 to 4 % off on the urine of the fixtures of
+/// sbmlsim), and neither is a difference quotient of one step: such a jacobian is no
+/// information of the data. The optimizer takes its own difference quotients of the residuals,
+/// as sbmlsim's scipy does, and the jacobian of an analysis ([`Problem::jacobian`]) is refused.
+fn refused_jacobian(curves: &[Curve], conditions: &[Condition]) -> Option<String> {
+    let over = |reduction: &Reduction| {
+        matches!(reduction, Reduction::Formula(formula)
+            if formula.at.as_ref().is_some_and(|at| at.over.is_some()))
+    };
+    curves.iter().enumerate().find_map(|(at, curve)| {
+        let read: Vec<usize> = match &curve.dimension {
+            Some(dimension) => dimension.conditions.clone(),
+            None => vec![curve.condition],
+        };
+        let reduced = curve.reduction.as_ref().is_some_and(over)
+            || curve
+                .dimension
+                .as_ref()
+                .is_some_and(|dimension| dimension.reductions.iter().any(over));
+        let steps = read.iter().any(|&condition| {
+            conditions.get(condition).is_some_and(|condition| {
+                matches!(condition.request.output, Output::IntegratorSteps)
+            })
+        });
+        (reduced && steps).then(|| {
+            format!(
+                "has the curve {at}, an interpolation over another column than the time on the \
+                 steps of the integrator, whose rows move along that column with the \
+                 parameters: its jacobian is neither the sensitivities nor a difference \
+                 quotient of the engine, so the fit has no jacobian of the engine (its \
+                 optimizer takes the difference quotients of the residuals)"
+            )
+        })
+    })
 }
 
 impl Opening {
@@ -2198,7 +2267,7 @@ impl Opening {
                         .to_string(),
                 });
             }
-            if host(&curve.reduction) && jacobian == JacobianChoice::Sensitivities {
+            if host(&curve.reduction) && jacobian.resolved() == JacobianChoice::Sensitivities {
                 return Err(FitError::Curve {
                     at,
                     message: "is a curve of an observable of the host, whose derivative is the \
@@ -2208,6 +2277,12 @@ impl Opening {
                         .to_string(),
                 });
             }
+        }
+        let refused_jacobian = refused_jacobian(&curves, &conditions);
+        if let Some(message) = &refused_jacobian
+            && jacobian.resolved() == JacobianChoice::Sensitivities
+        {
+            return Err(FitError::Request(message.clone()));
         }
         let ats = models_of(models, &conditions)?;
         for (at, condition) in conditions.iter().enumerate() {
@@ -2232,6 +2307,7 @@ impl Opening {
             jacobian,
             varyings,
             models: ats,
+            refused_jacobian,
         })
     }
 
@@ -2284,7 +2360,7 @@ impl Opening {
                 tables.len()
             )));
         }
-        if self.jacobian == JacobianChoice::Sensitivities {
+        if self.jacobian.resolved() == JacobianChoice::Sensitivities {
             return Err(FitError::Request(
                 "asks for the sensitivities, which the tables of a host do not carry: a fit \
                  whose simulations a host runs takes the finite differences"
@@ -2310,6 +2386,7 @@ impl Opening {
             priors,
             varyings,
             models: ats,
+            refused_jacobian,
             ..
         } = self;
         #[cfg(not(feature = "native"))]
@@ -2421,6 +2498,7 @@ impl Opening {
             jacobian,
             simulations: Arc::new(AtomicU64::new(0)),
             host: None,
+            refused_jacobian,
             #[cfg(feature = "native")]
             workers,
         })
@@ -2551,7 +2629,8 @@ impl Problem {
         // the sensitivities of a condition are the ones of all of its varying targets, the
         // targets of its derived values among them, whose columns the chain rule over their
         // terms maps onto the parameters, see `Point::links`
-        let (sensitive, jacobian) = if opening.jacobian == JacobianChoice::Sensitivities {
+        let (sensitive, jacobian) = if opening.jacobian.resolved() == JacobianChoice::Sensitivities
+        {
             let prepared = sensitive_conditions(
                 &workers,
                 &opening.conditions,
@@ -2657,6 +2736,7 @@ impl Problem {
             jacobian: self.jacobian,
             simulations: self.simulations.clone(),
             host: self.host.clone(),
+            refused_jacobian: self.refused_jacobian.clone(),
             #[cfg(feature = "native")]
             workers: self.workers.clone(),
         })
@@ -3068,8 +3148,33 @@ impl Problem {
     /// # Errors
     ///
     /// As [`Problem::residuals`].
+    ///
+    /// A problem whose curves have no jacobian of the engine (an interpolation over another
+    /// column on the steps of the integrator, see [`Problem::refused_jacobian`]) refuses it; its
+    /// optimizer takes the difference quotients of the residuals all the same.
     #[cfg(feature = "native")]
     pub fn jacobian(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
+        if let Some(message) = &self.refused_jacobian {
+            return Err(FitError::Request(message.clone()));
+        }
+        self.optimizer_jacobian(x)
+    }
+
+    /// Why the problem has no jacobian of the engine, `None` for a problem which has one.
+    #[must_use]
+    pub fn refused_jacobian(&self) -> Option<&str> {
+        self.refused_jacobian.as_deref()
+    }
+
+    /// The jacobian an optimizer of the problem steps with: [`Problem::jacobian`], and the
+    /// difference quotients of the residuals of a problem which refuses it, as the optimizers of
+    /// sbmlsim take the finite differences of the same residuals.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::residuals`].
+    #[cfg(feature = "native")]
+    pub fn optimizer_jacobian(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
         match self.jacobian {
             JacobianChoice::DifferenceQuotient => self.jacobian_of_differences(x),
             _ => self.jacobian_of_sensitivities(x),

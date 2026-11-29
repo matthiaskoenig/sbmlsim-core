@@ -87,9 +87,18 @@ fn every_gap_of_sbmlsim_is_closed_or_refused() {
 /// record and `0.066874` in the solution, which is linear in the dose). Such a jacobian is
 /// compared on a uniform grid of [`DENSE`] rows of the same conditions, where the rows are the
 /// solution within the tolerances and the sensitivities are its derivative, and the error of
-/// the record has the noise of the steps besides: the difference of the residuals on the steps
-/// and on the grid at both ends of the step, over the step. On the steps of the integrator the
-/// sensitivities are the derivative of the reduction with its rows held (`-1.740`).
+/// the record has the noise of the steps besides: the bias `b` of the residuals on the steps
+/// against the ones on the grid, which the central difference carries as
+/// `|b(x + d) - b(x - d)| / 2d`.
+///
+/// The jacobian the fit computes on the steps is held to the record as well: the one of the
+/// engine (the derivative of the reduction with its rows held) within that error and `1e-3` of
+/// the scale. A problem of an interpolation over another column on the steps has no jacobian of
+/// the engine (`-1.740` of the sensitivities, `-1.857` of the differences of the engine): its
+/// refusal is asserted, and the jacobian its optimizer computes, the forward difference of the
+/// residuals at its own step, is held to the record within the error of the record and its own,
+/// the noise of the steps over its step, its truncation (its difference on the grid against the
+/// jacobian there) and the integration over its step.
 fn jacobian_of(name: &str) -> Result<String, String> {
     use sbmlsim_fit::JacobianChoice;
     use support::engine::{column_factors, point_of, problem, residuals};
@@ -120,11 +129,47 @@ fn jacobian_of(name: &str) -> Result<String, String> {
             of = "sensitivities on a uniform grid";
         }
         let planned = dense.as_ref().unwrap_or(&built.cost);
-        let on_the_steps = dense.as_ref().and_then(|_| {
-            problem(&built.cost, JacobianChoice::Sensitivities)
-                .and_then(|p| p.jacobian(&at).map_err(|e| e.to_string()))
-                .ok()
-        });
+        // the jacobian the fit computes on the steps of the integrator: the one of the engine,
+        // or, for a problem which has none (an interpolation over another column), the
+        // difference quotients of its optimizer, which the refusal of the others leaves
+        let on_the_steps = match &dense {
+            None => None,
+            Some(_) => {
+                let steps = problem(&built.cost, JacobianChoice::Auto)?;
+                match steps.refused_jacobian() {
+                    None => Some((
+                        false,
+                        problem(&built.cost, JacobianChoice::Sensitivities)?
+                            .jacobian(&at)
+                            .map_err(|e| e.to_string())?,
+                    )),
+                    Some(refusal) => {
+                        let message = "an interpolation over another column than the time on \
+                                       the steps of the integrator";
+                        let sensitivities = problem(&built.cost, JacobianChoice::Sensitivities)
+                            .err()
+                            .unwrap_or_default();
+                        let differences = steps
+                            .jacobian(&at)
+                            .err()
+                            .map(|e| e.to_string())
+                            .unwrap_or_default();
+                        for refused in [refusal, &sensitivities, &differences] {
+                            if !refused.contains(message) {
+                                found.push(format!(
+                                    "point {p}: the jacobian of the engine is not refused: \
+                                     '{refused}'"
+                                ));
+                            }
+                        }
+                        Some((
+                            true,
+                            steps.optimizer_jacobian(&at).map_err(|e| e.to_string())?,
+                        ))
+                    }
+                }
+            }
+        };
         let jacobian = match problem(planned, JacobianChoice::Sensitivities)
             .and_then(|p| p.jacobian(&at).map_err(|e| e.to_string()))
         {
@@ -154,48 +199,51 @@ fn jacobian_of(name: &str) -> Result<String, String> {
             Ok((quotient, largest))
         };
         let scale = want.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
-        if let Some(steps) = &on_the_steps {
-            // what the steps of the integrator move the jacobian by: the derivative of a
-            // reduction with its rows held, the one of the solution within `1e-3` of the scale
-            // of the record; an interpolation over another column, whose rows move along that
-            // column as well, is reported (4 % of the scale on `gap_observable_x`)
-            let moved = steps
-                .iter()
-                .zip(&jacobian)
-                .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
-            println!(
-                "{name}: point {p}: the jacobian on the steps of the integrator is the one on \
-                 the grid within {moved:.3e} of the scale {scale:.3e}"
-            );
-            if !over_a_column(&built.cost) && moved > 1e-3 * scale {
-                found.push(format!(
-                    "point {p}: the jacobian on the steps of the integrator moves by {moved} \
-                     from the one on the grid, of the scale {scale}"
-                ));
-            }
-        }
         for c in 0..k {
             let d = h * x[c].abs().max(1.0);
             let (full, largest) = difference(c, d)?;
             let (half, _) = difference(c, d / 2.0)?;
-            // the noise of the steps of the integrator in the recorded difference: the residuals
-            // on the steps against the ones on the uniform grid at both ends of the step
-            let noise: Vec<f64> = match &dense {
-                None => vec![0.0; built.cost.rows.len()],
-                Some(dense) => {
-                    let mut noise = vec![0.0; built.cost.rows.len()];
-                    for sign in [1.0, -1.0] {
-                        let mut moved = x.clone();
-                        moved[c] += sign * d;
-                        let moved = point_of(&document, &moved);
-                        let steps = residuals(&built.cost, &moved)?;
-                        let grid = residuals(dense, &moved)?;
-                        for (r, value) in noise.iter_mut().enumerate() {
-                            *value += (steps[r] - grid[r]).abs() / (2.0 * d);
-                        }
-                    }
-                    noise
+            // the noise of the steps of the integrator in a difference of the residuals: the
+            // bias `b` of the residuals on the steps against the ones on the uniform grid at
+            // both ends of the step, which the difference carries as `(b+ - b-) / (x+ - x-)`
+            let bias = |moved: f64| -> Result<Vec<f64>, String> {
+                let Some(dense) = &dense else {
+                    return Ok(vec![0.0; built.cost.rows.len()]);
+                };
+                let mut on = x.clone();
+                on[c] += moved;
+                let on = point_of(&document, &on);
+                let steps = residuals(&built.cost, &on)?;
+                let grid = residuals(dense, &on)?;
+                Ok(steps.iter().zip(&grid).map(|(s, g)| s - g).collect())
+            };
+            let (ahead, behind) = (bias(d)?, bias(-d)?);
+            let noise: Vec<f64> = ahead
+                .iter()
+                .zip(&behind)
+                .map(|(a, b)| (a - b).abs() / (2.0 * d))
+                .collect();
+            // the forward difference of an optimizer without a jacobian of the engine at its own
+            // step: the noise of the steps in it and its truncation, from the same difference on
+            // the grid against the jacobian there
+            let forward: Option<(Vec<f64>, f64)> = match (&on_the_steps, &dense) {
+                (Some((true, _)), Some(dense)) => {
+                    let e = problem(&built.cost, JacobianChoice::Auto)?.step(c, &x);
+                    let (base, moved) = (bias(0.0)?, bias(e)?);
+                    let mut on = x.clone();
+                    on[c] += e;
+                    let a = residuals(dense, &point_of(&document, &on))?;
+                    let b = residuals(dense, &at)?;
+                    let own = (0..built.cost.rows.len())
+                        .map(|r| {
+                            let quotient = (a[r] - b[r]) / e;
+                            (moved[r] - base[r]).abs() / e.abs()
+                                + (quotient - jacobian[r * k + c]).abs()
+                        })
+                        .collect();
+                    Some((own, e))
                 }
+                _ => None,
             };
             for (r, &row) in built.cost.rows.iter().enumerate() {
                 if row >= want.len() {
@@ -221,6 +269,30 @@ fn jacobian_of(name: &str) -> Result<String, String> {
                          {recorded}, beyond {tolerance}"
                     ));
                 }
+                // the jacobian the fit computes on the steps of the integrator against the
+                // record: the one of the engine within the error of the record and 1e-3 of the
+                // scale (its rows held), and the forward difference of an optimizer without a
+                // jacobian of the engine within the error of the record and its own (the noise
+                // of the steps over its step, its truncation and the integration over its step)
+                if let Some((refused, steps)) = &on_the_steps {
+                    let fit = steps[r * k + c] * columns[c];
+                    let allowed = match &forward {
+                        Some((own, e)) if *refused => {
+                            tolerance + own[r] + 10.0 * rtol / e.abs() * scale
+                        }
+                        _ => tolerance + 1e-3 * scale,
+                    };
+                    println!(
+                        "{name}: point {p} row {row}: the jacobian of the fit on the steps {fit}, \
+                         the record {recorded}, within {allowed}"
+                    );
+                    if (fit - recorded).is_nan() || (fit - recorded).abs() > allowed {
+                        found.push(format!(
+                            "point {p} row {row} column {c}: the jacobian of the fit on the \
+                             steps {fit} and the record {recorded}, beyond {allowed}"
+                        ));
+                    }
+                }
             }
         }
     }
@@ -232,16 +304,8 @@ fn jacobian_of(name: &str) -> Result<String, String> {
     }
 }
 
-/// Whether a curve of a request interpolates over another column than the time.
-fn over_a_column(planned: &sbmlsim_fitproblem::Planned) -> bool {
-    planned.request.curves.iter().any(|curve| {
-        matches!(&curve.reduction, Some(sbmlsim_fit::Reduction::Formula(formula))
-            if formula.at.as_ref().is_some_and(|at| at.over.is_some()))
-    })
-}
-
 /// The rows of the uniform grid of the jacobian of a request on the steps of the integrator.
-const DENSE: u32 = 2000;
+const DENSE: u32 = 10_000;
 
 /// The request with every condition on a uniform grid of [`DENSE`] rows, for a request with a
 /// condition which outputs the steps of the integrator, see [`jacobian_of`]; `None` for every
@@ -469,19 +533,21 @@ fn a_fit_of_a_custom_observable_asks_its_host_in_a_round_of_its_own() {
     let native = problem(&built.cost, JacobianChoice::Auto).unwrap();
     let start = native.start();
     let want = native.optimize_from(&settings, &start).unwrap();
-    // the same problem without a function of the host: its evaluations ask the host
+    // the same request without a function of the host: a problem of the batch is refused at
+    // construction, and the fit ask/tell asks the host in a round of its own
     let request = built.cost.request.clone();
     let models = loaded(&built.cost);
-    let alone = sbmlsim_fit::problem_of_models(&request, models.clone(), Some(1)).unwrap();
-    assert!(alone.observes());
+    let refused = sbmlsim_fit::problem_of_models(&request, models.clone(), Some(1))
+        .unwrap_err()
+        .to_string();
     assert!(
-        alone
-            .residuals(&start)
-            .unwrap_err()
-            .to_string()
-            .contains("no function of the host")
+        refused.contains("`observe=`") && refused.contains("ask/tell"),
+        "{refused}"
     );
-    let mut asking = Asking::new(alone, settings, &start).unwrap();
+    let ids: Vec<String> = models.iter().map(|(id, _)| id.clone()).collect();
+    let opening =
+        sbmlsim_fit::Opening::new(sbmlsim_fit::definition(&request).unwrap(), &ids).unwrap();
+    let mut asking = Asking::open(opening, settings);
     let mut rounds = 0;
     let got = loop {
         match asking.ask().unwrap() {
@@ -527,4 +593,53 @@ fn a_function_of_the_host_which_fails_fails_its_curve() {
     let problem = support::engine::problem(&built.cost, JacobianChoice::Auto).unwrap();
     assert_eq!(problem.residuals(&[25.0]).unwrap(), [FAILED_RESIDUAL]);
     assert_ne!(problem.residuals(&[15.0]).unwrap(), [FAILED_RESIDUAL]);
+}
+
+#[test]
+fn an_engine_fit_of_a_custom_observable_takes_its_host_or_is_refused() {
+    // the fit of the contract `fit/1` of the engine: with a function of the host it fits, and
+    // without one it is refused before a start runs, naming `observe=` and the fit ask/tell
+    use std::sync::Arc;
+    use support::engine::{loaded, observe};
+    let case = Case::read("gap_observable_custom");
+    let built = build(&case.document(), &case.models()).unwrap();
+    let mut request = built.cost.request.clone();
+    request.optimizer.max_iterations = 3;
+    let stop = sbmlsim_fit::Stop::new();
+    let err = sbmlsim_fit::fit_models(&request, loaded(&built.cost), Some(1), &stop)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("`observe=`") && err.contains("ask/tell"),
+        "{err}"
+    );
+    let answer = sbmlsim_fit::fit_reporting_models_observed(
+        &request,
+        loaded(&built.cost),
+        Some(1),
+        &stop,
+        None,
+        Some(Arc::new(observe)),
+    )
+    .unwrap();
+    assert!(answer.cost.is_finite(), "{}", answer.cost);
+}
+
+#[test]
+fn an_interpolation_outside_of_its_column_fails_its_curve() {
+    // `interp1d` of sbmlsim raises outside of the values of the column, which fails the
+    // evaluation: the curve of the engine is a failed one, no `NaN` of the cost. An
+    // elimination of `ke = 0.01` reaches no 99 mg of `Aelim` in 48 h.
+    use sbmlsim_fit::{FAILED_RESIDUAL, JacobianChoice};
+    let case = Case::read("gap_observable_x");
+    let built = build(&case.document(), &case.models()).unwrap();
+    let problem = support::engine::problem(&built.cost, JacobianChoice::Auto).unwrap();
+    let inside = problem.residuals(&[0.2]).unwrap();
+    assert!(
+        inside
+            .iter()
+            .all(|r| r.is_finite() && *r != FAILED_RESIDUAL)
+    );
+    let outside = problem.residuals(&[0.01]).unwrap();
+    assert!(outside.iter().all(|r| *r == FAILED_RESIDUAL), "{outside:?}");
 }

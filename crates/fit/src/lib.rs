@@ -65,9 +65,10 @@ pub use ask::{Ask, Asking};
 #[cfg(feature = "native")]
 pub use contract::{
     FitAnswer, FittedParameter, OnRun, RunAnswer, fit, fit_models, fit_reporting,
-    fit_reporting_models, fit_with, problem_of, problem_of_models,
+    fit_reporting_models, fit_reporting_models_observed, fit_with, problem_of, problem_of_models,
+    problem_of_models_observed,
 };
-pub use definition::definition;
+pub use definition::{check_loss, definition};
 pub use formula::{Expression, Op};
 #[cfg(feature = "native")]
 pub use identifiability::{Fisher, Profile, ProfilePoint, fisher, profile, profiles};

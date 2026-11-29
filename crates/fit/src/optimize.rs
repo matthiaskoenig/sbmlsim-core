@@ -302,7 +302,7 @@ impl Jacobian for LeastSquares<'_> {
     type Jacobian = DenseMatrix;
 
     fn jacobian(&self, x: &Vec<f64>) -> Result<DenseMatrix, FitError> {
-        let values = self.problem.jacobian(x)?;
+        let values = self.problem.optimizer_jacobian(x)?;
         Ok(DenseMatrix::from_row_slice(
             self.problem.n_residuals(),
             self.problem.parameters().len(),

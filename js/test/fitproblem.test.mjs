@@ -216,10 +216,10 @@ test("a document of another contract is refused", async () => {
 });
 
 test("every name of python is an export of the module or has the reason it is none", () => {
-  const { names, absent } = JSON.parse(
+  const { names, absent, javascript } = JSON.parse(
     readFileSync(path.join(ROOT, "js", "test", "fixtures", "fitproblem_names.json"), "utf8"),
   );
-  const exported = Object.values(names).filter((name) => name !== null);
+  const exported = [...Object.values(names).filter((name) => name !== null), ...Object.keys(javascript)];
   assert.deepEqual(Object.keys(fitproblemModule).sort(), [...exported].sort());
   const none = Object.keys(names).filter((name) => names[name] === null);
   assert.deepEqual(Object.keys(absent).sort(), none.sort());
@@ -297,6 +297,20 @@ test("a fit of a Custom observable asks the page for its values", async () => {
     assert.ok(
       close(done.residuals[0], want, problem.problem.mappings[0].data.y[0], 1),
       `${done.residuals[0]} != ${want}`,
+    );
+  }
+  // what the fit of a page does not run is refused, not dropped: a loss, starts and an
+  // identifiability
+  for (const [field, value, words] of [
+    ["loss", "soft_l1", /the loss function 'soft_l1'/],
+    ["starts", [[10]], /carries 1 starts/],
+    ["identifiability", { fisher: true }, /an identifiability/],
+  ]) {
+    const request = { ...built.cost.request, [field]: value };
+    await assert.rejects(
+      fit(request, { ...options, simulate, observe: observeFixtures }),
+      (error) => error instanceof FitProblemError && error.kind === "fit" && words.test(error.message),
+      field,
     );
   }
   // a fit of observables of the host without an observe function is refused
