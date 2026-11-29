@@ -559,8 +559,7 @@ impl Builder<'_> {
                     (Sbml::Ln, _) => Op::Ln,
                     (Sbml::Abs, _) => Op::Abs,
                     (Sbml::Root, 1) => Op::Sqrt,
-                    (Sbml::Log, 2) if matches!(&args[0], Node::Number { value, .. } if *value == 10.0) =>
-                    {
+                    (Sbml::Log, 2) if is_ten(&args[0]) => {
                         let inner = self.expression(&args[1], formula, symbols, arguments)?;
                         return Ok(Expression::Apply {
                             op: Op::Log10,
@@ -958,4 +957,9 @@ pub(crate) fn kept_group(
         formulas: builder.formulas,
         curves,
     })
+}
+
+/// Whether a node is the number 10, the base of a `log` which is `log10`.
+fn is_ten(node: &sbmlsim_sbml::math::Node) -> bool {
+    matches!(node, sbmlsim_sbml::math::Node::Number { value, .. } if *value == 10.0)
 }

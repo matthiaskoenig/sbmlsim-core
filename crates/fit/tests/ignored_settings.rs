@@ -1,7 +1,7 @@
 //! Settings an optimizer would ignore are refused by their name: the Levenberg-Marquardt reads
 //! the tolerances, the iterations and the time alone, and a differential evolution minimizes
 //! the least squares of its members, so a robust loss of it would be the objective of its
-//! polish alone.
+//! polish alone, and a factor of the mutation scipy refuses is refused as well.
 
 use sbmlsim_fit::{
     Algorithm, Asking, Evolution, FitError, Loss, Objective, Scale, Settings, XScale, minimize,
@@ -160,4 +160,46 @@ fn the_trust_region_and_an_evolution_of_the_least_squares_read_their_fields() {
     ] {
         problem.optimize(&settings).unwrap();
     }
+}
+
+#[test]
+fn a_factor_of_the_mutation_of_two_is_refused_as_scipy_refuses_it() {
+    let problem = problem(3.0, Scale::Lin, 4);
+    for (evolution, refused) in [
+        (
+            Evolution {
+                f: Some(2.0),
+                ..Evolution::default()
+            },
+            "the factor of the mutation 2, which is in [0, 2)",
+        ),
+        (
+            Evolution {
+                dither: [0.5, 2.0],
+                ..Evolution::default()
+            },
+            "the dither [0.5, 2] of the mutation, an increasing range in [0, 2)",
+        ),
+    ] {
+        let refusal = problem
+            .optimize(&Settings {
+                algorithm: Algorithm::DifferentialEvolution(evolution),
+                max_iterations: 2,
+                ..Settings::default()
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(refusal.contains(refused), "{refusal}");
+    }
+    // just below two is a factor scipy takes
+    problem
+        .optimize(&Settings {
+            algorithm: Algorithm::DifferentialEvolution(Evolution {
+                f: Some(1.99),
+                ..Evolution::default()
+            }),
+            max_iterations: 2,
+            ..Settings::default()
+        })
+        .unwrap();
 }

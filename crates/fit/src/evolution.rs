@@ -73,17 +73,18 @@ impl Config {
             )));
         }
         let [low, high] = evolution.dither;
-        let factor_ok = |f: f64| (0.0..=2.0).contains(&f);
+        // scipy's `U[0, 2)` of a factor and of either end of a dither
+        let factor_ok = |f: f64| (0.0..2.0).contains(&f);
         if let Some(f) = evolution.f
             && !factor_ok(f)
         {
             return Err(FitError::Optimizer(format!(
-                "has the factor of the mutation {f}, which is in [0, 2]"
+                "has the factor of the mutation {f}, which is in [0, 2)"
             )));
         }
         if !(factor_ok(low) && factor_ok(high) && low <= high) {
             return Err(FitError::Optimizer(format!(
-                "has the dither [{low}, {high}] of the mutation, an increasing range in [0, 2]"
+                "has the dither [{low}, {high}] of the mutation, an increasing range in [0, 2)"
             )));
         }
         let cr = evolution.cr.unwrap_or(0.7);

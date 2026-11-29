@@ -21,6 +21,12 @@
 //! ([`crate::scaling::forward_steps`]). The trajectory is scipy's but not its bits: the singular
 //! value decomposition is the Jacobi one of [`crate::svd`] and not the one of LAPACK.
 //!
+//! One rule is not scipy's, kept from the optimizer of basin before: the initial radius of a
+//! start whose norm is at most `1e-6` of the box of the finite bounds is one, the radius scipy
+//! takes for a start of zero, where scipy takes the scaled norm of the start, which collapses
+//! the radius of a start next to zero (`x = 1e-16` of a parameter which is 1 on a logarithmic
+//! scale) to below its rounding, see `optimize::radius`. Every other start takes scipy's radius.
+//!
 //! An iteration is one call of [`Trf::step`], which changes the optimizer only when it
 //! completes: an evaluation which a host has not given yet ends the call with the error of the
 //! objective and the next call runs the iteration again from where it began, so a host which
@@ -54,7 +60,9 @@ pub(crate) enum Status {
     MaxTime,
     /// The caller stopped the fit.
     Stopped,
-    /// The subproblem could not be solved: the jacobian is not finite.
+    /// The subproblem could not be solved: the jacobian is not finite, or the singular value
+    /// decomposition of the augmented jacobian did not converge in its sweeps
+    /// ([`crate::svd`]).
     Failed,
 }
 

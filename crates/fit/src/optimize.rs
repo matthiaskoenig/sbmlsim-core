@@ -139,10 +139,11 @@ pub struct Evolution {
     /// The members of the population, at least four; `max(5, 15 * parameters)` when it is
     /// absent.
     pub population: Option<usize>,
-    /// The factor of the mutation, which fixes it instead of dithering it.
+    /// The factor of the mutation, which fixes it instead of dithering it, in scipy's
+    /// `[0, 2)`.
     pub f: Option<f64>,
     /// The range a dithered factor of the mutation is drawn from per generation, `[0.5, 1]`
-    /// by default, the `mutation=(0.5, 1)` of scipy.
+    /// by default, the `mutation=(0.5, 1)` of scipy, both ends in `[0, 2)`.
     #[serde(skip_serializing_if = "is_default_dither")]
     pub dither: [f64; 2],
     /// The probability of the crossover, 0.7 when it is absent, the `recombination` of scipy.
