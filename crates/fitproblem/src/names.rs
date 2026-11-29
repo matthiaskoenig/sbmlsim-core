@@ -67,3 +67,21 @@ pub fn log_observable(column: &str) -> String {
 pub fn noise_observable(key: &str) -> String {
     format!("{OBSERVABLE_PREFIX}{NOISE_PREFIX}{}", to_sid(key))
 }
+
+/// The prefix of the value of a change which the engine evaluates from the state of the model.
+pub const CHANGE_PREFIX: &str = "change__";
+
+/// The prefix of a constant of the model of a fit which holds the value of a parameter.
+pub const PARAMETER_PREFIX: &str = "parameter__";
+
+/// The id of the expression of the `n`-th formula at a change of a model which the engine
+/// evaluates from its state, a parameter of an assignment rule of the model of the fit.
+pub fn change_expression(n: usize) -> String {
+    format!("{OBSERVABLE_PREFIX}{CHANGE_PREFIX}{n}")
+}
+
+/// The id of the constant of the model of a fit which holds the value of the parameter of a
+/// target, which a change of that target reads.
+pub fn parameter_holder(target: &str) -> String {
+    format!("{OBSERVABLE_PREFIX}{PARAMETER_PREFIX}{}", to_sid(target))
+}

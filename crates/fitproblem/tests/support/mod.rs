@@ -32,12 +32,12 @@ pub fn fate(name: &str) -> Fate {
         "gap_parameter_equal_bounds" => Fate::Refused(&["parameter"]),
         "gap_objective_placeholder" => Fate::Closed,
         "gap_objective_log_measurement" => Fate::Refused(&["objective"]),
-        "gap_change_value" => Fate::Refused(&["change_value"]),
-        "gap_parameter_value_change" | "gap_parameter_value_steady_state" => {
-            Fate::Refused(&["parameter_value"])
-        }
+        "gap_change_value" | "gap_change_value_parameter" => Fate::Closed,
+        "gap_parameter_value_fold" | "gap_parameter_value_redose" => Fate::Closed,
+        "gap_parameter_value_steady_state_product" => Fate::Refused(&["parameter_value"]),
+        "gap_parameter_value_change" | "gap_parameter_value_steady_state" => Fate::Closed,
         "gap_residual" => Fate::Refused(&["residual"]),
-        "gap_observable_fitted_dose" => Fate::Refused(&["parameter_value", "observable"]),
+        "gap_observable_fitted_dose" => Fate::Refused(&["observable"]),
         name if name.starts_with("gap_observable") => Fate::Refused(&["observable"]),
         name if name.starts_with("gap_") => panic!("the case {name} has no fate"),
         _ => Fate::Engine,
@@ -66,6 +66,19 @@ pub fn cases() -> Vec<String> {
 pub struct Case {
     pub name: String,
     pub record: Value,
+    text: String,
+}
+
+/// The document of a record read from its text, so that every mapping keeps its order (a
+/// `serde_json::Value` sorts the keys of an object).
+#[derive(serde::Deserialize)]
+struct Record {
+    problem: Section,
+}
+
+#[derive(serde::Deserialize)]
+struct Section {
+    problem: FitProblem,
 }
 
 impl Case {
@@ -74,6 +87,7 @@ impl Case {
         Case {
             name: name.to_string(),
             record: serde_json::from_str(&text).unwrap(),
+            text,
         }
     }
 
@@ -82,8 +96,9 @@ impl Case {
     }
 
     pub fn document(&self) -> FitProblem {
-        serde_json::from_value(self.problem()["problem"].clone())
-            .unwrap_or_else(|err| panic!("{}: the document: {err}", self.name))
+        let record: Record = serde_json::from_str(&self.text)
+            .unwrap_or_else(|err| panic!("{}: the document: {err}", self.name));
+        record.problem.problem
     }
 
     /// The SBML of every model of the case, by its id.

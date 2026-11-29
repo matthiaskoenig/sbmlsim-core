@@ -176,8 +176,9 @@ fn the_jacobian_of_a_closed_gap_is_the_one_python_recorded() {
         if fate(&name) != Fate::Closed {
             continue;
         }
-        if let Err(err) = jacobian_of(&name) {
-            failed.push(format!("{name}: {err}"));
+        match jacobian_of(&name) {
+            Ok(of) => println!("{name}: the jacobian of the {of}"),
+            Err(err) => failed.push(format!("{name}: {err}")),
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));

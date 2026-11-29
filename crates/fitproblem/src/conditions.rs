@@ -99,12 +99,135 @@ pub(crate) fn derived_of(
             }),
         }
     }
-    if derived.is_empty() {
+    // the pre-initialization of a steady state is applied at the one initialization of the
+    // simulation with the one of the simulation, so a linear form over the parameters there is
+    // a derived value as well, and a target of a parameter there is the parameter itself,
+    // which the engine sets at that initialization
+    let mut steady_kept: Vec<Assignment> = Vec::new();
+    let mut steady_changed = false;
+    if let Some(steady) = &plan.steady_state {
+        for assignment in &steady.preinit {
+            if targets.iter().any(|(t, _)| *t == assignment.target) {
+                steady_changed = true;
+                continue;
+            }
+            let Assigned::Formula(text) = &assignment.value else {
+                steady_kept.push(assignment.clone());
+                continue;
+            };
+            let formula = CompiledFormula::new(text).map_err(FitProblemError::document)?;
+            let target_of = |s: &str| {
+                let symbol = sbmlsim_scan::unescaped(s);
+                targets
+                    .iter()
+                    .find(|(t, _)| *t == symbol)
+                    .map(|(_, at)| *at)
+            };
+            let known = |s: &str| {
+                let symbol = sbmlsim_scan::unescaped(s);
+                if targets.iter().any(|(t, _)| *t == symbol) {
+                    return None;
+                }
+                if model.constant_parameter(&symbol) {
+                    return model.loaded_value(&symbol);
+                }
+                None
+            };
+            match linear_form(formula.node(), &target_of, &known) {
+                None => steady_kept.push(assignment.clone()),
+                Some((constant, terms)) => {
+                    steady_changed = true;
+                    derived.push(DerivedRequest {
+                        target: assignment.target.clone(),
+                        constant,
+                        terms: terms
+                            .into_iter()
+                            .map(|(parameter, factor)| TermRequest { parameter, factor })
+                            .collect(),
+                    });
+                }
+            }
+        }
+    }
+    if derived.is_empty() && !steady_changed {
         return Ok((plan.clone(), derived));
     }
     let mut plan = plan.clone();
     plan.preinit = kept;
+    if steady_changed && let Some(steady) = &mut plan.steady_state {
+        steady.preinit = steady_kept;
+    }
     Ok((plan, derived))
+}
+
+/// The changes of the base plan of a group which set the target of a parameter the condition
+/// reads from the search (`targets`), as `(time, target)`: sbmlsim sets the value of the
+/// parameter wherever the plan sets its target (`Plan.with_values`), so such a change follows
+/// the parameter, while a change a dimension of the point sets at a time (`timed`) is the
+/// value of the point.
+pub(crate) fn held_changes(
+    plan: &Plan,
+    targets: &[(String, usize)],
+    timed: &[(f64, Vec<(String, f64)>)],
+) -> Vec<(f64, String, usize)> {
+    let mut held = Vec::new();
+    for event in &plan.events {
+        for a in &event.assignments {
+            let Some((_, parameter)) = targets.iter().find(|(t, _)| *t == a.target) else {
+                continue;
+            };
+            let by_point = timed.iter().any(|(at, values)| {
+                *at == event.time && values.iter().any(|(t, _)| *t == a.target)
+            });
+            if !by_point {
+                held.push((event.time, a.target.clone(), *parameter));
+            }
+        }
+    }
+    held
+}
+
+/// The changes of a request which hold the target of a parameter (`held_changes`) written as
+/// the forms of the constant of the model of the fit which holds the value of the parameter
+/// (`names::parameter_holder`), which the condition sets as a derived value of that parameter:
+/// the engine evaluates the form at the change, so the target takes the value the optimizer is
+/// at, where a number would hold the value of the start. The holders are the derived values
+/// the caller adds, and their targets.
+pub(crate) fn hold(
+    request: &mut SimulationRequest,
+    held: &[(f64, String, usize)],
+) -> Vec<DerivedRequest> {
+    let mut holders: Vec<DerivedRequest> = Vec::new();
+    for change in &mut request.changes {
+        let mut kept: Vec<(String, f64)> = Vec::new();
+        for (target, value) in std::mem::take(&mut change.values) {
+            let Some((_, _, parameter)) = held
+                .iter()
+                .find(|(t, h, _)| *t == change.time && *h == target)
+            else {
+                kept.push((target, value));
+                continue;
+            };
+            let holder = crate::names::parameter_holder(&target);
+            change.forms.push(Form {
+                target: target.clone(),
+                constant: 0.0,
+                terms: vec![(holder.clone(), 1.0)],
+            });
+            if !holders.iter().any(|d| d.target == holder) {
+                holders.push(DerivedRequest {
+                    target: holder,
+                    constant: 0.0,
+                    terms: vec![TermRequest {
+                        parameter: *parameter,
+                        factor: 1.0,
+                    }],
+                });
+            }
+        }
+        change.values = kept;
+    }
+    holders
 }
 
 /// The form of an assignment whose formula is a linear form over the entities of the model,
@@ -233,12 +356,15 @@ impl Constants {
 ///
 /// A plan the engine does not simulate (see [`base_request`]), and a formula at a change which
 /// reads the state of the model and is no form, whose fold simulates the segment before it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn request_of(
     plan: &Plan,
     model: &ModelInfo,
     selections: &[String],
     settings: &IntegratorSettings,
     constants: &Constants,
+    targets: &[(String, usize)],
+    expressions: &mut Vec<String>,
 ) -> Result<SimulationRequest, FitProblemError> {
     let mut request = base_request(plan, model, selections, settings)?;
     let formed = is_formed(plan, model)?;
@@ -254,24 +380,45 @@ pub(crate) fn request_of(
                         continue;
                     }
                     let formula = CompiledFormula::new(text).map_err(FitProblemError::document)?;
-                    let mut read = Vec::with_capacity(formula.symbols().len());
-                    for symbol in formula.symbols() {
-                        let value = constants
-                            .is(symbol, model)
-                            .then(|| constants.value(symbol, model))
-                            .flatten();
-                        let Some(value) = value else {
-                            return Err(FitProblemError::unsupported(format!(
-                                "the formula '{text}' of '{}' at the time {} reads the state of \
-                                 the model and is no linear form, so its value is the fold of a \
-                                 simulation of the segment before the change, which the planner \
-                                 of a fit does not simulate",
-                                a.target, event.time
-                            )));
-                        };
-                        read.push(value);
+                    // a formula of the time and of the constants of the simulation folds into
+                    // its number, the same at every point of the search
+                    let folded: Option<Vec<f64>> = formula
+                        .symbols()
+                        .iter()
+                        .map(|symbol| {
+                            if targets.iter().any(|(t, _)| t == symbol) {
+                                return None;
+                            }
+                            constants
+                                .is(symbol, model)
+                                .then(|| constants.value(symbol, model))
+                                .flatten()
+                        })
+                        .collect();
+                    if let Some(read) = folded {
+                        values.push((a.target.clone(), formula.evaluate(&read, event.time)));
+                        continue;
                     }
-                    values.push((a.target.clone(), formula.evaluate(&read, event.time)));
+                    // a formula which reads the state or a parameter of the fit: a linear form
+                    // over the entities is a form, any other formula the expression of the
+                    // model of the fit, a parameter of its assignment rule, which the form of
+                    // the change reads, so the engine evaluates it from its state at the change
+                    if let Some(form) = form_of(a, model, event.time)? {
+                        forms.push(form);
+                        continue;
+                    }
+                    let n = match expressions.iter().position(|e| e == text) {
+                        Some(n) => n,
+                        None => {
+                            expressions.push(text.clone());
+                            expressions.len() - 1
+                        }
+                    };
+                    forms.push(Form {
+                        target: a.target.clone(),
+                        constant: 0.0,
+                        terms: vec![(crate::names::change_expression(n), 1.0)],
+                    });
                 }
             }
         }

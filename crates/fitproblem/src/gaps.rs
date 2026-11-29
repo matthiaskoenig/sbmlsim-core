@@ -11,7 +11,7 @@
 //! (`change_value`) and the data of every group (an observable which no curve reads, the
 //! weights).
 
-use sbmlsim_scan::{Assigned, Assignment, CompiledFormula, ModelInfo, Plan};
+use sbmlsim_scan::{Assigned, CompiledFormula, ModelInfo, Plan};
 use sbmlsim_stats::python::{python_repr, python_str_list};
 
 use crate::conditions::evaluated_plan;
@@ -141,7 +141,6 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>, options: &crate::Options) -> Vec<Gap>
     }
     gaps.extend(bound_gaps(inputs, options));
     gaps.extend(value_gaps(inputs));
-    gaps.extend(fold_gaps(inputs));
     for g in 0..document.groups.len() {
         let training = inputs.group_training(g);
         if training.is_empty() {
@@ -283,68 +282,6 @@ fn bound_gaps(inputs: &Inputs<'_>, options: &crate::Options) -> Vec<Gap> {
     gaps
 }
 
-/// The assignments of a plan which a parameter of the condition cannot override, by where they
-/// are: the pre-initialization of a steady state and every change (`_held_values`).
-fn held(plan: &Plan) -> Vec<(Assignment, String)> {
-    let mut held = Vec::new();
-    if let Some(steady) = &plan.steady_state {
-        for a in &steady.preinit {
-            held.push((
-                a.clone(),
-                "before the initialization of its steady state".to_string(),
-            ));
-        }
-    }
-    for event in &plan.events {
-        for a in &event.assignments {
-            held.push((a.clone(), format!("at the time {}", number(event.time))));
-        }
-    }
-    held
-}
-
-/// The place of an assignment of a plan, `PlaceKind` of sbmlsim.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Place {
-    Preinit,
-    Change,
-    Other,
-}
-
-/// Every assignment of a plan, where it is and its kind of place (`_plan_formulas`).
-fn places(plan: &Plan) -> Vec<(Assignment, String, Place)> {
-    let mut out: Vec<(Assignment, String, Place)> = plan
-        .preinit
-        .iter()
-        .map(|a| {
-            (
-                a.clone(),
-                "before the initialization".to_string(),
-                Place::Preinit,
-            )
-        })
-        .collect();
-    if let Some(steady) = &plan.steady_state {
-        for a in &steady.preinit {
-            out.push((
-                a.clone(),
-                "before the initialization of its steady state".to_string(),
-                Place::Other,
-            ));
-        }
-    }
-    for event in &plan.events {
-        for a in &event.assignments {
-            out.push((
-                a.clone(),
-                format!("at the time {}", number(event.time)),
-                Place::Change,
-            ));
-        }
-    }
-    out
-}
-
 /// The targets a group reads from the search, sbmlsim's `_free_targets`.
 fn free_targets(inputs: &Inputs<'_>, g: usize) -> Vec<(String, usize)> {
     let targets = inputs.targets();
@@ -360,12 +297,16 @@ fn free_targets(inputs: &Inputs<'_>, g: usize) -> Vec<(String, usize)> {
     }
 }
 
-/// The gaps of the values which follow a parameter, sbmlsim's `_gaps_of_the_values`.
+/// The gaps of the values which follow a parameter, what is left of sbmlsim's
+/// `_gaps_of_the_values`: a formula before the initialization (of the simulation or of its
+/// steady state) which reads a parameter of the fit and is no linear form of them, whose value
+/// a request holds at a number. A linear form is a derived value of the condition, a change of
+/// the target of a parameter reads the value of the parameter from the model of the fit, and a
+/// formula at a change is a form or an expression of the model of the fit, which the engine
+/// evaluates at the change, so none of them is a gap.
 fn value_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
     let document = inputs.document;
-    let targets = inputs.targets();
     let mut gaps = Vec::new();
-    let mut found: Vec<(String, usize, String, usize)> = Vec::new();
     for g in 0..document.groups.len() {
         if inputs.group_training(g).is_empty() {
             continue;
@@ -374,35 +315,23 @@ fn value_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             continue;
         };
         let model = &inputs.infos[inputs.model_of(g)];
-        let formed = crate::conditions::is_formed(&plan, model).unwrap_or(false);
-        let mut held_values = held(&plan);
-        if inputs.groups[g].points.is_some()
-            && let Some(other) = inputs.plan_at_start(g, 2.0, 1.0)
-        {
-            let moved = held(&other);
-            held_values = held_values
-                .into_iter()
-                .zip(moved)
-                .filter(|((a, _), (b, _))| a.value != b.value)
-                .map(|(a, _)| a)
-                .collect();
-        }
-        for (assignment, at) in held_values {
-            if !targets.iter().any(|(t, _)| *t == assignment.target) {
-                continue;
-            }
-            match found.iter_mut().find(|(t, ..)| *t == assignment.target) {
-                Some(entry) => entry.3 += 1,
-                None => found.push((assignment.target.clone(), g, at, 1)),
-            }
-        }
         let free = free_targets(inputs, g);
         let numbers: Vec<(&str, f64)> = plan
             .preinit
             .iter()
             .filter_map(|a| a.number().map(|v| (a.target.as_str(), v)))
             .collect();
-        for (assignment, at, place) in places(&plan) {
+        let steady = plan.steady_state.iter().flat_map(|s| {
+            s.preinit
+                .iter()
+                .map(|a| (a, "before the initialization of its steady state", false))
+        });
+        let places = plan
+            .preinit
+            .iter()
+            .map(|a| (a, "before the initialization", true))
+            .chain(steady);
+        for (assignment, at, main) in places {
             let Assigned::Formula(text) = &assignment.value else {
                 continue;
             };
@@ -418,30 +347,25 @@ fn value_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             if read.is_empty() {
                 continue;
             }
-            if place == Place::Change && formed {
-                continue;
-            }
-            if place == Place::Preinit {
-                let target_of = |s: &str| {
-                    let s = sbmlsim_scan::unescaped(s);
-                    free.iter().find(|(t, _)| *t == s).map(|(_, i)| *i)
-                };
-                let known = |s: &str| {
-                    let s = sbmlsim_scan::unescaped(s);
-                    if free.iter().any(|(t, _)| *t == s) {
-                        return None;
-                    }
-                    if let Some((_, v)) = numbers.iter().rev().find(|(t, _)| *t == s) {
-                        return Some(*v);
-                    }
-                    model
-                        .constant_parameter(&s)
-                        .then(|| model.loaded_value(&s))
-                        .flatten()
-                };
-                if linear_form(formula.node(), &target_of, &known).is_some() {
-                    continue;
+            let target_of = |s: &str| {
+                let s = sbmlsim_scan::unescaped(s);
+                free.iter().find(|(t, _)| *t == s).map(|(_, i)| *i)
+            };
+            let known = |s: &str| {
+                let s = sbmlsim_scan::unescaped(s);
+                if free.iter().any(|(t, _)| *t == s) {
+                    return None;
                 }
+                if main && let Some((_, v)) = numbers.iter().rev().find(|(t, _)| *t == s) {
+                    return Some(*v);
+                }
+                model
+                    .constant_parameter(&s)
+                    .then(|| model.loaded_value(&s))
+                    .flatten()
+            };
+            if linear_form(formula.node(), &target_of, &known).is_some() {
+                continue;
             }
             let names: Vec<String> = read.iter().map(|s| format!("'{s}'")).collect();
             gaps.push(Gap::new(
@@ -457,94 +381,7 @@ fn value_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             ));
         }
     }
-    for (target, g, at, n) in found {
-        let place = if n == 1 {
-            at
-        } else {
-            format!("at {n} values, the first of them {at},")
-        };
-        let pid = &document.parameters[targets.iter().find(|(t, _)| *t == target).unwrap().1].id;
-        gaps.push(Gap::new(
-            "parameter_value",
-            format!(
-                "the parameter '{pid}' writes '{target}', which the simulation of the group {g} \
-                 sets {place} as well: a value of a request of the engine is a number, and the \
-                 parameter of the condition overrides the pre-initialization of the request \
-                 alone, so the value would hold the target where the fit started"
-            ),
-        ));
-    }
     gaps
-}
-
-/// The gaps of the formulas at a change which are folded, sbmlsim's `_gaps_at_the_folds`.
-fn fold_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
-    let document = inputs.document;
-    let targets = inputs.targets();
-    let mut found: Vec<(String, String, usize, f64, Vec<String>, usize)> = Vec::new();
-    for g in 0..document.groups.len() {
-        if inputs.group_training(g).is_empty() {
-            continue;
-        }
-        let Some(plan) = inputs.plan_at_start(g, 1.0, 0.0) else {
-            continue;
-        };
-        let model = &inputs.infos[inputs.model_of(g)];
-        let constants = crate::conditions::Constants::of(&plan);
-        let constant = |s: &str| constants.is(s, model);
-        let formed = crate::conditions::is_formed(&plan, model).unwrap_or(false);
-        for event in &plan.events {
-            for a in &event.assignments {
-                let Assigned::Formula(text) = &a.value else {
-                    continue;
-                };
-                let Ok(formula) = CompiledFormula::new(text) else {
-                    continue;
-                };
-                let mut read: Vec<String> = formula
-                    .symbols()
-                    .iter()
-                    .filter(|s| !constant(s) && !targets.iter().any(|(t, _)| t == *s))
-                    .cloned()
-                    .collect();
-                read.sort();
-                if read.is_empty() || formed {
-                    continue;
-                }
-                match found
-                    .iter_mut()
-                    .find(|(t, f, ..)| *t == a.target && f == text)
-                {
-                    Some(entry) => entry.5 += 1,
-                    None => found.push((a.target.clone(), text.clone(), g, event.time, read, 1)),
-                }
-            }
-        }
-    }
-    found
-        .into_iter()
-        .map(|(target, formula, g, time, read, n)| {
-            let at = if n == 1 {
-                format!("at the time {}", number(time))
-            } else {
-                format!(
-                    "at {n} changes, the first of the group {g} at the time {},",
-                    number(time)
-                )
-            };
-            let names: Vec<String> = read.iter().map(|s| format!("'{s}'")).collect();
-            Gap::new(
-                "change_value",
-                format!(
-                    "the simulation of the group {g} sets '{target}' {at} to '{formula}', which \
-                     reads {} of its simulation: the executor folds such a formula into the \
-                     number it has where the request was built, which would hold the change \
-                     there",
-                    names.join(", ")
-                ),
-            )
-        })
-        .collect()
 }
 
 /// The gaps of a group and of its training data, sbmlsim's `_gaps_of_a_group`.

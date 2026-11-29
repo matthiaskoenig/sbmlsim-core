@@ -14,7 +14,7 @@ use sbmlsim_fit::{
 use sbmlsim_sbml::Document;
 use sbmlsim_scan::ModelInfo;
 
-use crate::conditions::{Constants, derived_of, evaluated_plan, request_of};
+use crate::conditions::{Constants, derived_of, evaluated_plan, held_changes, hold, request_of};
 use crate::curves::{column_of, curve_of, dimension_curve, observable_column, reduced_curve};
 use crate::document::{FitProblem, Kind};
 use crate::entities::{Entities, Symbols, add_formula, add_observable, add_scaled_formula};
@@ -592,6 +592,10 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
     // the condition of every group and point, and the curves of a group which keeps its
     // output on the plan of every point
     let mut of_point: Vec<(usize, usize, String)> = Vec::new();
+    // per model, the formulas at a change the engine evaluates as expressions of the model of
+    // the fit, and the constants which hold the value of a parameter a change sets
+    let mut expressions: Vec<Vec<String>> = vec![Vec::new(); document.models.len()];
+    let mut holders: Vec<Vec<String>> = vec![Vec::new(); document.models.len()];
     let mut reduced: Vec<(usize, usize, KeptGroup)> = Vec::new();
     for (g, group) in document.groups.iter().enumerate() {
         let selected = selected_of(resolved, g, of);
@@ -629,7 +633,13 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
             let with_point = gp.points.as_ref().map(|p| (p, point));
             let plan = evaluated_plan(&gp.plan, group, &starts, with_point, gp.end, model)?;
             let constants = Constants::of(&plan);
-            let (plan, derived) = derived_of(&plan, &free, model)?;
+            let (plan, mut derived) = derived_of(&plan, &free, model)?;
+            let timed = gp
+                .points
+                .as_ref()
+                .map(|p| p.values(point).timed)
+                .unwrap_or_default();
+            let held = held_changes(&gp.plan, &free, &timed);
             let selections = match &gp.kept {
                 None => selections_of(resolved, g, &selected, &parts),
                 Some(_) => {
@@ -640,7 +650,21 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
                 }
             };
             let id = condition_id(resolved, g, selected[0], gp.points.as_ref().map(|_| point));
-            let request = request_of(&plan, model, &selections, &group.scan.settings, &constants)?;
+            let mut request = request_of(
+                &plan,
+                model,
+                &selections,
+                &group.scan.settings,
+                &constants,
+                &free,
+                &mut expressions[at],
+            )?;
+            for holder in hold(&mut request, &held) {
+                if !holders[at].contains(&holder.target) {
+                    holders[at].push(holder.target.clone());
+                }
+                derived.push(holder);
+            }
             let pinned: Vec<PinnedRequest> = match &gp.points {
                 None => Vec::new(),
                 Some(p) => {
@@ -703,7 +727,20 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
         .iter()
         .enumerate()
         .map(|(at, id)| {
-            let entities = entities_of(resolved, at, of, &parts)?;
+            let mut entities = entities_of(resolved, at, of, &parts)?;
+            let symbols = Symbols::new(&resolved.sbml[at]);
+            for (n, text) in expressions[at].iter().enumerate() {
+                add_formula(
+                    &crate::names::change_expression(n),
+                    text,
+                    &symbols,
+                    &mut entities,
+                    &[],
+                )?;
+            }
+            for holder in &holders[at] {
+                entities.constants.push((holder.clone(), 0.0));
+            }
             let written = crate::entities::with_entities(&resolved.sbml[at], &entities)?;
             Ok(FitModel {
                 id: id.clone(),
