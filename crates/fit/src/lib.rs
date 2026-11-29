@@ -75,7 +75,7 @@ mod walk;
 pub use ask::{Ask, Asking};
 #[cfg(feature = "native")]
 pub use contract::{
-    FitAnswer, FittedParameter, OnRun, RunAnswer, fit, fit_models, fit_reporting,
+    FAILED_RUN, FitAnswer, FittedParameter, OnRun, RunAnswer, fit, fit_models, fit_reporting,
     fit_reporting_models, fit_reporting_models_hosted, fit_reporting_models_observed,
     fit_reporting_problem, fit_reporting_runs, fit_with, problem_of, problem_of_models,
     problem_of_models_hosted, problem_of_models_observed,

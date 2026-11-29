@@ -102,7 +102,17 @@ pub struct RunAnswer {
     pub jacobian: JacobianChoice,
     /// The time it took.
     pub seconds: f64,
+    /// Why the run failed, for a run of the status [`FAILED_RUN`]: the error of its optimizer
+    /// or of its evaluations, e.g. a function of the host which raised; absent for every run
+    /// which ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
+
+/// The status of a run which failed with an error of its own, see [`fit_reporting_runs`]: a
+/// status which is no convergence ([`crate::CONVERGED`]), whose run carries the error as its
+/// `message`.
+pub const FAILED_RUN: &str = "Failed";
 
 /// Runs a fit of the contract `fit/1` against a model and answers what it found.
 ///
@@ -352,9 +362,18 @@ pub fn fit_reporting_problem(
 /// position of the start, so a run is the one it is in the whole fit; the positions of the
 /// starts when it is empty.
 ///
+/// An error of one run, of its optimizer or of the evaluations it asked for (e.g. a function
+/// of the host which raised), fails that run alone, as a run of a fit of sbmlsim does: the run
+/// is answered and reported with the status [`FAILED_RUN`], its start as its values, an
+/// infinite cost and the error as its `message`, and the other runs go on. The best run is the
+/// lowest cost of the runs which did not fail; a fit whose every run failed answers with the
+/// first of them, and refuses an identifiability of its optimum, which it has none of.
+///
 /// # Errors
 ///
-/// As [`fit_reporting_problem`], and for `runs` which are not one per start.
+/// As [`fit_reporting_problem`] for what is no error of a run (the request, the optimizer, the
+/// starts), for `runs` which are not one per start, and for an identifiability of a fit whose
+/// every run failed.
 pub fn fit_reporting_runs(
     problem: &Problem,
     request: &FitRequest,
@@ -391,43 +410,61 @@ pub fn fit_reporting_runs(
     // the batch: a start whose evaluation fans fewer conditions out than the pool has threads
     // leaves them to the starts beside it. A fit which was stopped before a start began runs
     // none of it, as a sequence of them would have left it out.
-    let fits: Vec<Option<Result<(Fit, RunAnswer), FitError>>> = problem.install(|| {
+    let fits: Vec<Option<(Option<Fit>, RunAnswer)>> = problem.install(|| {
         starts
             .par_iter()
             .enumerate()
             .map(|(index, start)| {
                 (!stop.stopped()).then(|| {
+                    let began = std::time::Instant::now();
                     // the run of every start is its own: an evolution draws from the stream of
                     // its run
-                    let fit = crate::optimize::run(
+                    let (fit, run) = match crate::optimize::run(
                         problem,
                         &request.optimizer,
                         &start.point,
                         stop,
                         run_of(index),
-                    )?;
-                    let run = answer_of(start, &fit, problem.jacobian_of());
+                    ) {
+                        Ok(fit) => {
+                            let run = answer_of(start, &fit, problem.jacobian_of());
+                            (Some(fit), run)
+                        }
+                        // an error of the run fails it alone
+                        Err(error) => (
+                            None,
+                            failed_run(
+                                start,
+                                &error,
+                                problem.jacobian_of(),
+                                began.elapsed().as_secs_f64(),
+                            ),
+                        ),
+                    };
                     // the run is reported where it finished, before the starts beside it
                     // finished, which is what a caller of a long fit follows it by
                     if let Some(on_run) = on_run {
                         on_run(run_of(index) as usize, &run);
                     }
-                    Ok((fit, run))
+                    (fit, run)
                 })
             })
             .collect()
     });
     let mut runs: Vec<RunAnswer> = Vec::with_capacity(starts.len());
     let mut best: Option<Fit> = None;
-    for fit in fits {
-        let Some(fit) = fit else { continue };
-        let (fit, run) = fit?;
+    for (fit, run) in fits.into_iter().flatten() {
         runs.push(run);
-        if best.as_ref().is_none_or(|best| fit.cost < best.cost) {
+        if let Some(fit) = fit
+            && best.as_ref().is_none_or(|best| fit.cost < best.cost)
+        {
             best = Some(fit);
         }
     }
-    let best = best.ok_or_else(|| FitError::Request("has no start to run".to_string()))?;
+    let Some(best) = best else {
+        let ran = began.elapsed().as_secs_f64();
+        return every_run_failed(request, problem, before, ran, runs);
+    };
     let ran = began.elapsed().as_secs_f64();
     // how well the data determines the optimum of the best run, when the fit asks for it
     let (walked, information) = match &request.identifiability {
@@ -508,6 +545,78 @@ fn which_of(analysis: &Identifiability, problem: &Problem) -> Result<Vec<usize>,
 /// The starts of a fit, the values of its parameters as given and the point of the search
 /// space of every one of them; the start of the parameters themselves when the request gives
 /// none.
+/// The answer of a run which failed with an error of its own: it stays at its start, with an
+/// infinite cost and the error as its message.
+fn failed_run(
+    start: &Start,
+    error: &FitError,
+    jacobian: JacobianChoice,
+    seconds: f64,
+) -> RunAnswer {
+    RunAnswer {
+        start: start.values.clone(),
+        values: start.values.clone(),
+        cost: f64::INFINITY,
+        status: FAILED_RUN.to_string(),
+        polish_status: None,
+        iterations: 0,
+        evaluations: 0,
+        jacobians: 0,
+        jacobian,
+        seconds,
+        message: Some(error.to_string()),
+    }
+}
+
+/// The answer of a fit whose every run failed, see [`fit_reporting_runs`]: the first run is
+/// its optimum, without residuals, and an identifiability of that optimum is refused.
+fn every_run_failed(
+    request: &FitRequest,
+    problem: &Problem,
+    before: u64,
+    seconds: f64,
+    runs: Vec<RunAnswer>,
+) -> Result<FitAnswer, FitError> {
+    let Some(first) = runs.first() else {
+        return Err(FitError::Request("has no start to run".to_string()));
+    };
+    if request.identifiability.is_some() {
+        return Err(FitError::Request(format!(
+            "asks for the identifiability of its optimum, and every run of it failed: {}",
+            first.message.as_deref().unwrap_or(FAILED_RUN)
+        )));
+    }
+    let points = problem.start_points(std::slice::from_ref(&first.start))?;
+    let x = points.into_iter().next().unwrap_or_default();
+    Ok(FitAnswer {
+        contract: FIT_CONTRACT.to_string(),
+        status: FAILED_RUN.to_string(),
+        polish_status: None,
+        cost: f64::INFINITY,
+        parameters: request
+            .parameters
+            .iter()
+            .zip(first.values.iter())
+            .zip(x.iter())
+            .map(|((parameter, value), x)| FittedParameter {
+                id: parameter.id.clone(),
+                value: *value,
+                x: *x,
+            })
+            .collect(),
+        iterations: 0,
+        evaluations: 0,
+        jacobians: 0,
+        simulations: problem.simulations() - before,
+        jacobian: problem.jacobian_of(),
+        seconds,
+        residuals: Vec::new(),
+        runs,
+        profiles: Vec::new(),
+        fisher: None,
+    })
+}
+
 /// The answer of a run of a fit: where it started, where it ended and what it took.
 fn answer_of(start: &Start, fit: &Fit, jacobian: JacobianChoice) -> RunAnswer {
     RunAnswer {
@@ -521,6 +630,7 @@ fn answer_of(start: &Start, fit: &Fit, jacobian: JacobianChoice) -> RunAnswer {
         jacobians: fit.jacobians,
         jacobian,
         seconds: fit.seconds,
+        message: None,
     }
 }
 

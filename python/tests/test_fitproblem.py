@@ -784,6 +784,36 @@ def test_a_failure_of_the_host_of_derived_values_fails_its_point() -> None:
     assert problem.cost_many(x)[1] == math.inf
 
 
+def test_a_run_whose_host_raises_fails_alone() -> None:
+    """An exception of a host hook fails its run, reported with its message; the rest go on."""
+    record = _record("gap_derived")
+    armed = {"raise": False}
+
+    def derive(question: Mapping[str, Any]) -> dict[str, Any]:
+        if armed["raise"]:
+            armed["raise"] = False
+            raise RuntimeError("the hook of the test raised")
+        return _derive(question)
+
+    problem = fitproblem.document_problem(
+        record["problem"]["problem"], _models(record), threads=1, derive=derive
+    )
+    armed["raise"] = True
+    reported: dict[int, Mapping[str, Any]] = {}
+    answer = problem.fit(
+        seed=3, size=3, on_run=lambda k, run: reported.__setitem__(k, run)
+    )
+    assert sorted(reported) == [0, 1, 2]
+    failed = answer["runs"][0]
+    assert failed["status"] == "Failed"
+    assert failed["cost"] == math.inf
+    assert "the hook of the test raised" in failed["message"]
+    assert reported[0]["status"] == "Failed"
+    assert all("message" not in run for run in answer["runs"][1:])
+    assert math.isfinite(answer["cost"])
+    assert "Failed" not in sbmlsim_core.FIT_CONVERGED
+
+
 def test_the_curves_of_a_report_and_a_subject_of_a_document_problem() -> None:
     record = _record("toy_decay")
     problem = _document_problem("toy_decay")

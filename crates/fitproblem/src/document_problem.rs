@@ -1180,6 +1180,18 @@ impl DocumentProblem {
         };
         let identifiability = match identifiability {
             None => None,
+            // a fit whose every run failed has no optimum to analyse
+            Some(_) if fit.status == sbmlsim_fit::FAILED_RUN => {
+                return Err(DocumentFitError::Analyses(FitProblemError::analysis(
+                    format!(
+                        "The analyses of the optimum of the fit: every run of the fit failed, {}",
+                        fit.runs
+                            .first()
+                            .and_then(|run| run.message.as_deref())
+                            .unwrap_or(sbmlsim_fit::FAILED_RUN)
+                    ),
+                )));
+            }
             Some(request) => {
                 let values: Vec<f64> = fit.parameters.iter().map(|p| p.value).collect();
                 Some(

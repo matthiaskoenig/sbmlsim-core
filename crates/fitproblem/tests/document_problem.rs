@@ -1064,3 +1064,84 @@ fn the_runs_of_some_indices_are_the_runs_of_the_whole_fit() {
     ))
     .unwrap();
 }
+
+/// An error of one run fails that run alone: a function of the host which fails at the first
+/// evaluation of the first run (one thread, the runs in their order) fails it with its message,
+/// reported with its index and its start, and the other runs go on to the optimum, which is
+/// the best of them; a fit whose every run fails answers with them and refuses the analyses
+/// of an optimum it has not.
+#[test]
+fn a_run_whose_host_fails_fails_alone_and_the_others_go_on() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use sbmlsim_fitproblem::FitOptions;
+    let case = Case::read("gap_derived");
+    let document = case.document();
+    let inputs = case.models();
+    let built = build(&document, &inputs).unwrap();
+    let armed = Arc::new(AtomicBool::new(false));
+    let failures = Arc::new(AtomicUsize::new(0));
+    let always = Arc::new(AtomicBool::new(false));
+    let (armed_host, failures_host, always_host) = (
+        Arc::clone(&armed),
+        Arc::clone(&failures),
+        Arc::clone(&always),
+    );
+    let problem = DocumentProblem::new(
+        &document,
+        &inputs,
+        loaded(&built.cost),
+        built.evaluation.as_ref().ok().map(loaded),
+        Some(1),
+        None,
+        Some(Arc::new(move |question: &DeriveQuestion| {
+            if always_host.load(Ordering::SeqCst) || armed_host.swap(false, Ordering::SeqCst) {
+                failures_host.fetch_add(1, Ordering::SeqCst);
+                return Err("the hook of the test raised".to_string());
+            }
+            derive(question)
+        })),
+    )
+    .unwrap();
+    let options: FitOptions =
+        serde_json::from_value(serde_json::json!({"seed": 3, "size": 3})).unwrap();
+    let reported = Mutex::new(Vec::new());
+    let report = |index: usize, run: &sbmlsim_fit::RunAnswer| {
+        reported.lock().unwrap().push((index, run.status.clone()));
+    };
+    armed.store(true, Ordering::SeqCst);
+    let stop = sbmlsim_fit::Stop::new();
+    let fit = problem.fit(&options, &stop, Some(&report), None).unwrap();
+    assert_eq!(failures.load(Ordering::SeqCst), 1);
+    let failed = &fit.fit.runs[0];
+    assert_eq!(failed.status, sbmlsim_fit::FAILED_RUN);
+    assert!(failed.cost.is_infinite());
+    assert_eq!(failed.values, failed.start);
+    let message = failed.message.as_deref().unwrap();
+    assert!(message.contains("the hook of the test raised"), "{message}");
+    assert!(
+        fit.fit.runs[1..]
+            .iter()
+            .all(|run| run.status != sbmlsim_fit::FAILED_RUN)
+    );
+    assert!(fit.fit.runs[1..].iter().all(|run| run.message.is_none()));
+    assert!(fit.fit.cost.is_finite());
+    let mut reported = reported.into_inner().unwrap();
+    reported.sort();
+    assert_eq!(reported[0], (0, sbmlsim_fit::FAILED_RUN.to_string()));
+    assert_eq!(reported.len(), 3);
+    // every run fails: the fit answers with its runs, and an optimum it has not is no analysis
+    always.store(true, Ordering::SeqCst);
+    let fit = problem.fit(&options, &stop, None, None).unwrap();
+    assert_eq!(fit.fit.status, sbmlsim_fit::FAILED_RUN);
+    assert!(fit.fit.cost.is_infinite());
+    assert!(
+        fit.fit
+            .runs
+            .iter()
+            .all(|run| run.status == sbmlsim_fit::FAILED_RUN)
+    );
+    let analyses: sbmlsim_fitproblem::analyses::AnalysisRequest =
+        serde_json::from_value(serde_json::json!({"metrics": true})).unwrap();
+    assert!(problem.fit(&options, &stop, None, Some(&analyses)).is_err());
+}
