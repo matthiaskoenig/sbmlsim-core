@@ -47,6 +47,7 @@ fn curve() -> Curve {
 
 fn definition() -> Definition {
     Definition {
+        loss: None,
         jacobian: Default::default(),
         priors: Vec::new(),
         prior_correlation: None,

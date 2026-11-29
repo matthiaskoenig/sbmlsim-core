@@ -299,20 +299,19 @@ test("a fit of a Custom observable asks the page for its values", async () => {
       `${done.residuals[0]} != ${want}`,
     );
   }
-  // what the fit of a page does not run is refused, not dropped: a loss, starts and an
-  // identifiability
-  for (const [field, value, words] of [
-    ["loss", "soft_l1", /the loss function 'soft_l1'/],
-    ["starts", [[10]], /carries 1 starts/],
-    ["identifiability", { fisher: true }, /an identifiability/],
-  ]) {
-    const request = { ...built.cost.request, [field]: value };
-    await assert.rejects(
-      fit(request, { ...options, simulate, observe: observeFixtures }),
-      (error) => error instanceof FitProblemError && error.kind === "fit" && words.test(error.message),
-      field,
-    );
-  }
+  // a fit of a loss and of several starts runs every start, and gives the best of them
+  const several = { ...built.cost.request, loss: "cauchy", starts: [[10], problem.points[1].x] };
+  several.optimizer = { ...(several.optimizer ?? {}), max_iterations: 2 };
+  const runs = await fit(several, { ...options, simulate, observe: observeFixtures });
+  assert.equal(runs.runs.length, 2);
+  assert.equal(runs.cost, Math.min(...runs.runs.map((run) => run.cost)));
+  // what the fit of a page does not run is refused, not dropped: an identifiability
+  const identifiability = { ...built.cost.request, identifiability: { fisher: true } };
+  await assert.rejects(
+    fit(identifiability, { ...options, simulate, observe: observeFixtures }),
+    (error) =>
+      error instanceof FitProblemError && error.kind === "fit" && /an identifiability/.test(error.message),
+  );
   // a fit of observables of the host without an observe function is refused
   await assert.rejects(
     fit(built.cost.request, { ...options, simulate }),

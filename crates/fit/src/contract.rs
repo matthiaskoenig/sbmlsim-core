@@ -277,7 +277,6 @@ pub fn fit_reporting_models_observed(
     on_run: Option<OnRun<'_>>,
     observe: Option<Arc<Observe>>,
 ) -> Result<FitAnswer, FitError> {
-    crate::definition::check_loss(request)?;
     let problem = problem_of_models_observed(request, models, threads, observe)?;
     let starts = starts_of(request, &problem)?;
     let began = std::time::Instant::now();
@@ -291,7 +290,15 @@ pub fn fit_reporting_models_observed(
             .enumerate()
             .map(|(index, start)| {
                 (!stop.stopped()).then(|| {
-                    let fit = problem.optimize_with(&request.optimizer, &start.point, stop)?;
+                    // the run of every start is its own: an evolution draws from the stream of
+                    // its run
+                    let fit = crate::optimize::run(
+                        &problem,
+                        &request.optimizer,
+                        &start.point,
+                        stop,
+                        index as u64,
+                    )?;
                     let run = answer_of(start, &fit, problem.jacobian_of());
                     // the run is reported where it finished, before the starts beside it
                     // finished, which is what a caller of a long fit follows it by
@@ -409,6 +416,7 @@ fn answer_of(start: &Start, fit: &Fit, jacobian: JacobianChoice) -> RunAnswer {
 }
 
 fn starts_of(request: &FitRequest, problem: &Problem) -> Result<Vec<Start>, FitError> {
+    let points = problem.start_points(&request.starts)?;
     if request.starts.is_empty() {
         return Ok(vec![Start {
             values: problem
@@ -416,34 +424,19 @@ fn starts_of(request: &FitRequest, problem: &Problem) -> Result<Vec<Start>, FitE
                 .iter()
                 .map(|parameter| parameter.start)
                 .collect(),
-            point: problem.start(),
+            point: points
+                .into_iter()
+                .next()
+                .expect("the start of the parameters"),
         }]);
     }
-    let parameters = problem.parameters();
-    let mut starts = Vec::with_capacity(request.starts.len());
-    for (at, start) in request.starts.iter().enumerate() {
-        if start.len() != parameters.len() {
-            return Err(FitError::Request(format!(
-                "has the start {at} of {} values and {} parameters",
-                start.len(),
-                parameters.len()
-            )));
-        }
-        let mut point = Vec::with_capacity(start.len());
-        for (parameter, value) in parameters.iter().zip(start.iter()) {
-            if !value.is_finite() || *value < parameter.lower || *value > parameter.upper {
-                return Err(FitError::Request(format!(
-                    "has the start {at}, which sets '{}' to {value}, outside its bounds \
-                     [{}, {}]",
-                    parameter.id, parameter.lower, parameter.upper
-                )));
-            }
-            point.push(parameter.scale.to_search(*value));
-        }
-        starts.push(Start {
-            values: start.clone(),
+    Ok(request
+        .starts
+        .iter()
+        .zip(points)
+        .map(|(values, point)| Start {
+            values: values.clone(),
             point,
-        });
-    }
-    Ok(starts)
+        })
+        .collect())
 }

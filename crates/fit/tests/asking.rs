@@ -50,7 +50,7 @@ fn batch(settings: &Settings) -> Fit {
 /// The fit driven ask/tell, from the definition, which it resolves itself.
 fn asked(settings: &Settings) -> (Fit, usize) {
     let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
-    drive(Asking::open(opening, settings.clone()))
+    drive(Asking::open(opening, settings.clone(), Vec::new()))
 }
 
 fn assert_same(batch: &Fit, asked: &Fit) {
@@ -139,7 +139,7 @@ fn a_fit_of_a_resolved_problem_starts_where_it_is_told() {
 #[test]
 fn a_fit_which_is_stopped_answers_with_the_point_it_reached() {
     let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
-    let mut asking = Asking::open(opening, Settings::default());
+    let mut asking = Asking::open(opening, Settings::default(), Vec::new());
     let mut asks = 0;
     let fit = loop {
         match asking.ask().unwrap() {
@@ -161,7 +161,7 @@ fn a_fit_which_is_stopped_answers_with_the_point_it_reached() {
 /// A fit whose start is told, up to its first evaluation.
 fn at_the_first_evaluation() -> (Asking, Vec<Simulation>) {
     let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
-    let mut asking = Asking::open(opening, Settings::default());
+    let mut asking = Asking::open(opening, Settings::default(), Vec::new());
     let Ask::Simulate(start) = asking.ask().unwrap() else {
         panic!("the start is asked for first");
     };
@@ -226,7 +226,7 @@ fn a_stopped_fit_of_an_optimizer_which_runs_again_from_its_start_keeps_its_steps
     };
     let (full, _) = asked(&settings);
     let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
-    let mut asking = Asking::open(opening, settings);
+    let mut asking = Asking::open(opening, settings, Vec::new());
     let mut asks = 0;
     let fit = loop {
         match asking.ask().unwrap() {

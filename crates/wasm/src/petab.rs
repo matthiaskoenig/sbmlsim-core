@@ -370,7 +370,7 @@ pub fn fit_open(handle: usize, input: &[u8]) -> Result<String, String> {
         let models: Vec<String> = plan.models.iter().map(|model| model.id.clone()).collect();
         let opening = Opening::new(definition, &models).map_err(|err| err.to_string())?;
         Ok((
-            Asking::open(opening, plan.fit_settings(&request.settings)),
+            Asking::open(opening, plan.fit_settings(&request.settings), Vec::new()),
             offset,
         ))
     })?;

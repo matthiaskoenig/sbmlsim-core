@@ -94,6 +94,7 @@ fn curve() -> Curve {
 /// The fit of `k` over the points of the scan.
 fn definition(start: f64, jacobian: JacobianChoice) -> Definition {
     Definition {
+        loss: None,
         jacobian,
         priors: Vec::new(),
         prior_correlation: None,
@@ -333,6 +334,7 @@ fn pinned(pin: f64, jacobian: JacobianChoice) -> Definition {
         dimension: None,
     };
     Definition {
+        loss: None,
         jacobian,
         priors: Vec::new(),
         prior_correlation: None,
@@ -460,7 +462,8 @@ fn a_request_carries_a_curve_over_a_dimension_and_a_pin() {
             "curve.dimension",
             "condition.pinned",
             "curve.baseline",
-            "derived.expression"
+            "derived.expression",
+            "loss"
         ]
     );
 }

@@ -9,7 +9,7 @@
 
 mod support;
 
-use sbmlsim_fitproblem::{ErrorKind, Options, build, build_with, loss};
+use sbmlsim_fitproblem::{ErrorKind, Options, build, build_with};
 use support::{Case, Fate, cases, fate};
 
 fn check(name: &str) -> Result<(), String> {
@@ -361,7 +361,8 @@ fn lifted(name: &str) -> Result<usize, String> {
         let want: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
         let got = residuals(&built.cost, &point_of(&document, &x))?;
         for (r, &row) in built.cost.rows.iter().enumerate() {
-            let got = loss(document.settings.loss_function, got[r]);
+            // the engine applies the loss of the request itself
+            let got = got[r];
             compared += 1;
             if !close(got, want[row]) {
                 found.push(format!("point {p} row {r}: {got} != {}", want[row]));
@@ -443,21 +444,32 @@ fn a_correlated_prior_of_a_unit_factor_is_refused() {
 }
 
 #[test]
-fn a_lifted_loss_is_carried_by_the_request_and_refused_by_the_fit_of_the_engine() {
-    use support::engine::loaded;
+fn a_lifted_loss_is_carried_by_the_request_and_applied_by_the_fit_of_the_engine() {
+    use support::engine::{close, loaded, point_of, residuals};
     let case = Case::read("gap_loss_function");
+    let document = case.document();
     let lifted = Options { optimizer: true };
-    let built = build_with(&case.document(), &case.models(), &lifted).unwrap();
+    let built = build_with(&document, &case.models(), &lifted).unwrap();
     assert_eq!(built.cost.request.loss.as_deref(), Some("soft_l1"));
-    let err = sbmlsim_fit::fit_models(
-        &built.cost.request,
+    // the residuals of the engine are the ones through the loss, sbmlsim's
+    let point = &case.problem()["points"][0];
+    let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
+    let want: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
+    let got = residuals(&built.cost, &point_of(&document, &x)).unwrap();
+    for (r, &row) in built.cost.rows.iter().enumerate() {
+        assert!(close(got[r], want[row]), "row {r}: {} != {}", got[r], want[row]);
+    }
+    let mut request = built.cost.request.clone();
+    request.optimizer.max_iterations = 2;
+    let answer = sbmlsim_fit::fit_models(
+        &request,
         loaded(&built.cost),
         Some(1),
         &sbmlsim_fit::Stop::new(),
     )
-    .unwrap_err()
-    .to_string();
-    assert!(err.contains("the loss function 'soft_l1'"), "{err}");
+    .unwrap();
+    let cost = 0.5 * answer.residuals.iter().map(|r| r * r).sum::<f64>();
+    assert!((answer.cost - cost).abs() <= 1e-12 * cost, "{} {cost}", answer.cost);
     // a bound which is not finite carries no loss
     let case = Case::read("gap_parameter_bounds");
     let built = build_with(&case.document(), &case.models(), &lifted).unwrap();
@@ -547,7 +559,7 @@ fn a_fit_of_a_custom_observable_asks_its_host_in_a_round_of_its_own() {
     let ids: Vec<String> = models.iter().map(|(id, _)| id.clone()).collect();
     let opening =
         sbmlsim_fit::Opening::new(sbmlsim_fit::definition(&request).unwrap(), &ids).unwrap();
-    let mut asking = Asking::open(opening, settings);
+    let mut asking = Asking::open(opening, settings, Vec::new());
     let mut rounds = 0;
     let got = loop {
         match asking.ask().unwrap() {

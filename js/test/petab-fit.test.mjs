@@ -26,7 +26,7 @@ import { ROOT, cli, compilerWasm, loaderRuntime, nodeWorker } from "./helpers.mj
 const SUITE_COMMIT = "d09985e7bb03280b461599a24337137533d931e2";
 
 /** The statuses of a fit which stopped at a tolerance of its step or of its cost. */
-const CONVERGED = /^Relative(Cost|Param)Tolerance$/;
+const CONVERGED = /^Relative(Cost|Param|CostAndParam)Tolerance$/;
 
 /**
  * The cases of the PEtab test suite whose objective has no minimum: the noise of their

@@ -360,6 +360,7 @@ impl Plan {
             jacobian: JacobianChoice::Auto,
             priors,
             prior_correlation: None,
+            loss: None,
         })
     }
 }

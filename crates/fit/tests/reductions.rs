@@ -112,6 +112,7 @@ fn definition(start: f64, output: Output, jacobian: JacobianChoice) -> Definitio
     let mut condition = request();
     condition.output = output;
     Definition {
+        loss: None,
         jacobian,
         priors: Vec::new(),
         prior_correlation: None,

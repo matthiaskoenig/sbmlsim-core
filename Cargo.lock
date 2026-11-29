@@ -2724,6 +2724,8 @@ dependencies = [
  "sbmlsim-batch",
  "sbmlsim-compiler",
  "sbmlsim-host",
+ "sbmlsim-sensitivity",
+ "sbmlsim-stats",
  "sbmlsim-timecourse",
  "serde",
  "serde_json",

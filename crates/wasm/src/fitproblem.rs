@@ -24,12 +24,15 @@
 //!
 //! - `fitproblem_fit_open` of `{"request": <fit/1>, "models": [<id>, ...]}` (the ids of the
 //!   models in the order of the indices of the simulations the fit asks for, `["model"]` for a
-//!   fit of one model): 1 and `{"fit": handle}`; a request with a loss function other than the
-//!   linear one, with `starts` or with an `identifiability` is refused (kind `fit`);
+//!   fit of one model): 1 and `{"fit": handle}`; the fit runs from every start of the request
+//!   (the start of its parameters without) with the optimizer and the loss of the request, and a
+//!   request with an `identifiability` is refused (kind `fit`), which the fit of a page does not
+//!   compute;
 //! - `fitproblem_fit_ask` of the handle: 1 and `{"simulate": [{"model": k, "request": {...}}]}`,
 //!   the requests of `simulation/1` the optimizer needs, `{"observe": question}`, the question
 //!   of the observables of the host of the simulations told last as `scan_ask` writes it (its
-//!   numbers the bytes of the second buffer), or `{"done": {...}}`, the fit;
+//!   numbers the bytes of the second buffer), or `{"done": {...}}`, the fit: the best of its
+//!   runs, the first of the lowest cost, with `runs`, every run in the order of its starts;
 //! - `fitproblem_fit_tell` of the handle, `{"results": [...]}` (the shape of a table or
 //!   `{"error", "kind"}` per simulation) and the values of the tables as the bytes of their
 //!   `f64`s, as `petab_fit_tell` takes them;
@@ -272,22 +275,13 @@ fn with_fit<T>(
 }
 
 /// Opens a fit of a request `fit/1`: its definition against the ids of its models, with the
-/// optimizer of the request, from the start of its parameters; the first ask is the
-/// simulations of its conditions at the start. A request whose fit the page would not run as it
-/// says is refused: a loss function other than the linear one (as the fit of the engine refuses
-/// it), its `starts` and its `identifiability`.
+/// optimizer of the request, from every start of the request; the first ask is the simulations
+/// of its conditions at the start. A request whose fit the page would not run as it says is
+/// refused: its `identifiability`, which the fit of a page does not compute.
 fn fit_open(input: &[u8]) -> Result<String, String> {
     let input: FitOpen =
         serde_json::from_slice(input).map_err(|err| failure("TypeError", err.to_string(), &[]))?;
     let request = &input.request;
-    sbmlsim_fit::check_loss(request).map_err(fit_failure)?;
-    if !request.starts.is_empty() {
-        return Err(fit_failure(format!(
-            "the request carries {} starts, which the fit of a page does not run: it fits from \
-             the start of the parameters",
-            request.starts.len()
-        )));
-    }
     if request.identifiability.is_some() {
         return Err(fit_failure(
             "the request carries an identifiability, which the fit of a page does not compute",
@@ -295,7 +289,11 @@ fn fit_open(input: &[u8]) -> Result<String, String> {
     }
     let definition = sbmlsim_fit::definition(request).map_err(fit_failure)?;
     let opening = Opening::new(definition, &input.models).map_err(fit_failure)?;
-    let asking = Asking::open(opening, input.request.optimizer.clone());
+    let asking = Asking::open(
+        opening,
+        input.request.optimizer.clone(),
+        input.request.starts.clone(),
+    );
     let fit = FITS.with(|fits| {
         let mut fits = fits.borrow_mut();
         fits.push(Some(asking));
@@ -321,17 +319,39 @@ fn fit_ask(fit: usize) -> Result<(String, Vec<u8>), String> {
             Ask::Observe(question) => {
                 json!({ "observe": crate::host::question_json(&question, &mut values) })
             }
-            Ask::Done(fit) => json!({
-                "done": {
-                    "x": fit.values.iter().copied().map(number).collect::<Vec<_>>(),
-                    "cost": number(fit.cost),
-                    "residuals": fit.residuals.iter().copied().map(number).collect::<Vec<Value>>(),
-                    "iterations": fit.iterations,
-                    "evaluations": fit.evaluations,
-                    "jacobians": fit.jacobians,
-                    "status": fit.status,
-                }
-            }),
+            Ask::Done(fit) => {
+                let runs: Vec<Value> = asking
+                    .runs()
+                    .iter()
+                    .map(|run| {
+                        json!({
+                            "x": run.values.iter().copied().map(number).collect::<Vec<_>>(),
+                            "cost": number(run.cost),
+                            "iterations": run.iterations,
+                            "evaluations": run.evaluations,
+                            "jacobians": run.jacobians,
+                            "status": run.status,
+                        })
+                    })
+                    .collect();
+                json!({
+                    "done": {
+                        "x": fit.values.iter().copied().map(number).collect::<Vec<_>>(),
+                        "cost": number(fit.cost),
+                        "residuals": fit
+                            .residuals
+                            .iter()
+                            .copied()
+                            .map(number)
+                            .collect::<Vec<Value>>(),
+                        "iterations": fit.iterations,
+                        "evaluations": fit.evaluations,
+                        "jacobians": fit.jacobians,
+                        "status": fit.status,
+                        "runs": runs,
+                    }
+                })
+            }
         };
         Ok((answer.to_string(), values))
     })

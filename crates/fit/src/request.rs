@@ -40,12 +40,15 @@ pub const FIT_CONTRACT: &str = "fit/1";
 /// - `"curve.baseline"`: a curve whose residuals subtract the first prediction of the curve
 ///   from every one, the residuals to a baseline of sbmlsim ([`CurveRequest::baseline`]);
 /// - `"derived.expression"`: a derived value of a condition which is no linear form of the
-///   parameters, an expression of them ([`DerivedRequest::expression`]).
+///   parameters, an expression of them ([`DerivedRequest::expression`]);
+/// - `"loss"`: the loss of the residuals of a least squares fit, which a release before
+///   refuses to fit ([`FitRequest::loss`]).
 pub const FIELDS: &[&str] = &[
     "curve.dimension",
     "condition.pinned",
     "curve.baseline",
     "derived.expression",
+    "loss",
 ];
 
 /// The weight of a curve which does not give one.
@@ -99,12 +102,14 @@ pub struct FitRequest {
     /// their values, see [`CorrelationRequest`]; none when the block is absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prior_correlation: Option<CorrelationRequest>,
-    /// The loss function of least squares the host applies to the residuals of the curves
-    /// (`"soft_l1"`, `"cauchy"`, `"arctan"`), sbmlsim's `loss_function`: the residuals of the
-    /// engine are the ones before it, and the optimizers of the engine do not apply it, so a
-    /// fit of a request which carries one is refused (its residuals and jacobian are not), and
-    /// the loss is never dropped without a word. None, or `"linear"`, is the residuals as they
-    /// are.
+    /// The loss function of the residuals of the curves of a least squares fit, sbmlsim's
+    /// `loss_function` (`"soft_l1"`, `"cauchy"`, `"arctan"`): every residual of a curve is
+    /// `sign(r) * sqrt(rho(r^2))` of the residual `r` before the loss, with the `rho` of scipy,
+    /// so the cost of the fit is `0.5 * sum(rho(r^2))`, the residuals and the jacobian a fit
+    /// answers are the ones through the loss, and the rows of the priors have none (since
+    /// 0.47.0, which [`FIELDS`] names as `"loss"`; a release before refuses the fit of such a
+    /// request). None, or `"linear"`, is the residuals as they are. The robust loss of the
+    /// optimizer, scipy's `loss` with its `f_scale`, is [`Settings::loss`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loss: Option<String>,
 }

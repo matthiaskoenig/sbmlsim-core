@@ -260,6 +260,7 @@ fn single(
         jacobian,
         priors: Vec::new(),
         prior_correlation: None,
+        loss: None,
     }
 }
 
@@ -547,6 +548,7 @@ fn a_curve_over_a_dimension_follows_the_derived_values_of_its_points() {
     }
     let x = [7.5, 10.0, 15.0, 20.0];
     let definition = Definition {
+        loss: None,
         parameters: vec![parameter("ka", 1.0, 0.1, 10.0, Scale::Log10)],
         conditions,
         curves: vec![Curve {

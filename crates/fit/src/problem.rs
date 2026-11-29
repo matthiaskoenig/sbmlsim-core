@@ -16,6 +16,7 @@ use sbmlsim_host::{LoadedModel, NativeInstance, PreparedSimulation};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::loss::ResidualLoss;
 use crate::reduction::{Column, Reduction};
 
 /// The residual of a point whose simulation failed, the one sbmlsim scores a failed
@@ -932,6 +933,10 @@ pub struct Definition {
     /// The correlated priors of the fit, which are one multivariate normal of the scores of
     /// their values, see [`Correlation`].
     pub prior_correlation: Option<Correlation>,
+    /// The loss of the residuals of the curves of a least squares fit, sbmlsim's
+    /// `loss_function`: every residual of a curve is `sign(r) * sqrt(rho(r^2))` of the residual
+    /// `r` before it, see [`ResidualLoss`]; `None` for the residuals as they are.
+    pub loss: Option<ResidualLoss>,
 }
 
 /// One condition of a fit: its simulation and the values which follow the parameters.
@@ -2123,6 +2128,8 @@ pub struct Problem {
     /// Why the problem has no jacobian of the engine, see [`refused_jacobian`]; `None` for a
     /// problem which has one.
     refused_jacobian: Option<String>,
+    /// The loss of the residuals of its curves.
+    loss: Option<ResidualLoss>,
     /// The pool of the batch, shared with those problems as well: the instance of a thread is
     /// made once, whatever is fitted on it; `None` for a problem whose tables a host hands in
     /// ([`Opening::resolve`]), which evaluates nothing itself.
@@ -2176,6 +2183,8 @@ pub struct Opening {
     models: Vec<usize>,
     /// Why the problem has no jacobian of the engine, see [`refused_jacobian`].
     refused_jacobian: Option<String>,
+    /// The loss of the residuals of its curves.
+    loss: Option<ResidualLoss>,
 }
 
 /// Why a fit has no jacobian of the engine: a curve which interpolates over another column than
@@ -2234,8 +2243,17 @@ impl Opening {
             jacobian,
             priors,
             prior_correlation,
+            loss,
         } = definition;
         check_parameters(&parameters)?;
+        if loss.is_some()
+            && let Some(at) = curves.iter().position(|curve| curve.likelihood.is_some())
+        {
+            return Err(FitError::Request(format!(
+                "has a loss function of least squares and the curve {at} of a likelihood, \
+                 whose residuals have no loss"
+            )));
+        }
         let priors = check_priors(priors, prior_correlation, &parameters)?;
         if conditions.is_empty() {
             return Err(FitError::Empty("condition"));
@@ -2308,6 +2326,7 @@ impl Opening {
             varyings,
             models: ats,
             refused_jacobian,
+            loss,
         })
     }
 
@@ -2387,6 +2406,7 @@ impl Opening {
             varyings,
             models: ats,
             refused_jacobian,
+            loss,
             ..
         } = self;
         #[cfg(not(feature = "native"))]
@@ -2499,6 +2519,7 @@ impl Opening {
             simulations: Arc::new(AtomicU64::new(0)),
             host: None,
             refused_jacobian,
+            loss,
             #[cfg(feature = "native")]
             workers,
         })
@@ -2737,6 +2758,7 @@ impl Problem {
             simulations: self.simulations.clone(),
             host: self.host.clone(),
             refused_jacobian: self.refused_jacobian.clone(),
+            loss: self.loss,
             #[cfg(feature = "native")]
             workers: self.workers.clone(),
         })
@@ -2800,6 +2822,44 @@ impl Problem {
             .collect()
     }
 
+    /// The points of the search space of starts of a fit, the values of the parameters on the
+    /// linear scale (the starts of a request `fit/1`); the start of the parameters when there is
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// A start which is not one value per parameter, or a value outside the bounds of its
+    /// parameter.
+    pub fn start_points(&self, starts: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
+        if starts.is_empty() {
+            return Ok(vec![self.start()]);
+        }
+        let parameters = &self.free;
+        let mut points = Vec::with_capacity(starts.len());
+        for (at, start) in starts.iter().enumerate() {
+            if start.len() != parameters.len() {
+                return Err(FitError::Request(format!(
+                    "has the start {at} of {} values and {} parameters",
+                    start.len(),
+                    parameters.len()
+                )));
+            }
+            let mut point = Vec::with_capacity(start.len());
+            for (parameter, value) in parameters.iter().zip(start.iter()) {
+                if !value.is_finite() || *value < parameter.lower || *value > parameter.upper {
+                    return Err(FitError::Request(format!(
+                        "has the start {at}, which sets '{}' to {value}, outside its bounds \
+                         [{}, {}]",
+                        parameter.id, parameter.lower, parameter.upper
+                    )));
+                }
+                point.push(parameter.scale.to_search(*value));
+            }
+            points.push(point);
+        }
+        Ok(points)
+    }
+
     /// The bounds of the parameters, in the space an optimizer searches.
     #[must_use]
     pub fn bounds(&self) -> (Vec<f64>, Vec<f64>) {
@@ -2854,18 +2914,42 @@ impl Problem {
     /// outside the engine; a failed integration is no error.
     #[cfg(feature = "native")]
     pub fn residuals(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
-        let values = self.values(x);
-        let shots: Vec<Shot<'_>> = self
-            .points
+        Ok(self
+            .residuals_many(std::slice::from_ref(&x.to_vec()))?
+            .remove(0))
+    }
+
+    /// The residuals of points of the search space, in their order, as **one** batch: the
+    /// conditions of every point next to each other on the threads of the engine and one
+    /// question of the host for all of them, which is how a generation of an evolution and
+    /// the columns of a difference quotient are evaluated. The residuals of a point are the
+    /// ones of [`Problem::residuals`] whatever the other points and the threads are.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::residuals`].
+    #[cfg(feature = "native")]
+    pub fn residuals_many(&self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
+        let values: Vec<Vec<f64>> = points.iter().map(|x| self.values(x)).collect();
+        let mut shots: Vec<Shot<'_>> = Vec::with_capacity(values.len() * self.points.len());
+        for values in &values {
+            for point in self.points.iter() {
+                shots.push(Shot { point, values });
+            }
+        }
+        let outputs = self.run(&shots)?;
+        let conditions = self.points.len();
+        let evaluations: Vec<Evaluation<'_>> = values
             .iter()
-            .map(|point| Shot {
-                point,
-                values: &values,
+            .enumerate()
+            .map(|(e, values)| {
+                (
+                    values.as_slice(),
+                    &outputs[e * conditions..(e + 1) * conditions],
+                )
             })
             .collect();
-        let outputs = self.run(&shots)?;
-        let mut evaluated = self.evaluated(&[(values.as_slice(), outputs.as_slice())])?;
-        Ok(evaluated.remove(0))
+        self.evaluated(&evaluations)
     }
 
     /// The residuals of evaluations, the values of the varying targets of every one and the
@@ -2900,7 +2984,21 @@ impl Problem {
                 self.write_host(into, e, outputs[e], &question, &answer);
             }
         }
+        for into in &mut residuals {
+            self.through_loss(into);
+        }
         Ok(residuals)
+    }
+
+    /// The residuals of the curves through the loss of the problem, once every row of them is
+    /// written, the ones of the host included; the rows of the priors have no loss.
+    pub(crate) fn through_loss(&self, residuals: &mut [f64]) {
+        if let Some(loss) = self.loss {
+            let at = self.priors_at();
+            for value in &mut residuals[..at] {
+                *value = loss.apply(*value);
+            }
+        }
     }
 
     /// The question of the host of evaluations, the outputs of the conditions of every one:
@@ -3069,7 +3167,7 @@ impl Problem {
     /// As [`Problem::residuals`], or if the optimizer refuses the bounds of the fit.
     #[cfg(feature = "native")]
     pub fn optimize(&self, settings: &crate::Settings) -> Result<crate::Fit, FitError> {
-        crate::optimize::run(self, settings, &self.start(), &crate::Stop::new())
+        crate::optimize::run(self, settings, &self.start(), &crate::Stop::new(), 0)
     }
 
     /// Runs an optimizer over the problem, from a point of the search space.
@@ -3086,7 +3184,7 @@ impl Problem {
         settings: &crate::Settings,
         from: &[f64],
     ) -> Result<crate::Fit, FitError> {
-        crate::optimize::run(self, settings, from, &crate::Stop::new())
+        crate::optimize::run(self, settings, from, &crate::Stop::new(), 0)
     }
 
     /// Runs an optimizer over the problem, from a point of the search space, until a caller
@@ -3102,7 +3200,7 @@ impl Problem {
         from: &[f64],
         stop: &crate::Stop,
     ) -> Result<crate::Fit, FitError> {
-        crate::optimize::run(self, settings, from, stop)
+        crate::optimize::run(self, settings, from, stop, 0)
     }
 
     /// Runs `work` on the threads of the batch of the problem, or on the thread of the caller
@@ -3228,8 +3326,16 @@ impl Problem {
                 };
                 let values = shot.point.values(shot.values);
                 let table = instance.simulate_prepared(prepared, &values)?;
-                shot.point
-                    .block(&table, &shot.point.links(&factors, shot.values), k)
+                let block =
+                    shot.point
+                        .block(&table, &shot.point.links(&factors, shot.values), k)?;
+                // the residuals of the curves before the loss, whose derivative the rows of a
+                // fit of a loss are multiplied by
+                let output = match self.loss {
+                    Some(_) => Some(shot.point.residuals(&table)?),
+                    None => None,
+                };
+                Ok((block, output))
             },
         );
         let mut jacobian = vec![0.0; self.n_residuals * k];
@@ -3237,22 +3343,36 @@ impl Problem {
         self.priors
             .write_block(&mut jacobian[at * k..], &values, &factors, k);
         let mut blocks = Vec::with_capacity(shots.len());
+        let mut outputs = Vec::with_capacity(shots.len());
         for (shot, outcome) in shots.iter().zip(outcomes) {
-            blocks.push(match outcome {
-                Ok(block) => {
+            let (block, output) = match outcome {
+                Ok((block, output)) => {
                     shot.point.write_block(&mut jacobian, &block, k);
-                    Some(block)
+                    (Some(block), output)
                 }
                 // a failed integration is a point of the search space the fit may not take:
                 // its residuals are `FAILED_RESIDUAL` and its block of the jacobian says
                 // nothing, so the optimizer rejects the step by its cost
-                Err(PointFailure::Engine(EngineError::Integration { .. })) => None,
+                Err(PointFailure::Engine(EngineError::Integration { .. })) => (None, None),
                 Err(PointFailure::Engine(err)) => return Err(FitError::Engine(err)),
                 Err(PointFailure::Internal(message)) => return Err(FitError::Point(message)),
-            });
+            };
+            blocks.push(block);
+            outputs.push(output);
         }
         for curve in self.interpolated.iter() {
             curve.write_block(&mut jacobian, &self.points, &blocks, k);
+        }
+        if let Some(loss) = self.loss {
+            // the chain rule of the loss: a row of a curve times the derivative of the loss at
+            // its residual before the loss
+            let residuals = self.residuals_of(&values, &outputs);
+            for (row, residual) in residuals[..at].iter().enumerate() {
+                let derivative = loss.derivative(*residual);
+                for entry in &mut jacobian[row * k..(row + 1) * k] {
+                    *entry *= derivative;
+                }
+            }
         }
         Ok(jacobian)
     }

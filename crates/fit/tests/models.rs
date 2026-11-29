@@ -112,6 +112,7 @@ fn definition(start: f64, models: &[(String, Arc<LoadedModel>)]) -> Definition {
         })
         .collect();
     Definition {
+        loss: None,
         jacobian: Default::default(),
         priors: Vec::new(),
         prior_correlation: None,
@@ -219,6 +220,7 @@ fn a_condition_of_a_fit_of_one_model_needs_no_model() {
     let models = models();
     let (times, values) = data(&models[0].1, K);
     let definition = Definition {
+        loss: None,
         jacobian: Default::default(),
         priors: Vec::new(),
         prior_correlation: None,

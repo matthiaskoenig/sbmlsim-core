@@ -48,6 +48,7 @@ fn asked(plan: &Plan, models: &[Arc<LoadedModel>], settings: &Settings) -> Fit {
     let mut asking = Asking::open(
         Opening::new(definition, &ids).unwrap(),
         plan.fit_settings(settings),
+        Vec::new(),
     );
     let mut instances: Vec<_> = models
         .iter()

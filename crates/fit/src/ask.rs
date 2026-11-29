@@ -12,23 +12,30 @@
 //! same:
 //!
 //! - the residuals of a point are one simulation per condition,
-//! - the jacobian of a point is `k + 1` such evaluations, the point and every column of the
-//!   finite differences ([`Problem::step`]); a table a host hands in carries no sensitivities,
+//! - the jacobian of a point of the trust region is `k` such evaluations, the point shifted by
+//!   the step of every column of the forward differences of scipy (its residuals are known),
+//!   and the one of the Levenberg-Marquardt `k + 1`, the point and every column
+//!   ([`Problem::step`]); a table a host hands in carries no sensitivities,
 //! - a generation of a differential evolution is one evaluation per member, which are asked
 //!   for together, since the members of a generation do not depend on each other.
 //!
-//! An optimizer of basin runs a step in one call and cannot wait inside it, so a step which
-//! misses an evaluation is abandoned and run again once the host told it. The trust region,
-//! whose solver clones, runs again from the state before the step; the Levenberg-Marquardt and
-//! the evolution, whose solvers do not, run again from their start, which repeats the
-//! arithmetic of the optimizer and none of the simulations: every evaluation it took is kept.
+//! An optimizer runs a step in one call and cannot wait inside it, so a step which misses an
+//! evaluation is abandoned and run again once the host told it. The trust region and the
+//! evolution (`crate::trf`, `crate::evolution`) change only when a step completes, so they
+//! run again from the step before; the Levenberg-Marquardt of basin, whose solver does not
+//! clone, runs again from its start, which repeats the arithmetic of the optimizer and none of
+//! the simulations: every evaluation it took is kept.
 //!
-//! The loop of a step is the one of the executor of basin, which [`Problem::optimize`] runs:
-//! the iteration limit, then the convergence of the solver, then the step. The executor itself
-//! is not used, as its limit of time reads a clock a module of `wasm32-unknown-unknown` has
-//! not; a host stops a fit by its own clock ([`Asking::stop`]), and a fit which is stopped
-//! takes the steps whose evaluations the host has told and ends before the first which needs
-//! a simulation more, so that a stop wastes none of them.
+//! The loop of a step is the one of the batch: the iteration limit, then the convergence of
+//! the optimizer, then the step. The time of the settings is no limit here, as a module of
+//! `wasm32-unknown-unknown` has no clock; a host stops a fit by its own clock
+//! ([`Asking::stop`]), and a fit which is stopped takes the steps whose evaluations the host
+//! has told and ends before the first which needs a simulation more, so that a stop wastes none
+//! of them.
+//!
+//! A fit of several starts runs them one after the other, every one with the optimizer of the
+//! run it is (an evolution draws from the stream of its run), and gives the best of them, the
+//! first of the lowest cost, as the fit on the batch does; [`Asking::runs`] are all of them.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -36,12 +43,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use basin::{
     ApplicationStop, BoxBounds, ConstraintDescription, ConstraintSet, ConstraintSolveError,
     Constraints, CostFunction, CountsMirror, DenseMatrix, EvalCounts, ExecutionLimit, InitialState,
-    Jacobian, PointState, PopulationProgress, Problem as Wrapped, Residual, Solver, SolverStep,
-    State, Termination, TerminationReport, TerminationStage,
+    Jacobian, PointState, Problem as Wrapped, Residual, Solver, State, Termination,
+    TerminationReport, TerminationStage,
 };
 use sbmlsim_abi::{EngineError, HostObservables, HostObserved, SimulationResult};
 
-use crate::optimize::{evolution, levenberg_marquardt, trust_region};
+use crate::objective::Objective;
+use crate::optimize::{Driver, Halt, Minimum, levenberg_marquardt};
 use crate::problem::{FitError, Opening, Problem, Simulation};
 use crate::{Algorithm, Fit, Settings};
 
@@ -53,7 +61,7 @@ pub enum Ask {
     /// Answer the observables of the host of the simulations told last, the curves of the host
     /// of a fit ([`crate::Reduction::Host`]), and tell the answer ([`Asking::tell_observed`]).
     Observe(HostObservables),
-    /// The fit is done.
+    /// The fit is done: the best of its runs.
     Done(Fit),
 }
 
@@ -69,10 +77,9 @@ fn key(x: &[f64]) -> Key {
 enum Wanted {
     /// The residuals of a point.
     Residuals(Vec<f64>),
-    /// The jacobian of a point.
+    /// The jacobian of the differences of [`Problem::differences`] at a point, which the
+    /// Levenberg-Marquardt of basin asks for.
     Jacobian(Vec<f64>),
-    /// The cost of a point, of a member of an evolution, whose residuals are not kept.
-    Cost(Vec<f64>),
 }
 
 /// The evaluations of a run: the ones the host gave and the ones it is asked for.
@@ -80,7 +87,6 @@ enum Wanted {
 struct Evaluations {
     residuals: HashMap<Key, Vec<f64>>,
     jacobians: HashMap<Key, Vec<f64>>,
-    costs: HashMap<Key, f64>,
     /// The evaluations an attempt of the optimizer missed, in the order it asked for them.
     missed: Vec<Wanted>,
 }
@@ -110,8 +116,72 @@ impl std::fmt::Display for Pending {
     }
 }
 
-/// The problem of an attempt of the optimizer: the evaluations of the host, and a miss for the
-/// ones it has not given.
+/// The error of an attempt of an optimizer over the evaluations of a host: a miss, or an
+/// error of the fit.
+#[derive(Debug)]
+enum Missed {
+    Pending,
+    Failed(FitError),
+}
+
+impl From<FitError> for Missed {
+    fn from(error: FitError) -> Missed {
+        Missed::Failed(error)
+    }
+}
+
+/// The evaluations of a host as the objective of the trust region and the evolution: a point
+/// it told is its residuals, every point of a call it has not told is noted and the call is a
+/// miss, so a generation and the columns of a difference quotient are asked for together.
+struct Asked<'a> {
+    evaluations: &'a Shared,
+}
+
+impl Objective for Asked<'_> {
+    type Error = Missed;
+
+    fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Missed> {
+        let mut told = lock(self.evaluations);
+        let mut found = Vec::with_capacity(points.len());
+        let mut missing = false;
+        for x in points {
+            match told.residuals.get(&key(x)) {
+                Some(residuals) => found.push(residuals.clone()),
+                None => {
+                    told.miss(Wanted::Residuals(x.clone()));
+                    missing = true;
+                }
+            }
+        }
+        if missing {
+            Err(Missed::Pending)
+        } else {
+            Ok(found)
+        }
+    }
+
+    /// A table a host hands in carries no sensitivities: the optimizer takes the forward
+    /// differences.
+    fn sensitive(&self) -> bool {
+        false
+    }
+
+    fn jacobian(&mut self, _: &[f64]) -> Result<Vec<f64>, Missed> {
+        Err(Missed::Failed(FitError::Optimizer(
+            "asked a host for the sensitivities, which its tables do not carry".to_string(),
+        )))
+    }
+
+    /// A completed step needs none of the evaluations before it again.
+    fn completed(&mut self) {
+        let mut told = lock(self.evaluations);
+        told.residuals.clear();
+        told.jacobians.clear();
+    }
+}
+
+/// The problem of an attempt of the Levenberg-Marquardt of basin: the evaluations of the host,
+/// and a miss for the ones it has not given.
 struct Told {
     problem: Arc<Problem>,
     evaluations: Shared,
@@ -184,16 +254,9 @@ impl CostFunction for Told {
     type Output = f64;
     type Error = Pending;
 
-    /// The cost of a point, which a generation of an evolution asks for member by member: a
-    /// member the host has not given is noted and costs nothing here, so that the generation
-    /// goes on and asks for every member at once; the step is abandoned after it.
     fn cost(&self, x: &Vec<f64>) -> Result<f64, Pending> {
-        let mut evaluations = lock(&self.evaluations);
-        if let Some(cost) = evaluations.costs.get(&key(x)) {
-            return Ok(*cost);
-        }
-        evaluations.miss(Wanted::Cost(x.clone()));
-        Ok(f64::INFINITY)
+        let residuals = self.residual(x)?;
+        Ok(0.5 * crate::loss::dot(&residuals, &residuals))
     }
 }
 
@@ -205,7 +268,7 @@ impl Constraints for Told {
     }
 }
 
-/// The error of the optimizer of an attempt: a miss, or a failure of the optimizer.
+/// The error of the Levenberg-Marquardt of an attempt: a miss, or a failure of the optimizer.
 fn missed(error: ConstraintSolveError<Pending>) -> Result<(), FitError> {
     match error {
         ConstraintSolveError::Evaluation(Pending) => Ok(()),
@@ -216,12 +279,27 @@ fn missed(error: ConstraintSolveError<Pending>) -> Result<(), FitError> {
     }
 }
 
-/// Where an optimizer ended: its point, its iterations, its evaluations and why it stopped.
+/// Where an optimizer ended: its point, the residuals there where it has them, and what it took.
 struct Ended {
     x: Vec<f64>,
+    residuals: Option<Vec<f64>>,
     iterations: u64,
-    counts: EvalCounts,
+    evaluations: u64,
+    jacobians: u64,
     status: String,
+}
+
+impl Ended {
+    fn of(minimum: Minimum) -> Ended {
+        Ended {
+            x: minimum.x,
+            residuals: Some(minimum.residuals),
+            iterations: minimum.iterations,
+            evaluations: minimum.evaluations,
+            jacobians: minimum.jacobians,
+            status: minimum.status,
+        }
+    }
 }
 
 /// The progress of an attempt of an optimizer.
@@ -232,7 +310,7 @@ enum Progress {
     Ended(Ended),
 }
 
-/// An optimizer of basin run step by step on the evaluations of a host.
+/// An optimizer run step by step on the evaluations of a host.
 trait Run {
     /// Runs the optimizer as far as the evaluations of the host reach.
     fn advance(
@@ -243,223 +321,175 @@ trait Run {
     ) -> Result<Progress, FitError>;
 }
 
-/// The solver and the state of an optimizer after a completed step, with its evaluations.
-struct Snapshot<So, S> {
-    solver: So,
-    state: S,
-    counts: EvalCounts,
+/// The trust region or the evolution of a fit with its polish.
+struct Driven(Driver);
+
+impl Run for Driven {
+    fn advance(
+        &mut self,
+        _: &Arc<Problem>,
+        evaluations: &Shared,
+        stop: bool,
+    ) -> Result<Progress, FitError> {
+        let mut objective = Asked { evaluations };
+        match self.0.advance(&mut objective, &mut || None) {
+            Ok(minimum) => Ok(Progress::Ended(Ended::of(minimum))),
+            Err(Missed::Failed(error)) => Err(error),
+            Err(Missed::Pending) if stop => {
+                // a fit which is stopped ends at the step before the one which misses a
+                // simulation, or evaluates the residuals of the point it ends at
+                lock(evaluations).missed.clear();
+                if let Some(minimum) = self.0.halt(Halt::Stopped) {
+                    return Ok(Progress::Ended(Ended::of(minimum)));
+                }
+                let mut objective = Asked { evaluations };
+                match self.0.advance(&mut objective, &mut || None) {
+                    Ok(minimum) => Ok(Progress::Ended(Ended::of(minimum))),
+                    Err(Missed::Failed(error)) => Err(error),
+                    Err(Missed::Pending) => Ok(Progress::Missing),
+                }
+            }
+            Err(Missed::Pending) => Ok(Progress::Missing),
+        }
+    }
 }
 
-/// An optimizer of basin: a solver, the state it starts from, how its result reads and, for a
-/// solver which clones, the snapshot of its last completed step.
-struct Stepped<So, S> {
-    /// The solver and the state of the start of the optimizer.
-    make: Box<dyn Fn() -> (So, S)>,
-    /// The solver which clones, for a snapshot after every step, or `None` for a solver which
-    /// runs again from its start.
-    clone: Option<fn(&So) -> So>,
-    /// The point, the iterations and the evaluations of a state.
-    read: fn(&S) -> (Vec<f64>, u64, EvalCounts),
-    max_iterations: u64,
-    snapshot: Option<Snapshot<So, S>>,
+/// The Levenberg-Marquardt of basin, which runs again from its start on every attempt.
+struct Marquardt {
+    settings: Settings,
+    start: Vec<f64>,
 }
 
-impl<So, S> Stepped<So, S>
-where
-    S: State + CountsMirror + Clone,
-    So: Solver<Told, S, Error = ConstraintSolveError<Pending>>,
-{
+impl Marquardt {
+    /// The end of the optimizer at a state, with the termination of its report.
+    fn ended(
+        state: &PointState<Vec<f64>, f64>,
+        termination: Termination<f64>,
+        stage: TerminationStage,
+    ) -> Progress {
+        let counts: EvalCounts = *state.counts();
+        let report = TerminationReport::new(termination, stage, state.iter());
+        Progress::Ended(Ended {
+            x: state.param().clone(),
+            residuals: None,
+            iterations: state.iter(),
+            evaluations: counts.residual_evals.max(counts.cost_evals),
+            jacobians: counts.jacobian_evals,
+            status: format!("{:?}", report.code()),
+        })
+    }
+
     /// A step which misses evaluations: the host is asked for them, or, for a fit which is
     /// stopped, the optimizer ends at the state before the step.
-    fn missing(&self, before: Option<S>, evaluations: &Shared) -> Progress {
+    fn missing(before: Option<PointState<Vec<f64>, f64>>, evaluations: &Shared) -> Progress {
         match before {
             None => Progress::Missing,
             Some(state) => {
                 lock(evaluations).missed.clear();
                 let termination =
                     Termination::Application(ApplicationStop::new("the fit was stopped"));
-                self.ended(&state, termination, TerminationStage::Boundary)
+                Marquardt::ended(&state, termination, TerminationStage::Boundary)
             }
         }
     }
-
-    /// The end of the optimizer at a state, with the termination of its report.
-    fn ended(
-        &self,
-        state: &S,
-        termination: Termination<S::Float>,
-        stage: TerminationStage,
-    ) -> Progress {
-        let (x, iterations, counts) = (self.read)(state);
-        let report = TerminationReport::new(termination, stage, iterations);
-        Progress::Ended(Ended {
-            x,
-            iterations,
-            counts,
-            status: format!("{:?}", report.code()),
-        })
-    }
 }
 
-impl<So, S> Run for Stepped<So, S>
-where
-    S: State + CountsMirror + Clone,
-    So: Solver<Told, S, Error = ConstraintSolveError<Pending>>,
-{
+impl Run for Marquardt {
     fn advance(
         &mut self,
         problem: &Arc<Problem>,
         evaluations: &Shared,
         stop: bool,
     ) -> Result<Progress, FitError> {
-        let mut wrapped = Wrapped::new(Told::new(problem, evaluations));
-        // the start of the attempt: the snapshot of the last completed step, or the start of
-        // the optimizer, initialized as `Executor::into_stepper` initializes it
-        let (mut solver, mut state) = match (&self.snapshot, self.clone) {
-            (Some(snapshot), Some(clone)) => {
-                *wrapped.counts_mut() = snapshot.counts;
-                (clone(&snapshot.solver), snapshot.state.clone())
-            }
-            _ => {
-                let (mut solver, mut state) = (self.make)();
-                state.reset_best();
-                solver.reset_convergence();
-                let mut state = match solver.init(&mut wrapped, state) {
-                    Ok(state) => state,
-                    Err(error) => {
-                        missed(error)?;
-                        return Ok(Progress::Missing);
-                    }
-                };
-                if !lock(evaluations).missed.is_empty() {
-                    return Ok(Progress::Missing);
-                }
-                state.mirror(wrapped.counts());
-                state.update_best();
-                (solver, state)
-            }
-        };
-        loop {
-            // the boundary of a step, as `step_once` of the executor of basin checks it: the
-            // iteration limit, then the convergence of the solver
-            if state.iter() >= self.max_iterations {
-                let limit = ExecutionLimit::Iterations {
-                    observed: state.iter(),
-                    limit: self.max_iterations,
-                };
-                return Ok(self.ended(
-                    &state,
-                    Termination::Limit(vec![limit]),
-                    TerminationStage::Boundary,
-                ));
-            }
-            if let Some(termination) = solver.check_convergence(&wrapped, &state) {
-                return Ok(self.ended(&state, termination, TerminationStage::Boundary));
-            }
-            // a fit which is stopped takes the steps the host has told and ends at the first
-            // which needs a simulation more, at the boundary before it
-            let before = stop.then(|| state.clone());
-            let step: SolverStep<S> = match solver.next_iter(&mut wrapped, state) {
-                Ok(step) => step,
-                Err(error) => {
-                    missed(error)?;
-                    return Ok(self.missing(before, evaluations));
-                }
-            };
-            if !lock(evaluations).missed.is_empty() {
-                return Ok(self.missing(before, evaluations));
-            }
-            let (mut next, completed, termination) = (step.state, step.completed, step.termination);
-            next.mirror(wrapped.counts());
-            if completed {
-                next.increment_iter();
-            }
-            next.update_best();
-            if let Some(termination) = termination {
-                return Ok(self.ended(&next, termination, TerminationStage::Step { completed }));
-            }
-            if let Some(clone) = self.clone {
-                // a step which completed needs none of the evaluations before it again
-                let (x, _, _) = (self.read)(&next);
-                let at = key(&x);
-                let mut told = lock(evaluations);
-                told.residuals.retain(|k, _| *k == at);
-                told.jacobians.retain(|k, _| *k == at);
-                drop(told);
-                self.snapshot = Some(Snapshot {
-                    solver: clone(&solver),
-                    state: next.clone(),
-                    counts: *wrapped.counts(),
-                });
-            }
-            state = next;
-        }
+        let solver = levenberg_marquardt!(&self.settings);
+        let state: PointState<Vec<f64>, f64> = solver.seed(&self.start);
+        attempt(
+            solver,
+            state,
+            self.settings.max_iterations,
+            problem,
+            evaluations,
+            stop,
+        )
     }
 }
 
-/// The trust region of the settings from a point, which clones.
-fn trust_region_run(settings: &Settings, from: &[f64], problem: &Problem) -> Box<dyn Run> {
-    let (lower, upper) = problem.bounds();
-    let start = from.to_vec();
-    let settings = settings.clone();
-    let solver = trust_region!(&settings, &start, &lower, &upper);
-    Box::new(Stepped {
-        make: Box::new(move || {
-            let solver = solver.clone();
-            let state: PointState<Vec<f64>, f64> = solver.seed(&start);
-            (solver, state)
-        }),
-        clone: Some(Clone::clone),
-        read: |state: &PointState<Vec<f64>, f64>| {
-            (state.param().clone(), state.iter(), *state.counts())
-        },
-        max_iterations: settings.max_iterations,
-        snapshot: None,
-    })
-}
-
-/// The Levenberg-Marquardt of the settings from a point, which runs again from its start.
-fn levenberg_marquardt_run(settings: &Settings, from: &[f64]) -> Box<dyn Run> {
-    let start = from.to_vec();
-    let settings = settings.clone();
-    let max_iterations = settings.max_iterations;
-    Box::new(Stepped {
-        make: Box::new(move || {
-            let solver = levenberg_marquardt!(&settings);
-            let state = solver.seed(&start);
-            (solver, state)
-        }),
-        clone: None,
-        read: |state: &PointState<Vec<f64>, f64>| {
-            (state.param().clone(), state.iter(), *state.counts())
-        },
-        max_iterations,
-        snapshot: None,
-    })
-}
-
-/// The differential evolution of the settings, which runs again from its start.
-fn evolution_run(
-    settings: &Settings,
-    evolution: &crate::Evolution,
+/// An attempt of the Levenberg-Marquardt from its start, as far as the evaluations of the host
+/// reach.
+fn attempt<So>(
+    mut solver: So,
+    mut state: PointState<Vec<f64>, f64>,
+    max_iterations: u64,
     problem: &Arc<Problem>,
-) -> Result<Box<dyn Run>, FitError> {
-    // the population and the bounds are checked once, where the batch checks them
-    self::evolution(evolution, problem)?;
-    let evolution = *evolution;
-    let problem = Arc::clone(problem);
-    Ok(Box::new(Stepped {
-        make: Box::new(move || {
-            let solver = self::evolution(&evolution, &problem).expect("the evolution was checked");
-            (solver, PopulationProgress::empty())
-        }),
-        clone: None,
-        read: |state: &PopulationProgress<Vec<f64>, f64>| {
-            (state.best_param().clone(), state.iter(), *state.counts())
-        },
-        max_iterations: settings.max_iterations,
-        snapshot: None,
-    }))
+    evaluations: &Shared,
+    stop: bool,
+) -> Result<Progress, FitError>
+where
+    So: Solver<Told, PointState<Vec<f64>, f64>, Error = ConstraintSolveError<Pending>>,
+{
+    let mut wrapped = Wrapped::new(Told::new(problem, evaluations));
+    // the start of the attempt, initialized as `Executor::into_stepper` initializes it
+    state.reset_best();
+    solver.reset_convergence();
+    let mut state = match solver.init(&mut wrapped, state) {
+        Ok(state) => state,
+        Err(error) => {
+            missed(error)?;
+            return Ok(Progress::Missing);
+        }
+    };
+    if !lock(evaluations).missed.is_empty() {
+        return Ok(Progress::Missing);
+    }
+    state.mirror(wrapped.counts());
+    state.update_best();
+    loop {
+        // the boundary of a step, as `step_once` of the executor of basin checks it: the
+        // iteration limit, then the convergence of the solver
+        if state.iter() >= max_iterations {
+            let limit = ExecutionLimit::Iterations {
+                observed: state.iter(),
+                limit: max_iterations,
+            };
+            return Ok(Marquardt::ended(
+                &state,
+                Termination::Limit(vec![limit]),
+                TerminationStage::Boundary,
+            ));
+        }
+        if let Some(termination) = solver.check_convergence(&wrapped, &state) {
+            return Ok(Marquardt::ended(
+                &state,
+                termination,
+                TerminationStage::Boundary,
+            ));
+        }
+        let before = stop.then(|| state.clone());
+        let step = match solver.next_iter(&mut wrapped, state) {
+            Ok(step) => step,
+            Err(error) => {
+                missed(error)?;
+                return Ok(Marquardt::missing(before, evaluations));
+            }
+        };
+        if !lock(evaluations).missed.is_empty() {
+            return Ok(Marquardt::missing(before, evaluations));
+        }
+        let (mut next, completed, termination) = (step.state, step.completed, step.termination);
+        next.mirror(wrapped.counts());
+        if completed {
+            next.increment_iter();
+        }
+        next.update_best();
+        if let Some(termination) = termination {
+            return Ok(Marquardt::ended(
+                &next,
+                termination,
+                TerminationStage::Step { completed },
+            ));
+        }
+        state = next;
+    }
 }
 
 /// The phase of a fit.
@@ -479,31 +509,33 @@ enum Phase {
 /// ask/tell.
 ///
 /// ```text
-/// let mut fit = Asking::open(opening, settings)?;   // or Asking::new(problem, settings, from)
+/// let mut fit = Asking::open(opening, settings, starts)?;   // or Asking::new(problem, settings, from)
 /// loop {
 ///     match fit.ask()? {
 ///         Ask::Simulate(simulations) => fit.tell(simulate(simulations))?,
+///         Ask::Observe(question) => fit.tell_observed(observe(question))?,
 ///         Ask::Done(fit) => break fit,
 ///     }
 /// }
 /// ```
 ///
-/// The fit is the one [`Problem::optimize_from`] gives on the batch, to the bit when the host
-/// simulates as the engine of the batch does: the same optimizer, the same evaluations in the
-/// same order, the same counts of iterations and evaluations; its time is the host's to
-/// measure, [`Fit::seconds`] is zero.
+/// The fit is the one the batch gives, to the bit when the host simulates as the engine of the
+/// batch does: the same optimizer, the same evaluations in the same order, the same counts of
+/// iterations and evaluations; its time is the host's to measure, [`Fit::seconds`] is zero.
 pub struct Asking {
     settings: Settings,
     phase: Phase,
     problem: Option<Arc<Problem>>,
-    from: Option<Vec<f64>>,
+    /// The starts of the runs, the values of the parameters on the linear scale; the start of
+    /// the parameters when it is empty.
+    starts: Vec<Vec<f64>>,
+    /// The points of the runs, once the problem is resolved.
+    points: Vec<Vec<f64>>,
     evaluations: Shared,
     run: Option<Box<dyn Run>>,
-    /// Whether the run is the polish of an evolution.
-    polishing: bool,
-    /// The end of the evolution before its polish.
-    evolved: Option<Ended>,
     ended: Option<Ended>,
+    /// The fits of the runs which ended, in the order of their starts.
+    runs: Vec<Fit>,
     /// The simulations of the last ask, which the next tell answers.
     asked: Vec<Simulation>,
     /// The values of the varying targets of each of them, as the key of its output.
@@ -535,6 +567,7 @@ impl std::fmt::Debug for Asking {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Asking")
             .field("asked", &self.asked.len())
+            .field("runs", &self.runs.len())
             .field("stopped", &self.stopped)
             .finish_non_exhaustive()
     }
@@ -542,11 +575,14 @@ impl std::fmt::Debug for Asking {
 
 impl Asking {
     /// A fit of a definition which is still to be resolved: its first ask is the simulations of
-    /// its conditions at the start ([`Opening::simulations`]), and it starts from the start of
-    /// its parameters.
+    /// its conditions at the start ([`Opening::simulations`]), and it runs from every start of
+    /// `starts` (the values of the parameters on the linear scale, a start of a request
+    /// `fit/1`), from the start of its parameters when it is empty.
     #[must_use]
-    pub fn open(opening: Opening, settings: Settings) -> Asking {
-        Asking::with(Phase::Opening(Box::new(opening)), None, None, settings)
+    pub fn open(opening: Opening, settings: Settings, starts: Vec<Vec<f64>>) -> Asking {
+        let mut asking = Asking::with(Phase::Opening(Box::new(opening)), None, settings);
+        asking.starts = starts;
+        asking
     }
 
     /// A fit of a problem resolved on the tables of a host ([`Opening::resolve`]), from a point
@@ -563,30 +599,22 @@ impl Asking {
                 problem.parameters().len()
             )));
         }
-        Ok(Asking::with(
-            Phase::Running,
-            Some(Arc::new(problem)),
-            Some(from.to_vec()),
-            settings,
-        ))
+        let mut asking = Asking::with(Phase::Running, Some(Arc::new(problem)), settings);
+        asking.points = vec![from.to_vec()];
+        Ok(asking)
     }
 
-    fn with(
-        phase: Phase,
-        problem: Option<Arc<Problem>>,
-        from: Option<Vec<f64>>,
-        settings: Settings,
-    ) -> Asking {
+    fn with(phase: Phase, problem: Option<Arc<Problem>>, settings: Settings) -> Asking {
         Asking {
             settings,
             phase,
             problem,
-            from,
+            starts: Vec::new(),
+            points: Vec::new(),
             evaluations: Shared::default(),
             run: None,
-            polishing: false,
-            evolved: None,
             ended: None,
+            runs: Vec::new(),
             asked: Vec::new(),
             asked_at: Vec::new(),
             wanted: Vec::new(),
@@ -601,9 +629,17 @@ impl Asking {
         self.problem.as_deref()
     }
 
+    /// The fits of the runs which ended, in the order of their starts: every run once the fit is
+    /// done.
+    #[must_use]
+    pub fn runs(&self) -> &[Fit] {
+        &self.runs
+    }
+
     /// Stops the fit: it takes the steps whose simulations were told and ends before the first
     /// which needs a simulation more, at the point it reached, as a [`crate::Stop`] stops a fit
-    /// on the batch; the ask after a stop may still ask for the residuals of that point.
+    /// on the batch; the ask after a stop may still ask for the residuals of that point. A fit
+    /// of several starts runs none of the starts after the one it is stopped in.
     pub fn stop(&mut self) {
         self.stopped = true;
     }
@@ -635,10 +671,12 @@ impl Asking {
                 Phase::Ending => {
                     let ended = self.ended.as_ref().expect("an end");
                     let x = ended.x.clone();
-                    if let Some(residuals) = lock(&self.evaluations).residuals.get(&key(&x)) {
-                        let fit = self.fit(&problem, residuals.clone());
-                        self.phase = Phase::Done;
-                        return Ok(Ask::Done(fit));
+                    let told = lock(&self.evaluations).residuals.get(&key(&x)).cloned();
+                    if let Some(residuals) = told {
+                        if let Some(done) = self.next_run(&problem, residuals) {
+                            return Ok(Ask::Done(done));
+                        }
+                        continue;
                     }
                     lock(&self.evaluations).miss(Wanted::Residuals(x));
                     return Ok(self.simulations(&problem));
@@ -646,12 +684,25 @@ impl Asking {
                 Phase::Running => {}
             }
             if self.run.is_none() {
-                let from = self.from.clone().unwrap_or_else(|| problem.start());
+                let index = self.runs.len();
+                let from = self.points[index].clone();
                 self.run = Some(match self.settings.algorithm {
-                    Algorithm::TrustRegion => trust_region_run(&self.settings, &from, &problem),
-                    Algorithm::LevenbergMarquardt => levenberg_marquardt_run(&self.settings, &from),
-                    Algorithm::DifferentialEvolution(evolution) => {
-                        evolution_run(&self.settings, &evolution, &problem)?
+                    Algorithm::LevenbergMarquardt => Box::new(Marquardt {
+                        settings: self.settings.clone(),
+                        start: from,
+                    }),
+                    _ => {
+                        let (lower, upper) = problem.bounds();
+                        let names: Vec<String> =
+                            problem.parameters().iter().map(|p| p.id.clone()).collect();
+                        Box::new(Driven(Driver::new(
+                            &self.settings,
+                            &from,
+                            &lower,
+                            &upper,
+                            &names,
+                            index as u64,
+                        )?))
                     }
                 });
             }
@@ -659,58 +710,57 @@ impl Asking {
             lock(&self.evaluations).missed.clear();
             match run.advance(&problem, &self.evaluations, self.stopped)? {
                 Progress::Missing => return Ok(self.simulations(&problem)),
-                Progress::Ended(ended) => self.finish(ended),
-            }
-        }
-    }
-
-    /// The end of a run: the polish of an evolution, or the end of the fit.
-    fn finish(&mut self, ended: Ended) {
-        self.run = None;
-        if let Algorithm::DifferentialEvolution(evolution) = self.settings.algorithm
-            && evolution.polish
-            && !self.polishing
-        {
-            // a least squares optimizer from the best member the evolution found
-            self.polishing = true;
-            self.from = Some(ended.x.clone());
-            self.settings.algorithm = Algorithm::TrustRegion;
-            self.evolved = Some(ended);
-            return;
-        }
-        let ended = match self.evolved.take() {
-            Some(evolved) => {
-                let mut counts = evolved.counts;
-                counts.cost_evals += ended.counts.residual_evals.max(ended.counts.cost_evals);
-                counts.residual_evals += ended.counts.residual_evals.max(ended.counts.cost_evals);
-                counts.jacobian_evals += ended.counts.jacobian_evals;
-                Ended {
-                    x: ended.x,
-                    iterations: evolved.iterations + ended.iterations,
-                    counts,
-                    status: format!("{}, polish {}", evolved.status, ended.status),
+                Progress::Ended(ended) => {
+                    self.run = None;
+                    match ended.residuals.clone() {
+                        Some(residuals) => {
+                            self.ended = Some(ended);
+                            if let Some(done) = self.next_run(&problem, residuals) {
+                                return Ok(Ask::Done(done));
+                            }
+                        }
+                        None => {
+                            self.ended = Some(ended);
+                            self.phase = Phase::Ending;
+                        }
+                    }
                 }
             }
-            None => ended,
-        };
-        self.ended = Some(ended);
-        self.phase = Phase::Ending;
+        }
     }
 
-    /// The fit at the end of its optimizer, with the residuals there.
-    fn fit(&self, problem: &Problem, residuals: Vec<f64>) -> Fit {
-        let ended = self.ended.as_ref().expect("an end");
-        Fit {
+    /// The end of a run with the residuals of its end: the next run, or the best of the runs
+    /// once they all ran or the fit is stopped.
+    fn next_run(&mut self, problem: &Problem, residuals: Vec<f64>) -> Option<Fit> {
+        let ended = self.ended.take().expect("an end");
+        self.runs.push(Fit {
             values: problem.parameter_values(&ended.x),
-            cost: 0.5 * residuals.iter().map(|value| value * value).sum::<f64>(),
+            cost: 0.5 * crate::loss::dot(&residuals, &residuals),
             residuals,
-            x: ended.x.clone(),
+            x: ended.x,
             iterations: ended.iterations,
-            evaluations: ended.counts.residual_evals.max(ended.counts.cost_evals),
-            jacobians: ended.counts.jacobian_evals,
-            status: ended.status.clone(),
+            evaluations: ended.evaluations,
+            jacobians: ended.jacobians,
+            status: ended.status,
             seconds: 0.0,
+        });
+        // a run needs none of the evaluations of the one before it
+        let mut told = lock(&self.evaluations);
+        told.residuals.clear();
+        told.jacobians.clear();
+        drop(told);
+        if self.runs.len() < self.points.len() && !self.stopped {
+            self.phase = Phase::Running;
+            return None;
         }
+        self.phase = Phase::Done;
+        let mut best: Option<&Fit> = None;
+        for fit in &self.runs {
+            if best.is_none_or(|best| fit.cost < best.cost) {
+                best = Some(fit);
+            }
+        }
+        best.cloned()
     }
 
     /// The simulations of the evaluations the optimizer missed, each once.
@@ -721,7 +771,7 @@ impl Asking {
         let mut asked_at = Vec::new();
         for want in &wanted {
             let points = match want {
-                Wanted::Residuals(x) | Wanted::Cost(x) => vec![problem.values(x)],
+                Wanted::Residuals(x) => vec![problem.values(x)],
                 Wanted::Jacobian(x) => problem.differences(x).1,
             };
             for values in &points {
@@ -750,8 +800,9 @@ impl Asking {
     /// # Errors
     ///
     /// Results which are not one per simulation of the last ask, a failure of the engine which
-    /// is no failed integration, a table at the start which does not resolve the definition and
-    /// a table which is not the one of its condition.
+    /// is no failed integration, a table at the start which does not resolve the definition, a
+    /// start which is not one of the parameters, and a table which is not the one of its
+    /// condition.
     pub fn tell(
         &mut self,
         results: Vec<Result<SimulationResult, EngineError>>,
@@ -776,7 +827,9 @@ impl Asking {
                     message: format!("cannot be simulated at the start of the fit: {err}"),
                 })?);
             }
-            self.problem = Some(Arc::new(opening.resolve(&tables)?));
+            let problem = opening.resolve(&tables)?;
+            self.points = problem.start_points(&self.starts)?;
+            self.problem = Some(Arc::new(problem));
             return Ok(());
         }
         let problem = Arc::clone(self.problem.as_ref().expect("a resolved problem"));
@@ -795,7 +848,7 @@ impl Asking {
         let mut evaluations: Vec<ToldEvaluation> = Vec::new();
         for want in &self.wanted {
             let points = match want {
-                Wanted::Residuals(x) | Wanted::Cost(x) => vec![problem.values(x)],
+                Wanted::Residuals(x) => vec![problem.values(x)],
                 Wanted::Jacobian(x) => problem.differences(x).1,
             };
             for values in points {
@@ -856,7 +909,7 @@ impl Asking {
     }
 
     /// Takes the evaluations of the wanted ones, in their order, the curves of the host from
-    /// the answer of the host where the fit has them.
+    /// the answer of the host where the fit has them, through the loss of the fit.
     fn complete(
         &mut self,
         problem: &Problem,
@@ -872,6 +925,7 @@ impl Asking {
                 if let Some((question, answer)) = answered {
                     problem.write_host(&mut residuals, e, outputs, question, answer);
                 }
+                problem.through_loss(&mut residuals);
                 residuals
             });
         let mut told = lock(&self.evaluations);
@@ -880,11 +934,6 @@ impl Asking {
                 Wanted::Residuals(x) => {
                     let of = residuals.next().expect("an evaluation of every wanted one");
                     told.residuals.insert(key(&x), of);
-                }
-                Wanted::Cost(x) => {
-                    let of = residuals.next().expect("an evaluation of every wanted one");
-                    let cost = 0.5 * of.iter().map(|value| value * value).sum::<f64>();
-                    told.costs.insert(key(&x), cost);
                 }
                 Wanted::Jacobian(x) => {
                     let (steps, moved) = problem.differences(&x);
