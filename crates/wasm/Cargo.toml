@@ -54,7 +54,7 @@ scan = ["dep:sbmlsim-scan"]
 # `fit/1` driven ask/tell (`fitproblem_fit_open`, `fitproblem_fit_ask`, `fitproblem_fit_tell`,
 # `fitproblem_fit_observed`, `fitproblem_fit_stop`, `fitproblem_fit_close`), which
 # `js/fitproblem.mjs` calls: on by default
-fitproblem = ["dep:sbmlsim-fitproblem", "dep:sbmlsim-fit"]
+fitproblem = ["dep:sbmlsim-fitproblem", "dep:sbmlsim-fit", "dep:sbmlsim-scan"]
 
 [dependencies]
 sbmlsim-ode = { path = "../ode" }

@@ -1,0 +1,189 @@
+// The fit of a document `fitproblem/1` and the analyses of a fit in a page (since 0.47.0), the
+// arithmetic in `compiler.wasm` and the simulations and the observables of the host (sbmlsim's
+// `Custom`) in the page, the functions of `sbmlsim_core.fitproblem` of python by the same names:
+//
+//   import { createCompiler } from "./compile.mjs";
+//   import { analyses, fisher, fit } from "./fit.mjs";
+//   const compiler = await createCompiler({ compiler: bytes });
+//   const done = await fit(document, { model: sbml }, { compiler, simulate, seed: 1234,
+//     identifiability: { fisher: {}, metrics: true } });
+//   const information = await fisher(document, { model: sbml }, { k: 0.2 }, { compiler, simulate });
+//
+// `simulate(simulations, models)` simulates the requests of `simulation/1` (`[{model, request}]`)
+// with the compiled models of the request `models` of the document (`"cost"` or `"evaluation"`,
+// `compileFitModel(document, models, {request})` of `fitproblem.mjs`) and resolves to the table
+// `{columns, nRows, values}` (or `{error, kind}`) of every one; `observe(question, models)`
+// answers the observables of the host of the simulations told last. The answers are the ones of
+// python: the shapes of `to_dict()` and of the tables of sbmlsim 0.57, a `NaN` of a table `null`
+// and an infinity the string `"inf"`/`"-inf"`, as the records of sbmlsim write them. A page hands
+// in tables, which carry no forward sensitivities, so the Fisher information of a page is the
+// one of the central differences.
+//
+// Plain ECMAScript without dependencies and without APIs of Node.
+
+import { askTell, callJson, documentInput } from "./calls.mjs";
+import { FitProblemError, build, fitRequest } from "./fitproblem.mjs";
+
+/** The error of a call which failed. */
+function fail(json) {
+  return new FitProblemError(json.kind, json.message, json.gaps ?? []);
+}
+
+/** The error of a host without the function `observe` of observables it is asked for. */
+function noObserve() {
+  return new FitProblemError(
+    "analysis",
+    "the analyses read observables of the host (Custom) and were given no observe function to compute them",
+  );
+}
+
+/** Opens the analyses of a document, the handle; `fitted` the values of a fit. */
+function open(compiler, document, models, request, fitted) {
+  const text = documentInput(document, models, { analysis: request, fitted });
+  return JSON.parse(callJson(compiler, "fitproblem_analysis_open", text, fail).text).analysis;
+}
+
+/** Runs the analyses of a handle ask/tell, and closes it. */
+async function run(compiler, handle, { simulate, observe }) {
+  try {
+    return await askTell(compiler, "fitproblem_analysis", handle, { simulate, observe, fail, noObserve });
+  } finally {
+    compiler.exports.fitproblem_analysis_close(handle);
+  }
+}
+
+/**
+ * The analyses of a document at a parameter set, `analyses` of python.
+ *
+ * @param {object|string} document the document `fitproblem/1` or its JSON text
+ * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
+ * @param {object} request `{parameter_set: {sid, values}, fisher, posterior, metrics, profile,
+ *   predictive_check}`, each absent where it is not asked for, see the page Fit problems
+ * @param {{compiler: {exports: object}, simulate: Function, observe?: Function}} host the
+ *   compiler of `compile.mjs` and the host of the simulations
+ * @returns {Promise<object>} the answer of every analysis asked for
+ * @throws {FitProblemError} for what the analyses refuse
+ */
+export async function analyses(document, models, request, { compiler, simulate, observe } = {}) {
+  if (typeof simulate !== "function") throw new TypeError("the analyses are given the function simulate");
+  const handle = open(compiler, document, models, request, undefined);
+  return run(compiler, handle, { simulate, observe });
+}
+
+/** A parameter set of a request: its id and the values by the ids of the parameters. */
+function parameterSet(values, sid) {
+  return { sid: sid ?? "parameter_set", values };
+}
+
+/** The one analysis `name` of a parameter set. */
+async function one(name, document, models, values, options, request) {
+  const { compiler, simulate, observe, sid, ...rest } = options;
+  const answer = await analyses(
+    document,
+    models,
+    { parameter_set: parameterSet(values, sid), ...request(rest) },
+    { compiler, simulate, observe },
+  );
+  return answer[name];
+}
+
+/**
+ * The Fisher information of a parameter set (pid to value), `fisher` of python;
+ * `options.alpha`, `step`, `rank_tolerance` and `jacobian` (`"auto"` or `"central_differences"`).
+ *
+ * @returns {Promise<object>} `FisherInformation.to_dict()`
+ */
+export function fisher(document, models, values, options = {}) {
+  return one("fisher", document, models, values, options, (rest) => ({ fisher: rest }));
+}
+
+/**
+ * The Laplace approximation of the posterior at a parameter set, `posterior` of python;
+ * `options.step`, `rank_tolerance` and `fisher`, a Fisher information of the set to reuse.
+ *
+ * @returns {Promise<object>} `ParameterPosterior.to_dict()`
+ */
+export function posterior(document, models, values, options = {}) {
+  return one("posterior", document, models, values, options, (rest) => ({ posterior: rest }));
+}
+
+/**
+ * The tables `datapoints`, `mappings` and `summary` of the metrics at a parameter set, `metrics`
+ * of python.
+ *
+ * @returns {Promise<{datapoints: object, mappings: object, summary: object}>} each `{columns, rows}`
+ */
+export function metrics(document, models, values, options = {}) {
+  return one("metrics", document, models, values, options, () => ({ metrics: true }));
+}
+
+/**
+ * The profile likelihood of parameters around a parameter set, `profile` of python;
+ * `options.pids` (every parameter without) and the fields of `ProfileSettings`.
+ *
+ * @returns {Promise<object>} `IdentifiabilityResult.to_dict()` without its duration
+ */
+export function profile(document, models, values, options = {}) {
+  return one("profile", document, models, values, options, ({ pids = [], ...settings }) => ({
+    profile: { settings, pids },
+  }));
+}
+
+/**
+ * The predictive check of a document at parameter vectors (the values of the parameters in their
+ * units, one row per vector), `predictive_check` of python: `variability` is `{factors: {target:
+ * distribution}, covariance, between}`, `options` `n_subjects`, `indices`, `quantiles`, `groups`,
+ * `seed`, `design` and `studies`.
+ *
+ * @returns {Promise<object>} the bands of the data points and the coverage
+ */
+export async function predictiveCheck(document, models, parameters, variability, options = {}) {
+  const { compiler, simulate, observe, ...rest } = options;
+  const documentObject = typeof document === "string" ? JSON.parse(document) : document;
+  const values = Object.fromEntries(documentObject.parameters.map((p, k) => [p.id, parameters[0][k]]));
+  const answer = await analyses(
+    document,
+    models,
+    {
+      parameter_set: parameterSet(values),
+      predictive_check: { parameters, variability, options: rest },
+    },
+    { compiler, simulate, observe },
+  );
+  return answer.predictive_check;
+}
+
+/**
+ * Fits a document in the page, `fit` of python: the request of the cost of `build(document,
+ * models, {fit: {seed, ...options}})` from the starts of the seed (`fitRequest` of
+ * `fitproblem.mjs`), and the analyses of `identifiability` (a request of `analyses` without a
+ * parameter set) at the best run, the parameter set `fit`, into `identifiability`; what they
+ * refuse is refused before the first start runs.
+ *
+ * @param {object|string} document the document `fitproblem/1` or its JSON text
+ * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
+ * @param {{compiler: {exports: object}, simulate: Function, observe?: Function, signal?:
+ *   AbortSignal, seed: number, identifiability?: object}} options the host, the seed, the
+ *   analyses and the options of the fit of `build` (`algorithm`, `size`, `sampling`,
+ *   `min_bound`, `max_seconds`, `arguments`)
+ * @returns {Promise<object>} the fit of `fitRequest`, with `identifiability`
+ */
+export async function fit(document, models, options = {}) {
+  const { compiler, simulate, observe, signal, identifiability, ...fitOptions } = options;
+  if (typeof simulate !== "function") throw new TypeError("a fit is given the function simulate");
+  const built = build(document, models, { compiler, fit: fitOptions });
+  if (identifiability !== undefined) {
+    // the analyses are opened once before the fit, so what they refuse is refused before a start
+    compiler.exports.fitproblem_analysis_close(open(compiler, document, models, identifiability, undefined));
+  }
+  const done = await fitRequest(built.cost.request, {
+    compiler,
+    simulate: (simulations) => simulate(simulations, "cost"),
+    observe: observe ? (question) => observe(question, "cost") : undefined,
+    models: Object.keys(built.cost.models),
+    signal,
+  });
+  if (identifiability === undefined) return done;
+  const handle = open(compiler, document, models, identifiability, done.x);
+  return { ...done, identifiability: await run(compiler, handle, { simulate, observe }) };
+}

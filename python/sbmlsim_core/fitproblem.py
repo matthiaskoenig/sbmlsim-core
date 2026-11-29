@@ -27,6 +27,12 @@ of the priors, the last ones) and `models` (the `FitModel` of every model, the m
 document with the observables, logarithmic columns, scales of a noise and their helper
 parameters written in, which `FitModel.compile` compiles, so a host writes no SBML).
 
+`analyses` runs the analyses of a document at a parameter set in the engine (since 0.47.0): the
+Fisher information (`fisher`), the Laplace posterior (`posterior`), the tables of the metrics
+(`metrics`), the profiles of the likelihood (`profile`) and a predictive check
+(`predictive_check`), shaped as sbmlsim 0.57's `to_dict()` and tables; `fit` runs them at its
+best run where `identifiability` asks for them.
+
 A model is given by its id as its SBML, which is compiled to plan the document, or as the pair
 of its SBML and its `CompiledModel`, `LoadedModel` or description `model/2`. A problem the
 engine does not fit raises `FitProblemError` of the kind `gap`, whose `gaps` are the codes and
@@ -49,6 +55,7 @@ from sbmlsim_core._core import (
     FitProblemError,
     LoadedModel,
     Runtime,
+    fitproblem_analyses,
     fitproblem_build,
     fitproblem_plans,
     fitproblem_starts,
@@ -59,11 +66,17 @@ __all__ = [
     "FITPROBLEM_CONTRACT",
     "FitModel",
     "FitProblemError",
+    "analyses",
     "build",
+    "fisher",
     "fit",
     "loaded_models",
+    "metrics",
     "plans",
+    "posterior",
+    "predictive_check",
     "problem",
+    "profile",
     "starts",
 ]
 
@@ -219,22 +232,51 @@ def fit(
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     on_run: Callable[[int, dict[str, Any]], None] | None = None,
+    identifiability: Mapping[str, Any] | None = None,
     **options: Any,
 ) -> dict[str, Any]:
     """Fits a document in the engine: its request of the cost with the fit of `options`.
 
     The request is `build(document, models, fit={"seed": seed, **options})["cost"]`, its runs
     from the starts of the seed, and the answer the one of `sbmlsim_core.fit_models`: the best
-    run, every run in `runs` in the order of its start.
+    run, every run in `runs` in the order of its start. `identifiability` is a request of the
+    analyses without a parameter set (see `analyses`), which run at the best run, the parameter
+    set `fit`, into the answer's `identifiability` (since 0.47.0); what they refuse is refused
+    before the first start runs.
     """
-    planned = build(document, models, fit={"seed": seed, **options})["cost"]
-    return sbmlsim_core.fit_models(
-        loaded_models(planned, runtime),
+    runtime = runtime or Runtime()
+    built = build(document, models, fit={"seed": seed, **options})
+    planned = built["cost"]
+    cost = loaded_models(planned, runtime)
+    evaluation = None
+    request = None
+    if identifiability is not None:
+        request = json.dumps(_texts(dict(identifiability)), allow_nan=False)
+        if _needs_evaluation(identifiability) and built["evaluation"] is not None:
+            evaluation = loaded_models(built["evaluation"], runtime)
+        fitproblem_analyses(
+            _text(document), dict(models), cost, evaluation, request, check=True
+        )
+    answer: dict[str, Any] = sbmlsim_core.fit_models(
+        cost,
         planned["request"],
         threads=threads,
         on_run=on_run,
         observe=observe,
     )
+    if request is not None:
+        analysed = fitproblem_analyses(
+            _text(document),
+            dict(models),
+            cost,
+            evaluation,
+            request,
+            fitted=[float(p["value"]) for p in answer["parameters"]],
+            threads=threads,
+            observe=observe,
+        )
+        answer["identifiability"] = _answer(json.loads(analysed))
+    return answer
 
 
 def plans(
@@ -287,3 +329,214 @@ def problem(
         threads=threads,
         observe=observe,
     )
+
+
+#: the texts of the numbers an answer of the analyses writes where JSON has none
+_ANSWER_TEXTS = {"inf": math.inf, "-inf": -math.inf, "NaN": math.nan}
+
+
+def _answer(value: Any) -> Any:
+    """An answer of the analyses with every text of a number which is not finite its float.
+
+    The answers are written as the records of sbmlsim write them: `NaN` as `None`, which stays
+    `None` (an interval a profile does not reach is `None` as well), and an infinity as the
+    texts `"inf"` and `"-inf"`, which are floats here.
+    """
+    if isinstance(value, str) and value in _ANSWER_TEXTS:
+        return _ANSWER_TEXTS[value]
+    if isinstance(value, dict):
+        return {key: _answer(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_answer(item) for item in value]
+    return value
+
+
+def _loaded_of(
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    runtime: Runtime | None,
+    evaluation: bool,
+) -> tuple[dict[str, LoadedModel], dict[str, LoadedModel] | None]:
+    """The loaded models of the fit of the requests of a document.
+
+    Of the request of the cost and, with `evaluation`, of the request of the evaluation (`None`
+    where it is no request).
+    """
+    runtime = runtime or Runtime()
+    built = build(document, models)
+    cost = loaded_models(built["cost"], runtime)
+    planned = built["evaluation"]
+    if not evaluation or planned is None:
+        return cost, None
+    return cost, loaded_models(planned, runtime)
+
+
+def _needs_evaluation(request: Mapping[str, Any]) -> bool:
+    """Whether a request of the analyses reads the request of the evaluation."""
+    return bool(request.get("metrics")) or request.get("predictive_check") is not None
+
+
+def analyses(
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    request: Mapping[str, Any],
+    *,
+    runtime: Runtime | None = None,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The analyses of a document at a parameter set, in the engine (since 0.47.0).
+
+    `request` asks for any of them, each absent where it is not asked for:
+    `{"parameter_set": {"sid", "values": {pid: value}}, "fisher": {...}, "posterior": {...},
+    "metrics": True, "profile": {"settings": {...}, "pids": [...]}, "predictive_check":
+    {"parameters", "variability", "options"}}`, see the page Fit problems of the documentation.
+    Returns `{"fisher", "posterior", "metrics", "profile", "predictive_check"}` of the ones
+    asked for, shaped as sbmlsim 0.57's `to_dict()` and tables: an infinity is the float, a
+    `NaN` of a table `None`. Raises `FitProblemError` for what the analyses refuse.
+    """
+    cost, evaluation = _loaded_of(document, models, runtime, _needs_evaluation(request))
+    answer = fitproblem_analyses(
+        _text(document),
+        dict(models),
+        cost,
+        evaluation,
+        json.dumps(_texts(dict(request)), allow_nan=False),
+        threads=threads,
+        observe=observe,
+    )
+    result: dict[str, Any] = _answer(json.loads(answer))
+    return result
+
+
+def _parameter_set(values: Mapping[str, float], sid: str) -> dict[str, Any]:
+    """A parameter set of a request of the analyses."""
+    return {"sid": sid, "values": {pid: float(v) for pid, v in values.items()}}
+
+
+def fisher(
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    parameter_set: Mapping[str, float],
+    *,
+    sid: str = "parameter_set",
+    runtime: Runtime | None = None,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    **options: Any,
+) -> dict[str, Any]:
+    """The Fisher information of a parameter set (pid to value).
+
+    `fisher_information(...).to_dict()` of sbmlsim; `options` are `alpha`, `step`,
+    `rank_tolerance` and `jacobian` (`"auto"`, `"sensitivities"` or `"central_differences"`).
+    """
+    request = {"parameter_set": _parameter_set(parameter_set, sid), "fisher": options}
+    return analyses(
+        document, models, request, runtime=runtime, threads=threads, observe=observe
+    )["fisher"]
+
+
+def posterior(
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    parameter_set: Mapping[str, float],
+    *,
+    sid: str = "parameter_set",
+    runtime: Runtime | None = None,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    **options: Any,
+) -> dict[str, Any]:
+    """The Laplace approximation of the posterior at a parameter set.
+
+    `posterior_laplace(...).to_dict()` of sbmlsim; `options` are `step`, `rank_tolerance` and
+    `fisher`, a Fisher information of the set (`fisher(...)`) whose curvature is reused.
+    """
+    request = {
+        "parameter_set": _parameter_set(parameter_set, sid),
+        "posterior": options,
+    }
+    return analyses(
+        document, models, request, runtime=runtime, threads=threads, observe=observe
+    )["posterior"]
+
+
+def metrics(
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    parameter_set: Mapping[str, float],
+    *,
+    sid: str = "parameter_set",
+    runtime: Runtime | None = None,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The metrics of a parameter set.
+
+    The tables `datapoints`, `mappings` and `summary` of `FitMetrics` of sbmlsim, each
+    `{"columns", "rows"}`.
+    """
+    request = {"parameter_set": _parameter_set(parameter_set, sid), "metrics": True}
+    return analyses(
+        document, models, request, runtime=runtime, threads=threads, observe=observe
+    )["metrics"]
+
+
+def profile(
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    parameter_set: Mapping[str, float],
+    *,
+    pids: list[str] | tuple[str, ...] = (),
+    sid: str = "parameter_set",
+    runtime: Runtime | None = None,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    **settings: Any,
+) -> dict[str, Any]:
+    """The profile likelihood of parameters around a parameter set.
+
+    Every parameter without `pids`; `profile_likelihood(...).to_dict()` of sbmlsim without its
+    duration and the parameters of the problem; `settings` are the fields of `ProfileSettings`.
+    """
+    request = {
+        "parameter_set": _parameter_set(parameter_set, sid),
+        "profile": {"settings": settings, "pids": list(pids)},
+    }
+    return analyses(
+        document, models, request, runtime=runtime, threads=threads, observe=observe
+    )["profile"]
+
+
+def predictive_check(
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    parameters: list[list[float]],
+    variability: Mapping[str, Any],
+    *,
+    runtime: Runtime | None = None,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    **options: Any,
+) -> dict[str, Any]:
+    """The predictive check of a document at parameter vectors.
+
+    The vectors are the values of the parameters in their units, one row per vector;
+    `predictive_check` of sbmlsim: `variability` is `{"factors": {target: distribution},
+    "covariance": [...], "between": ...}` and `options` `n_subjects`, `indices`, `quantiles`,
+    `groups`, `seed`, `design` and `studies`.
+    """
+    # the parameter set of the request is the first vector
+    ids = [p["id"] for p in json.loads(_text(document))["parameters"]]
+    first = dict(zip(ids, map(float, parameters[0]), strict=True))
+    request = {
+        "parameter_set": _parameter_set(first, "parameter_set"),
+        "predictive_check": {
+            "parameters": [list(map(float, vector)) for vector in parameters],
+            "variability": dict(variability),
+            "options": options,
+        },
+    }
+    return analyses(
+        document, models, request, runtime=runtime, threads=threads, observe=observe
+    )["predictive_check"]

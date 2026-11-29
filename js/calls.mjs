@@ -473,3 +473,105 @@ export function encodeObserved({ values = {}, errors = [], ...rest }) {
   ]);
   return { input: new TextEncoder().encode(JSON.stringify({ observables, errors })), bytes: bytesOf(arrays) };
 }
+
+/**
+ * The JSON text of the input of a call of a document `fitproblem/1` (`fitproblem_build`,
+ * `fitproblem_analysis_open`, ...): `{"document", "models", ...extra}`, the document as its text
+ * so its mappings keep their order, a model as its SBML or `{sbml, description}`.
+ *
+ * @param {object|string} document the document or its JSON text
+ * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
+ * @param {object} [extra] further keys of the input, an `undefined` one left out
+ * @returns {string} the JSON text
+ */
+export function documentInput(document, models, extra = {}) {
+  const documentText = typeof document === "string" ? document : JSON.stringify(document);
+  if (models === null || typeof models !== "object") {
+    throw new TypeError("the models of a document are an object of their SBML by their ids");
+  }
+  const entries = Object.entries(models).map(([id, model]) => {
+    const value =
+      typeof model === "string"
+        ? { sbml: model }
+        : { sbml: model?.sbml, ...(model?.description ? { description: model.description } : {}) };
+    if (typeof value.sbml !== "string") {
+      throw new TypeError(`the model '${id}' is its SBML or {sbml, description}`);
+    }
+    return `${JSON.stringify(id)}:${JSON.stringify(value)}`;
+  });
+  const rest = Object.entries(extra)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `,${JSON.stringify(key)}:${JSON.stringify(value)}`)
+    .join("");
+  return `{"document":${documentText},"models":{${entries.join(",")}}${rest}}`;
+}
+
+/**
+ * Calls an export of `compiler.wasm` of words `head` and buffers `inputs` which writes two
+ * buffers to four words (`fitproblem_fit_ask`, `fitproblem_analysis_tell`, ...): the JSON of the
+ * first buffer (`null` for an empty one) and the bytes of the second one, or the error of
+ * `fail(json)` of a call which answered 0.
+ *
+ * @param {{exports: object}} compiler an instance of `compiler.wasm`
+ * @param {string} name the export
+ * @param {number[]} head the words before the buffers, a handle
+ * @param {Uint8Array[]} inputs the buffers
+ * @param {(json: object) => Error} fail the error of a call which failed
+ * @returns {{json: object|null, bytes: Uint8Array}} the answer
+ */
+export function callHandle(compiler, name, head, inputs, fail) {
+  const exports = compiler?.exports;
+  if (typeof exports?.[name] !== "function") {
+    throw new Error(`compiler.wasm does not export ${name}`);
+  }
+  return withBuffers(exports, "compiler.wasm", (buffers) => {
+    const pointers = inputs.map((bytes) => buffers.put(bytes));
+    const out = buffers.allocate(16);
+    const status = exports[name](...head, ...pointers.flat(), out);
+    const [first, second] = buffers.results(out, 2);
+    const text = new TextDecoder().decode(first);
+    if (status !== 1) throw fail(JSON.parse(text));
+    return { json: text === "" ? null : JSON.parse(text), bytes: second };
+  });
+}
+
+/** A number of an answer of `compiler.wasm`: a number, or `"NaN"`, `"inf"` and `"-inf"`. */
+export function answerNumber(value) {
+  if (value === "NaN") return NaN;
+  if (value === "inf") return Infinity;
+  if (value === "-inf") return -Infinity;
+  return value;
+}
+
+/**
+ * Drives a computation of `compiler.wasm` of a handle ask/tell, until it is done
+ * (`fitproblem_fit_*`, `fitproblem_analysis_*`): `<prefix>_ask` asks for simulations, which
+ * `simulate(simulations, models)` resolves to their results (`models` the request whose models
+ * simulate them, `"cost"` or `"evaluation"` where the answer names it), told by `<prefix>_tell`,
+ * or for the observables of the host, which `observe(question, models)` answers, told by
+ * `<prefix>_observed`; `stop()` true stops it at its next step (`<prefix>_stop`).
+ *
+ * @param {{exports: object}} compiler an instance of `compiler.wasm`
+ * @param {string} prefix the prefix of the exports
+ * @param {number} handle the handle of the computation
+ * @param {{simulate: Function, observe?: Function, stop?: () => boolean,
+ *   fail: (json: object) => Error, noObserve: () => Error}} host the host
+ * @returns {Promise<object>} the `done` of the last ask
+ */
+export async function askTell(compiler, prefix, handle, { simulate, observe, stop, fail, noObserve }) {
+  for (;;) {
+    if (stop?.()) compiler.exports[`${prefix}_stop`]?.(handle);
+    const { json: answer, bytes } = callHandle(compiler, `${prefix}_ask`, [handle], [], fail);
+    if (answer.done !== undefined) return answer.done;
+    if (answer.observe !== undefined) {
+      if (typeof observe !== "function") throw noObserve();
+      const observed = encodeObserved(await observe(questionOf(answer.observe, bytes), answer.models));
+      callHandle(compiler, `${prefix}_observed`, [handle], [observed.input, observed.bytes], fail);
+      continue;
+    }
+    const results = await simulate(answer.simulate, answer.models);
+    const encoded = encodeResults(results);
+    const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
+    callHandle(compiler, `${prefix}_tell`, [handle], [told, encoded.bytes], fail);
+  }
+}

@@ -79,7 +79,7 @@ struct ModelJson {
 /// The input of a call.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Input {
+pub(crate) struct Input {
     /// The document as its text, so every mapping of it keeps its order (a `Value` sorts the
     /// keys of an object).
     document: Box<serde_json::value::RawValue>,
@@ -92,14 +92,21 @@ struct Input {
     /// see `sbmlsim_fitproblem::Options`.
     #[serde(default)]
     fit: Option<sbmlsim_fitproblem::FitOptions>,
+    /// The analyses of the document, which `fitproblem_analysis_open` runs.
+    #[serde(default)]
+    pub(crate) analysis: Option<sbmlsim_fitproblem::analyses::AnalysisRequest>,
+    /// The values of the parameters of a fit in the units of the model, the parameter set `fit`
+    /// of the analyses of a request which gives none.
+    #[serde(default)]
+    pub(crate) fitted: Option<Vec<f64>>,
 }
 
 /// An error of a call as its JSON.
-fn failure(kind: &str, message: impl Into<String>, gaps: &[(String, String)]) -> String {
+pub(crate) fn failure(kind: &str, message: impl Into<String>, gaps: &[(String, String)]) -> String {
     json!({"kind": kind, "message": message.into(), "gaps": gaps}).to_string()
 }
 
-fn of_error(error: FitProblemError) -> String {
+pub(crate) fn of_error(error: FitProblemError) -> String {
     let gaps: Vec<(String, String)> = error
         .gaps
         .iter()
@@ -109,7 +116,7 @@ fn of_error(error: FitProblemError) -> String {
 }
 
 /// The document and the models of an input.
-fn read(input: &[u8]) -> Result<(Input, FitProblem, Vec<ModelInput>), String> {
+pub(crate) fn read(input: &[u8]) -> Result<(Input, FitProblem, Vec<ModelInput>), String> {
     let input: Input = serde_json::from_slice(input)
         .map_err(|err| failure("TypeError", format!("the input of the call: {err}"), &[]))?;
     let document = FitProblem::from_json(input.document.get()).map_err(of_error)?;
@@ -260,7 +267,7 @@ struct FitTell {
 }
 
 /// The error of a fit, of the kind `fit`.
-fn fit_failure(message: impl std::fmt::Display) -> String {
+pub(crate) fn fit_failure(message: impl std::fmt::Display) -> String {
     failure("fit", message.to_string(), &[])
 }
 
@@ -288,7 +295,9 @@ fn fit_open(input: &[u8]) -> Result<String, String> {
     let request = &input.request;
     if request.identifiability.is_some() {
         return Err(fit_failure(
-            "the request carries an identifiability, which the fit of a page does not compute",
+            "the request carries the identifiability of the engine, which the fit of a page does \
+             not walk; the analyses of the optimum of a document (the identifiability of `fit` of \
+             `fit.mjs`) run with `fitproblem_analysis_open`",
         ));
     }
     let definition = sbmlsim_fit::definition(request).map_err(fit_failure)?;
@@ -372,7 +381,7 @@ fn fit_ask(fit: usize) -> Result<(String, Vec<u8>), String> {
 }
 
 /// A number of an answer, a text where JSON has none.
-fn number(x: f64) -> Value {
+pub(crate) fn number(x: f64) -> Value {
     if x.is_finite() {
         json!(x)
     } else if x.is_nan() {
@@ -410,7 +419,7 @@ fn fit_observed(fit: usize, input: &[u8], values: &[u8]) -> Result<String, Strin
 /// # Safety
 ///
 /// `out` points at four words of the caller.
-unsafe fn deliver(result: Result<(String, Vec<u8>), String>, out: *mut usize) -> u32 {
+pub(crate) unsafe fn deliver(result: Result<(String, Vec<u8>), String>, out: *mut usize) -> u32 {
     let (status, text, binary) = match result {
         Ok((text, binary)) => (1, text, binary),
         Err(error) => (0, error, Vec::new()),

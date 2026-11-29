@@ -1,0 +1,189 @@
+// The fit of a document and its analyses in the JavaScript host (`fit.mjs`): the analyses of the
+// fixture `toy_decay` at its recorded parameter set are the ones of sbmlsim 0.57 (the metrics
+// within `1e-9` of their field, the Fisher information of the central differences of a page
+// within `1e-3` of the one of the sensitivities, the profile within `1e-3`), a fit of a document
+// analyses its best run, and what the analyses refuse is refused before the first simulation.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+
+import { createCompiler } from "../compile.mjs";
+import { analyses, fisher, fit, metrics, predictiveCheck } from "../fit.mjs";
+import { FitProblemError, compileFitModel } from "../fitproblem.mjs";
+import { ROOT, compilerWasm, loaderRuntime } from "./helpers.mjs";
+
+const TESTDATA = path.join(ROOT, "testdata", "fit");
+
+let compilerPromise = null;
+function compiler() {
+  compilerPromise ??= createCompiler({ compiler: compilerWasm() });
+  return compilerPromise;
+}
+
+function record(name) {
+  return JSON.parse(readFileSync(path.join(TESTDATA, `${name}.json`), "utf8"));
+}
+
+function models(fixture) {
+  return Object.fromEntries(
+    Object.entries(fixture.models).map(([id, model]) => [
+      id,
+      readFileSync(path.join(TESTDATA, "models", model.file), "utf8"),
+    ]),
+  );
+}
+
+/** A number of an answer or a record: `null` is `NaN`, the strings the infinities. */
+function number(value) {
+  if (value === null || value === "NaN") return NaN;
+  if (value === "inf") return Infinity;
+  if (value === "-inf") return -Infinity;
+  return typeof value === "number" ? value : undefined;
+}
+
+/** The numbers of a number or of nested arrays of them, `undefined` of anything else. */
+function leaves(value) {
+  if (Array.isArray(value)) {
+    const out = [];
+    for (const item of value) {
+      const inner = leaves(item);
+      if (inner === undefined) return undefined;
+      out.push(...inner);
+    }
+    return out;
+  }
+  const n = number(value);
+  return n === undefined ? undefined : [n];
+}
+
+/** Where an answer differs from a record by the rule of the analyses of the record. */
+function differences(got, want, at, rtol, found = []) {
+  const g = leaves(got);
+  const w = leaves(want);
+  if (g !== undefined && w !== undefined) {
+    if (g.length !== w.length) return found.push(`${at}: lengths`), found;
+    const scale = Math.max(0, ...w.filter(Number.isFinite).map(Math.abs));
+    g.forEach((a, k) => {
+      const b = w[k];
+      const same = (Number.isNaN(a) && Number.isNaN(b)) || a === b || Math.abs(a - b) <= rtol * scale;
+      if (!same) found.push(`${at}[${k}]: ${a} != ${b}`);
+    });
+    return found;
+  }
+  if (want !== null && typeof want === "object" && !Array.isArray(want)) {
+    if (Array.isArray(want.rows) && Array.isArray(want.columns)) {
+      assert.deepEqual(got.columns, want.columns, at);
+      want.columns.forEach((name, c) =>
+        differences(got.rows.map((r) => r[c]), want.rows.map((r) => r[c]), `${at}.${name}`, rtol, found),
+      );
+      return found;
+    }
+    for (const [key, value] of Object.entries(want)) differences(got[key], value, `${at}.${key}`, rtol, found);
+    return found;
+  }
+  if (Array.isArray(want)) {
+    want.forEach((value, k) => differences(got[k], value, `${at}[${k}]`, rtol, found));
+    return found;
+  }
+  if (got !== want) found.push(`${at}: ${got} != ${want}`);
+  return found;
+}
+
+/** The host of a document: the compiled models of the fit of its two requests. */
+async function host(fixture, given, options) {
+  const runtime = await loaderRuntime();
+  const instances = {};
+  for (const request of ["cost", "evaluation"]) {
+    const model = compileFitModel(fixture.problem.problem, given, { ...options, request });
+    instances[request] = await runtime.instantiate(model.wasm, model.description);
+  }
+  let simulations = 0;
+  const simulate = async (asked, of) => {
+    simulations += asked.length;
+    return asked.map(({ request }) => instances[of].simulate(request));
+  };
+  return { simulate, simulations: () => simulations };
+}
+
+test("the analyses of a page are the ones of sbmlsim", async () => {
+  const fixture = record("toy_decay");
+  const document = fixture.problem.problem;
+  const given = models(fixture);
+  const options = { compiler: await compiler() };
+  const { simulate } = await host(fixture, given, options);
+  const recorded = fixture.analyses;
+  const values = recorded.parameter_set;
+  const answer = await analyses(
+    document,
+    given,
+    {
+      parameter_set: { sid: "recorded", values },
+      fisher: {},
+      metrics: true,
+      profile: { settings: recorded.profile.settings, pids: ["k"] },
+    },
+    { ...options, simulate },
+  );
+  // a page hands in tables, which carry no sensitivities: the information is the one of the
+  // central differences of the step `cbrt(rtol)`, `1e-2` of the tolerance `1e-6`, whose error is
+  // the noise of the integrator over the step, about `1e-4` of an entry of the jacobian
+  assert.equal(answer.fisher.jacobian_of, "central_differences");
+  const found = [
+    ...differences(answer.fisher.matrix, recorded.fisher.matrix, "fisher.matrix", 1e-3),
+    ...differences(answer.metrics, recorded.metrics, "metrics", 1e-9),
+    ...differences(answer.profile.profiles, recorded.profile.result.profiles, "profiles", 1e-3),
+  ];
+  assert.deepEqual(found, []);
+  // one analysis of its own is the one of the request
+  const alone = await fisher(document, given, values, { ...options, simulate, sid: "recorded" });
+  assert.deepEqual(alone, answer.fisher);
+  assert.deepEqual(await metrics(document, given, values, { ...options, simulate, sid: "recorded" }), answer.metrics);
+});
+
+test("the predictive check of a page is the one of sbmlsim", async () => {
+  const checks = JSON.parse(
+    readFileSync(path.join(ROOT, "crates", "fitproblem", "tests", "data", "predictive_check.json"), "utf8"),
+  ).checks.filter((check) => check.case === "toy_decay");
+  const options = { compiler: await compiler() };
+  for (const check of checks) {
+    const fixture = record(check.case);
+    const given = models(fixture);
+    const { simulate } = await host(fixture, given, options);
+    const got = await predictiveCheck(fixture.problem.problem, given, check.parameters, check.variability, {
+      ...options,
+      simulate,
+      ...check.options,
+    });
+    assert.deepEqual(differences(got, check.result, check.name, 1e-9), []);
+  }
+});
+
+test("a fit of a document analyses its best run, and what the analyses refuse is refused first", async () => {
+  const fixture = record("toy_decay");
+  const document = fixture.problem.problem;
+  const given = models(fixture);
+  const options = { compiler: await compiler() };
+  const { simulate, simulations } = await host(fixture, given, options);
+  const done = await fit(document, given, {
+    ...options,
+    simulate,
+    seed: 5,
+    size: 2,
+    identifiability: { fisher: {}, metrics: true },
+  });
+  assert.equal(done.runs.length, 2);
+  assert.equal(done.identifiability.fisher.sid, "fit");
+  assert.deepEqual(done.identifiability.fisher.values, done.x);
+  assert.deepEqual(Object.keys(done.identifiability).sort(), ["fisher", "metrics"]);
+  // the sensitivities, which a page has none of, and a profile of no parameter of the problem
+  const before = simulations();
+  for (const identifiability of [{ fisher: { jacobian: "sensitivities" } }, { profile: { pids: ["V"] } }]) {
+    await assert.rejects(
+      fit(document, given, { ...options, simulate, seed: 5, size: 2, identifiability }),
+      (error) => error instanceof FitProblemError && ["unsupported", "analysis"].includes(error.kind),
+    );
+  }
+  assert.equal(simulations(), before);
+});

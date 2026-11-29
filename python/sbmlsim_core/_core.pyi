@@ -129,6 +129,29 @@ class FitModel:
     def compile(self) -> CompiledModel:
         """Compiles the model of the fit."""
 
+def fitproblem_analyses(
+    document: str,
+    models: Mapping[
+        str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
+    ],
+    cost: Mapping[str, LoadedModel],
+    evaluation: Mapping[str, LoadedModel] | None,
+    request: str,
+    *,
+    fitted: Sequence[float] | None = None,
+    check: bool = False,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+) -> str:
+    """The analyses of the JSON text of a document at a parameter set, on the batch of the engine.
+
+    `request` is the JSON text of the request of the analyses, `cost` and `evaluation` the loaded
+    models of the fit of the request of the cost and of the evaluation; `fitted`, the values of
+    the parameters of a fit in the units of the model, is the parameter set `fit` of a request
+    which gives none. With `check` nothing runs and what the analyses refuse is refused. Returns
+    the JSON text of the answer, empty for a check.
+    """
+
 def fitproblem_build(
     document: str,
     models: Mapping[

@@ -460,6 +460,8 @@ of the identifiability fits the other parameters at the points of the profiles.
 | `profiles` | true | whether the profiles are walked at all, which is a fit per point of every one of them |
 | `fisher` | true | whether the Fisher information is computed, which is one Jacobian |
 
+A fit which asks for the Fisher information of a problem which has no jacobian of the engine (an interpolation over another column than the time on the steps of the integrator) is refused before its first start runs, and not after every start ran (since 0.47.0). The fit of a page runs no identifiability of the engine; the analyses of the optimum of a document of sbmlsim (its Fisher information, posterior, metrics, profiles and predictive check) are the ones of [Fit problems](fitproblem.md), in a page as well.
+
 ## The jacobian of a step
 
 An optimizer of least squares needs the derivative of every residual with respect to every

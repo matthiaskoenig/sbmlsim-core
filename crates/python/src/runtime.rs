@@ -356,7 +356,7 @@ fn run_fit<'py>(
 }
 
 /// The models of a fit, in the order of the mapping, which is the order of their instances.
-fn models_of(
+pub(crate) fn models_of(
     models: &Bound<'_, PyDict>,
 ) -> PyResult<Vec<(String, Arc<sbmlsim_host::LoadedModel>)>> {
     if models.is_empty() {
@@ -405,7 +405,7 @@ pub(crate) fn fit_models<'py>(
 /// answered as `Scan.tell_observed` takes it, `{"values": {id: [value of every point]},
 /// "errors": [...]}`. The callable is called with the GIL, from the thread of the evaluation;
 /// an exception of it fails the evaluation.
-fn host_of(observe: Bound<'_, PyAny>) -> Arc<sbmlsim_fit::Observe> {
+pub(crate) fn host_of(observe: Bound<'_, PyAny>) -> Arc<sbmlsim_fit::Observe> {
     let observe: Py<PyAny> = observe.unbind();
     Arc::new(
         move |question: &HostObservables| -> Result<HostObserved, String> {

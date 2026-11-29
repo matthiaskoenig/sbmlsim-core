@@ -17,14 +17,14 @@
 // the rows of the priors and what the model of the fit of every model adds to its SBML.
 // `compileFitModel` gives the compiled model of the fit (`{wasm, description}`), the model the
 // engine loads for a request, so a page writes no SBML. A problem the engine does not fit
-// throws `FitProblemError` of the kind `gap` with the gaps of sbmlsim. `fit` runs the fit of a
-// request ask/tell, the optimizer in `compiler.wasm` and the simulations and the observables of
-// the host (sbmlsim's `Custom`) in the page.
+// throws `FitProblemError` of the kind `gap` with the gaps of sbmlsim. `fitRequest` runs the fit
+// of a request ask/tell, the optimizer in `compiler.wasm` and the simulations and the observables
+// of the host (sbmlsim's `Custom`) in the page; `fit.mjs` fits a document and runs its analyses,
+// as `fit` of python does.
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 
-import { callJson, encodeObserved, encodeResults, questionOf } from "./calls.mjs";
-import { withBuffers } from "./compile.mjs";
+import { answerNumber, askTell, callHandle, callJson, documentInput } from "./calls.mjs";
 
 /** The contract of the document of a fit of sbmlsim. */
 export const FITPROBLEM_CONTRACT = "fitproblem/1";
@@ -50,26 +50,11 @@ function fail(json) {
 }
 
 /** The JSON text of the input of a call. */
-function inputText(document, models, extra = {}) {
-  const documentText = typeof document === "string" ? document : JSON.stringify(document);
-  if (models === null || typeof models !== "object") {
-    throw new TypeError("the models of a document are an object of their SBML by their ids");
-  }
-  const entries = Object.entries(models).map(([id, model]) => {
-    const value =
-      typeof model === "string"
-        ? { sbml: model }
-        : { sbml: model?.sbml, ...(model?.description ? { description: model.description } : {}) };
-    if (typeof value.sbml !== "string") {
-      throw new TypeError(`the model '${id}' is its SBML or {sbml, description}`);
-    }
-    return `${JSON.stringify(id)}:${JSON.stringify(value)}`;
-  });
-  const rest = Object.entries(extra)
-    .filter(([, value]) => value !== undefined)
-    .map(([key, value]) => `,${JSON.stringify(key)}:${JSON.stringify(value)}`)
-    .join("");
-  return `{"document":${documentText},"models":{${entries.join(",")}}${rest}}`;
+const inputText = documentInput;
+
+/** A call of a handle of `compiler.wasm` whose error is a `FitProblemError`. */
+function callHandleOf(compiler, name, head, inputs) {
+  return callHandle(compiler, name, head, inputs, fail);
 }
 
 /**
@@ -128,31 +113,6 @@ export function compileFitModel(document, models, { compiler, request = "cost", 
   return { wasm: answer.bytes, description: JSON.parse(answer.text) };
 }
 
-/** A call of a fit of `compiler.wasm` with the words `head` and the buffers `inputs`. */
-function fitCall(compiler, name, head, inputs) {
-  const exports = compiler?.exports;
-  if (typeof exports?.[name] !== "function") {
-    throw new Error(`compiler.wasm does not export ${name}`);
-  }
-  return withBuffers(exports, "compiler.wasm", (buffers) => {
-    const pointers = inputs.map((bytes) => buffers.put(bytes));
-    const out = buffers.allocate(16);
-    const status = exports[name](...head, ...pointers.flat(), out);
-    const [first, second] = buffers.results(out, 2);
-    const text = new TextDecoder().decode(first);
-    if (status !== 1) throw fail(JSON.parse(text));
-    return { json: text === "" ? null : JSON.parse(text), bytes: second };
-  });
-}
-
-/** A number of an answer of a fit: a number, or `"NaN"`, `"inf"` and `"-inf"`. */
-function fitNumber(value) {
-  if (value === "NaN") return NaN;
-  if (value === "inf") return Infinity;
-  if (value === "-inf") return -Infinity;
-  return value;
-}
-
 /**
  * The fit of a request `fit/1` driven ask/tell (since 0.47.0): the optimizer of the request in
  * `compiler.wasm`, the simulations and the observables of the host (sbmlsim's `Custom`, the
@@ -169,8 +129,9 @@ function fitNumber(value) {
  * core runs no function of the host itself, and a request without curves of the host never
  * calls `observe`. The fit runs from every start of the request (from the start of its
  * parameters without), one after the other, with the optimizer and the loss of the request, and
- * gives the best run, the first of the lowest cost, with every run in `runs`; a request with an
- * `identifiability` is refused, which the fit of a page does not compute.
+ * gives the best run, the first of the lowest cost, with every run in `runs`; a request with the
+ * `identifiability` of the engine is refused, whose walk the page does not run: the analyses of
+ * the optimum of a document are the `identifiability` of `fit` of `fit.mjs`.
  *
  * @param {object} request the request `fit/1`, e.g. `build(...).cost.request`
  * @param {{compiler: {exports: object}, simulate: Function, observe?: Function,
@@ -186,46 +147,38 @@ function fitNumber(value) {
  * @throws {FitProblemError} of the kind `fit` for a request the fit refuses or a host which
  *   answers what it was not asked
  */
-export async function fit(request, { compiler, simulate, observe, models = ["model"], signal } = {}) {
+export async function fitRequest(
+  request,
+  { compiler, simulate, observe, models = ["model"], signal } = {},
+) {
   if (typeof simulate !== "function") throw new TypeError("a fit is given the function simulate");
   const input = new TextEncoder().encode(JSON.stringify({ request, models }));
-  const { json: opened } = fitCall(compiler, "fitproblem_fit_open", [], [input]);
+  const { json: opened } = callHandleOf(compiler, "fitproblem_fit_open", [], [input]);
   const handle = opened.fit;
   try {
-    for (;;) {
-      if (signal?.aborted) compiler.exports.fitproblem_fit_stop(handle);
-      const { json: answer, bytes } = fitCall(compiler, "fitproblem_fit_ask", [handle], []);
-      if (answer.done !== undefined) {
-        const done = answer.done;
-        return {
-          ...done,
-          x: done.x.map(fitNumber),
-          cost: fitNumber(done.cost),
-          residuals: done.residuals.map(fitNumber),
-          runs: done.runs.map((run) => ({
-            ...run,
-            start: run.start.map(fitNumber),
-            values: run.values.map(fitNumber),
-            cost: fitNumber(run.cost),
-          })),
-        };
-      }
-      if (answer.observe !== undefined) {
-        if (typeof observe !== "function") {
-          throw new FitProblemError(
-            "fit",
-            "the fit has observables of the host (Custom) and was given no observe function to compute them",
-          );
-        }
-        const observed = encodeObserved(await observe(questionOf(answer.observe, bytes)));
-        fitCall(compiler, "fitproblem_fit_observed", [handle], [observed.input, observed.bytes]);
-        continue;
-      }
-      const results = await simulate(answer.simulate);
-      const encoded = encodeResults(results);
-      const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
-      fitCall(compiler, "fitproblem_fit_tell", [handle], [told, encoded.bytes]);
-    }
+    const done = await askTell(compiler, "fitproblem_fit", handle, {
+      simulate,
+      observe,
+      stop: () => signal?.aborted === true,
+      fail,
+      noObserve: () =>
+        new FitProblemError(
+          "fit",
+          "the fit has observables of the host (Custom) and was given no observe function to compute them",
+        ),
+    });
+    return {
+      ...done,
+      x: done.x.map(answerNumber),
+      cost: answerNumber(done.cost),
+      residuals: done.residuals.map(answerNumber),
+      runs: done.runs.map((run) => ({
+        ...run,
+        start: run.start.map(answerNumber),
+        values: run.values.map(answerNumber),
+        cost: answerNumber(run.cost),
+      })),
+    };
   } finally {
     compiler.exports.fitproblem_fit_close(handle);
   }

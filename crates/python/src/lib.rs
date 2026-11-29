@@ -142,6 +142,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_class::<fitproblem::FitModelPy>()?;
     m.add_function(wrap_pyfunction!(fitproblem::fitproblem_build, m)?)?;
+    m.add_function(wrap_pyfunction!(fitproblem::fitproblem_analyses, m)?)?;
     m.add_function(wrap_pyfunction!(fitproblem::fitproblem_plans, m)?)?;
     m.add_function(wrap_pyfunction!(fitproblem::fitproblem_starts, m)?)?;
     m.add_class::<scan::ScanPlanner>()?;

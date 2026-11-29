@@ -26,5 +26,6 @@ import "./uncertainty.test.mjs";
 import "./units.test.mjs";
 import "./scan.test.mjs";
 import "./fitproblem.test.mjs";
+import "./fit.test.mjs";
 import "./kernel.test.mjs";
 import "./buffers.test.mjs";

@@ -14,7 +14,8 @@
 | `uncertainty.mjs` (since 0.46.0) | `./uncertainty` | the [propagation of uncertainty](uncertainty.md) (`propagation/1`, asks and tells) and the moments of an uncertain value, every name of `sbmlsim_core.uncertainty` with the bits of python |
 | `units.mjs` (since 0.45.0) | `./units` | the units of pint, see [Units](units.md) |
 | `scan.mjs` (since 0.45.0) | `./scan` | a scan of sbmlsim planned in `compiler.wasm`, simulated with the loader or a pool, and the references of the targets of a design (0.46.0), see [Scans](scan.md) |
-| `fitproblem.mjs` (since 0.47.0) | `./fitproblem` | the requests `fit/1` of a fit of sbmlsim (`fitproblem/1`) planned in `compiler.wasm`, and the compiled models of the fit, see [Fit problems](fitproblem.md) |
+| `fitproblem.mjs` (since 0.47.0) | `./fitproblem` | the requests `fit/1` of a fit of sbmlsim (`fitproblem/1`) planned in `compiler.wasm`, the compiled models of the fit and the fit of a request ask/tell (`fitRequest`), see [Fit problems](fitproblem.md) |
+| `fit.mjs` (since 0.47.0) | `./fit` | the fit of a document and the analyses of a fit (`fit`, `analyses`, `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck`), ask/tell in `compiler.wasm`, the functions of `sbmlsim_core.fitproblem` of python by the same names, see [Fit problems](fitproblem.md) |
 | `kernel.mjs` (since 0.41.0) | `./kernel` | instantiates the [batched kernel](#the-batched-kernel) of a model, which advances many instances of it per call |
 | `pool.mjs` (with `worker.mjs`) | `./pool` | a pool of workers which run the loader off the main thread |
 | `panels.mjs` | `./panels` | the routes of the panel service of sbmlsim, answered inside a page from a bundle |

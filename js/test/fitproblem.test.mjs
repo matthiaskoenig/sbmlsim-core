@@ -10,13 +10,14 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { createCompiler } from "../compile.mjs";
+import * as fitModule from "../fit.mjs";
 import * as fitproblemModule from "../fitproblem.mjs";
 import {
   FITPROBLEM_CONTRACT,
   FitProblemError,
   build,
   compileFitModel,
-  fit,
+  fitRequest as fit,
   plans,
 } from "../fitproblem.mjs";
 import { ROOT, compilerWasm, loaderRuntime } from "./helpers.mjs";
@@ -219,7 +220,8 @@ test("every name of python is an export of the module or has the reason it is no
     readFileSync(path.join(ROOT, "js", "test", "fixtures", "fitproblem_names.json"), "utf8"),
   );
   const exported = [...Object.values(names).filter((name) => name !== null), ...Object.keys(javascript)];
-  assert.deepEqual(Object.keys(fitproblemModule).sort(), [...exported].sort());
+  const modules = [...Object.keys(fitproblemModule), ...Object.keys(fitModule)];
+  assert.deepEqual([...new Set(modules)].sort(), [...exported].sort());
   const none = Object.keys(names).filter((name) => names[name] === null);
   assert.deepEqual(Object.keys(absent).sort(), none.sort());
 });
@@ -349,7 +351,7 @@ test("a fit of a Custom observable asks the page for its values", async () => {
   await assert.rejects(
     fit(identifiability, { ...options, simulate, observe: observeFixtures }),
     (error) =>
-      error instanceof FitProblemError && error.kind === "fit" && /an identifiability/.test(error.message),
+      error instanceof FitProblemError && error.kind === "fit" && /identifiability of the engine/.test(error.message),
   );
   // a fit of observables of the host without an observe function is refused
   await assert.rejects(

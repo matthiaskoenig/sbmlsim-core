@@ -294,3 +294,92 @@ pub(crate) fn fitproblem_plans(
     serde_json::to_string(&plans)
         .map_err(|error| PyRuntimeError::new_err(format!("the plans as JSON: {error}")))
 }
+
+/// The analyses of a document at a parameter set on the batch of the engine, the request of
+/// `sbmlsim_fitproblem::analyses::AnalysisRequest` as its JSON text: `cost` and `evaluation` are
+/// the loaded models of the fit of the request of the cost and of the evaluation (none where the
+/// evaluation is no request), by their ids; `fitted` is the values of the parameters of a fit in
+/// the units of the model (the `value` of every parameter of its answer), the parameter set
+/// `fit` of a request which gives none. With `check`, nothing runs: what the analyses refuse is
+/// refused, and a Fisher information which requires the sensitivities of a problem which has
+/// none, which a fit asks before its first start.
+///
+/// Returns the answer as its JSON text (`NaN` is `null`, an infinity `"inf"`/`"-inf"`), empty
+/// for a check. Raises `FitProblemError` for a document which cannot be planned and for what
+/// the analyses refuse (of the kinds `analysis` and `unsupported`).
+#[pyfunction]
+#[pyo3(signature = (document, models, cost, evaluation, request, *, fitted=None, check=false, threads=None, observe=None))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fitproblem_analyses(
+    py: Python<'_>,
+    document: &str,
+    models: &Bound<'_, PyDict>,
+    cost: &Bound<'_, PyDict>,
+    evaluation: Option<&Bound<'_, PyDict>>,
+    request: &str,
+    fitted: Option<Vec<f64>>,
+    check: bool,
+    threads: Option<usize>,
+    observe: Option<Bound<'_, PyAny>>,
+) -> PyResult<String> {
+    use sbmlsim_fitproblem::analyses::{
+        Analyses, AnalysisRequest, JacobianOf, Miss, ParameterSet, run_analyses,
+    };
+    use sbmlsim_fitproblem::native::Engines;
+    let document = document_of(document)?;
+    let inputs = models_of(py, models)?;
+    let request: AnalysisRequest = serde_json::from_str(request).map_err(|error| {
+        fitproblem_error(FitProblemError::analysis(format!(
+            "The request of the analyses: {error}"
+        )))
+    })?;
+    let cost = crate::runtime::models_of(cost)?;
+    let evaluation = evaluation.map(crate::runtime::models_of).transpose()?;
+    let observe = observe.map(crate::runtime::host_of);
+    let answer = py.detach(|| -> Result<String, FitProblemError> {
+        let built = sbmlsim_fitproblem::build(&document, &inputs)?;
+        let mut analyses = Analyses::new(&document, &built)?;
+        if let Some(predictive) = &request.predictive_check {
+            analyses = analyses.with_variability(&inputs, &predictive.variability)?;
+        }
+        let mut engines = Engines::new(&analyses, cost, evaluation, threads, observe);
+        if check {
+            request.check(&analyses)?;
+            let required = request
+                .fisher
+                .as_ref()
+                .is_some_and(|f| f.jacobian == JacobianOf::Sensitivities);
+            if required && let Some(refused) = engines.refused_sensitivities() {
+                return Err(FitProblemError::unsupported(format!(
+                    "'{}': the jacobian of the Fisher information cannot come from the engine: \
+                     {refused}.",
+                    document.id
+                )));
+            }
+            return Ok(String::new());
+        }
+        let factors = sbmlsim_fitproblem::analyses::factors(&document);
+        let set = fitted.map(|values| ParameterSet {
+            sid: "fit".to_string(),
+            values: sbmlsim_scan::Ordered(
+                document
+                    .parameters
+                    .iter()
+                    .zip(values.iter().zip(&factors))
+                    .map(|(p, (value, factor))| (p.id.clone(), value / factor))
+                    .collect(),
+            ),
+        });
+        let answer = run_analyses(&analyses, &mut engines, &request, set.as_ref()).map_err(
+            |miss| match miss {
+                Miss::Failed(error) => error,
+                Miss::Pending => FitProblemError::analysis(
+                    "the engine of the batch left an evaluation of the analyses untold",
+                ),
+            },
+        )?;
+        serde_json::to_string(&answer)
+            .map_err(|error| FitProblemError::analysis(format!("the answer as JSON: {error}")))
+    });
+    answer.map_err(fitproblem_error)
+}

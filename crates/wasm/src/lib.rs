@@ -67,6 +67,8 @@ pub mod chaos;
 mod doubles;
 #[cfg(feature = "fitproblem")]
 pub mod fitproblem;
+#[cfg(feature = "fitproblem")]
+pub mod fitproblem_analyses;
 #[cfg(any(feature = "scan", feature = "fitproblem"))]
 mod host;
 #[cfg(feature = "petab")]

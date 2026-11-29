@@ -36,7 +36,7 @@ sbmlsim-petab = { path = "../petab" }
 # the planner of a scan of sbmlsim (`scan/1`, `scanresult/1`), `sbmlsim_core.scan`
 sbmlsim-scan = { path = "../scan" }
 # the planner of the requests `fit/1` of a document `fitproblem/1`, `sbmlsim_core.fitproblem`
-sbmlsim-fitproblem = { path = "../fitproblem" }
+sbmlsim-fitproblem = { path = "../fitproblem", features = ["native"] }
 sbmlsim-compiler = { path = "../compiler" }
 # the figures: their SVG, PNG, geometry and picks (`figure/1`)
 sbmlsim-plot = { path = "../plot", features = ["png"] }

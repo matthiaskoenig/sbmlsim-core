@@ -425,3 +425,187 @@ def test_an_infinite_time_of_a_fit_is_no_limit() -> None:
         fitproblem.build(
             document, _models(record), fit={"seed": 1, "max_seconds": math.nan}
         )
+
+
+#: the analyses within 1e-9 of their field with glibc, 1e-5 otherwise (the rule of the record)
+ANALYSES_RTOL = (
+    1e-9 if platform.system() == "Linux" and platform.libc_ver()[0] == "glibc" else 1e-5
+)
+
+
+def _leaves(value: Any) -> list[float] | None:
+    """The numbers of a number or of nested lists of them, `None` of anything else."""
+    if isinstance(value, list):
+        out: list[float] = []
+        for item in value:
+            leaves = _leaves(item)
+            if leaves is None:
+                return None
+            out.extend(leaves)
+        return out
+    number = _number(value)
+    return (
+        None
+        if number is None and value is not None
+        else [math.nan if number is None else number]
+    )
+
+
+def _field_differences(got: Any, want: Any, path: str, rtol: float) -> list[str]:
+    """Where two answers differ by the rule of the analyses of the record: every number within
+    `rtol` of the largest magnitude of its field, every column of a table a field of its own."""
+    g, w = _leaves(got), _leaves(want)
+    if g is not None and w is not None and not isinstance(want, str):
+        if len(g) != len(w):
+            return [f"{path}: lengths {len(g)} != {len(w)}"]
+        scale = max((abs(v) for v in w if math.isfinite(v)), default=0.0)
+        return [
+            f"{path}[{k}]: {a} != {b}"
+            for k, (a, b) in enumerate(zip(g, w, strict=True))
+            if not (
+                (math.isnan(a) and math.isnan(b))
+                or (math.isinf(b) and a == b)
+                or abs(a - b) <= rtol * scale
+            )
+        ]
+    if isinstance(want, dict):
+        if "rows" in want and "columns" in want:
+            if got["columns"] != want["columns"]:
+                return [f"{path}.columns"]
+            found = []
+            for c, name in enumerate(want["columns"]):
+                found += _field_differences(
+                    [r[c] for r in got["rows"]],
+                    [r[c] for r in want["rows"]],
+                    f"{path}.{name}",
+                    rtol,
+                )
+            return found
+        found = []
+        for key, value in want.items():
+            if key not in got:
+                found.append(f"{path}.{key}: missing")
+                continue
+            found += _field_differences(got[key], value, f"{path}.{key}", rtol)
+        return found
+    if isinstance(want, list):
+        if len(got) != len(want):
+            return [f"{path}: lengths"]
+        return [
+            d
+            for k, (a, b) in enumerate(zip(got, want, strict=True))
+            for d in _field_differences(a, b, f"{path}[{k}]", rtol)
+        ]
+    return [] if got == want else [f"{path}: {got!r} != {want!r}"]
+
+
+@pytest.mark.parametrize("name", ["toy_decay", "posterior_correlated"])
+def test_the_analyses_are_the_ones_of_sbmlsim(name: str) -> None:
+    record = _record(name)
+    document = record["problem"]["problem"]
+    recorded = record["analyses"]
+    values = {
+        p["id"]: recorded["parameter_set"][p["id"]] for p in document["parameters"]
+    }
+    request = {
+        "parameter_set": {"sid": "recorded", "values": values},
+        "fisher": {},
+        "posterior": {},
+        "metrics": True,
+        "profile": recorded["profile"]
+        and {
+            "settings": recorded["profile"]["settings"],
+            "pids": list(recorded["profile"]["result"]["profiles"]),
+        },
+    }
+    answer = fitproblem.analyses(document, _models(record), request, threads=2)
+    found = []
+    for analysis in ("fisher", "posterior", "metrics"):
+        found += _field_differences(
+            answer[analysis], recorded[analysis], analysis, ANALYSES_RTOL
+        )
+    result = recorded["profile"]["result"]
+    for field in ("cost", "profiles", "incomplete", "settings", "fit_settings"):
+        found += _field_differences(
+            answer["profile"][field], result[field], field, 1e-3
+        )
+    assert not found, "\n".join(found[:10])
+    # one analysis of its own is the same
+    alone = fitproblem.fisher(document, _models(record), values, sid="recorded")
+    assert alone == answer["fisher"]
+    posterior = fitproblem.posterior(
+        document, _models(record), values, sid="recorded", fisher=alone
+    )
+    assert posterior == answer["posterior"]
+
+
+def test_the_predictive_checks_are_the_ones_of_sbmlsim() -> None:
+    checks = json.loads(
+        (
+            ROOT / "crates" / "fitproblem" / "tests" / "data" / "predictive_check.json"
+        ).read_text()
+    )["checks"]
+    for check in checks:
+        if check["case"] != "toy_decay":
+            continue
+        record = _record(check["case"])
+        got = fitproblem.predictive_check(
+            record["problem"]["problem"],
+            _models(record),
+            check["parameters"],
+            check["variability"],
+            **check["options"],
+        )
+        found = _field_differences(got, check["result"], check["name"], ANALYSES_RTOL)
+        assert not found, "\n".join(found[:10])
+
+
+def test_a_fit_of_a_document_analyses_its_best_run() -> None:
+    record = _record("toy_decay")
+    document = record["problem"]["problem"]
+    answer = fitproblem.fit(
+        document,
+        _models(record),
+        seed=5,
+        size=2,
+        identifiability={"fisher": {}, "metrics": True},
+    )
+    analysed = answer["identifiability"]
+    assert set(analysed) == {"fisher", "metrics"}
+    assert analysed["fisher"]["sid"] == "fit"
+    assert analysed["fisher"]["values"] == [answer["parameters"][0]["value"]]
+    # what the analyses refuse is refused before the first start
+    runs: list[int] = []
+    with pytest.raises(fitproblem.FitProblemError, match="'V'") as raised:
+        fitproblem.fit(
+            document,
+            _models(record),
+            seed=5,
+            size=2,
+            on_run=lambda k, run: runs.append(k),
+            identifiability={"profile": {"pids": ["V"]}},
+        )
+    assert raised.value.kind == "analysis"
+    assert runs == []
+
+
+def test_a_factor_of_a_target_a_simulation_sets_is_refused() -> None:
+    record = _record("hctz_pk")
+    document = record["problem"]["problem"]
+    values = record["analyses"]["parameter_set"]
+    vector = [values[p["id"]] for p in document["parameters"]]
+    with pytest.raises(
+        fitproblem.FitProblemError, match="sets 'IVDOSE_hctz'"
+    ) as raised:
+        fitproblem.predictive_check(
+            document,
+            _models(record),
+            [vector],
+            {
+                "factors": {
+                    "IVDOSE_hctz": {"type": "LogNormal", "median": None, "cv": 0.2}
+                }
+            },
+            n_subjects=2,
+        )
+    assert raised.value.kind == "unsupported"
