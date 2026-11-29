@@ -118,7 +118,7 @@ jobs:
       - uses: ./.github/actions/wasi-sdk
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo test --all-features -p sbmlsim-host
   compiler_builds_for_wasm32_unknown_unknown:
     # the compiler (and the crates it is made of) does no file system or OS access, so it runs
