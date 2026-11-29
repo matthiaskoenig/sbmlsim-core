@@ -72,6 +72,7 @@ k = 0.300000 [0.283746, 0.316945], y = 1.000000 [0.966070, 1.032069] after 8 eva
 | `priors` | a prior per parameter, below; empty or absent for a fit which has none |
 | `prior_correlation` | the correlation of a group of priors, below; nothing of it when it is absent |
 | `identifiability` | how well the data determines the optimum, below; nothing of it when it is absent |
+| `loss` | the loss of the residuals of the curves of a least squares fit, sbmlsim's `loss_function` (since 0.47.0, `FIT_FIELDS` names `loss`): `"soft_l1"`, `"cauchy"` or `"arctan"`, every residual of a curve `sign(r) √ρ(r²)` of the residual `r` before it with the `ρ` of scipy, so the cost of the fit is `0.5 Σ ρ(r²)` and the residuals, the cost and the jacobian a fit answers are the ones through the loss (the jacobian of the sensitivities times the derivative of the loss); the rows of the priors have none, and a curve of a likelihood refuses it. Absent, or `"linear"`, the residuals as they are |
 
 The parameters:
 
@@ -211,7 +212,7 @@ A dimension of a scan may set the target of a parameter of the fit. The engine s
 
 The target of a pinned parameter holds the `value` of the pin in that condition, on the linear scale, so the parameter has no effect on the condition and its column of the jacobian of the curves of the condition is zero. A parameter is pinned at most once per condition, at a finite value. A `derived` value of the condition reads the value of the parameter and not the pin.
 
-`sbmlsim_core.FIT_FIELDS` names the fields a build reads which an older release would not refuse: `"curve.dimension"`, `"condition.pinned"` and `"curve.baseline"` (since 0.47.0, a curve whose residuals subtract its first prediction, the residuals to a baseline of sbmlsim) and `"derived.expression"` (since 0.47.0, a derived value of an expression of the parameters). A release before 0.35.0 has no such constant, does not deny `pinned` and would set the parameter over the value of the point, and refuses a curve without a `condition` like any other request: a host reads the constant before it sends either field.
+`sbmlsim_core.FIT_FIELDS` names the fields a build reads which an older release would not refuse: `"curve.dimension"`, `"condition.pinned"` and `"curve.baseline"` (since 0.47.0, a curve whose residuals subtract its first prediction, the residuals to a baseline of sbmlsim), `"derived.expression"` (since 0.47.0, a derived value of an expression of the parameters) and `"loss"` (since 0.47.0, the loss of the residuals of a least squares fit, whose fit a release before refuses). A release before 0.35.0 has no such constant, does not deny `pinned` and would set the parameter over the value of the point, and refuses a curve without a `condition` like any other request: a host reads the constant before it sends either field.
 
 ### The likelihood of a curve
 
@@ -370,34 +371,33 @@ its own request determines.
 { "algorithm": { "differential_evolution": { "seed": 7, "population": 20, "polish": true } }, "max_iterations": 200, "max_seconds": 600.0 }
 ```
 
+The optimizers are the ones of scipy which sbmlsim runs, with scipy's semantics (since 0.47.0): the trust region reflective of `scipy.optimize.least_squares` (`trf` with the exact solver of its subproblem) and the differential evolution of `scipy.optimize.differential_evolution` (`best1bin`, `updating="deferred"`) with the least squares polish of sbmlsim. Their optima agree with scipy's within the tolerances of the optimizer, not to the bit: the singular value decomposition of the trust region is a Jacobi one of the crate and not LAPACK's, and an evolution draws from the streams of sbmlsim-core and not from numpy. Every run gives the same bits on every target and for any number of threads.
+
 | field | default | what it sets |
 |---|---|---|
 | `algorithm` | `"trust_region"` | which optimizer runs, below |
-| `max_iterations` | 100 | the iterations, or the generations of a differential evolution |
+| `max_iterations` | 100 | the iterations, or the generations of a differential evolution (`maxiter`) |
 | `max_seconds` | none | a budget of the whole run; the answer is the best point it reached (`"MaxTime"`) |
-| `gradient_tolerance` | none | the scaled gradient a least squares run converges at; basin's default when it is absent |
-| `step_tolerance` | none | the step a least squares run converges at, relative to the point it steps from, the `xtol` of `scipy.optimize.least_squares`; no test of the step when it is absent |
-| `cost_tolerance` | none | the change of the cost a least squares run converges at, relative to the cost before the step, the `ftol` of `scipy.optimize.least_squares`; no test of the cost when it is absent |
+| `gradient_tolerance` | 1e-8 | `gtol`: a run converges where the scaled gradient `‖g ⊙ v‖∞` is below it, `g = Jᵀr` and `v` the scaling of Coleman and Li; zero for no test |
+| `step_tolerance` | none | `xtol`: a run converges at a step `‖dx‖ < xtol (xtol + ‖x‖)`, tested on every trial step, an accepted one or not, as scipy does; no test of the step when it is absent |
+| `cost_tolerance` | none | `ftol`: a run converges at a reduction of the cost `dF < ftol F` of a step whose actual reduction is more than a quarter of the predicted one; no test of the cost when it is absent |
+| `max_evaluations` | 100 per parameter | `max_nfev`: the evaluations of the residuals of a trust region, the points of a difference quotient not counted |
+| `loss` | `"linear"` | the robust loss of the trust region, scipy's `loss`: `"linear"`, `"soft_l1"`, `"huber"`, `"cauchy"` or `"arctan"`. It changes the steps of the optimizer (the residuals and the jacobian scaled by `ρ'` and `ρ''` as scipy scales them), not the residuals of the fit, whose cost a fit answers; the loss of the residuals themselves is the `loss` of the request (see [The request](#the-request)) |
+| `f_scale` | 1 | the scale of the residuals of the robust loss, scipy's `f_scale`: the cost is `0.5 C² Σ ρ(r² / C²)` |
+| `x_scale` | 1 | the scale of the parameters, scipy's `x_scale`: a number, one per parameter, or `"jac"`, the inverse norms of the columns of the jacobian, never smaller than they were |
+| `diff_step` | none | the relative step of the forward differences of the jacobian, scipy's `diff_step`, see below |
 
-A simulation is exact only to the relative tolerance of its integrator, so the cost of a fit carries a noise of about that size, and the last iterations of a run without `step_tolerance` and `cost_tolerance` chase that noise: such a run ends in `NumericalNoProgress` rather than at a step or a change of the cost it calls small enough. On the fits of the HCTZ model of sbmlsim a run without them takes 2.3 times the evaluations of one which stops at `1e-8` and finds the same optimum, so a caller which knows the tolerance of its integrator passes both. The fit of a [PEtab problem](petab.md#the-fit) passes all three, the relative tolerance of the integrator of the problem, at least `1e-8`, where its settings give none.
+A simulation is exact only to the relative tolerance of its integrator, so the cost of a fit carries a noise of about that size, and the last iterations of a run without `step_tolerance` and `cost_tolerance` chase that noise rather than end at a step or a change of the cost they call small enough. sbmlsim gives all three the relative tolerance of its integrator, at least `1e-8` (`default_tolerance`), and so does the fit of a [PEtab problem](petab.md#the-fit) where its settings give none.
 
 | `algorithm` | what it does |
 |---|---|
-| `"trust_region"` | trust region reflective, the `trf` of `scipy.optimize.least_squares`, which keeps its steps inside the bounds by reflecting them. The default |
-| `"levenberg_marquardt"` | the Levenberg-Marquardt of a box, which solves a damped normal equation per step |
-| `{"differential_evolution": {...}}` | the differential evolution of Storn and Price (`DE/rand/1/bin`), the global search of a fit whose optimum is unknown. A generation of its population is one batch of the engine and none of its members needs a derivative. Its population is drawn in the box of the bounds, so a parameter whose bound is not finite in the space it is searched in is refused |
+| `"trust_region"` | trust region reflective, the `trf` of `scipy.optimize.least_squares`, which keeps its steps inside the bounds by reflecting them; without any finite bound it is scipy's `trf_no_bounds`. The default |
+| `"levenberg_marquardt"` | the Levenberg-Marquardt of a box of [basin](https://crates.io/crates/basin), which solves a damped normal equation per step. It reads `max_iterations`, `max_seconds` and the three tolerances, which are basin's and not scipy's |
+| `{"differential_evolution": {...}}` | the differential evolution of scipy, the global search of a fit whose optimum is unknown. A generation of its population is one batch of the engine and none of its members needs a derivative. Its population is drawn in the box of the bounds, so a parameter whose bound is not finite in the space it is searched in is refused |
 
-The block of a differential evolution: `seed` (0 by default, and the same seed gives the same
-fit whatever the threads are), `population` (`max(4, 10 * parameters)` by default), `f` and
-`cr` (the factor of the mutation, dithered between 0.5 and 1.0 per generation, and the
-crossover of 0.9, the ones of `scipy.optimize.differential_evolution`), and `polish` (true: a
-trust region run from the best member of the last generation, whose counts are added to the
-ones of the evolution).
+The block of a differential evolution, scipy's defaults where it gives none: `seed` (0 by default; the same seed gives the same fit whatever the threads are, and the run `k` of a fit of several starts draws from the stream of the seed advanced by `k · 2⁹⁶` draws), `population` (the members, `max(5, 15 · parameters)` by default, scipy's `popsize` 15), `f` (a fixed factor of the mutation) or `dither` (the range a factor is drawn from per generation, `[0.5, 1]`, scipy's `mutation`), `cr` (the crossover, 0.7, scipy's `recombination`), `tol` and `atol` (0.01 and 0: the evolution converges where the standard deviation of the costs of its population is within `atol + tol |mean|`), and `polish` (true: the trust region of the least squares fields of the settings from the best member, whose optimum replaces it when it converged to a lower cost, as scipy keeps a polish; its iterations are limited by `max_evaluations` and not by the generations, and its counts are added to the ones of the evolution). The population starts as a Latin hypercube of the stream of the seed, a generation mutates every member into `best + F (r₀ − r₁)` of two other members, crosses it over and keeps a trial whose cost is not larger than the one of its member.
 
-The Jacobian of a least squares run is a forward difference of the residuals, one fan out of
-`(parameters + 1) * conditions` simulations, with a relative step of 1e-3 in the space the
-parameter is searched (the `diff_step` of sbmlsim, the square root of the relative tolerance
-of the integration); a step at the upper bound is taken backwards.
+The jacobian of a least squares run is the forward difference of the residuals of scipy's `2-point`, one batch of `parameters * conditions` simulations at the shifted points, the residuals of the point being known: the step of a parameter is `diff_step · sign(x) · |x|` in the space it is searched (a step which is no step in floating point falls back to `√ε · sign(x) · max(1, |x|)`), reversed where it would cross a bound it fits inside of, and the difference is taken over the step the point really took. Without `diff_step` every step is `1e-3 · sign(x) · max(1, |x|)`, which is not smaller than `1e-3` next to zero, where a relative step measures the noise of the integrator; a `diff_step` of zero is scipy's default, `√ε · sign(x) · max(1, |x|)`.
 
 ### The identifiability
 
@@ -509,9 +509,12 @@ Fisher information of an optimum and a profile of a parameter the data barely de
 }
 ```
 
-`status` is why the optimizer of the best run stopped: `SolverConverged`, `MaxIter`,
-`MaxTime`, `UserRequested` (a caller stopped the fit), `SolverFailed` and the other
-termination codes of basin. `parameters` carries the `value` of every parameter on the linear
+`status` is why the optimizer of the best run stopped: of a trust region `SolverConverged`
+(`gtol`), `RelativeCostTolerance` (`ftol`), `RelativeParamTolerance` (`xtol`),
+`RelativeCostAndParamTolerance` (both), `MaxEvaluations` (`max_nfev`), `MaxIter`, `MaxTime`,
+`UserRequested` (a caller stopped the fit) and `SolverFailed` (a jacobian which is not
+finite); of an evolution `PopulationConverged` or `MaxIter`, followed by `, polish` and the
+status of its polish; of the Levenberg-Marquardt the termination codes of basin. `parameters` carries the `value` of every parameter on the linear
 scale and the `x` it has in the space it was searched, `residuals` the residuals of the
 optimum in the order of the rows of the problem (the curves, then the priors), and `runs` one
 entry per start, in the order of the starts.
@@ -642,10 +645,12 @@ conditions need no id of their own.
 
 `Problem::fixing` is what a profile holds a parameter with: the problem it gives shares the
 conditions, the curves and the pool of the batch of the fit, so a profile of hundreds of points
-prepares and instantiates nothing again. The optimizers are the ones of
-[basin](https://crates.io/crates/basin), a pure Rust library with no BLAS, and the whole fit
-runs inside `Workers::install` of [`sbmlsim-batch`](rust.md), so the population of a
-differential evolution spreads over the threads of the engine and not over a pool of its own.
+prepares and instantiates nothing again. The optimizers are pure Rust with no BLAS, and the
+whole fit runs inside `Workers::install` of [`sbmlsim-batch`](rust.md): a generation of a
+differential evolution and the columns of a difference quotient are one batch of the engine,
+which spreads over its threads and not over a pool of its own. `sbmlsim_fit::minimize` runs
+the same optimizers over any `Objective`, the residuals of points and, where it has one, a
+jacobian of its own.
 What a fit holds next to each other on that pool nests: the starts of a fit, the two sides of
 a profile and the profiles of the parameters each fan their own evaluations out over the same
 threads, and the answer is the same one on one thread and on twenty.
@@ -660,13 +665,12 @@ separated from the batch there: `Opening::new` checks a definition against the i
 models, the host simulates `Opening::simulations` (the request of every condition at the start,
 the values of its varying targets as pre-initialization values, which is what the prepared
 request of the batch executes) and `Opening::resolve` resolves the curves against its tables.
-`Asking` drives the optimizers of basin over that problem ask/tell, without basin's feature
-`parallel`:
+`Asking` drives the optimizers over that problem ask/tell:
 
 ```rust
 use sbmlsim_fit::{Ask, Asking, Opening, Settings};
 
-let mut asking = Asking::open(Opening::new(definition, &["model".to_string()])?, Settings::default());
+let mut asking = Asking::open(Opening::new(definition, &["model".to_string()])?, Settings::default(), starts);
 let fit = loop {
     match asking.ask()? {
         // the requests of `simulation/1` of the evaluations the optimizer misses
@@ -677,17 +681,21 @@ let fit = loop {
 ```
 
 An ask is every simulation of the evaluations a step needs at once: the residuals of a point,
-the `k + 1` evaluations of the finite differences of its jacobian (a table of a host carries no
+the `k` shifted points of the finite differences of its jacobian (a table of a host carries no
 sensitivities), the members of a generation of a differential evolution, so the host runs
-them next to each other. A step which misses an evaluation is abandoned and run again once the
-host told it: the trust region from a clone of its state before the step, the
-Levenberg-Marquardt and the evolution, whose solvers do not clone, from their start, which
-repeats the arithmetic of the optimizer and no simulation. The loop of a step is the one of the
-executor of basin (whose time limit reads a clock `wasm32-unknown-unknown` has not), so a host
-which simulates as the batch does gets the fit of `Problem::optimize` to the bit, its optimum,
-its cost and its counts: `crates/fit/tests/asking.rs` holds the three optimizers to it on the
-native engine, and `crates/petab/tests/asking.rs` the fits of the PEtab test suite and of the
-problem of the live demo.
+them next to each other, and a request of observables of the host asks them in one round for
+all of them. A step which misses an evaluation is abandoned and run again once the host told
+it: the trust region and the evolution from their state before the step, which they change
+only when it completes, the Levenberg-Marquardt of basin, whose solver does not clone, from its
+start, which repeats the arithmetic of the optimizer and no simulation. The time of the
+settings is no limit there (`wasm32-unknown-unknown` has no clock), so a host which simulates
+as the batch does gets the fit of the batch to the bit, its optimum, its cost and its counts:
+`crates/fit/tests/asking.rs` holds the three optimizers to it on the native engine,
+`crates/fitproblem/tests/optima.rs` a fit of several starts and of a loss, and
+`crates/petab/tests/asking.rs` the fits of the PEtab test suite and of the problem of the live
+demo. `Asking::open` takes the starts of a request (the start of the parameters without), runs
+them one after the other and gives the best run, the first of the lowest cost;
+`Asking::runs` are every run.
 
 ## What a fit costs
 
