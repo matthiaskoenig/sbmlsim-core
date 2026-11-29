@@ -25,6 +25,7 @@ members = [
     "crates/units",
     "crates/timecourse",
     "crates/scan",
+    "crates/fitproblem",
     "crates/cli",
     "crates/plot",
     "crates/plot-wasm",

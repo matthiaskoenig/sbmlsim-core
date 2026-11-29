@@ -50,25 +50,24 @@ mod ask;
 mod contract;
 #[cfg(feature = "native")]
 mod identifiability;
+pub mod numbers;
 mod optimize;
 // the jacobian of the sensitivities is the batch's alone: a table a host hands in carries none
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 mod problem;
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 mod reduction;
+mod request;
+mod walk;
 
 pub use ask::{Ask, Asking};
 #[cfg(feature = "native")]
 pub use contract::{
-    ConditionRequest, CorrelationRequest, CurveRequest, DimensionRequest, FIELDS, FIT_CONTRACT,
-    FitAnswer, FitRequest, FittedParameter, Identifiability, LikelihoodRequest, OnRun,
-    ParameterRequest, PinnedRequest, PriorRequest, RunAnswer, fit, fit_models, fit_reporting,
+    FitAnswer, FittedParameter, OnRun, RunAnswer, fit, fit_models, fit_reporting,
     fit_reporting_models, fit_with, problem_of, problem_of_models,
 };
 #[cfg(feature = "native")]
-pub use identifiability::{
-    DELTA_95, Fisher, Profile, ProfilePoint, Walk, fisher, profile, profiles,
-};
+pub use identifiability::{Fisher, Profile, ProfilePoint, fisher, profile, profiles};
 pub use optimize::{Algorithm, Evolution, Fit, Settings, Stop};
 pub use problem::{
     Condition, Correlation, Curve, DEFAULT_MODEL, DIFF_STEP, Definition, Derived, Dimension,
@@ -77,3 +76,9 @@ pub use problem::{
     Simulation, Term, with_values,
 };
 pub use reduction::{MIN_PADDED_LENGTH, PK_STEP, PkReduction, REDUCTIONS, Reduction};
+pub use request::{
+    ConditionRequest, CorrelationRequest, CurveRequest, DerivedRequest, DimensionRequest, FIELDS,
+    FIT_CONTRACT, FitRequest, Identifiability, LikelihoodRequest, ParameterRequest, PinnedRequest,
+    PriorRequest, TermRequest,
+};
+pub use walk::{DELTA_95, Walk};

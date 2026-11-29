@@ -1,0 +1,45 @@
+[package]
+name = "sbmlsim-fitproblem"
+version.workspace = true
+edition.workspace = true
+# not on crates.io yet, as the rest of the workspace
+publish = false
+license.workspace = true
+authors.workspace = true
+description = "The document fitproblem/1 of a fit of sbmlsim and the requests fit/1 of sbmlsim-core it plans, with the layout of their residuals and the models of the fit"
+
+[dependencies]
+# the request `fit/1`, which the planner writes; without its feature `native`, so the planner
+# builds for every target
+sbmlsim-fit = { path = "../fit", default-features = false }
+# the plans of the simulations of the groups, their points, the observables of a run and the
+# formulas of the math of PEtab, planned by the rules of the scans
+sbmlsim-scan = { path = "../scan" }
+# the request `simulation/1` of a condition and the description `model/2` of a model
+sbmlsim-abi = { path = "../abi" }
+# the SBML of a model, which the model of a fit adds its observables to, and its math
+sbmlsim-sbml = { path = "../sbml" }
+# the math of PEtab, parsed into the math of SBML
+sbmlsim-petab = { path = "../petab", default-features = false }
+# the model of a fit compiled, so a host never writes SBML
+sbmlsim-compiler = { path = "../compiler" }
+# the sizes of the arrays a document asks for, refused as numpy refuses them
+sbmlsim-stats = { path = "../stats" }
+# every transcendental function, the same bits on every target
+libm = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# the records of the fixtures, every number read back as the double it was
+serde_json.workspace = true
+# the models of the fixtures, compiled as a host compiles them
+sbmlsim-compiler = { path = "../compiler" }
+sbmlsim-sbml = { path = "../sbml" }
+
+# the engine of the residuals of the fixtures, natively
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+sbmlsim-fit = { path = "../fit" }
+sbmlsim-host = { path = "../host", features = ["native"] }
+libm = "0.2"

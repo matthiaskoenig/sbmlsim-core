@@ -92,7 +92,7 @@ pub mod draws;
 pub mod fisher;
 pub mod linalg;
 pub mod metrics;
-mod numpy;
+pub mod numpy;
 pub mod posterior;
 pub mod python;
 pub mod size;

@@ -20,7 +20,7 @@ const DOT: &str = "__sbmlsim_dot__";
 
 /// The symbol an escaped identifier of the parsed formula stands for, the identifier itself
 /// where it was not escaped.
-pub(crate) fn unescaped(name: &str) -> String {
+pub fn unescaped(name: &str) -> String {
     if let Some(species) = name.strip_prefix(CONCENTRATION) {
         return format!("[{species}]");
     }
@@ -32,7 +32,7 @@ pub(crate) fn unescaped(name: &str) -> String {
 
 /// A compiled formula.
 #[derive(Debug, Clone)]
-pub(crate) struct CompiledFormula {
+pub struct CompiledFormula {
     formula: math::Formula,
     /// The parsed formula, its symbols escaped (see [`unescaped`]).
     node: Node,

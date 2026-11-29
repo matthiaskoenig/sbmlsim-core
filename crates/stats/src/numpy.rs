@@ -44,18 +44,18 @@ fn pairwise(start: usize, n: usize, value: &impl Fn(usize) -> f64) -> f64 {
 /// The sum of `value(0..n)` as `np.sum` of the array of the values: the reduction starts at
 /// the identity 0 and adds the pairwise sum of all of them (numpy 2.5 over the whole of a
 /// contiguous array, not in blocks of its buffer).
-pub(crate) fn numpy_sum(n: usize, value: impl Fn(usize) -> f64) -> f64 {
+pub fn numpy_sum(n: usize, value: impl Fn(usize) -> f64) -> f64 {
     0.0 + pairwise(0, n, &value)
 }
 
 /// The mean of `value(0..n)` as `np.mean`: the sum divided by the count, `nan` of none.
-pub(crate) fn numpy_mean(n: usize, value: impl Fn(usize) -> f64) -> f64 {
+pub fn numpy_mean(n: usize, value: impl Fn(usize) -> f64) -> f64 {
     numpy_sum(n, value) / n as f64
 }
 
 /// The variance of `values` as `np.var(values, ddof=ddof)`: the mean of numpy, the squares of
 /// the deviations from it summed pairwise and divided by `n - ddof`.
-pub(crate) fn numpy_var(values: &[f64], ddof: usize) -> f64 {
+pub fn numpy_var(values: &[f64], ddof: usize) -> f64 {
     let n = values.len();
     let mean = numpy_mean(n, |i| values[i]);
     let squares = numpy_sum(n, |i| {
@@ -72,7 +72,7 @@ pub(crate) fn numpy_var(values: &[f64], ddof: usize) -> f64 {
 /// as numpy does. At the last index numpy takes the last value with the weight `(n - 1) q + 1`
 /// (its previous index -1), so an infinite last value is not a number there. Not a number of
 /// no values.
-pub(crate) fn numpy_quantile_sorted(sorted: &[f64], q: f64) -> f64 {
+pub fn numpy_quantile_sorted(sorted: &[f64], q: f64) -> f64 {
     let n = sorted.len();
     if n == 0 {
         return f64::NAN;

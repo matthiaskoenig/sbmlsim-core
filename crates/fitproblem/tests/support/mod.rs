@@ -1,0 +1,152 @@
+//! The cases of the oracle fixtures of the fits, `testdata/fit` (sbmlsim's
+//! `tests/data/fit_fixtures`), and the comparison of their JSON by the bits of the numbers.
+
+#![allow(dead_code)]
+
+use std::path::PathBuf;
+
+use sbmlsim_fitproblem::{FitProblem, ModelInput};
+use serde_json::Value;
+
+/// The directory of the fixtures.
+pub fn fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/fit")
+}
+
+/// The names of every case, sorted.
+pub fn cases() -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(fixtures())
+        .unwrap()
+        .filter_map(|e| {
+            let name = e.unwrap().file_name().into_string().unwrap();
+            name.strip_suffix(".json").map(str::to_string)
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// A case.
+pub struct Case {
+    pub name: String,
+    pub record: Value,
+}
+
+impl Case {
+    pub fn read(name: &str) -> Case {
+        let text = std::fs::read_to_string(fixtures().join(format!("{name}.json"))).unwrap();
+        Case {
+            name: name.to_string(),
+            record: serde_json::from_str(&text).unwrap(),
+        }
+    }
+
+    pub fn problem(&self) -> &Value {
+        &self.record["problem"]
+    }
+
+    pub fn document(&self) -> FitProblem {
+        serde_json::from_value(self.problem()["problem"].clone())
+            .unwrap_or_else(|err| panic!("{}: the document: {err}", self.name))
+    }
+
+    /// The SBML of every model of the case, by its id.
+    pub fn sbml(&self) -> Vec<(String, String)> {
+        self.record["models"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(id, model)| {
+                let file = model["file"].as_str().unwrap();
+                let text = std::fs::read_to_string(fixtures().join("models").join(file)).unwrap();
+                (id.clone(), text)
+            })
+            .collect()
+    }
+
+    /// The models of the case compiled, as a host gives them.
+    pub fn models(&self) -> Vec<ModelInput> {
+        self.sbml()
+            .into_iter()
+            .map(|(id, sbml)| {
+                let compiled =
+                    sbmlsim_compiler::compile(&sbml, &sbmlsim_compiler::CompileOptions::default())
+                        .unwrap();
+                ModelInput {
+                    id,
+                    sbml,
+                    description: compiled.description,
+                }
+            })
+            .collect()
+    }
+
+    pub fn gaps(&self) -> Vec<String> {
+        self.problem()["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["code"].as_str().unwrap().to_string())
+            .collect()
+    }
+}
+
+/// A number of the JSON of a record: a number, `null` for `NaN`, `"inf"` and `"-inf"`.
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(n) => n.as_f64(),
+        Value::Null => Some(f64::NAN),
+        Value::String(s) if s == "inf" => Some(f64::INFINITY),
+        Value::String(s) if s == "-inf" => Some(f64::NEG_INFINITY),
+        _ => None,
+    }
+}
+
+/// Where two values of JSON differ, every number by its bits (`NaN` equal to itself), the
+/// keys of an object in any order.
+pub fn differences(got: &Value, want: &Value, path: &str, out: &mut Vec<String>) {
+    match (got, want) {
+        (Value::Object(a), Value::Object(b)) => {
+            let mut keys: Vec<&String> = a.keys().chain(b.keys()).collect();
+            keys.sort();
+            keys.dedup();
+            for key in keys {
+                match (a.get(key), b.get(key)) {
+                    (Some(x), Some(y)) => differences(x, y, &format!("{path}.{key}"), out),
+                    (x, y) => out.push(format!("{path}.{key}: {x:?} != {y:?}")),
+                }
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            if a.len() != b.len() {
+                out.push(format!("{path}: lengths {} != {}", a.len(), b.len()));
+                return;
+            }
+            for (k, (x, y)) in a.iter().zip(b).enumerate() {
+                differences(x, y, &format!("{path}[{k}]"), out);
+            }
+        }
+        _ => match (number(got), number(want)) {
+            (Some(a), Some(b))
+                if !matches!(got, Value::String(_)) || !matches!(want, Value::Bool(_)) =>
+            {
+                let same = a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
+                if !same {
+                    out.push(format!("{path}: {got} != {want}"));
+                }
+            }
+            _ => {
+                if got != want {
+                    out.push(format!("{path}: {got} != {want}"));
+                }
+            }
+        },
+    }
+}
+
+/// The request of a record read as the engine reads it and written again, so that the
+/// defaults of the contract are written on both sides.
+pub fn normalized(request: &Value) -> Value {
+    let read: sbmlsim_fit::FitRequest = serde_json::from_value(request.clone()).unwrap();
+    serde_json::to_value(&read).unwrap()
+}

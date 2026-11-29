@@ -2732,6 +2732,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "sbmlsim-fitproblem"
+version = "0.46.0"
+dependencies = [
+ "libm",
+ "sbmlsim-abi",
+ "sbmlsim-compiler",
+ "sbmlsim-fit",
+ "sbmlsim-host",
+ "sbmlsim-petab",
+ "sbmlsim-sbml",
+ "sbmlsim-scan",
+ "sbmlsim-stats",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sbmlsim-host"
 version = "0.47.0"
 dependencies = [
