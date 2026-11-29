@@ -55,7 +55,7 @@ gh workflow run publish.yml --ref develop -f sha=<commit of develop>
 
 | Job | What it runs |
 | --- | --- |
-| `lint` | `cargo fmt`, `cargo check` and `cargo clippy` of every target and feature, the clippy and the tests of the engine, its solvers, the sensitivity analysis and the statistics in `wasm32-wasip1`: every clippy and every test of a crate in `wasm32-wasip1` is a step of this job |
+| `lint` | `cargo fmt`, `cargo check` and `cargo clippy` of every target and feature, the clippy and the tests of the engine, its solvers, the sensitivity analysis, the statistics, the sampling and the chaos fit in `wasm32-wasip1`: every clippy and every test of a crate in `wasm32-wasip1` is a step of this job |
 | `test` | `cargo test --all-features` of the workspace but `sbmlsim-host`, the command line and the math library |
 | `test-host` | `cargo test --all-features -p sbmlsim-host`, the slowest crate, next to `test` |
 | `compiler_builds_for_wasm32_unknown_unknown`, `plot_wasm_same_bytes` | the compiler and the renderer of the figures in wasm, as a page runs them |
