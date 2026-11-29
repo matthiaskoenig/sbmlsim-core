@@ -4262,6 +4262,7 @@ var sbmlsimCore = (() => {
   };
   var FUNCTIONS3 = {
     expansion: [["d:integer", "degree:integer"], { q: "number", maxInteraction: "integer" }],
+    supported: [["n:integer", "terms:integer"]],
     design_matrix: [["u:array", "multi_indices:array"]],
     predict: [["u:array", "multi_indices:array", "coefficients:array"]],
     fit: [

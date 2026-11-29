@@ -191,3 +191,13 @@ def test_shapes_which_do_not_fit_are_refused():
         sbmlsim_core.chaos_predict(u, basis, numpy.ones((10, 2, 2)))
     with pytest.raises(ValueError, match="threads"):
         sbmlsim_core.chaos_design_matrix(u, basis, threads=0)
+
+
+def test_supported_is_the_rule_of_the_candidate_degrees() -> None:
+    """`POINTS_PER_TERM` points per term and a degree of freedom for the leave-one-out error."""
+    from sbmlsim_core import chaos
+
+    assert chaos.POINTS_PER_TERM == 2.0
+    for n, terms in [(10, 5), (11, 5), (2, 1), (3, 1), (0, 0), (100, 50), (101, 50)]:
+        expected = n >= chaos.POINTS_PER_TERM * terms and n > terms + 1
+        assert chaos.supported(n, terms) is expected, (n, terms)

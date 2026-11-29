@@ -160,6 +160,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(chaos::chaos_design_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(chaos::chaos_predict, m)?)?;
     m.add_function(wrap_pyfunction!(chaos::chaos_fit, m)?)?;
+    m.add_function(wrap_pyfunction!(chaos::chaos_supported, m)?)?;
     m.add("CHAOS_MAX_TERMS", sbmlsim_chaos::MAX_TERMS)?;
     m.add("CHAOS_POINTS_PER_TERM", sbmlsim_chaos::POINTS_PER_TERM)?;
     m.add("CHAOS_RANK_TOLERANCE", sbmlsim_chaos::RANK_TOLERANCE)?;

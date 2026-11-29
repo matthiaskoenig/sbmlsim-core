@@ -6,6 +6,9 @@ The Rust of the crate `sbmlsim-chaos`, which `sbmlsim.sensitivity.chaos` runs on
   by the inputs they read, the hyperbolic truncation `q` and the cap `max_interaction`;
 - `design_matrix` and `predict`: the values of the terms of a basis, and of an expansion, at
   points of the unit cube, whose basis is the orthonormal shifted Legendre family;
+- `supported`: whether a number of points supports a basis of a number of terms,
+  `POINTS_PER_TERM` points per term and a degree of freedom for the correction of the
+  leave-one-out error;
 - `fit`: the least squares fit of every element of an output at once, the candidate degrees
   `1..degree` decomposed once, the degree of every element the one of the smallest corrected
   leave-one-out error, and the indices of Sobol of its coefficients (`first_order`,
@@ -24,6 +27,7 @@ from sbmlsim_core._core import chaos_design_matrix as design_matrix
 from sbmlsim_core._core import chaos_expansion as expansion
 from sbmlsim_core._core import chaos_fit as fit
 from sbmlsim_core._core import chaos_predict as predict
+from sbmlsim_core._core import chaos_supported as supported
 
 __all__ = [
     "MAX_TERMS",
@@ -33,4 +37,5 @@ __all__ = [
     "expansion",
     "fit",
     "predict",
+    "supported",
 ]

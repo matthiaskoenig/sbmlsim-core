@@ -191,6 +191,8 @@ def chaos_calls() -> None:
     call("negative multi-index", c, "design_matrix", [[0.5, 0.5]], [[0, -1]])
     call("inputs differ", c, "design_matrix", [[0.5]], [[0, 1]])
     call("coefficients", c, "predict", [[0.5]], [[0], [1]], [1.0, 2.0, 3.0])
+    for n, terms in [(10, 5), (11, 5), (12, 5), (3, 1), (2, 1), (0, 0), (-1, -5), (7, 3)]:
+        call(f"supported {n} {terms}", c, "supported", n, terms)
 
 
 def main() -> None:

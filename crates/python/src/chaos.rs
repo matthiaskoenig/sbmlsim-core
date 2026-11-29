@@ -38,6 +38,14 @@ fn shaped<'py, T: numpy::Element>(
     PyArrayDyn::from_owned_array(py, array)
 }
 
+/// Whether `n` points support a basis of `terms` terms: `POINTS_PER_TERM` points per term and a
+/// degree of freedom for the correction of the leave-one-out error, `supported` of
+/// `sbmlsim.sensitivity.chaos`.
+#[pyfunction]
+pub(crate) fn chaos_supported(n: i64, terms: i64) -> bool {
+    binding::supported(n, terms)
+}
+
 /// The multi-indices of a truncated basis of a polynomial chaos expansion, a row per term and
 /// a column per input, ordered by their total degree and then by the inputs they read; the
 /// first row is the constant term. The ones of `sbmlsim.sensitivity.chaos.expansion`.

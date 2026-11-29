@@ -523,6 +523,9 @@ def chaos_fit(
 ) -> dict[str, Any]:
     """The fit of a polynomial chaos expansion of every element of an output (since 0.46.0)."""
 
+def chaos_supported(n: int, terms: int) -> bool:
+    """Whether `n` points support a basis of `terms` terms (since 0.46.0)."""
+
 CHAOS_MAX_TERMS: int
 """The largest basis of an expansion (since 0.46.0)."""
 

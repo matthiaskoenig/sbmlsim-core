@@ -103,7 +103,7 @@ test("every function of python is a function of the sensitivity analysis and the
   const found = await modules();
   // the callables of `__all__` of both modules of python, each called by the fixture
   assert.equal(FIXTURE.functions.sensitivity.length, 9);
-  assert.equal(FIXTURE.functions.chaos.length, 4);
+  assert.equal(FIXTURE.functions.chaos.length, 5);
   for (const module of ["sensitivity", "chaos"]) {
     const functions = new Set(FIXTURE.functions[module].map(camel));
     const called = new Set(FIXTURE.calls.filter((entry) => entry.module === module).map((entry) => camel(entry.function)));

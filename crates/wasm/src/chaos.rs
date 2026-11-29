@@ -77,6 +77,13 @@ struct Expansion {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Supported {
+    n: Integer,
+    terms: Integer,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DesignMatrix {
     u: Doubles,
     multi_indices: Doubles,
@@ -129,6 +136,10 @@ pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
                 max_interaction,
             )?;
             multi_indices(&basis)
+        }
+        "supported" => {
+            let a: Supported = arguments(function, request)?;
+            json!(binding::supported(a.n.i64()?, a.terms.i64()?))
         }
         "design_matrix" => {
             let a: DesignMatrix = arguments(function, request)?;

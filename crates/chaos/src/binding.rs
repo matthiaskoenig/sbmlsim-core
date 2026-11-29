@@ -6,7 +6,19 @@
 //! (`crates/wasm/src/chaos.rs`, `js/chaos.mjs`) convert their arguments into slices, shapes and
 //! integers and call these, so a refused argument gives one message in both.
 
-use crate::{Basis, ChaosError, ChaosFit, FitOptions, Shape};
+use crate::{Basis, ChaosError, ChaosFit, FitOptions, POINTS_PER_TERM, Shape};
+
+/// Whether `n` points support a basis of `terms` terms, see [`crate::supported`], with the
+/// comparisons python makes of integers of any sign.
+#[must_use]
+pub fn supported(n: i64, terms: i64) -> bool {
+    match (usize::try_from(n), usize::try_from(terms)) {
+        (Ok(n), Ok(terms)) => crate::supported(n, terms),
+        // python compares the int with the float `POINTS_PER_TERM * terms`
+        #[allow(clippy::cast_precision_loss)]
+        _ => n as f64 >= POINTS_PER_TERM * terms as f64 && i128::from(n) > i128::from(terms) + 1,
+    }
+}
 
 /// The multi-indices of a truncated basis, see [`crate::expansion`].
 ///
