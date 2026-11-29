@@ -39,6 +39,15 @@ export { PetabError, openPetab } from "./petab.mjs";
 // compiler of `sbmlsimCore.createCompiler`
 export { StatsError, createStats } from "./stats.mjs";
 
+// the sampling, the global sensitivity analysis, the polynomial chaos expansion and the propagation
+// of uncertainty (since 0.46.0): `sbmlsimCore.createSampling({ compiler })`,
+// `sbmlsimCore.createSensitivity({ compiler })`, `sbmlsimCore.createChaos({ compiler })` and
+// `sbmlsimCore.createUncertainty({ compiler })` with the compiler of `sbmlsimCore.createCompiler`
+export { SamplingError, createSampling } from "./sampling.mjs";
+export { SensitivityError, createSensitivity } from "./sensitivity.mjs";
+export { ChaosError, createChaos } from "./chaos.mjs";
+export { UncertaintyError, createUncertainty } from "./uncertainty.mjs";
+
 /** The source of the worker of the pool as one classic script, embedded by the build. */
 // eslint-disable-next-line no-undef
 export const WORKER_SOURCE = __SBMLSIM_CORE_WORKER__;

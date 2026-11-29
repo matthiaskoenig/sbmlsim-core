@@ -27,8 +27,11 @@
 //!    the interface is a slice of bytes of exactly its length, so one function frees them all.
 //!
 //! The features `petab` and `fit` add the calls of a PEtab problem and its fit ([`petab`]), and
-//! the feature `stats` the statistics of the analyses, `stats_call` ([`stats`]), all on by
-//! default.
+//! the feature `stats` the statistics of the analyses, `stats_call` ([`stats`]), and the feature
+//! `sampling` the distributions, the distrib formulas, the domains, the designs and the local
+//! index, `sampling_call` ([`sampling`]), the feature `sensitivity` the global sensitivity
+//! analysis and the classification of the IPCS, `sensitivity_call` ([`sensitivity`]), and the
+//! feature `chaos` the polynomial chaos expansion, `chaos_call` ([`chaos`]), all on by default.
 //!
 //! The options of `compile` are `{"optimize": true, "jacobian": "auto", "parameter_jacobian":
 //! true, "driven": []}`, each optional with that default: whether the optimizer of the compiler
@@ -53,10 +56,23 @@
 
 use std::alloc::{Layout, alloc, dealloc};
 
+#[cfg(feature = "chaos")]
+pub mod chaos;
+#[cfg(any(
+    feature = "stats",
+    feature = "sampling",
+    feature = "sensitivity",
+    feature = "chaos"
+))]
+mod doubles;
 #[cfg(feature = "petab")]
 pub mod petab;
+#[cfg(feature = "sampling")]
+pub mod sampling;
 #[cfg(feature = "scan")]
 pub mod scan;
+#[cfg(feature = "sensitivity")]
+pub mod sensitivity;
 #[cfg(feature = "stats")]
 pub mod stats;
 #[cfg(feature = "units")]

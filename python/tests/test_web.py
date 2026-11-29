@@ -59,6 +59,24 @@ def test_the_inline_build_is_one_classic_script_of_this_release() -> None:
     assert f'"{sbmlsim_core.__version__}"' in text
 
 
+def test_the_inline_build_carries_the_analyses() -> None:
+    # the statistics (0.43.0), the sampling, the sensitivity analysis and the chaos expansion
+    # (0.46.0) are members of the global `sbmlsimCore`, exported by the IIFE of esbuild
+    text = web.script()
+    for name in (
+        "createStats",
+        "createSampling",
+        "createSensitivity",
+        "createChaos",
+        "createCompiler",
+        "StatsError",
+        "SamplingError",
+        "SensitivityError",
+        "ChaosError",
+    ):
+        assert f" {name}: () => {name}," in text, name
+
+
 def test_figure_script_is_self_contained() -> None:
     text = web.figure_script()
     assert text.startswith(web.script())

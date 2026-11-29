@@ -6,7 +6,13 @@ edition.workspace = true
 publish = false
 license.workspace = true
 authors.workspace = true
-description = "The basis of a polynomial chaos expansion of sbmlsim-core: its multi-indices, its design matrix and the surrogate it is"
+description = "The polynomial chaos expansion of sbmlsim-core: its multi-indices, its design matrix, the surrogate it is and its fit with the choice of its degree and its Sobol indices"
 
 [dependencies]
+# the texts of python in the messages of a fit (the list of the names of the inputs)
+sbmlsim-stats = { path = "../stats" }
 thiserror.workspace = true
+
+[dev-dependencies]
+# the oracle fixture of sbmlsim, every number read back as the double it was
+serde_json.workspace = true

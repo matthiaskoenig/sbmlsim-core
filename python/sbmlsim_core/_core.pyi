@@ -36,6 +36,8 @@ SCAN_CONTRACT: str
 """The contract of the request of a scan, `scan/1` (since 0.45.0)."""
 SCAN_RESULT_CONTRACT: str
 """The contract of the result of a scan, `scanresult/1` (since 0.45.0)."""
+REFERENCES_CONTRACT: str
+"""The contract of the request of the references of a design, `references/1` (since 0.46.0)."""
 SIMULATION_CONTRACT: str
 THIRD_PARTY: str
 __version__: str
@@ -509,6 +511,30 @@ def chaos_predict(
 ) -> numpy.typing.NDArray[numpy.float64]:
     """The values of a polynomial chaos expansion at points of the unit cube."""
 
+def chaos_fit(
+    u: numpy.typing.ArrayLike,
+    y: numpy.typing.ArrayLike,
+    *,
+    degree: int = 5,
+    q: float = 1.0,
+    max_interaction: int | None = None,
+    parameters: list[str] | None = None,
+    threads: int | None = None,
+) -> dict[str, Any]:
+    """The fit of a polynomial chaos expansion of every element of an output (since 0.46.0)."""
+
+def chaos_supported(n: int, terms: int) -> bool:
+    """Whether `n` points support a basis of `terms` terms (since 0.46.0)."""
+
+CHAOS_MAX_TERMS: int
+"""The largest basis of an expansion (since 0.46.0)."""
+
+CHAOS_POINTS_PER_TERM: float
+"""The fewest points per term of the basis of a candidate degree of a fit (since 0.46.0)."""
+
+CHAOS_RANK_TOLERANCE: float
+"""The relative tolerance of the rank of the design matrix of a fit (since 0.46.0)."""
+
 def render_svg(spec: str) -> str:
     """The SVG of a figure given as the JSON text of a `figure/1` spec.
 
@@ -716,6 +742,19 @@ def sensitivity_morris_effects(
     Raises `ValueError` for points which are no trajectories, and unless one of `seed` and
     `resamples` is given.
     """
+
+SENSITIVITY_CLASSES: dict[str, list[tuple[str, float]]]
+"""The classes of the IPCS with the lower bounds of their absolute values (since 0.46.0)."""
+
+def sensitivity_classify(
+    values: numpy.typing.ArrayLike, kind: str = "sensitivity"
+) -> list[str | None]:
+    """The class of the IPCS of every value, `None` of `NaN` (since 0.46.0)."""
+
+def sensitivity_classification_symbols(
+    values: numpy.typing.ArrayLike, kind: str = "sensitivity"
+) -> list[str]:
+    """The symbol of the class of the IPCS of every value (since 0.46.0)."""
 
 STATS_MIN_POINTS_SUBSET_AGREEMENT: int
 """The points with a ratio `stats_subset_agreement` needs, 10 (since 0.42.0)."""
@@ -1365,6 +1404,173 @@ def stats_bands(
     outside `[0, 1]` and numpy's (`array is too big`) for bands past what an array holds.
     """
 
+SAMPLING_EPS: float
+"""The distance of the clipped probabilities 0 and 1 of an unbounded distribution from the
+ends of the unit interval, 1e-12 (since 0.46.0)."""
+
+SAMPLING_MAX_SIGMA: float
+"""The largest sigma of a lognormal of distrib whose variance is a number, 26.0 (since
+0.46.0)."""
+
+SAMPLING_UNCERTAINTY_DIMENSION: str
+"""The id of the dimension of the draws of the fitted parameters of a model, `uncertainty`
+(since 0.46.0)."""
+
+SAMPLING_DOMAIN: str
+"""The name of the uncertainty of distrib which carries a domain, `domain` (since 0.46.0)."""
+
+SAMPLING_TYPES: list[str]
+"""The types of the distributions, sorted (since 0.46.0)."""
+
+SAMPLING_ARGUMENTS: dict[str, tuple[int, ...]]
+"""The distributions of distrib and their numbers of arguments (since 0.46.0)."""
+
+SAMPLING_VALUE_SET_URL: dict[str, str]
+"""The `definitionURL` which states the value set of a domain, by its name (since 0.46.0)."""
+
+SAMPLING_DESIGN_CONTRACT: str
+"""The contract of the request of a design, `design/1` (since 0.46.0)."""
+
+SAMPLING_GENERATOR: str
+"""The generator of the record of a design, `sbmlsim-core` (since 0.46.0)."""
+
+SAMPLING_METHODS: list[str]
+"""The methods of a design (since 0.46.0)."""
+
+SAMPLING_CUBE_METHODS: list[str]
+"""The methods whose unit cube follows from the record of the design (since 0.46.0)."""
+
+SAMPLING_MAX_REDRAWS: int
+"""How often the orders of the scores of Iman and Conover are drawn again (since 0.46.0)."""
+
+SAMPLING_TAIL_RISE: float
+"""The rise of the cost a closed side of a profile is continued to (since 0.46.0)."""
+
+SAMPLING_TAIL_POINTS: int
+"""The points of the quadratic tail of a closed side of a profile (since 0.46.0)."""
+
+def sampling_ppf(
+    distribution: Mapping[str, Any],
+    u: numpy.typing.ArrayLike,
+    reference: float | Mapping[str, Any] | None = None,
+    *,
+    units: Mapping[str, str] | None = None,
+) -> tuple[numpy.typing.NDArray[numpy.float64], str | None]:
+    """The values of a distribution at probabilities and their unit (since 0.46.0).
+
+    `Distribution.ppf` of sbmlsim: the distribution is the dictionary of its `to_dict`, the
+    reference of a relative distribution a number or a quantity `{"value", "unit"}`, and the
+    values an array of the shape of `u`. Raises the `ValueError` and the `TypeError` of
+    sbmlsim with their messages.
+    """
+
+def sampling_cdf(
+    distribution: Mapping[str, Any],
+    x: numpy.typing.ArrayLike,
+    reference: float | Mapping[str, Any] | None = None,
+    *,
+    units: Mapping[str, str] | None = None,
+) -> numpy.typing.NDArray[numpy.float64]:
+    """The probabilities of values of a distribution, numbers in its unit (since 0.46.0)."""
+
+def sampling_unit(
+    distribution: Mapping[str, Any],
+    reference: float | Mapping[str, Any] | None = None,
+    *,
+    units: Mapping[str, str] | None = None,
+) -> str | None:
+    """The unit of the values of a distribution, none without one (since 0.46.0)."""
+
+def sampling_is_relative(
+    distribution: Mapping[str, Any], *, units: Mapping[str, str] | None = None
+) -> bool:
+    """Whether the location of a distribution is the reference of its target (since 0.46.0)."""
+
+def sampling_normalize(
+    distribution: Mapping[str, Any], *, units: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """The dictionary of a distribution checked as sbmlsim checks it (since 0.46.0)."""
+
+def sampling_distribution_text(
+    distribution: Mapping[str, Any], *, units: Mapping[str, str] | None = None
+) -> str:
+    """The `repr` of a distribution in sbmlsim (since 0.46.0)."""
+
+def sampling_parse_distrib(formula: str) -> dict[str, Any]:
+    """A formula of distrib parsed, `{"name", "args", "bounds"}` (since 0.46.0)."""
+
+def sampling_support(formula: str) -> tuple[float, float]:
+    """The values the draws of a formula of distrib can take (since 0.46.0)."""
+
+def sampling_distribution_from_formula(formula: str) -> dict[str, Any]:
+    """The dictionary of the distribution of a formula of distrib (since 0.46.0)."""
+
+def sampling_domain(
+    lower: float, upper: float, values: str = "continuous"
+) -> dict[str, Any]:
+    """The dictionary of a domain checked as sbmlsim checks it (since 0.46.0)."""
+
+def sampling_domains(sbml: str) -> dict[str, dict[str, Any]]:
+    """The domains the elements of the SBML of a model state, by their ids (since 0.46.0)."""
+
+def sampling_clip_value(domain: Mapping[str, Any], value: float) -> float:
+    """A value clipped to a domain (since 0.46.0)."""
+
+def sampling_clip_interval(
+    domain: Mapping[str, Any], lower: float, upper: float
+) -> tuple[float, float, str | None]:
+    """An interval clipped to a domain and the warning of a widened one (since 0.46.0)."""
+
+def sampling_contains(domain: Mapping[str, Any], value: float) -> bool:
+    """Whether a domain accepts a value (since 0.46.0)."""
+
+def sampling_domain_text(domain: Mapping[str, Any]) -> str:
+    """The interval notation of a domain, `[0, 3] integer` (since 0.46.0)."""
+
+def sampling_design(request: Mapping[str, Any]) -> dict[str, Any]:
+    """The design of a scan of a request of `design/1` (since 0.46.0)."""
+
+SAMPLING_REFERENCE: str
+"""The label of the point of the reference of a local design (since 0.46.0)."""
+
+def sampling_local_index(
+    record: Mapping[str, Any],
+    labels: list[str],
+    values: numpy.typing.ArrayLike,
+    *,
+    dim: str = "local",
+) -> dict[str, Any]:
+    """The local index of the values of the points of a local design (since 0.46.0)."""
+
+def sampling_unit_cube(
+    record: Mapping[str, Any], d: int
+) -> numpy.typing.NDArray[numpy.float64]:
+    """The points of the unit cube of a recorded design, `(n, d)` (since 0.46.0)."""
+
+def sampling_profile_density(
+    profile: Mapping[str, Any],
+) -> tuple[numpy.typing.NDArray[numpy.float64], numpy.typing.NDArray[numpy.float64]]:
+    """The points and the density of a profile in the space of its scale (since 0.46.0)."""
+
+def sampling_draw_profile(
+    x: numpy.typing.ArrayLike,
+    density: numpy.typing.ArrayLike,
+    u: numpy.typing.ArrayLike,
+) -> numpy.typing.NDArray[numpy.float64]:
+    """The draws of a piecewise linear density at probabilities (since 0.46.0)."""
+
+def scan_references_request(
+    request: Mapping[str, Any], model: CompiledModel | LoadedModel | Mapping[str, Any]
+) -> dict[str, Any]:
+    """The request `simulation/1` of the references of `references/1` (since 0.46.0)."""
+
+def scan_references_of(
+    request: Mapping[str, Any],
+    model: CompiledModel | LoadedModel | Mapping[str, Any],
+    output: SimulationOutput,
+) -> dict[str, float | dict[str, Any]]:
+    """The references of the targets of a request from its output (since 0.46.0)."""
+
 ODE_CONTRACT: str
 
 class _EquationSystem:
@@ -1430,3 +1636,77 @@ class UnitRegistry:
         """
     def unit_of(self, entity: str) -> str | None:
         """The unit expression of an entity of the model, none without one."""
+
+UNCERTAINTY_PROPAGATION_CONTRACT: str
+"""The contract of a propagation, `propagation/1` (since 0.46.0)."""
+
+UNCERTAINTY_DESIGNS: list[str]
+"""The designs of the draws of a propagation (since 0.46.0)."""
+
+UNCERTAINTY_QUANTILES: list[float]
+"""The quantiles of a summary by default (since 0.46.0)."""
+
+UNCERTAINTY_REL_TOL: float
+"""The tolerance of the adaptive number of draws by default (since 0.46.0)."""
+
+UNCERTAINTY_N_START: int
+"""The draws of the first round of the adaptive number of draws by default (since 0.46.0)."""
+
+UNCERTAINTY_N_MAX: int
+"""The most draws of the adaptive number of draws by default (since 0.46.0)."""
+
+UNCERTAINTY_MARGIN: float
+"""The margin of the threshold of a hypothesis by default (since 0.46.0)."""
+
+UNCERTAINTY_MOMENTS_RTOL: float
+"""The relative tolerance of an integral of the moments of a distribution (since 0.46.0)."""
+
+UNCERTAINTY_MOMENTS_MAX_INTERVALS: int
+"""The most subintervals of an integral of the moments of a distribution (since 0.46.0)."""
+
+class UncertaintyPropagation:
+    """A propagation of `propagation/1`, driven by its asks and tells (since 0.46.0)."""
+
+    def __init__(self, request: Mapping[str, Any]) -> None: ...
+    def ask(self) -> dict[str, Any]:
+        """The next ask: draws of a block of a scenario, the pending blocks or done."""
+    def tell(
+        self,
+        start: int,
+        stop: int,
+        outputs: Mapping[str, Mapping[str, numpy.typing.ArrayLike]],
+    ) -> None:
+        """Tells the outputs of the draws `start..stop` in every scenario."""
+    def summary(
+        self,
+        outputs: list[str] | None = None,
+        quantiles: list[float] | None = None,
+        level: float = 0.95,
+    ) -> list[dict[str, Any]]:
+        """The summaries of the outputs with their Monte Carlo errors."""
+    def report(self) -> list[dict[str, Any]]:
+        """The report of the hypotheses."""
+    def record(self) -> dict[str, Any]:
+        """The record of the propagation."""
+    def rounds(self) -> list[dict[str, Any]]:
+        """The rounds of the adaptive number of draws."""
+    @property
+    def warnings(self) -> list[str]:
+        """The warnings, which sbmlsim logs."""
+    @property
+    def n(self) -> int:
+        """The number of draws."""
+    @property
+    def outputs(self) -> list[str]:
+        """The outputs told, in the order of the first tell."""
+
+def uncertainty_moments(
+    distribution: Mapping[str, Any],
+    unit: str | None = None,
+    *,
+    units: Mapping[str, str] | None = None,
+) -> tuple[float, float, list[str]]:
+    """The mean, the standard deviation and the warnings of a distribution (since 0.46.0)."""
+
+UNCERTAINTY_MOMENTS_WARN_TOLERANCE: float
+"""The tolerance of `quad` below which an integral of the moments warns (since 0.46.0)."""

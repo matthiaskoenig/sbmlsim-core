@@ -55,11 +55,15 @@
 
 mod comp;
 mod model;
+mod uncertainty;
 
 pub mod formula;
 pub mod math;
 
 pub use model::*;
+pub use uncertainty::{
+    ElementUncertainties, UncertParameter, UncertainElement, Uncertainty, read_uncertainties,
+};
 
 use thiserror::Error;
 

@@ -14,3 +14,7 @@ description = "The global sensitivity analysis of sbmlsim-core: the designs of S
 # one seed gives one answer natively and in wasm
 libm = "0.2"
 thiserror.workspace = true
+
+[dev-dependencies]
+# the oracle fixture of sbmlsim of the classifications
+serde_json.workspace = true

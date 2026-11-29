@@ -13,6 +13,7 @@ type checker, and `jacobian` is a plain `str` in the stub, so an invalid value i
 Those are held by the tests of `python/tests`.
 """
 
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -204,7 +205,16 @@ def a_polynomial_chaos_expansion(u: numpy.typing.NDArray[numpy.float64]) -> None
     )
     sbmlsim_core.chaos_expansion(22, 4, 0.75)  # ty: ignore[too-many-positional-arguments]
     sbmlsim_core.chaos_design_matrix(u, basis, threads=1.5)  # ty: ignore[invalid-argument-type]
-    print(x, values)
+    from sbmlsim_core import chaos
+
+    fit: dict[str, Any] = chaos.fit(
+        u, u[:, :2], degree=4, q=0.75, max_interaction=2, parameters=None, threads=2
+    )
+    surrogate = chaos.predict(u, fit["multi_indices"], fit["coefficients"])
+    same: numpy.typing.NDArray[numpy.int64] = chaos.expansion(2, 3)
+    budget: float = chaos.POINTS_PER_TERM
+    chaos.fit(u, u, degree=4.5)  # ty: ignore[invalid-argument-type]
+    print(x, values, surrogate, same, budget)
 
 
 def a_global_sensitivity_analysis() -> None:
@@ -220,7 +230,10 @@ def a_global_sensitivity_analysis() -> None:
     effects = sensitivity.morris_effects(cube, cube[:, :1], num_resamples=50, seed=2)
     sensitivity.saltelli(3, 64)  # ty: ignore[missing-argument]
     sensitivity.sobol_indices(u, 3, seed=1.5)  # ty: ignore[invalid-argument-type]
-    print(base, found["S1"], effects["mu_star"])
+    classes: list[str | None] = sensitivity.classify(found["S1"], "sensitivity")
+    symbols: list[str] = sensitivity.classification_symbols([0.5], kind="uncertainty")
+    bounds: list[tuple[str, float]] = sensitivity.CLASSES["sensitivity"]
+    print(base, found["S1"], effects["mu_star"], classes, symbols, bounds)
 
 
 def the_statistics(y: list[float], f: numpy.typing.NDArray[numpy.float64]) -> None:
@@ -433,6 +446,63 @@ def petab_problem(directory: Path, files: Mapping[str, bytes]) -> None:
     del names, evaluation, llh, objective, answer
 
 
+def the_sampling(sbml: str, path: Path) -> None:
+    """The distributions, the distrib grammar and the domains of sbmlsim."""
+    from sbmlsim_core import sampling
+
+    normal: dict[str, Any] = {"type": "Normal", "mean": None, "sd": None, "cv": 0.2}
+    values, unit = sampling.ppf(normal, [0.1, 0.5], {"value": 2.0, "unit": "mg"})
+    p: numpy.typing.NDArray[numpy.float64] = sampling.cdf(normal, values, 2.0)
+    host, _ = sampling.ppf(normal, [0.5], 2.0, units={"IU_x": "0.6 * microgram"})
+    relative: bool = sampling.is_relative(normal)
+    checked: dict[str, Any] = sampling.normalize(normal)
+    text: str = sampling.distribution_text(checked)
+    parsed: dict[str, Any] = sampling.parse_distrib("normal(0.3, 0.05, 0.01, 0.6)")
+    low, high = sampling.support("lognormal(-1.2, 0.3)")
+    from_formula: dict[str, Any] = sampling.distribution_from_formula("uniform(1, 2)")
+    domain: dict[str, Any] = sampling.domain(0.0, 3.0, "integer")
+    by_id: dict[str, dict[str, Any]] = sampling.domains(sbml) | sampling.domains(path)
+    value: float = sampling.clip(domain, 1.4)
+    interval: tuple[float, float] = sampling.clip(domain, 0.2, 2.6)
+    accepted: bool = sampling.contains(domain, 2.0)
+    notation: str = sampling.domain_text(domain)
+    eps: float = sampling.EPS
+    sampling.support(1.0)  # ty: ignore[invalid-argument-type]
+    record: dict[str, Any] = {
+        "method": "local",
+        "options": {"delta": 0.1, "targets": ["k"]},
+    }
+    index: dict[str, Any] = sampling.local_index(
+        record, ["reference", "k+", "k-"], numpy.ones((3, 4)), dim="local"
+    )
+    label: str = sampling.REFERENCE
+    del index, label
+    del unit, p, host, relative, text, parsed, low, high, from_formula, by_id, value
+    del interval, accepted, notation, eps
+
+
+def the_designs(model: LoadedModel) -> None:
+    """The designs of a scan and the references of their targets."""
+    from sbmlsim_core import sampling, scan
+
+    request: dict[str, Any] = {"contract": scan.REFERENCES_CONTRACT, "targets": ["k"]}
+    simulation: dict[str, Any] = scan.references_request(request, model)
+    references: dict[str, float | dict[str, Any]] = scan.references(request, model)
+    read = scan.references_of(request, model, model.instance().simulate(simulation))
+    answer: dict[str, Any] = sampling.design(
+        {"method": "local", "targets": ["k"], "references": references}
+    )
+    cube: numpy.typing.NDArray[numpy.float64] = sampling.unit_cube(answer["record"], 1)
+    profile: dict[str, Any] = {"pid": "k", "values": [1.0, 2.0], "costs": [0.0, 1.0]}
+    x, density = sampling.profile_density(profile)
+    draws: numpy.typing.NDArray[numpy.float64] = sampling.draw_profile(
+        x, density, [0.5]
+    )
+    methods: list[str] = sampling.METHODS
+    sampling.unit_cube(answer["record"], "1")  # ty: ignore[invalid-argument-type]
+    del read, cube, draws, methods
+
+
 def the_units() -> None:
     """The units of pint in Rust."""
     from sbmlsim_core import units
@@ -495,3 +565,33 @@ def the_scan(model: LoadedModel, request: dict[str, Any]) -> None:
     scan.compile_plans(request, None, models={"fast": compiled, "slow": model})
     contract: str = scan.PLAN_CONTRACT
     del result, done, total, plans, contract
+
+
+def the_uncertainty() -> None:
+    """The propagation of uncertainty and the moments of an uncertain value."""
+    from sbmlsim_core import uncertainty
+
+    uniform: dict[str, Any] = {"type": "Uniform", "lower": 0.0, "upper": 1.0}
+    propagation = uncertainty.Propagation(
+        {
+            "scenarios": ["a"],
+            "variables": [{"key": "k", "distribution": uniform}],
+            "n": 4,
+        }
+    )
+    ask: dict[str, Any] = propagation.ask()
+    propagation.tell(0, 4, {"a": {"y": numpy.ones(4)}})
+    rows: list[dict[str, Any]] = propagation.summary(["y"], [0.5], level=0.9)
+    report: list[dict[str, Any]] = propagation.report()
+    record: dict[str, Any] = propagation.record()
+    rounds: list[dict[str, Any]] = propagation.rounds()
+    warnings: list[str] = propagation.warnings
+    n: int = propagation.n
+    mean, sd = uncertainty.uncertain_moments(uniform, None)
+    mean, sd = uncertainty.uncertain_moments(uniform, None, units={"w": "7.3 * second"})
+    mean, sd = uncertainty.uncertain_moments(
+        uniform, None, log=logging.getLogger("host")
+    )
+    contract: str = uncertainty.PROPAGATION_CONTRACT
+    propagation.tell("0", 4, {})  # ty: ignore[invalid-argument-type]
+    del ask, rows, report, record, rounds, warnings, n, mean, sd, contract

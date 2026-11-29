@@ -8,8 +8,12 @@
 | `compile.mjs` | `./compile` | compiles an SBML document into `model.wasm` and its description with `compiler.wasm` |
 | `petab.mjs` (since 0.39.0) | `./petab` | a problem of [PEtab v2](petab.md) read, simulated, evaluated and (since 0.40.0) fitted in a page |
 | `stats.mjs` (since 0.43.0) | `./stats` | the [statistics of the analyses](stats.md), every function of `sbmlsim_core.stats` with the bits of python, see [The statistics](#the-statistics) |
+| `sampling.mjs` (since 0.46.0) | `./sampling` | the [designs, the distributions, the distrib formulas, the domains and the local index](sampling.md) of sbmlsim, every function of `sbmlsim_core.sampling` with the bits of python |
+| `sensitivity.mjs` (since 0.46.0) | `./sensitivity` | the [global sensitivity analysis](sensitivity.md) and the classes of the IPCS, every function of `sbmlsim_core.sensitivity` with the bits of python, see [The sensitivity analysis and the chaos expansion](#the-sensitivity-analysis-and-the-chaos-expansion) |
+| `chaos.mjs` (since 0.46.0) | `./chaos` | the [polynomial chaos expansion](sensitivity.md#polynomial-chaos), its fit and its surrogate, every function of `sbmlsim_core.chaos` with the bits of python |
+| `uncertainty.mjs` (since 0.46.0) | `./uncertainty` | the [propagation of uncertainty](uncertainty.md) (`propagation/1`, asks and tells) and the moments of an uncertain value, every name of `sbmlsim_core.uncertainty` with the bits of python |
 | `units.mjs` (since 0.45.0) | `./units` | the units of pint, see [Units](units.md) |
-| `scan.mjs` (since 0.45.0) | `./scan` | a scan of sbmlsim planned in `compiler.wasm`, simulated with the loader or a pool, see [Scans](scan.md) |
+| `scan.mjs` (since 0.45.0) | `./scan` | a scan of sbmlsim planned in `compiler.wasm`, simulated with the loader or a pool, and the references of the targets of a design (0.46.0), see [Scans](scan.md) |
 | `kernel.mjs` (since 0.41.0) | `./kernel` | instantiates the [batched kernel](#the-batched-kernel) of a model, which advances many instances of it per call |
 | `pool.mjs` (with `worker.mjs`) | `./pool` | a pool of workers which run the loader off the main thread |
 | `panels.mjs` | `./panels` | the routes of the panel service of sbmlsim, answered inside a page from a bundle |
@@ -799,7 +803,39 @@ The functions are the ones of python with their names in camelCase (`quantile_ci
 
 What every function computes, and how it checks its arguments, is the Rust of `sbmlsim-stats` in `compiler.wasm` (the feature `stats` of `sbmlsim-wasm`, on by default), the code python runs; the module only converts the arguments and the results. One call of the C ABI runs every function, `stats_call(request, request_len, values, values_len, out)`: the request is the JSON of `{"function": <the name of python>, <its arguments by their names of python>}`, in which a double, alone or of an array, is `{"at", "shape"}` of the values, the little-endian bytes of the doubles, and an integer the string of its digits; the answer is the JSON of the result in the same form with the bytes of its doubles, or the JSON of `{"kind", "message"}` of an error, in the four words of `compile` (`crates/wasm/src/stats.rs`). Every double crosses as its bits, the infinities and `-0` included (a `NaN` arrives as a `NaN`, JavaScript keeps no payload), and the functions are deterministic, so a page gives the bits of python and of the crate natively: `js/test/stats.test.mjs` runs about a thousand calls of python with their results (`js/test/fixtures/stats.json`, written by `make_stats.py` from the inputs of the oracle fixtures of the crate, its draws and its errors of every kind) through `compiler.wasm` and compares them bit for bit, the errors by kind and message.
 
-The feature adds 441 kB to the 3.93 MB of `compiler.wasm` with PEtab and its fit (124 kB of 1.28 MB gzipped); `cargo build -p sbmlsim-wasm --no-default-features --features fit` leaves it out. The inline build of the python package carries it as `sbmlsimCore.createStats` with `sbmlsimCore.createCompiler`.
+The feature adds 441 kB to the 3.93 MB of `compiler.wasm` with PEtab and its fit (124 kB of 1.28 MB gzipped); `cargo build -p sbmlsim-wasm --no-default-features --features fit` leaves it out. The inline build of the python package carries it as `sbmlsimCore.createStats` with `sbmlsimCore.createCompiler`, and (since 0.46.0) the sampling, the sensitivity analysis and the chaos expansion as `sbmlsimCore.createSampling`, `sbmlsimCore.createSensitivity` and `sbmlsimCore.createChaos`.
+
+## The sensitivity analysis and the chaos expansion
+
+`sensitivity.mjs` and `chaos.mjs` (since 0.46.0) give a page the [global sensitivity analysis](sensitivity.md) of `sbmlsim_core.sensitivity` and the [polynomial chaos expansion](sensitivity.md#polynomial-chaos) of `sbmlsim_core.chaos`: the designs of Saltelli, FAST and Morris, the estimators of their indices, the classes of the IPCS of a sensitivity or an uncertainty, and the basis, the fit and the surrogate of an expansion.
+
+```js
+import { createChaos } from "./js/chaos.mjs";
+import { createCompiler } from "./js/compile.mjs";
+import { createSensitivity } from "./js/sensitivity.mjs";
+
+const compiler = await createCompiler({ compiler: compilerWasm });
+const sensitivity = createSensitivity({ compiler });
+const chaos = createChaos({ compiler });
+
+// the Sobol indices of a function of three parameters, a column per element
+const points = sensitivity.saltelli(3, 1024, { seed: 1 });
+const y = points.map(([a, b, c]) => [a + 2 * b * c]);
+const { S1, ST, S1Conf } = sensitivity.sobolIndices(y, 3, { seed: 2 });
+sensitivity.classify(S1.map((row) => row[0])); // ["medium", "medium", "medium"]
+
+// the indices of a chaos expansion on 256 points of the Sobol' sequence, and its surrogate
+const u = sensitivity.sobolSequence(3, 256, { seed: 3 });
+const fit = chaos.fit(u, u.map(([a, b, c]) => [a + 2 * b * c]), { degree: 4, parameters: ["a", "b", "c"] });
+fit.firstOrder; // a Float64Array row per parameter
+const surrogate = chaos.predict([[0.5, 0.5, 0.5]], fit.multiIndices, fit.coefficients);
+```
+
+The functions follow the conventions of [the statistics](#the-statistics): the names of python in camelCase, the required arguments in their order and every optional or keyword-only one in an object of options (`seed`, `secondOrder`, `confLevel`, `numResamples`, `resamples`, `kind`, `q`, `maxInteraction`, `degree`, `parameters`), an option `null` the default of python, a seed a number or a `BigInt` of 64 bits, a dictionary an object with its keys in camelCase (`S1Conf`, `muStar`, `multiIndices`, `candidateLoo`), and an argument python refuses a `SensitivityError` or a `ChaosError` with the message of python and its `kind`. A design without a seed is not scrambled, as `seed=None` of python. Every function runs on one thread of the page, which gives the bits python gives on any number of threads, so the option `threads` of python has no counterpart.
+
+That thread makes a large chaos fit slow in a page: its QR is about ten times slower in WebAssembly than natively on one thread and has no threads to spread over. A sample of 2048 points of 22 inputs with the basis of the degree 4 and `q = 0.75` (782 terms) and 1000 elements takes 11 s in Node (1.1 s natively on one thread, 0.36 s on 20), one of 3000 points with 1001 terms and 500 elements 13 s (2.6 s natively), while a basis of 252 terms over 500 points and 2000 elements takes 0.5 s. A page which fits a large basis does it in a worker of its own.
+
+The calls of the C ABI are `sensitivity_call` and `chaos_call` (the features `sensitivity` and `chaos` of `sbmlsim-wasm`, on by default), with the request and the answer of `stats_call`; the checks of their arguments are the Rust python runs (`sbmlsim_sensitivity::binding`, `sbmlsim_chaos::binding`), so a refused argument has one message in both. `js/test/sensitivity.test.mjs` runs the calls of python of `js/test/fixtures/sensitivity.json` (written by `make_sensitivity.py`: the designs and estimators with drawn and given resamples, the classifications of the oracle fixture of sbmlsim, every fit of its chaos fixture with the design matrix and the prediction, and the errors of every function) through `compiler.wasm` and compares them bit for bit.
 
 ## The batched kernel
 

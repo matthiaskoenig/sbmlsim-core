@@ -76,6 +76,8 @@ fn main() {
         "fit",
         "stats",
         "sensitivity",
+        "sampling",
+        "chaos",
         "units",
         "scan",
         "timecourse",

@@ -21,6 +21,12 @@ for variable in result["variables"]:
 of the scan compiled against every model, with the values of the dimensions in the units of
 the model, for a host which simulates the plans itself.
 
+`references(request, model)` computes the references of the targets of a design (sbmlsim's
+`references(model, targets, simulation)`, the values after the pre-initialization of a
+simulation, which a relative distribution and a local design read) with the engine core:
+`references_request` writes the request `simulation/1` of a request `references/1`, an
+instance of the model simulates it, and `references_of` reads the references of its output.
+
 `run` drives the rounds of the planner on a batch executor of the model; `Scan` is the planner
 itself, asked for its rounds (`ask`) and told their answers (`tell`, `tell_observed`), for a
 host which simulates elsewhere. A scan with a dimension of models (sbmlsim's
@@ -40,6 +46,7 @@ from typing import Any
 
 from sbmlsim_core._core import (
     PLAN_CONTRACT,
+    REFERENCES_CONTRACT,
     SCAN_CONTRACT,
     SCAN_RESULT_CONTRACT,
     CompiledModel,
@@ -48,16 +55,22 @@ from sbmlsim_core._core import (
     ScanError,
     ScanPlanner,
     SimulationOutput,
+    scan_references_of,
+    scan_references_request,
 )
 from sbmlsim_core._core import compile_plans as _compile_plans
 
 __all__ = [
     "PLAN_CONTRACT",
+    "REFERENCES_CONTRACT",
     "SCAN_CONTRACT",
     "SCAN_RESULT_CONTRACT",
     "Scan",
     "ScanError",
     "compile_plans",
+    "references",
+    "references_of",
+    "references_request",
     "request_text",
     "run",
 ]
@@ -132,6 +145,53 @@ def compile_plans(
         request_text(request), model, None if models is None else dict(models)
     )
     return json.loads(text)["plans"]
+
+
+def references_request(
+    request: Mapping[str, Any],
+    model: CompiledModel | LoadedModel | Mapping[str, Any],
+) -> dict[str, Any]:
+    """The request `simulation/1` of the references of the targets of a request `references/1`.
+
+    The request is `{"contract": "references/1", "targets": [...], "simulation": ...,
+    "changes": ..., "settings": ..., "units": ...}`: the targets (selections of the model, `k1`,
+    `S`, `[S]`), the simulation whose pre-initialization counts (sbmlsim's
+    `Simulation.to_dict()`, `Simulation(end=1)` without one), the changes of the model (the
+    defaults of its pre-initialization), the settings of the integrator (the defaults of
+    roadrunner without them) and the units the host defines (name to expression, as `units` of
+    a scan). The request written outputs the targets at the time 0 after the pre-initialization.
+
+    Raises `ScanError` (`kind` `request`, `units` or `unsupported`) for a request which does not
+    fit the model, `'<target>' is no target of the model.` for a target which is no selection.
+    """
+    return scan_references_request(_numbers(request), model)
+
+
+def references_of(
+    request: Mapping[str, Any],
+    model: CompiledModel | LoadedModel | Mapping[str, Any],
+    output: SimulationOutput,
+) -> dict[str, float | dict[str, Any]]:
+    """The references of the targets of a request from the output of its `references_request`.
+
+    Returns target to its value: a float for a target without a unit in the model, else
+    `{"value": float, "unit": str}` with the unit of the target in the model, the references
+    a request `design/1` of `sbmlsim_core.sampling.design` takes.
+    """
+    return scan_references_of(_numbers(request), model, output)
+
+
+def references(
+    request: Mapping[str, Any], model: LoadedModel
+) -> dict[str, float | dict[str, Any]]:
+    """The references of the targets of a request `references/1`, computed by the engine core.
+
+    The request of `references_request` simulated by an instance of the loaded model and read
+    by `references_of`: the value of every target after the pre-initialization of the
+    simulation, sbmlsim's `references(model, targets, simulation)`.
+    """
+    output = model.instance().simulate(references_request(request, model))
+    return references_of(request, model, output)
 
 
 class Scan:

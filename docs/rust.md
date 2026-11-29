@@ -150,7 +150,7 @@ The pool is the one the [Python](python.md) bindings run `simulate_many` and `ba
 | `sbmlsim-scan` | the planner of a scan of sbmlsim (since 0.45.0): the request `scan/1` planned into the requests of `simulation/1` from the description of the model, driven ask/tell by a host, its formulas folded, its observables evaluated and its result `scanresult/1` assembled; builds for `wasm32-unknown-unknown`, see [Scans](scan.md) |
 | `sbmlsim-timecourse` | the rules of the timecourses of sbmlsim (since 0.45.0): the interpolation onto a grid with its jumps at changes and events, the samples of a PK analysis and the reductions `max`, `min` and `mean`, one implementation for the fit and the planner of a scan |
 | `sbmlsim-units` | the units of pint (since 0.45.0): unit expressions parsed into their factors to the root units and their dimensions, conversions, units defined and the unit ids of a model, see [Units](units.md) |
-| `sbmlsim-chaos` | the basis of a polynomial chaos expansion: its multi-indices, its design matrix and its surrogate |
+| `sbmlsim-chaos` | the polynomial chaos expansion: its multi-indices, its design matrix, its surrogate and its fit with the choice of its degree and its Sobol indices |
 | `sbmlsim-thin` | the thinning of a line of a figure to the points which can be seen, Ramer-Douglas-Peucker, the core of `sbmlsim_core.chart.thinning` |
 | `sbmlsim-csolvers` | CVODE and SuiteSparse, built from source for the engine and for the native host |
 | `sbmlsim-cli` | the command line `sbmlsim-core` |

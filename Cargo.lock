@@ -2625,6 +2625,8 @@ dependencies = [
 name = "sbmlsim-chaos"
 version = "0.45.2"
 dependencies = [
+ "sbmlsim-stats",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2837,6 +2839,7 @@ dependencies = [
  "sbmlsim-ode",
  "sbmlsim-petab",
  "sbmlsim-plot",
+ "sbmlsim-sampling",
  "sbmlsim-scan",
  "sbmlsim-sensitivity",
  "sbmlsim-stats",
@@ -2854,6 +2857,20 @@ dependencies = [
  "roxmltree 0.21.2",
  "sbmlsim-document",
  "sha1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sbmlsim-sampling"
+version = "0.45.2"
+dependencies = [
+ "libm",
+ "sbmlsim-sbml",
+ "sbmlsim-sensitivity",
+ "sbmlsim-stats",
+ "sbmlsim-units",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2887,6 +2904,7 @@ name = "sbmlsim-sensitivity"
 version = "0.45.2"
 dependencies = [
  "libm",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2922,11 +2940,14 @@ name = "sbmlsim-wasm"
 version = "0.45.2"
 dependencies = [
  "sbmlsim-abi",
+ "sbmlsim-chaos",
  "sbmlsim-compiler",
  "sbmlsim-fit",
  "sbmlsim-ode",
  "sbmlsim-petab",
+ "sbmlsim-sampling",
  "sbmlsim-scan",
+ "sbmlsim-sensitivity",
  "sbmlsim-stats",
  "sbmlsim-units",
  "serde",

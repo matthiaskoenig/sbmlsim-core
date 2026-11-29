@@ -109,30 +109,33 @@ Wasmtime keys entries by the Wasm bytes, its compiler version, CPU features and 
 
 ## Polynomial chaos
 
-sbmlsim fits a polynomial chaos expansion to the outputs of a scan (`sbmlsim.sensitivity.chaos`) in the coordinates of the unit cube of its design: the products of the shifted Legendre polynomials normalized to one. The parts of it which are regular and cheap per entry run here; the least squares of the fit stay with sbmlsim, whose QR is the one of LAPACK (0.26.0).
+`sbmlsim_core.chaos` is the polynomial chaos expansion of sbmlsim (`sbmlsim.sensitivity.chaos`) in the coordinates of the unit cube of its design: the products of the shifted Legendre polynomials normalized to one, and (since 0.46.0) the fit with the choice of its degree and the Sobol indices of its coefficients, see [Sensitivity analysis](sensitivity.md#polynomial-chaos). The functions are also the names `chaos_expansion`, `chaos_design_matrix` and `chaos_predict` of `sbmlsim_core`.
 
 ```python
 import numpy
+from sbmlsim_core import chaos
 
 # the multi-indices of a truncated basis, a row per term: the degree 4 over 22 inputs,
 # the hyperbolic truncation q = 0.75 and at most two inputs per term (782 terms)
-basis = sbmlsim_core.chaos_expansion(22, 4, q=0.75, max_interaction=2)
+basis = chaos.expansion(22, 4, q=0.75, max_interaction=2)
 
 # the points of a sample of the unit cube, and its design matrix: a row per point and a
 # column per term
 u = numpy.random.default_rng(0).random((2048, 22))
-x = sbmlsim_core.chaos_design_matrix(u, basis)
+x = chaos.design_matrix(u, basis)
 
-# the least squares of sbmlsim: the coefficients of a row per term and a column per
-# element of the outputs `y` at the points
+# the fit of every element of the outputs `y` at the points: the degree of every element
+# chosen by its corrected leave-one-out error, the coefficients of a row per term
 y = numpy.column_stack([u[:, 0] * u[:, 1], numpy.exp(u[:, 2])])
-coefficients = numpy.linalg.lstsq(x, y, rcond=None)[0]
+fit = chaos.fit(u, y, degree=4, q=0.75, max_interaction=2)
 
 # the surrogate: the values of the expansion at other points
-values = sbmlsim_core.chaos_predict(numpy.full((5, 22), 0.5), basis, coefficients)
+values = chaos.predict(
+    numpy.full((5, 22), 0.5), fit["multi_indices"], fit["coefficients"]
+)
 ```
 
-The multi-indices are those of `sbmlsim.sensitivity.chaos.expansion` in its order, and the design matrix is bitwise the one of its `design_matrix`. A term skips the inputs it does not read, so a basis of many inputs costs per term what its own inputs cost. `chaos_predict` is the product of the design matrix and the coefficients without the design matrix, so a scan of a surrogate of a million points holds no more than its values; coefficients of one value per term give one value per point. Both release the GIL and spread the points over `threads` threads (every CPU of the process by default); a value does not depend on them.
+The multi-indices are those of `sbmlsim.sensitivity.chaos.expansion` in its order, and the design matrix is bitwise the one of its `design_matrix`. A term skips the inputs it does not read, so a basis of many inputs costs per term what its own inputs cost. `predict` is the product of the design matrix and the coefficients without the design matrix, so a scan of a surrogate of a million points holds no more than its values; coefficients of one value per term give one value per point. `supported(n, terms)` tells whether `n` points support a basis of `terms` terms, `POINTS_PER_TERM` points per term and a degree of freedom for the correction of the leave-one-out error, the rule by which `fit` chooses its candidate degrees. `fit` gives the dictionary of the `parameters`, the `multi_indices`, the `counts` of the terms of every candidate degree, the `coefficients`, the `loo` and the `degree` of every element, the `candidate_loo`, the indices `first_order`, `total_order` and `second_order`, the `mean` and the `variance`. Every function releases the GIL and spreads its work over `threads` threads (every CPU of the process by default); a value does not depend on them.
 
 ## PEtab
 

@@ -93,6 +93,7 @@ mod pk;
 mod plan;
 mod plan_export;
 mod reduce;
+mod references;
 mod request;
 mod requests;
 mod result;
@@ -120,6 +121,9 @@ pub use plan::{
 pub use plan_export::{
     AssignmentDocument, CompiledPlan, CompiledPlans, EventDocument, PLAN_CONTRACT, PlanDocument,
     PlanRequest, SteadyStateDocument, TargetValues, compile_plans,
+};
+pub use references::{
+    REFERENCES_CONTRACT, Reference, ReferencesRequest, references_of, references_request,
 };
 pub use request::{
     ChangeDefinition, DimensionDefinition, DimensionKind, Dose, Num, Observable, OnError, Ordered,

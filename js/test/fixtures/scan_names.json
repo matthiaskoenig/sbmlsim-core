@@ -1,0 +1,22 @@
+{
+  "_comment": "The names of `sbmlsim_core.scan.__all__` and their counterparts of `js/scan.mjs`, `null` where JavaScript has none, with the reason. `python/tests/test_scan.py` holds the keys to `__all__`, `js/test/scan.test.mjs` the values to the exports of the module.",
+  "names": {
+    "PLAN_CONTRACT": null,
+    "REFERENCES_CONTRACT": "REFERENCES_CONTRACT",
+    "SCAN_CONTRACT": "SCAN_CONTRACT",
+    "SCAN_RESULT_CONTRACT": "SCAN_RESULT_CONTRACT",
+    "Scan": "openScan",
+    "ScanError": "ScanError",
+    "compile_plans": null,
+    "references": "references",
+    "references_of": "referencesOf",
+    "references_request": "referencesRequest",
+    "request_text": null,
+    "run": "runScan"
+  },
+  "absent": {
+    "PLAN_CONTRACT": "the plans of `plan/1` are an export for the executors of sbmlsim, which a page does not run",
+    "compile_plans": "the plans of `plan/1` are an export for the executors of sbmlsim, which a page does not run",
+    "request_text": "a request of JavaScript is an object or its JSON text, `JSON.stringify` writes it"
+  }
+}

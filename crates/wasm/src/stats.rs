@@ -25,7 +25,6 @@
 //! gives the constants of `sbmlsim_core.stats`.
 
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use sbmlsim_stats::correlation::{self, NEAREST_MAX_ITERATIONS, NEAREST_TOL, PSD_RTOL};
@@ -34,18 +33,8 @@ use sbmlsim_stats::fisher::{self, DEFAULT_RANK_TOLERANCE};
 use sbmlsim_stats::testing::{self, MARGIN, Side};
 use sbmlsim_stats::{Scale, StatsError, binding, metrics, posterior, uncertainty};
 
-use crate::{bytes, give};
-
-/// The error of a call: the name of the kind of the error (of [`sbmlsim_stats::ErrorKind`], or
-/// `TypeError` of a request the binding cannot read) and its message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Failure {
-    /// The name of the kind: `ValueError`, `OverflowError`, `ZeroDivisionError`,
-    /// `IndexError` or `TypeError`.
-    pub kind: &'static str,
-    /// The message.
-    pub message: String,
-}
+pub use crate::doubles::{Answer, Failure};
+use crate::doubles::{Doubles, Integer, Out, Values, arguments, run_call, type_error};
 
 impl From<StatsError> for Failure {
     fn from(error: StatsError) -> Self {
@@ -56,54 +45,7 @@ impl From<StatsError> for Failure {
     }
 }
 
-/// A request the binding cannot read.
-fn type_error(message: impl Into<String>) -> Failure {
-    Failure {
-        kind: "TypeError",
-        message: message.into(),
-    }
-}
-
-/// The answer of a call: the JSON and the doubles it refers to.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Answer {
-    /// The JSON of the answer, every double an `{"at", "shape"}` of [`Answer::values`].
-    pub json: String,
-    /// The doubles of the answer.
-    pub values: Vec<f64>,
-}
-
-/// A double or an array of doubles of the request: its index in the values and its shape.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Doubles {
-    at: usize,
-    shape: Vec<usize>,
-}
-
-/// An integer of the request, from the string of its digits.
-#[derive(Deserialize)]
-#[serde(try_from = "String")]
-struct Integer(i128);
-
-impl TryFrom<String> for Integer {
-    type Error = String;
-
-    fn try_from(digits: String) -> Result<Self, String> {
-        digits
-            .parse()
-            .map(Self)
-            .map_err(|_| format!("{digits:?} is not an integer"))
-    }
-}
-
 impl Integer {
-    /// The integer as an `i64`, which every integer argument of python is but the seed.
-    fn i64(&self) -> Result<i64, Failure> {
-        i64::try_from(self.0)
-            .map_err(|_| type_error(format!("the integer {} is out of range", self.0)))
-    }
-
     /// The seed of a stream: a negative one is the error of numpy.
     fn seed(&self) -> Result<u64, Failure> {
         if self.0 < 0 {
@@ -111,108 +53,6 @@ impl Integer {
         }
         u64::try_from(self.0)
             .map_err(|_| type_error(format!("the seed {} is out of range", self.0)))
-    }
-}
-
-/// The most dimensions of an array of numpy.
-const MAX_DIMENSIONS: usize = 64;
-
-/// The doubles of a request.
-struct Values(Vec<f64>);
-
-impl Values {
-    /// The doubles of the little-endian bytes.
-    fn of(bytes: &[u8]) -> Result<Self, Failure> {
-        if !bytes.len().is_multiple_of(8) {
-            return Err(type_error(format!(
-                "the values are {} bytes, not a multiple of 8",
-                bytes.len()
-            )));
-        }
-        Ok(Self(
-            bytes
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .map(|&chunk| f64::from_le_bytes(chunk))
-                .collect(),
-        ))
-    }
-
-    /// The doubles of an array of the request and its shape.
-    fn array<'a>(&'a self, doubles: &'a Doubles) -> Result<(&'a [f64], &'a [usize]), Failure> {
-        // the dimensions numpy holds, which bounds the recursion of a message of nested lists
-        if doubles.shape.len() > MAX_DIMENSIONS {
-            return Err(StatsError::value(format!(
-                "maximum supported dimension for an ndarray is currently {MAX_DIMENSIONS}, found {}",
-                doubles.shape.len()
-            ))
-            .into());
-        }
-        let len = doubles
-            .shape
-            .iter()
-            .try_fold(1_usize, |len, &n| len.checked_mul(n));
-        let end = len.and_then(|len| doubles.at.checked_add(len));
-        match end {
-            Some(end) if end <= self.0.len() => Ok((&self.0[doubles.at..end], &doubles.shape)),
-            _ => Err(type_error(format!(
-                "the array at {} of the shape {:?} is past the {} values",
-                doubles.at,
-                doubles.shape,
-                self.0.len()
-            ))),
-        }
-    }
-
-    /// The doubles of an array of any shape, in the order numpy ravels it.
-    fn vector<'a>(&'a self, doubles: &'a Doubles) -> Result<&'a [f64], Failure> {
-        Ok(self.array(doubles)?.0)
-    }
-
-    /// A double alone.
-    fn number(&self, doubles: &Doubles) -> Result<f64, Failure> {
-        match self.array(doubles)? {
-            (&[x], []) => Ok(x),
-            (_, shape) => Err(type_error(format!(
-                "a number is a double of the shape [], not {shape:?}"
-            ))),
-        }
-    }
-
-    /// A double alone which may be absent, the default then.
-    fn number_or(&self, doubles: Option<&Doubles>, default: f64) -> Result<f64, Failure> {
-        doubles.map_or(Ok(default), |doubles| self.number(doubles))
-    }
-
-    /// Booleans of any shape, `np.asarray(values, dtype=bool)`: a value which is not zero is
-    /// true, a not a number included.
-    fn booleans(&self, doubles: &Doubles) -> Result<Vec<bool>, Failure> {
-        Ok(self.vector(doubles)?.iter().map(|&x| x != 0.0).collect())
-    }
-}
-
-/// The answer under construction: its doubles.
-#[derive(Default)]
-struct Out(Vec<f64>);
-
-impl Out {
-    /// An array of the shape, as `{"at", "shape"}` of the doubles of the answer.
-    fn array(&mut self, values: Vec<f64>, shape: &[usize]) -> Value {
-        let at = self.0.len();
-        self.0.extend(values);
-        json!({ "at": at, "shape": shape })
-    }
-
-    /// A vector.
-    fn vector(&mut self, values: Vec<f64>) -> Value {
-        let n = values.len();
-        self.array(values, &[n])
-    }
-
-    /// A double alone.
-    fn number(&mut self, x: f64) -> Value {
-        self.array(vec![x], &[])
     }
 }
 
@@ -247,15 +87,6 @@ fn scales(names: &[Value]) -> Result<Vec<Scale>, Failure> {
         .iter()
         .map(|value| named(value, Scale::from_name, binding::unknown_scale))
         .collect()
-}
-
-/// The arguments of a function, the fields of its request but `function`.
-fn arguments<T: DeserializeOwned>(
-    function: &str,
-    request: Map<String, Value>,
-) -> Result<T, Failure> {
-    serde_json::from_value(Value::Object(request))
-        .map_err(|error| type_error(format!("{function}(): {error}")))
 }
 
 // The arguments of the functions, by their names of python.
@@ -1105,22 +936,5 @@ pub unsafe extern "C" fn stats_call(
     out: *mut usize,
 ) -> u32 {
     // SAFETY: the buffers are the caller's, as documented
-    let (request, values) = unsafe { (bytes(request, request_len), bytes(values, values_len)) };
-    let (status, text, values) = match call(request, values) {
-        Ok(answer) => {
-            let bytes: Vec<u8> = answer.values.iter().flat_map(|x| x.to_le_bytes()).collect();
-            (1, answer.json, bytes)
-        }
-        Err(failure) => (
-            0,
-            json!({ "kind": failure.kind, "message": failure.message }).to_string(),
-            Vec::new(),
-        ),
-    };
-    // SAFETY: the caller gives four words of its own memory
-    unsafe {
-        give(text.into_bytes(), out);
-        give(values, out.add(2));
-    }
-    status
+    unsafe { run_call(call, request, request_len, values, values_len, out) }
 }

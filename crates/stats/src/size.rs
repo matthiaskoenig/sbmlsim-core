@@ -11,11 +11,11 @@
 use crate::{Result, StatsError};
 
 /// The message of the ValueError of numpy of an array whose bytes exceed the largest `isize`.
-pub(crate) const ARRAY_TOO_BIG: &str =
+pub const ARRAY_TOO_BIG: &str =
     "array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size.";
 
 /// The error of an array too big to count or to hold, numpy's.
-pub(crate) fn too_big() -> StatsError {
+pub fn too_big() -> StatsError {
     StatsError::value(ARRAY_TOO_BIG)
 }
 
@@ -23,7 +23,7 @@ pub(crate) fn too_big() -> StatsError {
 /// product of the dimensions, as numpy counts them before it allocates: an error where the
 /// bytes of the dimensions which are not zero exceed the largest `isize`, which numpy refuses
 /// even where a dimension of zero leaves no element.
-pub(crate) fn array_len<T>(shape: &[usize]) -> Result<usize> {
+pub fn array_len<T>(shape: &[usize]) -> Result<usize> {
     let item = size_of::<T>().max(1);
     let mut bytes = item;
     let mut empty = false;
@@ -42,14 +42,14 @@ pub(crate) fn array_len<T>(shape: &[usize]) -> Result<usize> {
 
 /// An empty vector with room for `len` elements, the error of numpy where the allocator
 /// refuses them.
-pub(crate) fn buffer<T>(len: usize) -> Result<Vec<T>> {
+pub fn buffer<T>(len: usize) -> Result<Vec<T>> {
     let mut buffer = Vec::new();
     buffer.try_reserve_exact(len).map_err(|_| too_big())?;
     Ok(buffer)
 }
 
 /// A vector of `len` copies of `value`, the error of numpy where the allocator refuses them.
-pub(crate) fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
+pub fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
     let mut filled = buffer(len)?;
     filled.resize(len, value);
     Ok(filled)

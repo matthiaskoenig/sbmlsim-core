@@ -13,26 +13,12 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use sbmlsim_batch::thread_count;
-use sbmlsim_sensitivity::{
-    Bootstrap, Matrix, MatrixRef, Resamples, SensitivityError, fast_indices, fast_sample,
-    fast_sample_with_phases, morris_effects, morris_sample, saltelli, sobol_indices,
-    sobol_sequence,
-};
-
-/// The number of resamples of a bootstrap without a number, the default of SALib.
-const NUM_RESAMPLES: usize = 100;
+use sbmlsim_sensitivity::binding::{self, BootstrapArguments};
+use sbmlsim_sensitivity::{Classification, Matrix, SensitivityError, classify};
 
 /// The error of the arguments of a design or an estimator.
 fn sensitivity_error(error: SensitivityError) -> PyErr {
     PyValueError::new_err(error.to_string())
-}
-
-/// A count of python: a positive integer.
-fn count(value: i64, what: &str) -> PyResult<usize> {
-    usize::try_from(value)
-        .ok()
-        .filter(|&value| value >= 1)
-        .ok_or_else(|| PyValueError::new_err(format!("{what} is a positive integer, not {value}.")))
 }
 
 /// A seed of python: an integer of `[0, 2^64)`.
@@ -47,7 +33,7 @@ fn seed_of(seed: &Bound<'_, PyAny>) -> PyResult<u64> {
 }
 
 /// A matrix of numpy as a matrix of the estimators, borrowed where it is contiguous.
-fn matrix<'a>(array: &'a PyArrayLike2<'_, f64, AllowTypeChange>) -> (Cow<'a, [f64]>, usize, usize) {
+fn matrix<'a>(array: &'a PyArrayLike2<'_, f64, AllowTypeChange>) -> (Cow<'a, [f64]>, [usize; 2]) {
     let [rows, columns] = *array.shape() else {
         unreachable!("a two-dimensional array has two dimensions")
     };
@@ -56,7 +42,7 @@ fn matrix<'a>(array: &'a PyArrayLike2<'_, f64, AllowTypeChange>) -> (Cow<'a, [f6
         Some(slice) => Cow::Borrowed(slice),
         None => Cow::Owned(view.iter().copied().collect()),
     };
-    (data, rows, columns)
+    (data, [rows, columns])
 }
 
 /// A matrix of the designs as an array of numpy.
@@ -66,53 +52,11 @@ fn array<'py>(py: Python<'py>, matrix: Matrix) -> Bound<'py, PyArray2<f64>> {
     PyArray2::from_owned_array(py, rows)
 }
 
-/// The given resamples: an array of non-negative integers of `ndim` dimensions whose shape
-/// passes `check`, flattened in C order.
-fn given(
-    resamples: &PyArrayLikeDyn<'_, i64, AllowTypeChange>,
-    ndim: usize,
-    shape: &str,
-    check: impl Fn(&[usize]) -> bool,
-) -> PyResult<Vec<usize>> {
-    if resamples.ndim() != ndim || !check(resamples.shape()) {
-        return Err(PyValueError::new_err(format!(
-            "The resamples are an array {shape}, not of the shape {:?}.",
-            resamples.shape()
-        )));
-    }
-    resamples
-        .as_array()
-        .iter()
-        .map(|&index| {
-            usize::try_from(index).map_err(|_| {
-                PyValueError::new_err(format!("A resample draws no negative index, not {index}."))
-            })
-        })
-        .collect()
-}
-
-/// The resamples of a bootstrap: `num_resamples` of the stream of `seed`, or the given ones.
-fn resamples<'a>(
-    num_resamples: Option<i64>,
-    seed: Option<&Bound<'_, PyAny>>,
-    given: Option<&'a [usize]>,
-) -> PyResult<Resamples<'a>> {
-    match (seed, given) {
-        (Some(seed), None) => Ok(Resamples::Seeded {
-            count: num_resamples.map_or(Ok(NUM_RESAMPLES), |n| count(n, "num_resamples"))?,
-            seed: seed_of(seed)?,
-        }),
-        (None, Some(given)) if num_resamples.is_none() => Ok(Resamples::Given(given)),
-        (None, Some(_)) => Err(PyValueError::new_err(
-            "The given resamples have their number: give num_resamples with a seed only.",
-        )),
-        (Some(_), Some(_)) => Err(PyValueError::new_err(
-            "The resamples are drawn from a seed or given, not both.",
-        )),
-        (None, None) => Err(PyValueError::new_err(
-            "The bootstrap needs a seed of its resamples or the resamples.",
-        )),
-    }
+/// The given resamples of numpy, their values in C order and their shape.
+fn resamples_of(
+    resamples: Option<&PyArrayLikeDyn<'_, i64, AllowTypeChange>>,
+) -> Option<(Vec<i64>, Vec<usize>)> {
+    resamples.map(|r| (r.as_array().iter().copied().collect(), r.shape().to_vec()))
 }
 
 /// The points `skip..skip + n` of the Sobol' sequence of `d` dimensions, a row per point,
@@ -126,10 +70,9 @@ pub(crate) fn sensitivity_sobol_sequence<'py>(
     seed: Option<Bound<'py, PyAny>>,
     skip: u64,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let (d, n) = (count(d, "d")?, count(n, "n")?);
     let seed = seed.as_ref().map(seed_of).transpose()?;
     let points = py
-        .detach(|| sobol_sequence(d, n, seed, skip))
+        .detach(|| binding::sobol_sequence(d, n, seed, skip))
         .map_err(sensitivity_error)?;
     Ok(array(py, points))
 }
@@ -145,10 +88,9 @@ pub(crate) fn sensitivity_saltelli<'py>(
     second_order: bool,
     skip: u64,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let (d, n) = (count(d, "d")?, count(n, "n")?);
     let seed = seed.as_ref().map(seed_of).transpose()?;
     let points = py
-        .detach(|| saltelli(d, n, second_order, seed, skip))
+        .detach(|| binding::saltelli(d, n, second_order, seed, skip))
         .map_err(sensitivity_error)?;
     Ok(array(py, points))
 }
@@ -165,20 +107,10 @@ pub(crate) fn sensitivity_fast_sample<'py>(
     seed: Option<Bound<'py, PyAny>>,
     phases: Option<Vec<f64>>,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let (d, n, m) = (count(d, "d")?, count(n, "n")?, count(m, "m")?);
-    let points = match (seed, phases) {
-        (Some(seed), None) => {
-            let seed = seed_of(&seed)?;
-            py.detach(|| fast_sample(d, n, m, seed))
-        }
-        (None, Some(phases)) => py.detach(|| fast_sample_with_phases(d, n, m, &phases)),
-        _ => {
-            return Err(PyValueError::new_err(
-                "A FAST design takes the seed of its phases or the phases, one of them.",
-            ));
-        }
-    }
-    .map_err(sensitivity_error)?;
+    let seed = seed.as_ref().map(seed_of).transpose()?;
+    let points = py
+        .detach(|| binding::fast_sample(d, n, m, seed, phases.as_deref()))
+        .map_err(sensitivity_error)?;
     Ok(array(py, points))
 }
 
@@ -193,11 +125,9 @@ pub(crate) fn sensitivity_morris_sample<'py>(
     levels: i64,
     seed: Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let (d, trajectories) = (count(d, "d")?, count(trajectories, "trajectories")?);
-    let levels = count(levels, "levels")?;
     let seed = seed_of(&seed)?;
     let points = py
-        .detach(|| morris_sample(d, trajectories, levels, seed))
+        .detach(|| binding::morris_sample(d, trajectories, levels, seed))
         .map_err(sensitivity_error)?;
     Ok(array(py, points))
 }
@@ -235,21 +165,16 @@ pub(crate) fn sensitivity_sobol_indices<'py>(
     threads: Option<i64>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let threads = thread_count(threads).map_err(batch_error)?;
-    let d = count(d, "d")?;
-    let (data, rows, elements) = matrix(&y);
-    let step = if second_order { 2 * d + 2 } else { d + 2 };
-    let n = rows / step;
-    let given = resamples
-        .as_ref()
-        .map(|r| given(r, 2, "(resamples, n) of the samples", |s| s[1] == n))
-        .transpose()?;
-    let bootstrap = Bootstrap {
+    let (data, shape) = matrix(&y);
+    let given = resamples_of(resamples.as_ref());
+    let bootstrap = BootstrapArguments {
         conf_level,
-        resamples: self::resamples(num_resamples, seed.as_ref(), given.as_deref())?,
+        num_resamples,
+        seed: seed.as_ref().map(seed_of).transpose()?,
+        resamples: given.as_ref().map(|(v, s)| (v.as_slice(), s.as_slice())),
     };
-    let values = MatrixRef::new(&data, rows, elements).map_err(sensitivity_error)?;
     let indices = py
-        .detach(|| sobol_indices(values, d, second_order, &bootstrap, threads))
+        .detach(|| binding::sobol_indices(&data, &shape, d, second_order, &bootstrap, threads))
         .map_err(sensitivity_error)?;
     let found = PyDict::new(py);
     put(&found, "S1", indices.s1)?;
@@ -257,8 +182,9 @@ pub(crate) fn sensitivity_sobol_indices<'py>(
     put(&found, "ST", indices.st)?;
     put(&found, "ST_conf", indices.st_conf)?;
     if let (Some(s2), Some(s2_conf)) = (indices.s2, indices.s2_conf) {
+        let d = s2.rows.isqrt();
         for (key, values) in [("S2", s2), ("S2_conf", s2_conf)] {
-            let values = Array3::from_shape_vec((d, d, elements), values.data)
+            let values = Array3::from_shape_vec((d, d, values.columns), values.data)
                 .expect("the second order is a matrix per element");
             found.set_item(key, PyArray3::from_owned_array(py, values))?;
         }
@@ -285,23 +211,16 @@ pub(crate) fn sensitivity_fast_indices<'py>(
     threads: Option<i64>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let threads = thread_count(threads).map_err(batch_error)?;
-    let (d, m) = (count(d, "d")?, count(m, "m")?);
-    let (data, rows, elements) = matrix(&y);
-    let given = resamples
-        .as_ref()
-        .map(|r| {
-            given(r, 2, "(d, resamples) of the starts of the windows", |s| {
-                s[0] == d
-            })
-        })
-        .transpose()?;
-    let bootstrap = Bootstrap {
+    let (data, shape) = matrix(&y);
+    let given = resamples_of(resamples.as_ref());
+    let bootstrap = BootstrapArguments {
         conf_level,
-        resamples: self::resamples(num_resamples, seed.as_ref(), given.as_deref())?,
+        num_resamples,
+        seed: seed.as_ref().map(seed_of).transpose()?,
+        resamples: given.as_ref().map(|(v, s)| (v.as_slice(), s.as_slice())),
     };
-    let values = MatrixRef::new(&data, rows, elements).map_err(sensitivity_error)?;
     let indices = py
-        .detach(|| fast_indices(values, d, m, &bootstrap, threads))
+        .detach(|| binding::fast_indices(&data, &shape, d, m, &bootstrap, threads))
         .map_err(sensitivity_error)?;
     let found = PyDict::new(py);
     put(&found, "S1", indices.s1)?;
@@ -338,29 +257,27 @@ pub(crate) fn sensitivity_morris_effects<'py>(
     threads: Option<i64>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let threads = thread_count(threads).map_err(batch_error)?;
-    let levels = count(levels, "levels")?;
-    let (points, rows, d) = matrix(&cube);
-    let (data, value_rows, elements) = matrix(&y);
-    let trajectories = rows / (d + 1);
-    let given = resamples
-        .as_ref()
-        .map(|r| {
-            given(
-                r,
-                3,
-                "(d, resamples, trajectories) of the drawn trajectories",
-                |s| s[0] == d && s[2] == trajectories,
+    let (points, cube_shape) = matrix(&cube);
+    let (data, shape) = matrix(&y);
+    let given = resamples_of(resamples.as_ref());
+    let bootstrap = BootstrapArguments {
+        conf_level,
+        num_resamples,
+        seed: seed.as_ref().map(seed_of).transpose()?,
+        resamples: given.as_ref().map(|(v, s)| (v.as_slice(), s.as_slice())),
+    };
+    let effects = py
+        .detach(|| {
+            binding::morris_effects(
+                &points,
+                &cube_shape,
+                &data,
+                &shape,
+                levels,
+                &bootstrap,
+                threads,
             )
         })
-        .transpose()?;
-    let bootstrap = Bootstrap {
-        conf_level,
-        resamples: self::resamples(num_resamples, seed.as_ref(), given.as_deref())?,
-    };
-    let cube = MatrixRef::new(&points, rows, d).map_err(sensitivity_error)?;
-    let values = MatrixRef::new(&data, value_rows, elements).map_err(sensitivity_error)?;
-    let effects = py
-        .detach(|| morris_effects(cube, values, levels, &bootstrap, threads))
         .map_err(sensitivity_error)?;
     let found = PyDict::new(py);
     put(&found, "mu", effects.mu)?;
@@ -368,4 +285,45 @@ pub(crate) fn sensitivity_morris_effects<'py>(
     put(&found, "sigma", effects.sigma)?;
     put(&found, "mu_star_conf", effects.mu_star_conf)?;
     Ok(found)
+}
+
+/// The classification of its name, the `ValueError` of another name.
+fn classification_of(kind: &str) -> PyResult<Classification> {
+    Classification::parse(kind).map_err(sensitivity_error)
+}
+
+/// The class of the IPCS of every value (`sensitivity` or `uncertainty`), `None` of `NaN`, in
+/// the order numpy ravels the values.
+#[pyfunction]
+#[pyo3(signature = (values, kind="sensitivity"))]
+pub(crate) fn sensitivity_classify(
+    values: PyArrayLikeDyn<'_, f64, AllowTypeChange>,
+    kind: &str,
+) -> PyResult<Vec<Option<&'static str>>> {
+    let classification = classification_of(kind)?;
+    let values: Vec<f64> = values.as_array().iter().copied().collect();
+    Ok(classify(&values, classification))
+}
+
+/// The symbol of the class of the IPCS of every value (`+++`, `<**>`, ...), in the order numpy
+/// ravels the values.
+#[pyfunction]
+#[pyo3(signature = (values, kind="sensitivity"))]
+pub(crate) fn sensitivity_classification_symbols(
+    values: PyArrayLikeDyn<'_, f64, AllowTypeChange>,
+    kind: &str,
+) -> PyResult<Vec<String>> {
+    let classification = classification_of(kind)?;
+    let values: Vec<f64> = values.as_array().iter().copied().collect();
+    Ok(sbmlsim_sensitivity::symbols(&values, classification))
+}
+
+/// The classes of the IPCS with the lower bounds of their absolute values, the highest first,
+/// by the name of the classification.
+pub(crate) fn classes(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+    let classes = PyDict::new(py);
+    for classification in [Classification::Sensitivity, Classification::Uncertainty] {
+        classes.set_item(classification.name(), classification.classes().to_vec())?;
+    }
+    Ok(classes)
 }

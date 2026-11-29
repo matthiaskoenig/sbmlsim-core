@@ -98,6 +98,30 @@ test("the inline build has the statistics (since 0.43.0)", async () => {
   assert.equal(typeof core.StatsError, "function");
 });
 
+test("the inline build has the sampling, the sensitivity analysis, the chaos expansion and the uncertainty (since 0.46.0)", async () => {
+  const compiler = await core.createCompiler({ compiler: compilerWasm() });
+  for (const name of ["createStats", "createSampling", "createSensitivity", "createChaos", "createUncertainty", "createCompiler"]) {
+    assert.equal(typeof core[name], "function", name);
+  }
+  for (const name of ["StatsError", "SamplingError", "SensitivityError", "ChaosError", "UncertaintyError"]) {
+    assert.equal(typeof core[name], "function", name);
+  }
+  const sampling = core.createSampling({ compiler });
+  assert.equal(sampling.domainText(sampling.domain(0, 3, "integer")), "[0, 3] integer");
+  const sensitivity = core.createSensitivity({ compiler });
+  assert.deepEqual(sensitivity.classify([0.6, Number.NaN]), ["high", null]);
+  assert.throws(() => sensitivity.sobolSequence(0, 4), { name: "SensitivityError", kind: "ValueError" });
+  const chaos = core.createChaos({ compiler });
+  assert.deepEqual(chaos.expansion(2, 1), [[0, 0], [1, 0], [0, 1]]);
+  assert.throws(() => chaos.expansion(0, 1), { name: "ChaosError", kind: "ValueError" });
+  const uncertainty = core.createUncertainty({ compiler });
+  assert.deepEqual(uncertainty.uncertainMoments({ type: "Fixed", value: 3 }), [3, 0]);
+  assert.throws(() => new uncertainty.Propagation({ scenarios: [], variables: [] }), {
+    name: "UncertaintyError",
+    kind: "ValueError",
+  });
+});
+
 test("the inline endpoint answers the routes of the bundle held in memory", async () => {
   for (const panel of ["amount", "conc"]) {
     const response = await inline(`${BASE}/api/models/toy/panels/${panel}`);
