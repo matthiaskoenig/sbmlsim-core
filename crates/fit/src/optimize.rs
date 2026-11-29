@@ -103,12 +103,14 @@ pub enum Algorithm {
     #[default]
     TrustRegion,
     /// The Levenberg-Marquardt of a box of basin, which solves a damped normal equation per
-    /// step.
+    /// step. It reads the tolerances, the iterations and the time alone, and settings of the
+    /// trust region (`loss`, `f_scale`, `x_scale`, `diff_step`, `max_evaluations`) are refused.
     LevenbergMarquardt,
     /// The differential evolution of `scipy.optimize.differential_evolution` (`best1bin`,
     /// `updating="deferred"`), the global search of a fit whose optimum
     /// is unknown: a generation of its population is one batch of the engine, and none of its
-    /// members needs a derivative.
+    /// members needs a derivative. It minimizes the least squares of its members, so a robust
+    /// `loss` is refused.
     DifferentialEvolution(Evolution),
 }
 
@@ -587,6 +589,7 @@ impl Driver {
         names: &[String],
         run: u64,
     ) -> Result<Driver, FitError> {
+        refuse_ignored(settings)?;
         let phase = match settings.algorithm {
             Algorithm::TrustRegion => Phase::Trust(trust_region(settings, start, lower, upper)?),
             Algorithm::DifferentialEvolution(evolution) => Phase::Evolving {
@@ -771,10 +774,53 @@ fn budget_of(settings: &Settings) -> Option<Duration> {
         .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
 }
 
+/// Refuses the settings an optimizer would ignore, naming the field: the Levenberg-Marquardt
+/// of basin reads the tolerances, the iterations and the time alone, so a robust `loss`, an
+/// `f_scale`, an `x_scale`, a `diff_step` or a `max_evaluations` of it would be accepted and
+/// do nothing; a differential evolution minimizes the least squares of its members, so a
+/// robust `loss` would be minimized by its polish alone, which would compare a robust cost
+/// with the linear costs of the population.
+///
+/// # Errors
+///
+/// The first such field of the settings.
+fn refuse_ignored(settings: &Settings) -> Result<(), FitError> {
+    let ignored = match settings.algorithm {
+        Algorithm::LevenbergMarquardt => {
+            if settings.loss != Loss::Linear {
+                Some("loss")
+            } else if settings.f_scale != 1.0 {
+                Some("f_scale")
+            } else if !settings.x_scale.is_one() {
+                Some("x_scale")
+            } else if settings.diff_step.is_some() {
+                Some("diff_step")
+            } else if settings.max_evaluations.is_some() {
+                Some("max_evaluations")
+            } else {
+                None
+            }
+            .map(|field| (field, "the Levenberg-Marquardt, which reads the tolerances, the iterations and the time alone"))
+        }
+        Algorithm::DifferentialEvolution(_) => (settings.loss != Loss::Linear).then_some((
+            "loss",
+            "a differential evolution, which minimizes the least squares of its members",
+        )),
+        Algorithm::TrustRegion => None,
+    };
+    match ignored {
+        Some((field, optimizer)) => Err(FitError::Optimizer(format!(
+            "has a {field}, which {optimizer} would ignore; only the trust region reads it"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Checks the settings of an optimizer against a problem before a run of it starts: what the
 /// trust region or the differential evolution refuse (a bound which is not finite of an
-/// evolution, a population, a scale, a tolerance or a time out of its range), so that a fit is
-/// refused when it is built and not when its first run starts.
+/// evolution, a population, a scale, a tolerance or a time out of its range) and what an
+/// optimizer would ignore, so that a fit is refused when it is built and not when its first run
+/// starts.
 ///
 /// # Errors
 ///
@@ -783,6 +829,7 @@ pub(crate) fn check(
     settings: &Settings,
     problem: &crate::problem::Problem,
 ) -> Result<(), FitError> {
+    refuse_ignored(settings)?;
     if let Some(seconds) = settings.max_seconds
         && (seconds.is_nan() || seconds < 0.0)
     {
@@ -811,6 +858,7 @@ pub(crate) fn run(
     stop: &Stop,
     index: u64,
 ) -> Result<Fit, FitError> {
+    refuse_ignored(settings)?;
     let (lower, upper) = problem.bounds();
     // a parameter of equal bounds is evaluated at its value, which no optimizer searches, as
     // scipy refuses them
