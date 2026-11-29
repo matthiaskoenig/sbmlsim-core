@@ -126,6 +126,7 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>, options: &crate::Options) -> Vec<Gap>
             ));
         }
     }
+    gaps.extend(target_gaps(inputs));
     gaps.extend(bound_gaps(inputs, options));
     gaps.extend(value_gaps(inputs));
     for g in 0..document.groups.len() {
@@ -219,6 +220,83 @@ fn noise_name(kind: sbmlsim_fit::NoiseKind) -> &'static str {
 /// The text python gives a double in a list or an f-string, `str` of a float.
 fn number(x: f64) -> String {
     python_repr(x)
+}
+
+/// The gaps of the targets the parameters write, sbmlsim's `_gaps_of_the_targets`: the engine
+/// sets one entity of the model per parameter, the same one with the same factor in every
+/// condition of the fit, so a parameter which writes two entities in one simulation, other
+/// entities or factors in two simulations, or an entity in one simulation and none in another
+/// (a parameter of a part of the data, `versioned`) is no parameter of a request.
+fn target_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
+    let document = inputs.document;
+    let index_of = |pid: &str| document.parameters.iter().position(|p| p.id == pid);
+    let mut gaps = Vec::new();
+    let mut expected: Vec<(usize, String, f64)> = Vec::new();
+    for group in &document.groups {
+        if group.mappings.is_empty() {
+            continue;
+        }
+        let mut seen: Vec<(usize, String, f64)> = Vec::new();
+        for target in &group.targets {
+            let Some(index) = index_of(&target.parameter) else {
+                continue;
+            };
+            if let Some(entry) = seen.iter_mut().find(|(i, ..)| *i == index) {
+                gaps.push(Gap::new(
+                    "parameter",
+                    format!(
+                        "the parameter '{}' writes '{}' and '{}' in the same simulation, and a \
+                         parameter of a request writes one entity of the model",
+                        document.parameters[index].id, entry.1, target.target
+                    ),
+                ));
+                entry.1 = target.target.clone();
+                entry.2 = target.factor;
+                continue;
+            }
+            seen.push((index, target.target.clone(), target.factor));
+        }
+        if expected.is_empty() {
+            expected = seen;
+            continue;
+        }
+        for (index, target, factor) in &seen {
+            let Some((_, want, want_factor)) = expected.iter().find(|(i, ..)| i == index) else {
+                continue;
+            };
+            if want != target || want_factor != factor {
+                gaps.push(Gap::new(
+                    "parameter",
+                    format!(
+                        "the parameter '{}' writes '{want}' in one simulation of the fit and \
+                         '{target}' in another one",
+                        document.parameters[*index].id
+                    ),
+                ));
+            }
+        }
+        let mut missing: Vec<&str> = expected
+            .iter()
+            .map(|(i, ..)| *i)
+            .chain(seen.iter().map(|(i, ..)| *i))
+            .filter(|i| expected.iter().any(|(j, ..)| j == i) != seen.iter().any(|(j, ..)| j == i))
+            .map(|i| document.parameters[i].id.as_str())
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        if !missing.is_empty() {
+            gaps.push(Gap::new(
+                "parameter",
+                format!(
+                    "the parameters {} write an entity of the model in one simulation of the fit \
+                     and none in another one, where the engine sets every parameter in every \
+                     condition",
+                    python_str_list(&missing)
+                ),
+            ));
+        }
+    }
+    gaps
 }
 
 /// The gaps of the bounds, sbmlsim's `_gaps_of_the_bounds`.

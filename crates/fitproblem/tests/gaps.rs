@@ -234,3 +234,33 @@ fn the_residuals_of_a_refusal_of_the_optimizer_lifted_are_the_ones_of_sbmlsim() 
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+#[test]
+fn a_parameter_of_other_targets_in_two_simulations_is_refused() {
+    // the engine sets one entity per parameter in every condition: a parameter which writes
+    // none in a group (one of a part of the data), or another entity there, is refused with
+    // the words of sbmlsim, where its request would hold that group at the value of the start
+    let case = Case::read("two_models");
+    let models = case.models();
+    let mut none = case.document();
+    none.groups[1].targets.clear();
+    let err = build(&none, &models).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Gap);
+    assert!(
+        err.gaps
+            .iter()
+            .any(|g| g.code == "parameter" && g.message.contains("and none in another one")),
+        "{:?}",
+        err.gaps
+    );
+    let mut other = case.document();
+    other.groups[1].targets[0].factor = 2.0;
+    let err = build(&other, &models).unwrap_err();
+    assert!(
+        err.gaps
+            .iter()
+            .any(|g| g.code == "parameter" && g.message.contains("in another one")),
+        "{:?}",
+        err.gaps
+    );
+}
