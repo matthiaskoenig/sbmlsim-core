@@ -302,67 +302,83 @@ fn run_fit<'py>(
             .map_err(|error| {
                 PyValueError::new_err(format!("request: {}: {}", error.path(), error.inner()))
             })?;
+    let answer = reported(py, on_run.as_ref(), move |stop, report| {
+        sbmlsim_fit::fit_reporting_models_hosted(
+            &request, models, threads, stop, report, observe, derive,
+        )
+    })?
+    .map_err(fit_error)?;
+    pythonize::pythonize(py, &answer).map_err(Into::into)
+}
+
+/// Runs a fit on a thread of its own while the caller checks the signals of python, the loop of
+/// every fit of the bindings (`LoadedModel.fit`, `fit_models`, `DocumentProblem.fit`): `fit` is
+/// called with the stop of the fit and, with `on_run`, the report of every run which finished,
+/// which is sent to the thread of the caller and called there with the GIL.
+///
+/// The fit holds no GIL, so the signals of python are checked while it runs: an interrupt
+/// stops the optimizer at its next iteration, the runs which finished before are reported and
+/// the interrupt is raised; an exception of `on_run` stops the fit as well and is raised. The
+/// thread is joined either way, which keeps a stopped fit from reaching into the models of a
+/// caller which went on.
+pub(crate) fn reported<'py, T, E>(
+    py: Python<'py>,
+    on_run: Option<&Bound<'py, PyAny>>,
+    fit: impl FnOnce(&sbmlsim_fit::Stop, Option<sbmlsim_fit::OnRun<'_>>) -> Result<T, E> + Send,
+) -> PyResult<Result<T, E>>
+where
+    T: Send,
+    E: Send,
+{
     let stop = sbmlsim_fit::Stop::new();
     let (sender, runs) = std::sync::mpsc::channel::<(usize, sbmlsim_fit::RunAnswer)>();
     let reporting = on_run.is_some();
-    let worker = {
-        let stop = stop.clone();
-        std::thread::Builder::new()
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
             .name("sbmlsim-fit".to_string())
-            .spawn(move || {
-                if !reporting {
-                    drop(sender);
-                    return sbmlsim_fit::fit_reporting_models_hosted(
-                        &request, models, threads, &stop, None, observe, derive,
-                    );
+            .spawn_scoped(scope, {
+                let stop = &stop;
+                move || {
+                    if !reporting {
+                        drop(sender);
+                        return fit(stop, None);
+                    }
+                    // the runs are reported from the threads of the pool and are sent to the
+                    // thread of the caller, which is the one that may hold the GIL, so the
+                    // sender of them is locked: one lock per run of the fit
+                    let sender = std::sync::Mutex::new(sender);
+                    let report = |index: usize, run: &sbmlsim_fit::RunAnswer| {
+                        let sender = sender.lock().unwrap_or_else(|held| held.into_inner());
+                        drop(sender.send((index, run.clone())));
+                    };
+                    fit(stop, Some(&report))
                 }
-                // the runs are reported from the threads of the pool and are sent to the
-                // thread of the caller, which is the one that may hold the GIL, so the
-                // sender of them is locked: one lock per run of the fit
-                let sender = std::sync::Mutex::new(sender);
-                let report = |index: usize, run: &sbmlsim_fit::RunAnswer| {
-                    let sender = sender.lock().unwrap_or_else(|held| held.into_inner());
-                    drop(sender.send((index, run.clone())));
-                };
-                sbmlsim_fit::fit_reporting_models_hosted(
-                    &request,
-                    models,
-                    threads,
-                    &stop,
-                    Some(&report),
-                    observe,
-                    derive,
-                )
             })
-            .map_err(|error| InternalError::new_err(format!("the fit has no thread: {error}")))?
-    };
-    // the fit holds no GIL, so the signals of python are checked here while it runs: an
-    // interrupt stops the optimizer at its next iteration and the thread is joined, which
-    // is what keeps a stopped fit from reaching into the model of a caller which went on
-    while !worker.is_finished() {
-        py.detach(|| std::thread::sleep(std::time::Duration::from_millis(20)));
-        if let Err(error) = report_runs(py, &runs, on_run.as_ref()) {
-            stop.stop();
-            py.detach(|| drop(worker.join()));
-            return Err(error);
+            .map_err(|error| InternalError::new_err(format!("the fit has no thread: {error}")))?;
+        while !worker.is_finished() {
+            py.detach(|| std::thread::sleep(std::time::Duration::from_millis(20)));
+            if let Err(error) = report_runs(py, &runs, on_run) {
+                stop.stop();
+                py.detach(|| drop(worker.join()));
+                return Err(error);
+            }
+            if let Err(interrupt) = py.check_signals() {
+                stop.stop();
+                py.detach(|| drop(worker.join()));
+                // the runs which finished before the fit was stopped are what a caller keeps
+                // of it; an error of the report is none of the interrupt it asked for
+                drop(report_runs(py, &runs, on_run));
+                return Err(interrupt);
+            }
         }
-        if let Err(interrupt) = py.check_signals() {
-            stop.stop();
-            py.detach(|| drop(worker.join()));
-            // the runs which finished before the fit was stopped are what a caller keeps
-            // of it; an error of the report is none of the interrupt it asked for
-            drop(report_runs(py, &runs, on_run.as_ref()));
-            return Err(interrupt);
-        }
-    }
-    let answer = py
-        .detach(|| worker.join())
-        .map_err(|_| InternalError::new_err("the fit panicked"))?
-        .map_err(fit_error)?;
-    // the runs which finished while the fit was joined are reported as well, so every run
-    // of the answer was reported before it is answered
-    report_runs(py, &runs, on_run.as_ref())?;
-    pythonize::pythonize(py, &answer).map_err(Into::into)
+        let answer = py
+            .detach(|| worker.join())
+            .map_err(|_| InternalError::new_err("the fit panicked"))?;
+        // the runs which finished while the fit was joined are reported as well, so every run
+        // of the answer was reported before it is answered
+        report_runs(py, &runs, on_run)?;
+        Ok(answer)
+    })
 }
 
 /// The models of a fit, in the order of the mapping, which is the order of their instances.

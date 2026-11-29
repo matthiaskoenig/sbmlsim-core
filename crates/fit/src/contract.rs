@@ -325,11 +325,31 @@ pub fn fit_reporting_models_hosted(
     derive: Option<Arc<Derive>>,
 ) -> Result<FitAnswer, FitError> {
     let problem = problem_of_models_hosted(request, models, threads, observe, derive)?;
-    let starts = starts_of(request, &problem)?;
+    fit_reporting_problem(&problem, request, stop, on_run)
+}
+
+/// Runs a fit of the contract `fit/1` on a problem resolved already, e.g. the problem of the
+/// cost of a document which a host keeps ([`problem_of_models_hosted`] of the request without
+/// its optimizer and its starts, which are no part of the problem): the optimizer, the starts
+/// and the identifiability of `request` on it, which reports every run as it finishes, see
+/// [`fit_reporting`]. Nothing is prepared again.
+///
+/// # Errors
+///
+/// As [`fit_reporting_models_hosted`] after its problem is resolved.
+pub fn fit_reporting_problem(
+    problem: &Problem,
+    request: &FitRequest,
+    stop: &Stop,
+    on_run: Option<OnRun<'_>>,
+) -> Result<FitAnswer, FitError> {
+    let starts = starts_of(request, problem)?;
+    // the simulations of this fit, of a problem which may have run some before
+    let before = problem.simulations();
     // the optimizer of the request is refused before a run starts, and so is a Fisher
     // information of a problem which has no jacobian of the engine, which every run would
     // otherwise compute before the analysis refuses it
-    crate::optimize::check(&request.optimizer, &problem)?;
+    crate::optimize::check(&request.optimizer, problem)?;
     if request.identifiability.as_ref().is_some_and(|a| a.fisher)
         && let Some(refused) = problem.refused_jacobian()
     {
@@ -352,7 +372,7 @@ pub fn fit_reporting_models_hosted(
                     // the run of every start is its own: an evolution draws from the stream of
                     // its run
                     let fit = crate::optimize::run(
-                        &problem,
+                        problem,
                         &request.optimizer,
                         &start.point,
                         stop,
@@ -385,13 +405,13 @@ pub fn fit_reporting_models_hosted(
     let (walked, information) = match &request.identifiability {
         None => (Vec::new(), None),
         Some(analysis) => {
-            let which = which_of(analysis, &problem)?;
+            let which = which_of(analysis, problem)?;
             // the points of a profile fit the other parameters, which the optimizer of the
             // analysis runs where it has one of its own
             let optimizer = analysis.optimizer.as_ref().unwrap_or(&request.optimizer);
             let walked = if analysis.profiles {
                 profiles(
-                    &problem,
+                    problem,
                     optimizer,
                     &best.x,
                     &which,
@@ -403,7 +423,7 @@ pub fn fit_reporting_models_hosted(
                 Vec::new()
             };
             let information = if analysis.fisher {
-                Some(fisher(&problem, &best.x)?)
+                Some(fisher(problem, &best.x)?)
             } else {
                 None
             };
@@ -429,7 +449,7 @@ pub fn fit_reporting_models_hosted(
         iterations: best.iterations,
         evaluations: best.evaluations,
         jacobians: best.jacobians,
-        simulations: problem.simulations(),
+        simulations: problem.simulations() - before,
         jacobian: problem.jacobian_of(),
         seconds: ran,
         residuals: best.residuals,

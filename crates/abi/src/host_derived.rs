@@ -35,7 +35,8 @@ pub struct HostDerivePoint {
     /// What the condition sets before the initialization at this point, by the id of the
     /// target: the values of the pre-initialization of its request and then the values of its
     /// varying targets (the targets of the parameters of the fit at the values the optimizer is
-    /// at and the derived values of the condition), a later value of a target winning.
+    /// at and the derived values of the condition), a later value of a target winning; the
+    /// targets the host derives are none of them.
     pub values: BTreeMap<String, f64>,
 }
 

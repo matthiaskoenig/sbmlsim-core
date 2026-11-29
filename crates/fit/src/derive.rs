@@ -26,7 +26,7 @@ pub(crate) const NO_DERIVE: &str = "has conditions whose targets the host derive
 
 /// One point of the question: what the condition sets before the initialization at the values
 /// of its varying targets without the ones of the host, the pre-initialization of its request
-/// and then those values, a later value of a target winning.
+/// and then those values, a later value of a target winning, without the targets of the host.
 #[cfg(feature = "native")]
 pub(crate) fn point(
     index: usize,
@@ -47,6 +47,10 @@ pub(crate) fn point(
     }
     for (id, value) in varying.iter().zip(values) {
         set.insert(id.clone(), *value);
+    }
+    // what the host derives is no value it reads, as sbmlsim leaves out what its hooks write
+    for target in targets {
+        set.remove(target);
     }
     HostDerivePoint {
         index,

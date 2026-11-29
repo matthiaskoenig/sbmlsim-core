@@ -630,23 +630,30 @@ impl DocumentProblemPy {
             .map_err(|error| PyRuntimeError::new_err(format!("the curves: {error}")))
     }
 
-    /// The predictions of a subject: the values of the parameters in their units and the factor
-    /// of every target (target to factor), of the mappings `indices` (every evaluated mapping
-    /// without); per mapping of the document its predictions, `NaN` of one not predicted, and
-    /// whether the simulation failed.
-    #[pyo3(signature = (values, factors, *, indices=None))]
+    /// The predictions of subjects, one batch of the engine: per subject the values of the
+    /// parameters in their units and the factors of `targets` in their order, of the mappings
+    /// `indices` (every evaluated mapping without); per subject and mapping of the document its
+    /// predictions, `NaN` of one not predicted, and whether its simulation failed. The problems
+    /// of a set of targets and mappings are prepared once and kept on the handle.
+    #[pyo3(signature = (subjects, targets, *, indices=None))]
     fn subject_predictions(
         &self,
         py: Python<'_>,
-        values: Vec<f64>,
-        factors: Vec<(String, f64)>,
+        subjects: Vec<(Vec<f64>, Vec<f64>)>,
+        targets: Vec<String>,
         indices: Option<Vec<usize>>,
-    ) -> PyResult<(Vec<Vec<f64>>, bool)> {
+    ) -> PyResult<Vec<(Vec<Vec<f64>>, bool)>> {
         py.detach(|| {
             self.problem
-                .subject_predictions(&values, &factors, indices.as_deref())
+                .subject_predictions(&subjects, &targets, indices.as_deref())
         })
         .map_err(fitproblem_error)
+    }
+
+    /// The number of the sets of targets and mappings whose subjects the handle prepared.
+    #[getter]
+    fn subject_problems(&self) -> usize {
+        self.problem.subject_problems()
     }
 
     /// The analyses of a request (its JSON text) on the problems of the handle, at its
@@ -695,34 +702,18 @@ impl DocumentProblemPy {
                     })
                 })
                 .transpose()?;
-        let on_run: Option<Py<PyAny>> = on_run.map(Bound::unbind);
-        let report = |index: usize, run: &sbmlsim_fit::RunAnswer| {
-            if let Some(on_run) = &on_run {
-                Python::attach(|py| {
-                    if let Ok(run) = pythonize::pythonize(py, run) {
-                        drop(on_run.call1(py, (index, run)));
-                    }
-                });
+        let problem = &self.problem;
+        let fit = crate::runtime::reported(py, on_run.as_ref(), |stop, report| {
+            problem.fit(&options, stop, report, identifiability.as_ref())
+        })?
+        .map_err(|error| match error {
+            sbmlsim_fitproblem::native::DocumentFitError::Analyses(error) => {
+                fitproblem_error(error)
             }
-        };
-        let stop = sbmlsim_fit::Stop::new();
-        let fit = py
-            .detach(|| {
-                self.problem.fit(
-                    &options,
-                    &stop,
-                    on_run.is_some().then_some(&report),
-                    identifiability.as_ref(),
-                )
-            })
-            .map_err(|error| match error {
-                sbmlsim_fitproblem::native::DocumentFitError::Analyses(error) => {
-                    fitproblem_error(error)
-                }
-                sbmlsim_fitproblem::native::DocumentFitError::Fit(error) => {
-                    crate::errors::fit_error(error)
-                }
-            })?;
+            sbmlsim_fitproblem::native::DocumentFitError::Fit(error) => {
+                crate::errors::fit_error(error)
+            }
+        })?;
         let answer = pythonize::pythonize(py, &fit.fit)
             .map_err(|error| PyRuntimeError::new_err(format!("the answer: {error}")))?;
         if let Some(analyses) = &fit.identifiability {

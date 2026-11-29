@@ -674,6 +674,81 @@ impl FormulaReduction {
             })
     }
 
+    /// The curve of a timecourse formula over the rows of a table of its condition, the curve
+    /// of a report: per finite row the x (its time with the time shift of the interpolation, or
+    /// the value of the column of `at.over`) and the formula at that row times its factor, the
+    /// reductions among its arguments of the whole table, as the measurements of the curve read
+    /// them before they are interpolated.
+    ///
+    /// # Errors
+    ///
+    /// A formula which is no timecourse (it has no `at`), an argument whose column the table
+    /// has not, and a reduction which fails.
+    pub fn curve(
+        &self,
+        table: &sbmlsim_abi::SimulationResult,
+    ) -> Result<(Vec<f64>, Vec<f64>), String> {
+        let Some(at) = &self.at else {
+            return Err("is a value per simulation and no timecourse".to_string());
+        };
+        let width = table.columns.len();
+        let mut indices = Vec::with_capacity(self.arguments.len());
+        for argument in &self.arguments {
+            let at = table
+                .columns
+                .iter()
+                .position(|c| *c == argument.column)
+                .ok_or_else(|| {
+                    format!(
+                        "reads the column '{}', which the table has not",
+                        argument.column
+                    )
+                })?;
+            indices.push(at);
+        }
+        let column = |k: usize| {
+            let shift = self.arguments[k]
+                .reduction
+                .as_ref()
+                .map_or(0.0, Reduction::time_shift);
+            Column {
+                times: (0..table.n_rows)
+                    .map(|row| table.values[row * width] + shift)
+                    .collect(),
+                shift,
+                values: &table.values,
+                columns: width,
+                column: indices[k],
+            }
+        };
+        let reduced = self.reduced(&column)?;
+        let mut arguments = reduced.clone();
+        let mut x = Vec::with_capacity(table.n_rows);
+        let mut y = Vec::with_capacity(table.n_rows);
+        for row in 0..table.n_rows {
+            let time = table.values[row * width];
+            if !time.is_finite() {
+                continue;
+            }
+            for (k, argument) in self.arguments.iter().enumerate() {
+                if argument.reduction.is_none() {
+                    arguments[k] = table.values[row * width + indices[k]];
+                }
+            }
+            let value = self.expression.value(&arguments);
+            y.push(if self.factor == 1.0 {
+                value
+            } else {
+                value * self.factor
+            });
+            x.push(match at.over {
+                Some(over) => table.values[row * width + indices[over]],
+                None => time + at.time_shift,
+            });
+        }
+        Ok((x, y))
+    }
+
     /// The values of the reduced arguments, `NaN` for an argument of a row.
     fn reduced<'a>(&self, column: &dyn Fn(usize) -> Column<'a>) -> Result<Vec<f64>, String> {
         self.arguments

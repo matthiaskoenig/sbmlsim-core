@@ -132,10 +132,11 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>) -> Vec<Gap> {
 }
 
 /// The gaps of the derived values of the host of the groups: a target which is no entity of
-/// the model, which a parameter of the fit writes in the group, or which a change of the
-/// simulation sets after the start. The host sets a derived value before the initialization,
-/// over the pre-initialization of the simulation and of its steady state; a value at a change
-/// is no value before the initialization, so it is refused instead of being overwritten.
+/// the model, which a parameter of the fit writes in the group, which the simulation sets
+/// before the initialization (sbmlsim refuses it: the derived change would replace that
+/// change), or which a change of the simulation sets after the start. The host sets a derived
+/// value before the initialization; a value at a change is no value before the initialization,
+/// so it is refused instead of being overwritten.
 fn derived_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
     let document = inputs.document;
     let mut gaps = Vec::new();
@@ -163,6 +164,26 @@ fn derived_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
                         "the derived changes of the group {g} set '{target}', which the \
                          parameter '{}' writes as well",
                         written.parameter
+                    ),
+                ));
+                continue;
+            }
+            let plan = &inputs.groups[g].plan;
+            let before = |assignments: &[sbmlsim_scan::Assignment]| {
+                assignments.iter().any(|a| a.target == *target)
+            };
+            if before(&plan.preinit)
+                || plan
+                    .steady_state
+                    .as_ref()
+                    .is_some_and(|steady| before(&steady.preinit))
+            {
+                gaps.push(Gap::new(
+                    "derived",
+                    format!(
+                        "the derived changes of the group {g} set '{target}', which the \
+                         simulation of the group sets before the initialization: the derived \
+                         change would replace that change"
                     ),
                 ));
                 continue;

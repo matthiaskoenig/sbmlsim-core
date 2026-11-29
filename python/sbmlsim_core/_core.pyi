@@ -234,12 +234,15 @@ class DocumentProblem:
         """The curve of a report of every evaluated mapping at a point."""
     def subject_predictions(
         self,
-        values: Sequence[float],
-        factors: Sequence[tuple[str, float]],
+        subjects: Sequence[tuple[Sequence[float], Sequence[float]]],
+        targets: Sequence[str],
         *,
         indices: Sequence[int] | None = None,
-    ) -> tuple[list[list[float]], bool]:
-        """The predictions of a subject per mapping and whether its simulation failed."""
+    ) -> list[tuple[list[list[float]], bool]]:
+        """The predictions of subjects per mapping and whether their simulations failed."""
+    @property
+    def subject_problems(self) -> int:
+        """The number of the sets of targets and mappings whose subjects were prepared."""
     def analyses(self, request: str, *, fitted: Sequence[float] | None = None) -> str:
         """The JSON text of the analyses of the JSON text of a request."""
     def fit(

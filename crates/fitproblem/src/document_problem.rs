@@ -27,19 +27,20 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sbmlsim_abi::SimulationRequest;
-use sbmlsim_fit::{FitRequest, Observe, OnRun, Reduction, Stop, fit_reporting_models_hosted};
+use sbmlsim_fit::{FitRequest, Observe, OnRun, Reduction, Stop, fit_reporting_problem};
 use sbmlsim_sampling::datum::Datum;
 use sbmlsim_scan::Ordered;
 use serde::Serialize;
 
 use crate::analyses::{
-    Analyses, AnalysisAnswer, AnalysisRequest, JacobianOf, Miss, Of, ParameterSet, Rows, Source,
-    Variability, constant_rows, jacobian_of, mapping_offset, run_analyses,
+    Analyses, AnalysisAnswer, AnalysisRequest, JacobianOf, Miss, Of, ParameterSet, PredictionRow,
+    Rows, Source, Variability, constant_rows, jacobian_of, mapping_offset, predictions_request,
+    run_analyses,
 };
 use crate::derive::DocumentDerive;
 use crate::document::{FitProblem, Objective, Observation};
 use crate::native::{DocumentFit, DocumentFitError, Engines, LoadedModels};
-use crate::{FitOptions, FitProblemError, ModelInput, Options, build_with};
+use crate::{CurveOutput, FitOptions, FitProblemError, ModelInput};
 
 /// The jacobian of the residuals of the data at a point and where it comes from.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -106,7 +107,19 @@ pub struct DocumentProblem {
     /// The problem of the predictions at every point of a curve over a dimension, resolved on
     /// the first curves.
     probe: Mutex<Option<Result<sbmlsim_fit::Problem, FitProblemError>>>,
+    /// The problems of the subjects by their targets and mappings, prepared on their first use.
+    subjects: Mutex<Vec<SubjectKey>>,
+    /// The problem of the predictions of the training data and its layout, of a document whose
+    /// evaluation is no request, resolved on the first curves.
+    cost_predictions: Mutex<Option<Result<CostPredictions, FitProblemError>>>,
 }
+
+/// The problem of the predictions of the request of the cost and the mapping and measurement of
+/// every row.
+type CostPredictions = (sbmlsim_fit::Problem, Vec<PredictionRow>);
+
+/// The targets and the mappings of the subjects of a problem of them.
+type SubjectKey = ((Vec<String>, Option<Vec<usize>>), Arc<SubjectSource>);
 
 impl std::fmt::Debug for DocumentProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -175,6 +188,8 @@ impl DocumentProblem {
             derive,
             engines: Mutex::new(engines),
             probe: Mutex::new(None),
+            subjects: Mutex::new(Vec::new()),
+            cost_predictions: Mutex::new(None),
         })
     }
 
@@ -423,28 +438,40 @@ impl DocumentProblem {
     ///   of the own output of the simulation of its group (the times of its data and the end at
     ///   its last output time are the ones of the residuals alone), the time shifted as the
     ///   data;
+    /// - a timecourse of a formula of reductions (`A / max(A)`): the formula at every finite
+    ///   row of that output, over the time or over the column of the x it is read over
+    ///   (`at.over`);
+    /// - a timecourse of an observable of the host (`Custom`): the answer of the host over the
+    ///   finite times of that output, one question of every such curve;
     /// - a curve over a dimension of a scan: its prediction at every point of the dimension;
     /// - a value per simulation: its prediction, at the x `NaN`;
     /// - an observable model with placeholders, whose values are the ones of its measurements:
-    ///   its predictions at its data;
-    /// - every other curve (a timecourse of reductions, of an observable of the host) is
-    ///   refused, naming why, and a host draws its predictions at the data instead.
+    ///   its predictions at its data.
+    ///
+    /// A mapping whose curve cannot be drawn is refused on its own, naming why (`refused`): a
+    /// simulation of its condition or a function of the host which failed, an own output which
+    /// reaches what the model of the fit does not carry, and every mapping of an evaluation which
+    /// is no request but the ones of the training data, whose curves are the ones of the request
+    /// of the cost.
     ///
     /// # Errors
     ///
-    /// As [`DocumentProblem::evaluate`].
+    /// The errors of the engine and of the functions of the host as a whole.
     pub fn curves(&self, x: &[f64]) -> Result<Vec<MappingCurve>, FitProblemError> {
-        let evaluated = self.evaluate(x)?;
-        let evaluation = self.analyses.evaluation()?;
         let document = self.analyses.document();
         let point = self.analyses.engine_point(x);
-        let request = &evaluation.request;
-        // the curves of every mapping, in the order of the request
+        // the request whose conditions the curves simulate: the evaluation, else the cost of
+        // the training data, the other mappings refused with the reason of the evaluation
+        let (planned, of, absent) = match self.analyses.evaluation() {
+            Ok(planned) => (planned, Of::Evaluation, None),
+            Err(error) => (self.analyses.cost(), Of::Cost, Some(error.message)),
+        };
+        let request = &planned.request;
         let mut of_mapping: Vec<Vec<usize>> = vec![Vec::new(); document.mappings.len()];
         let mut offset = 0;
         for (c, curve) in request.curves.iter().enumerate() {
-            let at = evaluation.rows[offset];
-            if let Some(block) = evaluation
+            let at = planned.rows[offset];
+            if let Some(block) = planned
                 .mappings
                 .iter()
                 .find(|b| b.start <= at && at < b.start + b.measurements)
@@ -453,142 +480,248 @@ impl DocumentProblem {
             }
             offset += curve.values.len() * if curve.likelihood.is_some() { 2 } else { 1 };
         }
-        let mut curves: Vec<MappingCurve> = Vec::with_capacity(evaluated.len());
-        // the simulations of the timecourses, one per condition
         let mut wanted: Vec<usize> = Vec::new();
-        let mut kinds: Vec<Drawn> = Vec::with_capacity(evaluated.len());
-        for mapping in &evaluated {
-            let k = mapping.mapping;
-            let m = &document.mappings[k];
+        let mut kinds: Vec<Drawn> = Vec::with_capacity(document.mappings.len());
+        for (k, m) in document.mappings.iter().enumerate() {
+            if of_mapping[k].is_empty() {
+                kinds.push(Drawn::Refused(match &absent {
+                    Some(reason) => format!("the evaluation is no request: {reason}"),
+                    None => "the mapping is no curve of the evaluation".to_string(),
+                }));
+                continue;
+            }
             let drawn = match m.observation {
                 Observation::Scalar => Drawn::Scalar,
-                Observation::Dimension => Drawn::Dimension,
-                Observation::Timecourse => {
-                    let placeholders = m
-                        .observable_model
+                Observation::Dimension if absent.is_none() => Drawn::Dimension,
+                Observation::Timecourse
+                    if m.observable_model
                         .as_ref()
-                        .is_some_and(|model| !model.placeholders.is_empty());
-                    let first = of_mapping[k].first().map(|&c| &request.curves[c]);
-                    match first {
-                        _ if placeholders => Drawn::AtData,
-                        None => Drawn::Refused("the mapping is no curve of the evaluation".into()),
-                        Some(curve) => match timecourse_of(curve) {
-                            Ok(()) => {
-                                let condition = request
-                                    .conditions
-                                    .iter()
-                                    .position(|c| c.id == curve.condition)
-                                    .expect("a condition of every curve");
-                                if !wanted.contains(&condition) {
-                                    wanted.push(condition);
-                                }
-                                Drawn::Column {
-                                    condition,
-                                    column: curve.column.clone(),
-                                    log: is_log(document, k),
-                                }
-                            }
-                            Err(reason) => Drawn::Refused(reason),
-                        },
-                    }
+                        .is_some_and(|model| !model.placeholders.is_empty()) =>
+                {
+                    Drawn::AtData
                 }
+                Observation::Timecourse => {
+                    let curve = &request.curves[of_mapping[k][0]];
+                    let condition = request
+                        .conditions
+                        .iter()
+                        .position(|c| c.id == curve.condition)
+                        .expect("a condition of every curve");
+                    let drawn = match &curve.reduction {
+                        _ if curve.dimension.is_some() => Drawn::Refused(
+                            "a timecourse over the points of a dimension".to_string(),
+                        ),
+                        None | Some(Reduction::At { .. }) => Drawn::Column {
+                            condition,
+                            column: curve.column.clone(),
+                            log: crate::noise::is_log(document, k),
+                        },
+                        Some(Reduction::Formula(formula)) if formula.at.is_some() => {
+                            Drawn::Formula {
+                                condition,
+                                formula: formula.clone(),
+                            }
+                        }
+                        Some(Reduction::Host(host)) if host.at.is_some() => Drawn::Host {
+                            condition,
+                            host: host.clone(),
+                        },
+                        Some(_) => Drawn::Refused(
+                            "a timecourse of a reduction which is one value of its simulation"
+                                .to_string(),
+                        ),
+                    };
+                    if let Drawn::Column { condition, .. }
+                    | Drawn::Formula { condition, .. }
+                    | Drawn::Host { condition, .. } = &drawn
+                        && !wanted.contains(condition)
+                    {
+                        wanted.push(*condition);
+                    }
+                    drawn
+                }
+                _ => Drawn::Refused(format!(
+                    "its prediction is no request: {}",
+                    absent.clone().unwrap_or_default()
+                )),
             };
             kinds.push(drawn);
         }
-        let tables = self.simulate_curves(&point, &wanted)?;
+        let tables = self.simulate_curves(planned, of, &point, &wanted)?;
+        let table_of = |condition: usize| {
+            let at = wanted
+                .iter()
+                .position(|&c| c == condition)
+                .expect("a wanted condition");
+            &tables[at]
+        };
+        // the predictions of the values per simulation and at the data, one batch
+        let simulated: Result<Vec<Vec<f64>>, String> = if kinds
+            .iter()
+            .any(|d| matches!(d, Drawn::Scalar | Drawn::AtData | Drawn::Dimension))
+        {
+            self.simulated_predictions(&point, absent.is_some())?
+        } else {
+            Ok(Vec::new())
+        };
         let dimension = if kinds.iter().any(|d| matches!(d, Drawn::Dimension)) {
             self.dimension_points(&point)?
         } else {
-            Vec::new()
+            Ok(Vec::new())
         };
-        for (mapping, drawn) in evaluated.iter().zip(kinds) {
-            let k = mapping.mapping;
+        let hosted = self.host_curves(&kinds, &table_of)?;
+        let mut curves: Vec<MappingCurve> = Vec::with_capacity(kinds.len());
+        for (k, drawn) in kinds.into_iter().enumerate() {
             let m = &document.mappings[k];
+            let drawn_of = |x: Vec<f64>, y: Vec<f64>| MappingCurve {
+                mapping: k,
+                x,
+                y,
+                refused: None,
+            };
             let curve = match drawn {
-                Drawn::Scalar => MappingCurve {
-                    mapping: k,
-                    x: vec![f64::NAN],
-                    y: mapping.simulated.iter().take(1).copied().collect(),
-                    refused: None,
+                Drawn::Scalar => match &simulated {
+                    Ok(predictions) => drawn_of(
+                        vec![f64::NAN],
+                        predictions[k].iter().take(1).copied().collect(),
+                    ),
+                    Err(reason) => refused(k, reason.clone()),
                 },
-                Drawn::AtData => MappingCurve {
-                    mapping: k,
-                    x: m.data.x.clone().unwrap_or_default(),
-                    y: mapping.simulated.clone(),
-                    refused: None,
-                },
-                Drawn::Dimension => {
-                    let (x, y) = dimension
-                        .iter()
-                        .find(|(at, ..)| *at == k)
-                        .map(|(_, x, y)| (x.clone(), y.clone()))
-                        .unwrap_or_default();
-                    MappingCurve {
-                        mapping: k,
-                        x,
-                        y,
-                        refused: None,
+                Drawn::AtData => match &simulated {
+                    Ok(predictions) => {
+                        drawn_of(m.data.x.clone().unwrap_or_default(), predictions[k].clone())
                     }
-                }
+                    Err(reason) => refused(k, reason.clone()),
+                },
+                Drawn::Dimension => match &dimension {
+                    Ok(points) => match points.iter().find(|(at, ..)| *at == k) {
+                        Some((_, x, y)) => drawn_of(x.clone(), y.clone()),
+                        // data at the points of the dimension, a curve per point: the
+                        // predictions at the values of the dimension of the data
+                        None => match &simulated {
+                            Ok(predictions) => drawn_of(
+                                m.data.x.clone().unwrap_or_default(),
+                                predictions[k].clone(),
+                            ),
+                            Err(reason) => refused(k, reason.clone()),
+                        },
+                    },
+                    Err(reason) => refused(k, reason.clone()),
+                },
                 Drawn::Column {
                     condition,
                     column,
                     log,
-                } => {
-                    let at = wanted.iter().position(|&c| c == condition).expect("wanted");
-                    match &tables[at] {
-                        None => MappingCurve {
-                            mapping: k,
-                            x: Vec::new(),
-                            y: Vec::new(),
-                            refused: Some(
-                                "the simulation of the own output of its group failed".into(),
-                            ),
-                        },
-                        Some((table, shift)) => column_curve(k, table, &column, log, *shift),
-                    }
-                }
-                Drawn::Refused(reason) => MappingCurve {
-                    mapping: k,
-                    x: Vec::new(),
-                    y: Vec::new(),
-                    refused: Some(reason),
+                } => match table_of(condition) {
+                    Err(reason) => refused(k, reason.clone()),
+                    Ok((table, shift)) => column_curve(k, table, &column, log, *shift),
                 },
+                Drawn::Formula { condition, formula } => match table_of(condition) {
+                    Err(reason) => refused(k, reason.clone()),
+                    Ok((table, _)) => match formula.curve(table) {
+                        Ok((x, y)) => drawn_of(x, y),
+                        Err(reason) => refused(k, format!("its formula {reason}")),
+                    },
+                },
+                Drawn::Host { .. } => match hosted.iter().find(|(at, _)| *at == k) {
+                    Some((_, Ok((x, y)))) => drawn_of(x.clone(), y.clone()),
+                    Some((_, Err(reason))) => refused(k, reason.clone()),
+                    None => refused(k, "the host was not asked".into()),
+                },
+                Drawn::Refused(reason) => refused(k, reason),
             };
             curves.push(curve);
         }
         Ok(curves)
     }
 
-    /// The tables of the own output of the conditions `wanted` at a point of the engine, with
-    /// the time shift of every one, `None` for one whose simulation failed.
-    fn simulate_curves(
+    /// The predictions as simulated of every mapping at a point of the engine, from the
+    /// predictions of the evaluation, or of the cost of the training data where the evaluation
+    /// is no request (`of_cost`), `NaN` of a mapping it has not; or why there are none (a failed
+    /// integration).
+    fn simulated_predictions(
         &self,
         point: &[f64],
+        of_cost: bool,
+    ) -> Result<Result<Vec<Vec<f64>>, String>, FitProblemError> {
+        let failure = "an integration of a condition of the evaluation failed".to_string();
+        if !of_cost {
+            let rows = locked(&self.engines)
+                .residuals(Of::Simulated, std::slice::from_ref(&point.to_vec()))
+                .map_err(failed)?
+                .remove(0);
+            return Ok(if rows.failed {
+                Err(failure)
+            } else {
+                Ok(self.analyses.predictions_of(&rows.values))
+            });
+        }
+        let mut guard = locked(&self.cost_predictions);
+        if guard.is_none() {
+            let (request, layout) =
+                predictions_request(self.document(), self.analyses.cost(), false);
+            let problem = sbmlsim_fit::problem_of_models_hosted(
+                &request,
+                self.cost.clone(),
+                self.threads,
+                self.observe.clone(),
+                locked(&self.engines).derive_for(&request),
+            )
+            .map_err(|e| FitProblemError::analysis(e.to_string()));
+            *guard = Some(problem.map(|problem| (problem, layout)));
+        }
+        let (problem, layout) = match guard.as_ref().expect("resolved above") {
+            Ok(resolved) => resolved,
+            Err(error) => return Err(error.clone()),
+        };
+        let (rows, failed) = problem
+            .residuals_failed(std::slice::from_ref(&point.to_vec()))
+            .map_err(|e| FitProblemError::analysis(e.to_string()))?
+            .remove(0);
+        Ok(if failed {
+            Err(failure)
+        } else {
+            Ok(self.analyses.predictions_by(&rows, layout))
+        })
+    }
+
+    /// The tables of the own output of the conditions `wanted` of the request `of` at a point
+    /// of the engine, with the time shift of every one, or why a condition has none: its own
+    /// output reaches what the model of the fit does not carry, the host failed to derive its
+    /// values or its integration failed.
+    fn simulate_curves(
+        &self,
+        planned: &crate::Planned,
+        of: Of,
+        point: &[f64],
         wanted: &[usize],
-    ) -> Result<Vec<Option<(sbmlsim_abi::SimulationResult, f64)>>, FitProblemError> {
+    ) -> Result<Vec<CurveTable>, FitProblemError> {
         if wanted.is_empty() {
             return Ok(Vec::new());
         }
-        let evaluation = self.analyses.evaluation()?;
         let mut engines = locked(&self.engines);
-        let problem = engines.problem(Of::Evaluation).map_err(failed)?;
+        let problem = engines.problem(of).map_err(failed)?;
         let values = problem
             .condition_values(point)
             .map_err(|e| FitProblemError::analysis(e.to_string()))?;
         let mut requests: Vec<(usize, SimulationRequest)> = Vec::new();
-        let mut asked: Vec<Option<usize>> = Vec::with_capacity(wanted.len());
+        let mut asked: Vec<Result<usize, String>> = Vec::with_capacity(wanted.len());
         for &condition in wanted {
             let Some((varying, values)) = &values[condition] else {
-                asked.push(None);
+                asked.push(Err(
+                    "the host failed to derive the values of its condition".to_string()
+                ));
                 continue;
             };
-            let curve = &evaluation.curves[condition];
-            let base = curve
-                .request
-                .as_ref()
-                .unwrap_or(&evaluation.request.conditions[condition].request);
-            asked.push(Some(requests.len()));
+            let base = match &planned.curves[condition].output {
+                CurveOutput::Own => &planned.request.conditions[condition].request,
+                CurveOutput::Request(request) => request,
+                CurveOutput::Refused(reason) => {
+                    asked.push(Err(reason.clone()));
+                    continue;
+                }
+            };
+            asked.push(Ok(requests.len()));
             requests.push((condition, sbmlsim_fit::with_values(base, varying, values)));
         }
         let tables = problem
@@ -598,25 +731,140 @@ impl DocumentProblem {
             .iter()
             .zip(asked)
             .map(|(&condition, at)| {
-                let table = at.and_then(|at| tables[at].clone())?;
-                Some((table, evaluation.curves[condition].time_shift))
+                let at = at?;
+                let table = tables[at].clone().ok_or_else(|| {
+                    "the simulation of the own output of its group failed".to_string()
+                })?;
+                Ok((table, planned.curves[condition].time_shift))
             })
             .collect())
     }
 
+    /// The curves of the timecourses of the host (`Custom`) of the mappings `kinds`, one question
+    /// of the host of every one over the finite times of the own output of its condition: per
+    /// such mapping its position and its curve, or why it has none (no function of the host, an
+    /// error of the host on it, an answer of another length).
+    fn host_curves<'t>(
+        &self,
+        kinds: &[Drawn],
+        table_of: &dyn Fn(usize) -> &'t CurveTable,
+    ) -> Result<Vec<HostDrawing>, FitProblemError> {
+        let mut out = Vec::new();
+        let mut points: Vec<sbmlsim_abi::HostPoint> = Vec::new();
+        let mut observables: Vec<String> = Vec::new();
+        let mut asked: Vec<(usize, &sbmlsim_fit::HostReduction, Vec<f64>)> = Vec::new();
+        for (k, drawn) in kinds.iter().enumerate() {
+            let Drawn::Host { condition, host } = drawn else {
+                continue;
+            };
+            let (table, _) = match table_of(*condition) {
+                Ok(table) => table,
+                Err(reason) => {
+                    out.push((k, Err(reason.clone())));
+                    continue;
+                }
+            };
+            if self.observe.is_none() {
+                out.push((
+                    k,
+                    Err("no function of the host answers its observable".into()),
+                ));
+                continue;
+            }
+            let width = table.columns.len();
+            let rows: Vec<usize> = (0..table.n_rows)
+                .filter(|&row| table.values[row * width].is_finite())
+                .collect();
+            let mut columns = std::collections::BTreeMap::new();
+            let mut missing = None;
+            for (symbol, column) in host.symbols.iter().zip(&host.columns) {
+                match table.columns.iter().position(|c| c == column) {
+                    Some(at) => {
+                        columns.insert(
+                            symbol.clone(),
+                            rows.iter().map(|&r| table.values[r * width + at]).collect(),
+                        );
+                    }
+                    None => missing = Some(column.clone()),
+                }
+            }
+            if let Some(column) = missing {
+                out.push((k, Err(format!("its condition has no column '{column}'"))));
+                continue;
+            }
+            let time: Vec<f64> = rows
+                .iter()
+                .map(|&r| table.values[r * width] + host.time_shift)
+                .collect();
+            if !observables.contains(&host.observable) {
+                observables.push(host.observable.clone());
+            }
+            points.push(sbmlsim_abi::HostPoint {
+                index: k,
+                time: time.clone(),
+                columns,
+            });
+            asked.push((k, host, time));
+        }
+        if asked.is_empty() {
+            return Ok(out);
+        }
+        let observe = self.observe.as_ref().expect("checked above");
+        let question = sbmlsim_abi::HostObservables {
+            observables,
+            points,
+            scalars: Vec::new(),
+        };
+        let answer = observe(&question).map_err(|message| {
+            FitProblemError::analysis(format!("the host of the curves failed: {message}"))
+        })?;
+        for (at, (k, host, time)) in asked.into_iter().enumerate() {
+            let failed = answer
+                .errors
+                .iter()
+                .find(|e| e.index == k && e.observable == host.observable);
+            let curve = match failed {
+                Some(error) => Err(format!("the host failed on it: {}", error.message)),
+                None => match answer.values.get(&host.observable).and_then(|v| v.get(at)) {
+                    Some(values) if values.len() == time.len() => Ok((
+                        time,
+                        values
+                            .iter()
+                            .map(|v| {
+                                if host.factor == 1.0 {
+                                    *v
+                                } else {
+                                    v * host.factor
+                                }
+                            })
+                            .collect(),
+                    )),
+                    _ => Err("the host answered no value per time of its output".to_string()),
+                },
+            };
+            out.push((k, curve));
+        }
+        Ok(out)
+    }
+
     /// The predictions of every curve over a dimension at every point of its dimension at a
     /// point of the engine: per such mapping its position, the values of the dimension and its
-    /// predictions there, as simulated.
-    fn dimension_points(&self, point: &[f64]) -> Result<Vec<DimensionCurve>, FitProblemError> {
+    /// predictions there, as simulated; or why they cannot be predicted (a failed simulation of
+    /// a point).
+    fn dimension_points(
+        &self,
+        point: &[f64],
+    ) -> Result<Result<Vec<DimensionCurve>, String>, FitProblemError> {
         let simulated = self.analyses.request(Of::Simulated)?.clone();
         let evaluation = self.analyses.evaluation()?;
         let document = self.analyses.document();
         // the curves over a dimension compare zeros at the values of their points, so their
-        // residuals are their predictions at every point
+        // residuals are their predictions at every point; the rows of the evaluation are the
+        // ones of its own curves, two per measurement of a likelihood
         let mut probe = simulated.clone();
         let mut layout: Vec<(usize, usize, bool)> = Vec::new();
         let mut offset = 0;
-        for (curve, original) in probe.curves.iter_mut().zip(&simulated.curves) {
+        for (curve, original) in probe.curves.iter_mut().zip(&evaluation.request.curves) {
             let at = evaluation.rows[offset];
             let block = evaluation
                 .mappings
@@ -639,7 +887,7 @@ impl DocumentProblem {
             layout.push((
                 block.mapping,
                 n,
-                original.dimension.is_some() && is_log(document, block.mapping),
+                original.dimension.is_some() && crate::noise::is_log(document, block.mapping),
             ));
         }
         let mut guard = locked(&self.probe);
@@ -655,11 +903,9 @@ impl DocumentProblem {
             .map_err(|e| FitProblemError::analysis(e.to_string()))?
             .remove(0);
         if failed {
-            return Err(FitProblemError::analysis(format!(
-                "'{}': the simulations of the points of a dimension failed, so its curve cannot \
-                 be evaluated.",
-                document.id
-            )));
+            return Ok(Err(
+                "the simulation of a point of its dimension failed".to_string()
+            ));
         }
         let mut out = Vec::new();
         let mut at = 0;
@@ -673,7 +919,7 @@ impl DocumentProblem {
             }
             at += n;
         }
-        Ok(out)
+        Ok(Ok(out))
     }
 
     /// The problem of the engine of another request of the evaluation of the document, on the
@@ -691,32 +937,104 @@ impl DocumentProblem {
         .map_err(|e| FitProblemError::analysis(e.to_string()))
     }
 
-    /// The predictions of a subject of the mappings `indices` (every evaluated mapping without):
-    /// the values of the parameters (in their units) and the factors of the values of targets,
-    /// the inputs of the subject relative to the ones of the simulations (sbmlsim's
-    /// `predictions(..., factors=)`), as simulated: per mapping of the document its predictions
-    /// at its data, `NaN` of a mapping which is not predicted, and whether the simulation of
-    /// the subject failed.
+    /// The predictions of subjects of the mappings `indices` (every evaluated mapping without),
+    /// one batch of the engine: per subject the values of the parameters (in their units) and
+    /// the factors of the values of `targets`, in their order, the inputs of the subject
+    /// relative to the ones of the simulations (sbmlsim's `predictions(..., factors=)`), as
+    /// simulated: per subject and mapping of the document its predictions at its data, `NaN` of
+    /// a mapping which is not predicted, and whether the simulation of the subject failed.
+    ///
+    /// The problems of the subjects of a set of targets and mappings are prepared once and kept
+    /// on the handle ([`DocumentProblem::subject_problems`]).
     ///
     /// # Errors
     ///
-    /// A factor of a target the predictive check does not scale (one a simulation of the
-    /// document sets, of no value of its model, of several models of other values), and the
-    /// errors of the engine.
+    /// A subject of another number of values or factors, a factor of a target the predictive
+    /// check does not scale (one a simulation of the document sets, of no value of its model, of
+    /// several models of other values), and the errors of the engine.
     pub fn subject_predictions(
         &self,
-        values: &[f64],
-        factors: &[(String, f64)],
+        subjects: &[(Vec<f64>, Vec<f64>)],
+        targets: &[String],
         indices: Option<&[usize]>,
-    ) -> Result<(Vec<Vec<f64>>, bool), FitProblemError> {
+    ) -> Result<Vec<SubjectPredictions>, FitProblemError> {
+        let k = self.document().parameters.len();
+        if let Some((values, factors)) = subjects
+            .iter()
+            .find(|(values, factors)| values.len() != k || factors.len() != targets.len())
+        {
+            return Err(FitProblemError::analysis(format!(
+                "'{}': a subject of {} values of the {k} parameters and {} factors of the {} \
+                 targets",
+                self.document().id,
+                values.len(),
+                factors.len(),
+                targets.len()
+            )));
+        }
+        let source = self.subject_source(targets, indices)?;
+        let prepared = source
+            .analyses
+            .subjects()
+            .expect("prepared for the variability");
+        let points: Vec<Vec<f64>> = subjects
+            .iter()
+            .map(|(values, factors)| {
+                let ordered: Vec<f64> = prepared
+                    .targets
+                    .iter()
+                    .map(|target| {
+                        targets
+                            .iter()
+                            .position(|t| t == target)
+                            .map_or(1.0, |at| factors[at])
+                    })
+                    .collect();
+                source.analyses.subject_point(values, &ordered, prepared)
+            })
+            .collect();
+        let rows = locked(&source.engines)
+            .residuals(Of::Subjects, &points)
+            .map_err(failed)?;
+        Ok(rows
+            .iter()
+            .map(|rows| {
+                (
+                    source.analyses.predictions_by(&rows.values, &prepared.rows),
+                    rows.failed,
+                )
+            })
+            .collect())
+    }
+
+    /// The number of the sets of targets and mappings whose subjects the handle prepared, see
+    /// [`DocumentProblem::subject_predictions`].
+    #[must_use]
+    pub fn subject_problems(&self) -> usize {
+        locked(&self.subjects).len()
+    }
+
+    /// The analyses and the problems of the subjects of a set of targets and mappings, prepared
+    /// on their first use and kept.
+    fn subject_source(
+        &self,
+        targets: &[String],
+        indices: Option<&[usize]>,
+    ) -> Result<Arc<SubjectSource>, FitProblemError> {
+        let key = (targets.to_vec(), indices.map(<[usize]>::to_vec));
+        let mut cached = locked(&self.subjects);
+        if let Some((_, source)) = cached.iter().find(|(at, _)| *at == key) {
+            return Ok(Arc::clone(source));
+        }
+        // the distribution of a factor is no part of a subject, which gives its factors
         let datum: Datum =
             serde_json::from_value(serde_json::json!({"type": "LogNormal", "cv": 0.1}))
                 .map_err(|e| FitProblemError::analysis(format!("a factor of a subject: {e}")))?;
         let variability = Variability {
             factors: Ordered(
-                factors
+                targets
                     .iter()
-                    .map(|(target, _)| (target.clone(), datum.clone()))
+                    .map(|target| (target.clone(), datum.clone()))
                     .collect(),
             ),
             covariance: Vec::new(),
@@ -725,18 +1043,6 @@ impl DocumentProblem {
         let analyses = self
             .analyses
             .with_variability(&self.inputs, &variability, indices)?;
-        let subjects = analyses.subjects().expect("prepared for the variability");
-        let ordered: Vec<f64> = subjects
-            .targets
-            .iter()
-            .map(|target| {
-                factors
-                    .iter()
-                    .find(|(t, _)| t == target)
-                    .map_or(1.0, |(_, factor)| *factor)
-            })
-            .collect();
-        let point = analyses.subject_point(values, &ordered, subjects);
         let mut engines = Self::engines_of(
             &analyses,
             &self.cost,
@@ -745,14 +1051,13 @@ impl DocumentProblem {
             self.observe.clone(),
             self.derive.clone(),
         );
-        let rows = engines
-            .residuals(Of::Subjects, std::slice::from_ref(&point))
-            .map_err(failed)?
-            .remove(0);
-        Ok((
-            analyses.predictions_by(&rows.values, &subjects.rows),
-            rows.failed,
-        ))
+        engines.problem(Of::Subjects).map_err(failed)?;
+        let source = Arc::new(SubjectSource {
+            analyses,
+            engines: Mutex::new(engines),
+        });
+        cached.push((key, Arc::clone(&source)));
+        Ok(source)
     }
 
     /// The analyses of a request of the analyses on the problems of the handle, at its parameter
@@ -789,10 +1094,11 @@ impl DocumentProblem {
         run_analyses(&analyses, &mut *engines, request, set.as_ref()).map_err(failed)
     }
 
-    /// Fits the document from the starts of `options` (its request of the cost built with the
-    /// optimizer and the starts of the fit, [`build_with`]) on the models of the handle, with its
-    /// functions of the host, and runs the analyses of `identifiability` at the best run, see
-    /// [`crate::native::fit_document`]: what they refuse is refused before a start runs.
+    /// Fits the document from the starts of `options` on the problem of the cost of the handle,
+    /// which is prepared once ([`DocumentProblem::new`]): the optimizer and the starts of the fit
+    /// ([`crate::fit_run`]) on that problem, `sbmlsim_fit::fit_reporting_problem`, and the
+    /// analyses of `identifiability` at the best run, see [`crate::native::fit_document`]: what
+    /// they refuse is refused before a start runs.
     ///
     /// # Errors
     ///
@@ -804,32 +1110,22 @@ impl DocumentProblem {
         on_run: Option<OnRun<'_>>,
         identifiability: Option<&AnalysisRequest>,
     ) -> Result<DocumentFit, DocumentFitError> {
-        let built = build_with(
-            self.document(),
-            &self.inputs,
-            &Options {
-                fit: Some(options.clone()),
-            },
-        )
-        .map_err(DocumentFitError::Analyses)?;
-        let request = built.cost.request;
-        if let Some(analyses) = identifiability {
+        let run = crate::fit_run(self.document(), options).map_err(DocumentFitError::Analyses)?;
+        let mut request = self.analyses.cost().request.clone();
+        request.optimizer = run.optimizer;
+        request.starts = run.starts;
+        let fit = {
             let mut engines = locked(&self.engines);
-            analyses
-                .check_with(&self.analyses, || engines.refused_sensitivities())
-                .map_err(DocumentFitError::Analyses)?;
-        }
-        let derive = locked(&self.engines).derive_for(&request);
-        let fit = fit_reporting_models_hosted(
-            &request,
-            self.cost.clone(),
-            self.threads,
-            stop,
-            on_run,
-            self.observe.clone(),
-            derive,
-        )
-        .map_err(DocumentFitError::Fit)?;
+            if let Some(analyses) = identifiability {
+                analyses
+                    .check_with(&self.analyses, || engines.refused_sensitivities())
+                    .map_err(DocumentFitError::Analyses)?;
+            }
+            let problem = engines
+                .problem(Of::Cost)
+                .map_err(|miss| DocumentFitError::Analyses(failed(miss)))?;
+            fit_reporting_problem(problem, &request, stop, on_run).map_err(DocumentFitError::Fit)?
+        };
         let identifiability = match identifiability {
             None => None,
             Some(request) => {
@@ -847,6 +1143,13 @@ impl DocumentProblem {
     }
 }
 
+/// The analyses and the problems of the subjects of a set of targets and mappings, see
+/// [`DocumentProblem::subject_predictions`].
+struct SubjectSource {
+    analyses: Analyses,
+    engines: Mutex<Engines>,
+}
+
 /// What the curve of a mapping draws, see [`DocumentProblem::curves`].
 enum Drawn {
     Scalar,
@@ -857,34 +1160,37 @@ enum Drawn {
         column: String,
         log: bool,
     },
+    Formula {
+        condition: usize,
+        formula: Box<sbmlsim_fit::FormulaReduction>,
+    },
+    Host {
+        condition: usize,
+        host: Box<sbmlsim_fit::HostReduction>,
+    },
     Refused(String),
 }
 
-/// Whether the curve of a timecourse is a column of its condition, which its curve reads over
-/// the output of the condition, or why it is not.
-fn timecourse_of(curve: &sbmlsim_fit::CurveRequest) -> Result<(), String> {
-    if curve.dimension.is_some() {
-        return Err("a timecourse over the points of a dimension".to_string());
-    }
-    match &curve.reduction {
-        None | Some(Reduction::At { .. }) => Ok(()),
-        Some(Reduction::Host(_)) => Err(
-            "a timecourse of an observable of the host, whose values the host answers at the \
-             data alone"
-                .to_string(),
-        ),
-        Some(_) => Err(
-            "a timecourse of reductions of the output of its simulation, which is no column of \
-             it"
-            .to_string(),
-        ),
-    }
-}
+/// The x and the y of a curve.
+type Drawing = (Vec<f64>, Vec<f64>);
 
-/// Whether a mapping reads the logarithm of its prediction, the column of a log kind of a
-/// likelihood.
-fn is_log(document: &FitProblem, k: usize) -> bool {
-    crate::noise::is_log(document, k)
+/// The curve of a timecourse of the host of a mapping, or why it has none.
+type HostDrawing = (usize, Result<Drawing, String>);
+
+/// The predictions of a subject per mapping and whether its simulation failed.
+pub type SubjectPredictions = (Vec<Vec<f64>>, bool);
+
+/// The table of the own output of a condition with its time shift, or why it has none.
+type CurveTable = Result<(sbmlsim_abi::SimulationResult, f64), String>;
+
+/// A mapping without a curve, and why.
+fn refused(mapping: usize, reason: String) -> MappingCurve {
+    MappingCurve {
+        mapping,
+        x: Vec::new(),
+        y: Vec::new(),
+        refused: Some(reason),
+    }
 }
 
 /// The curve of a column of a table over its finite times, the time shifted by `shift`, the

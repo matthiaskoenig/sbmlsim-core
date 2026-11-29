@@ -107,15 +107,28 @@ pub struct Planned {
 /// of a report.
 #[derive(Debug, Clone)]
 pub struct ConditionCurve {
-    /// For a condition which outputs the times of its data, its request with the own output of
-    /// the simulation of its group and without the end at its last output time, of the same
-    /// varying targets; `None` for a condition which simulates its own output already (a group
-    /// which keeps its output) and for one whose own output reaches a change the model of the
-    /// fit carries no expression of.
-    pub request: Option<SimulationRequest>,
+    /// How the own output of the condition is simulated.
+    pub output: CurveOutput,
     /// What is added to the time of its rows, the time shift of its simulation, which the
     /// times of the data carry.
     pub time_shift: f64,
+}
+
+/// How the own output of the simulation of the group of a condition is simulated, the curve of
+/// a report.
+#[derive(Debug, Clone)]
+pub enum CurveOutput {
+    /// The request of the condition is the own output already: a group which keeps its
+    /// output.
+    Own,
+    /// For a condition which outputs the times of its data: its request with the own output of
+    /// the simulation of its group and without the end at its last output time, of the same
+    /// varying targets.
+    Request(Box<SimulationRequest>),
+    /// The own output reaches what the model of the fit does not carry, e.g. a change after the
+    /// last time of the data of a formula which is an expression of the model of the fit only
+    /// where a condition reaches it: why the condition has no curve.
+    Refused(String),
 }
 
 /// The two requests of a document, see the module.
@@ -727,7 +740,7 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
                 &mut expressions[at],
             )?;
             let curve = match &gp.kept {
-                Some(_) => None,
+                Some(_) => CurveOutput::Own,
                 None => {
                     let own = evaluated_plan(&gp.own, group, &starts, with_point, None, model)?;
                     let own_constants = Constants::of(&own);
@@ -745,7 +758,15 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
                         &mut scratch,
                     )?;
                     hold(&mut own_request, &held);
-                    (scratch.len() == expressions[at].len()).then_some(own_request)
+                    if scratch.len() == expressions[at].len() {
+                        CurveOutput::Request(Box::new(own_request))
+                    } else {
+                        CurveOutput::Refused(format!(
+                            "the own output of the simulation of the group {g} reaches a change \
+                             of a formula the model of the fit carries no expression of, since \
+                             no condition of the fit reaches it"
+                        ))
+                    }
                 }
             };
             for holder in hold(&mut request, &held) {
@@ -779,7 +800,7 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
             of_point.push((g, point, id));
             groups_of.push(g);
             curves_of.push(ConditionCurve {
-                request: curve,
+                output: curve,
                 time_shift: plan.time_shift,
             });
         }

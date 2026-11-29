@@ -80,8 +80,10 @@ impl FitProblem {
     }
 
     /// Where the jacobian of the problem comes from: `"sensitivities"`, one simulation per
-    /// condition with the forward sensitivities of the parameters, or
-    /// `"difference_quotient"`, `(parameters + 1)` simulations per condition.
+    /// condition with the forward sensitivities of the parameters, `"difference_quotient"`,
+    /// `(parameters + 1)` simulations per condition, or `"refused"` for a problem which has no
+    /// jacobian of the engine (`refused_jacobian`), whose `jacobian` raises and whose optimizer
+    /// takes the difference quotients of its residuals (`optimizer_jacobian`).
     #[getter]
     fn jacobian_of(&self) -> &'static str {
         if self.problem.refused_jacobian().is_some() {

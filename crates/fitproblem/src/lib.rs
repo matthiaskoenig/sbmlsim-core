@@ -90,12 +90,14 @@ pub(crate) mod priors;
 mod starts;
 
 pub use build::{
-    Built, ConditionCurve, FitModel, GroupPlanDocument, MappingRows, ModelInput, Options, Planned,
-    build, build_with, loss, plans,
+    Built, ConditionCurve, CurveOutput, FitModel, GroupPlanDocument, MappingRows, ModelInput,
+    Options, Planned, build, build_with, loss, plans,
 };
 pub use document::{FITPROBLEM_CONTRACT, FitProblem};
 #[cfg(feature = "native")]
-pub use document_problem::{DataJacobian, DocumentProblem, MappingCurve, MappingEvaluation};
+pub use document_problem::{
+    DataJacobian, DocumentProblem, MappingCurve, MappingEvaluation, SubjectPredictions,
+};
 pub use entities::Entities;
 pub use error::{ErrorKind, FitProblemError, Gap};
 pub use optimizer::{

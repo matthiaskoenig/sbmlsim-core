@@ -242,8 +242,17 @@ def _peak_below_20_litre(time: Any, values: Mapping[str, Any]) -> float:
     return float(np.max(values["[C]"]))
 
 
+def _twice_concentration(time: Any, values: Mapping[str, Any]) -> list[float]:
+    """sbmlsim's `tests.fit.fit_fixture_studies:twice_concentration`, twice `[C]` at every time
+    point, the `Custom` timecourse `twice` of the fixtures."""
+    return [2.0 * c for c in values["[C]"]]
+
+
 #: the functions of the `Custom` observables of the fixtures by their ids
-_FUNCTIONS = {"peak": _peak_below_20_litre}
+_FUNCTIONS: dict[str, Any] = {
+    "peak": _peak_below_20_litre,
+    "twice": _twice_concentration,
+}
 
 
 def _observe(question: Mapping[str, Any]) -> dict[str, Any]:
@@ -775,9 +784,83 @@ def test_the_curves_of_a_report_and_a_subject_of_a_document_problem() -> None:
     assert len(curve["x"]) == 51
     (evaluated,) = problem.evaluate(x)
     values = [10.0**v for v in x]
-    predictions, failed = problem.subject_predictions(values, {"Vc": 1.0})
-    assert not failed
-    assert np.allclose(predictions[0], evaluated["simulated"], rtol=1e-12)
+    answers = problem.subject_predictions([(values, [1.0]), (values, [2.0])], ["Vc"])
+    assert [failed for _, failed in answers] == [False, False]
+    assert np.allclose(answers[0][0][0], evaluated["simulated"], rtol=1e-12)
+    assert answers[1][0][0] != answers[0][0][0]
+    assert problem.subject_problems == 1
+    problem.subject_predictions([(values, [0.5])], ["Vc"])
+    assert problem.subject_problems == 1
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "gap_observable_x",
+        "gap_observable_reduction",
+        "gap_observable_custom_timecourse",
+    ],
+)
+def test_the_curves_of_reductions_and_of_the_host_are_the_ones_of_sbmlsim(
+    name: str,
+) -> None:
+    """A formula of reductions over the time or over a column and a `Custom` timecourse."""
+    recorded = json.loads(
+        (FIXTURES / "analyses" / "curves.json").read_text(encoding="utf-8")
+    )
+    case = next(c for c in recorded["cases"] if c["case"] == name)
+    problem = _document_problem(name, observe=_observe)
+    curves = problem.curves(case["x"])
+    for curve, want in zip(curves, case["mappings"], strict=True):
+        assert curve["refused"] is None
+        assert curve["x"] == [_float(v) for v in want["x"]]
+        assert np.allclose(curve["y"], [_float(v) for v in want["y"]], rtol=1e-12)
+
+
+def test_a_fit_of_a_document_whose_report_raises_is_stopped_by_it() -> None:
+    record = _record("toy_decay")
+
+    def refuse(index: int, run: Mapping[str, Any]) -> None:
+        raise RuntimeError(f"the run {index} is no run of mine")
+
+    with pytest.raises(RuntimeError, match="is no run of mine"):
+        fitproblem.fit(
+            record["problem"]["problem"],
+            _models(record),
+            seed=1234,
+            size=8,
+            threads=1,
+            on_run=refuse,
+        )
+
+
+def test_a_fit_of_a_document_is_interrupted_with_the_runs_which_finished() -> None:
+    """An interrupt stops the fit at its next iteration, the finished runs reported."""
+    import _thread
+
+    record = _record("toy_decay")
+    runs: list[int] = []
+
+    def report(index: int, run: Mapping[str, Any]) -> None:
+        runs.append(index)
+        if len(runs) == 1:
+            _thread.interrupt_main()
+
+    size = 2000
+    interrupted = False
+    try:
+        fitproblem.fit(
+            record["problem"]["problem"],
+            _models(record),
+            seed=1234,
+            size=size,
+            threads=1,
+            on_run=report,
+        )
+    except KeyboardInterrupt:
+        interrupted = True
+    assert interrupted, "the fit was never interrupted"
+    assert 1 <= len(runs) < size
 
 
 def test_the_analyses_and_the_fit_of_a_document_problem() -> None:

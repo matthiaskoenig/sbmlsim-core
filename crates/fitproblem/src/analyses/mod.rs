@@ -785,7 +785,7 @@ pub(crate) fn repr(text: &str) -> String {
 /// logarithm of the prediction (whether or not its request carries the likelihood, which a noise
 /// of a fixed scale does not send), which [`PredictionRow::log`] marks, by the one predicate the
 /// curves are built by (`noise::is_log`).
-fn predictions_request(
+pub(crate) fn predictions_request(
     document: &FitProblem,
     evaluation: &Planned,
     baseline: bool,

@@ -387,87 +387,184 @@ fn a_point_the_host_fails_to_derive_fails_its_evaluation() {
     assert_eq!(costs[1], f64::INFINITY);
 }
 
-#[test]
-fn the_curves_of_a_report_run_over_the_output_of_the_simulation() {
-    // a timecourse at the times of its data: the whole output of the simulation (51 steps of
-    // the toy decay), through the predictions at the data within the integration, since the
-    // integrator steps otherwise towards other output times
-    for name in ["toy_decay", "gap_derived"] {
-        let case = Case::read(name);
-        let problem = problem_of(&case, 2).unwrap();
-        let x = numbers(&case.problem()["points"][0]["x"]);
-        let evaluation = problem.evaluate(&x).unwrap();
-        let curves = problem.curves(&x).unwrap();
-        let curve = &curves[0];
-        assert!(curve.refused.is_none(), "{name}: {:?}", curve.refused);
-        assert_eq!(curve.x.len(), 51, "{name}");
-        let data = case.document().mappings[0].data.x.clone().unwrap();
-        for (t, prediction) in data.iter().zip(&evaluation[0].simulated) {
-            let at = curve.x.iter().position(|x| (x - t).abs() < 1e-12).unwrap();
-            assert!(
-                (curve.y[at] - prediction).abs() <= 1e-5 * prediction.abs(),
-                "{name}: {} != {prediction}",
-                curve.y[at]
-            );
-        }
-    }
-    // a curve over the points of a dimension: the prediction at every point
-    let case = Case::read("scan_between");
-    let problem = problem_of(&case, 2).unwrap();
-    let x = numbers(&case.problem()["points"][0]["x"]);
-    let curves = problem.curves(&x).unwrap();
-    let curve = &curves[0];
-    assert!(curve.refused.is_none(), "{:?}", curve.refused);
-    let dimension = &problem.prepared().evaluation().unwrap().request.curves[0];
-    let values = dimension.dimension.as_ref().unwrap().values.clone();
-    assert_eq!(curve.x, values);
-    assert_eq!(curve.y.len(), values.len());
-    assert!(curve.y.iter().all(|y| y.is_finite()));
-    // a value per simulation: its prediction at the x `NaN`
-    let case = Case::read("kept_reductions");
-    let problem = problem_of(&case, 2).unwrap();
-    let x = numbers(&case.problem()["points"][0]["x"]);
-    let evaluation = problem.evaluate(&x).unwrap();
-    for (curve, evaluated) in problem.curves(&x).unwrap().iter().zip(&evaluation) {
-        let mapping = &case.document().mappings[curve.mapping];
-        if mapping.observation == sbmlsim_fitproblem::document::Observation::Scalar {
-            assert!(curve.x[0].is_nan());
-            assert_eq!(curve.y, evaluated.simulated[..1]);
-        } else {
-            assert!(curve.refused.is_some() || !curve.x.is_empty());
-        }
-    }
+/// The curves of a report sbmlsim 0.57 drew (`testdata/fit/analyses/curves.json`, the `x_obs`
+/// and `y_obs` of `residuals(x, complete_data=True)` at the first point of a record).
+fn recorded_curves() -> serde_json::Value {
+    let path = support::fixtures().join("analyses").join("curves.json");
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The largest difference of two curves relative to the largest magnitude of the recorded one.
+fn curve_difference(got: &[f64], want: &[f64]) -> f64 {
+    let scale = want
+        .iter()
+        .filter(|v| v.is_finite())
+        .fold(0.0_f64, |m, v| m.max(v.abs()))
+        .max(f64::MIN_POSITIVE);
+    got.iter()
+        .zip(want)
+        .map(|(a, b)| {
+            if a.is_nan() && b.is_nan() {
+                0.0
+            } else {
+                (a - b).abs() / scale
+            }
+        })
+        .fold(0.0, f64::max)
 }
 
 #[test]
-fn a_subject_of_factors_of_one_is_the_simulation() {
+fn the_curves_of_a_report_are_the_ones_of_sbmlsim() {
+    // the own output of the groups of python and of the engine is the same request, so the
+    // rows are the same; the values agree within the integration, the engine of 0.57 against
+    // the one of today
+    const RTOL: f64 = 1e-6;
+    let mut found = Vec::new();
+    for case in recorded_curves()["cases"].as_array().unwrap() {
+        let name = case["case"].as_str().unwrap();
+        let problem = problem_of(&Case::read(name), 2).unwrap();
+        let x = numbers(&case["x"]);
+        let curves = problem.curves(&x).unwrap();
+        let recorded = case["mappings"].as_array().unwrap();
+        assert_eq!(curves.len(), recorded.len(), "{name}");
+        for (curve, want) in curves.iter().zip(recorded) {
+            let key = want["key"].as_str().unwrap();
+            if let Some(reason) = &curve.refused {
+                found.push(format!("{name} {key}: refused, {reason}"));
+                continue;
+            }
+            let (wx, wy) = (numbers(&want["x"]), numbers(&want["y"]));
+            if curve.x.len() != wx.len() {
+                found.push(format!(
+                    "{name} {key}: {} points of {}",
+                    curve.x.len(),
+                    wx.len()
+                ));
+                continue;
+            }
+            let dx = curve_difference(&curve.x, &wx);
+            let dy = curve_difference(&curve.y, &wy);
+            println!("{name} {key}: x {dx:e}, y {dy:e}");
+            if dx > RTOL || dy > RTOL {
+                found.push(format!("{name} {key}: x {dx:e}, y {dy:e} of the field"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn a_curve_of_a_likelihood_over_a_dimension_is_drawn() {
+    // two curves of a likelihood over a dimension, whose rows of the evaluation are twice
+    // their measurements
+    let case = Case::read("scan_between");
+    let mut document = case.document();
+    document.settings.objective = sbmlsim_fitproblem::document::Objective::Likelihood;
+    let noise = &mut document.mappings[0].noise;
+    noise.declared = true;
+    noise.formula = "0.05".to_string();
+    noise.distribution = sbmlsim_fit::NoiseKind::Laplace;
+    let mut second = document.mappings[0].clone();
+    second.id = format!("{}_2", second.id);
+    document.mappings.push(second);
+    document.groups[0].mappings.push(1);
+    let inputs = case.models();
+    let built = build(&document, &inputs).unwrap();
+    let problem = DocumentProblem::new(
+        &document,
+        &inputs,
+        loaded(&built.cost),
+        built.evaluation.as_ref().ok().map(loaded),
+        Some(1),
+        None,
+        None,
+    )
+    .unwrap();
+    let x = numbers(&case.problem()["points"][0]["x"]);
+    let curves = problem.curves(&x).unwrap();
+    assert_eq!(curves.len(), 2);
+    assert!(
+        curves.iter().all(|c| c.refused.is_none() && c.x.len() == 3),
+        "{curves:?}"
+    );
+    assert_eq!(curves[0].y, curves[1].y);
+}
+
+#[test]
+fn a_curve_whose_own_output_the_model_of_the_fit_does_not_carry_is_refused() {
+    // the data of the urine before the change of `Aurine * Aurine` at 24: its condition ends at
+    // 12 and the model of the fit carries no expression of the change, which the own output of
+    // the simulation reaches
+    let case = Case::read("gap_change_value");
+    let mut document = case.document();
+    let mapping = &mut document.mappings[0];
+    mapping.data.x = Some(vec![12.0]);
+    mapping.data.y.truncate(1);
+    mapping.weights.points.truncate(1);
+    let inputs = case.models();
+    let built = build(&document, &inputs).unwrap();
+    let problem = DocumentProblem::new(
+        &document,
+        &inputs,
+        loaded(&built.cost),
+        built.evaluation.as_ref().ok().map(loaded),
+        Some(1),
+        None,
+        None,
+    )
+    .unwrap();
+    let x = numbers(&case.problem()["points"][0]["x"]);
+    let curve = &problem.curves(&x).unwrap()[0];
+    let reason = curve.refused.as_deref().expect("a refused curve");
+    assert!(reason.contains("no expression"), "{reason}");
+    assert!(curve.x.is_empty());
+}
+
+/// The predictions of subjects of `toy_decay` at a point, one per factor of `Vc`.
+fn subjects(problem: &DocumentProblem, x: &[f64], factors: &[f64]) -> Vec<(Vec<Vec<f64>>, bool)> {
+    let values: Vec<f64> = x.iter().map(|v| libm::pow(10.0, *v)).collect();
+    let subjects: Vec<(Vec<f64>, Vec<f64>)> =
+        factors.iter().map(|f| (values.clone(), vec![*f])).collect();
+    problem
+        .subject_predictions(&subjects, &["Vc".to_string()], None)
+        .unwrap()
+}
+
+#[test]
+fn subjects_are_one_batch_on_problems_prepared_once() {
     let case = Case::read("toy_decay");
     let problem = problem_of(&case, 1).unwrap();
     let x = numbers(&case.problem()["points"][1]["x"]);
-    let values: Vec<f64> = x.iter().map(|v| libm::pow(10.0, *v)).collect();
     let evaluation = problem.evaluate(&x).unwrap();
-    let (predictions, failed) = problem
-        .subject_predictions(&values, &[("Vc".to_string(), 1.0)], None)
-        .unwrap();
-    assert!(!failed);
-    for (a, b) in predictions[0].iter().zip(&evaluation[0].simulated) {
+    let answers = subjects(&problem, &x, &[1.0, 2.0, 0.5]);
+    assert_eq!(answers.len(), 3);
+    assert!(answers.iter().all(|(_, failed)| !failed));
+    for (a, b) in answers[0].0[0].iter().zip(&evaluation[0].simulated) {
         assert!((a - b).abs() <= 1e-12 * b.abs(), "{a} != {b}");
     }
-    let (scaled, _) = problem
-        .subject_predictions(&values, &[("Vc".to_string(), 2.0)], None)
-        .unwrap();
     assert!(
-        scaled[0]
+        answers[1].0[0]
             .iter()
-            .zip(&predictions[0])
+            .zip(&answers[0].0[0])
             .skip(1)
             .all(|(a, b)| a != b)
     );
+    assert_eq!(problem.subject_problems(), 1);
+    // a second call of the same targets is the same batch on the same problems
+    let again = subjects(&problem, &x, &[2.0]);
+    assert_eq!(again[0].0, answers[1].0);
+    assert_eq!(problem.subject_problems(), 1);
+    // another set of mappings prepares problems of its own
+    let values: Vec<f64> = x.iter().map(|v| libm::pow(10.0, *v)).collect();
+    problem
+        .subject_predictions(&[(values, vec![1.0])], &["Vc".to_string()], Some(&[0]))
+        .unwrap();
+    assert_eq!(problem.subject_problems(), 2);
 }
 
 #[test]
 fn every_answer_is_the_same_for_every_number_of_threads() {
-    for name in ["gap_derived", "hctz_iv", "scan_between"] {
+    for name in ["gap_derived", "hctz_iv", "scan_between", "toy_decay"] {
         let case = Case::read(name);
         let points: Vec<Vec<f64>> = case.problem()["points"]
             .as_array()
@@ -475,6 +572,7 @@ fn every_answer_is_the_same_for_every_number_of_threads() {
             .iter()
             .map(|p| numbers(&p["x"]))
             .collect();
+        let bits = |values: &[f64]| -> Vec<u64> { values.iter().map(|v| v.to_bits()).collect() };
         let answers: Vec<_> = [1, 2, 4]
             .into_iter()
             .map(|threads| {
@@ -483,25 +581,85 @@ fn every_answer_is_the_same_for_every_number_of_threads() {
                     .residuals(&points)
                     .unwrap()
                     .iter()
-                    .map(|r| r.values.iter().map(|v| v.to_bits()).collect())
+                    .map(|r| bits(&r.values))
                     .collect();
-                let jacobian: Vec<u64> = problem
-                    .optimizer_jacobian(&points[0])
+                let optimizer = bits(&problem.optimizer_jacobian(&points[0]).unwrap());
+                let jacobian = bits(
+                    &problem
+                        .jacobian(&points[0], None, JacobianOf::Auto)
+                        .unwrap()
+                        .values,
+                );
+                let evaluation: Vec<Vec<u64>> = problem
+                    .evaluate(&points[0])
                     .unwrap()
                     .iter()
-                    .map(|v| v.to_bits())
+                    .flat_map(|m| [bits(&m.predictions), bits(&m.simulated), bits(&m.weighted)])
                     .collect();
                 let curves: Vec<Vec<u64>> = problem
                     .curves(&points[0])
                     .unwrap()
                     .iter()
-                    .map(|c| c.y.iter().map(|v| v.to_bits()).collect())
+                    .map(|c| bits(&c.y))
                     .collect();
-                (residuals, jacobian, curves)
+                let subjects: Vec<Vec<u64>> = if name == "toy_decay" {
+                    subjects(&problem, &points[1], &[1.0, 2.0])
+                        .iter()
+                        .map(|(p, _)| bits(&p[0]))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                (residuals, optimizer, jacobian, evaluation, curves, subjects)
             })
             .collect();
         assert!(answers.windows(2).all(|w| w[0] == w[1]), "{name}");
     }
+}
+
+#[test]
+fn a_problem_derives_and_observes_at_once() {
+    // the Custom `peak` of `gap_observable_custom` with the rate `ke` a function of the host of
+    // its volume `V`, the parameter of the fit
+    let case = Case::read("gap_observable_custom");
+    let mut document = case.document();
+    document.groups[0].derived = Some(vec!["ke".to_string()]);
+    let inputs = case.models();
+    let built = build(&document, &inputs).unwrap();
+    let derived: Arc<Mutex<usize>> = Arc::default();
+    let counted = Arc::clone(&derived);
+    let problem = DocumentProblem::new(
+        &document,
+        &inputs,
+        loaded(&built.cost),
+        built.evaluation.as_ref().ok().map(loaded),
+        Some(2),
+        Some(Arc::new(observe)),
+        Some(Arc::new(move |question: &DeriveQuestion| {
+            *counted.lock().unwrap() += question.points.len();
+            Ok(HostDerived {
+                values: question
+                    .points
+                    .iter()
+                    .map(|p| vec![0.02 * p.values["V"]])
+                    .collect(),
+                errors: Vec::new(),
+            })
+        })),
+    )
+    .unwrap();
+    let plain = problem_of(&case, 2).unwrap();
+    // the second point, the first is the optimum of the data
+    let x = numbers(&case.problem()["points"][1]["x"]);
+    let derived_rows = problem
+        .residuals(std::slice::from_ref(&x))
+        .unwrap()
+        .remove(0);
+    let plain_rows = plain.residuals(std::slice::from_ref(&x)).unwrap().remove(0);
+    assert!(!derived_rows.failed);
+    assert!(derived_rows.values.iter().all(|v| v.is_finite()));
+    assert_ne!(derived_rows.values, plain_rows.values);
+    assert!(*derived.lock().unwrap() > 0);
 }
 
 #[test]
@@ -526,6 +684,50 @@ fn a_derived_value_which_cannot_be_set_is_a_gap() {
         found
             .iter()
             .any(|(code, message)| code == "derived" && message.contains("'nowhere'")),
+        "{found:?}"
+    );
+    // a target which a parameter of the fit writes in the group, and one which a change of
+    // the simulation sets after the start
+    let change = Case::read("change_form");
+    let change_inputs = change.models();
+    let gaps_of = |document: &sbmlsim_fitproblem::FitProblem,
+                   inputs: &[sbmlsim_fitproblem::ModelInput]|
+     -> Vec<(String, String)> {
+        build(document, inputs)
+            .err()
+            .map(|error| {
+                error
+                    .gaps
+                    .iter()
+                    .map(|g| (g.code.clone(), g.message.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut document = change.document();
+    document.groups[0].derived = Some(vec!["ke".to_string()]);
+    let found = gaps_of(&document, &change_inputs);
+    assert!(
+        found.iter().any(|(code, message)| code == "derived"
+            && message.contains("which the parameter 'ke' writes")),
+        "{found:?}"
+    );
+    let mut document = change.document();
+    document.groups[0].derived = Some(vec!["Aurine".to_string()]);
+    let found = gaps_of(&document, &change_inputs);
+    assert!(
+        found.iter().any(|(code, message)| code == "derived"
+            && message.contains("which a change of its simulation sets at the time 24")),
+        "{found:?}"
+    );
+    // a target which the simulation sets before the initialization
+    let noise = Case::read("likelihood_noise_parameter");
+    let mut document = noise.document();
+    document.groups[0].derived = Some(vec!["alpha".to_string()]);
+    let found = gaps_of(&document, &noise.models());
+    assert!(
+        found.iter().any(|(code, message)| code == "derived"
+            && message.contains("the derived change would replace that change")),
         "{found:?}"
     );
     // an external parameter without a derived value which reads it
@@ -553,4 +755,63 @@ fn a_fit_ask_tell_of_a_derived_value_is_refused() {
         sbmlsim_fit::Asking::open(opening, sbmlsim_fit::Settings::default(), Vec::new());
     let error = asking.ask().unwrap_err().to_string();
     assert!(error.contains("ask/tell"), "{error}");
+}
+
+#[test]
+fn the_curves_of_an_evaluation_which_is_no_request_are_the_ones_of_the_training_data() {
+    // the validation mapping `fm_at` of `kept_reductions` at a time of a value per simulation, which
+    // no curve of a request carries: every training mapping keeps its curve, from the request
+    // of the cost, and the validation mapping is refused with the reason of the evaluation
+    let case = Case::read("kept_reductions");
+    let mut document = case.document();
+    let at = document
+        .mappings
+        .iter()
+        .position(|m| m.mapping == "fm_at")
+        .unwrap();
+    document.mappings[at].kind = sbmlsim_fitproblem::document::Kind::Validation;
+    let mut text = serde_json::to_value(&document).unwrap();
+    text["groups"][0]["scan"]["observables"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter(|o| o["id"] == "urine_at")
+        .for_each(|o| o["formula"] = serde_json::json!("at(Aurine, pk.tmax)"));
+    let document: sbmlsim_fitproblem::FitProblem = serde_json::from_value(text).unwrap();
+    let inputs = case.models();
+    let built = build(&document, &inputs).unwrap();
+    assert!(built.evaluation.is_err(), "the evaluation is a request");
+    let problem = DocumentProblem::new(
+        &document,
+        &inputs,
+        loaded(&built.cost),
+        None,
+        Some(1),
+        None,
+        None,
+    )
+    .unwrap();
+    let x = numbers(&case.problem()["points"][0]["x"]);
+    let curves = problem.curves(&x).unwrap();
+    assert_eq!(curves.len(), document.mappings.len());
+    // the curves of the training data are the ones of the record, which has every mapping
+    let recorded = recorded_curves()["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["case"] == "kept_reductions")
+        .unwrap()["mappings"]
+        .clone();
+    for (k, curve) in curves.iter().enumerate() {
+        if k == at {
+            let reason = curve
+                .refused
+                .as_deref()
+                .expect("a refused validation curve");
+            assert!(reason.contains("the evaluation is no request"), "{reason}");
+            continue;
+        }
+        assert!(curve.refused.is_none(), "{k}: {:?}", curve.refused);
+        assert_eq!(curve.y, numbers(&recorded[k]["y"]), "{k}");
+    }
 }

@@ -2097,6 +2097,8 @@ impl Interpolated {
 #[cfg(feature = "native")]
 struct Shot<'a> {
     point: &'a Point,
+    /// The position of the condition of the point in the conditions of the fit.
+    condition: usize,
     values: &'a [f64],
 }
 
@@ -3098,8 +3100,12 @@ impl Problem {
         let values: Vec<Vec<f64>> = points.iter().map(|x| self.values(x)).collect();
         let mut shots: Vec<Shot<'_>> = Vec::with_capacity(values.len() * self.points.len());
         for values in &values {
-            for point in self.points.iter() {
-                shots.push(Shot { point, values });
+            for (condition, point) in self.points.iter().enumerate() {
+                shots.push(Shot {
+                    point,
+                    condition,
+                    values,
+                });
             }
         }
         let outputs = self.run(&shots)?;
@@ -3302,8 +3308,10 @@ impl Problem {
         let shots: Vec<Shot<'_>> = self
             .points
             .iter()
-            .map(|point| Shot {
+            .enumerate()
+            .map(|(condition, point)| Shot {
                 point,
+                condition,
                 values: &values,
             })
             .collect();
@@ -3554,8 +3562,10 @@ impl Problem {
         let shots: Vec<Shot<'_>> = self
             .points
             .iter()
-            .map(|point| Shot {
+            .enumerate()
+            .map(|(condition, point)| Shot {
                 point,
+                condition,
                 values: &values,
             })
             .collect();
@@ -3643,8 +3653,12 @@ impl Problem {
         let (steps, moved) = self.differences(x);
         let mut shots: Vec<Shot<'_>> = Vec::with_capacity(moved.len() * self.points.len());
         for values in &moved {
-            for point in self.points.iter() {
-                shots.push(Shot { point, values });
+            for (condition, point) in self.points.iter().enumerate() {
+                shots.push(Shot {
+                    point,
+                    condition,
+                    values,
+                });
             }
         }
         let outputs = self.run(&shots)?;
@@ -3763,11 +3777,7 @@ impl Problem {
             if point.derive.is_empty() {
                 continue;
             }
-            let condition = self
-                .points
-                .iter()
-                .position(|p| std::ptr::eq(p, point))
-                .expect("a shot of a condition of the problem");
+            let condition = shot.condition;
             let own = point.values(shot.values, &[]);
             points.push(crate::derive::point(
                 index,
@@ -4036,11 +4046,6 @@ fn resolve_dimension(
     })
 }
 
-/// Checks the derived values of a condition and gets its varying targets.
-///
-/// The varying targets of a condition are the parameters of the fit and then the targets of
-/// its derived values, which must be settable entities the parameters do not already set and
-/// which the condition must not name twice; a term reads a parameter of the fit.
 /// Checks the targets of the host of a condition ([`Condition::host`]) against its varying
 /// targets before them, the parameters and its derived values: a target of the host is set
 /// once and by the host alone.
@@ -4063,6 +4068,11 @@ fn check_host(at: usize, condition: &Condition, varying: &[String]) -> Result<()
     Ok(())
 }
 
+/// Checks the derived values of a condition and gets its varying targets.
+///
+/// The varying targets of a condition are the parameters of the fit and then the targets of
+/// its derived values, which must be settable entities the parameters do not already set and
+/// which the condition must not name twice; a term reads a parameter of the fit.
 fn check_derived(
     at: usize,
     condition: &Condition,

@@ -538,9 +538,9 @@ class DocumentProblem:
       of a likelihood and `offset`; `curves(x)`: per evaluated mapping the curve of a report
       over the output of the simulation of its group (`x`, `y`), or why it has none
       (`refused`).
-    - `subject_predictions(values, factors, indices=)`: the predictions of a subject whose
-      inputs are the ones of the simulations times `factors` (target to factor), the values of
-      the parameters in their units.
+    - `subject_predictions(subjects, targets, indices=)`: the predictions of subjects whose
+      inputs are the ones of the simulations times the factors of `targets`, one batch, the
+      values of the parameters in their units.
     - `analyses(request, fitted=)` and `fit(seed=, ...)`: the analyses and the fit of the
       document on the same problems, as `analyses` and `fit` of the module.
     """
@@ -625,17 +625,29 @@ class DocumentProblem:
 
     def subject_predictions(
         self,
-        values: Any,
-        factors: Mapping[str, float],
+        subjects: Any,
+        targets: Any,
         *,
         indices: list[int] | None = None,
-    ) -> tuple[list[list[float]], bool]:
-        """The predictions of a subject per mapping and whether its simulation failed."""
+    ) -> list[tuple[list[list[float]], bool]]:
+        """The predictions of subjects, one batch of the engine.
+
+        `subjects` are pairs of the values of the parameters (in their units) and the factors of
+        `targets` in their order; per subject and mapping its predictions and whether its
+        simulation failed. The problems of a set of targets and mappings are prepared once and
+        kept (`subject_problems`).
+        """
         return self._native.subject_predictions(
-            _point(values),
-            [(str(t), float(f)) for t, f in factors.items()],
+            [(_point(values), _point(factors)) for values, factors in subjects],
+            [str(t) for t in targets],
             indices=None if indices is None else [int(k) for k in indices],
         )
+
+    @property
+    def subject_problems(self) -> int:
+        """The number of the sets of targets and mappings whose subjects were prepared."""
+        n: int = self._native.subject_problems
+        return n
 
     def analyses(
         self, request: Mapping[str, Any], *, fitted: Any = None
