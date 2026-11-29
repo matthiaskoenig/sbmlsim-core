@@ -260,6 +260,7 @@ impl Plan {
                 model: Some(plan.models[simulation.model].id.clone()),
                 derived,
                 pinned: Vec::new(),
+                host: Vec::new(),
             });
         }
 
@@ -293,6 +294,8 @@ impl Plan {
                         noise_column,
                     }),
                     reduction: None,
+                    baseline: false,
+                    skip: Vec::new(),
                     dimension: None,
                 });
                 curves.len() - 1
@@ -359,6 +362,7 @@ impl Plan {
             jacobian: JacobianChoice::Auto,
             priors,
             prior_correlation: None,
+            loss: None,
         })
     }
 }
@@ -472,8 +476,8 @@ impl Plan {
     ///
     /// A simulation is exact only to the relative tolerance of its integrator, so the cost of
     /// a fit has a noise of about that size: a fit which tests neither its step nor the change
-    /// of its cost spends its last iterations chasing that noise and ends in
-    /// `NumericalNoProgress` instead of at a tolerance, and a tolerance below `1e-8`, the
+    /// of its cost spends its last iterations chasing that noise instead of ending at a
+    /// tolerance, and a tolerance below `1e-8`, the
     /// `ftol`, `xtol` and `gtol` of `scipy.optimize.least_squares`, only adds such steps.
     #[must_use]
     pub fn fit_tolerance(&self) -> f64 {

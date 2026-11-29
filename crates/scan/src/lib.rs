@@ -86,12 +86,12 @@ mod error;
 mod expand;
 mod fold;
 mod formula;
-mod host_observables;
 mod model;
 mod observables;
 mod pk;
 mod plan;
 mod plan_export;
+mod planning;
 mod reduce;
 mod references;
 mod request;
@@ -108,11 +108,11 @@ use crate::assemble::{PointOutput, interpolated};
 use crate::fold::Fold;
 use crate::observables::{Graph, Observation, PointRun};
 use crate::reduce::Val;
-use crate::requests::{base_request, output_columns as columns_of};
+use crate::requests::output_columns as columns_of;
 
 pub use error::{PointError, PointErrorKind, STEADY_STATE_FLAG, ScanError, ScanErrorKind};
 pub use expand::{CORE_MAX_CHUNK, Expanded, PointValues, RESERVED};
-pub use host_observables::{HostError, HostObservables, HostObserved, HostPoint};
+pub use formula::{CompiledFormula, unescaped};
 pub use model::{ModelInfo, TargetKind};
 pub use plan::{
     Assigned, Assignment, OutputMode, Plan, PlanEvent, STEADY_STATE, SteadyStatePlan, TIME_RTOL,
@@ -122,6 +122,10 @@ pub use plan_export::{
     AssignmentDocument, CompiledPlan, CompiledPlans, EventDocument, PLAN_CONTRACT, PlanDocument,
     PlanRequest, SteadyStateDocument, TargetValues, compile_plans,
 };
+pub use planning::{
+    CompiledObservable, CompiledObservables, ObservableKind, ReducedParts, compile_observables,
+    reduced_parts, scan_points,
+};
 pub use references::{
     REFERENCES_CONTRACT, Reference, ReferencesRequest, references_of, references_request,
 };
@@ -130,11 +134,12 @@ pub use request::{
     SCAN_CONTRACT, ScanDefinition, ScanRequest, SimulationDefinition, SteadyStateDefinition, Time,
     Value, Values,
 };
-pub use requests::{output_columns, run_selections};
+pub use requests::{base_request, output_columns, run_selections};
 pub use result::{
     Block, Coord, CoordValues, FailedPoint, Layout, MAX_ERRORS, RESULT_CONTRACT, ScanResult, Size,
     Variable,
 };
+pub use sbmlsim_abi::{HostError, HostObservables, HostObserved, HostPoint};
 
 /// What the scan asks of its host next.
 #[derive(Debug, Clone, PartialEq)]

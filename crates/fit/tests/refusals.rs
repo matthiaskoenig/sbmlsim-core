@@ -40,12 +40,15 @@ fn curve() -> Curve {
         after_change: None,
         likelihood: None,
         reduction: None,
+        baseline: false,
+        skip: Vec::new(),
         dimension: None,
     }
 }
 
 fn definition() -> Definition {
     Definition {
+        loss: None,
         jacobian: Default::default(),
         priors: Vec::new(),
         prior_correlation: None,
@@ -379,6 +382,33 @@ fn a_curve_which_does_not_fit_its_condition_is_refused() {
                 ..curve()
             },
         ),
+        (
+            "skips rows and has no reduction, which reads the column at the rows of its times",
+            Curve {
+                skip: vec![1.0],
+                ..curve()
+            },
+        ),
+        (
+            "skips the rows at the time 0.5, which is the time of no row of its condition",
+            Curve {
+                times: Vec::new(),
+                values: vec![1.0],
+                reduction: Some(sbmlsim_fit::Reduction::Max { factor: 1.0 }),
+                skip: vec![0.5],
+                ..curve()
+            },
+        ),
+        (
+            "skips the rows at t = NaN, which is not finite",
+            Curve {
+                times: Vec::new(),
+                values: vec![1.0],
+                reduction: Some(sbmlsim_fit::Reduction::Max { factor: 1.0 }),
+                skip: vec![f64::NAN],
+                ..curve()
+            },
+        ),
     ];
     for (fault, curve) in cases {
         let refusal = refusal(Definition {
@@ -544,4 +574,53 @@ fn a_failed_condition_scores_a_point_of_an_infinite_standard_deviation_as_a_fail
     .unwrap();
 
     assert_eq!(problem.residuals(&[2.0]).unwrap(), vec![FAILED_RESIDUAL; 3]);
+}
+
+#[test]
+fn a_curve_to_its_baseline_subtracts_its_first_prediction() {
+    // the residuals of the baseline are the ones of the plain curve less the residual the
+    // first prediction would have against a measurement of zero
+    let plain = Problem::new(definition(), model(), 2).unwrap();
+    let to_baseline = Problem::new(
+        Definition {
+            curves: vec![Curve {
+                baseline: true,
+                skip: Vec::new(),
+                values: vec![0.0, -0.4, -0.6],
+                ..curve()
+            }],
+            ..definition()
+        },
+        model(),
+        2,
+    )
+    .unwrap();
+    let x = [0.7];
+    let a = plain.residuals(&x).unwrap();
+    let b = to_baseline.residuals(&x).unwrap();
+    let first = a[0] + 1.0;
+    for (row, (a, b)) in a.iter().zip(&b).enumerate() {
+        let shift = [1.0, 0.6, 0.4][row] - [0.0, -0.4, -0.6][row];
+        let want = (a + shift) - first;
+        assert!((b - want).abs() <= 1e-15, "row {row}: {b} != {want}");
+    }
+    assert_eq!(b[0], 0.0, "the first residual to the baseline is zero");
+}
+
+#[test]
+fn a_curve_to_its_baseline_of_a_likelihood_is_refused() {
+    let message = refusal(Definition {
+        curves: vec![Curve {
+            baseline: true,
+            skip: Vec::new(),
+            noise: Some(vec![1.0, 1.0, 1.0]),
+            likelihood: Some(sbmlsim_fit::Likelihood {
+                distribution: sbmlsim_fit::NoiseKind::Normal,
+                noise_column: None,
+            }),
+            ..curve()
+        }],
+        ..definition()
+    });
+    assert!(message.contains("a baseline and a likelihood"), "{message}");
 }

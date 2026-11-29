@@ -35,7 +35,9 @@ fn drive(mut asking: Asking) -> (Fit, usize) {
                 assert!(!simulations.is_empty());
                 asking.tell(simulate(&simulations)).unwrap();
             }
+            Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => return (fit, asks),
+            _ => unreachable!("an ask of a later release"),
         }
     }
 }
@@ -49,7 +51,7 @@ fn batch(settings: &Settings) -> Fit {
 /// The fit driven ask/tell, from the definition, which it resolves itself.
 fn asked(settings: &Settings) -> (Fit, usize) {
     let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
-    drive(Asking::open(opening, settings.clone()))
+    drive(Asking::open(opening, settings.clone(), Vec::new()))
 }
 
 fn assert_same(batch: &Fit, asked: &Fit) {
@@ -100,7 +102,8 @@ fn the_evolution_and_its_polish_asked_for_their_evaluations_are_the_ones_of_the_
     };
     let (fit, asks) = asked(&settings);
     assert_same(&batch(&settings), &fit);
-    assert!(fit.status.contains("polish"), "{}", fit.status);
+    assert!(fit.polish_status.is_some(), "{}", fit.status);
+    assert!(!fit.status.contains("polish"), "{}", fit.status);
     // a generation is one ask of all of its members
     assert!(asks >= 1 + 1 + 6, "{asks}");
 }
@@ -138,7 +141,7 @@ fn a_fit_of_a_resolved_problem_starts_where_it_is_told() {
 #[test]
 fn a_fit_which_is_stopped_answers_with_the_point_it_reached() {
     let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
-    let mut asking = Asking::open(opening, Settings::default());
+    let mut asking = Asking::open(opening, Settings::default(), Vec::new());
     let mut asks = 0;
     let fit = loop {
         match asking.ask().unwrap() {
@@ -149,7 +152,9 @@ fn a_fit_which_is_stopped_answers_with_the_point_it_reached() {
                 }
                 asking.tell(simulate(&simulations)).unwrap();
             }
+            Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => break fit,
+            _ => unreachable!("an ask of a later release"),
         }
     };
     assert_eq!(fit.status, "UserRequested");
@@ -159,7 +164,7 @@ fn a_fit_which_is_stopped_answers_with_the_point_it_reached() {
 /// A fit whose start is told, up to its first evaluation.
 fn at_the_first_evaluation() -> (Asking, Vec<Simulation>) {
     let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
-    let mut asking = Asking::open(opening, Settings::default());
+    let mut asking = Asking::open(opening, Settings::default(), Vec::new());
     let Ask::Simulate(start) = asking.ask().unwrap() else {
         panic!("the start is asked for first");
     };
@@ -194,13 +199,22 @@ fn a_failed_integration_is_a_point_the_fit_does_not_take() {
 }
 
 #[test]
-fn another_failure_of_the_engine_refuses_the_fit() {
+fn another_failure_of_the_engine_fails_its_run() {
+    // a failure of the engine which is no failed integration fails the run alone, as on the
+    // batch: the fit of one start answers with that run, failed with the error of the engine
     let (mut asking, first) = at_the_first_evaluation();
     let refused = first
         .iter()
         .map(|_| Err(EngineError::Request("refused".to_string())))
         .collect();
-    assert!(asking.tell(refused).is_err());
+    asking.tell(refused).unwrap();
+    let Ask::Done(fit) = asking.ask().unwrap() else {
+        panic!("the fit of its one run is done");
+    };
+    assert_eq!(fit.status, sbmlsim_fit::FAILED_RUN);
+    assert!(fit.cost.is_infinite());
+    let message = asking.messages()[0].as_deref().unwrap();
+    assert!(message.contains("refused"), "{message}");
 }
 
 #[test]
@@ -224,7 +238,7 @@ fn a_stopped_fit_of_an_optimizer_which_runs_again_from_its_start_keeps_its_steps
     };
     let (full, _) = asked(&settings);
     let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
-    let mut asking = Asking::open(opening, settings);
+    let mut asking = Asking::open(opening, settings, Vec::new());
     let mut asks = 0;
     let fit = loop {
         match asking.ask().unwrap() {
@@ -235,7 +249,9 @@ fn a_stopped_fit_of_an_optimizer_which_runs_again_from_its_start_keeps_its_steps
                     asking.stop();
                 }
             }
+            Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => break fit,
+            _ => unreachable!("an ask of a later release"),
         }
     };
     assert_eq!(fit.status, "UserRequested");

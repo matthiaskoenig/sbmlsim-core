@@ -519,8 +519,10 @@ fn the_cases_of_every_prior_are_fitted() {
         }
 
         // and the fit of all of them, whose objective is the negative log posterior at its
-        // optimum; the kink of the Laplace prior at its mode slows the joint fit, which ends
-        // close to the modes
+        // optimum; the kink of the Laplace prior at its mode slows the joint fit, and the trust
+        // region of scipy tests its step tolerance on every trial step, a rejected one as well,
+        // so the joint fit ends where the densities are flat around their modes: its cost is
+        // the one of the modes to 1e-4, and its values are within a few percent of them
         let answer = executor.fit(&settings, 1).expect("a fit");
         let posterior = executor.evaluate(&answer.x).unnorm_log_posterior();
         assert!(
@@ -529,10 +531,29 @@ fn the_cases_of_every_prior_are_fitted() {
             answer.objective,
             -posterior
         );
+        let point = |values: &[f64]| -> Vec<f64> {
+            full.parameters()
+                .iter()
+                .zip(values)
+                .map(|(parameter, value)| parameter.scale.to_search(*value))
+                .collect()
+        };
+        let at_modes: Vec<f64> = ids
+            .iter()
+            .zip(&answer.x)
+            .map(|(id, value)| modes.get(id).copied().unwrap_or(*value))
+            .collect();
+        let cost = full.cost(&point(&answer.x)).expect("the cost of the fit");
+        let cost_at_modes = full.cost(&point(&at_modes)).expect("the cost of the modes");
+        assert!(
+            cost <= cost_at_modes * (1.0 + 1e-4),
+            "{case}: the fit ends at the cost {cost} and the modes have {cost_at_modes} ({})",
+            answer.fit.status
+        );
         for (id, value) in ids.iter().zip(&answer.x) {
             if let Some(mode) = modes.get(id) {
                 assert!(
-                    (value - mode).abs() <= 1e-2 * mode.max(1.0),
+                    (value - mode).abs() <= 5e-2 * mode.max(1.0),
                     "{case}: '{id}' is fitted to {value} and its mode is {mode} ({})",
                     answer.fit.status
                 );

@@ -3,3 +3,6 @@ python/sbmlsim_core/web/sbmlsim-core.js -text
 
 # Embedded source templates must have reproducible bytes on every build host.
 crates/ode/templates/* text eol=lf
+
+# the models and records of the fit fixtures, whose bytes are hashed and compared
+testdata/fit/** -text

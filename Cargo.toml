@@ -25,6 +25,7 @@ members = [
     "crates/units",
     "crates/timecourse",
     "crates/scan",
+    "crates/fitproblem",
     "crates/cli",
     "crates/plot",
     "crates/plot-wasm",
@@ -43,7 +44,7 @@ repository = "https://github.com/matthiaskoenig/sbmlsim-core"
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 # every number of a request, a description or a result is read back as the double it was
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 thiserror = "2"
 roxmltree = "0.20"
 

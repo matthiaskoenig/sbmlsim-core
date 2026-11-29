@@ -68,6 +68,7 @@ fn condition() -> Condition {
             form: None,
         }],
         pinned: Vec::new(),
+        host: Vec::new(),
     }
 }
 
@@ -75,6 +76,7 @@ fn condition() -> Condition {
 fn definition(start: f64) -> Definition {
     let (times, values) = data(K);
     Definition {
+        loss: None,
         jacobian: Default::default(),
         priors: Vec::new(),
         prior_correlation: None,
@@ -96,6 +98,8 @@ fn definition(start: f64) -> Definition {
             after_change: None,
             likelihood: None,
             reduction: None,
+            baseline: false,
+            skip: Vec::new(),
             dimension: None,
         }],
     }

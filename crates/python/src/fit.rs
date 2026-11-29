@@ -80,14 +80,25 @@ impl FitProblem {
     }
 
     /// Where the jacobian of the problem comes from: `"sensitivities"`, one simulation per
-    /// condition with the forward sensitivities of the parameters, or
-    /// `"difference_quotient"`, `(parameters + 1)` simulations per condition.
+    /// condition with the forward sensitivities of the parameters, `"difference_quotient"`,
+    /// `(parameters + 1)` simulations per condition, or `"refused"` for a problem which has no
+    /// jacobian of the engine (`refused_jacobian`), whose `jacobian` raises and whose optimizer
+    /// takes the difference quotients of its residuals (`optimizer_jacobian`).
     #[getter]
     fn jacobian_of(&self) -> &'static str {
+        if self.problem.refused_jacobian().is_some() {
+            return "refused";
+        }
         match self.problem.jacobian_of() {
             sbmlsim_fit::JacobianChoice::DifferenceQuotient => "difference_quotient",
             _ => "sensitivities",
         }
+    }
+
+    /// Why the problem has no jacobian of the engine, `None` for one which has one.
+    #[getter]
+    fn refused_jacobian(&self) -> Option<String> {
+        self.problem.refused_jacobian().map(str::to_string)
     }
 
     /// The simulations the problem has run since it was built, over every call of
@@ -140,6 +151,25 @@ impl FitProblem {
     fn jacobian<'py>(&self, py: Python<'py>, x: Vec<f64>) -> PyResult<Bound<'py, PyArray2<f64>>> {
         let x = self.point(x)?;
         let values = py.detach(|| self.problem.jacobian(&x)).map_err(fit_error)?;
+        let shape = (self.problem.n_residuals(), self.problem.parameters().len());
+        let jacobian = numpy::ndarray::Array2::from_shape_vec(shape, values).map_err(|error| {
+            PyValueError::new_err(format!("the jacobian of the fit has no shape: {error}"))
+        })?;
+        Ok(PyArray2::from_owned_array(py, jacobian))
+    }
+
+    /// The jacobian an optimizer of the problem steps with at a point, `(n_residuals,
+    /// parameters)`: the jacobian of the problem, and the difference quotients of the residuals
+    /// of a problem which refuses it (`refused_jacobian`).
+    fn optimizer_jacobian<'py>(
+        &self,
+        py: Python<'py>,
+        x: Vec<f64>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let x = self.point(x)?;
+        let values = py
+            .detach(|| self.problem.optimizer_jacobian(&x))
+            .map_err(fit_error)?;
         let shape = (self.problem.n_residuals(), self.problem.parameters().len());
         let jacobian = numpy::ndarray::Array2::from_shape_vec(shape, values).map_err(|error| {
             PyValueError::new_err(format!("the jacobian of the fit has no shape: {error}"))

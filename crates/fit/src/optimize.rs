@@ -1,9 +1,10 @@
-//! The optimizers of a fit: the least squares of [basin] over a [`Problem`].
+//! The optimizers of a fit over its objective: the trust region reflective of scipy
+//! ([`crate::trf`]), the differential evolution of scipy with the least squares polish of its
+//! best member ([`crate::evolution`]) and the bounded Levenberg-Marquardt of [basin].
 //!
-//! A least squares optimizer asks for the residuals of a point of the search space and for
-//! their jacobian, which is what [`Problem`] answers out of one batch of the engine. The
-//! optimizers themselves are basin's: `TrustRegionReflective`, the `trf` of
-//! `scipy.optimize.least_squares` of sbmlsim, and the Levenberg-Marquardt of a box.
+//! An optimizer asks for the residuals of points of the search space and, where the engine has
+//! one, for their jacobian, which is what [`Problem`] answers out of one batch of the engine;
+//! [`minimize`] runs the same optimizers over any [`Objective`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,29 +14,33 @@ use std::time::{Duration, Instant};
 #[cfg(feature = "native")]
 use basin::{
     ApplicationStop, BoxBounds, ConstraintDescription, ConstraintSet, ConstraintSolveError,
-    Constraints, CostFunction, DenseMatrix, Executor, Jacobian, PopulationProgress, Residual,
+    Constraints, CostFunction, DenseMatrix, Executor, Jacobian, Residual,
 };
 
 use serde::{Deserialize, Serialize};
 
-use crate::problem::{FitError, Problem};
+use crate::loss::Loss;
+use crate::objective::Objective;
+use crate::problem::FitError;
+#[cfg(feature = "native")]
+use crate::problem::Problem;
+use crate::scaling::XScale;
 
 /// The initial radius of the scaled trust region of a fit, `None` for the one the optimizer
 /// takes by itself.
 ///
-/// basin takes `||x / sqrt(v)||` for it, which is the radius of scipy, and substitutes one
-/// where that is zero. A start which is not zero but next to it collapses the radius instead:
-/// the optimum of a parameter which is 1 on a logarithmic scale is `x = 1e-16`, the first
-/// step of a fit which starts there is 1e-16 of the parameter, which is below the rounding of
-/// the start, and the fit ends where it began (`NumericalNoProgress` after no iteration). A
-/// profile of another parameter re-fits exactly such a start, so its points next to the
-/// optimum would carry the cost of the optimum and the interval of the profile would be too
-/// narrow by a quarter.
+/// scipy takes `||x / sqrt(v)||` for it, and one where that is zero. A start which is not zero
+/// but next to it collapses the radius instead: the optimum of a parameter which is 1 on a
+/// logarithmic scale is `x = 1e-16`, the first step of a fit which starts there is 1e-16 of the
+/// parameter, which is below the rounding of the start, and the fit ends where it began. A
+/// profile of another parameter re-fits exactly such a start, so its points next to the optimum
+/// would carry the cost of the optimum and the interval of the profile would be too narrow by a
+/// quarter.
 ///
-/// A start whose norm is 1e-6 of the box of the parameters or less takes the radius a start
-/// of zero takes, which is one: the radius is the one of the space the bounds scale, where
-/// one is about half of the box, whatever the parameters measure. A bound which is not finite
-/// spans nothing a start can be measured against, so the box is the one of the finite bounds.
+/// A start whose norm is 1e-6 of the box of the parameters or less takes the radius a start of
+/// zero takes, which is one: the radius is the one of the space the bounds scale, where one is
+/// about half of the box, whatever the parameters measure. A bound which is not finite spans
+/// nothing a start can be measured against, so the box is the one of the finite bounds.
 pub(crate) fn radius(start: &[f64], lower: &[f64], upper: &[f64]) -> Option<f64> {
     let norm = start.iter().map(|value| value * value).sum::<f64>().sqrt();
     let span = lower
@@ -45,26 +50,6 @@ pub(crate) fn radius(start: &[f64], lower: &[f64], upper: &[f64]) -> Option<f64>
         .fold(1.0_f64, |most, bound| most.max(bound.abs()));
     (norm <= 1e-6 * span).then_some(1.0)
 }
-
-/// The trust region reflective of the settings, which starts at `$start` in the box of
-/// `$lower` and `$upper`: the optimizer of [`Algorithm::TrustRegion`], of the batch and of a
-/// host which is asked for its evaluations ([`crate::Asking`]) alike.
-macro_rules! trust_region {
-    ($settings:expr, $start:expr, $lower:expr, $upper:expr) => {{
-        let settings: &$crate::Settings = $settings;
-        let mut solver = basin::TrustRegionReflective::new()
-            .with_initial_radius($crate::optimize::radius($start, $lower, $upper));
-        if let Some(tolerance) = settings.gradient_tolerance {
-            solver = solver.with_absolute_scaled_gradient_tolerance(tolerance);
-        }
-        // the step and the cost are disabled by `None`, which is the default of the
-        // optimizer, while `None` for the gradient would disable its own default
-        solver
-            .with_relative_step_tolerance::<Vec<f64>, f64>(settings.step_tolerance)
-            .with_relative_cost_change_tolerance(settings.cost_tolerance)
-    }};
-}
-pub(crate) use trust_region;
 
 /// The bounded Levenberg-Marquardt of the settings, the optimizer of
 /// [`Algorithm::LevenbergMarquardt`].
@@ -81,53 +66,6 @@ macro_rules! levenberg_marquardt {
     }};
 }
 pub(crate) use levenberg_marquardt;
-
-/// The differential evolution of the settings of an evolution, the optimizer of
-/// [`Algorithm::DifferentialEvolution`], over a problem.
-///
-/// # Errors
-///
-/// A population of fewer than four members, and a parameter of a bound which is not finite.
-pub(crate) fn evolution(
-    evolution: &Evolution,
-    problem: &Problem,
-) -> Result<basin::De<f64>, FitError> {
-    if let Some(population) = evolution.population
-        && population < 4
-    {
-        return Err(FitError::Optimizer(format!(
-            "needs a population of four members or more, not {population}"
-        )));
-    }
-    // the population is drawn in the box of the search space, which a bound that is not
-    // finite there leaves without a size
-    let (lower, upper) = problem.bounds();
-    if let Some((parameter, (low, high))) = problem
-        .parameters()
-        .iter()
-        .zip(lower.iter().zip(&upper))
-        .find(|(_, (low, high))| !low.is_finite() || !high.is_finite())
-    {
-        return Err(FitError::Parameter {
-            id: parameter.id.clone(),
-            message: format!(
-                "is searched between {low} and {high}, and a differential evolution draws its \
-                 population in a box whose bounds are finite"
-            ),
-        });
-    }
-    let mut solver = basin::De::<f64>::new(evolution.seed);
-    if let Some(population) = evolution.population {
-        solver = solver.with_pop_size(population);
-    }
-    if let Some(f) = evolution.f {
-        solver = solver.with_f(f);
-    }
-    if let Some(cr) = evolution.cr {
-        solver = solver.with_cr(cr);
-    }
-    Ok(solver)
-}
 
 /// A flag which stops a fit at its next iteration.
 ///
@@ -160,38 +98,79 @@ impl Stop {
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Algorithm {
-    /// Trust region reflective, the `trf` of `scipy.optimize.least_squares`, which keeps its
-    /// steps inside the bounds by reflecting them.
+    /// Trust region reflective, the `trf` of `scipy.optimize.least_squares`,
+    /// which keeps its steps inside the bounds by reflecting them.
     #[default]
     TrustRegion,
-    /// The Levenberg-Marquardt of a box, which solves a damped normal equation per step.
+    /// The Levenberg-Marquardt of a box of basin, which solves a damped normal equation per
+    /// step. It reads the tolerances, the iterations and the time alone, and settings of the
+    /// trust region (`loss`, `f_scale`, `x_scale`, `diff_step`, `max_evaluations`) are refused.
     LevenbergMarquardt,
-    /// The differential evolution of Storn and Price (`DE/rand/1/bin`), the global search of
-    /// a fit whose optimum is unknown: a generation of its population is one batch of the
-    /// engine, and none of its members needs a derivative.
+    /// The differential evolution of `scipy.optimize.differential_evolution` (`best1bin`,
+    /// `updating="deferred"`), the global search of a fit whose optimum
+    /// is unknown: a generation of its population is one batch of the engine, and none of its
+    /// members needs a derivative. It minimizes the least squares of its members, so a robust
+    /// `loss` is refused.
     DifferentialEvolution(Evolution),
 }
 
-/// The population of a differential evolution and how it is drawn.
+/// The range of the factor of the mutation of scipy, which a generation draws its factor from.
+fn dither() -> [f64; 2] {
+    [0.5, 1.0]
+}
+
+/// The `tol` of scipy's differential evolution.
+fn tol() -> f64 {
+    0.01
+}
+
+/// The population of a differential evolution and how it is drawn and stops.
 ///
-/// The defaults are basin's: a population of `max(4, 10 * parameters)`, the factor of the
-/// mutation dithered between 0.5 and 1.0 per generation and a crossover of 0.9, which are the
-/// ones of `scipy.optimize.differential_evolution` as well.
+/// The defaults are the ones of `scipy.optimize.differential_evolution`: a population of
+/// `max(5, 15 * parameters)` members (`popsize` 15), the factor of the mutation dithered
+/// between 0.5 and 1.0 per generation, a crossover of 0.7 and the convergence of the standard
+/// deviation of the costs within `atol + tol * |mean|` of `tol` 0.01 and `atol` 0.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Evolution {
-    /// The seed of the population, which repeats a run bit for bit.
+    /// The seed of the population, which repeats a run bit for bit; the run `k` of a fit of
+    /// several runs draws from the stream of the seed advanced by `k * 2^96` draws.
     pub seed: u64,
-    /// The members of the population, at least four; the default when it is absent.
+    /// The members of the population, at least four; `max(5, 15 * parameters)` when it is
+    /// absent.
     pub population: Option<usize>,
-    /// The factor of the mutation, which fixes it instead of dithering it.
+    /// The factor of the mutation, which fixes it instead of dithering it, in scipy's
+    /// `[0, 2)`.
     pub f: Option<f64>,
-    /// The probability of the crossover.
+    /// The range a dithered factor of the mutation is drawn from per generation, `[0.5, 1]`
+    /// by default, the `mutation=(0.5, 1)` of scipy, both ends in `[0, 2)`.
+    #[serde(skip_serializing_if = "is_default_dither")]
+    pub dither: [f64; 2],
+    /// The probability of the crossover, 0.7 when it is absent, the `recombination` of scipy.
     pub cr: Option<f64>,
-    /// Whether a least squares optimizer sharpens the best member at the end, as the
-    /// `polish` of `scipy.optimize.differential_evolution`: a differential evolution finds
-    /// the valley of the optimum and a gradient finds its bottom.
+    /// The relative tolerance of the convergence of the population, the `tol` of scipy.
+    #[serde(skip_serializing_if = "is_default_tol")]
+    pub tol: f64,
+    /// The absolute tolerance of the convergence of the population, the `atol` of scipy.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub atol: f64,
+    /// Whether a least squares optimizer sharpens the best member at the end, the
+    /// `polish="least_squares"` of sbmlsim: the trust region of [`Settings`] from the best
+    /// member, whose optimum replaces it when its cost is lower and the trust region
+    /// converged, as scipy keeps a polish.
     pub polish: bool,
+}
+
+fn is_default_dither(dither: &[f64; 2]) -> bool {
+    *dither == self::dither()
+}
+
+fn is_default_tol(value: &f64) -> bool {
+    *value == tol()
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
 }
 
 impl Default for Evolution {
@@ -200,40 +179,88 @@ impl Default for Evolution {
             seed: 0,
             population: None,
             f: None,
+            dither: dither(),
             cr: None,
+            tol: tol(),
+            atol: 0.0,
             polish: true,
         }
     }
 }
 
+/// The `f_scale` of scipy, one.
+fn one() -> f64 {
+    1.0
+}
+
+fn is_one(value: &f64) -> bool {
+    *value == 1.0
+}
+
+fn is_linear(loss: &Loss) -> bool {
+    *loss == Loss::Linear
+}
+
+fn is_unscaled(scale: &XScale) -> bool {
+    scale.is_one()
+}
+
 /// What an optimizer may spend and when it stops.
+///
+/// The fields of the least squares are the arguments of `scipy.optimize.least_squares` of the
+/// same meaning, which the trust region reflective and the polish of an evolution read.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// The optimizer of the fit.
     pub algorithm: Algorithm,
-    /// The largest number of iterations.
+    /// The largest number of iterations: of the trust region and of the Levenberg-Marquardt,
+    /// and the generations of an evolution, the `maxiter` of scipy.
     pub max_iterations: u64,
-    /// The time the fit may take, after which the optimizer stops at its best point.
+    /// The time the fit may take, after which the optimizer stops at its best point; not
+    /// negative, and an infinite time is no limit.
     pub max_seconds: Option<f64>,
-    /// The tolerance of the scaled gradient a step converges at; the one of the optimizer
-    /// when it is absent.
+    /// The tolerance of the scaled gradient a step converges at, the `gtol` of scipy,
+    /// `||g * v||_inf < gtol`; 1e-8 when it is absent, zero for no test of the gradient.
     pub gradient_tolerance: Option<f64>,
-    /// The tolerance of the step a least squares run converges at, relative to the point it
-    /// steps from, the `xtol` of `scipy.optimize.least_squares`; no test of the step when it
-    /// is absent, which is the default of the optimizers.
+    /// The tolerance of the step a least squares run converges at, the `xtol` of scipy,
+    /// `||dx|| < xtol * (xtol + ||x||)`; no test of the step when it is absent, which is the
+    /// default of the optimizers.
     ///
     /// A simulation is exact only to the relative tolerance of its integrator, so the cost
     /// of a fit has a noise of about that size and a run without this tolerance spends its
-    /// last iterations chasing that noise: it ends in `NumericalNoProgress` instead of at a
-    /// step it calls small enough, which on the fits of the HCTZ model of sbmlsim is 2.3
-    /// times the evaluations of a run which stops at `1e-8`.
+    /// last iterations chasing that noise instead of ending at a step it calls small enough.
     pub step_tolerance: Option<f64>,
-    /// The tolerance of the change of the cost a least squares run converges at, relative to
-    /// the cost before the step, the `ftol` of `scipy.optimize.least_squares`; no test of the
-    /// cost when it is absent, which is the default of the optimizers. See
+    /// The tolerance of the change of the cost a least squares run converges at, the `ftol`
+    /// of scipy, `dF < ftol * F` with a ratio of the reductions above 0.25; no test of the cost
+    /// when it is absent, which is the default of the optimizers. See
     /// [`Settings::step_tolerance`] for what a run without either of them costs.
     pub cost_tolerance: Option<f64>,
+    /// The largest number of evaluations of the residuals of a trust region, the `max_nfev`
+    /// of scipy: 100 per parameter when it is absent; the points of a difference quotient are
+    /// not counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_evaluations: Option<u64>,
+    /// The robust loss of the trust region, the `loss` of scipy, which changes its steps and
+    /// not the residuals of the fit: the residuals and the cost a fit answers are its own.
+    /// The loss of the residuals themselves, sbmlsim's `loss_function`, is the `loss` of the
+    /// request.
+    #[serde(skip_serializing_if = "is_linear")]
+    pub loss: Loss,
+    /// The scale of the residuals of the robust loss, the `f_scale` of scipy.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub f_scale: f64,
+    /// The scale of the parameters of the trust region, the `x_scale` of scipy: a number, one
+    /// per parameter or `"jac"`; one when it is absent.
+    #[serde(skip_serializing_if = "is_unscaled")]
+    pub x_scale: XScale,
+    /// The relative step of the forward differences of the jacobian of the residuals, the
+    /// `diff_step` of scipy: the step of a parameter is `diff_step * sign(x) * |x|` (the sign
+    /// of zero is one), `sqrt(eps) * sign(x) * max(1, |x|)` where that is no step in floating
+    /// point, and reversed only where it would cross a bound it fits inside of; without it every
+    /// step is [`crate::DIFF_STEP`]` * sign(x) * max(1, |x|)`, see `scaling::forward_steps`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff_step: Option<f64>,
 }
 
 impl Default for Settings {
@@ -245,8 +272,37 @@ impl Default for Settings {
             gradient_tolerance: None,
             step_tolerance: None,
             cost_tolerance: None,
+            max_evaluations: None,
+            loss: Loss::Linear,
+            f_scale: 1.0,
+            x_scale: XScale::default(),
+            diff_step: None,
         }
     }
+}
+
+/// Where an optimizer ended over an [`Objective`], [`minimize`].
+#[derive(Clone, Debug)]
+pub struct Minimum {
+    /// The optimum in the space the optimizer searched.
+    pub x: Vec<f64>,
+    /// The residuals of the optimum.
+    pub residuals: Vec<f64>,
+    /// Half the sum of the squares of the residuals of the optimum.
+    pub cost: f64,
+    /// The iterations the optimizer took, the generations of an evolution and the
+    /// iterations of its polish.
+    pub iterations: u64,
+    /// The evaluations of the residuals it took.
+    pub evaluations: u64,
+    /// The jacobians it took.
+    pub jacobians: u64,
+    /// Why it stopped: one name of the statuses of the optimizer, of an evolution the one of
+    /// its population, which decides whether it converged (scipy's `success`).
+    pub status: String,
+    /// Why the polish of an evolution stopped, a status of the trust region; `None` without a
+    /// polish.
+    pub polish_status: Option<String>,
 }
 
 /// What a fit found.
@@ -268,13 +324,17 @@ pub struct Fit {
     pub evaluations: u64,
     /// The jacobians it took.
     pub jacobians: u64,
-    /// Why the optimizer stopped, its termination code.
+    /// Why the optimizer stopped, one name of its statuses: of an evolution the one of its
+    /// population (see [`crate::CONVERGED`]).
     pub status: String,
+    /// Why the polish of an evolution stopped, a status of the trust region; `None` without a
+    /// polish.
+    pub polish_status: Option<String>,
     /// The time the fit took.
     pub seconds: f64,
 }
 
-/// A [`Problem`] as a least squares problem of basin.
+/// A [`Problem`] as a least squares problem of basin, which its Levenberg-Marquardt fits.
 ///
 /// The residuals and their jacobian are the ones of the problem, so an evaluation of the
 /// optimizer is one batch of the engine and the jacobian of a step is one batch of
@@ -302,7 +362,7 @@ impl Jacobian for LeastSquares<'_> {
     type Jacobian = DenseMatrix;
 
     fn jacobian(&self, x: &Vec<f64>) -> Result<DenseMatrix, FitError> {
-        let values = self.problem.jacobian(x)?;
+        let values = self.problem.optimizer_jacobian(x)?;
         Ok(DenseMatrix::from_row_slice(
             self.problem.n_residuals(),
             self.problem.parameters().len(),
@@ -343,30 +403,530 @@ fn fault(error: ConstraintSolveError<FitError>) -> FitError {
     }
 }
 
+/// Why a driver of an optimizer halts it before its end: the caller stopped it, or its time
+/// ran out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Halt {
+    Stopped,
+    // the clock of a fit on the batch, which a module of a page has not
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    OutOfTime,
+}
+
+/// The status of a halted trust region.
+fn halted(halt: Halt) -> crate::trf::Status {
+    match halt {
+        Halt::Stopped => crate::trf::Status::Stopped,
+        Halt::OutOfTime => crate::trf::Status::MaxTime,
+    }
+}
+
+/// The trust region of the settings over the problem of its bounds.
+///
+/// # Errors
+///
+/// Settings the trust region refuses.
+fn trust_region(
+    settings: &Settings,
+    start: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+) -> Result<crate::trf::Trf, FitError> {
+    if start.len() != lower.len() {
+        return Err(FitError::Optimizer(format!(
+            "was started at {} values of the {} parameters of the fit",
+            start.len(),
+            lower.len()
+        )));
+    }
+    let config = crate::trf::Config::of(settings, lower, upper)?;
+    Ok(crate::trf::Trf::new(config, start))
+}
+
+/// The differential evolution of the settings over the box of the bounds, the run `run` of a
+/// fit; `names` are the parameters a refusal of a bound names.
+///
+/// # Errors
+///
+/// A population the evolution refuses, and a bound which is not finite.
+fn evolution(
+    evolution: &Evolution,
+    settings: &Settings,
+    names: &[String],
+    lower: &[f64],
+    upper: &[f64],
+    run: u64,
+) -> Result<crate::evolution::Evolution, FitError> {
+    // the population is drawn in the box of the search space, which a bound that is not
+    // finite there leaves without a size
+    if let Some((name, (low, high))) = names
+        .iter()
+        .zip(lower.iter().zip(upper))
+        .find(|(_, (low, high))| !low.is_finite() || !high.is_finite())
+    {
+        return Err(FitError::Parameter {
+            id: name.clone(),
+            message: format!(
+                "is searched between {low} and {high}, and a differential evolution draws its \
+                 population in a box whose bounds are finite"
+            ),
+        });
+    }
+    let config =
+        crate::evolution::Config::of(evolution, settings.max_iterations, lower, upper, run)?;
+    Ok(crate::evolution::Evolution::new(config))
+}
+
+/// The least squares of the settings with the trust region, the polish of an evolution: its
+/// iterations are not the generations of the evolution, the evaluations of least squares
+/// ([`Settings::max_evaluations`]) are its limit, as scipy's polish has.
+fn least_squares_of(settings: &Settings) -> Settings {
+    Settings {
+        algorithm: Algorithm::TrustRegion,
+        max_iterations: u64::MAX,
+        ..settings.clone()
+    }
+}
+
+/// The minimum of a trust region which ended.
+fn minimum_of(ended: crate::trf::Ended) -> Minimum {
+    Minimum {
+        cost: 0.5 * crate::loss::dot(&ended.residuals, &ended.residuals),
+        x: ended.x,
+        residuals: ended.residuals,
+        iterations: ended.iterations,
+        evaluations: ended.evaluations,
+        jacobians: ended.jacobians,
+        status: ended.status.name().to_string(),
+        polish_status: None,
+    }
+}
+
+/// Where a driver is.
+#[derive(Clone, Debug)]
+enum Phase {
+    /// A trust region runs, of a fit or of the polish of an evolution.
+    Trust(crate::trf::Trf),
+    /// An evolution runs, which a trust region polishes when it ends.
+    Evolving {
+        evolution: crate::evolution::Evolution,
+        polish: bool,
+    },
+    /// The trust region of the polish of the evolution which ended.
+    Polishing {
+        evolved: crate::evolution::Ended,
+        trf: crate::trf::Trf,
+    },
+    /// An evolution which ended without a polish, or whose polish was not kept, waits for the
+    /// residuals of its best member.
+    Residuals(Minimum),
+}
+
+/// The trust region or the differential evolution of a fit with its polish, run step by step.
+///
+/// [`Driver::advance`] runs the optimizer to its end, and an error of the objective (an
+/// evaluation a host has not given yet) leaves it after its last completed step: the next call
+/// runs that step again, which is how the fit on the batch and the fit of a host asked for its
+/// evaluations ([`crate::Asking`]) run the same arithmetic.
+#[derive(Clone, Debug)]
+pub(crate) struct Driver {
+    settings: Settings,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    phase: Phase,
+    /// Whether the driver evaluated its first point, before which it does not halt.
+    started: bool,
+}
+
+/// The objective an optimizer steps on: every residual which is not finite is
+/// [`crate::FAILED_RESIDUAL`], a failed evaluation of its point, as a failed integration is.
+///
+/// A prediction which has no value, e.g. the half-life of a `PK` analysis without a terminal
+/// phase or an observable of the host which answers `NaN`, is no residual an optimizer can step
+/// from: sbmlsim scores it as the failure of its point (`_sanitized` of
+/// `sbmlsim.fit.optimization`), so a run which starts there, or a member of a population which
+/// lands there, continues where scipy would refuse the start of the run.
+struct Finite<'a, O>(&'a mut O);
+
+impl<O: Objective> Objective for Finite<'_, O> {
+    type Error = O::Error;
+
+    fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Self::Error> {
+        let mut residuals = self.0.residuals(points)?;
+        for value in residuals.iter_mut().flatten() {
+            if !value.is_finite() {
+                *value = crate::FAILED_RESIDUAL;
+            }
+        }
+        Ok(residuals)
+    }
+
+    fn sensitive(&self) -> bool {
+        self.0.sensitive()
+    }
+
+    fn jacobian(&mut self, x: &[f64]) -> Result<Vec<f64>, Self::Error> {
+        self.0.jacobian(x)
+    }
+
+    fn completed(&mut self) {
+        self.0.completed();
+    }
+}
+
+impl Driver {
+    /// The optimizer of the settings from a point of the search space, the run `run` of a fit;
+    /// `names` are the parameters a refusal of a bound names.
+    ///
+    /// # Errors
+    ///
+    /// Settings the optimizer refuses, and the Levenberg-Marquardt, which is no optimizer of a
+    /// driver.
+    pub(crate) fn new(
+        settings: &Settings,
+        start: &[f64],
+        lower: &[f64],
+        upper: &[f64],
+        names: &[String],
+        run: u64,
+    ) -> Result<Driver, FitError> {
+        refuse_ignored(settings)?;
+        let phase = match settings.algorithm {
+            Algorithm::TrustRegion => Phase::Trust(trust_region(settings, start, lower, upper)?),
+            Algorithm::DifferentialEvolution(evolution) => Phase::Evolving {
+                evolution: self::evolution(&evolution, settings, names, lower, upper, run)?,
+                polish: evolution.polish,
+            },
+            Algorithm::LevenbergMarquardt => {
+                return Err(FitError::Optimizer(
+                    "is the Levenberg-Marquardt of basin, which runs over a problem of a fit \
+                     only"
+                        .to_string(),
+                ));
+            }
+        };
+        Ok(Driver {
+            settings: settings.clone(),
+            lower: lower.to_vec(),
+            upper: upper.to_vec(),
+            phase,
+            started: false,
+        })
+    }
+
+    /// Runs the optimizer to its end, halted where `halt` says so at the boundary of a step
+    /// after the first evaluation; [`Objective::completed`] is called after every completed
+    /// step.
+    ///
+    /// # Errors
+    ///
+    /// The errors of the objective, after which the driver is after its last completed step.
+    pub(crate) fn advance<O: Objective>(
+        &mut self,
+        objective: &mut O,
+        halt: &mut dyn FnMut() -> Option<Halt>,
+    ) -> Result<Minimum, O::Error> {
+        // a residual which is not finite is a failed evaluation of the point, see `Finite`
+        let objective = &mut Finite(objective);
+        loop {
+            if self.started
+                && let Some(halt) = halt()
+                && let Some(minimum) = self.halt(halt)
+            {
+                return Ok(minimum);
+            }
+            let next = match &mut self.phase {
+                Phase::Trust(trf) => match trf.step(objective)? {
+                    None => None,
+                    Some(ended) => return Ok(minimum_of(ended)),
+                },
+                Phase::Evolving { evolution, polish } => match evolution.step(objective)? {
+                    None => None,
+                    Some(evolved) if *polish => {
+                        let trf = trust_region(
+                            &least_squares_of(&self.settings),
+                            &evolved.x,
+                            &self.lower,
+                            &self.upper,
+                        )?;
+                        Some(Phase::Polishing { evolved, trf })
+                    }
+                    Some(evolved) => Some(Phase::Residuals(Minimum {
+                        status: evolved.status.name().to_string(),
+                        polish_status: None,
+                        x: evolved.x,
+                        residuals: Vec::new(),
+                        cost: evolved.cost,
+                        iterations: evolved.generations,
+                        evaluations: evolved.evaluations,
+                        jacobians: 0,
+                    })),
+                },
+                Phase::Polishing { evolved, trf } => match trf.step(objective)? {
+                    None => None,
+                    Some(polished) => {
+                        let minimum = polished_minimum(evolved, polished);
+                        if minimum.residuals.is_empty() {
+                            Some(Phase::Residuals(minimum))
+                        } else {
+                            return Ok(minimum);
+                        }
+                    }
+                },
+                Phase::Residuals(minimum) => {
+                    let residuals = objective
+                        .residuals(std::slice::from_ref(&minimum.x))?
+                        .remove(0);
+                    let mut minimum = minimum.clone();
+                    minimum.cost = 0.5 * crate::loss::dot(&residuals, &residuals);
+                    minimum.residuals = residuals;
+                    return Ok(minimum);
+                }
+            };
+            if let Some(next) = next {
+                self.phase = next;
+            }
+            self.started = true;
+            objective.completed();
+        }
+    }
+
+    /// Halts the optimizer where it is: the minimum it reached, or `None` before its first
+    /// evaluation and where the residuals of its end are still to be evaluated, which the next
+    /// [`Driver::advance`] evaluates (an evolution which is halted is not polished, and its
+    /// best member keeps no residuals of its own).
+    pub(crate) fn halt(&mut self, halt: Halt) -> Option<Minimum> {
+        let status = halted(halt);
+        let minimum = match &self.phase {
+            Phase::Trust(trf) => trf.stopped(status.clone()).map(minimum_of),
+            Phase::Evolving { evolution, .. } => evolution.stopped().map(|evolved| Minimum {
+                status: status.name().to_string(),
+                polish_status: None,
+                x: evolved.x,
+                residuals: Vec::new(),
+                cost: evolved.cost,
+                iterations: evolved.generations,
+                evaluations: evolved.evaluations,
+                jacobians: 0,
+            }),
+            Phase::Polishing { evolved, trf } => trf
+                .stopped(status)
+                .map(|polished| polished_minimum(evolved, polished)),
+            Phase::Residuals(_) => None,
+        }?;
+        if minimum.residuals.is_empty() {
+            self.phase = Phase::Residuals(minimum);
+            return None;
+        }
+        Some(minimum)
+    }
+}
+
+/// The end of an evolution and its polish: the polish where it converged to a lower cost, as
+/// scipy keeps one, else the best member, whose residuals are still to be evaluated. Its status
+/// is the one of the population, which decides whether it converged as scipy's `success`
+/// does, and the one of the polish is a field of its own.
+fn polished_minimum(evolved: &crate::evolution::Ended, polished: crate::trf::Ended) -> Minimum {
+    let cost = 0.5 * crate::loss::dot(&polished.residuals, &polished.residuals);
+    let kept = polished.status.success() && cost < evolved.cost;
+    Minimum {
+        x: if kept { polished.x } else { evolved.x.clone() },
+        residuals: if kept { polished.residuals } else { Vec::new() },
+        cost: if kept { cost } else { evolved.cost },
+        iterations: evolved.generations + polished.iterations,
+        evaluations: evolved.evaluations + polished.evaluations,
+        jacobians: polished.jacobians,
+        status: evolved.status.name().to_string(),
+        polish_status: Some(polished.status.name().to_string()),
+    }
+}
+
+/// Runs the optimizer of the settings over an objective from a point of the search space, in
+/// the box of `lower` and `upper` (a bound may be infinite but for an evolution): the trust
+/// region reflective of scipy, or the differential evolution with its polish. The run `run`
+/// of a fit of several runs draws the population of an evolution from its own stream.
+///
+/// The optimizers are the ones of a fit on the batch and of a fit asked for its evaluations,
+/// so an objective of a test runs the arithmetic of a fit without a model; the time of the
+/// settings is no limit here.
+///
+/// # Errors
+///
+/// The errors of the objective, settings the optimizer refuses, and the Levenberg-Marquardt,
+/// which is a fit of a [`Problem`] only.
+pub fn minimize<O: Objective>(
+    objective: &mut O,
+    settings: &Settings,
+    start: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    run: u64,
+) -> Result<Minimum, O::Error> {
+    let names: Vec<String> = (0..lower.len()).map(|k| format!("x{k}")).collect();
+    let mut driver = Driver::new(settings, start, lower, upper, &names, run)?;
+    driver.advance(objective, &mut || None)
+}
+
+/// The time a fit may take, `None` for a fit of no limit (an infinite time among them).
+#[cfg(feature = "native")]
+fn budget_of(settings: &Settings) -> Option<Duration> {
+    settings
+        .max_seconds
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+}
+
+/// Refuses the settings an optimizer would ignore, naming the field: the Levenberg-Marquardt
+/// of basin reads the tolerances, the iterations and the time alone, so a robust `loss`, an
+/// `f_scale`, an `x_scale`, a `diff_step` or a `max_evaluations` of it would be accepted and
+/// do nothing; a differential evolution minimizes the least squares of its members, so a
+/// robust `loss` would be minimized by its polish alone, which would compare a robust cost
+/// with the linear costs of the population.
+///
+/// # Errors
+///
+/// The first such field of the settings.
+fn refuse_ignored(settings: &Settings) -> Result<(), FitError> {
+    let ignored = match settings.algorithm {
+        Algorithm::LevenbergMarquardt => {
+            if settings.loss != Loss::Linear {
+                Some("loss")
+            } else if settings.f_scale != 1.0 {
+                Some("f_scale")
+            } else if !settings.x_scale.is_one() {
+                Some("x_scale")
+            } else if settings.diff_step.is_some() {
+                Some("diff_step")
+            } else if settings.max_evaluations.is_some() {
+                Some("max_evaluations")
+            } else {
+                None
+            }
+            .map(|field| (field, "the Levenberg-Marquardt, which reads the tolerances, the iterations and the time alone"))
+        }
+        Algorithm::DifferentialEvolution(_) => (settings.loss != Loss::Linear).then_some((
+            "loss",
+            "a differential evolution, which minimizes the least squares of its members",
+        )),
+        Algorithm::TrustRegion => None,
+    };
+    match ignored {
+        Some((field, optimizer)) => Err(FitError::Optimizer(format!(
+            "has a {field}, which {optimizer} would ignore; only the trust region reads it"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Checks the settings of an optimizer against a problem before a run of it starts: what the
+/// trust region or the differential evolution refuse (a bound which is not finite of an
+/// evolution, a population, a scale, a tolerance or a time out of its range) and what an
+/// optimizer would ignore, so that a fit is refused when it is built and not when its first run
+/// starts.
+///
+/// # Errors
+///
+/// What [`Driver::new`] refuses.
+pub(crate) fn check(
+    settings: &Settings,
+    problem: &crate::problem::Problem,
+) -> Result<(), FitError> {
+    refuse_ignored(settings)?;
+    if let Some(seconds) = settings.max_seconds
+        && (seconds.is_nan() || seconds < 0.0)
+    {
+        return Err(FitError::Optimizer(format!(
+            "has the max_seconds {seconds}, and a time is not negative"
+        )));
+    }
+    if settings.algorithm == Algorithm::LevenbergMarquardt {
+        return Ok(());
+    }
+    let (lower, upper) = problem.bounds();
+    let names: Vec<String> = problem.parameters().iter().map(|p| p.id.clone()).collect();
+    Driver::new(settings, &problem.start(), &lower, &upper, &names, 0).map(|_| ())
+}
+
 /// Runs the optimizer of the settings over the problem, from a point of the search space.
 ///
 /// The point is the start of the parameters of the problem for a fit, the best member of a
 /// population for the polish of an evolution and the optimum of a fit for a step of a profile.
+/// `index` is the run of a fit of several, whose evolution draws from a stream of its own.
 #[cfg(feature = "native")]
 pub(crate) fn run(
     problem: &Problem,
     settings: &Settings,
     from: &[f64],
     stop: &Stop,
+    index: u64,
 ) -> Result<Fit, FitError> {
+    refuse_ignored(settings)?;
     let (lower, upper) = problem.bounds();
-    let start: Vec<f64> = from.to_vec();
-    if start.len() != problem.parameters().len() {
+    // a parameter of equal bounds is evaluated at its value, which no optimizer searches, as
+    // scipy refuses them
+    if let Some(parameter) = problem
+        .parameters()
+        .iter()
+        .find(|parameter| parameter.lower == parameter.upper)
+    {
+        return Err(FitError::Parameter {
+            id: parameter.id.clone(),
+            message: format!(
+                "has the equal bounds [{}, {}], which no optimizer searches",
+                parameter.lower, parameter.upper
+            ),
+        });
+    }
+    if from.len() != problem.parameters().len() {
         return Err(FitError::Optimizer(format!(
             "was started at {} values of the {} parameters of the fit",
-            start.len(),
+            from.len(),
             problem.parameters().len()
         )));
     }
     let began = Instant::now();
-    // the time of a fit is the limit of the optimizer itself (`MaxTime`), the flag of a
-    // caller which stops it is one check per iteration
-    let budget = settings.max_seconds.map(Duration::from_secs_f64);
+    let budget = budget_of(settings);
+    let mut halt = || -> Option<Halt> {
+        if stop.stopped() {
+            Some(Halt::Stopped)
+        } else if budget.is_some_and(|budget| began.elapsed() >= budget) {
+            Some(Halt::OutOfTime)
+        } else {
+            None
+        }
+    };
+    let minimum = match settings.algorithm {
+        Algorithm::LevenbergMarquardt => levenberg_marquardt_run(problem, settings, from, stop)?,
+        _ => {
+            let names: Vec<String> = problem.parameters().iter().map(|p| p.id.clone()).collect();
+            let mut driver = Driver::new(settings, from, &lower, &upper, &names, index)?;
+            let mut objective = crate::objective::ProblemObjective { problem };
+            driver.advance(&mut objective, &mut halt)?
+        }
+    };
+    Ok(Fit {
+        values: problem.parameter_values(&minimum.x),
+        x: minimum.x,
+        cost: minimum.cost,
+        residuals: minimum.residuals,
+        iterations: minimum.iterations,
+        evaluations: minimum.evaluations,
+        jacobians: minimum.jacobians,
+        status: minimum.status,
+        polish_status: minimum.polish_status,
+        seconds: began.elapsed().as_secs_f64(),
+    })
+}
+
+/// The Levenberg-Marquardt of basin over the problem, from a point.
+#[cfg(feature = "native")]
+fn levenberg_marquardt_run(
+    problem: &Problem,
+    settings: &Settings,
+    from: &[f64],
+    stop: &Stop,
+) -> Result<Minimum, FitError> {
+    let (lower, upper) = problem.bounds();
+    let budget = budget_of(settings);
     let halt = {
         let stop = stop.clone();
         move || -> Option<ApplicationStop> {
@@ -374,106 +934,30 @@ pub(crate) fn run(
                 .then(|| ApplicationStop::new("the fit was stopped"))
         }
     };
-    // the two optimizers are two types, and their driver is the same five lines
-    macro_rules! drive {
-        ($solver:expr) => {{
-            let least_squares = LeastSquares {
-                problem,
-                lower: lower.clone(),
-                upper: upper.clone(),
-            };
-            let halt = halt.clone();
-            let mut executor = Executor::from_start(least_squares, $solver, start.clone())
-                .max_iter(settings.max_iterations)
-                .stop_when(move |_| halt());
-            if let Some(budget) = budget {
-                executor = executor.max_time(budget);
-            }
-            executor.run().map_err(fault)?
-        }};
-    }
-    let (mut x, mut iterations, mut counts, mut status) = match settings.algorithm {
-        Algorithm::TrustRegion => {
-            let solver = trust_region!(settings, &start, &lower, &upper);
-            let result = drive!(solver);
-            (
-                result.param().clone(),
-                result.iter(),
-                *result.state.counts(),
-                format!("{:?}", result.report.code()),
-            )
-        }
-        Algorithm::LevenbergMarquardt => {
-            let solver = levenberg_marquardt!(settings);
-            let result = drive!(solver);
-            (
-                result.param().clone(),
-                result.iter(),
-                *result.state.counts(),
-                format!("{:?}", result.report.code()),
-            )
-        }
-        Algorithm::DifferentialEvolution(evolution) => {
-            let solver = self::evolution(&evolution, problem)?;
-            // the generation of the population spreads over the threads of the engine, and
-            // every member of it fans its own conditions out on them; the executor of the
-            // run is built on a thread of the pool, as what it holds does not cross threads
-            let max_iterations = settings.max_iterations;
-            let result = problem
-                .install(move || {
-                    let least_squares = LeastSquares {
-                        problem,
-                        lower: lower.clone(),
-                        upper: upper.clone(),
-                    };
-                    let mut executor =
-                        Executor::new(least_squares, solver, PopulationProgress::empty())
-                            .max_iter(max_iterations)
-                            .stop_when(move |_| halt());
-                    if let Some(budget) = budget {
-                        executor = executor.max_time(budget);
-                    }
-                    executor.run()
-                })
-                .map_err(fault)?;
-            (
-                result.best_param().clone(),
-                result.iter(),
-                *result.state.counts(),
-                format!("{:?}", result.report.code()),
-            )
-        }
+    let least_squares = LeastSquares {
+        problem,
+        lower,
+        upper,
     };
-    // the polish of an evolution: a least squares optimizer from the best member it found
-    if let Algorithm::DifferentialEvolution(evolution) = settings.algorithm
-        && evolution.polish
-    {
-        let polished = run(
-            problem,
-            &Settings {
-                algorithm: Algorithm::TrustRegion,
-                ..settings.clone()
-            },
-            &x,
-            stop,
-        )?;
-        status = format!("{status}, polish {}", polished.status);
-        iterations += polished.iterations;
-        counts.cost_evals += polished.evaluations;
-        counts.residual_evals += polished.evaluations;
-        counts.jacobian_evals += polished.jacobians;
-        x = polished.x;
+    let mut executor =
+        Executor::from_start(least_squares, levenberg_marquardt!(settings), from.to_vec())
+            .max_iter(settings.max_iterations)
+            .stop_when(move |_| halt());
+    if let Some(budget) = budget {
+        executor = executor.max_time(budget);
     }
+    let result = executor.run().map_err(fault)?;
+    let counts = *result.state.counts();
+    let x = result.param().clone();
     let residuals = problem.residuals(&x)?;
-    Ok(Fit {
-        values: problem.parameter_values(&x),
-        cost: 0.5 * residuals.iter().map(|value| value * value).sum::<f64>(),
-        residuals,
+    Ok(Minimum {
+        cost: 0.5 * crate::loss::dot(&residuals, &residuals),
         x,
-        iterations,
+        residuals,
+        iterations: result.iter(),
         evaluations: counts.residual_evals.max(counts.cost_evals),
         jacobians: counts.jacobian_evals,
-        status,
-        seconds: began.elapsed().as_secs_f64(),
+        status: format!("{:?}", result.report.code()),
+        polish_status: None,
     })
 }

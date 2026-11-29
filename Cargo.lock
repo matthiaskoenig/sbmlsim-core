@@ -2724,11 +2724,33 @@ dependencies = [
  "sbmlsim-batch",
  "sbmlsim-compiler",
  "sbmlsim-host",
+ "sbmlsim-sensitivity",
+ "sbmlsim-stats",
  "sbmlsim-timecourse",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "wat",
+]
+
+[[package]]
+name = "sbmlsim-fitproblem"
+version = "0.47.0"
+dependencies = [
+ "libm",
+ "sbmlsim-abi",
+ "sbmlsim-compiler",
+ "sbmlsim-fit",
+ "sbmlsim-fitproblem",
+ "sbmlsim-host",
+ "sbmlsim-petab",
+ "sbmlsim-sampling",
+ "sbmlsim-sbml",
+ "sbmlsim-scan",
+ "sbmlsim-stats",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2835,6 +2857,7 @@ dependencies = [
  "sbmlsim-chaos",
  "sbmlsim-compiler",
  "sbmlsim-fit",
+ "sbmlsim-fitproblem",
  "sbmlsim-host",
  "sbmlsim-ode",
  "sbmlsim-petab",
@@ -2886,6 +2909,7 @@ dependencies = [
 name = "sbmlsim-scan"
 version = "0.47.0"
 dependencies = [
+ "libm",
  "pkpdutils-core",
  "sbmlsim-abi",
  "sbmlsim-compiler",
@@ -2943,6 +2967,7 @@ dependencies = [
  "sbmlsim-chaos",
  "sbmlsim-compiler",
  "sbmlsim-fit",
+ "sbmlsim-fitproblem",
  "sbmlsim-ode",
  "sbmlsim-petab",
  "sbmlsim-sampling",

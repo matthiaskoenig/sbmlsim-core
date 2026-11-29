@@ -19,13 +19,13 @@ use sbmlsim_units::Registry;
 
 use crate::derive::{Units, at_times, quantity_of, value_at_ones};
 use crate::error::ScanError;
-use crate::host_observables::{HostObservables, HostObserved, HostPoint};
 use crate::model::ModelInfo;
 use crate::pk::{self, DoseSpec, KernelUnit, PkNode, PkPoint};
 use crate::plan::{Plan, time_tolerance};
 use crate::reduce::{self, Reduced, Times, Val};
 use crate::request::{Dose, Observable};
 use crate::text;
+use sbmlsim_abi::{HostObservables, HostObserved, HostPoint};
 
 /// The time.
 const TIME: &str = "time";

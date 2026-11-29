@@ -1,0 +1,53 @@
+{
+  "comment": "What becomes of every case of the gaps of sbmlsim 0.57 (testdata/fit/gap_*.json) in the planner of a fit: closed (its residuals are the ones of python), or refused by the codes of its gaps in the words of sbmlsim. Read by the tests of the crate, of python and of JavaScript.",
+  "closed": [
+    "gap_change_value",
+    "gap_change_value_parameter",
+    "gap_derived",
+    "gap_kept_change_times",
+    "gap_kept_noise_model",
+    "gap_kept_observable_model",
+    "gap_kept_placeholder_rows",
+    "gap_kept_shifted_change",
+    "gap_kept_value_per_simulation",
+    "gap_kept_value_per_simulation_coarse",
+    "gap_loss_function",
+    "gap_objective_placeholder",
+    "gap_objective_prior_cauchy",
+    "gap_objective_prior_chisquare",
+    "gap_objective_prior_exponential",
+    "gap_objective_prior_kind",
+    "gap_objective_prior_rayleigh",
+    "gap_objective_prior_support",
+    "gap_objective_prior_unit",
+    "gap_objective_prior_unit_chisquare",
+    "gap_objective_prior_unit_inside",
+    "gap_observable_custom",
+    "gap_observable_custom_timecourse",
+    "gap_observable_fitted_dose",
+    "gap_observable_fitted_dose_parameters",
+    "gap_observable_reduction",
+    "gap_observable_two_reductions",
+    "gap_observable_x",
+    "gap_parameter_bounds",
+    "gap_parameter_equal_bounds",
+    "gap_parameter_value_change",
+    "gap_parameter_value_fold",
+    "gap_parameter_value_redose",
+    "gap_parameter_value_steady_state",
+    "gap_parameter_value_steady_state_product",
+    "gap_parameter_versions",
+    "gap_residual"
+  ],
+  "refused": {
+    "gap_objective_log_measurement": [
+      "objective"
+    ],
+    "gap_weights": [
+      "weights"
+    ],
+    "gap_weights_nan": [
+      "weights"
+    ]
+  }
+}

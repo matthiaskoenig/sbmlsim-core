@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sbmlsim_abi::{EngineError, Output, SimulationRequest, SimulationResult};
+use sbmlsim_abi::{
+    EngineError, HostObservables, HostObserved, HostPoint, Output, SimulationRequest,
+    SimulationResult,
+};
 #[cfg(feature = "native")]
 use sbmlsim_batch::{BatchError, PointFailure, Workers};
 #[cfg(feature = "native")]
@@ -13,6 +16,10 @@ use sbmlsim_host::{LoadedModel, NativeInstance, PreparedSimulation};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::derive::Derive;
+#[cfg(feature = "native")]
+use crate::derive::NO_DERIVE;
+use crate::loss::ResidualLoss;
 use crate::reduction::{Column, Reduction};
 
 /// The residual of a point whose simulation failed, the one sbmlsim scores a failed
@@ -153,6 +160,21 @@ pub enum Scale {
     Log,
     /// The decadic logarithm of the value, which has to be positive.
     Log10,
+}
+
+impl JacobianChoice {
+    /// The choice a problem resolves this one to, [`JacobianChoice::Sensitivities`] or
+    /// [`JacobianChoice::DifferenceQuotient`]: `Auto` is the differences today, see
+    /// [`JacobianChoice::Auto`]. Every refusal of a choice reads the resolved one.
+    #[must_use]
+    pub fn resolved(self) -> JacobianChoice {
+        match self {
+            JacobianChoice::Sensitivities => JacobianChoice::Sensitivities,
+            JacobianChoice::Auto | JacobianChoice::DifferenceQuotient => {
+                JacobianChoice::DifferenceQuotient
+            }
+        }
+    }
 }
 
 impl Scale {
@@ -483,11 +505,14 @@ fn deviation_slope(deviation: f64, scale: f64) -> f64 {
 /// The cost of a fit therefore carries `c / 2` per prior, a constant of the problem which the
 /// host subtracts; the engine never does.
 ///
-/// The row of a value outside the bounds, and of one whose density is zero, is `NaN`. That is
-/// no claim about the cost of such a point, as an infinite noise of a measurement is: the
-/// prior is not defined there, and a point of the search space an optimizer may take is
-/// inside the bounds of every parameter of the fit, which the bounds of its prior cover: a
-/// prior which does not cover them is refused when the fit is read.
+/// The row of a value outside the bounds is `NaN`. That is no claim about the cost of such a
+/// point, as an infinite noise of a measurement is: the prior is not defined there, and a
+/// point of the search space an optimizer may take is inside the bounds of every parameter of
+/// the fit, which the bounds of its prior cover: a prior which does not cover them is refused
+/// when the fit is read. The row of a value inside the bounds whose density is zero, e.g.
+/// outside the support of a uniform prior narrower than the bounds, is [`FAILED_RESIDUAL`],
+/// the penalty sbmlsim scores it with (`LIKELIHOOD_FAILURE_RESIDUAL`), which an optimizer
+/// walks out of, and its derivative is zero.
 #[derive(Clone, Debug)]
 pub struct Prior {
     /// The position of the parameter in [`Definition::parameters`].
@@ -525,18 +550,22 @@ impl Prior {
     /// the value, which the residuals and the jacobian of the fit share, so that a row and
     /// its derivative cannot drift apart.
     fn row_of(&self, value: f64) -> PriorRow {
-        // a value outside the bounds of the prior, `NaN` among them, is none of it, and so
-        // is one whose density is zero, e.g. outside the support of a uniform prior
-        let none = PriorRow {
-            residual: f64::NAN,
-            slope: 0.0,
-        };
+        // a value outside the bounds of the prior, `NaN` among them, is none of it
         if value.is_nan() || value < self.lower || value > self.upper {
-            return none;
+            return PriorRow {
+                residual: f64::NAN,
+                slope: 0.0,
+            };
         }
+        // a value inside them whose density is zero, e.g. outside the support of a uniform
+        // prior narrower than the bounds, is a point of the search the prior rules out: the
+        // penalty sbmlsim scores it with, which an optimizer walks out of
         let density = log_density(self.kind, &self.parameters, value);
         if !density.is_finite() {
-            return none;
+            return PriorRow {
+                residual: FAILED_RESIDUAL,
+                slope: 0.0,
+            };
         }
         let residual = (self.offset - 2.0 * (density - self.normalizer))
             .max(0.0)
@@ -829,6 +858,14 @@ pub struct Curve {
     /// The [`Curve::condition`] of a curve over a dimension is the first condition of its
     /// dimension.
     pub dimension: Option<Dimension>,
+    /// Whether the residuals are the ones to the baseline of the curve, the prediction of its
+    /// first measurement subtracted from every prediction, see
+    /// [`crate::CurveRequest::baseline`]; a curve of a likelihood and one over a dimension
+    /// carry none.
+    pub baseline: bool,
+    /// The times of the simulation whose rows the reduction of the curve skips, see
+    /// [`crate::CurveRequest::skip`]; every row when it is empty.
+    pub skip: Vec<f64>,
 }
 
 /// The points of a dimension of a scan, every one of them a condition, which a curve
@@ -902,6 +939,10 @@ pub struct Definition {
     /// The correlated priors of the fit, which are one multivariate normal of the scores of
     /// their values, see [`Correlation`].
     pub prior_correlation: Option<Correlation>,
+    /// The loss of the residuals of the curves of a least squares fit, sbmlsim's
+    /// `loss_function`: every residual of a curve is `sign(r) * sqrt(rho(r^2))` of the residual
+    /// `r` before it, see [`ResidualLoss`]; `None` for the residuals as they are.
+    pub loss: Option<ResidualLoss>,
 }
 
 /// One condition of a fit: its simulation and the values which follow the parameters.
@@ -918,6 +959,10 @@ pub struct Condition {
     /// The parameters of the fit whose targets the condition holds at a value of its own, see
     /// [`Pinned`]; empty for a condition every parameter reaches.
     pub pinned: Vec<Pinned>,
+    /// The targets whose values a function of the host derives from the parameters before
+    /// every simulation, see [`Problem::with_derive`]; empty for a condition the engine
+    /// simulates on its own.
+    pub host: Vec<String>,
 }
 
 /// A parameter of a fit whose target a condition holds at a value of its own.
@@ -951,8 +996,9 @@ pub struct Pinned {
 /// e.g. the product of two of them, carries a [`Form`], which gives its value and its partial
 /// derivatives: a fit of [`JacobianChoice::Sensitivities`] takes the sensitivity of the target
 /// and the chain rule over the terms and the derivatives of the form, and a fit of the
-/// differences moves it with the parameters it reads. The contract `fit/1` has no form, which
-/// is code of the host: a form is a value of a [`Definition`] in Rust.
+/// differences moves it with the parameters it reads. A form of the contract `fit/1` is an
+/// [`crate::Expression`] of the parameters ([`crate::DerivedRequest::expression`]); any other
+/// form is code of the host, a value of a [`Definition`] in Rust.
 #[derive(Clone, Debug)]
 pub struct Derived {
     /// The entity of the model the value is set on, a settable selection.
@@ -996,6 +1042,7 @@ impl From<SimulationRequest> for Condition {
             model: None,
             derived: Vec::new(),
             pinned: Vec::new(),
+            host: Vec::new(),
         }
     }
 }
@@ -1007,6 +1054,9 @@ impl Derived {
             sum + term.factor * parameters[term.parameter]
         });
         match &self.form {
+            // a value which is the form alone is its value, not `0 + value`, which is the
+            // value of a host bitwise also where it is `-0.0`
+            Some(form) if self.terms.is_empty() && self.constant == 0.0 => form.value(parameters),
             Some(form) => linear + form.value(parameters),
             None => linear,
         }
@@ -1048,6 +1098,14 @@ struct Resolved {
     /// The times of the measurements of a reduction which interpolates, in the time of the
     /// reduction ([`Reduction::At`]); empty for every other curve.
     grid: Vec<f64>,
+    /// Whether the residuals subtract the prediction of the first measurement, see
+    /// [`Curve::baseline`].
+    baseline: bool,
+    /// The times of the rows the reduction skips, see [`Curve::skip`].
+    skip: Vec<f64>,
+    /// The column of every argument of a [`Reduction::Formula`] in the table of the condition;
+    /// empty for every other curve.
+    arguments: Vec<usize>,
 }
 
 /// The noise model of a curve, with the column of its standard deviation resolved.
@@ -1098,14 +1156,42 @@ impl Resolved {
     /// The rows of the column of the curve in a table, with their times in the time of a
     /// reduction.
     fn column_of<'a>(&self, table: &'a SimulationResult, columns: usize, shift: f64) -> Column<'a> {
+        self.column_at(table, columns, shift, self.column)
+    }
+
+    /// The rows of a column of a table, with their times shifted.
+    fn column_at<'a>(
+        &self,
+        table: &'a SimulationResult,
+        columns: usize,
+        shift: f64,
+        column: usize,
+    ) -> Column<'a> {
         Column {
             times: (0..table.n_rows)
                 .map(|row| table.values[row * columns] + shift)
                 .collect(),
+            shift,
             values: &table.values,
             columns,
-            column: self.column,
+            column,
         }
+    }
+
+    /// The column of the argument `k` of a formula of the curve, with the times of the
+    /// reduction of the argument.
+    fn argument<'a>(
+        &self,
+        formula: &crate::FormulaReduction,
+        table: &'a SimulationResult,
+        columns: usize,
+        k: usize,
+    ) -> Column<'a> {
+        let shift = formula.arguments[k]
+            .reduction
+            .as_ref()
+            .map_or(0.0, Reduction::time_shift);
+        self.column_at(table, columns, shift, self.arguments[k])
     }
 
     /// What every measurement of the curve is compared with: the column at its row, or the
@@ -1120,20 +1206,49 @@ impl Resolved {
         table: &SimulationResult,
         columns: usize,
     ) -> Result<Vec<f64>, EngineError> {
-        match &self.reduction {
-            None => Ok(self
-                .rows
-                .iter()
-                .map(|row| table.values[row * columns + self.column])
-                .collect()),
-            Some(reduction) => reduction
+        let mut predictions = match &self.reduction {
+            Some(Reduction::Formula(formula)) => formula
                 .values(
-                    &self.column_of(table, columns, reduction.time_shift()),
+                    &|k| self.argument(formula, table, columns, k),
                     &self.grid,
                     self.values.len(),
                 )
-                .map_err(EngineError::Internal),
+                .map_err(EngineError::Internal)?,
+            None => self
+                .rows
+                .iter()
+                .map(|row| table.values[row * columns + self.column])
+                .collect(),
+            Some(Reduction::Pk(pk)) if pk.dose_column.is_some() => {
+                let shift = pk.time_shift;
+                let value = pk
+                    .dosed_value(
+                        &self.column_of(table, columns, shift),
+                        &self.column_at(table, columns, shift, self.arguments[0]),
+                    )
+                    .map_err(EngineError::Internal)?;
+                vec![value; self.values.len()]
+            }
+            Some(reduction) => {
+                let full = self.column_of(table, columns, reduction.time_shift());
+                match crate::reduction::Skipped::of(&full, &self.skip)
+                    .map_err(EngineError::Internal)?
+                {
+                    None => reduction.values(&full, &self.grid, self.values.len()),
+                    Some(kept) => reduction.values(&kept.column(), &self.grid, self.values.len()),
+                }
+                .map_err(EngineError::Internal)?
+            }
+        };
+        if self.baseline {
+            // the residuals to the baseline compare the change since the first measurement,
+            // `f - f[0]`, the first one subtracted from every one
+            let first = predictions[0];
+            for prediction in &mut predictions {
+                *prediction -= first;
+            }
         }
+        Ok(predictions)
     }
 
     /// The derivatives of the reduction of the curve in every varying target, `targets` per
@@ -1150,16 +1265,91 @@ impl Resolved {
         let Some(reduction) = &self.reduction else {
             return Ok(None);
         };
-        reduction
-            .derivatives(
-                &self.column_of(table, columns, reduction.time_shift()),
+        if let Reduction::Pk(pk) = reduction
+            && pk.dose_column.is_some()
+        {
+            let shift = pk.time_shift;
+            let one = pk
+                .dosed_derivatives(
+                    &self.column_of(table, columns, shift),
+                    &self.column_at(table, columns, shift, self.arguments[0]),
+                    targets,
+                    |row| derivatives(row, self.column),
+                    |row| derivatives(row, self.arguments[0]),
+                )
+                .map_err(EngineError::Internal)?;
+            let mut out = Vec::with_capacity(self.values.len() * targets);
+            for _ in 0..self.values.len() {
+                out.extend_from_slice(&one);
+            }
+            return Ok(Some(out));
+        }
+        if let Reduction::Formula(formula) = reduction {
+            return formula
+                .derivatives(
+                    &|k| self.argument(formula, table, columns, k),
+                    &self.grid,
+                    self.values.len(),
+                    targets,
+                    &|k, row| derivatives(row, self.arguments[k]),
+                )
+                .map(Some)
+                .map_err(EngineError::Internal);
+        }
+        let full = self.column_of(table, columns, reduction.time_shift());
+        match crate::reduction::Skipped::of(&full, &self.skip).map_err(EngineError::Internal)? {
+            None => reduction.derivatives(&full, &self.grid, self.values.len(), targets, |row| {
+                derivatives(row, self.column)
+            }),
+            Some(kept) => reduction.derivatives(
+                &kept.column(),
                 &self.grid,
                 self.values.len(),
                 targets,
-                |row| derivatives(row, self.column),
-            )
-            .map(Some)
-            .map_err(EngineError::Internal)
+                |row| derivatives(kept.rows[row], self.column),
+            ),
+        }
+        .map(Some)
+        .map_err(EngineError::Internal)
+    }
+
+    /// The residual rows of a curve of the host from its predictions, as [`Point::residuals`]
+    /// writes the rows of every other reduction: the baseline subtracted, then the weighted
+    /// least squares or the two rows per measurement of a likelihood.
+    fn rows_from(&self, mut predictions: Vec<f64>) -> Vec<f64> {
+        if self.baseline {
+            let first = predictions[0];
+            for prediction in &mut predictions {
+                *prediction -= first;
+            }
+        }
+        let Some(likelihood) = self.likelihood else {
+            return predictions
+                .iter()
+                .zip(self.values.iter())
+                .zip(self.noise.iter())
+                .map(|((prediction, value), noise)| (prediction - value) / noise * self.weight)
+                .collect();
+        };
+        let rows: Vec<Option<Rows>> = predictions
+            .iter()
+            .enumerate()
+            .map(|(at, prediction)| {
+                measurement_rows(
+                    likelihood.distribution,
+                    self.noise[at],
+                    self.values[at],
+                    *prediction,
+                )
+            })
+            .collect();
+        let data = rows
+            .iter()
+            .map(|rows| rows.map_or(FAILED_RESIDUAL, |rows| rows.data * self.weight));
+        let scale = rows
+            .iter()
+            .map(|rows| rows.map_or(FAILED_RESIDUAL, |rows| rows.scale_root * self.weight));
+        data.chain(scale).collect()
     }
 
     /// The two residual rows of the measurement `at` of a curve of the likelihood, without
@@ -1186,15 +1376,57 @@ impl Resolved {
         table: &SimulationResult,
         columns: usize,
         likelihood: ResolvedLikelihood,
+        weights: Option<&[sbmlsim_timecourse::Weight]>,
         at: usize,
         prediction: f64,
     ) -> Option<Rows> {
-        // a curve of a reduction has no row and no noise column, see `resolve`
-        let sigma = match likelihood.noise_column {
-            Some(column) => table.values[self.rows[at] * columns + column],
-            None => self.noise[at],
+        // a curve of an interpolation reads its noise column interpolated at the time of the
+        // measurement as its column (`weights`, see `noise_weights`), every other reduction
+        // has no noise column, see `resolve`
+        let sigma = match (likelihood.noise_column, weights) {
+            (Some(column), Some(weights)) => {
+                let weight = weights[at];
+                weight.apply(
+                    table.values[weight.lower * columns + column],
+                    table.values[weight.upper * columns + column],
+                )
+            }
+            (Some(column), None) => table.values[self.rows[at] * columns + column],
+            (None, _) => self.noise[at],
         };
         measurement_rows(likelihood.distribution, sigma, self.values[at], prediction)
+    }
+
+    /// The weights of the rows of the table at the times of the measurements of a curve of an
+    /// interpolation ([`Reduction::At`]) with a noise column, which the noise column and its
+    /// derivative are read with, once per evaluation of the curve, the rows of the table (of the
+    /// rows a `skip` keeps); `None` for every other curve.
+    fn noise_weights(
+        &self,
+        table: &SimulationResult,
+        columns: usize,
+    ) -> Result<Option<Vec<sbmlsim_timecourse::Weight>>, EngineError> {
+        let (Some(likelihood), Some(reduction)) = (&self.likelihood, &self.reduction) else {
+            return Ok(None);
+        };
+        if likelihood.noise_column.is_none() {
+            return Ok(None);
+        }
+        let column = self.column_of(table, columns, reduction.time_shift());
+        let kept =
+            crate::reduction::Skipped::of(&column, &self.skip).map_err(EngineError::Internal)?;
+        Ok(Some(match kept {
+            None => reduction.weights(&column, &self.grid),
+            Some(kept) => reduction
+                .weights(&kept.column(), &self.grid)
+                .into_iter()
+                .map(|weight| sbmlsim_timecourse::Weight {
+                    lower: kept.rows[weight.lower],
+                    upper: kept.rows[weight.upper],
+                    ..weight
+                })
+                .collect(),
+        }))
     }
 }
 
@@ -1236,6 +1468,29 @@ fn measurement_rows(kind: NoiseKind, sigma: f64, value: f64, prediction: f64) ->
     })
 }
 
+/// What the curves of the host of a condition read of its table, see [`PointHost`]; `None`
+/// for a condition without a curve of the host.
+fn point_host(curves: &[Resolved]) -> Option<PointHost> {
+    let mut host: Option<PointHost> = None;
+    for curve in curves {
+        let Some(Reduction::Host(reduction)) = &curve.reduction else {
+            continue;
+        };
+        let into = host.get_or_insert_with(|| PointHost {
+            symbols: Vec::new(),
+            columns: Vec::new(),
+            time_shift: reduction.time_shift,
+        });
+        for (symbol, column) in reduction.symbols.iter().zip(&curve.arguments) {
+            if !into.symbols.contains(symbol) {
+                into.symbols.push(symbol.clone());
+                into.columns.push(*column);
+            }
+        }
+    }
+    host
+}
+
 /// One condition of the fit: what to simulate and which residuals its table carries.
 #[derive(Debug)]
 struct Point {
@@ -1274,6 +1529,26 @@ struct Point {
     /// Where the predictions of every node begin after the residuals of the condition, in
     /// measurements.
     node_starts: Vec<usize>,
+    /// What the question of the host reads of the table of the condition, `None` for a
+    /// condition without a curve of the host, see [`PointHost`].
+    host: Option<PointHost>,
+    /// The targets whose values the host derives, the last varying targets of the request,
+    /// see [`Condition::host`].
+    derive: Vec<String>,
+}
+
+/// What the curves of the host of a condition read of its table: the finite time points of the
+/// table, shifted, and the columns of the symbols of their observables, which follow the
+/// residuals and the predictions of the nodes in the output of the condition (the number of the
+/// rows, the times and then every column), see [`Point::residuals`].
+#[derive(Clone, Debug)]
+struct PointHost {
+    /// The symbols, in the order of the first curve which reads each of them.
+    symbols: Vec<String>,
+    /// The column of every symbol in the table of the condition.
+    columns: Vec<usize>,
+    /// What is added to the time of every row.
+    time_shift: f64,
 }
 
 /// The values of the varying targets of a condition at the values of the parameters: the
@@ -1320,9 +1595,16 @@ struct Link {
 
 impl Point {
     /// The values of the varying targets of the condition at the values of the parameters,
-    /// in the order [`Problem::new`] prepared them in, see [`varying_values`].
-    fn values<'a>(&self, parameters: &'a [f64]) -> Cow<'a, [f64]> {
-        varying_values(&self.derived, &self.pinned, parameters)
+    /// in the order [`Problem::new`] prepared them in, see [`varying_values`], and then the
+    /// values the host derived for its targets (`host`, empty for a condition without them).
+    fn values<'a>(&self, parameters: &'a [f64], host: &[f64]) -> Cow<'a, [f64]> {
+        let values = varying_values(&self.derived, &self.pinned, parameters);
+        if host.is_empty() {
+            return values;
+        }
+        let mut values = values.into_owned();
+        values.extend_from_slice(host);
+        Cow::Owned(values)
     }
 
     /// The links of the jacobian of the condition, the chain rule from the sensitivities of its
@@ -1407,7 +1689,23 @@ impl Point {
     fn residuals(&self, table: &SimulationResult) -> Result<Vec<f64>, EngineError> {
         let mut out = Vec::with_capacity(self.n_outputs());
         for curve in &self.curves {
-            if curve.likelihood.is_none() && curve.reduction.is_none() {
+            if matches!(curve.reduction, Some(Reduction::Host(_))) {
+                // the rows of a curve of the host are written once the host answered, see
+                // `Problem::write_host`
+                out.extend(std::iter::repeat_n(0.0, curve.n_rows()));
+                continue;
+            }
+            if let Some(Reduction::Formula(formula)) = &curve.reduction
+                && formula.outside(
+                    &|k| curve.argument(formula, table, self.columns, k),
+                    &curve.grid,
+                )
+            {
+                // an interpolation over a column outside of its values fails the curve
+                out.extend(std::iter::repeat_n(FAILED_RESIDUAL, curve.n_rows()));
+                continue;
+            }
+            if curve.likelihood.is_none() && curve.reduction.is_none() && !curve.baseline {
                 for ((row, value), noise) in curve
                     .rows
                     .iter()
@@ -1437,19 +1735,70 @@ impl Point {
             };
             // the rows of a measurement are made in both loops, which costs a division and
             // a root and holds no buffer of the rows of the scales while the data is pushed
+            let weights = curve.noise_weights(table, self.columns)?;
             for (at, prediction) in predictions.iter().enumerate() {
-                let rows = curve.rows_of(table, self.columns, likelihood, at, *prediction);
+                let rows = curve.rows_of(
+                    table,
+                    self.columns,
+                    likelihood,
+                    weights.as_deref(),
+                    at,
+                    *prediction,
+                );
                 out.push(rows.map_or(FAILED_RESIDUAL, |rows| rows.data * curve.weight));
             }
             for (at, prediction) in predictions.iter().enumerate() {
-                let rows = curve.rows_of(table, self.columns, likelihood, at, *prediction);
+                let rows = curve.rows_of(
+                    table,
+                    self.columns,
+                    likelihood,
+                    weights.as_deref(),
+                    at,
+                    *prediction,
+                );
                 out.push(rows.map_or(FAILED_RESIDUAL, |rows| rows.scale_root * curve.weight));
             }
         }
         for node in &self.nodes {
             out.extend(node.predictions(table, self.columns)?);
         }
+        if let Some(host) = &self.host {
+            let rows: Vec<usize> = (0..table.n_rows)
+                .filter(|&row| table.values[row * self.columns].is_finite())
+                .collect();
+            out.push(rows.len() as f64);
+            out.extend(
+                rows.iter()
+                    .map(|&row| table.values[row * self.columns] + host.time_shift),
+            );
+            for &column in &host.columns {
+                out.extend(
+                    rows.iter()
+                        .map(|&row| table.values[row * self.columns + column]),
+                );
+            }
+        }
         Ok(out)
+    }
+
+    /// The time and the columns of the question of the host in an output of the condition, see
+    /// [`PointHost`].
+    fn host_point(&self, output: &[f64], index: usize) -> Option<HostPoint> {
+        let host = self.host.as_ref()?;
+        let data = &output[self.n_outputs()..];
+        let n = data[0] as usize;
+        let time = data[1..=n].to_vec();
+        let columns = host
+            .symbols
+            .iter()
+            .enumerate()
+            .map(|(k, symbol)| (symbol.clone(), data[1 + n * (k + 1)..][..n].to_vec()))
+            .collect();
+        Some(HostPoint {
+            index,
+            time,
+            columns,
+        })
     }
 
     /// The block of the jacobian of the condition out of the sensitivities of its table: the
@@ -1499,9 +1848,15 @@ impl Point {
                 for (point, noise) in curve.noise.iter().enumerate() {
                     let scale = curve.weight / noise;
                     let values = dprediction(point);
+                    // the derivative of the residual to the baseline is the one of the
+                    // difference to the first prediction
+                    let first = curve.baseline.then(|| dprediction(0));
                     for link in links {
-                        out[(at + point) * k + link.column] +=
-                            values[link.target] * scale * link.factor;
+                        let value = match first {
+                            Some(first) => values[link.target] - first[link.target],
+                            None => values[link.target],
+                        };
+                        out[(at + point) * k + link.column] += value * scale * link.factor;
                     }
                 }
                 at += n;
@@ -1511,21 +1866,42 @@ impl Point {
                 None => Vec::new(),
                 Some(_) => curve.predictions(table, self.columns)?,
             };
+            let weights = curve.noise_weights(table, self.columns)?;
             for point in 0..n {
                 let prediction = match &curve.reduction {
                     None => table.values[curve.rows[point] * self.columns + curve.column],
                     Some(_) => predictions[point],
                 };
-                let Some(rows) = curve.rows_of(table, self.columns, likelihood, point, prediction)
-                else {
+                let Some(rows) = curve.rows_of(
+                    table,
+                    self.columns,
+                    likelihood,
+                    weights.as_deref(),
+                    point,
+                    prediction,
+                ) else {
                     continue;
                 };
                 let dcolumn = dprediction(point);
-                let dnoise = likelihood
-                    .noise_column
-                    .map(|column| derivatives(curve.rows[point], column));
+                let dnoise: Option<Vec<f64>> = likelihood.noise_column.map(|column| {
+                    match &weights {
+                        // the noise column of an interpolation is interpolated with the weights
+                        // of its value, and so is its derivative
+                        Some(weights) => {
+                            let weight = weights[point];
+                            let (lower, upper) = (
+                                derivatives(weight.lower, column),
+                                derivatives(weight.upper, column),
+                            );
+                            (0..targets)
+                                .map(|t| weight.apply(lower[t], upper[t]))
+                                .collect()
+                        }
+                        None => derivatives(curve.rows[point], column).to_vec(),
+                    }
+                });
                 for link in links {
-                    let dsigma = dnoise.map_or(0.0, |values| values[link.target]);
+                    let dsigma = dnoise.as_ref().map_or(0.0, |values| values[link.target]);
                     let dr = (dcolumn[link.target] - rows.r * dsigma) / rows.sigma;
                     let ddata = if likelihood.distribution.laplace() {
                         // the residual of the data of a Laplace kind is the root it carries,
@@ -1812,8 +2188,23 @@ impl Interpolated {
 #[cfg(feature = "native")]
 struct Shot<'a> {
     point: &'a Point,
+    /// The position of the condition of the point in the conditions of the fit.
+    condition: usize,
     values: &'a [f64],
 }
+
+/// The varying targets of a condition and their values at a point, see
+/// [`Problem::condition_values`].
+pub type ConditionValues = (Vec<String>, Vec<f64>);
+
+/// An evaluation of a fit: the values of the varying targets and the outputs of the conditions,
+/// see [`Problem::residuals_of`].
+pub(crate) type Evaluation<'a> = (&'a [f64], &'a [Option<Vec<f64>>]);
+
+/// The function of a host which answers the question of its observables at an evaluation of a
+/// fit ([`Reduction::Host`]), in the shapes of the round of the observables of a scan; an error
+/// fails the evaluation.
+pub type Observe = dyn Fn(&HostObservables) -> Result<HostObserved, String> + Send + Sync;
 
 /// The problem of a fit, resolved against a loaded model and the pool of its batch.
 ///
@@ -1846,6 +2237,18 @@ pub struct Problem {
     /// The simulations the problem ran, shared with the problems which fix a parameter of it
     /// so that a profile counts the simulations of its fits as well.
     simulations: Arc<AtomicU64>,
+    /// The function which answers the questions of the host of a native evaluation, see
+    /// [`Problem::with_host`]; `None` for a problem without one.
+    host: Option<Arc<Observe>>,
+    /// The function which derives the values of the targets of the host of the conditions
+    /// before their simulations, see [`Problem::with_derive`]; `None` for a problem without
+    /// one.
+    derive: Option<Arc<Derive>>,
+    /// Why the problem has no jacobian of the engine, see [`refused_jacobian`]; `None` for a
+    /// problem which has one.
+    refused_jacobian: Option<String>,
+    /// The loss of the residuals of its curves.
+    loss: Option<ResidualLoss>,
     /// The pool of the batch, shared with those problems as well: the instance of a thread is
     /// made once, whatever is fitted on it; `None` for a problem whose tables a host hands in
     /// ([`Opening::resolve`]), which evaluates nothing itself.
@@ -1897,6 +2300,49 @@ pub struct Opening {
     varyings: Vec<Vec<String>>,
     /// The model of every condition, its index in the models of the fit.
     models: Vec<usize>,
+    /// Why the problem has no jacobian of the engine, see [`refused_jacobian`].
+    refused_jacobian: Option<String>,
+    /// The loss of the residuals of its curves.
+    loss: Option<ResidualLoss>,
+}
+
+/// Why a fit has no jacobian of the engine: a curve which interpolates over another column than
+/// the time ([`crate::Interpolation::over`]) on a condition which outputs the steps of the
+/// integrator. Its rows move along that column with the parameters, so the sensitivities of the
+/// rows held are no derivative of its residuals (3 to 4 % off on the urine of the fixtures of
+/// sbmlsim), and neither is a difference quotient of one step: such a jacobian is no
+/// information of the data. The optimizer takes its own difference quotients of the residuals,
+/// as sbmlsim's scipy does, and the jacobian of an analysis ([`Problem::jacobian`]) is refused.
+fn refused_jacobian(curves: &[Curve], conditions: &[Condition]) -> Option<String> {
+    let over = |reduction: &Reduction| {
+        matches!(reduction, Reduction::Formula(formula)
+            if formula.at.as_ref().is_some_and(|at| at.over.is_some()))
+    };
+    curves.iter().enumerate().find_map(|(at, curve)| {
+        let read: Vec<usize> = match &curve.dimension {
+            Some(dimension) => dimension.conditions.clone(),
+            None => vec![curve.condition],
+        };
+        let reduced = curve.reduction.as_ref().is_some_and(over)
+            || curve
+                .dimension
+                .as_ref()
+                .is_some_and(|dimension| dimension.reductions.iter().any(over));
+        let steps = read.iter().any(|&condition| {
+            conditions.get(condition).is_some_and(|condition| {
+                matches!(condition.request.output, Output::IntegratorSteps)
+            })
+        });
+        (reduced && steps).then(|| {
+            format!(
+                "has the curve {at}, an interpolation over another column than the time on the \
+                 steps of the integrator, whose rows move along that column with the \
+                 parameters: its jacobian is neither the sensitivities nor a difference \
+                 quotient of the engine, so the fit has no jacobian of the engine (its \
+                 optimizer takes the difference quotients of the residuals)"
+            )
+        })
+    })
 }
 
 impl Opening {
@@ -1916,8 +2362,17 @@ impl Opening {
             jacobian,
             priors,
             prior_correlation,
+            loss,
         } = definition;
         check_parameters(&parameters)?;
+        if loss.is_some()
+            && let Some(at) = curves.iter().position(|curve| curve.likelihood.is_some())
+        {
+            return Err(FitError::Request(format!(
+                "has a loss function of least squares and the curve {at} of a likelihood, \
+                 whose residuals have no loss"
+            )));
+        }
         let priors = check_priors(priors, prior_correlation, &parameters)?;
         if conditions.is_empty() {
             return Err(FitError::Empty("condition"));
@@ -1928,8 +2383,58 @@ impl Opening {
         let varying: Vec<String> = parameters.iter().map(|p| p.id.clone()).collect();
         let mut varyings = Vec::with_capacity(conditions.len());
         for (at, condition) in conditions.iter().enumerate() {
-            varyings.push(check_derived(at, condition, &varying)?);
+            let mut targets = check_derived(at, condition, &varying)?;
+            check_host(at, condition, &targets)?;
+            targets.extend(condition.host.iter().cloned());
+            varyings.push(targets);
             check_pinned(at, condition, parameters.len())?;
+        }
+        if jacobian.resolved() == JacobianChoice::Sensitivities
+            && let Some(at) = conditions.iter().position(|c| !c.host.is_empty())
+        {
+            return Err(FitError::Condition {
+                at,
+                message: "has targets whose values the host derives from the parameters, \
+                          whose derivative is the host's and no sensitivity of the engine: its \
+                          jacobian is the finite differences, and a request of the \
+                          sensitivities is refused"
+                    .to_string(),
+            });
+        }
+        for (at, curve) in curves.iter().enumerate() {
+            let host =
+                |reduction: &Option<Reduction>| matches!(reduction, Some(Reduction::Host(_)));
+            let over = curve.dimension.as_ref().is_some_and(|dimension| {
+                dimension
+                    .reductions
+                    .iter()
+                    .any(|r| matches!(r, Reduction::Host(_)))
+            });
+            if curve.dimension.is_some() && (host(&curve.reduction) || over) {
+                return Err(FitError::Curve {
+                    at,
+                    message: "is a curve of the host over the points of a dimension, whose \
+                              values the host answers per condition and no interpolation \
+                              reads"
+                        .to_string(),
+                });
+            }
+            if host(&curve.reduction) && jacobian.resolved() == JacobianChoice::Sensitivities {
+                return Err(FitError::Curve {
+                    at,
+                    message: "is a curve of an observable of the host, whose derivative is the \
+                              host's and no sensitivity of the engine: its jacobian is the \
+                              finite differences, and a request of the sensitivities is \
+                              refused"
+                        .to_string(),
+                });
+            }
+        }
+        let refused_jacobian = refused_jacobian(&curves, &conditions);
+        if let Some(message) = &refused_jacobian
+            && jacobian.resolved() == JacobianChoice::Sensitivities
+        {
+            return Err(FitError::Request(message.clone()));
         }
         let ats = models_of(models, &conditions)?;
         for (at, condition) in conditions.iter().enumerate() {
@@ -1954,7 +2459,18 @@ impl Opening {
             jacobian,
             varyings,
             models: ats,
+            refused_jacobian,
+            loss,
         })
+    }
+
+    /// Whether a condition of the definition has targets whose values the host derives
+    /// ([`Condition::host`]).
+    #[must_use]
+    pub fn derives(&self) -> bool {
+        self.conditions
+            .iter()
+            .any(|condition| !condition.host.is_empty())
     }
 
     /// The values of the parameters at the start, on the linear scale, through the scale of
@@ -1964,6 +2480,55 @@ impl Opening {
             .iter()
             .map(|p| p.scale.to_model(p.scale.to_search(p.start)))
             .collect()
+    }
+
+    /// The values the host derives for the targets of every condition at the values of the
+    /// parameters `values`, empty for a condition without targets of the host.
+    ///
+    /// # Errors
+    ///
+    /// A condition which derives values of the host without a function of the host, a function
+    /// which fails, or which fails on a condition at these values.
+    #[cfg(feature = "native")]
+    fn derived_at(
+        &self,
+        values: &[f64],
+        derive: Option<&Derive>,
+    ) -> Result<Vec<Vec<f64>>, FitError> {
+        let mut points = Vec::new();
+        for (at, (condition, varying)) in self.conditions.iter().zip(&self.varyings).enumerate() {
+            if condition.host.is_empty() {
+                continue;
+            }
+            let own = varying_values(&condition.derived, &condition.pinned, values);
+            points.push(crate::derive::point(
+                at,
+                at,
+                &condition.request,
+                varying,
+                &own,
+                &condition.host,
+            ));
+        }
+        let mut host: Vec<Vec<f64>> = self.conditions.iter().map(|_| Vec::new()).collect();
+        if points.is_empty() {
+            return Ok(host);
+        }
+        let derive = derive.ok_or_else(|| FitError::Request(NO_DERIVE.to_string()))?;
+        let question = sbmlsim_abi::HostDerive { points };
+        for (point, values) in question
+            .points
+            .iter()
+            .zip(crate::derive::ask(derive, &question)?)
+        {
+            host[point.condition] = values.ok_or_else(|| FitError::Condition {
+                at: point.condition,
+                message: "cannot be simulated at the start of the fit: the host derived none \
+                          of the values of its targets there"
+                    .to_string(),
+            })?;
+        }
+        Ok(host)
     }
 
     /// The simulations of the conditions at the start of the fit, one per condition in their
@@ -2006,7 +2571,7 @@ impl Opening {
                 tables.len()
             )));
         }
-        if self.jacobian == JacobianChoice::Sensitivities {
+        if self.jacobian.resolved() == JacobianChoice::Sensitivities {
             return Err(FitError::Request(
                 "asks for the sensitivities, which the tables of a host do not carry: a fit \
                  whose simulations a host runs takes the finite differences"
@@ -2032,6 +2597,8 @@ impl Opening {
             priors,
             varyings,
             models: ats,
+            refused_jacobian,
+            loss,
             ..
         } = self;
         #[cfg(not(feature = "native"))]
@@ -2075,6 +2642,8 @@ impl Opening {
                 pinned: condition.pinned.clone(),
                 nodes: Vec::new(),
                 node_starts: Vec::new(),
+                host: None,
+                derive: condition.host.clone(),
             });
         }
         let mut n_residuals = 0;
@@ -2120,6 +2689,9 @@ impl Opening {
             point.n_residuals += resolved.n_rows();
             point.curves.push(resolved);
         }
+        for point in &mut points {
+            point.host = point_host(&point.curves);
+        }
         // the rows of the priors come after every row of a curve, so that the residuals of a
         // fit of the same data are the ones of its least squares and then the ones of its
         // priors, whatever the priors are
@@ -2138,6 +2710,10 @@ impl Opening {
             n_residuals,
             jacobian,
             simulations: Arc::new(AtomicU64::new(0)),
+            host: None,
+            derive: None,
+            refused_jacobian,
+            loss,
             #[cfg(feature = "native")]
             workers,
         })
@@ -2242,6 +2818,25 @@ impl Problem {
         models: Vec<(String, Arc<LoadedModel>)>,
         threads: usize,
     ) -> Result<Problem, FitError> {
+        Problem::of_models_derived(definition, models, threads, None)
+    }
+
+    /// Resolves a definition against several models as [`Problem::of_models`], with the
+    /// function of the host which derives the values of the targets of the host of its
+    /// conditions ([`Condition::host`]), see [`Problem::with_derive`]: the tables at the start
+    /// are simulated with the values the host derives there.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::of_models`], and for a definition whose conditions derive values of the
+    /// host and no function of the host, or a function which fails at the start.
+    #[cfg(feature = "native")]
+    pub fn of_models_derived(
+        definition: Definition,
+        models: Vec<(String, Arc<LoadedModel>)>,
+        threads: usize,
+        derive: Option<Arc<Derive>>,
+    ) -> Result<Problem, FitError> {
         let ids: Vec<String> = models.iter().map(|(id, _)| id.clone()).collect();
         let opening = Opening::new(definition, &ids)?;
         let workers = Workers::of_models(
@@ -2268,7 +2863,8 @@ impl Problem {
         // the sensitivities of a condition are the ones of all of its varying targets, the
         // targets of its derived values among them, whose columns the chain rule over their
         // terms maps onto the parameters, see `Point::links`
-        let (sensitive, jacobian) = if opening.jacobian == JacobianChoice::Sensitivities {
+        let (sensitive, jacobian) = if opening.jacobian.resolved() == JacobianChoice::Sensitivities
+        {
             let prepared = sensitive_conditions(
                 &workers,
                 &opening.conditions,
@@ -2282,15 +2878,19 @@ impl Problem {
                 JacobianChoice::DifferenceQuotient,
             )
         };
-        // the table of every condition at the start, which the curves are resolved against
+        // the table of every condition at the start, which the curves are resolved against,
+        // with the values the host derives there
+        let start = opening.start();
+        let host = opening.derived_at(&start, derive.as_deref())?;
         let tables = simulate(
             &workers,
             &prepared,
             &opening.conditions,
             &opening.models,
-            &opening.start(),
+            &start,
+            &host,
         )?;
-        opening.assemble(
+        let problem = opening.assemble(
             &tables,
             jacobian,
             Some(Batch {
@@ -2298,7 +2898,11 @@ impl Problem {
                 prepared,
                 sensitive,
             }),
-        )
+        )?;
+        Ok(match derive {
+            Some(derive) => problem.with_derive(derive),
+            None => problem,
+        })
     }
 
     /// The same fit with parameters held at a value, which is the problem of a profile.
@@ -2373,9 +2977,49 @@ impl Problem {
             n_residuals: self.n_residuals,
             jacobian: self.jacobian,
             simulations: self.simulations.clone(),
+            host: self.host.clone(),
+            derive: self.derive.clone(),
+            refused_jacobian: self.refused_jacobian.clone(),
+            loss: self.loss,
             #[cfg(feature = "native")]
             workers: self.workers.clone(),
         })
+    }
+
+    /// The same problem with the function which answers the questions of the host of its
+    /// curves of the host ([`Reduction::Host`]) at every native evaluation: one question per
+    /// evaluation (one for every evaluation of the finite differences of a jacobian), in the
+    /// shapes of the round of the observables of a scan. A problem whose tables a host hands in
+    /// asks its host in a round of the fit instead ([`crate::Ask::Observe`]).
+    #[must_use]
+    pub fn with_host(mut self, observe: Arc<Observe>) -> Problem {
+        self.host = Some(observe);
+        self
+    }
+
+    /// Whether the fit has a curve of the host, whose evaluations ask the host.
+    #[must_use]
+    pub fn observes(&self) -> bool {
+        self.points.iter().any(|point| point.host.is_some())
+    }
+
+    /// The same problem with the function which derives the values of the targets of the host
+    /// of its conditions ([`Condition::host`]) at every native evaluation: one question per
+    /// batch of evaluations (one for all the evaluations of the finite differences of a
+    /// jacobian), whose answers are set on their targets before the initialization of every
+    /// simulation. A point whose function failed fails its simulation, as a failed integration
+    /// does.
+    #[must_use]
+    pub fn with_derive(mut self, derive: Arc<Derive>) -> Problem {
+        self.derive = Some(derive);
+        self
+    }
+
+    /// Whether the fit has a condition whose targets the host derives, whose evaluations ask
+    /// the host for them.
+    #[must_use]
+    pub fn derives(&self) -> bool {
+        self.points.iter().any(|point| !point.derive.is_empty())
     }
 
     /// The parameters of the fit, in the order of the vector of an optimizer.
@@ -2417,6 +3061,44 @@ impl Problem {
             .iter()
             .map(|p| p.scale.to_search(p.start))
             .collect()
+    }
+
+    /// The points of the search space of starts of a fit, the values of the parameters on the
+    /// linear scale (the starts of a request `fit/1`); the start of the parameters when there is
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// A start which is not one value per parameter, or a value outside the bounds of its
+    /// parameter.
+    pub fn start_points(&self, starts: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
+        if starts.is_empty() {
+            return Ok(vec![self.start()]);
+        }
+        let parameters = &self.free;
+        let mut points = Vec::with_capacity(starts.len());
+        for (at, start) in starts.iter().enumerate() {
+            if start.len() != parameters.len() {
+                return Err(FitError::Request(format!(
+                    "has the start {at} of {} values and {} parameters",
+                    start.len(),
+                    parameters.len()
+                )));
+            }
+            let mut point = Vec::with_capacity(start.len());
+            for (parameter, value) in parameters.iter().zip(start.iter()) {
+                if !value.is_finite() || *value < parameter.lower || *value > parameter.upper {
+                    return Err(FitError::Request(format!(
+                        "has the start {at}, which sets '{}' to {value}, outside its bounds \
+                         [{}, {}]",
+                        parameter.id, parameter.lower, parameter.upper
+                    )));
+                }
+                point.push(parameter.scale.to_search(*value));
+            }
+            points.push(point);
+        }
+        Ok(points)
     }
 
     /// The bounds of the parameters, in the space an optimizer searches.
@@ -2473,17 +3155,203 @@ impl Problem {
     /// outside the engine; a failed integration is no error.
     #[cfg(feature = "native")]
     pub fn residuals(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
-        let values = self.values(x);
-        let shots: Vec<Shot<'_>> = self
-            .points
+        Ok(self
+            .residuals_many(std::slice::from_ref(&x.to_vec()))?
+            .remove(0))
+    }
+
+    /// The residuals of points of the search space, in their order, as **one** batch: the
+    /// conditions of every point next to each other on the threads of the engine and one
+    /// question of the host for all of them, which is how a generation of an evolution and
+    /// the columns of a difference quotient are evaluated. The residuals of a point are the
+    /// ones of [`Problem::residuals`] whatever the other points and the threads are.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::residuals`].
+    #[cfg(feature = "native")]
+    pub fn residuals_many(&self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
+        Ok(self
+            .residuals_failed(points)?
+            .into_iter()
+            .map(|(residuals, _)| residuals)
+            .collect())
+    }
+
+    /// The residuals of points of the search space as [`Problem::residuals_many`], each with
+    /// whether the integration of a condition of the point failed, whose rows are then
+    /// [`FAILED_RESIDUAL`]: a host which tells a failed evaluation from its data reads the flag,
+    /// never the value of a row.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::residuals`].
+    #[cfg(feature = "native")]
+    pub fn residuals_failed(&self, points: &[Vec<f64>]) -> Result<Vec<(Vec<f64>, bool)>, FitError> {
+        let values: Vec<Vec<f64>> = points.iter().map(|x| self.values(x)).collect();
+        let mut shots: Vec<Shot<'_>> = Vec::with_capacity(values.len() * self.points.len());
+        for values in &values {
+            for (condition, point) in self.points.iter().enumerate() {
+                shots.push(Shot {
+                    point,
+                    condition,
+                    values,
+                });
+            }
+        }
+        let outputs = self.run(&shots)?;
+        let conditions = self.points.len();
+        let evaluations: Vec<Evaluation<'_>> = values
             .iter()
-            .map(|point| Shot {
-                point,
-                values: &values,
+            .enumerate()
+            .map(|(e, values)| {
+                (
+                    values.as_slice(),
+                    &outputs[e * conditions..(e + 1) * conditions],
+                )
             })
             .collect();
-        let outputs = self.run(&shots)?;
-        Ok(self.residuals_of(&values, &outputs))
+        let failed: Vec<bool> = evaluations
+            .iter()
+            .map(|(_, outputs)| outputs.iter().any(Option::is_none))
+            .collect();
+        Ok(self
+            .evaluated(&evaluations)?
+            .into_iter()
+            .zip(failed)
+            .collect())
+    }
+
+    /// The residuals of evaluations, the values of the varying targets of every one and the
+    /// outputs of its conditions: [`Problem::residuals_of`], and the rows of the curves of the
+    /// host from one question of the host of all of them, which the function of
+    /// [`Problem::with_host`] answers.
+    ///
+    /// # Errors
+    ///
+    /// A fit with a curve of the host and no function which answers it, or a function which
+    /// fails; an answer which does not fit a curve fails that curve.
+    pub(crate) fn evaluated(
+        &self,
+        evaluations: &[Evaluation<'_>],
+    ) -> Result<Vec<Vec<f64>>, FitError> {
+        let mut residuals: Vec<Vec<f64>> = evaluations
+            .iter()
+            .map(|(values, outputs)| self.residuals_of(values, outputs))
+            .collect();
+        let outputs: Vec<&[Option<Vec<f64>>]> = evaluations.iter().map(|(_, o)| *o).collect();
+        if let Some(question) = self.host_question(&outputs) {
+            let observe = self.host.as_ref().ok_or_else(|| {
+                FitError::Request(
+                    "has curves of observables of the host, and no function of the host which \
+                     answers them: give the problem one (`Problem::with_host`)"
+                        .to_string(),
+                )
+            })?;
+            let answer = observe(&question)
+                .map_err(|message| FitError::Request(format!("the host failed: {message}")))?;
+            for (e, into) in residuals.iter_mut().enumerate() {
+                self.write_host(into, e, outputs[e], &question, &answer);
+            }
+        }
+        for into in &mut residuals {
+            self.through_loss(into);
+        }
+        Ok(residuals)
+    }
+
+    /// The residuals of the curves through the loss of the problem, once every row of them is
+    /// written, the ones of the host included; the rows of the priors have no loss.
+    pub(crate) fn through_loss(&self, residuals: &mut [f64]) {
+        if let Some(loss) = self.loss {
+            let at = self.priors_at();
+            for value in &mut residuals[..at] {
+                *value = loss.apply(*value);
+            }
+        }
+    }
+
+    /// The question of the host of evaluations, the outputs of the conditions of every one:
+    /// a point per evaluation and condition with a curve of the host whose integration did not
+    /// fail, its index `evaluation * conditions + condition`, and every observable of the host
+    /// of the fit; `None` for a fit without a curve of the host.
+    pub(crate) fn host_question(
+        &self,
+        evaluations: &[&[Option<Vec<f64>>]],
+    ) -> Option<HostObservables> {
+        if !self.observes() {
+            return None;
+        }
+        let mut observables: Vec<String> = Vec::new();
+        for point in self.points.iter() {
+            for curve in &point.curves {
+                if let Some(Reduction::Host(host)) = &curve.reduction
+                    && !observables.contains(&host.observable)
+                {
+                    observables.push(host.observable.clone());
+                }
+            }
+        }
+        let n = self.points.len();
+        let mut points = Vec::new();
+        for (e, outputs) in evaluations.iter().enumerate() {
+            for (c, (point, output)) in self.points.iter().zip(outputs.iter()).enumerate() {
+                if let Some(output) = output
+                    && let Some(host) = point.host_point(output, e * n + c)
+                {
+                    points.push(host);
+                }
+            }
+        }
+        Some(HostObservables {
+            observables,
+            points,
+            scalars: Vec::new(),
+        })
+    }
+
+    /// Writes the rows of the curves of the host of the evaluation `e` from the answer of the
+    /// host to `question`: the value of its observable at the point of its condition, or
+    /// [`FAILED_RESIDUAL`] where the host failed there or answered no value which fits.
+    pub(crate) fn write_host(
+        &self,
+        into: &mut [f64],
+        e: usize,
+        outputs: &[Option<Vec<f64>>],
+        question: &HostObservables,
+        answer: &HostObserved,
+    ) {
+        let n = self.points.len();
+        for (c, (point, output)) in self.points.iter().zip(outputs).enumerate() {
+            if output.is_none() || point.host.is_none() {
+                continue;
+            }
+            let index = e * n + c;
+            let at = question.points.iter().position(|p| p.index == index);
+            for curve in &point.curves {
+                let Some(Reduction::Host(host)) = &curve.reduction else {
+                    continue;
+                };
+                let failed = answer
+                    .errors
+                    .iter()
+                    .any(|error| error.observable == host.observable && error.index == index);
+                let predictions = at.filter(|_| !failed).and_then(|at| {
+                    let values = answer.values.get(&host.observable)?.get(at)?;
+                    host.values(
+                        values,
+                        &question.points[at].time,
+                        &curve.grid,
+                        curve.values.len(),
+                    )
+                });
+                let rows = &mut into[curve.offset..curve.offset + curve.n_rows()];
+                match predictions {
+                    Some(predictions) => rows.copy_from_slice(&curve.rows_from(predictions)),
+                    None => rows.fill(FAILED_RESIDUAL),
+                }
+            }
+        }
     }
 
     /// The residuals of the values of the varying targets of a point ([`Problem::values`])
@@ -2511,8 +3379,83 @@ impl Problem {
         Simulation {
             condition,
             model: point.model,
-            request: with_values(&point.request, &point.varying, &point.values(values)),
+            request: with_values(&point.request, &point.varying, &point.values(values, &[])),
         }
+    }
+
+    /// The varying targets of every condition and their values at a point of the search space,
+    /// the values the host derives for its targets of the host among them (one question of
+    /// every condition with such targets): what a condition sets before its initialization at
+    /// that point, which a simulation of another output of the condition takes
+    /// ([`with_values`]); `None` for a condition whose values the host failed to derive.
+    ///
+    /// # Errors
+    ///
+    /// A fit which derives values of the host without a function of the host, or a function
+    /// which fails as a whole.
+    #[cfg(feature = "native")]
+    pub fn condition_values(&self, x: &[f64]) -> Result<Vec<Option<ConditionValues>>, FitError> {
+        let values = self.values(x);
+        let shots: Vec<Shot<'_>> = self
+            .points
+            .iter()
+            .enumerate()
+            .map(|(condition, point)| Shot {
+                point,
+                condition,
+                values: &values,
+            })
+            .collect();
+        let host = self.derived_of(&shots)?;
+        Ok(self
+            .points
+            .iter()
+            .zip(host)
+            .map(|(point, host)| {
+                host.map(|host| {
+                    (
+                        point.varying.clone(),
+                        point.values(&values, &host).into_owned(),
+                    )
+                })
+            })
+            .collect())
+    }
+
+    /// Simulates requests of conditions on the batch, each on the model of its condition (its
+    /// index in the conditions of the fit), in their order: a simulation of a condition with
+    /// another output, e.g. the whole timecourse of a curve of a report, at the values of
+    /// [`Problem::condition_values`]. A failed integration is `None`.
+    ///
+    /// # Errors
+    ///
+    /// A condition the fit has not, a refusal or a failure of the engine in itself.
+    #[cfg(feature = "native")]
+    pub fn simulate_conditions(
+        &self,
+        requests: &[(usize, SimulationRequest)],
+    ) -> Result<Vec<Option<SimulationResult>>, FitError> {
+        if let Some((at, _)) = requests.iter().find(|(c, _)| *c >= self.points.len()) {
+            return Err(FitError::Request(format!(
+                "has no condition {at} of its {} conditions",
+                self.points.len()
+            )));
+        }
+        let outcomes = self.workers()?.map_at(
+            requests,
+            |(condition, _)| self.points[*condition].model,
+            |instance, (_, request)| instance.simulate(request),
+        );
+        let mut tables = Vec::with_capacity(requests.len());
+        for outcome in outcomes {
+            tables.push(match outcome {
+                Ok(table) => Some(table),
+                Err(PointFailure::Engine(EngineError::Integration { .. })) => None,
+                Err(PointFailure::Engine(err)) => return Err(FitError::Engine(err)),
+                Err(PointFailure::Internal(message)) => return Err(FitError::Point(message)),
+            });
+        }
+        Ok(tables)
     }
 
     /// The output of a condition from its table, what an evaluation reads of it, see
@@ -2569,7 +3512,7 @@ impl Problem {
     /// As [`Problem::residuals`], or if the optimizer refuses the bounds of the fit.
     #[cfg(feature = "native")]
     pub fn optimize(&self, settings: &crate::Settings) -> Result<crate::Fit, FitError> {
-        crate::optimize::run(self, settings, &self.start(), &crate::Stop::new())
+        crate::optimize::run(self, settings, &self.start(), &crate::Stop::new(), 0)
     }
 
     /// Runs an optimizer over the problem, from a point of the search space.
@@ -2586,7 +3529,7 @@ impl Problem {
         settings: &crate::Settings,
         from: &[f64],
     ) -> Result<crate::Fit, FitError> {
-        crate::optimize::run(self, settings, from, &crate::Stop::new())
+        crate::optimize::run(self, settings, from, &crate::Stop::new(), 0)
     }
 
     /// Runs an optimizer over the problem, from a point of the search space, until a caller
@@ -2602,7 +3545,7 @@ impl Problem {
         from: &[f64],
         stop: &crate::Stop,
     ) -> Result<crate::Fit, FitError> {
-        crate::optimize::run(self, settings, from, stop)
+        crate::optimize::run(self, settings, from, stop, 0)
     }
 
     /// Runs `work` on the threads of the batch of the problem, or on the thread of the caller
@@ -2648,8 +3591,33 @@ impl Problem {
     /// # Errors
     ///
     /// As [`Problem::residuals`].
+    ///
+    /// A problem whose curves have no jacobian of the engine (an interpolation over another
+    /// column on the steps of the integrator, see [`Problem::refused_jacobian`]) refuses it; its
+    /// optimizer takes the difference quotients of the residuals all the same.
     #[cfg(feature = "native")]
     pub fn jacobian(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
+        if let Some(message) = &self.refused_jacobian {
+            return Err(FitError::Request(message.clone()));
+        }
+        self.optimizer_jacobian(x)
+    }
+
+    /// Why the problem has no jacobian of the engine, `None` for a problem which has one.
+    #[must_use]
+    pub fn refused_jacobian(&self) -> Option<&str> {
+        self.refused_jacobian.as_deref()
+    }
+
+    /// The jacobian an optimizer of the problem steps with: [`Problem::jacobian`], and the
+    /// difference quotients of the residuals of a problem which refuses it, as the optimizers of
+    /// sbmlsim take the finite differences of the same residuals.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::residuals`].
+    #[cfg(feature = "native")]
+    pub fn optimizer_jacobian(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
         match self.jacobian {
             JacobianChoice::DifferenceQuotient => self.jacobian_of_differences(x),
             _ => self.jacobian_of_sensitivities(x),
@@ -2685,8 +3653,10 @@ impl Problem {
         let shots: Vec<Shot<'_>> = self
             .points
             .iter()
-            .map(|point| Shot {
+            .enumerate()
+            .map(|(condition, point)| Shot {
                 point,
+                condition,
                 values: &values,
             })
             .collect();
@@ -2701,10 +3671,18 @@ impl Problem {
                         "a condition of the fit carries no sensitivities".to_string(),
                     ));
                 };
-                let values = shot.point.values(shot.values);
+                let values = shot.point.values(shot.values, &[]);
                 let table = instance.simulate_prepared(prepared, &values)?;
-                shot.point
-                    .block(&table, &shot.point.links(&factors, shot.values), k)
+                let block =
+                    shot.point
+                        .block(&table, &shot.point.links(&factors, shot.values), k)?;
+                // the residuals of the curves before the loss, whose derivative the rows of a
+                // fit of a loss are multiplied by
+                let output = match self.loss {
+                    Some(_) => Some(shot.point.residuals(&table)?),
+                    None => None,
+                };
+                Ok((block, output))
             },
         );
         let mut jacobian = vec![0.0; self.n_residuals * k];
@@ -2712,22 +3690,36 @@ impl Problem {
         self.priors
             .write_block(&mut jacobian[at * k..], &values, &factors, k);
         let mut blocks = Vec::with_capacity(shots.len());
+        let mut outputs = Vec::with_capacity(shots.len());
         for (shot, outcome) in shots.iter().zip(outcomes) {
-            blocks.push(match outcome {
-                Ok(block) => {
+            let (block, output) = match outcome {
+                Ok((block, output)) => {
                     shot.point.write_block(&mut jacobian, &block, k);
-                    Some(block)
+                    (Some(block), output)
                 }
                 // a failed integration is a point of the search space the fit may not take:
                 // its residuals are `FAILED_RESIDUAL` and its block of the jacobian says
                 // nothing, so the optimizer rejects the step by its cost
-                Err(PointFailure::Engine(EngineError::Integration { .. })) => None,
+                Err(PointFailure::Engine(EngineError::Integration { .. })) => (None, None),
                 Err(PointFailure::Engine(err)) => return Err(FitError::Engine(err)),
                 Err(PointFailure::Internal(message)) => return Err(FitError::Point(message)),
-            });
+            };
+            blocks.push(block);
+            outputs.push(output);
         }
         for curve in self.interpolated.iter() {
             curve.write_block(&mut jacobian, &self.points, &blocks, k);
+        }
+        if let Some(loss) = self.loss {
+            // the chain rule of the loss: a row of a curve times the derivative of the loss at
+            // its residual before the loss
+            let residuals = self.residuals_of(&values, &outputs);
+            for (row, residual) in residuals[..at].iter().enumerate() {
+                let derivative = loss.derivative(*residual);
+                for entry in &mut jacobian[row * k..(row + 1) * k] {
+                    *entry *= derivative;
+                }
+            }
         }
         Ok(jacobian)
     }
@@ -2752,18 +3744,23 @@ impl Problem {
         let (steps, moved) = self.differences(x);
         let mut shots: Vec<Shot<'_>> = Vec::with_capacity(moved.len() * self.points.len());
         for values in &moved {
-            for point in self.points.iter() {
-                shots.push(Shot { point, values });
+            for (condition, point) in self.points.iter().enumerate() {
+                shots.push(Shot {
+                    point,
+                    condition,
+                    values,
+                });
             }
         }
         let outputs = self.run(&shots)?;
         // the residuals of the base point and of every column of the difference, one after
         // the other: the points of a column are the conditions of one evaluation
-        let residuals: Vec<Vec<f64>> = moved
+        let evaluations: Vec<Evaluation<'_>> = moved
             .iter()
+            .map(Vec::as_slice)
             .zip(outputs.chunks(self.points.len()))
-            .map(|(values, outputs)| self.residuals_of(values, outputs))
             .collect();
+        let residuals = self.evaluated(&evaluations)?;
         Ok(self.difference_quotient(&steps, &residuals))
     }
 
@@ -2807,24 +3804,41 @@ impl Problem {
     /// is an error of the fit.
     #[cfg(feature = "native")]
     fn run(&self, shots: &[Shot<'_>]) -> Result<Vec<Option<Vec<f64>>>, FitError> {
+        // the values the host derives for the shots of conditions with targets of the host,
+        // one question for the whole batch; a shot whose values the host failed to derive is
+        // not simulated and fails as a failed integration
+        let host = self.derived_of(shots)?;
+        let simulated: Vec<(&Shot<'_>, &[f64])> = shots
+            .iter()
+            .zip(&host)
+            .filter_map(|(shot, host)| host.as_deref().map(|host| (shot, host)))
+            .collect();
         self.simulations
-            .fetch_add(shots.len() as u64, Ordering::Relaxed);
-        let outcomes = self.workers()?.map_at(
-            shots,
-            |shot| shot.point.model,
-            |instance, shot| {
-                let Some(prepared) = &shot.point.prepared else {
-                    return Err(EngineError::Internal(
-                        "a condition of the fit is not prepared on the batch".to_string(),
-                    ));
-                };
-                let values = shot.point.values(shot.values);
-                let table = instance.simulate_prepared(prepared, &values)?;
-                shot.point.residuals(&table)
-            },
-        );
+            .fetch_add(simulated.len() as u64, Ordering::Relaxed);
+        let mut outcomes = self
+            .workers()?
+            .map_at(
+                &simulated,
+                |(shot, _)| shot.point.model,
+                |instance, (shot, host)| {
+                    let Some(prepared) = &shot.point.prepared else {
+                        return Err(EngineError::Internal(
+                            "a condition of the fit is not prepared on the batch".to_string(),
+                        ));
+                    };
+                    let values = shot.point.values(shot.values, host);
+                    let table = instance.simulate_prepared(prepared, &values)?;
+                    shot.point.residuals(&table)
+                },
+            )
+            .into_iter();
         let mut residuals = Vec::with_capacity(shots.len());
-        for outcome in outcomes {
+        for host in &host {
+            if host.is_none() {
+                residuals.push(None);
+                continue;
+            }
+            let outcome = outcomes.next().expect("an outcome of every simulated shot");
             residuals.push(match outcome {
                 Ok(residuals) => Some(residuals),
                 // a failed integration is a point of the search space the fit may not take
@@ -2834,6 +3848,53 @@ impl Problem {
             });
         }
         Ok(residuals)
+    }
+
+    /// The values the host derives for every shot of a batch ([`Problem::with_derive`]): empty
+    /// values for a shot of a condition without targets of the host, `None` for one whose
+    /// values the host failed to derive, from one question of every other shot, whose index
+    /// is the position of the shot in the batch.
+    ///
+    /// # Errors
+    ///
+    /// A fit which derives values of the host without a function of the host, or a function
+    /// which fails as a whole.
+    #[cfg(feature = "native")]
+    fn derived_of(&self, shots: &[Shot<'_>]) -> Result<Vec<Option<Vec<f64>>>, FitError> {
+        let mut host: Vec<Option<Vec<f64>>> = shots.iter().map(|_| Some(Vec::new())).collect();
+        let mut points = Vec::new();
+        for (index, shot) in shots.iter().enumerate() {
+            let point = shot.point;
+            if point.derive.is_empty() {
+                continue;
+            }
+            let condition = shot.condition;
+            let own = point.values(shot.values, &[]);
+            points.push(crate::derive::point(
+                index,
+                condition,
+                &point.request,
+                &point.varying,
+                &own,
+                &point.derive,
+            ));
+        }
+        if points.is_empty() {
+            return Ok(host);
+        }
+        let derive = self
+            .derive
+            .as_ref()
+            .ok_or_else(|| FitError::Request(NO_DERIVE.to_string()))?;
+        let question = sbmlsim_abi::HostDerive { points };
+        for (point, values) in question
+            .points
+            .iter()
+            .zip(crate::derive::ask(derive.as_ref(), &question)?)
+        {
+            host[point.index] = values;
+        }
+        Ok(host)
     }
 }
 
@@ -3076,6 +4137,28 @@ fn resolve_dimension(
     })
 }
 
+/// Checks the targets of the host of a condition ([`Condition::host`]) against its varying
+/// targets before them, the parameters and its derived values: a target of the host is set
+/// once and by the host alone.
+fn check_host(at: usize, condition: &Condition, varying: &[String]) -> Result<(), FitError> {
+    for (k, target) in condition.host.iter().enumerate() {
+        let fault = if target.is_empty() {
+            Some("has a target of the host without an id".to_string())
+        } else if varying.contains(target) || condition.host[..k].contains(target) {
+            Some(format!(
+                "derives '{target}' in the host and sets it as a parameter, a derived value or a \
+                 target of the host already"
+            ))
+        } else {
+            None
+        };
+        if let Some(message) = fault {
+            return Err(FitError::Condition { at, message });
+        }
+    }
+    Ok(())
+}
+
 /// Checks the derived values of a condition and gets its varying targets.
 ///
 /// The varying targets of a condition are the parameters of the fit and then the targets of
@@ -3148,14 +4231,19 @@ fn simulate(
     conditions: &[Condition],
     ats: &[usize],
     values: &[f64],
+    host: &[Vec<f64>],
 ) -> Result<Vec<SimulationResult>, FitError> {
     let mut tables = Vec::with_capacity(prepared.len());
     let shots: Vec<(usize, &PreparedSimulation, Cow<'_, [f64]>)> = prepared
         .iter()
         .zip(conditions.iter())
         .zip(ats.iter())
-        .map(|((prepared, condition), model)| {
-            let values = varying_values(&condition.derived, &condition.pinned, values);
+        .zip(host)
+        .map(|(((prepared, condition), model), host)| {
+            let mut values = varying_values(&condition.derived, &condition.pinned, values);
+            if !host.is_empty() {
+                values.to_mut().extend_from_slice(host);
+            }
             (*model, prepared, values)
         })
         .collect();
@@ -3191,7 +4279,11 @@ fn check_parameters(parameters: &[Parameter]) -> Result<(), FitError> {
     for parameter in parameters {
         let fault = if parameter.lower.is_nan() || parameter.upper.is_nan() {
             Some("has a bound which is NaN".to_string())
-        } else if parameter.lower >= parameter.upper {
+        } else if parameter.lower > parameter.upper
+            || (parameter.lower == parameter.upper && !parameter.lower.is_finite())
+        {
+            // equal finite bounds hold the parameter at its value, which an evaluation reads
+            // and an optimizer refuses (`optimize::run`)
             Some(format!(
                 "has the bounds [{}, {}], which are not increasing",
                 parameter.lower, parameter.upper
@@ -3545,10 +4637,16 @@ fn resolve(
                         })?,
                 ),
             };
-            if column.is_some() && curve.reduction.is_some() {
+            if column.is_some()
+                && curve
+                    .reduction
+                    .as_ref()
+                    .is_some_and(|r| !matches!(r, Reduction::At { .. }))
+            {
                 return Err(fault(
-                    "carries a 'noise_column' and a reduction: the noise of a column is a \
-                     value at the row of a measurement, which a reduction has none of"
+                    "carries a 'noise_column' and a reduction to one value: the noise of a \
+                     column is a value at the time of a measurement, which a reduction to one \
+                     value has none of"
                         .to_string(),
                 ));
             }
@@ -3561,7 +4659,60 @@ fn resolve(
     if !curve.values.iter().all(|value| value.is_finite()) {
         return Err(fault("has a measurement which is not finite".to_string()));
     }
+    if curve.baseline && likelihood.is_some() {
+        return Err(fault(
+            "carries a baseline and a likelihood: the noise model of a measurement is not the \
+             one of its difference to the first measurement"
+                .to_string(),
+        ));
+    }
     if let Some(reduction) = &curve.reduction {
+        check_skip(&curve.skip, Some(reduction)).map_err(fault)?;
+        let arguments = match reduction {
+            Reduction::Formula(formula) => formula
+                .arguments
+                .iter()
+                .map(|argument| {
+                    table
+                        .columns
+                        .iter()
+                        .position(|name| *name == argument.column)
+                        .ok_or_else(|| {
+                            fault(format!(
+                                "reads the column '{}' in its formula, which its condition does \
+                                 not select: {:?}",
+                                argument.column, table.columns
+                            ))
+                        })
+                })
+                .collect::<Result<Vec<usize>, FitError>>()?,
+            Reduction::Host(host) => host
+                .columns
+                .iter()
+                .map(|name| {
+                    table.columns.iter().position(|c| c == name).ok_or_else(|| {
+                        fault(format!(
+                            "reads the column '{name}' for the observable '{}' of the host, \
+                             which its condition does not select: {:?}",
+                            host.observable, table.columns
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<usize>, FitError>>()?,
+            Reduction::Pk(pk) => match &pk.dose_column {
+                None => Vec::new(),
+                Some(name) => vec![table.columns.iter().position(|c| c == name).ok_or_else(
+                    || {
+                        fault(format!(
+                            "reads the doses of its analysis from the column '{name}', which its \
+                             condition does not select: {:?}",
+                            table.columns
+                        ))
+                    },
+                )?],
+            },
+            _ => Vec::new(),
+        };
         if curve.after_change.is_some() {
             return Err(fault(
                 "carries the flags of the state after a change and a reduction: a reduction \
@@ -3579,10 +4730,14 @@ fn resolve(
             likelihood,
             reduction: Some(reduction.clone()),
             grid: curve.times.clone(),
+            baseline: curve.baseline,
+            skip: curve.skip.clone(),
+            arguments,
         };
         check_reduction(&resolved, reduction, table).map_err(fault)?;
         return Ok(resolved);
     }
+    check_skip(&curve.skip, None).map_err(fault)?;
     let after = match &curve.after_change {
         None => vec![false; curve.times.len()],
         Some(after) if after.len() == curve.times.len() => after.clone(),
@@ -3615,7 +4770,63 @@ fn resolve(
         likelihood,
         reduction: None,
         grid: Vec::new(),
+        baseline: curve.baseline,
+        skip: Vec::new(),
+        arguments: Vec::new(),
     })
+}
+
+/// Checks the `skip` of a curve and of the arguments of its formula: a reduction to one value
+/// of a column reads it (`max`, `min`, `mean`, `at`, which interpolates over the kept rows, and
+/// a `PK` analysis of fixed doses), every other curve reads every row and has none to skip, a
+/// `PK` of the doses of a column reads them from its rows, a formula and a function of the host
+/// carry none of the curve (an argument of a formula carries its own), and a skip time is
+/// finite.
+fn check_skip(skip: &[f64], reduction: Option<&Reduction>) -> Result<(), String> {
+    if let Some(time) = skip.iter().find(|time| !time.is_finite()) {
+        return Err(format!("skips the rows at t = {time}, which is not finite"));
+    }
+    if let Some(Reduction::Formula(formula)) = reduction {
+        for argument in &formula.arguments {
+            if !argument.skip.is_empty() {
+                let reduced = argument.reduction.as_ref();
+                if reduced.is_none() {
+                    return Err(format!(
+                        "skips rows of the argument '{}' of its formula, a column at a row, \
+                         which no reduction reads",
+                        argument.column
+                    ));
+                }
+                check_skip(&argument.skip, reduced)?;
+            }
+        }
+    }
+    if skip.is_empty() {
+        return Ok(());
+    }
+    match reduction {
+        Some(
+            Reduction::Max { .. }
+            | Reduction::Min { .. }
+            | Reduction::Mean { .. }
+            | Reduction::At { .. },
+        ) => Ok(()),
+        Some(Reduction::Pk(pk)) if pk.dose_column.is_none() => Ok(()),
+        Some(Reduction::Pk(_)) => Err(
+            "skips rows of a PK analysis which reads its doses from a column, whose rows it \
+             reads whole"
+                .to_string(),
+        ),
+        Some(Reduction::Formula(_) | Reduction::Host(_)) => Err(
+            "skips rows of a formula or of a function of the host, whose arguments carry \
+             their own"
+                .to_string(),
+        ),
+        None => Err(
+            "skips rows and has no reduction, which reads the column at the rows of its times"
+                .to_string(),
+        ),
+    }
 }
 
 /// Checks a curve of a reduction against the table of its condition at the start of the fit:
@@ -3627,7 +4838,12 @@ fn check_reduction(
     reduction: &Reduction,
     table: &SimulationResult,
 ) -> Result<(), String> {
-    let column = resolved.column_of(table, table.columns.len(), reduction.time_shift());
+    let full = resolved.column_of(table, table.columns.len(), reduction.time_shift());
+    let kept = crate::reduction::Skipped::of(&full, &resolved.skip)?;
+    let column = match &kept {
+        None => full,
+        Some(kept) => kept.column(),
+    };
     match reduction {
         Reduction::At { .. } => {
             let finite = column.times.iter().copied().filter(|time| time.is_finite());
@@ -3645,7 +4861,51 @@ fn check_reduction(
                 ));
             }
         }
-        Reduction::Pk(pk) if !pk.derives(&column)? => {
+        Reduction::Formula(formula) => {
+            for (k, argument) in formula.arguments.iter().enumerate() {
+                if !argument.skip.is_empty() {
+                    let column =
+                        resolved.column_at(table, table.columns.len(), 0.0, resolved.arguments[k]);
+                    crate::reduction::Skipped::of(&column, &argument.skip)?;
+                }
+            }
+            if let Some(over) = formula.at.as_ref().and_then(|at| at.over) {
+                let x =
+                    resolved.column_at(table, table.columns.len(), 0.0, resolved.arguments[over]);
+                let (first, last) = match x.rows() {
+                    0 => (f64::NAN, f64::NAN),
+                    rows => (x.at(0), x.at(rows - 1)),
+                };
+                if let Some(value) = resolved
+                    .grid
+                    .iter()
+                    .find(|value| !(**value >= first && **value <= last))
+                {
+                    return Err(format!(
+                        "interpolates at x = {value} over the column '{}', which is outside of \
+                         its values [{first}, {last}] from the first row of its condition to \
+                         the last",
+                        table.columns[resolved.arguments[over]]
+                    ));
+                }
+            }
+        }
+        Reduction::Pk(pk)
+            if !pk.derives(
+                &column,
+                pk.dose_column
+                    .as_ref()
+                    .map(|_| {
+                        resolved.column_at(
+                            table,
+                            table.columns.len(),
+                            pk.time_shift,
+                            resolved.arguments[0],
+                        )
+                    })
+                    .as_ref(),
+            )? =>
+        {
             return Err(format!(
                 "reads the parameter '{}', which the analysis of its column does not derive",
                 pk.parameter

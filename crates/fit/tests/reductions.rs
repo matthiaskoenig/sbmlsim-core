@@ -53,6 +53,7 @@ fn pk(parameter: &str) -> Reduction {
         parameter: parameter.to_string(),
         batch: serde_json::from_str(BATCH).unwrap(),
         options: serde_json::from_str(OPTIONS).unwrap(),
+        dose_column: None,
     }))
 }
 
@@ -68,6 +69,8 @@ fn curve(reduction: Reduction, times: Vec<f64>, values: Vec<f64>) -> Curve {
         after_change: None,
         likelihood: None,
         reduction: Some(reduction),
+        baseline: false,
+        skip: Vec::new(),
         dimension: None,
     }
 }
@@ -110,6 +113,7 @@ fn definition(start: f64, output: Output, jacobian: JacobianChoice) -> Definitio
     let mut condition = request();
     condition.output = output;
     Definition {
+        loss: None,
         jacobian,
         priors: Vec::new(),
         prior_correlation: None,
@@ -466,4 +470,60 @@ fn a_request_of_a_parameter_of_the_analysis_is_fitted_in_the_engine() {
         "the fit found k = {}",
         fit.values[0]
     );
+}
+
+/// A curve of the parameter `cmax_dn` of the analysis of `y` on the time shifted by 24, the
+/// dose of the batch at the shifted time of the start and its amount either read from the
+/// column `t_half`, which follows the parameter of the fit, or the number `amount`.
+fn dosed(dose_time: f64, amount: Option<f64>) -> Result<Problem, sbmlsim_fit::FitError> {
+    let mut batch: serde_json::Value = serde_json::from_str(BATCH).unwrap();
+    batch["dose_time"] = serde_json::json!([dose_time]);
+    if let Some(amount) = amount {
+        batch["dose_amount"] = serde_json::json!([amount]);
+    }
+    let reduction = Reduction::Pk(Box::new(PkReduction {
+        factor: 1.0,
+        time_shift: 24.0,
+        changes: Vec::new(),
+        parameter: "cmax_dn".to_string(),
+        batch: serde_json::from_value(batch).unwrap(),
+        options: serde_json::from_str(OPTIONS).unwrap(),
+        dose_column: amount.is_none().then(|| "t_half".to_string()),
+    }));
+    let mut definition = definition(0.5, Output::Uniform { steps: 10 }, JacobianChoice::Auto);
+    let mut condition = request();
+    condition.selections.push("t_half".to_string());
+    definition.conditions = vec![condition.into()];
+    definition.curves = vec![curve(reduction, Vec::new(), vec![0.5])];
+    Problem::new(definition, model(), 1)
+}
+
+#[test]
+fn the_dose_of_an_analysis_on_a_shifted_time_is_read_from_its_column() {
+    // the doses of the batch are at the shifted times of the analysis, which the rows of the
+    // column are matched against: the dose at `24` is the value of `t_half = ln(2) / k` at the
+    // start, the same analysis as the one of that amount given as a number
+    let problem = dosed(24.0, None).unwrap();
+    for k in [0.5, 0.8] {
+        let x = [Scale::Log10.to_search(k)];
+        let amount = std::f64::consts::LN_2 / k;
+        let given = dosed(24.0, Some(amount)).unwrap().residuals(&x).unwrap();
+        let read = problem.residuals(&x).unwrap();
+        assert_eq!(read, given, "k = {k}");
+        // cmax over the dose, `1 / dose` of the decay from one
+        let cmax_dn = read[0] * 0.1 + 0.5;
+        assert!((cmax_dn - 1.0 / amount).abs() < 1e-9, "k = {k}: {cmax_dn}");
+    }
+    // the dose at a time which is no row of the shifted column is refused, and so is the one
+    // at the time of the start which is not shifted
+    for time in [25.3, 0.0] {
+        let refused = match dosed(time, None) {
+            Ok(problem) => format!("{:?}", problem.residuals(&problem.start())),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            refused.contains(&format!("reads the dose at t = {time}")),
+            "{refused}"
+        );
+    }
 }

@@ -98,7 +98,7 @@ pub fn run_selections(
 /// # Errors
 ///
 /// A formula the planner cannot fold (see the module), which fails every point alike.
-pub(crate) fn base_request(
+pub fn base_request(
     plan: &Plan,
     model: &ModelInfo,
     selections: &[String],

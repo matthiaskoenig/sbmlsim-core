@@ -19,18 +19,32 @@ FIT_FIELDS: list[str]
 """The additive fields of `fit/1` this build reads which an older release would not refuse.
 
 Since 0.35.0: `curve.dimension`, a curve over the points of a dimension of a scan which
-interpolates between their conditions, and `condition.pinned`, a parameter whose target a
-condition holds at a value of its own. A release before it has no such constant, so a host
-reads it before it sends such a field.
+interpolates between their conditions, and `condition.pinned`, a parameter whose target
+a condition holds at a value of its own. Since 0.48.0: `curve.baseline`, a curve whose
+residuals subtract its first prediction, `derived.expression`, a derived value of a
+condition which is an expression of the parameters, `loss`, the loss of the residuals of
+a least squares fit, which a release before would not apply (its request denies no unknown
+field, so it would fit the residuals without the loss), `condition.derive`, the targets of
+a condition a function of the host derives, and `reduction.skip`, the rows a reduction to
+one value skips. A release before 0.35.0 has no such constant, so a host reads it before
+it sends such a field.
 """
+FIT_CONVERGED: list[str]
+"""The statuses of a run of a fit which converged, scipy's `success`."""
+FIT_FAILED_RUN: str
+"""The status of a run of a fit which failed with an error of its own, its `message` the error."""
 FIT_REDUCTIONS: list[str]
 """The kinds of the `reduction` of a curve of `fit/1` this build fits.
 
-Since 0.32.0: `max`, `min`, `mean`, `at` and `pk`. A release before it neither has this
-constant nor denies the field, so a host reads the constant before it sends a reduction.
+Since 0.32.0: `max`, `min`, `mean`, `at` and `pk`; since 0.48.0 `formula`, a formula of
+columns and of reductions of columns, and `host`, a value of a function of the host
+(sbmlsim's `Custom`), which the host answers at every evaluation (`observe` of a
+problem). A release before 0.32.0 neither has this constant nor denies the field, so a
+host reads the constant before it sends a reduction.
 """
 MODEL_CONTRACT: str
 PLAN_CONTRACT: str
+FITPROBLEM_CONTRACT: str
 """The contract of the plans of a scan, `plan/1` (since 0.45.0)."""
 SCAN_CONTRACT: str
 """The contract of the request of a scan, `scan/1` (since 0.45.0)."""
@@ -95,6 +109,172 @@ class ScanError(SbmlsimCoreError):
     """`request`, `units`, `unsupported` or `point`."""
     point: int | None
     """The flat index of the failed point of an error of the kind `point`, else none."""
+
+class FitProblemError(SbmlsimCoreError):
+    """A document `fitproblem/1` which cannot be planned into requests `fit/1` (since 0.48.0)."""
+
+    kind: str
+    """`document`, `model`, `gap` or `unsupported`."""
+    gaps: list[tuple[str, str]]
+    """The `(code, message)` of every gap of the kind `gap`, else empty."""
+
+class FitModel:
+    """The model of a fit: a model of a document with the observables of its requests."""
+
+    @property
+    def id(self) -> str:
+        """The id of the model in the document."""
+    @property
+    def constants(self) -> dict[str, float]:
+        """The constant helper parameters the model of the fit adds, id to value."""
+    @property
+    def rules(self) -> list[str]:
+        """The helper parameters of an assignment rule the model of the fit adds."""
+    @property
+    def observables(self) -> list[str]:
+        """The observables of an assignment rule the model of the fit adds."""
+    def compile(self) -> CompiledModel:
+        """Compiles the model of the fit."""
+
+def fitproblem_analyses(
+    document: str,
+    models: Mapping[
+        str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
+    ],
+    cost: Mapping[str, LoadedModel],
+    evaluation: Mapping[str, LoadedModel] | None,
+    request: str,
+    *,
+    fitted: Sequence[float] | None = None,
+    check: bool = False,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+) -> str:
+    """The analyses of the JSON text of a document at a parameter set, on the batch of the engine.
+
+    `request` is the JSON text of the request of the analyses, `cost` and `evaluation` the loaded
+    models of the fit of the request of the cost and of the evaluation; `fitted`, the values of
+    the parameters of a fit in the units of the model, is the parameter set `fit` of a request
+    which gives none. With `check` nothing runs and what the analyses refuse is refused. Returns
+    the JSON text of the answer, empty for a check.
+    """
+
+def fitproblem_build(
+    document: str,
+    models: Mapping[
+        str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
+    ],
+    fit: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """The requests `fit/1` of the cost and of the evaluation of the JSON text of a document.
+
+    A number of a request which is not finite is the text JSON writes it as. `fit`, the JSON
+    text of the options of a fit of the document, gives the request of the cost its optimizer
+    and its starts.
+    """
+
+def fitproblem_check_options(options: str) -> None:
+    """Checks the JSON text of the options of a fit without a document."""
+
+def fitproblem_starts(
+    document: str, size: int, sampling: str, seed: int, min_bound: float
+) -> list[list[float]]:
+    """The start values of `size` runs of the JSON text of a document, one row per run."""
+
+def fitproblem_document_problem(
+    document: str,
+    models: Mapping[
+        str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
+    ],
+    cost: Mapping[str, LoadedModel],
+    evaluation: Mapping[str, LoadedModel] | None,
+    *,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+) -> DocumentProblem:
+    """The problem of the JSON text of a document on the batch of the engine (since 0.48.0)."""
+
+class DocumentProblem:
+    """The problem of a document on the batch of the engine, built once (since 0.48.0)."""
+
+    @property
+    def parameters(self) -> list[str]:
+        """The ids of the parameters, in the order of a point."""
+    @property
+    def n_residuals(self) -> int:
+        """The length of the residual vector."""
+    @property
+    def prior_rows(self) -> int:
+        """The number of the rows of the priors, the last ones of the residual vector."""
+    @property
+    def offset(self) -> float:
+        """The constant of the cost."""
+    @property
+    def refused_jacobian(self) -> str | None:
+        """Why the problem has no jacobian of the forward sensitivities."""
+    def residuals(
+        self, x: Sequence[float]
+    ) -> tuple[numpy.typing.NDArray[numpy.float64], bool]:
+        """The residual vector at a point and whether its evaluation failed."""
+    def residuals_many(
+        self, xs: Sequence[Sequence[float]]
+    ) -> list[tuple[numpy.typing.NDArray[numpy.float64], bool]]:
+        """The residual vectors of points, one batch of the engine."""
+    def cost(self, x: Sequence[float]) -> float:
+        """The cost at a point, infinite for a failed evaluation."""
+    def cost_many(self, xs: Sequence[Sequence[float]]) -> list[float]:
+        """The costs of points, one batch of the engine."""
+    def data_residuals(
+        self, x: Sequence[float]
+    ) -> tuple[numpy.typing.NDArray[numpy.float64], float, int, bool]:
+        """The residuals of the data, their cost, the data points and the failure."""
+    def jacobian(
+        self, x: Sequence[float], *, step: float | None = None, of: str = "auto"
+    ) -> dict[str, Any]:
+        """The jacobian of the residuals of the data, `{"values", "jacobian_of", "step"}`."""
+    def optimizer_jacobian(
+        self, x: Sequence[float]
+    ) -> numpy.typing.NDArray[numpy.float64]:
+        """The jacobian an optimizer steps with, `(n_residuals, parameters)`."""
+    def evaluate(self, x: Sequence[float]) -> list[dict[str, Any]]:
+        """The evaluation of every evaluated mapping at a point."""
+    def curves(self, x: Sequence[float]) -> list[dict[str, Any]]:
+        """The curve of a report of every evaluated mapping at a point."""
+    def predictions(
+        self, x: Sequence[float], indices: Sequence[int]
+    ) -> tuple[list[list[float]], bool]:
+        """The predictions of the mappings `indices` at a point and whether they failed."""
+    def subject_predictions(
+        self,
+        subjects: Sequence[tuple[Sequence[float], Sequence[float]]],
+        targets: Sequence[str],
+        *,
+        indices: Sequence[int] | None = None,
+    ) -> list[tuple[list[list[float]], bool]]:
+        """The predictions of subjects per mapping and whether their simulations failed."""
+    @property
+    def subject_problems(self) -> int:
+        """The number of the sets of targets and mappings whose subjects were prepared."""
+    def analyses(self, request: str, *, fitted: Sequence[float] | None = None) -> str:
+        """The JSON text of the analyses of the JSON text of a request."""
+    def fit(
+        self,
+        options: str,
+        *,
+        on_run: Callable[[int, dict[str, Any]], None] | None = None,
+        identifiability: str | None = None,
+    ) -> dict[str, Any]:
+        """The fit of the JSON text of the options of a fit."""
+
+def fitproblem_plans(
+    document: str,
+    models: Mapping[
+        str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
+    ],
+) -> str:
+    """The JSON text of the plan every group of the JSON text of a document simulates."""
 
 class ScanPlanner:
     """The planner of a scan against a loaded model, which `sbmlsim_core.scan` wraps."""
@@ -254,16 +434,30 @@ class LoadedModel:
         *,
         threads: int | None = None,
         on_run: Callable[[int, dict[str, Any]], None] | None = None,
+        observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+        derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Fits the parameters of the model to data with a request of the contract `fit/1`."""
+        """Fits the parameters of the model to data with a request of the contract `fit/1`.
+
+        `observe(question)` answers the observables of the host of a request whose curves
+        read them (the reduction `host`), see `fit_problem_of_models`; such a request
+        without it raises `ValueError` before the fit runs; `derive(question)` derives the
+        targets of the host of its conditions (since 0.48.0).
+        """
 
     def fit_problem(
         self,
         request: dict[str, Any],
         *,
         threads: int | None = None,
+        observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+        derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     ) -> FitProblem:
-        """The problem of a fit of `fit/1`, for an optimizer which stays in python."""
+        """The problem of a fit of `fit/1`, for an optimizer which stays in python.
+
+        `observe(question)` answers the observables of the host of a request whose curves
+        read them (the reduction `host`), see `fit_problem_of_models`.
+        """
 
     def batch_executor(self, *, threads: int | None = None) -> BatchExecutor:
         """Creates a reusable pool with lazy workers and retained instances."""
@@ -301,7 +495,14 @@ class FitProblem:
 
     @property
     def jacobian_of(self) -> str:
-        """Where the jacobian comes from: `sensitivities` or `difference_quotient`."""
+        """Where the jacobian comes from: `sensitivities`, `difference_quotient` or `refused`.
+
+        `refused` is a problem without a jacobian of the engine (`refused_jacobian`).
+        """
+
+    @property
+    def refused_jacobian(self) -> str | None:
+        """Why the problem has no jacobian of the engine, `None` for one which has one."""
 
     @property
     def simulations(self) -> int:
@@ -321,6 +522,14 @@ class FitProblem:
 
     def jacobian(self, x: Sequence[float]) -> numpy.typing.NDArray[numpy.float64]:
         """The jacobian at a point, `(n_residuals, parameters)`, one batch of the engine."""
+
+    def optimizer_jacobian(
+        self, x: Sequence[float]
+    ) -> numpy.typing.NDArray[numpy.float64]:
+        """The jacobian an optimizer steps with, `(n_residuals, parameters)`.
+
+        `jacobian`, and the difference quotients of the residuals of a problem which refuses it.
+        """
 
 class PetabProblem:
     """A PEtab v2 problem read, compiled and evaluated in Rust (since 0.38.0).
@@ -478,16 +687,37 @@ def fit_models(
     *,
     threads: int | None = None,
     on_run: Callable[[int, dict[str, Any]], None] | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Fits several models to data, each condition of the request on the model it names."""
+    """Fits several models to data, each condition of the request on the model it names.
+
+    `observe` answers the observables of the host, as `LoadedModel.fit` takes it.
+    """
 
 def fit_problem_of_models(
     models: Mapping[str, LoadedModel],
     request: dict[str, Any],
     *,
     threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
 ) -> FitProblem:
-    """The problem of a fit of several models, for an optimizer which stays in python."""
+    """The problem of a fit of several models, for an optimizer which stays in python.
+
+    `observe(question)` answers the observables of the host of a request whose curves read
+    them (the reduction `host`, sbmlsim's `Custom`) at every evaluation, the question and the
+    answer in the shapes of `Scan.ask` and `Scan.tell_observed`: `{"observables": [id, ...],
+    "points": [{"index", "time", "columns"}, ...], "scalars": []}`, one point per condition
+    of a curve of the host (`index` is `evaluation * conditions + condition` of the
+    evaluations of one batch: one of the residuals, one per parameter of the finite
+    differences of a jacobian of the trust region, one per member of a generation of an
+    evolution), answered by
+    `{"values": {id: [value of every point]}, "errors": [{"observable", "index",
+    "message"}]}`; a curve whose host failed or answered no value is the residual of a failed
+    evaluation. The jacobian of such a curve is the one of the finite differences, a request
+    of the sensitivities is refused.
+    """
 
 def chaos_expansion(
     d: int, degree: int, *, q: float = 1.0, max_interaction: int | None = None

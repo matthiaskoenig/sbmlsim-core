@@ -210,6 +210,17 @@ impl ModelInfo {
         })
     }
 
+    /// Whether a symbol is a parameter which a pre-initialization sets to a value: a parameter
+    /// of no initial assignment which is no variable of an assignment rule (a constant one or
+    /// the variable of a rate rule), sbmlsim's `loaded_value` of a target a plan sets.
+    pub fn settable_parameter(&self, symbol: &str) -> bool {
+        self.entities.get(symbol).is_some_and(|e| {
+            e.kind == EntityKind::Parameter
+                && e.settable
+                && !self.initial_assignments.contains(symbol)
+        })
+    }
+
     /// The value of a parameter, a compartment or the amount of a species of the model as
     /// loaded, the `initial` of its entity; `None` for anything else (a concentration, a
     /// reaction, a species whose entity stores its concentration).

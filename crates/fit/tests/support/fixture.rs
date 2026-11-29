@@ -55,6 +55,7 @@ pub fn data(k: f64) -> (Vec<f64>, Vec<f64>) {
 pub fn definition(start: f64, scale: Scale) -> Definition {
     let (times, values) = data(K);
     Definition {
+        loss: None,
         jacobian: Default::default(),
         priors: Vec::new(),
         prior_correlation: None,
@@ -76,6 +77,8 @@ pub fn definition(start: f64, scale: Scale) -> Definition {
             after_change: None,
             likelihood: None,
             reduction: None,
+            baseline: false,
+            skip: Vec::new(),
             dimension: None,
         }],
     }
@@ -98,6 +101,7 @@ pub fn pair(k: f64, y: f64, scale: Scale) -> Definition {
     let (times, values) = data(K);
     let noise = Some(vec![NOISE; values.len()]);
     Definition {
+        loss: None,
         jacobian: Default::default(),
         priors: Vec::new(),
         prior_correlation: None,
@@ -128,6 +132,8 @@ pub fn pair(k: f64, y: f64, scale: Scale) -> Definition {
             after_change: None,
             likelihood: None,
             reduction: None,
+            baseline: false,
+            skip: Vec::new(),
             dimension: None,
         }],
     }

@@ -18,7 +18,7 @@ crate-type = ["cdylib", "rlib"]
 # `petab_evaluate` and `petab_close`), which `js/petab.mjs` drives: on by default, so the
 # `compiler.wasm` of the npm package, of the python package and of the command line carries
 # them (about 340 kB of 3.41 MB, 112 kB gzipped); `--no-default-features` is the compiler alone
-default = ["petab", "fit", "stats", "units", "scan", "sampling", "sensitivity", "chaos"]
+default = ["petab", "fit", "stats", "units", "scan", "sampling", "sensitivity", "chaos", "fitproblem"]
 petab = ["dep:sbmlsim-petab"]
 # the fit of a PEtab problem in a page (`petab_fit_open`, `petab_fit_ask`, `petab_fit_tell`,
 # `petab_fit_stop` and `petab_fit_close`): the optimizers of `sbmlsim-fit` driven ask/tell by
@@ -49,6 +49,12 @@ units = ["dep:sbmlsim-units"]
 # `scan_result` and `scan_close`), which `js/scan.mjs` drives: on by default, so a page runs the
 # scans of sbmlsim with the planner of python
 scan = ["dep:sbmlsim-scan"]
+# the planner of the requests `fit/1` of a document `fitproblem/1` of a fit of sbmlsim
+# (`fitproblem_build`, `fitproblem_compile`, `fitproblem_plans`) and the fit of a request
+# `fit/1` driven ask/tell (`fitproblem_fit_open`, `fitproblem_fit_ask`, `fitproblem_fit_tell`,
+# `fitproblem_fit_observed`, `fitproblem_fit_fail`, `fitproblem_fit_stop`,
+# `fitproblem_fit_close`), which `js/fitproblem.mjs` calls: on by default
+fitproblem = ["dep:sbmlsim-fitproblem", "dep:sbmlsim-fit", "dep:sbmlsim-scan"]
 
 [dependencies]
 sbmlsim-ode = { path = "../ode" }
@@ -71,6 +77,8 @@ sbmlsim-chaos = { path = "../chaos", optional = true }
 sbmlsim-units = { path = "../units", optional = true }
 # the planner of a scan (`scan_*`)
 sbmlsim-scan = { path = "../scan", optional = true }
+# the planner of a fit of sbmlsim (`fitproblem_*`)
+sbmlsim-fitproblem = { path = "../fitproblem", optional = true }
 
 [dev-dependencies]
 # the values of `sampling_call`, `sensitivity_call` and `chaos_call` held to the ones of the

@@ -74,6 +74,7 @@ mod chaos;
 mod compile;
 mod errors;
 mod fit;
+mod fitproblem;
 mod ode;
 mod petab;
 mod plot;
@@ -111,6 +112,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("FIT_CONTRACT", sbmlsim_fit::FIT_CONTRACT)?;
     m.add("FIT_REDUCTIONS", sbmlsim_fit::REDUCTIONS.to_vec())?;
     m.add("FIT_FIELDS", sbmlsim_fit::FIELDS.to_vec())?;
+    m.add("FIT_CONVERGED", sbmlsim_fit::CONVERGED.to_vec())?;
+    m.add("FIT_FAILED_RUN", sbmlsim_fit::FAILED_RUN)?;
     m.add("FIGURE_CONTRACT", sbmlsim_plot::FIGURE_CONTRACT)?;
     m.add("COLOR_SCALES", sbmlsim_plot::COLOR_SCALES.to_vec())?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
@@ -131,6 +134,25 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SCAN_CONTRACT", sbmlsim_scan::SCAN_CONTRACT)?;
     m.add("SCAN_RESULT_CONTRACT", sbmlsim_scan::RESULT_CONTRACT)?;
     m.add("PLAN_CONTRACT", sbmlsim_scan::PLAN_CONTRACT)?;
+    m.add(
+        "FITPROBLEM_CONTRACT",
+        sbmlsim_fitproblem::FITPROBLEM_CONTRACT,
+    )?;
+    m.add(
+        "FitProblemError",
+        m.py().get_type::<errors::FitProblemError>(),
+    )?;
+    m.add_class::<fitproblem::FitModelPy>()?;
+    m.add_function(wrap_pyfunction!(fitproblem::fitproblem_build, m)?)?;
+    m.add_function(wrap_pyfunction!(fitproblem::fitproblem_analyses, m)?)?;
+    m.add_function(wrap_pyfunction!(fitproblem::fitproblem_plans, m)?)?;
+    m.add_function(wrap_pyfunction!(fitproblem::fitproblem_starts, m)?)?;
+    m.add_function(wrap_pyfunction!(fitproblem::fitproblem_check_options, m)?)?;
+    m.add_class::<fitproblem::DocumentProblemPy>()?;
+    m.add_function(wrap_pyfunction!(
+        fitproblem::fitproblem_document_problem,
+        m
+    )?)?;
     m.add_class::<scan::ScanPlanner>()?;
     m.add_function(wrap_pyfunction!(scan::compile_plans, m)?)?;
     m.add("REFERENCES_CONTRACT", sbmlsim_scan::REFERENCES_CONTRACT)?;

@@ -41,6 +41,13 @@ pyo3::create_exception!(
 
 pyo3::create_exception!(
     sbmlsim_core,
+    FitProblemError,
+    SbmlsimCoreError,
+    "A document fitproblem/1 which cannot be planned into the requests fit/1. `kind` is `document` (a document which is none of the contract or whose parts do not fit together), `model` (a model the document names which is not given or does not fit it), `gap` (a problem the engine does not fit, whose `gaps` are the `(code, message)` pairs of sbmlsim) or `unsupported` (a request the planner does not build), and `gaps` the gaps of the kind `gap`, empty for the others."
+);
+
+pyo3::create_exception!(
+    sbmlsim_core,
     SimulationError,
     SbmlsimCoreError,
     "The base class of the errors of a simulation."
@@ -104,6 +111,23 @@ pub(crate) fn scan_error(error: sbmlsim_scan::ScanError) -> PyErr {
         // setting an attribute of a fresh exception cannot fail
         let _ = value.setattr("kind", kind);
         let _ = value.setattr("point", error.point);
+    });
+    err
+}
+
+/// The exception of a document which cannot be planned, see `FitProblemError`.
+pub(crate) fn fitproblem_error(error: sbmlsim_fitproblem::FitProblemError) -> PyErr {
+    let gaps: Vec<(String, String)> = error
+        .gaps
+        .iter()
+        .map(|g| (g.code.clone(), g.message.clone()))
+        .collect();
+    let err = FitProblemError::new_err(error.message);
+    Python::attach(|py| {
+        let value = err.value(py);
+        // setting an attribute of a fresh exception cannot fail
+        let _ = value.setattr("kind", error.kind.name());
+        let _ = value.setattr("gaps", gaps);
     });
     err
 }

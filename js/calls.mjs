@@ -361,3 +361,243 @@ export function createCalls({ compiler, call, feature, ErrorClass, functions, ki
   const constants = run(new Request("constants"), { function: "constants" });
   return Object.assign(module, constants);
 }
+
+/**
+ * Calls a function of `compiler.wasm` of one buffer of JSON which writes two buffers to four
+ * words (`fitproblem_build`, `fitproblem_plans`, `fitproblem_compile` of `crates/wasm/src`): the
+ * input written as `text`, the answer the text of the first buffer and the bytes of the second
+ * one, or the error of `fail(json)` of the JSON of the first buffer of a call which answered 0.
+ *
+ * @param {{exports: object}} compiler an instance of `compiler.wasm`, a compiler of `compile.mjs`
+ * @param {string} name the export
+ * @param {string} text the JSON of the input
+ * @param {(json: object) => Error} fail the error of a call which failed
+ * @returns {{text: string, bytes: Uint8Array}} the answer
+ */
+export function callJson(compiler, name, text, fail) {
+  const exports = compiler?.exports;
+  if (typeof exports?.[name] !== "function") {
+    throw new Error(`compiler.wasm does not export ${name}`);
+  }
+  return withBuffers(exports, "compiler.wasm", (buffers) => {
+    const [pointer, length] = buffers.put(new TextEncoder().encode(text));
+    const out = buffers.allocate(16);
+    const status = exports[name](pointer, length, out);
+    const [first, second] = buffers.results(out, 2);
+    const answer = new TextDecoder().decode(first);
+    if (status !== 1) throw fail(JSON.parse(answer));
+    return { text: answer, bytes: second };
+  });
+}
+
+/** The doubles of little-endian bytes. */
+export function doublesOf(bytes) {
+  if (bytes.length === 0) return new Float64Array(0);
+  if (LITTLE_ENDIAN) return new Float64Array(bytes.buffer, bytes.byteOffset, bytes.length / 8);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  return Float64Array.from({ length: bytes.length / 8 }, (_, k) => view.getFloat64(8 * k, true));
+}
+
+/** The little-endian bytes of doubles, the arrays one after the other. */
+export function bytesOf(arrays) {
+  const n = arrays.reduce((sum, values) => sum + values.length, 0);
+  const all = new Float64Array(n);
+  let at = 0;
+  for (const values of arrays) {
+    all.set(values, at);
+    at += values.length;
+  }
+  if (!LITTLE_ENDIAN) {
+    const view = new DataView(all.buffer);
+    for (let k = 0; k < n; k += 1) view.setFloat64(8 * k, all[k], true);
+  }
+  return new Uint8Array(all.buffer);
+}
+
+/**
+ * The results of simulations as `compiler.wasm` reads them (`petab_fit_tell`,
+ * `fitproblem_fit_tell`): the shape of every table, or its error and the kind of the error, as
+ * JSON and the values of the tables one after the other as the little-endian bytes of their
+ * doubles.
+ */
+export function encodeResults(simulated) {
+  const tables = [];
+  const results = simulated.map((result) => {
+    if (result.error !== undefined) {
+      return result.kind === undefined ? { error: String(result.error) } : { error: String(result.error), kind: result.kind };
+    }
+    tables.push(result.values);
+    return { columns: result.columns, n_rows: result.nRows };
+  });
+  return { results, bytes: bytesOf(tables) };
+}
+
+/**
+ * The question of a round of the observables of the host (sbmlsim's `Custom`) as
+ * `compiler.wasm` asks it (`scan_ask`, `fitproblem_fit_ask`): its JSON and the bytes of its
+ * numbers, as `{ observables, points: [{ index, time, columns: { symbol: Float64Array } }],
+ * scalars }`.
+ */
+export function questionOf(observe, bytes) {
+  const numbers = doublesOf(bytes);
+  let at = 0;
+  const next = (n) => {
+    const slice = numbers.slice(at, at + n);
+    at += n;
+    return slice;
+  };
+  const points = observe.points.map(({ index, time, columns }) => {
+    const t = next(time);
+    return { index, time: t, columns: Object.fromEntries(columns.map(([symbol, n]) => [symbol, next(n)])) };
+  });
+  return { observables: observe.observables, points, scalars: observe.scalars };
+}
+
+/**
+ * The answer of a round of the observables of the host as `compiler.wasm` takes it
+ * (`scan_observed`, `fitproblem_fit_observed`): `{ values: { id: [value of every point] },
+ * errors: [{ observable, index, message }] }` as its JSON, which counts the values of every
+ * point, and their bytes.
+ */
+export function encodeObserved({ values = {}, errors = [], ...rest }) {
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new TypeError(`unknown keys of the answer ${unknown.join(", ")}`);
+  const arrays = [];
+  const observables = Object.entries(values).map(([id, points]) => [
+    id,
+    Array.from(points, (value) => {
+      const array = typeof value === "number" ? [value] : Array.from(value);
+      arrays.push(array);
+      return array.length;
+    }),
+  ]);
+  return { input: new TextEncoder().encode(JSON.stringify({ observables, errors })), bytes: bytesOf(arrays) };
+}
+
+/**
+ * The JSON text of the input of a call of a document `fitproblem/1` (`fitproblem_build`,
+ * `fitproblem_analysis_open`, ...): `{"document", "models", ...extra}`, the document as its text
+ * so its mappings keep their order, a model as its SBML or `{sbml, description}`.
+ *
+ * @param {object|string} document the document or its JSON text
+ * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
+ * @param {object} [extra] further keys of the input, an `undefined` one left out
+ * @returns {string} the JSON text
+ */
+export function documentInput(document, models, extra = {}) {
+  const documentText = typeof document === "string" ? document : JSON.stringify(document);
+  if (models === null || typeof models !== "object") {
+    throw new TypeError("the models of a document are an object of their SBML by their ids");
+  }
+  const entries = Object.entries(models).map(([id, model]) => {
+    const value =
+      typeof model === "string"
+        ? { sbml: model }
+        : { sbml: model?.sbml, ...(model?.description ? { description: model.description } : {}) };
+    if (typeof value.sbml !== "string") {
+      throw new TypeError(`the model '${id}' is its SBML or {sbml, description}`);
+    }
+    return `${JSON.stringify(id)}:${JSON.stringify(value)}`;
+  });
+  const rest = Object.entries(extra)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `,${JSON.stringify(key)}:${JSON.stringify(value)}`)
+    .join("");
+  return `{"document":${documentText},"models":{${entries.join(",")}}${rest}}`;
+}
+
+/**
+ * Calls an export of `compiler.wasm` of words `head` and buffers `inputs` which writes two
+ * buffers to four words (`fitproblem_fit_ask`, `fitproblem_analysis_tell`, ...): the JSON of the
+ * first buffer (`null` for an empty one) and the bytes of the second one, or the error of
+ * `fail(json)` of a call which answered 0.
+ *
+ * @param {{exports: object}} compiler an instance of `compiler.wasm`
+ * @param {string} name the export
+ * @param {number[]} head the words before the buffers, a handle
+ * @param {Uint8Array[]} inputs the buffers
+ * @param {(json: object) => Error} fail the error of a call which failed
+ * @returns {{json: object|null, bytes: Uint8Array}} the answer
+ */
+export function callHandle(compiler, name, head, inputs, fail) {
+  const exports = compiler?.exports;
+  if (typeof exports?.[name] !== "function") {
+    throw new Error(`compiler.wasm does not export ${name}`);
+  }
+  return withBuffers(exports, "compiler.wasm", (buffers) => {
+    const pointers = inputs.map((bytes) => buffers.put(bytes));
+    const out = buffers.allocate(16);
+    const status = exports[name](...head, ...pointers.flat(), out);
+    const [first, second] = buffers.results(out, 2);
+    const text = new TextDecoder().decode(first);
+    if (status !== 1) throw fail(JSON.parse(text));
+    return { json: text === "" ? null : JSON.parse(text), bytes: second };
+  });
+}
+
+/** A number of an answer of `compiler.wasm`: a number, or `"NaN"`, `"inf"` and `"-inf"`. */
+export function answerNumber(value) {
+  if (value === "NaN") return NaN;
+  if (value === "inf") return Infinity;
+  if (value === "-inf") return -Infinity;
+  return value;
+}
+
+/**
+ * Drives a computation of `compiler.wasm` of a handle ask/tell, until it is done
+ * (`fitproblem_fit_*`, `fitproblem_analysis_*`): `<prefix>_ask` asks for simulations, which
+ * `simulate(simulations, models)` resolves to their results (`models` the request whose models
+ * simulate them, `"cost"` or `"evaluation"` where the answer names it), told by `<prefix>_tell`,
+ * or for the observables of the host, which `observe(question, models)` answers, told by
+ * `<prefix>_observed`; `stop()` true stops it at its next step (`<prefix>_stop`). With
+ * `runFails`, an exception of `simulate` or `observe` fails the run which asked
+ * (`<prefix>_fail`, its error as `name: message`), as a run of a native fit whose host fails,
+ * and the computation goes on with the next run; without, it is thrown.
+ *
+ * @param {{exports: object}} compiler an instance of `compiler.wasm`
+ * @param {string} prefix the prefix of the exports
+ * @param {number} handle the handle of the computation
+ * @param {{simulate: Function, observe?: Function, stop?: () => boolean,
+ *   fail: (json: object) => Error, noObserve: () => Error, runFails?: boolean}} host the host
+ * @returns {Promise<object>} the `done` of the last ask
+ */
+export async function askTell(
+  compiler,
+  prefix,
+  handle,
+  { simulate, observe, stop, fail, noObserve, runFails = false },
+) {
+  const failRun = (error) => {
+    if (!runFails) throw error;
+    const message = new TextEncoder().encode(`${error?.name ?? "Error"}: ${error?.message ?? error}`);
+    callHandle(compiler, `${prefix}_fail`, [handle], [message], fail);
+  };
+  for (;;) {
+    if (stop?.()) compiler.exports[`${prefix}_stop`]?.(handle);
+    const { json: answer, bytes } = callHandle(compiler, `${prefix}_ask`, [handle], [], fail);
+    if (answer.done !== undefined) return answer.done;
+    if (answer.observe !== undefined) {
+      if (typeof observe !== "function") throw noObserve();
+      let answered;
+      try {
+        answered = await observe(questionOf(answer.observe, bytes), answer.models);
+      } catch (error) {
+        failRun(error);
+        continue;
+      }
+      const observed = encodeObserved(answered);
+      callHandle(compiler, `${prefix}_observed`, [handle], [observed.input, observed.bytes], fail);
+      continue;
+    }
+    let results;
+    try {
+      results = await simulate(answer.simulate, answer.models);
+    } catch (error) {
+      failRun(error);
+      continue;
+    }
+    const encoded = encodeResults(results);
+    const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
+    callHandle(compiler, `${prefix}_tell`, [handle], [told, encoded.bytes], fail);
+  }
+}

@@ -1471,12 +1471,12 @@ var sbmlsimCore = (() => {
     let loading = null;
     let ownPool = null;
     let closed = false;
-    const bytesOf2 = async (url) => {
+    const bytesOf3 = async (url) => {
       const response = await load(url);
       if (!response.ok) throw new Error(`${url} answers ${response.status}`);
       return new Uint8Array(await response.arrayBuffer());
     };
-    const runtimeModule = async (source) => source instanceof WebAssembly.Module || ArrayBuffer.isView(source) || source instanceof ArrayBuffer ? source : bytesOf2(new URL(String(source), globalThis.location?.href));
+    const runtimeModule = async (source) => source instanceof WebAssembly.Module || ArrayBuffer.isView(source) || source instanceof ArrayBuffer ? source : bytesOf3(new URL(String(source), globalThis.location?.href));
     const loaded = () => {
       if (!loading) {
         loading = (async () => {
@@ -1510,8 +1510,8 @@ var sbmlsimCore = (() => {
           if (!entry) throw new Error(`the bundle has no model ${key}`);
           const dir = String(entry.compiled).replace(/\/+$/, "");
           const [wasm, text2] = await Promise.all([
-            bytesOf2(new URL(`${dir}/model.wasm`, bundleUrl)),
-            bytesOf2(new URL(`${dir}/model.json`, bundleUrl)).then((bytes) => new TextDecoder().decode(bytes))
+            bytesOf3(new URL(`${dir}/model.wasm`, bundleUrl)),
+            bytesOf3(new URL(`${dir}/model.json`, bundleUrl)).then((bytes) => new TextDecoder().decode(bytes))
           ]);
           const description = JSON.parse(text2);
           const settings = { ...entry.settings };
@@ -3151,6 +3151,281 @@ var sbmlsimCore = (() => {
     return new Compiler(module, instance);
   }
 
+  // calls.mjs
+  var LITTLE_ENDIAN2 = new Uint8Array(new Float64Array([1]).buffer)[7] === 63;
+  var I64 = [-(2n ** 63n), 2n ** 63n - 1n];
+  var U64_MAX = 2n ** 64n - 1n;
+  function snake(name) {
+    return name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+  }
+  function camel(name) {
+    return name.replace(/_([a-z0-9])/g, (_, letter) => letter.toUpperCase());
+  }
+  var Request = class {
+    /**
+     * @param {string} name the function, for a message
+     * @param {object} [options]
+     * @param {boolean} [options.bigints] whether an array may hold `BigInt`s, converted to doubles
+     *   (the statistics refuse them, as they did before 0.46.0)
+     */
+    constructor(name, { bigints = true } = {}) {
+      this.name = name;
+      this.bigints = bigints;
+      this.chunks = [];
+      this.length = 0;
+    }
+    /** The values as `{at, shape}` of the request, in the order numpy ravels them. */
+    doubles(value, what) {
+      const shape = [];
+      const flat = [];
+      const ragged = () => new TypeError(`${this.name}(): the nested arrays of ${what} are not of one shape`);
+      const walk = (item, depth) => {
+        if (typeof item === "number" || typeof item === "boolean") {
+          if (depth !== shape.length) throw ragged();
+          flat.push(Number(item));
+          return;
+        }
+        const isView = ArrayBuffer.isView(item) && !(item instanceof DataView);
+        if (!isView && !Array.isArray(item)) {
+          throw new TypeError(`${this.name}(): ${what} is neither a number nor an array of numbers`);
+        }
+        if (depth === shape.length) {
+          if (flat.length > 0) throw ragged();
+          shape.push(item.length);
+        } else if (depth > shape.length || shape[depth] !== item.length) {
+          throw ragged();
+        }
+        if (isView && typeof item[0] !== "bigint") {
+          if (depth !== shape.length - 1) throw ragged();
+          for (let k = 0; k < item.length; k += 1) flat.push(item[k]);
+          return;
+        }
+        for (const element of item) {
+          walk(this.bigints && typeof element === "bigint" ? Number(element) : element, depth + 1);
+        }
+      };
+      walk(value, 0);
+      return this.push(Float64Array.from(flat), shape);
+    }
+    /** A vector of numbers alone, as `{at, shape}`; `what` is the whole subject of a message. */
+    vector(values, what) {
+      const isView = ArrayBuffer.isView(values) && !(values instanceof DataView);
+      if (!isView && !Array.isArray(values)) throw new TypeError(`${what} is an array of numbers`);
+      const flat = Float64Array.from(values, (x) => {
+        if (typeof x !== "number") throw new TypeError(`${what} is an array of numbers`);
+        return x;
+      });
+      return this.push(flat, [flat.length]);
+    }
+    /** A double alone; a boolean is 1 or 0, as `float` of python converts it. */
+    number(value, what) {
+      if (typeof value !== "number" && typeof value !== "boolean") {
+        throw new TypeError(`${this.name}(): ${what} is a number`);
+      }
+      return this.push(Float64Array.of(Number(value)), []);
+    }
+    /** Adds values of a shape: their `{at, shape}`. */
+    push(values, shape) {
+      const at = this.length;
+      this.chunks.push(values);
+      this.length += values.length;
+      return { at, shape };
+    }
+    /** An integer as its digits, of `i64` (`u64` of a seed). */
+    integer(value, what, max = I64[1]) {
+      let big;
+      if (typeof value === "bigint") {
+        big = value;
+      } else if (Number.isSafeInteger(value)) {
+        big = BigInt(value);
+      } else {
+        throw new TypeError(`${this.name}(): ${what} is an integer`);
+      }
+      if (big < I64[0] || big > max) {
+        throw new RangeError(`${this.name}(): ${what} ${big} is past the integers it takes`);
+      }
+      return big.toString();
+    }
+    /** The bytes of the values, the little-endian bytes of their doubles. */
+    bytes() {
+      const values = new Float64Array(this.length);
+      let at = 0;
+      for (const chunk of this.chunks) {
+        values.set(chunk, at);
+        at += chunk.length;
+      }
+      if (!LITTLE_ENDIAN2) {
+        const view = new DataView(values.buffer);
+        for (let k = 0; k < values.length; k += 1) view.setFloat64(8 * k, values[k], true);
+      }
+      return new Uint8Array(values.buffer);
+    }
+  };
+  var KINDS = Object.freeze({
+    /** numbers of any shape */
+    array: (request, value, what) => request.doubles(value, what),
+    number: (request, value, what) => request.number(value, what),
+    integer: (request, value, what) => request.integer(value, what),
+    seed: (request, value, what) => request.integer(value, what, U64_MAX),
+    boolean: (request, value, what) => {
+      if (typeof value !== "boolean") throw new TypeError(`${request.name}(): ${what} is a boolean`);
+      return value;
+    },
+    text: (request, value, what) => {
+      if (typeof value !== "string") throw new TypeError(`${request.name}(): ${what} is a string`);
+      return value;
+    },
+    /** texts, each as `String` writes it (`str` of python) */
+    strings: (request, value, what) => {
+      if (value === null || typeof value === "string" || typeof value[Symbol.iterator] !== "function") {
+        throw new TypeError(`${request.name}(): ${what} is an array of strings`);
+      }
+      return Array.from(value, String);
+    }
+  });
+  function toJson(value) {
+    if (typeof value === "bigint") return value.toString();
+    if (typeof value === "number") {
+      if (Number.isNaN(value)) return "nan";
+      if (value === Infinity) return "inf";
+      if (value === -Infinity) return "-inf";
+      return value;
+    }
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return Array.from(value, toJson);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toJson(item)]));
+    }
+    return value === void 0 ? null : value;
+  }
+  var NON_FINITE = Object.freeze({ inf: Infinity, "-inf": -Infinity, nan: NaN });
+  function double(value) {
+    return typeof value === "string" && Object.hasOwn(NON_FINITE, value) ? NON_FINITE[value] : value;
+  }
+  function drawSeed() {
+    const [high, low] = globalThis.crypto.getRandomValues(new Uint32Array(2));
+    return (high & 2097151) * 2 ** 32 + low;
+  }
+  function toDoubles(bytes) {
+    if (LITTLE_ENDIAN2) return new Float64Array(bytes.buffer, bytes.byteOffset, bytes.length / 8);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    return Float64Array.from({ length: bytes.length / 8 }, (_, k) => view.getFloat64(8 * k, true));
+  }
+  function isDoubles(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 2 && typeof value.at === "number" && Array.isArray(value.shape);
+  }
+  function shaped(values, at, shape) {
+    if (shape.length === 0) return values[at];
+    if (shape.length === 1) return values.slice(at, at + shape[0]);
+    const [rows, ...rest] = shape;
+    const size = rest.reduce((product2, n) => product2 * n, 1);
+    return Array.from({ length: rows }, (_, i) => shaped(values, at + i * size, rest));
+  }
+  function decode(value, values, key, item, name = "") {
+    if (Array.isArray(value)) return value.map((element) => decode(element, values, key, item));
+    if (isDoubles(value)) return shaped(values, value.at, value.shape);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value).map(([k, element]) => [key(k), decode(element, values, key, item, k)])
+      );
+    }
+    return item(name, value);
+  }
+  function createCall({ compiler, call, feature, ErrorClass, key = camel, item = (_, value) => value }) {
+    const exports = compiler?.exports;
+    const missing = ["allocate", "deallocate", "memory", call].filter((name) => exports?.[name] === void 0);
+    if (missing.length > 0) {
+      throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature ${feature}`);
+    }
+    return (request, json2) => {
+      const text2 = new TextEncoder().encode(JSON.stringify(json2));
+      const bytes = request.bytes();
+      const { status, answer, doubles } = withBuffers(exports, "compiler.wasm", (buffers) => {
+        const input = buffers.put(text2);
+        const values = buffers.put(bytes);
+        const out = buffers.allocate(16);
+        const status2 = exports[call](...input, ...values, out);
+        const [answer2, doubles2] = buffers.results(out, 2);
+        return { status: status2, answer: answer2, doubles: doubles2 };
+      });
+      const parsed = JSON.parse(new TextDecoder().decode(answer));
+      if (status !== 1) {
+        if (parsed.kind === "TypeError") throw new TypeError(parsed.message);
+        throw new ErrorClass(parsed.kind, parsed.message);
+      }
+      return decode(parsed, toDoubles(doubles), key, item);
+    };
+  }
+  function isOptions(value) {
+    return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
+  }
+  function createCalls({ compiler, call, feature, ErrorClass, functions, kinds = {}, bigints = true }) {
+    const run = createCall({ compiler, call, feature, ErrorClass });
+    const all = { ...KINDS, ...kinds };
+    const module = {};
+    for (const [name, [positional, options = {}]] of Object.entries(functions)) {
+      const parameters = positional.map((parameter) => parameter.split(":"));
+      const jsName = camel(name);
+      const fn = (...args) => {
+        const request = new Request(jsName, { bigints });
+        let given = {};
+        if (args.length === parameters.length + 1 && (isOptions(args.at(-1)) || args.at(-1) === void 0)) {
+          given = args.pop() ?? {};
+        }
+        if (args.length !== parameters.length) {
+          throw new TypeError(
+            `${jsName}() takes ${parameters.length} arguments and an object of options, not ${args.length} arguments`
+          );
+        }
+        const json2 = { function: name };
+        parameters.forEach(([parameter, kind], k) => {
+          json2[parameter] = all[kind](request, args[k], parameter);
+        });
+        const unknown = Object.keys(given).filter((key) => !Object.hasOwn(options, key));
+        if (unknown.length > 0) throw new TypeError(`${jsName}(): unknown options ${unknown.join(", ")}`);
+        for (const [option, spec] of Object.entries(options)) {
+          const required = spec.endsWith("!");
+          const kind = required ? spec.slice(0, -1) : spec;
+          const value = given[option];
+          if (value === void 0 || value === null) {
+            if (required) throw new TypeError(`${jsName}() needs the option ${option}`);
+            continue;
+          }
+          json2[snake(option)] = all[kind](request, value, option);
+        }
+        return run(request, json2);
+      };
+      Object.defineProperty(fn, "name", { value: jsName });
+      module[jsName] = fn;
+    }
+    const constants = run(new Request("constants"), { function: "constants" });
+    return Object.assign(module, constants);
+  }
+  function bytesOf2(arrays) {
+    const n = arrays.reduce((sum, values) => sum + values.length, 0);
+    const all = new Float64Array(n);
+    let at = 0;
+    for (const values of arrays) {
+      all.set(values, at);
+      at += values.length;
+    }
+    if (!LITTLE_ENDIAN2) {
+      const view = new DataView(all.buffer);
+      for (let k = 0; k < n; k += 1) view.setFloat64(8 * k, all[k], true);
+    }
+    return new Uint8Array(all.buffer);
+  }
+  function encodeResults(simulated) {
+    const tables = [];
+    const results = simulated.map((result) => {
+      if (result.error !== void 0) {
+        return result.kind === void 0 ? { error: String(result.error) } : { error: String(result.error), kind: result.kind };
+      }
+      tables.push(result.values);
+      return { columns: result.columns, n_rows: result.nRows };
+    });
+    return { results, bytes: bytesOf2(tables) };
+  }
+
   // petab.mjs
   var PETAB_EXPORTS = [
     "allocate",
@@ -3373,7 +3648,8 @@ var sbmlsimCore = (() => {
      * @param {number} [options.costTolerance] the relative tolerance of the cost (`ftol`); each
      *   of the three tolerances is (since 0.41.0) the relative tolerance of the integrator of the
      *   problem, at least `1e-8`, when it is not given, so a fit stops at the noise of its
-     *   simulations (`RelativeCostTolerance`, `RelativeParamTolerance`) instead of chasing it
+     *   simulations (`RelativeCostTolerance`, `RelativeParamTolerance`,
+     *   `RelativeCostAndParamTolerance`) instead of chasing it
      * @param {number} [options.maxSeconds] the time the fits may take, measured by the page,
      *   after which they stop at the best point they reached
      * @param {AbortSignal} [options.signal] stops the fits at their next step, with the best
@@ -3381,8 +3657,10 @@ var sbmlsimCore = (() => {
      * @param {(step: {start: number, step: number, simulations: number, seconds: number}) => void} [options.onStep]
      *   called after the simulations of every step of every fit
      * @returns {Promise<{x: Float64Array, objective: number, cost: number, iterations: number,
-     *   evaluations: number, jacobians: number, status: string, simulations: number,
-     *   seconds: number, start: Float64Array, runs: object[]}>} the best fit, the one of the
+     *   evaluations: number, jacobians: number, status: string, polishStatus: string|null,
+     *   simulations: number, seconds: number, start: Float64Array, runs: object[]}>} the best
+     *   fit (`status` one name of the optimizer, of an evolution the one of its population,
+     *   `polishStatus` the status of its polish), the one of the
      *   lowest `objective` (the negative log posterior, the negative log-likelihood of a problem
      *   without priors), and every fit as `runs`, in the order of the starts
      */
@@ -3472,6 +3750,7 @@ var sbmlsimCore = (() => {
             evaluations: done.evaluations,
             jacobians: done.jacobians,
             status: done.status,
+            polishStatus: done.polish_status ?? null,
             simulations,
             start: Float64Array.from(start)
           };
@@ -3494,31 +3773,6 @@ var sbmlsimCore = (() => {
       this.engine.close();
     }
   };
-  var LITTLE_ENDIAN2 = new Uint8Array(new Float64Array([1]).buffer)[7] === 63;
-  function encodeResults(simulated) {
-    let n = 0;
-    const results = simulated.map((result) => {
-      if (result.error !== void 0) {
-        return result.kind === void 0 ? { error: String(result.error) } : { error: String(result.error), kind: result.kind };
-      }
-      n += result.values.length;
-      return { columns: result.columns, n_rows: result.nRows };
-    });
-    const values = new Float64Array(n);
-    let at = 0;
-    for (const result of simulated) {
-      if (result.error === void 0) {
-        values.set(result.values, at);
-        at += result.values.length;
-      }
-    }
-    const bytes = new Uint8Array(values.buffer);
-    if (!LITTLE_ENDIAN2) {
-      const view = new DataView(values.buffer);
-      for (let k = 0; k < values.length; k += 1) view.setFloat64(8 * k, values[k], true);
-    }
-    return { results, bytes };
-  }
   function fitSettings({ algorithm, maxIterations, gradientTolerance, stepTolerance, costTolerance, ...rest }) {
     const unknown = Object.keys(rest);
     if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
@@ -3651,256 +3905,6 @@ var sbmlsimCore = (() => {
       api.exports.petab_close(summary.handle);
       throw error;
     }
-  }
-
-  // calls.mjs
-  var LITTLE_ENDIAN3 = new Uint8Array(new Float64Array([1]).buffer)[7] === 63;
-  var I64 = [-(2n ** 63n), 2n ** 63n - 1n];
-  var U64_MAX = 2n ** 64n - 1n;
-  function snake(name) {
-    return name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
-  }
-  function camel(name) {
-    return name.replace(/_([a-z0-9])/g, (_, letter) => letter.toUpperCase());
-  }
-  var Request = class {
-    /**
-     * @param {string} name the function, for a message
-     * @param {object} [options]
-     * @param {boolean} [options.bigints] whether an array may hold `BigInt`s, converted to doubles
-     *   (the statistics refuse them, as they did before 0.46.0)
-     */
-    constructor(name, { bigints = true } = {}) {
-      this.name = name;
-      this.bigints = bigints;
-      this.chunks = [];
-      this.length = 0;
-    }
-    /** The values as `{at, shape}` of the request, in the order numpy ravels them. */
-    doubles(value, what) {
-      const shape = [];
-      const flat = [];
-      const ragged = () => new TypeError(`${this.name}(): the nested arrays of ${what} are not of one shape`);
-      const walk = (item, depth) => {
-        if (typeof item === "number" || typeof item === "boolean") {
-          if (depth !== shape.length) throw ragged();
-          flat.push(Number(item));
-          return;
-        }
-        const isView = ArrayBuffer.isView(item) && !(item instanceof DataView);
-        if (!isView && !Array.isArray(item)) {
-          throw new TypeError(`${this.name}(): ${what} is neither a number nor an array of numbers`);
-        }
-        if (depth === shape.length) {
-          if (flat.length > 0) throw ragged();
-          shape.push(item.length);
-        } else if (depth > shape.length || shape[depth] !== item.length) {
-          throw ragged();
-        }
-        if (isView && typeof item[0] !== "bigint") {
-          if (depth !== shape.length - 1) throw ragged();
-          for (let k = 0; k < item.length; k += 1) flat.push(item[k]);
-          return;
-        }
-        for (const element of item) {
-          walk(this.bigints && typeof element === "bigint" ? Number(element) : element, depth + 1);
-        }
-      };
-      walk(value, 0);
-      return this.push(Float64Array.from(flat), shape);
-    }
-    /** A vector of numbers alone, as `{at, shape}`; `what` is the whole subject of a message. */
-    vector(values, what) {
-      const isView = ArrayBuffer.isView(values) && !(values instanceof DataView);
-      if (!isView && !Array.isArray(values)) throw new TypeError(`${what} is an array of numbers`);
-      const flat = Float64Array.from(values, (x) => {
-        if (typeof x !== "number") throw new TypeError(`${what} is an array of numbers`);
-        return x;
-      });
-      return this.push(flat, [flat.length]);
-    }
-    /** A double alone; a boolean is 1 or 0, as `float` of python converts it. */
-    number(value, what) {
-      if (typeof value !== "number" && typeof value !== "boolean") {
-        throw new TypeError(`${this.name}(): ${what} is a number`);
-      }
-      return this.push(Float64Array.of(Number(value)), []);
-    }
-    /** Adds values of a shape: their `{at, shape}`. */
-    push(values, shape) {
-      const at = this.length;
-      this.chunks.push(values);
-      this.length += values.length;
-      return { at, shape };
-    }
-    /** An integer as its digits, of `i64` (`u64` of a seed). */
-    integer(value, what, max = I64[1]) {
-      let big;
-      if (typeof value === "bigint") {
-        big = value;
-      } else if (Number.isSafeInteger(value)) {
-        big = BigInt(value);
-      } else {
-        throw new TypeError(`${this.name}(): ${what} is an integer`);
-      }
-      if (big < I64[0] || big > max) {
-        throw new RangeError(`${this.name}(): ${what} ${big} is past the integers it takes`);
-      }
-      return big.toString();
-    }
-    /** The bytes of the values, the little-endian bytes of their doubles. */
-    bytes() {
-      const values = new Float64Array(this.length);
-      let at = 0;
-      for (const chunk of this.chunks) {
-        values.set(chunk, at);
-        at += chunk.length;
-      }
-      if (!LITTLE_ENDIAN3) {
-        const view = new DataView(values.buffer);
-        for (let k = 0; k < values.length; k += 1) view.setFloat64(8 * k, values[k], true);
-      }
-      return new Uint8Array(values.buffer);
-    }
-  };
-  var KINDS = Object.freeze({
-    /** numbers of any shape */
-    array: (request, value, what) => request.doubles(value, what),
-    number: (request, value, what) => request.number(value, what),
-    integer: (request, value, what) => request.integer(value, what),
-    seed: (request, value, what) => request.integer(value, what, U64_MAX),
-    boolean: (request, value, what) => {
-      if (typeof value !== "boolean") throw new TypeError(`${request.name}(): ${what} is a boolean`);
-      return value;
-    },
-    text: (request, value, what) => {
-      if (typeof value !== "string") throw new TypeError(`${request.name}(): ${what} is a string`);
-      return value;
-    },
-    /** texts, each as `String` writes it (`str` of python) */
-    strings: (request, value, what) => {
-      if (value === null || typeof value === "string" || typeof value[Symbol.iterator] !== "function") {
-        throw new TypeError(`${request.name}(): ${what} is an array of strings`);
-      }
-      return Array.from(value, String);
-    }
-  });
-  function toJson(value) {
-    if (typeof value === "bigint") return value.toString();
-    if (typeof value === "number") {
-      if (Number.isNaN(value)) return "nan";
-      if (value === Infinity) return "inf";
-      if (value === -Infinity) return "-inf";
-      return value;
-    }
-    if (Array.isArray(value) || ArrayBuffer.isView(value)) return Array.from(value, toJson);
-    if (value !== null && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toJson(item)]));
-    }
-    return value === void 0 ? null : value;
-  }
-  var NON_FINITE = Object.freeze({ inf: Infinity, "-inf": -Infinity, nan: NaN });
-  function double(value) {
-    return typeof value === "string" && Object.hasOwn(NON_FINITE, value) ? NON_FINITE[value] : value;
-  }
-  function drawSeed() {
-    const [high, low] = globalThis.crypto.getRandomValues(new Uint32Array(2));
-    return (high & 2097151) * 2 ** 32 + low;
-  }
-  function toDoubles(bytes) {
-    if (LITTLE_ENDIAN3) return new Float64Array(bytes.buffer, bytes.byteOffset, bytes.length / 8);
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-    return Float64Array.from({ length: bytes.length / 8 }, (_, k) => view.getFloat64(8 * k, true));
-  }
-  function isDoubles(value) {
-    return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 2 && typeof value.at === "number" && Array.isArray(value.shape);
-  }
-  function shaped(values, at, shape) {
-    if (shape.length === 0) return values[at];
-    if (shape.length === 1) return values.slice(at, at + shape[0]);
-    const [rows, ...rest] = shape;
-    const size = rest.reduce((product2, n) => product2 * n, 1);
-    return Array.from({ length: rows }, (_, i) => shaped(values, at + i * size, rest));
-  }
-  function decode(value, values, key, item, name = "") {
-    if (Array.isArray(value)) return value.map((element) => decode(element, values, key, item));
-    if (isDoubles(value)) return shaped(values, value.at, value.shape);
-    if (value !== null && typeof value === "object") {
-      return Object.fromEntries(
-        Object.entries(value).map(([k, element]) => [key(k), decode(element, values, key, item, k)])
-      );
-    }
-    return item(name, value);
-  }
-  function createCall({ compiler, call, feature, ErrorClass, key = camel, item = (_, value) => value }) {
-    const exports = compiler?.exports;
-    const missing = ["allocate", "deallocate", "memory", call].filter((name) => exports?.[name] === void 0);
-    if (missing.length > 0) {
-      throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature ${feature}`);
-    }
-    return (request, json2) => {
-      const text2 = new TextEncoder().encode(JSON.stringify(json2));
-      const bytes = request.bytes();
-      const { status, answer, doubles } = withBuffers(exports, "compiler.wasm", (buffers) => {
-        const input = buffers.put(text2);
-        const values = buffers.put(bytes);
-        const out = buffers.allocate(16);
-        const status2 = exports[call](...input, ...values, out);
-        const [answer2, doubles2] = buffers.results(out, 2);
-        return { status: status2, answer: answer2, doubles: doubles2 };
-      });
-      const parsed = JSON.parse(new TextDecoder().decode(answer));
-      if (status !== 1) {
-        if (parsed.kind === "TypeError") throw new TypeError(parsed.message);
-        throw new ErrorClass(parsed.kind, parsed.message);
-      }
-      return decode(parsed, toDoubles(doubles), key, item);
-    };
-  }
-  function isOptions(value) {
-    return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
-  }
-  function createCalls({ compiler, call, feature, ErrorClass, functions, kinds = {}, bigints = true }) {
-    const run = createCall({ compiler, call, feature, ErrorClass });
-    const all = { ...KINDS, ...kinds };
-    const module = {};
-    for (const [name, [positional, options = {}]] of Object.entries(functions)) {
-      const parameters = positional.map((parameter) => parameter.split(":"));
-      const jsName = camel(name);
-      const fn = (...args) => {
-        const request = new Request(jsName, { bigints });
-        let given = {};
-        if (args.length === parameters.length + 1 && (isOptions(args.at(-1)) || args.at(-1) === void 0)) {
-          given = args.pop() ?? {};
-        }
-        if (args.length !== parameters.length) {
-          throw new TypeError(
-            `${jsName}() takes ${parameters.length} arguments and an object of options, not ${args.length} arguments`
-          );
-        }
-        const json2 = { function: name };
-        parameters.forEach(([parameter, kind], k) => {
-          json2[parameter] = all[kind](request, args[k], parameter);
-        });
-        const unknown = Object.keys(given).filter((key) => !Object.hasOwn(options, key));
-        if (unknown.length > 0) throw new TypeError(`${jsName}(): unknown options ${unknown.join(", ")}`);
-        for (const [option, spec] of Object.entries(options)) {
-          const required = spec.endsWith("!");
-          const kind = required ? spec.slice(0, -1) : spec;
-          const value = given[option];
-          if (value === void 0 || value === null) {
-            if (required) throw new TypeError(`${jsName}() needs the option ${option}`);
-            continue;
-          }
-          json2[snake(option)] = all[kind](request, value, option);
-        }
-        return run(request, json2);
-      };
-      Object.defineProperty(fn, "name", { value: jsName });
-      module[jsName] = fn;
-    }
-    const constants = run(new Request("constants"), { function: "constants" });
-    return Object.assign(module, constants);
   }
 
   // stats.mjs

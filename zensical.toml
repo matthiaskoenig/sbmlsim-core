@@ -18,6 +18,7 @@ nav = [
   { "ODE source exports" = "odes.md" },
   { "Simulation" = "simulating.md" },
   { "Fitting" = "fitting.md" },
+  { "Fit problems" = "fitproblem.md" },
   { "PEtab" = "petab.md" },
   { "Sensitivity analysis" = "sensitivity.md" },
   { "Statistics" = "stats.md" },

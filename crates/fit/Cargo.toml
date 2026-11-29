@@ -32,6 +32,10 @@ rayon = { version = "1.10", optional = true }
 # the pool of the batch, which an evaluation of the objective fans out on
 sbmlsim-batch = { path = "../batch", optional = true }
 sbmlsim-abi = { path = "../abi" }
+# the streams of sbmlsim-core (xoshiro256++) and the Latin hypercube of the population of a
+# differential evolution, the same draws on every target
+sbmlsim-sensitivity = { path = "../sensitivity" }
+sbmlsim-stats = { path = "../stats" }
 # the rules of the timecourses of sbmlsim: the interpolation of a measurement between two
 # rows, the samples of a PK analysis and the reductions, one implementation with the scan
 sbmlsim-timecourse = { path = "../timecourse" }

@@ -26,6 +26,7 @@
 // bytes of its doubles, so the values of the result are `Float64Array`s with `NaN` and the
 // infinities as the values they are.
 
+import { bytesOf, doublesOf as doubles, encodeObserved, questionOf } from "./calls.mjs";
 import { EngineError } from "./loader.mjs";
 
 /** The contract of the request of a scan. */
@@ -64,33 +65,6 @@ export class ScanError extends Error {
     this.kind = kind;
     this.point = point ?? null;
   }
-}
-
-/** Whether this host stores numbers little-endian, as WebAssembly does. */
-const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
-
-/** The doubles of little-endian bytes. */
-function doubles(bytes) {
-  if (bytes.length === 0) return new Float64Array(0);
-  if (LITTLE_ENDIAN) return new Float64Array(bytes.buffer, bytes.byteOffset, bytes.length / 8);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-  return Float64Array.from({ length: bytes.length / 8 }, (_, k) => view.getFloat64(8 * k, true));
-}
-
-/** The little-endian bytes of doubles, the arrays one after the other. */
-function bytesOf(arrays) {
-  const n = arrays.reduce((sum, values) => sum + values.length, 0);
-  const all = new Float64Array(n);
-  let at = 0;
-  for (const values of arrays) {
-    all.set(values, at);
-    at += values.length;
-  }
-  if (!LITTLE_ENDIAN) {
-    const view = new DataView(all.buffer);
-    for (let k = 0; k < n; k += 1) view.setFloat64(8 * k, all[k], true);
-  }
-  return new Uint8Array(all.buffer);
 }
 
 /** A number of the JSON of a result: a number, `null` for `NaN`, `"inf"` and `"-inf"`. */
@@ -235,20 +209,7 @@ class OpenScan extends ModuleCalls {
       return { simulate: json.simulate, model: json.model ?? null, finished: json.finished ?? [] };
     }
     if (json.observe !== undefined) {
-      const numbers = doubles(values);
-      let at = 0;
-      const next = (n) => {
-        const slice = numbers.slice(at, at + n);
-        at += n;
-        return slice;
-      };
-      const points = json.observe.points.map(({ index, time, columns }) => {
-        const t = next(time);
-        return { index, time: t, columns: Object.fromEntries(columns.map(([symbol, n]) => [symbol, next(n)])) };
-      });
-      return {
-        observe: { observables: json.observe.observables, points, scalars: json.observe.scalars },
-      };
+      return { observe: questionOf(json.observe, values) };
     }
     return { done: true };
   }
@@ -290,21 +251,10 @@ class OpenScan extends ModuleCalls {
    * the kind `timecourse`, in the order of the points of the question; a point of an error fails
    * alone.
    */
-  tellObserved({ values = {}, errors = [], ...rest }) {
+  tellObserved(answer) {
     this.checkOpen();
-    const unknown = Object.keys(rest);
-    if (unknown.length > 0) throw new TypeError(`unknown keys of the answer ${unknown.join(", ")}`);
-    const arrays = [];
-    const observables = Object.entries(values).map(([id, points]) => [
-      id,
-      Array.from(points, (value) => {
-        const array = typeof value === "number" ? [value] : Array.from(value);
-        arrays.push(array);
-        return array.length;
-      }),
-    ]);
-    const input = new TextEncoder().encode(JSON.stringify({ observables, errors }));
-    this.call("scan_observed", [this.handle], [input, bytesOf(arrays)]);
+    const { input, bytes } = encodeObserved(answer);
+    this.call("scan_observed", [this.handle], [input, bytes]);
   }
 
   /**

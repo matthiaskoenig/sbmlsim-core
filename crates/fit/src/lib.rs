@@ -18,9 +18,12 @@
 //!   parameter vector. The whole jacobian is **one** fan out of `(k + 1) * G` points, not a
 //!   fan out per column: the residuals of a point are computed on the thread of the point,
 //!   so a point costs one integration and nothing of a host crosses a thread.
-//! - [`Problem::optimize`] runs the optimizers of [basin](https://basin.rs) over it: trust
-//!   region reflective and the bounded Levenberg-Marquardt of a least squares fit, and the
-//!   differential evolution of its global search.
+//! - [`Problem::optimize`] runs the optimizers over it: the trust region reflective of
+//!   `scipy.optimize.least_squares` with its robust losses, `x_scale`, `diff_step` and the
+//!   tolerances `ftol`, `xtol` and `gtol` as scipy defines them, the differential evolution of
+//!   `scipy.optimize.differential_evolution` with the least squares polish of sbmlsim, and the
+//!   bounded Levenberg-Marquardt of [basin](https://basin.rs); [`minimize`] runs the same
+//!   optimizers over any [`Objective`].
 //! - [`Reduction`] is what a curve of a value per simulation reads: the largest, the smallest
 //!   or the mean value of a column, its value at a time, or a parameter of the
 //!   non-compartmental analysis of pkpdutils, with the reduction of the sensitivities of the
@@ -41,39 +44,66 @@
 //! `wasm32-unknown-unknown`, where no engine of its own simulates and no thread runs a point:
 //! a host resolves the definition against the tables it simulated at the start
 //! ([`Opening`]), and [`Asking`] drives the same optimizers ask/tell, asking for the points of
-//! a step (the simulations of an evaluation, the `k + 1` evaluations of the finite differences
-//! of a jacobian, the members of a generation) and taking their tables back, which is the fit
+//! a step (the simulations of an evaluation, the evaluations of the finite differences of a
+//! jacobian, the members of a generation) and taking their tables back, which is the fit
 //! of a page whose simulations run on the workers of JavaScript.
 
 mod ask;
 #[cfg(feature = "native")]
 mod contract;
+mod definition;
+mod derive;
+mod evolution;
+mod formula;
 #[cfg(feature = "native")]
 mod identifiability;
+mod loss;
+pub mod numbers;
+mod objective;
 mod optimize;
 // the jacobian of the sensitivities is the batch's alone: a table a host hands in carries none
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 mod problem;
-#[cfg_attr(not(feature = "native"), allow(dead_code))]
 mod reduction;
+mod request;
+mod scaling;
+mod svd;
+mod told;
+mod trf;
+mod walk;
 
 pub use ask::{Ask, Asking};
 #[cfg(feature = "native")]
 pub use contract::{
-    ConditionRequest, CorrelationRequest, CurveRequest, DimensionRequest, FIELDS, FIT_CONTRACT,
-    FitAnswer, FitRequest, FittedParameter, Identifiability, LikelihoodRequest, OnRun,
-    ParameterRequest, PinnedRequest, PriorRequest, RunAnswer, fit, fit_models, fit_reporting,
-    fit_reporting_models, fit_with, problem_of, problem_of_models,
+    FitAnswer, FittedParameter, OnRun, RunAnswer, fit, fit_models, fit_reporting,
+    fit_reporting_models, fit_reporting_models_hosted, fit_reporting_models_observed,
+    fit_reporting_problem, fit_reporting_runs, fit_with, problem_of, problem_of_models,
+    problem_of_models_hosted, problem_of_models_observed,
 };
+pub use definition::definition;
+pub use derive::{ASK_DERIVE, Derive};
+pub use formula::{Expression, Op};
 #[cfg(feature = "native")]
-pub use identifiability::{
-    DELTA_95, Fisher, Profile, ProfilePoint, Walk, fisher, profile, profiles,
-};
-pub use optimize::{Algorithm, Evolution, Fit, Settings, Stop};
+pub use identifiability::{Fisher, Profile, ProfilePoint, fisher, profile, profiles};
+pub use loss::{Loss, ResidualLoss};
+pub use objective::Objective;
+pub use optimize::{Algorithm, Evolution, Fit, Minimum, Settings, Stop, minimize};
 pub use problem::{
-    Condition, Correlation, Curve, DEFAULT_MODEL, DIFF_STEP, Definition, Derived, Dimension,
-    FAILED_RESIDUAL, FitError, Form, JacobianChoice, LIKELIHOOD_OFFSET, LN_2, LN_2PI_HALF,
-    Likelihood, NoiseKind, Opening, Parameter, Pinned, Prior, PriorKind, Problem, Scale,
-    Simulation, Term, with_values,
+    Condition, ConditionValues, Correlation, Curve, DEFAULT_MODEL, DIFF_STEP, Definition, Derived,
+    Dimension, FAILED_RESIDUAL, FitError, Form, JacobianChoice, LIKELIHOOD_OFFSET, LN_2,
+    LN_2PI_HALF, Likelihood, NoiseKind, Observe, Opening, Parameter, Pinned, Prior, PriorKind,
+    Problem, Scale, Simulation, Term, with_values,
 };
-pub use reduction::{MIN_PADDED_LENGTH, PK_STEP, PkReduction, REDUCTIONS, Reduction};
+pub use reduction::{
+    FormulaArgument, FormulaReduction, HostReduction, Interpolation, MIN_PADDED_LENGTH, PK_STEP,
+    PkReduction, REDUCTIONS, Reduction,
+};
+pub use request::{
+    ConditionRequest, CorrelationRequest, CurveRequest, DerivedRequest, DimensionRequest, FIELDS,
+    FIT_CONTRACT, FitRequest, Identifiability, LikelihoodRequest, ParameterRequest, PinnedRequest,
+    PriorRequest, TermRequest,
+};
+pub use scaling::XScale;
+pub use told::Telling;
+pub use trf::{CONVERGED, FAILED_RUN};
+pub use walk::{DELTA_95, Walk};
