@@ -1075,6 +1075,27 @@ macro_rules! backend {
     }};
 }
 
+// SAFETY: an integrator without a history owns everything its pointers reach, so a move to
+// another thread moves all of it and leaves nothing of it to the thread it left:
+// - the context, the CVODE or IDA memory, the vectors, the matrix, the linear and nonlinear
+//   solvers and the vector of the preconditioner (`krylov`) are created by the integrator in a
+//   context of its own (`SUNContext_Create` of `Integrator::new`) and freed by its `Drop`; no
+//   pointer to them leaves it but those of the `Problem` of one integration (`problem.mem`,
+//   `problem.krylov`), which lives for that call while it borrows the integrator mutably;
+// - the pointers SUNDIALS keeps back into Rust are owned by the integrator as well: the error
+//   log of the error handler and the user data of the sensitivities are boxes of its own, whose
+//   heap addresses a move does not change, and the user data of CVODE and IDA (the `Problem`)
+//   is set at the start of every integration and read only during it;
+// - SUNDIALS and KLU, as `sbmlsim-csolvers` compiles them, keep no mutable state outside the
+//   objects of a context: no logging (`SUNDIALS_LOGGING_LEVEL` 0) and no profiling, the table of
+//   the allocation functions of `SuiteSparse_config` is only read, and the debug levels of AMD
+//   and COLAMD exist only without `NDEBUG`. Neither binds an object to the thread which created
+//   it; both ask only that one context is used by one thread at a time, which holds since an
+//   integrator is not `Sync`: no two threads reach it at once, also not through `&self`.
+// The history of a delay model (`delay::Enabled`) is an `Rc` shared with the model, so an
+// integrator with one stays `!Send`.
+unsafe impl<const DAE: bool> Send for Integrator<DAE, crate::delay::NoHistory> {}
+
 impl<const DAE: bool, H: crate::delay::Mode> Drop for Integrator<DAE, H> {
     fn drop(&mut self) {
         // SAFETY: every pointer is null or owned by this memory; CVODE is freed before the

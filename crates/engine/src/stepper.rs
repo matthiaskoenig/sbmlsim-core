@@ -74,8 +74,12 @@ struct Projections {
 /// initial step of the settings. (Starting with the step the advance before ended with was
 /// measured worse: a step of a higher order fails the error test of the first order, at which
 /// the integrator starts again, so it doubled the rejected steps and saved no time.)
+///
+/// A stepper is `Send`: it owns its integrator memory and its state, and its model is `Send`,
+/// so the steppers of one model are advanced on several threads, each by one thread at a time,
+/// and give the results of one thread to the bit. It is not `Sync`.
 pub struct Stepper {
-    model: Box<dyn ModelFns>,
+    model: Box<dyn ModelFns + Send>,
     desc: Arc<ModelDescription>,
     /// The settings of the integration, as a simulation applies them ([`configure`]).
     settings: IntegratorSettings,
@@ -111,10 +115,11 @@ impl Stepper {
     /// states of a model of algebraic rules. The linear solver is the one of the settings
     /// (`LinearSolver::Auto`: dense up to [`crate::KLU_THRESHOLD`] states, KLU above).
     ///
-    /// The description can be shared by the steppers of one model (an `Arc`). A model with
-    /// delays is refused: its history would not follow a state the caller changes.
+    /// The description can be shared by the steppers of one model (an `Arc`). The model is
+    /// `Send`, as the stepper is (`sbmlsim_c::CModel`, the functions of a loaded library, is).
+    /// A model with delays is refused: its history would not follow a state the caller changes.
     pub fn new(
-        model: Box<dyn ModelFns>,
+        model: Box<dyn ModelFns + Send>,
         desc: impl Into<Arc<ModelDescription>>,
         settings: IntegratorSettings,
         changes: &[(String, f64)],
