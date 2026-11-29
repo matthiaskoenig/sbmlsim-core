@@ -119,8 +119,15 @@ fn number_at(datum: Datum) -> Datum {
     }
 }
 
-/// A distribution of a request of JavaScript: its `type` a name, a nested `distribution` a
-/// distribution and every other field a number of it.
+/// The fields of a distribution which hold a number, a quantity or a list of them (the fields of
+/// `Distribution::from_datum`).
+const NUMBER_FIELDS: [&str; 10] = [
+    "lower", "upper", "relative", "factor", "mean", "sd", "cv", "median", "values", "value",
+];
+
+/// A distribution of a request of JavaScript: a nested `distribution` a distribution, the fields
+/// of its numbers numbers of it and every other field (its `type`, a field the distribution does
+/// not have) the value it is, so a text `"inf"` there stays text.
 fn distribution_at(datum: Datum) -> Datum {
     let Datum::Map(entries) = datum else {
         return datum;
@@ -129,9 +136,9 @@ fn distribution_at(datum: Datum) -> Datum {
         entries
             .into_iter()
             .map(|(key, value)| match key.as_str() {
-                "type" => (key, value),
                 "distribution" => (key, distribution_at(value)),
-                _ => (key, number_at(value)),
+                name if NUMBER_FIELDS.contains(&name) => (key, number_at(value)),
+                _ => (key, value),
             })
             .collect(),
     )
@@ -1005,4 +1012,37 @@ pub unsafe extern "C" fn sampling_call(
 ) -> u32 {
     // SAFETY: the buffers are the caller's, as documented
     unsafe { run_call(call, request, request_len, values, values_len, out) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_number_fields_of_a_distribution_are_read_as_numbers() {
+        let datum = Datum::Map(vec![
+            ("type".to_owned(), Datum::Text("Normal".to_owned())),
+            ("mean".to_owned(), Datum::Text("inf".to_owned())),
+            (
+                "sd".to_owned(),
+                Datum::Map(vec![
+                    ("value".to_owned(), Datum::Text("nan".to_owned())),
+                    ("unit".to_owned(), Datum::Text("inf".to_owned())),
+                ]),
+            ),
+            ("unit".to_owned(), Datum::Text("inf".to_owned())),
+        ]);
+        let Datum::Map(entries) = distribution_at(datum) else {
+            panic!("a distribution stays a dictionary");
+        };
+        let field = |name: &str| entries.iter().find(|(k, _)| k == name).unwrap().1.clone();
+        assert!(matches!(field("type"), Datum::Text(t) if t == "Normal"));
+        assert!(matches!(field("mean"), Datum::Float(x) if x == f64::INFINITY));
+        assert!(matches!(field("unit"), Datum::Text(t) if t == "inf"));
+        let Datum::Map(sd) = field("sd") else {
+            panic!("a quantity stays a dictionary");
+        };
+        assert!(matches!(&sd[0].1, Datum::Float(x) if x.is_nan()));
+        assert!(matches!(&sd[1].1, Datum::Text(t) if t == "inf"));
+    }
 }
