@@ -13,15 +13,15 @@ of a repository has a limit of 10 GB, beyond which GitHub evicts the entries use
 which may be the fresh ones of `develop`. An entry is deleted when
 
 - a newer entry of its ref has the same key but for the last part, a hash: the caches of rust
-  (`v0-rust-<job>-<os>-<hash of the environment>-<hash of the lock>`), of uv
+  (`v0-rust-<job>-<os>-<arch>-<hash of the environment>-<hash of the lock>`), of uv
   (`setup-uv-2-...-<hash>`) and of the downloads (`wasi-sdk-...-<sha256>`) are restored by their
-  key, or by the key without its hash, which takes the newest entry, so an older hash is never
-  restored again; or
+  key, or by the key without its hash, which takes the newest entry, so an older hash is
+  restored again only by a pull request behind `develop`, which then takes the newest entry; or
 - it was not used for `--days` days (3).
 
-An entry which was created or used since the start of the run (`--run-started`, the start of the
-run of `develop` which prunes) is kept whatever its key: the entries the run saved and the ones it
-restored, and those of the runs next to it.
+An entry which was created or used since `--run-started` is kept whatever its key: the job
+passes the start of the oldest run of `develop` in progress, its own or one before it, so the
+entries every such run saved and restored are kept, and those of the runs next to them.
 
 `--caches` reads the entries from a file (the JSON of `GET /repos/{repo}/actions/caches`, one page
 or a list of the entries) instead of the API and deletes nothing, which shows what a run would
@@ -34,6 +34,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
@@ -118,7 +119,9 @@ def request(method: str, path: str, token: str) -> dict | None:
 
 def listed(repo: str, token: str) -> list[Entry]:
     """Every entry of the cache of the repository."""
-    entries: list[Entry] = []
+    # by id: the pages are offsets, so an entry saved while they are read may shift one
+    # entry onto two pages
+    entries: dict[int, Entry] = {}
     page = 1
     while True:
         data = request(
@@ -126,10 +129,21 @@ def listed(repo: str, token: str) -> list[Entry]:
         )
         assert data is not None
         items = data["actions_caches"]
-        entries.extend(Entry.from_api(item) for item in items)
+        for item in items:
+            entry = Entry.from_api(item)
+            entries[entry.id] = entry
         if len(items) < 100:
-            return entries
+            return list(entries.values())
         page += 1
+
+
+def delete(repo: str, token: str, entry: Entry) -> None:
+    """Delete an entry; one which is gone already (evicted, or by another run) is fine."""
+    try:
+        request("DELETE", f"/repos/{repo}/actions/caches/{entry.id}", token)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
 
 
 def gigabytes(entries: list[Entry]) -> str:
@@ -169,7 +183,7 @@ def main() -> int:
             f"delete {entry.key} ({entry.ref}, {entry.size / 1e6:.0f} MB): {reason}"
         )
         if repo and token:
-            request("DELETE", f"/repos/{repo}/actions/caches/{entry.id}", token)
+            delete(repo, token, entry)
     gone = {entry.id for entry, _ in deleted}
     kept = [entry for entry in entries if entry.id not in gone]
     lines.append(f"{len(kept)} entries kept, {gigabytes(kept)}")

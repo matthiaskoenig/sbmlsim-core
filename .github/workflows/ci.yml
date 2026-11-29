@@ -392,8 +392,14 @@ jobs:
         run: test -f testdata/cases/SUITE_COMMIT || uv run scripts/prepare_testsuite.py --out testdata/cases
       - name: The prepared cases are present
         run: test -f testdata/cases/00001/case.json
-      # the command of testsuite-cases with the filter of its `--skip`
-      - run: cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native -- optimized_bits_equal
+      # the command of testsuite-cases with the filter of its `--skip`; a filter which matches no
+      # test passes, so the job fails unless the test ran (the test itself would then run in
+      # testsuite-cases, whose `--skip` would no longer match)
+      - name: cargo test ... -- optimized_bits_equal
+        run: |
+          set -o pipefail
+          cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native -- optimized_bits_equal 2>&1 | tee "$RUNNER_TEMP/test.log"
+          grep -q '^test optimized_bits_equal \.\.\. ok$' "$RUNNER_TEMP/test.log"
   python-bindings:
     # the python package sbmlsim_core (crates/python, built with maturin): the lint, the tests and
     # the type check of its stub on an editable install; the wheels of every platform are built
@@ -479,6 +485,13 @@ jobs:
       - name: Delete the entries of the cache which no run restores again
         env:
           GITHUB_TOKEN: ${{ github.token }}
+        # the start of the oldest run of ci on develop in progress, this one included: a run
+        # before this one may still restore and save
         run: |
-          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=develop&event=push&status=in_progress&per_page=100" \
+            --jq '[.workflow_runs[].run_started_at] | min // empty')
+          if [ -z "$started" ]; then
+            started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          fi
+          echo "keeping the entries created or used since $started"
           uv run scripts/prune_caches.py --run-started "$started"
