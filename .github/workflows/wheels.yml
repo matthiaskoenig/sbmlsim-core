@@ -102,8 +102,13 @@ jobs:
         with:
           name: runtime
           path: runtime
+      # a uv cache of its own: on ubuntu-latest the key of setup-uv is the one of the jobs of ci,
+      # one of which saved it first and nearly empty, so maturin and zig were downloaded into a
+      # new directory every run, which changed the linker of every crate and rebuilt all 241
+      # crates of the wheel of linux-x86_64 (4 to 5 minutes) despite a full hit of its rust cache
       - uses: astral-sh/setup-uv@v10.4.0
         with:
+          cache-suffix: wheel-${{ matrix.name }}
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - uses: Swatinem/rust-cache@v2
         with:
@@ -127,21 +132,45 @@ jobs:
           test -n "$(ls dist/sbmlsim_core-*-cp314-abi3-*.whl)"
       - name: The tests and the type check against the installed wheel, on python 3.14 and 3.15
         # the wheel is cp314-abi3, one build for every later python; the tests hold it on the
-        # current python and the next one
+        # current python and the next one, both at once (a minute and more each), each with a
+        # log of its own, printed once both are done
         run: |
           if [ "$RUNNER_OS" = Windows ]; then bin=Scripts; else bin=bin; fi
           mkdir "$RUNNER_TEMP/typecheck" && cp python/typecheck/usage.py "$RUNNER_TEMP/typecheck/"
-          for python in 3.14 3.15; do
-            venv="$RUNNER_TEMP/venv-$python"
+          check() {
+            set -e
+            local python=$1
+            local venv="$RUNNER_TEMP/venv-$python"
             uv venv --python "$python" "$venv"
             # the pins of the dev group, so the environments of ci cannot drift apart
             uv pip install --python "$venv" dist/*.whl --group dev
             (cd "$RUNNER_TEMP" && "$venv/$bin/python" -I -c "import sbmlsim_core, sys; print(sys.version, sbmlsim_core.__file__, sbmlsim_core.__version__); assert 'site-packages' in sbmlsim_core.__file__")
-            "$venv/$bin/pytest" python/tests -q
+            # a temporary directory of its own and no cache in the checkout, which both share
+            "$venv/$bin/pytest" python/tests -q -p no:cacheprovider --basetemp "$RUNNER_TEMP/pytest-$python"
             # from a directory without the package: the checkout holds python/sbmlsim_core, which
             # ty would resolve instead of the installed wheel
             (cd "$RUNNER_TEMP/typecheck" && "$venv/$bin/ty" check --error-on-warning --python "$venv" usage.py)
+          }
+          pids=()
+          for python in 3.14 3.15; do
+            (check "$python") > "$RUNNER_TEMP/check-$python.log" 2>&1 &
+            pids+=($!)
           done
+          failed=0
+          i=0
+          for python in 3.14 3.15; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            i=$((i + 1))
+            echo "::group::python $python"
+            cat "$RUNNER_TEMP/check-$python.log"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::the tests or the type check on python $python failed (exit $status)"
+              failed=1
+            fi
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@v7
         with:
           name: wheel-${{ matrix.name }}
