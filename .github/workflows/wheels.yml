@@ -117,6 +117,8 @@ jobs:
       - name: Build the wheel with the runtime of the job runtime
         run: |
           export SBMLSIM_CORE_WASM_DIR="$GITHUB_WORKSPACE/runtime"
+          export CARGO_LOG=cargo::core::compiler::fingerprint=info
+          env | sort | grep -i "cargo\|rust\|^cc\|zig\|linker" || true
           uvx --from "$MATURIN" maturin build --release --locked ${{ matrix.args }} --out dist
       - name: The wheel is abi3 for python 3.14
         run: |
