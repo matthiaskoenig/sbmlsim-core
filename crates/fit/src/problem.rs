@@ -4188,7 +4188,11 @@ fn check_parameters(parameters: &[Parameter]) -> Result<(), FitError> {
     for parameter in parameters {
         let fault = if parameter.lower.is_nan() || parameter.upper.is_nan() {
             Some("has a bound which is NaN".to_string())
-        } else if parameter.lower >= parameter.upper {
+        } else if parameter.lower > parameter.upper
+            || (parameter.lower == parameter.upper && !parameter.lower.is_finite())
+        {
+            // equal finite bounds hold the parameter at its value, which an evaluation reads
+            // and an optimizer refuses (`optimize::run`)
             Some(format!(
                 "has the bounds [{}, {}], which are not increasing",
                 parameter.lower, parameter.upper

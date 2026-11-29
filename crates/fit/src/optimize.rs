@@ -774,6 +774,21 @@ pub(crate) fn run(
     index: u64,
 ) -> Result<Fit, FitError> {
     let (lower, upper) = problem.bounds();
+    // a parameter of equal bounds is evaluated at its value, which no optimizer searches, as
+    // scipy refuses them
+    if let Some(parameter) = problem
+        .parameters()
+        .iter()
+        .find(|parameter| parameter.lower == parameter.upper)
+    {
+        return Err(FitError::Parameter {
+            id: parameter.id.clone(),
+            message: format!(
+                "has the equal bounds [{}, {}], which no optimizer searches",
+                parameter.lower, parameter.upper
+            ),
+        });
+    }
     if from.len() != problem.parameters().len() {
         return Err(FitError::Optimizer(format!(
             "was started at {} values of the {} parameters of the fit",
