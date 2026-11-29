@@ -126,3 +126,49 @@ fn an_error_has_the_class_and_the_message_of_python() {
         "TypeError"
     );
 }
+
+#[test]
+fn an_sid_inf_or_nan_stays_text_and_a_double_of_it_is_the_double() {
+    // the targets and the references of a local design are SIds
+    let (local, values) = answer(
+        &json!({"function": "design", "request": {
+            "method": "local", "targets": ["inf", "nan"], "options": {"delta": 0.1},
+            "references": {"inf": 2.0, "nan": 3.0}, "domains": {},
+        }}),
+        &[],
+    );
+    let record = &local["record"];
+    assert_eq!(record["options"]["targets"], json!(["inf", "nan"]));
+    assert_eq!(
+        record["references"]["nan"],
+        json!({"value": 3.0, "unit": ""})
+    );
+    assert_eq!(local["values"][0][0], "inf");
+    assert_eq!(local["values"][1][0], "nan");
+    let points = doubles(&local["values"][0][1]["values"], &values).len();
+    // the record reads back into the local index with its targets
+    let y: Vec<f64> = (0..points)
+        .map(|k| f64::from(u8::try_from(k).unwrap()))
+        .collect();
+    let (index, _) = answer(
+        &json!({"function": "local_index", "record": record, "labels": local["labels"],
+                "values": {"at": 0, "shape": [points]}, "dim": "local"}),
+        &y,
+    );
+    assert_eq!(index["parameters"], json!(["inf", "nan"]));
+    // a bound "inf" is the infinity, the target named inf its key
+    let (lhs, _) = answer(
+        &json!({"function": "design", "request": {
+            "method": "lhs", "options": {"n": 4}, "seed": 3,
+            "distributions": {"inf": {"type": "Truncated", "lower": 0.0, "upper": "inf",
+                "distribution": {"type": "Normal", "mean": 1.0, "sd": 1.0, "cv": null}}},
+        }}),
+        &[],
+    );
+    assert_eq!(lhs["record"]["distributions"]["inf"]["upper"], "inf");
+    let (cube, values) = answer(
+        &json!({"function": "unit_cube", "record": lhs["record"], "d": 1}),
+        &[],
+    );
+    assert_eq!(doubles(&cube, &values).len(), 4);
+}

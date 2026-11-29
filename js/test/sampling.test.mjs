@@ -262,3 +262,45 @@ test("the units of the host convert the quantities of a call", async () => {
   );
   assert.throws(() => sampling.ppf(normal, [0.5], null, { units: { IU_x: 1 } }), TypeError);
 });
+
+test("an SId inf or nan stays text in a record, a double of it is a number", async () => {
+  const sampling = await samplingOf();
+  // the targets of a local design and the keys of its references are SIds
+  const local = sampling.design({
+    method: "local",
+    targets: ["inf", "nan"],
+    options: { delta: 0.1 },
+    references: { inf: 2, nan: 3 },
+    domains: {},
+  });
+  assert.deepEqual(local.record.options.targets, ["inf", "nan"]);
+  assert.deepEqual(local.record.references, { inf: { value: 2, unit: "" }, nan: { value: 3, unit: "" } });
+  assert.deepEqual(Object.keys(local.values), ["inf", "nan"]);
+  // the record reads back into the local index with its targets
+  const n = local.labels.length;
+  const index = sampling.localIndex(local.record, local.labels, Array.from({ length: n }, (_, k) => k + 1));
+  assert.deepEqual(index.parameters, ["inf", "nan"]);
+  // the pids and the opid of a fit are text, its level a double
+  const fit = sampling.design({
+    method: "fit_parameters",
+    options: {
+      n: 4, opid: "nan", sid: "inf", alpha: 0.95, pids: ["inf", "nan"], scales: ["LOG10", "LINEAR"],
+      values: [1.0, 10.0], units: [null, null], defaults: [], information: [[400.0, 100.0], [100.0, 900.0]],
+      sigma2: 0.02, rank: 2, n_data: 102, scaled: true,
+    },
+    seed: 1,
+  });
+  assert.deepEqual(fit.record.options.pids, ["inf", "nan"]);
+  assert.equal(fit.record.options.opid, "nan");
+  assert.equal(fit.record.options.sid, "inf");
+  assert.equal(fit.record.options.alpha, 0.95);
+  // a target named inf with an infinite bound: the key is text, the bound the double
+  const lhs = sampling.design({
+    method: "lhs",
+    distributions: { inf: { type: "Truncated", distribution: { type: "Normal", mean: 1, sd: 1, cv: null }, lower: 0, upper: Infinity } },
+    options: { n: 4 },
+    seed: 3,
+  });
+  assert.equal(lhs.record.distributions.inf.upper, Infinity);
+  assert.deepEqual(sampling.unitCube(lhs.record, 1).length, 4);
+});

@@ -211,6 +211,11 @@ JSON has no number for `NaN` and the infinities, so every contract writes them a
 | `model/2`, the `initial` of an entity | `"NaN"` | `"inf"`, `"-inf"` | |
 | `plan/1`, the plans | `null` | `"inf"`, `"-inf"` | `"NaN"` |
 | `scanresult/1` as JSON, the result | `null` | `"inf"`, `"-inf"` | `"NaN"` |
+| `design/1`, the request and the record (the numbers of the distributions, the references, `delta`, `alpha`, `costs` and the `clamped` pairs of the options) | `"nan"` | `"inf"`, `"-inf"` | `"NaN"`, `"Infinity"`, `"-Infinity"` |
+| `propagation/1`, the request (the numbers of the distributions, the references, the matrices of the covariances and the thresholds, margins and levels of the hypotheses) | `"nan"` | `"inf"`, `"-inf"` | `"NaN"`, `"Infinity"`, `"-Infinity"` |
+| the calls of the analyses in JavaScript (`stats`, `sampling`, `sensitivity`, `chaos`, `uncertainty`), their arrays and the answers of a propagation | `NaN` | `Infinity`, `-Infinity` (as their bits) | |
 | the arrays of python and JavaScript (`scan.run`, `runScan`) | `NaN` | `inf`, `-inf` (`Infinity`) | |
+
+A reader takes such a text as the number only where its contract has a number: an SId, a label, a target, a pid, an opid or a scenario `"inf"` or `"nan"` is the text it is (a local design of the targets `inf` and `nan` keeps them, `js/test/sampling.test.mjs`, `crates/wasm/tests/sampling.rs`).
 
 `plan/1` and `scanresult/1` write `NaN` as `null`, as the fixtures of sbmlsim write a result; the request and the description write the text, which the engine reads.

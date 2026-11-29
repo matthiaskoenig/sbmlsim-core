@@ -241,3 +241,23 @@ test("the moments and a propagation read the units of the host", async () => {
   assert.equal(asked.values.a.unit, "IU_x");
   propagation.close();
 });
+
+test("a record keeps an SId inf or nan as text and its infinite bound as the double", async () => {
+  const uncertainty = await uncertaintyOf();
+  const truncated = { type: "Truncated", distribution: { type: "Normal", mean: 1, sd: 1, cv: null }, lower: 0, upper: Infinity };
+  const propagation = new uncertainty.Propagation({
+    scenarios: ["inf"],
+    variables: [{ key: "nan", targets: ["inf"], distribution: truncated }],
+    outputs: ["nan"],
+    n: 4,
+    seed: 1,
+    hypotheses: [{ output: "nan", greater: -Infinity, at_least: 0.5, scenario: "inf" }],
+  });
+  const record = propagation.record();
+  propagation.close();
+  assert.deepEqual(record.scenarios, ["inf"]);
+  assert.equal(record.variables[0].key, "nan");
+  assert.deepEqual(record.variables[0].targets, ["inf"]);
+  assert.equal(record.variables[0].distribution.upper, Infinity);
+  assert.equal(record.hypotheses[0].greater, -Infinity);
+});

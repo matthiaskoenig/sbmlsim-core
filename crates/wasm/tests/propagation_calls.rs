@@ -189,3 +189,37 @@ fn the_moments_of_a_truncated_distribution() {
     assert_eq!(json["warnings"], json!([]));
     assert!((mean - 1.163_380_367_118_941_4).abs() < 1e-12, "{mean}");
 }
+
+#[test]
+fn a_double_of_a_propagation_is_a_double_and_an_sid_inf_or_nan_text() {
+    let request = json!({
+        "scenarios": ["inf"],
+        "variables": [{"key": "nan", "targets": ["inf"], "distribution": {
+            "type": "Truncated", "lower": 0, "upper": "inf",
+            "distribution": {"type": "Normal", "mean": 1, "sd": 1, "cv": null}}}],
+        "outputs": ["nan"],
+        "n": 4,
+        "seed": 1,
+        "hypotheses": [{"output": "nan", "greater": "-inf", "at_least": 0.5, "scenario": "inf"}],
+    });
+    let (opened, _) = call(
+        &json!({"function": "propagation_open", "request": request}),
+        &[],
+    );
+    let (state, values) = call(
+        &json!({"function": "propagation_state", "handle": opened["handle"]}),
+        &[],
+    );
+    let record = &state["record"];
+    let variable = &record["variables"][0];
+    assert_eq!(variable["key"], "nan");
+    assert_eq!(variable["targets"], json!(["inf"]));
+    assert_eq!(record["scenarios"], json!(["inf"]));
+    // the bound is a double of the answer, as python has it, and no text
+    let upper = &variable["distribution"]["upper"];
+    assert!(upper.get("at").is_some(), "{upper}");
+    assert_eq!(doubles(upper, &values), [f64::INFINITY]);
+    let greater = &record["hypotheses"][0]["greater"];
+    assert_eq!(doubles(greater, &values), [f64::NEG_INFINITY]);
+    assert_eq!(record["hypotheses"][0]["output"], "nan");
+}

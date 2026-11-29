@@ -91,6 +91,84 @@ fn doubles(datum: &Datum) -> Datum {
     }
 }
 
+/// A value of a request of JavaScript at a position where its contract has a double: the string
+/// of a double JSON cannot hold is that double, every other value is itself. Only the positions of
+/// the doubles are read so, an SId, a label or a target `"inf"` stays the text it is.
+fn double_at(datum: Datum) -> Datum {
+    match datum.as_f64() {
+        Some(x) if matches!(datum, Datum::Text(_)) => Datum::Float(x),
+        _ => datum,
+    }
+}
+
+/// A number of a distribution or of a reference: a double, a quantity `{value, unit}` or a list
+/// of them (the `values` of an `Empirical`, the rows of a matrix).
+fn number_at(datum: Datum) -> Datum {
+    match datum {
+        Datum::List(items) => Datum::List(items.into_iter().map(number_at).collect()),
+        Datum::Map(entries) => Datum::Map(
+            entries
+                .into_iter()
+                .map(|(key, value)| match key.as_str() {
+                    "value" => (key, double_at(value)),
+                    _ => (key, value),
+                })
+                .collect(),
+        ),
+        other => double_at(other),
+    }
+}
+
+/// A distribution of a request of JavaScript: its `type` a name, a nested `distribution` a
+/// distribution and every other field a number of it.
+fn distribution_at(datum: Datum) -> Datum {
+    let Datum::Map(entries) = datum else {
+        return datum;
+    };
+    Datum::Map(
+        entries
+            .into_iter()
+            .map(|(key, value)| match key.as_str() {
+                "type" => (key, value),
+                "distribution" => (key, distribution_at(value)),
+                _ => (key, number_at(value)),
+            })
+            .collect(),
+    )
+}
+
+/// The entries of a dictionary through a function, another value as it is.
+fn map_values(datum: Datum, f: impl Fn(Datum) -> Datum) -> Datum {
+    match datum {
+        Datum::Map(entries) => Datum::Map(entries.into_iter().map(|(k, v)| (k, f(v))).collect()),
+        other => other,
+    }
+}
+
+/// A list of dictionaries with every field through a function of its name and its value.
+fn list_fields(datum: Datum, f: impl Fn(&str, Datum) -> Datum) -> Datum {
+    match datum {
+        Datum::List(items) => Datum::List(
+            items
+                .into_iter()
+                .map(|item| match item {
+                    Datum::Map(entries) => Datum::Map(
+                        entries
+                            .into_iter()
+                            .map(|(key, value)| {
+                                let value = f(&key, value);
+                                (key, value)
+                            })
+                            .collect(),
+                    ),
+                    other => other,
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 /// A distribution of its JSON, checked with the units of the host of the request.
 fn checked(datum: &Datum, bytes: &[u8]) -> Result<Distribution, Failure> {
     let d = doubles(datum);
@@ -115,8 +193,9 @@ fn reference(datum: Option<&Datum>) -> Result<Option<Number>, Failure> {
     }
 }
 
-/// A request of `design/1` of JavaScript: its distributions and references as doubles, a seed of
-/// the string of its digits as the integer.
+/// A request of `design/1` of JavaScript: its distributions and references as doubles (the
+/// strings of the doubles JSON cannot hold at their positions only), a seed of the string of its
+/// digits as the integer.
 fn design_request(datum: Datum) -> Datum {
     let fields = match seed_of_digits(datum) {
         Datum::Map(fields) => fields,
@@ -126,10 +205,8 @@ fn design_request(datum: Datum) -> Datum {
         fields
             .into_iter()
             .map(|(key, value)| match key.as_str() {
-                "distributions" | "references" => {
-                    let value = doubles(&value);
-                    (key, value)
-                }
+                "distributions" => (key, map_values(doubles(&value), distribution_at)),
+                "references" => (key, map_values(doubles(&value), number_at)),
                 _ => (key, value),
             })
             .collect(),
@@ -201,8 +278,9 @@ fn quantities_json(out: &mut Out, entries: Vec<(String, Quantity)>) -> Value {
     )
 }
 
-/// A request of `propagation/1` of JavaScript: its distributions, references and bounds as
-/// doubles, a seed of the string of its digits as the integer.
+/// A request of `propagation/1` of JavaScript: its distributions, references, covariances and
+/// bounds as doubles (the strings of the doubles JSON cannot hold at their positions only), a seed
+/// of the string of its digits as the integer.
 fn propagation_request(datum: Datum) -> Datum {
     let fields = match seed_of_digits(datum) {
         Datum::Map(fields) => fields,
@@ -212,8 +290,32 @@ fn propagation_request(datum: Datum) -> Datum {
         fields
             .into_iter()
             .map(|(key, value)| match key.as_str() {
-                "variables" | "references" | "covariance" | "hypotheses" => {
-                    let value = doubles(&value);
+                "variables" => {
+                    let value = list_fields(doubles(&value), |field, value| match field {
+                        "distribution" => distribution_at(value),
+                        "by_scenario" => map_values(value, distribution_at),
+                        _ => value,
+                    });
+                    (key, value)
+                }
+                "references" => (
+                    key,
+                    map_values(doubles(&value), |keys| map_values(keys, number_at)),
+                ),
+                "covariance" => {
+                    let value = list_fields(doubles(&value), |field, value| match field {
+                        "matrix" => number_at(value),
+                        _ => value,
+                    });
+                    (key, value)
+                }
+                "hypotheses" => {
+                    let value = list_fields(doubles(&value), |field, value| match field {
+                        "greater" | "less" | "between" | "at_least" | "margin" | "level" => {
+                            number_at(value)
+                        }
+                        _ => value,
+                    });
                     (key, value)
                 }
                 _ => (key, value),
