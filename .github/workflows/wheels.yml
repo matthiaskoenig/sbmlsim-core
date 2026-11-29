@@ -103,16 +103,19 @@ jobs:
           name: runtime
           path: runtime
       # a uv cache of its own: on ubuntu-latest the key of setup-uv is the one of the jobs of ci,
-      # one of which saved it first and nearly empty, so maturin and zig were downloaded into a
-      # new directory every run, which changed the linker of every crate and rebuilt all 241
-      # crates of the wheel of linux-x86_64 (4 to 5 minutes) despite a full hit of its rust cache
-      - uses: astral-sh/setup-uv@v10.4.0
+      # one of which saved it first and nearly empty, so maturin and zig were downloaded every run
+      - id: uv
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           cache-suffix: wheel-${{ matrix.name }}
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
+      # uvx runs maturin from a directory of the uv cache with a random name, whose zig is the
+      # linker of every crate of a linux wheel: a rust cache built with another directory of zig
+      # rebuilds all 241 crates (4 to 5 minutes) despite a full hit, so the key of the uv cache,
+      # which names that directory, is part of the key of the rust cache
       - uses: Swatinem/rust-cache@v2
         with:
-          key: wheel-${{ matrix.name }}
+          key: wheel-${{ matrix.name }}-${{ steps.uv.outputs.cache-key }}
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       - name: The clang of LLVM, which compiles the C solvers for the target of MSVC
         if: runner.os == 'Windows'
