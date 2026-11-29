@@ -60,6 +60,9 @@ jobs:
       # the fit of a polynomial chaos expansion gives the bits of its native tests in wasm
       - run: cargo clippy -p sbmlsim-chaos --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo test -p sbmlsim-chaos --target wasm32-wasip1
+      # the requests of the fits of the fixtures give the bits of their native requests in wasm
+      - run: cargo clippy -p sbmlsim-fitproblem --all-targets --target wasm32-wasip1 -- -D warnings
+      - run: cargo test -p sbmlsim-fitproblem --target wasm32-wasip1
   test:
     # the tests of the workspace with every feature but those of sbmlsim-host (the job test-host),
     # the command line and the math library
@@ -149,6 +152,8 @@ jobs:
       - run: cargo clippy -p sbmlsim-scan --target wasm32-unknown-unknown -- -D warnings
       # the fit without the batch, whose optimizers a page drives ask/tell
       - run: cargo clippy -p sbmlsim-fit --no-default-features --target wasm32-unknown-unknown -- -D warnings
+      # the planner of the requests of a fit of sbmlsim, which a page builds its fit from
+      - run: cargo clippy -p sbmlsim-fitproblem --target wasm32-unknown-unknown -- -D warnings
       # `compiler.wasm`, the compiler of `js/compile.mjs` with PEtab of `js/petab.mjs` and its
       # fit (the default features petab and fit): the module of the npm package
       - run: cargo build -p sbmlsim-wasm --target wasm32-unknown-unknown --profile wasm

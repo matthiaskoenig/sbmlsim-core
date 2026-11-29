@@ -1,6 +1,8 @@
 //! The requests `fit/1` of every case of the oracle fixtures equal the ones of sbmlsim 0.57 by
 //! the bits of their numbers, and every case with gaps is refused by its gaps.
 
+#![cfg(not(target_arch = "wasm32"))]
+
 mod support;
 
 use sbmlsim_fitproblem::{ErrorKind, build};
@@ -17,13 +19,15 @@ fn check(name: &str) -> Result<(), String> {
         if err.kind != ErrorKind::Gap {
             return Err(format!("refused as {:?}: {}", err.kind, err.message));
         }
-        let mut got: Vec<String> = err.gaps.iter().map(|g| g.code.clone()).collect();
-        let mut want = case.gaps();
-        got.sort();
-        want.sort();
+        let got: Vec<(String, String)> = err
+            .gaps
+            .iter()
+            .map(|g| (g.code.clone(), g.message.clone()))
+            .collect();
+        let want = case.gaps();
         return (got == want)
             .then_some(())
-            .ok_or(format!("gaps {got:?} != {want:?}"));
+            .ok_or(format!("gaps\n  {got:?}\n  != {want:?}"));
     }
     let built = built.map_err(|e| format!("{:?}: {}", e.kind, e.message))?;
     let got = serde_json::to_value(&built.cost.request).unwrap();

@@ -283,10 +283,10 @@ fn cholesky(a: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
     let mut l = vec![vec![0.0; n]; n];
     for j in 0..n {
         let mut d = a[j][j];
-        for k in 0..j {
-            d -= l[j][k] * l[j][k];
+        for v in &l[j][..j] {
+            d -= v * v;
         }
-        if !(d > 0.0) {
+        if d.is_nan() || d <= 0.0 {
             return None;
         }
         let d = libm::sqrt(d);
@@ -425,7 +425,7 @@ fn correlated_of(
             })?;
         let log = prior.distribution == "log-normal";
         if log {
-            if !(parameter.lower > 0.0) {
+            if parameter.lower.is_nan() || parameter.lower <= 0.0 {
                 return Err(FitProblemError::document(format!(
                     "has the correlated log-normal prior of '{}', whose lower bound is not \
                      positive",

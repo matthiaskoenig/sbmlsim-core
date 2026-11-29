@@ -81,12 +81,18 @@ impl Case {
             .collect()
     }
 
-    pub fn gaps(&self) -> Vec<String> {
+    /// The gaps of the record, their codes and messages.
+    pub fn gaps(&self) -> Vec<(String, String)> {
         self.problem()["gaps"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|g| g["code"].as_str().unwrap().to_string())
+            .map(|g| {
+                (
+                    g["code"].as_str().unwrap().to_string(),
+                    g["message"].as_str().unwrap().to_string(),
+                )
+            })
             .collect()
     }
 }

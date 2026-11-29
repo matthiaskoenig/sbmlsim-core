@@ -179,7 +179,13 @@ pub fn plans(
 /// request this planner does not build.
 pub fn build(document: &FitProblem, models: &[ModelInput]) -> Result<Built, FitProblemError> {
     let resolved = resolve(document, models)?;
-    let found = gaps::gaps_of(document, &resolved.groups, &resolved.infos);
+    let found = gaps::gaps_of(&gaps::Inputs {
+        document,
+        groups: &resolved.groups,
+        mappings: &resolved.mappings,
+        infos: &resolved.infos,
+        sbml: &resolved.sbml,
+    });
     if !found.is_empty() {
         return Err(FitProblemError::gaps(&document.id, found));
     }

@@ -2,6 +2,8 @@
 //! adds to the SBML of its model is what sbmlsim 0.57 adds (`observable_sbml.Entities`), the
 //! ids in their order and the math of every rule, which the record writes as MathML.
 
+#![cfg(not(target_arch = "wasm32"))]
+
 mod support;
 
 use sbmlsim_fitproblem::build;

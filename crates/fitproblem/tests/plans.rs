@@ -3,6 +3,8 @@
 //! `plans` of every case): its output times and steady state after the end, by their bits, and
 //! the end of a group which outputs the times of its data.
 
+#![cfg(not(target_arch = "wasm32"))]
+
 mod support;
 
 use sbmlsim_fitproblem::plans;
