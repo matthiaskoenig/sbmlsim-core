@@ -317,7 +317,7 @@ pub fn fisher_information(
         sid: set.sid.clone(),
         pids: document.parameters.iter().map(|p| p.id.clone()).collect(),
         values,
-        scale: document.settings.parameter_scale.clone(),
+        scale: document.settings.parameter_scale.name().to_string(),
         scales: analyses.scale_names(),
         matrix: square(&matrix),
         cost,

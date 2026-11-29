@@ -93,7 +93,7 @@ pub use build::{
     Built, ConditionCurve, CurveOutput, FitModel, GroupPlanDocument, MappingRows, ModelInput,
     Options, Planned, build, build_with, loss, plans,
 };
-pub use document::{FITPROBLEM_CONTRACT, FitProblem};
+pub use document::{FITPROBLEM_CONTRACT, FitProblem, ParameterScale};
 #[cfg(feature = "native")]
 pub use document_problem::{
     DataJacobian, DocumentProblem, MappingCurve, MappingEvaluation, SubjectPredictions,

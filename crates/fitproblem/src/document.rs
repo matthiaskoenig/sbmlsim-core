@@ -77,6 +77,30 @@ pub enum DataAtChange {
     After,
 }
 
+/// The default scale of the parameters of a fit, sbmlsim's `ParameterScaleType` by its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum ParameterScale {
+    /// The parameters themselves.
+    Linear,
+    /// Their natural logarithm.
+    Log,
+    /// Their decimal logarithm.
+    Log10,
+}
+
+impl ParameterScale {
+    /// The name of the scale, sbmlsim's `ParameterScaleType.name`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            ParameterScale::Linear => "LINEAR",
+            ParameterScale::Log => "LOG",
+            ParameterScale::Log10 => "LOG10",
+        }
+    }
+}
+
 /// What a fit minimizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,8 +119,9 @@ pub enum Objective {
 pub struct Settings {
     /// The residuals.
     pub residual: Residual,
-    /// The default scale of a parameter, `LINEAR`, `LOG` or `LOG10`.
-    pub parameter_scale: String,
+    /// The default scale of a parameter, `LINEAR`, `LOG` or `LOG10`; another name is refused
+    /// when the document is read.
+    pub parameter_scale: ParameterScale,
     /// The loss function.
     pub loss_function: Loss,
     /// The weighting of the curves, `MAPPING`, `POINTS`.

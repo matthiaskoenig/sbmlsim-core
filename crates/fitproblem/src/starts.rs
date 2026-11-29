@@ -205,7 +205,8 @@ pub fn create_samples(
 /// absent under the linear default.
 #[must_use]
 pub fn start_parameters(document: &FitProblem) -> Vec<StartParameter> {
-    let linear_default = document.settings.parameter_scale == "LINEAR";
+    let linear_default =
+        document.settings.parameter_scale == crate::document::ParameterScale::Linear;
     document
         .parameters
         .iter()

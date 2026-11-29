@@ -1145,3 +1145,27 @@ fn a_run_whose_host_fails_fails_alone_and_the_others_go_on() {
         serde_json::from_value(serde_json::json!({"metrics": true})).unwrap();
     assert!(problem.fit(&options, &stop, None, Some(&analyses)).is_err());
 }
+
+#[test]
+fn a_parameter_scale_which_is_no_scale_of_sbmlsim_is_refused() {
+    // a misspelt scale would otherwise draw the starts of a logarithmic default silently
+    let case = Case::read("toy_decay");
+    let mut text = serde_json::to_value(case.document()).unwrap();
+    for scale in ["LINEAR", "LOG", "LOG10"] {
+        text["settings"]["parameter_scale"] = serde_json::json!(scale);
+        let document: sbmlsim_fitproblem::FitProblem =
+            serde_json::from_value(text.clone()).unwrap();
+        assert_eq!(document.settings.parameter_scale.name(), scale);
+    }
+    for scale in ["LOGG", "log10", "Linear"] {
+        text["settings"]["parameter_scale"] = serde_json::json!(scale);
+        let refusal = serde_json::from_value::<sbmlsim_fitproblem::FitProblem>(text.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains(&format!("unknown variant `{scale}`"))
+                && refusal.contains("`LINEAR`, `LOG`, `LOG10`"),
+            "{refusal}"
+        );
+    }
+}
