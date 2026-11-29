@@ -8,8 +8,8 @@
 
 use sbmlsim_abi::Output;
 use sbmlsim_fit::{
-    Curve, CurveRequest, Definition, FitRequest, JacobianChoice, Likelihood, NoiseKind,
-    PkReduction, Problem, Reduction, Scale, Settings, problem_of,
+    Curve, CurveRequest, Definition, Expression, FitRequest, JacobianChoice, Likelihood, NoiseKind,
+    Op, PkReduction, Problem, Reduction, Scale, Settings, problem_of,
 };
 
 #[path = "support/fixture.rs"]
@@ -470,4 +470,105 @@ fn a_request_of_a_parameter_of_the_analysis_is_fitted_in_the_engine() {
         "the fit found k = {}",
         fit.values[0]
     );
+}
+
+#[test]
+fn the_jacobian_rows_of_a_curve_which_fails_at_a_point_are_zero() {
+    // `ln(min(y) - 0.5)` of `min(y) = exp(-10 k)` has a value below `k = ln(2) / 10` and none
+    // above it, where its residual is the failure of the point for the optimizer: a constant,
+    // whose derivative is zero, and not the derivative of the formula where it has no value
+    let formula = Reduction::Formula(Box::new(sbmlsim_fit::FormulaReduction {
+        factor: 1.0,
+        expression: Expression::Apply {
+            op: Op::Ln,
+            args: vec![Expression::Apply {
+                op: Op::Minus,
+                args: vec![Expression::Argument(0), Expression::Number(0.5)],
+            }],
+        },
+        arguments: vec![sbmlsim_fit::FormulaArgument {
+            column: "y".to_string(),
+            reduction: Some(Reduction::Min { factor: 1.0 }),
+            time: None,
+            skip: Vec::new(),
+        }],
+        at: None,
+    }));
+    let mut definition = definition(
+        0.03,
+        Output::Uniform { steps: 100 },
+        JacobianChoice::Sensitivities,
+    );
+    definition.curves = vec![
+        curve(formula, Vec::new(), vec![-1.0]),
+        curve(Reduction::Max { factor: 1.0 }, Vec::new(), vec![0.9]),
+    ];
+    let problem = Problem::new(definition, model(), 2).unwrap();
+    let defined = problem.start();
+    let failed = [Scale::Log10.to_search(0.2)];
+
+    assert!(problem.residuals(&defined).unwrap()[0].is_finite());
+    assert!(problem.jacobian(&defined).unwrap()[0] != 0.0);
+    assert!(problem.residuals(&failed).unwrap()[0].is_nan());
+    assert_eq!(
+        problem.jacobian(&failed).unwrap(),
+        vec![0.0, 0.0],
+        "the rows of the failed formula and of the maximum, which is no function of k"
+    );
+}
+
+/// A curve of the parameter `cmax_dn` of the analysis of `y` on the time shifted by 24, the
+/// dose of the batch at the shifted time of the start and its amount either read from the
+/// column `t_half`, which follows the parameter of the fit, or the number `amount`.
+fn dosed(dose_time: f64, amount: Option<f64>) -> Result<Problem, sbmlsim_fit::FitError> {
+    let mut batch: serde_json::Value = serde_json::from_str(BATCH).unwrap();
+    batch["dose_time"] = serde_json::json!([dose_time]);
+    if let Some(amount) = amount {
+        batch["dose_amount"] = serde_json::json!([amount]);
+    }
+    let reduction = Reduction::Pk(Box::new(PkReduction {
+        factor: 1.0,
+        time_shift: 24.0,
+        changes: Vec::new(),
+        parameter: "cmax_dn".to_string(),
+        batch: serde_json::from_value(batch).unwrap(),
+        options: serde_json::from_str(OPTIONS).unwrap(),
+        dose_column: amount.is_none().then(|| "t_half".to_string()),
+    }));
+    let mut definition = definition(0.5, Output::Uniform { steps: 10 }, JacobianChoice::Auto);
+    let mut condition = request();
+    condition.selections.push("t_half".to_string());
+    definition.conditions = vec![condition.into()];
+    definition.curves = vec![curve(reduction, Vec::new(), vec![0.5])];
+    Problem::new(definition, model(), 1)
+}
+
+#[test]
+fn the_dose_of_an_analysis_on_a_shifted_time_is_read_from_its_column() {
+    // the doses of the batch are at the shifted times of the analysis, which the rows of the
+    // column are matched against: the dose at `24` is the value of `t_half = ln(2) / k` at the
+    // start, the same analysis as the one of that amount given as a number
+    let problem = dosed(24.0, None).unwrap();
+    for k in [0.5, 0.8] {
+        let x = [Scale::Log10.to_search(k)];
+        let amount = std::f64::consts::LN_2 / k;
+        let given = dosed(24.0, Some(amount)).unwrap().residuals(&x).unwrap();
+        let read = problem.residuals(&x).unwrap();
+        assert_eq!(read, given, "k = {k}");
+        // cmax over the dose, `1 / dose` of the decay from one
+        let cmax_dn = read[0] * 0.1 + 0.5;
+        assert!((cmax_dn - 1.0 / amount).abs() < 1e-9, "k = {k}: {cmax_dn}");
+    }
+    // the dose at a time which is no row of the shifted column is refused, and so is the one
+    // at the time of the start which is not shifted
+    for time in [25.3, 0.0] {
+        let refused = match dosed(time, None) {
+            Ok(problem) => format!("{:?}", problem.residuals(&problem.start())),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            refused.contains(&format!("reads the dose at t = {time}")),
+            "{refused}"
+        );
+    }
 }

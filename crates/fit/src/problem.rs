@@ -3676,12 +3676,10 @@ impl Problem {
                 let block =
                     shot.point
                         .block(&table, &shot.point.links(&factors, shot.values), k)?;
-                // the residuals of the curves before the loss, whose derivative the rows of a
-                // fit of a loss are multiplied by
-                let output = match self.loss {
-                    Some(_) => Some(shot.point.residuals(&table)?),
-                    None => None,
-                };
+                // the residuals of the curves before the loss: a row of a curve which failed
+                // there has no derivative, and the rows of a fit of a loss are multiplied by the
+                // derivative of the loss at them
+                let output = Some(shot.point.residuals(&table)?);
                 Ok((block, output))
             },
         );
@@ -3710,13 +3708,20 @@ impl Problem {
         for curve in self.interpolated.iter() {
             curve.write_block(&mut jacobian, &self.points, &blocks, k);
         }
-        if let Some(loss) = self.loss {
-            // the chain rule of the loss: a row of a curve times the derivative of the loss at
-            // its residual before the loss
-            let residuals = self.residuals_of(&values, &outputs);
-            for (row, residual) in residuals[..at].iter().enumerate() {
+        let residuals = self.residuals_of(&values, &outputs);
+        for (row, residual) in residuals[..at].iter().enumerate() {
+            let entries = &mut jacobian[row * k..(row + 1) * k];
+            if !residual.is_finite() || *residual == FAILED_RESIDUAL {
+                // a row of a curve which failed at the point (a reduction or an observable of
+                // no value, an x outside of the column of an interpolation) is the constant
+                // failure residual for the optimizer, whose derivative is zero, as the rows of
+                // a failed integration are
+                entries.fill(0.0);
+            } else if let Some(loss) = self.loss {
+                // the chain rule of the loss: a row of a curve times the derivative of the
+                // loss at its residual before the loss
                 let derivative = loss.derivative(*residual);
-                for entry in &mut jacobian[row * k..(row + 1) * k] {
+                for entry in entries {
                     *entry *= derivative;
                 }
             }
