@@ -65,11 +65,6 @@ impl Inputs<'_> {
         crate::build::factors_of(self.document)
     }
 
-    /// The entity of every parameter, a later parameter of a target winning.
-    fn targets(&self) -> Vec<(String, usize)> {
-        crate::build::parameter_targets(self.document)
-    }
-
     /// The plan of a group at the start of the fit, of the first point of a scan.
     fn plan_at_start(&self, g: usize, factor: f64, offset: f64) -> Option<Plan> {
         let gp = &self.groups[g];
@@ -365,7 +360,10 @@ fn target_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             continue;
         }
         for (index, target, factor) in &seen {
+            // a version writes the groups of a part of the data, compared with the first group
+            // it writes
             let Some((_, want, want_factor)) = expected.iter().find(|(i, ..)| i == index) else {
+                expected.push((*index, target.clone(), *factor));
                 continue;
             };
             if want != target || want_factor != factor {
@@ -378,26 +376,6 @@ fn target_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
                     ),
                 ));
             }
-        }
-        let mut missing: Vec<&str> = expected
-            .iter()
-            .map(|(i, ..)| *i)
-            .chain(seen.iter().map(|(i, ..)| *i))
-            .filter(|i| expected.iter().any(|(j, ..)| j == i) != seen.iter().any(|(j, ..)| j == i))
-            .map(|i| document.parameters[i].id.as_str())
-            .collect();
-        missing.sort_unstable();
-        missing.dedup();
-        if !missing.is_empty() {
-            gaps.push(Gap::new(
-                "parameter",
-                format!(
-                    "the parameters {} write an entity of the model in one simulation of the fit \
-                     and none in another one, where the engine sets every parameter in every \
-                     condition",
-                    python_str_list(&missing)
-                ),
-            ));
         }
     }
     gaps
@@ -413,7 +391,13 @@ fn bound_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
         let bounds = format!("[{}, {}]", number(lower), number(upper));
         // a bound which is not finite is a bound of the request, which a trust region searches
         // and a differential evolution refuses
-        if lower.is_nan() || upper.is_nan() || lower >= upper {
+        // equal finite bounds hold the parameter at its value, which the evaluation of stored
+        // parameters reads and the fit refuses
+        if lower.is_nan()
+            || upper.is_nan()
+            || lower > upper
+            || (lower == upper && !lower.is_finite())
+        {
             gaps.push(Gap::new(
                 "parameter",
                 format!(
@@ -441,19 +425,15 @@ fn bound_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
     gaps
 }
 
-/// The targets a group reads from the search, sbmlsim's `_free_targets`.
+/// The targets a group reads from the search, sbmlsim's `_free_targets`: the ones the points
+/// of a scan do not pin, with the versions which write the group, see
+/// [`crate::build::group_targets`].
 fn free_targets(inputs: &Inputs<'_>, g: usize) -> Vec<(String, usize)> {
-    let targets = inputs.targets();
-    match &inputs.groups[g].points {
-        None => targets,
-        Some(points) => {
-            let pinned = points.values(0).values;
-            targets
-                .into_iter()
-                .filter(|(t, _)| !pinned.iter().any(|(p, _)| p == t))
-                .collect()
-        }
-    }
+    let pinned = match &inputs.groups[g].points {
+        None => Vec::new(),
+        Some(points) => points.values(0).values,
+    };
+    crate::build::group_targets(inputs.document, g, &pinned)
 }
 
 /// The gaps of the values which follow a parameter, what is left of sbmlsim's

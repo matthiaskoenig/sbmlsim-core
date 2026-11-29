@@ -9,8 +9,8 @@
 //! function of the host which reads the question of the document ([`DeriveQuestion`]): the
 //! group and the id of the condition of every point, and what the condition sets before the
 //! initialization by the entity of the model, the value of a parameter which no entity of the
-//! model is ([`crate::names::external_holder`]) under the id of the parameter, which is what a
-//! hybridization of sbmlsim reads.
+//! model is, and of a version of a parameter of a part of the data ([`crate::names::external_holder`]),
+//! under the id of the parameter, which is what a hybridization of sbmlsim reads.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -86,11 +86,13 @@ pub fn derive_of(
         .iter()
         .map(|id| groups.iter().find(|(c, _)| c == id).map(|(_, g)| *g))
         .collect();
+    let versions = crate::build::held(document);
     let external: Vec<(String, String)> = document
         .parameters
         .iter()
-        .filter(|p| p.external)
-        .map(|p| (crate::names::external_holder(&p.id), p.id.clone()))
+        .zip(&versions)
+        .filter(|(p, version)| p.external || **version)
+        .map(|(p, _)| (crate::names::external_holder(&p.id), p.id.clone()))
         .collect();
     Arc::new(
         move |question: &HostDerive| -> Result<HostDerived, String> {

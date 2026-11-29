@@ -91,6 +91,17 @@ pub fn external_holder(pid: &str) -> String {
     format!("{OBSERVABLE_PREFIX}{EXTERNAL_PREFIX}{}", to_sid(pid))
 }
 
+/// The prefix of a constant of the model of the evaluation of a fit which holds the factor of a
+/// subject of a target a simulation sets.
+pub const FACTOR_PREFIX: &str = "factor__";
+
+/// The id of the constant of the model of the evaluation of a fit which holds the factor of a
+/// subject of a predictive check of a target a simulation sets: the varying target of the
+/// request of the subjects, which the values of every condition read.
+pub fn factor_holder(target: &str) -> String {
+    format!("{OBSERVABLE_PREFIX}{FACTOR_PREFIX}{}", to_sid(target))
+}
+
 /// The id of the constant of the model of a fit which holds the value of the parameter of a
 /// target, which a change of that target reads.
 pub fn parameter_holder(target: &str) -> String {

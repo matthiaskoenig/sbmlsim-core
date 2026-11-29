@@ -23,19 +23,18 @@
     "gap_observable_two_reductions",
     "gap_observable_x",
     "gap_parameter_bounds",
+    "gap_parameter_equal_bounds",
     "gap_parameter_value_change",
     "gap_parameter_value_fold",
     "gap_parameter_value_redose",
     "gap_parameter_value_steady_state",
     "gap_parameter_value_steady_state_product",
+    "gap_parameter_versions",
     "gap_residual"
   ],
   "refused": {
     "gap_objective_log_measurement": [
       "objective"
-    ],
-    "gap_parameter_equal_bounds": [
-      "parameter"
     ],
     "gap_weights": [
       "weights"

@@ -305,8 +305,8 @@ impl Analyses {
     ///
     /// The evaluation which is no request, a variability sbmlsim refuses, and a factor of a
     /// target the predictive check does not scale (kind `unsupported`, naming it): a target
-    /// which a simulation of the document sets, one of no value of its model and one of several
-    /// models of other values.
+    /// which a simulation sets by a formula, a parameter of the fit a point of a scan pins, a
+    /// target of no value of its model and one of several models of other values.
     pub fn with_variability(
         &self,
         models: &[crate::ModelInput],
@@ -358,6 +358,7 @@ impl Analyses {
                     }
                 }
                 predictive::SubjectTarget::Value(value) => point.push(value * factor),
+                predictive::SubjectTarget::Scaled => point.push(*factor),
             }
         }
         point

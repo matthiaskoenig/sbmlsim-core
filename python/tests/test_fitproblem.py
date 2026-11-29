@@ -596,23 +596,32 @@ def test_a_fit_of_a_document_analyses_its_best_run() -> None:
     assert runs == []
 
 
-def test_a_factor_of_a_target_a_simulation_sets_is_refused() -> None:
+def test_a_factor_of_a_target_a_simulation_sets_is_scaled_or_refused() -> None:
+    # a dose the simulations set to a number is scaled, as sbmlsim's `Plan.scaled`; a target
+    # a simulation sets by a formula has no value to scale and is refused
     record = _record("hctz_pk")
     document = record["problem"]["problem"]
     values = record["analyses"]["parameter_set"]
     vector = [values[p["id"]] for p in document["parameters"]]
+    check = fitproblem.predictive_check(
+        document,
+        _models(record),
+        [vector],
+        {"factors": {"IVDOSE_hctz": {"type": "LogNormal", "median": None, "cv": 0.2}}},
+        n_subjects=2,
+    )
+    assert check["targets"] == ["IVDOSE_hctz"]
+    record = _record("change_form")
+    document = record["problem"]["problem"]
+    vector = [p["start"] for p in document["parameters"]]
     with pytest.raises(
-        fitproblem.FitProblemError, match="sets 'IVDOSE_hctz'"
+        fitproblem.FitProblemError, match="sets 'Aurine' at a change by a formula"
     ) as raised:
         fitproblem.predictive_check(
             document,
             _models(record),
             [vector],
-            {
-                "factors": {
-                    "IVDOSE_hctz": {"type": "LogNormal", "median": None, "cv": 0.2}
-                }
-            },
+            {"factors": {"Aurine": {"type": "LogNormal", "median": None, "cv": 0.2}}},
             n_subjects=2,
         )
     assert raised.value.kind == "unsupported"

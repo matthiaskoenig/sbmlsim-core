@@ -585,13 +585,15 @@ fn what_an_analysis_cannot_run_is_refused_before_the_first_start() {
 }
 
 #[test]
-fn a_factor_of_a_target_a_simulation_sets_is_refused_naming_it() {
-    let case = Case::read("hctz_pk");
+fn a_factor_of_a_target_a_simulation_sets_by_a_formula_is_refused_naming_it() {
+    // a target a simulation sets to a number is scaled (`hctz_doses` of the predictive checks),
+    // one it sets by a formula has no value to scale, as in sbmlsim
+    let case = Case::read("change_form");
     let document = case.document();
     let models = case.models();
     let built = build(&document, &models).unwrap();
     let variability: Variability = serde_json::from_str(
-        r#"{"factors": {"IVDOSE_hctz": {"type": "LogNormal", "median": null, "cv": 0.2}}}"#,
+        r#"{"factors": {"Aurine": {"type": "LogNormal", "median": null, "cv": 0.2}}}"#,
     )
     .unwrap();
     let err = Analyses::new(&document, &built)
@@ -600,10 +602,23 @@ fn a_factor_of_a_target_a_simulation_sets_is_refused_naming_it() {
         .unwrap_err();
     assert_eq!(err.kind, sbmlsim_fitproblem::ErrorKind::Unsupported);
     assert!(
-        err.message.contains("sets 'IVDOSE_hctz'") && err.message.contains("Beermann1976"),
+        err.message
+            .contains("sets 'Aurine' at a change by a formula"),
         "{}",
         err.message
     );
+    let case = Case::read("hctz_pk");
+    let document = case.document();
+    let models = case.models();
+    let built = build(&document, &models).unwrap();
+    let variability: Variability = serde_json::from_str(
+        r#"{"factors": {"IVDOSE_hctz": {"type": "LogNormal", "median": null, "cv": 0.2}}}"#,
+    )
+    .unwrap();
+    Analyses::new(&document, &built)
+        .unwrap()
+        .with_variability(&models, &variability, None)
+        .unwrap();
     // a covariance of the factors, of which the check takes the correlation only
     let variability: Variability = serde_json::from_str(
         r#"{"factors": {"KI__HCTZEX_k": {"type": "LogNormal", "median": null, "cv": 0.2}},

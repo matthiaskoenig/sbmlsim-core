@@ -9,7 +9,8 @@
 
 use sbmlsim_abi::{ModelDescription, SimulationRequest};
 use sbmlsim_fit::{
-    ConditionRequest, CurveRequest, FIT_CONTRACT, FitRequest, ParameterRequest, PinnedRequest,
+    ConditionRequest, CurveRequest, DerivedRequest, FIT_CONTRACT, FitRequest, ParameterRequest,
+    PinnedRequest, TermRequest,
 };
 use sbmlsim_sbml::Document;
 use sbmlsim_scan::ModelInfo;
@@ -240,6 +241,37 @@ pub(crate) fn assigned_targets(
     Ok((assigned, resolved.infos))
 }
 
+/// The entities the simulations of the groups of the model `at` set (before the
+/// initialization, in a steady state, at a change or by a point of a scan), sorted, without
+/// the targets of the parameters of the fit: the targets a subject of a predictive check scales
+/// by its factor, whose holders the models of the evaluation carry
+/// ([`crate::names::factor_holder`]).
+fn assigned_entities(resolved: &Resolved<'_>, at: usize) -> Result<Vec<String>, FitProblemError> {
+    let document = resolved.document;
+    let model = &resolved.infos[at];
+    let targets = parameter_targets(document);
+    let mut assigned: Vec<String> = Vec::new();
+    for (g, group) in document.groups.iter().enumerate() {
+        if resolved.model_at(&group.model) != at {
+            continue;
+        }
+        let gp = &resolved.groups[g];
+        let n = gp.points.as_ref().map_or(1, |p| p.flat.len());
+        for k in 0..n {
+            let plan = gp.point_plan(k, model)?;
+            let steady = plan.steady_state.iter().flat_map(|s| s.preinit.iter());
+            let events = plan.events.iter().flat_map(|e| e.assignments.iter());
+            for a in plan.preinit.iter().chain(steady).chain(events) {
+                if !assigned.contains(&a.target) && !targets.iter().any(|(t, _)| *t == a.target) {
+                    assigned.push(a.target.clone());
+                }
+            }
+        }
+    }
+    assigned.sort();
+    Ok(assigned)
+}
+
 /// Builds the two requests of a document against its models, see the module.
 ///
 /// # Errors
@@ -361,11 +393,13 @@ fn selected_of(resolved: &Resolved<'_>, g: usize, of: Of) -> Vec<usize> {
 }
 
 /// The parameter of every target, by its entity, sbmlsim's `_parameter_targets` (a later
-/// parameter of a target wins).
+/// parameter of a target wins): the entity a parameter of the request sets in every
+/// condition, so the target of a version of a parameter ([`held`]) is none of them.
 pub(crate) fn parameter_targets(document: &FitProblem) -> Vec<(String, usize)> {
+    let versions = held(document);
     let mut targets: Vec<(String, usize)> = Vec::new();
     for (at, p) in document.parameters.iter().enumerate() {
-        let target = parameter_entity(p);
+        let target = parameter_entity(p, versions[at]);
         match targets.iter_mut().find(|(t, _)| *t == target) {
             Some(entry) => entry.1 = at,
             None => targets.push((target, at)),
@@ -374,12 +408,98 @@ pub(crate) fn parameter_targets(document: &FitProblem) -> Vec<(String, usize)> {
     targets
 }
 
+/// Whether every parameter is a version, a parameter of a part of the data which writes its
+/// target in the simulations of some groups with mappings and in none of the others (a
+/// `FitParameter` of sbmlsim with `mappings`, sbmlsim's `ParameterMapping`).
+///
+/// A parameter of a request sets its entity in every condition, so a version holds its value
+/// in a constant of the models of the fit ([`crate::names::external_holder`]), which no math
+/// reads, and every condition of a group it writes sets its target to that value as a derived
+/// value ([`group_targets`]), as sbmlsim applies the value of a parameter to the simulations
+/// its selector resolved to and leaves the others at the value of the model.
+pub(crate) fn held(document: &FitProblem) -> Vec<bool> {
+    document
+        .parameters
+        .iter()
+        .map(|p| {
+            !p.external
+                && document.groups.iter().any(|group| {
+                    !group.mappings.is_empty() && !group.targets.iter().any(|t| t.parameter == p.id)
+                })
+        })
+        .collect()
+}
+
+/// The targets a group reads from the search, by the position of their parameter: the targets
+/// of the parameters of every condition ([`parameter_targets`]) without the ones the points of
+/// a scan pin (`pinned`), and the targets of the versions which write the group ([`held`]),
+/// which its conditions set as derived values. A target a later parameter writes in the group
+/// wins, as in [`parameter_targets`].
+pub(crate) fn group_targets(
+    document: &FitProblem,
+    g: usize,
+    pinned: &[(String, f64)],
+) -> Vec<(String, usize)> {
+    let versions = held(document);
+    let mut targets: Vec<(String, usize)> = parameter_targets(document)
+        .into_iter()
+        .filter(|(t, at)| !versions[*at] && !pinned.iter().any(|(p, _)| p == t))
+        .collect();
+    for target in &document.groups[g].targets {
+        let Some(at) = document
+            .parameters
+            .iter()
+            .position(|p| p.id == target.parameter)
+        else {
+            continue;
+        };
+        if !versions[at] || pinned.iter().any(|(p, _)| *p == target.target) {
+            continue;
+        }
+        match targets.iter_mut().find(|(t, _)| *t == target.target) {
+            Some(entry) => entry.1 = at,
+            None => targets.push((target.target.clone(), at)),
+        }
+    }
+    targets
+}
+
+/// The derived values of the versions which write a group, see [`held`]: the target of every
+/// version of the group which no point pins set to the value of the version, which the request
+/// holds in the unit of the target.
+fn version_values(
+    document: &FitProblem,
+    g: usize,
+    pinned: &[(String, f64)],
+) -> Vec<DerivedRequest> {
+    let versions = held(document);
+    group_targets(document, g, pinned)
+        .into_iter()
+        .filter(|(target, at)| {
+            versions[*at]
+                && document.groups[g]
+                    .targets
+                    .iter()
+                    .any(|t| t.target == *target && t.parameter == document.parameters[*at].id)
+        })
+        .map(|(target, parameter)| DerivedRequest {
+            target,
+            constant: 0.0,
+            terms: vec![TermRequest {
+                parameter,
+                factor: 1.0,
+            }],
+            expression: None,
+        })
+        .collect()
+}
+
 /// The entity of the models of the fit a parameter sets: its target, and for a parameter whose
 /// target is no entity of the model (`external`, which only the derived values of the host
-/// read) the constant of the models of the fit which holds its value
-/// ([`crate::names::external_holder`]).
-pub(crate) fn parameter_entity(parameter: &crate::document::Parameter) -> String {
-    if parameter.external {
+/// read) or which is a version (`version`, see [`held`]) the constant of the models of the fit
+/// which holds its value ([`crate::names::external_holder`]).
+pub(crate) fn parameter_entity(parameter: &crate::document::Parameter, version: bool) -> String {
+    if parameter.external || version {
         crate::names::external_holder(&parameter.id)
     } else {
         parameter.target.clone()
@@ -406,15 +526,17 @@ pub(crate) fn factors_of(document: &FitProblem) -> Vec<f64> {
 /// The parameters of a request, sbmlsim's `_parameters`.
 fn parameters_of(document: &FitProblem) -> Vec<ParameterRequest> {
     let factors = factors_of(document);
+    let versions = held(document);
     document
         .parameters
         .iter()
         .zip(&factors)
-        .map(|(p, &factor)| {
+        .zip(&versions)
+        .map(|((p, &factor), &version)| {
             let lower = p.lower * factor;
             let upper = p.upper * factor;
             ParameterRequest {
-                id: parameter_entity(p),
+                id: parameter_entity(p, version),
                 start: (p.start * factor).max(lower).min(upper),
                 lower,
                 upper,
@@ -704,16 +826,15 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
             Some(p) => p.values(0).values,
             None => Vec::new(),
         };
-        let free: Vec<(String, usize)> = targets
-            .iter()
-            .filter(|(t, _)| !pinned_targets.iter().any(|(p, _)| p == t))
-            .cloned()
-            .collect();
+        let free = group_targets(document, g, &pinned_targets);
+        let versions = version_values(document, g, &pinned_targets);
         for &point in &points {
             let with_point = gp.points.as_ref().map(|p| (p, point));
             let plan = evaluated_plan(&gp.plan, group, &starts, with_point, gp.end, model)?;
             let constants = Constants::of(&plan);
             let (plan, mut derived) = derived_of(&plan, &free, model)?;
+            // the value of a version is set before the derived values which read it
+            derived.splice(0..0, versions.iter().cloned());
             let timed = gp
                 .points
                 .as_ref()
@@ -857,9 +978,25 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
             for holder in &holders[at] {
                 entities.constants.push((holder.clone(), 0.0));
             }
+            // the models of the evaluation hold the factor of a subject of every target a
+            // simulation of the model sets, which a predictive check scales
+            if of == Of::Evaluation {
+                for target in assigned_entities(resolved, at)? {
+                    entities
+                        .constants
+                        .push((crate::names::factor_holder(&target), 1.0));
+                }
+            }
             // a parameter which no entity of the model is holds its value in a constant of
-            // every model of the fit, the varying target of every condition
-            for parameter in document.parameters.iter().filter(|p| p.external) {
+            // every model of the fit, the varying target of every condition, and so does a
+            // version, which writes its target in some conditions only
+            let versions = held(document);
+            for (parameter, _) in document
+                .parameters
+                .iter()
+                .zip(&versions)
+                .filter(|(p, version)| p.external || **version)
+            {
                 entities.constants.push((
                     crate::names::external_holder(&parameter.id),
                     parameter.start,

@@ -215,6 +215,13 @@ pub(crate) fn noise_of(document: &FitProblem, k: usize) -> Result<Vec<f64>, FitP
     } else {
         1.0
     };
+    // data of a zero mean (or of no mean) has no normalized residuals, which divide by the
+    // mean: such a mapping of the evaluation (of the training data it is a gap, `weights`)
+    // is a curve of measurements which carry no information, whose normalized residuals the
+    // host has as `NaN`, as sbmlsim 0.57 did
+    if reference == 0.0 || !reference.is_finite() {
+        return Ok(vec![f64::INFINITY; mapping.weights.points.len()]);
+    }
     Ok(mapping
         .weights
         .points

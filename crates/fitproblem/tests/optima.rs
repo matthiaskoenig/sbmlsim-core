@@ -20,7 +20,9 @@
 //!   minimum, as scipy's runs of that start moved by 1e-12 to 1e-9 of itself do: its cost is
 //!   held within the costs of those runs of scipy (`data/hctz_pk_second_start.json`, 15
 //!   offsets of both signs) widened by the tolerance of the ridge, and the end of the engine
-//!   from that start moved by `1e-12` on scipy's ridge is a test of its own.
+//!   from that start moved by `1e-12` on scipy's ridge is a test of its own. The run of the
+//!   second start of `lsq_arctan`, which ends in its other minimum near 26.4, is held within
+//!   scipy's moved runs of that start alike.
 //! - `hctz_pk` (`de_polish`): a differential evolution draws from the streams of sbmlsim-core
 //!   and not from numpy, so its trajectory is not scipy's: its polished optimum is on the same
 //!   ridge, its cost within the tolerance of the ridge of the record.
@@ -302,10 +304,10 @@ fn the_starts_of_a_linear_scale_of_its_own_are_the_ones_of_sbmlsim() {
 #[test]
 fn the_runs_of_the_second_start_of_hctz_end_where_scipy_ends_from_it_moved() {
     // `data/hctz_pk_second_start.json` (`scripts/optimizer_oracles.py` of sbmlsim): scipy's
-    // runs of `lsq_linear` and `lsq_soft_l1` from the second start moved by 15 relative offsets
-    // of both signs from 1e-12 to 1e-9. They end on the ridge or in the other minimum the noise
-    // of their steps takes them to; the run of the engine from the start itself ends within
-    // the costs they reach, widened by the tolerance of the ridge
+    // runs of `lsq_linear`, `lsq_soft_l1` and `lsq_arctan` from the second start moved by 15
+    // relative offsets of both signs from 1e-12 to 1e-9. They end on the ridge or in the other
+    // minimum the noise of their steps takes them to; the run of the engine from the start
+    // itself ends within the costs they reach, widened by the tolerance of the ridge
     let nudged: Value =
         serde_json::from_str(include_str!("data/hctz_pk_second_start.json")).unwrap();
     let fits = fits_of("hctz_pk");

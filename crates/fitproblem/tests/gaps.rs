@@ -353,23 +353,12 @@ fn the_jacobian_of_a_closed_gap_is_the_one_python_recorded() {
 }
 
 #[test]
-fn a_parameter_of_other_targets_in_two_simulations_is_refused() {
+fn a_parameter_of_another_target_in_two_simulations_is_refused() {
     // the engine sets one entity per parameter in every condition: a parameter which writes
-    // none in a group (one of a part of the data), or another entity there, is refused with
-    // the words of sbmlsim, where its request would hold that group at the value of the start
+    // another entity in a group, or another factor of it, is refused with the words of
+    // sbmlsim, where its request would hold that group at the value of the start
     let case = Case::read("two_models");
     let models = case.models();
-    let mut none = case.document();
-    none.groups[1].targets.clear();
-    let err = build(&none, &models).unwrap_err();
-    assert_eq!(err.kind, ErrorKind::Gap);
-    assert!(
-        err.gaps
-            .iter()
-            .any(|g| g.code == "parameter" && g.message.contains("and none in another one")),
-        "{:?}",
-        err.gaps
-    );
     let mut other = case.document();
     other.groups[1].targets[0].factor = 2.0;
     let err = build(&other, &models).unwrap_err();
@@ -380,6 +369,46 @@ fn a_parameter_of_other_targets_in_two_simulations_is_refused() {
         "{:?}",
         err.gaps
     );
+}
+
+#[test]
+fn a_parameter_of_a_part_of_the_data_is_a_version() {
+    // a parameter which writes its target in the simulations of one group and in none of the
+    // other one is a version (sbmlsim's `FitParameter.mappings`): the request holds its value
+    // in a constant of the models of the fit, and the conditions of the group it writes set
+    // the target to it as a derived value, the ones of the other group leave the target at
+    // the value of their model
+    let case = Case::read("two_models");
+    let models = case.models();
+    let mut version = case.document();
+    version.groups[1].targets.clear();
+    let built = build(&version, &models).unwrap();
+    let request = &built.cost.request;
+    let parameter = &version.parameters[0];
+    let holder = sbmlsim_fitproblem::names::external_holder(&parameter.id);
+    assert_eq!(request.parameters[0].id, holder);
+    let derived_of = |c: &sbmlsim_fit::ConditionRequest| {
+        c.derived
+            .iter()
+            .flatten()
+            .filter(|d| d.target == parameter.target)
+            .map(|d| (d.terms.len(), d.terms[0].parameter, d.terms[0].factor))
+            .collect::<Vec<_>>()
+    };
+    let groups = &built.cost.groups;
+    for (condition, group) in request.conditions.iter().zip(groups) {
+        let want = if *group == 1 {
+            vec![]
+        } else {
+            vec![(1, 0, 1.0)]
+        };
+        assert_eq!(
+            derived_of(condition),
+            want,
+            "the condition {}",
+            condition.id
+        );
+    }
 }
 
 #[test]

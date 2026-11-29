@@ -13,12 +13,15 @@
 //! point, the share of the observations inside the outer quantiles the coverage.
 //!
 //! A subject is a point of one request of the document ([`Of::Subjects`]): the target of a
-//! parameter of the fit is the parameter at its value times the factor, and a target which no
-//! simulation of the document sets is a parameter of the request at its value in the model
-//! times the factor, which the engine sets before the initialization. A target which a
-//! simulation sets (a value before the initialization, a change, a steady state or a point of a
-//! scan), whose values sbmlsim scales, is refused, and so are a covariance of the factors (a
-//! correlation of them is taken) and a target of several models of other values.
+//! parameter of the fit is the parameter at its value times the factor, a target which no
+//! simulation of the chosen mappings sets is a parameter of the request at its value in the
+//! model times the factor, which the engine sets before the initialization, and a target which
+//! a simulation sets (a value before the initialization, a change, a steady state or a point of
+//! a scan) is the factor times every value the simulation sets, sbmlsim's `Plan.scaled`, and
+//! the value of the model times the factor in a condition which sets none before the
+//! initialization ([`SubjectTarget::Scaled`]). A value of a formula of such a target, a point of
+//! a scan which pins a parameter of the fit, a covariance of the factors (a correlation of them
+//! is taken) and a target of several models of other values are refused.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -145,6 +148,12 @@ pub(crate) enum SubjectTarget {
     Parameters(Vec<usize>),
     /// A parameter of the request of the subjects at the value of the model times the factor.
     Value(f64),
+    /// A target a simulation of a chosen mapping sets: a parameter of the request of the
+    /// subjects at the factor itself (the constant of the models of the evaluation which holds
+    /// it, [`crate::names::factor_holder`]), which every value of the target of every condition
+    /// reads, the value the simulation sets times the factor, the value of the model times the
+    /// factor where the condition sets none before the initialization.
+    Scaled,
 }
 
 /// The subjects of a variability of a document: the targets of its factors and of the factors
@@ -385,6 +394,10 @@ pub(crate) fn subjects_of(
         parameter.scale = Scale::Lin;
     }
     let mut of = Vec::with_capacity(targets.len());
+    // the targets a simulation sets, with the position of the parameter of their factor
+    let mut scaled: Vec<(String, usize)> = Vec::new();
+    // the parameters of the fit whose target a simulation sets, which no point may pin
+    let mut set_parameters: Vec<(String, Vec<usize>)> = Vec::new();
     for (t, target) in targets.iter().enumerate() {
         let parameters: Vec<usize> = document
             .parameters
@@ -394,18 +407,28 @@ pub(crate) fn subjects_of(
             .map(|(k, _)| k)
             .collect();
         // a simulation which sets the target itself (a value before the initialization, a
-        // change, a steady state, a dimension of a scan, which also pins a parameter of the fit),
-        // whose values a subject of sbmlsim scales, is refused, the target of a parameter too
-        if let Some(g) = (0..assigned.len()).find(|&g| groups.contains(&g) && assigned[g][t]) {
-            return Err(FitProblemError::unsupported(format!(
-                "'{}': the simulation of the group '{}' sets '{target}', whose values a subject \
-                 of the variability scales; the predictive check of sbmlsim-core takes a target \
-                 of a parameter of the fit or one which no simulation sets.",
-                document.id, document.groups[g].id
-            )));
-        }
+        // change, a steady state, a dimension of a scan), whose values a subject of sbmlsim
+        // scales (`Plan.scaled`): the target of a parameter of the fit is the parameter wherever
+        // the simulation sets it, so the subject scales the parameter, and any other target is
+        // the factor times every value its simulation sets
+        let set = (0..assigned.len()).any(|g| groups.contains(&g) && assigned[g][t]);
         if !parameters.is_empty() {
+            if set {
+                set_parameters.push((target.clone(), parameters.clone()));
+            }
             of.push(SubjectTarget::Parameters(parameters));
+            continue;
+        }
+        if set {
+            scaled.push((target.clone(), request.parameters.len()));
+            request.parameters.push(ParameterRequest {
+                id: crate::names::factor_holder(target),
+                start: 1.0,
+                lower: f64::NEG_INFINITY,
+                upper: f64::INFINITY,
+                scale: Scale::Lin,
+            });
+            of.push(SubjectTarget::Scaled);
             continue;
         }
         let mut value: Option<f64> = None;
@@ -482,6 +505,34 @@ pub(crate) fn subjects_of(
         .conditions
         .retain(|condition| read.contains(&condition.id));
     request.curves = curves;
+    for (target, parameters) in &set_parameters {
+        // the point of a scan which pins a parameter holds its target at the value of the
+        // point, which sbmlsim scales and a parameter of the subject does not reach
+        if let Some(condition) = request.conditions.iter().find(|c| {
+            c.pinned
+                .iter()
+                .flatten()
+                .any(|pin| parameters.contains(&pin.parameter))
+        }) {
+            return Err(FitProblemError::unsupported(format!(
+                "'{}': the point of the condition '{}' sets '{target}', the target of a \
+                 parameter of the fit, whose value there a subject of the variability scales; \
+                 the predictive check of sbmlsim-core scales a parameter of the fit wherever its \
+                 value is the one of the parameter.",
+                document.id, condition.id
+            )));
+        }
+    }
+    for (target, parameter) in &scaled {
+        for condition in &mut request.conditions {
+            let at = match &condition.model {
+                Some(id) => document.models.iter().position(|m| m == id),
+                None => Some(0),
+            }
+            .expect("a model of the document");
+            scale_condition(document, condition, target, *parameter, &infos[at])?;
+        }
+    }
     Ok(Subjects {
         targets,
         of,
@@ -490,6 +541,100 @@ pub(crate) fn subjects_of(
         chosen,
         rows,
     })
+}
+
+/// The condition of the request of the subjects with every value of a target a simulation
+/// sets times the factor of the subject, the parameter `parameter` of the request
+/// ([`SubjectTarget::Scaled`]), sbmlsim's `Plan.scaled`: a value before the initialization (of
+/// the simulation or of its steady state, the later one of a target winning) is a derived value
+/// of the factor, a value at a change a form of the constant which holds the factor, and a
+/// condition which sets no value before the initialization takes the value of its model times
+/// the factor; a value of a formula has no value to scale and is refused, as in sbmlsim.
+fn scale_condition(
+    document: &FitProblem,
+    condition: &mut sbmlsim_fit::ConditionRequest,
+    target: &str,
+    parameter: usize,
+    model: &sbmlsim_scan::ModelInfo,
+) -> Result<(), FitProblemError> {
+    let concentration = format!("[{target}]");
+    let names = |id: &str| id == target || id == concentration;
+    let formula = |what: &str| {
+        FitProblemError::unsupported(format!(
+            "'{}': the simulation of the condition '{}' sets '{target}' {what}, which has no \
+             value a subject of the variability scales.",
+            document.id, condition.id
+        ))
+    };
+    if condition.derived.iter().flatten().any(|d| names(&d.target)) {
+        return Err(formula("before the initialization by a formula"));
+    }
+    let request = &mut condition.request;
+    if request.changes.iter().any(|c| {
+        c.forms.iter().any(|f| names(&f.target)) || c.increments.iter().any(|(id, _)| names(id))
+    }) {
+        return Err(formula("at a change by a formula or an increment"));
+    }
+    let mut before: Vec<(String, f64)> = Vec::new();
+    let mut take = |preinit: &mut Vec<(String, f64)>| {
+        preinit.retain(|(id, value)| {
+            if !names(id) {
+                return true;
+            }
+            match before.iter_mut().find(|(b, _)| b == id) {
+                Some(entry) => entry.1 = *value,
+                None => before.push((id.clone(), *value)),
+            }
+            false
+        });
+    };
+    take(&mut request.preinit);
+    if let Some(steady) = request.steady_state.as_mut() {
+        take(&mut steady.preinit);
+    }
+    let holder = crate::names::factor_holder(target);
+    for change in &mut request.changes {
+        let mut kept = Vec::with_capacity(change.values.len());
+        for (id, value) in std::mem::take(&mut change.values) {
+            if names(&id) {
+                change.forms.push(sbmlsim_abi::Form {
+                    target: id,
+                    constant: 0.0,
+                    terms: vec![(holder.clone(), value)],
+                });
+            } else {
+                kept.push((id, value));
+            }
+        }
+        change.values = kept;
+    }
+    if before.is_empty() {
+        let loaded = (model.settable_parameter(target) || !model.is_parameter(target))
+            .then(|| model.loaded_value(target))
+            .flatten()
+            .ok_or_else(|| {
+                FitProblemError::unsupported(format!(
+                    "'{}': the factor of '{target}' has no value of the model of the condition \
+                     '{}' to scale; the predictive check of sbmlsim-core takes a parameter of \
+                     no rule, a compartment or the amount of a species.",
+                    document.id, condition.id
+                ))
+            })?;
+        before.push((target.to_string(), loaded));
+    }
+    let derived = condition.derived.get_or_insert_with(Vec::new);
+    for (id, value) in before {
+        derived.push(sbmlsim_fit::DerivedRequest {
+            target: id,
+            constant: 0.0,
+            terms: vec![sbmlsim_fit::TermRequest {
+                parameter,
+                factor: value,
+            }],
+            expression: None,
+        });
+    }
+    Ok(())
 }
 
 /// The column of a quantile, sbmlsim's `quantile_column`: `q5` of 0.05, `q2.5` of 0.025.
