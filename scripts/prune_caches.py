@@ -12,9 +12,9 @@ to `develop`, with `GITHUB_TOKEN` (permission `actions: write`) and `GITHUB_REPO
 of a repository has a limit of 10 GB, beyond which GitHub evicts the entries used least recently,
 which may be the fresh ones of `develop`. An entry is deleted when
 
-- a newer entry of its ref has the same key but for the last part, a hash: the caches of rust
+- a newer entry of its ref has the same key but for its last hash: the caches of rust
   (`v0-rust-<job>-<os>-<arch>-<hash of the environment>-<hash of the lock>`), of uv
-  (`setup-uv-2-...-<hash>`) and of the downloads (`wasi-sdk-...-<sha256>`) are restored by their
+  (`setup-uv-2-...-<hash>`, or `-<hash>-<suffix>`) and of the downloads (`wasi-sdk-...-<sha256>`) are restored by their
   key, or by the key without its hash, which takes the newest entry, so an older hash is
   restored again only by a pull request behind `develop`, which then takes the newest entry; or
 - it was not used for `--days` days (3).
@@ -67,9 +67,16 @@ class Entry:
 
     @property
     def prefix(self) -> str | None:
-        """The key without its last part, if that is a hash."""
-        head, _, last = self.key.rpartition("-")
-        return head if head and HASH.match(last) else None
+        """The key with its last hash replaced by `*`, if it has one.
+
+        The hash is the last part of the key, but for a suffix of setup-uv
+        (`cache-suffix`), which follows it.
+        """
+        parts = self.key.split("-")
+        for i in reversed(range(len(parts))):
+            if HASH.match(parts[i]):
+                return "-".join([*parts[:i], "*", *parts[i + 1 :]])
+        return None
 
 
 def timestamp(text: str) -> datetime.datetime:

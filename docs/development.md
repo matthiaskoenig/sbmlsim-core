@@ -62,7 +62,7 @@ gh workflow run publish.yml --ref develop -f sha=<commit of develop>
 | `same_bits_as_wasmtime` | the JavaScript host in Node against the wasmtime host, byte for byte |
 | `testsuite-parity`, `testsuite-c-target`, `testsuite-cases`, `testsuite-cases-optimizer` | the SBML Test Suite against its baselines; `testsuite-cases-optimizer` runs the test `optimized_bits_equal`, which `testsuite-cases` skips (`--skip`, the same filter) |
 | `python-bindings` | the python package on an editable install: ruff, the tests and the type check |
-| `wheels` | `wheels.yml`: the runtime once (`runtime`), then one abi3 wheel per platform, each installed and tested on python 3.14 and 3.15, both at once |
+| `wheels` | `wheels.yml`: the runtime once (`runtime`), then one abi3 wheel per platform, each installed and tested on python 3.14 and 3.15 |
 | `prune-caches` | a push to `develop` only, after every other job: deletes the entries of the cache which no run restores again (`scripts/prune_caches.py`) |
 
 The slow tests are spread over jobs which run side by side, so that no job of a pull request takes much longer than the others: `sbmlsim-host` (the module cache and the memory limit take a minute and a half each) is out of `test`, and the test `optimized_bits_equal` (a minute and a half on every core of the runner) is out of `testsuite-cases`. A split keeps every test in exactly one job: `test` excludes the package which `test-host` selects, and `testsuite-cases` skips the names which `testsuite-cases-optimizer` filters for, with the same command otherwise.
