@@ -74,6 +74,7 @@ fn main() {
         "plot-wasm",
         "petab",
         "fit",
+        "fitproblem",
         "stats",
         "sensitivity",
         "sampling",

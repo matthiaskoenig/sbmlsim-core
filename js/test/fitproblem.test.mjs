@@ -211,3 +211,11 @@ test("every name of python is an export of the module or has the reason it is no
   const none = Object.keys(names).filter((name) => names[name] === null);
   assert.deepEqual(Object.keys(absent).sort(), none.sort());
 });
+
+test("a refusal of the optimizer is lifted for the residuals", async () => {
+  const fixture = record("gap_parameter_bounds");
+  const options = { compiler: await compiler() };
+  assert.throws(() => build(fixture.problem.problem, models(fixture), options), FitProblemError);
+  const built = build(fixture.problem.problem, models(fixture), { ...options, optimizer: true });
+  assert.equal(built.cost.request.parameters[0].upper, "inf");
+});

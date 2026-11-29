@@ -139,9 +139,16 @@ def _text(document: Mapping[str, Any] | str) -> str:
 
 
 def build(
-    document: Mapping[str, Any] | str, models: Mapping[str, ModelOf]
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    *,
+    optimizer: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """The requests `fit/1` of a document `fitproblem/1` (a mapping or its JSON text).
+
+    `optimizer=True` lifts the refusals which are matters of the optimizer of a fit (the loss
+    function of least squares, which `loss` applies to a residual of a request, and a bound
+    which is not finite), for a host which evaluates the residuals of such a problem.
 
     Returns `{"cost": ..., "evaluation": ..., "evaluation_error": ...}`, see the module; every
     number of a request is a float, an infinite noise the float `inf`. `evaluation` is `None`
@@ -150,7 +157,7 @@ def build(
     `kind` and the `message` of why. Raises `FitProblemError` for a document which cannot be
     planned.
     """
-    built = fitproblem_build(_text(document), dict(models))
+    built = fitproblem_build(_text(document), dict(models), optimizer)
     for name in ("cost", "evaluation"):
         planned = built[name]
         if planned is not None:

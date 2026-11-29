@@ -240,3 +240,14 @@ def test_a_constant_of_the_simulation_at_a_change_is_folded() -> None:
     built = fitproblem.build(record["problem"]["problem"], _models(record))
     changes = built["cost"]["request"]["conditions"][0]["request"]["changes"]
     assert _differences(changes[1]["values"], [["Aurine", 5.0]], "values") == []
+
+
+def test_a_refusal_of_the_optimizer_is_lifted_for_the_residuals() -> None:
+    """A bound which is not finite is a refusal of the optimizer, which `optimizer` lifts."""
+    record = _record("gap_parameter_bounds")
+    problem = record["problem"]
+    with pytest.raises(fitproblem.FitProblemError) as raised:
+        fitproblem.build(problem["problem"], _models(record))
+    assert [code for code, _ in raised.value.gaps] == ["parameter"]
+    built = fitproblem.build(problem["problem"], _models(record), optimizer=True)
+    assert built["cost"]["request"]["parameters"][0]["upper"] == math.inf

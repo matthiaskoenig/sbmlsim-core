@@ -74,12 +74,16 @@ function inputText(document, models, extra = {}) {
  *
  * @param {object|string} document the document `fitproblem/1` or its JSON text
  * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
- * @param {{compiler: {exports: object}}} options the compiler of `compile.mjs`
+ * @param {{compiler: {exports: object}, optimizer?: boolean}} options the compiler of
+ *   `compile.mjs`, and whether the refusals which are matters of the optimizer (a loss function,
+ *   a bound which is not finite) are lifted, for a host which evaluates the residuals of such a
+ *   problem
  * @returns {{cost: object, evaluation: object|null, evaluation_error: object|null}} see the module
  * @throws {FitProblemError} for a document which cannot be planned
  */
-export function build(document, models, { compiler } = {}) {
-  return JSON.parse(callJson(compiler, "fitproblem_build", inputText(document, models), fail).text);
+export function build(document, models, { compiler, optimizer } = {}) {
+  const input = inputText(document, models, { optimizer: optimizer ? true : undefined });
+  return JSON.parse(callJson(compiler, "fitproblem_build", input, fail).text);
 }
 
 /**

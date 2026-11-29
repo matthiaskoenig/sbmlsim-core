@@ -196,15 +196,18 @@ fn planned_dict<'py>(py: Python<'py>, planned: Planned) -> PyResult<Bound<'py, P
 /// Raises `FitProblemError` for a document which cannot be planned, the gaps of a problem the
 /// engine does not fit among them.
 #[pyfunction]
+#[pyo3(signature = (document, models, optimizer=false))]
 pub(crate) fn fitproblem_build<'py>(
     py: Python<'py>,
     document: &str,
     models: &Bound<'py, PyDict>,
+    optimizer: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let document = document_of(document)?;
     let models = models_of(py, models)?;
+    let options = sbmlsim_fitproblem::Options { optimizer };
     let built = py
-        .detach(|| sbmlsim_fitproblem::build(&document, &models))
+        .detach(|| sbmlsim_fitproblem::build_with(&document, &models, &options))
         .map_err(fitproblem_error)?;
     let out = PyDict::new(py);
     out.set_item("cost", planned_dict(py, built.cost)?)?;

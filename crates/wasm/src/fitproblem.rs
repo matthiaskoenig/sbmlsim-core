@@ -45,12 +45,17 @@ struct ModelJson {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
-    document: Value,
+    /// The document as its text, so every mapping of it keeps its order (a `Value` sorts the
+    /// keys of an object).
+    document: Box<serde_json::value::RawValue>,
     models: serde_json::Map<String, Value>,
     #[serde(default)]
     request: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    /// Whether the refusals of the optimizer are lifted, see `sbmlsim_fitproblem::Options`.
+    #[serde(default)]
+    optimizer: bool,
 }
 
 /// An error of a call as its JSON.
@@ -71,7 +76,7 @@ fn of_error(error: FitProblemError) -> String {
 fn read(input: &[u8]) -> Result<(Input, FitProblem, Vec<ModelInput>), String> {
     let input: Input = serde_json::from_slice(input)
         .map_err(|err| failure("TypeError", format!("the input of the call: {err}"), &[]))?;
-    let document = FitProblem::from_json(&input.document.to_string()).map_err(of_error)?;
+    let document = FitProblem::from_json(input.document.get()).map_err(of_error)?;
     let mut models = Vec::new();
     for (id, model) in &input.models {
         let model: ModelJson = serde_json::from_value(model.clone())
@@ -132,8 +137,11 @@ fn planned_json(planned: &Planned) -> Result<Value, String> {
 ///
 /// The JSON of the error, see the module.
 pub fn build(input: &[u8]) -> Result<String, String> {
-    let (_, document, models) = read(input)?;
-    let built = sbmlsim_fitproblem::build(&document, &models).map_err(of_error)?;
+    let (input, document, models) = read(input)?;
+    let options = sbmlsim_fitproblem::Options {
+        optimizer: input.optimizer,
+    };
+    let built = sbmlsim_fitproblem::build_with(&document, &models, &options).map_err(of_error)?;
     let (evaluation, evaluation_error) = match &built.evaluation {
         Ok(evaluation) => (planned_json(evaluation)?, Value::Null),
         Err(error) => (
