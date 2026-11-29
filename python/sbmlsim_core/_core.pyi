@@ -29,7 +29,8 @@ FIT_REDUCTIONS: list[str]
 """The kinds of the `reduction` of a curve of `fit/1` this build fits.
 
 Since 0.32.0: `max`, `min`, `mean`, `at` and `pk`; since 0.47.0 `formula`, a formula of
-columns and of reductions of columns. A release before 0.32.0 neither has this constant nor
+columns and of reductions of columns, and `host`, a value of a function of the host (sbmlsim's
+`Custom`), which the host answers at every evaluation (`observe` of a problem). A release before 0.32.0 neither has this constant nor
 denies the field, so a host reads the constant before it sends a reduction.
 """
 MODEL_CONTRACT: str
@@ -314,8 +315,13 @@ class LoadedModel:
         request: dict[str, Any],
         *,
         threads: int | None = None,
+        observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     ) -> FitProblem:
-        """The problem of a fit of `fit/1`, for an optimizer which stays in python."""
+        """The problem of a fit of `fit/1`, for an optimizer which stays in python.
+
+        `observe(question)` answers the observables of the host of a request whose curves
+        read them (the reduction `host`), see `fit_problem_of_models`.
+        """
 
     def batch_executor(self, *, threads: int | None = None) -> BatchExecutor:
         """Creates a reusable pool with lazy workers and retained instances."""
@@ -538,8 +544,21 @@ def fit_problem_of_models(
     request: dict[str, Any],
     *,
     threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
 ) -> FitProblem:
-    """The problem of a fit of several models, for an optimizer which stays in python."""
+    """The problem of a fit of several models, for an optimizer which stays in python.
+
+    `observe(question)` answers the observables of the host of a request whose curves read
+    them (the reduction `host`, sbmlsim's `Custom`) at every evaluation, the question and the
+    answer in the shapes of `Scan.ask` and `Scan.tell_observed`: `{"observables": [id, ...],
+    "points": [{"index", "time", "columns"}, ...], "scalars": []}`, one point per condition
+    of a curve of the host (`index` is `evaluation * conditions + condition`, one evaluation
+    of the residuals, `parameters + 1` of the finite differences of a jacobian), answered by
+    `{"values": {id: [value of every point]}, "errors": [{"observable", "index",
+    "message"}]}`; a curve whose host failed or answered no value is the residual of a failed
+    evaluation. The jacobian of such a curve is the one of the finite differences, a request
+    of the sensitivities is refused.
+    """
 
 def chaos_expansion(
     d: int, degree: int, *, q: float = 1.0, max_interaction: int | None = None

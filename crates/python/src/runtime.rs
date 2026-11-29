@@ -195,13 +195,17 @@ impl LoadedModel {
     /// batch of the engine each, on `threads` threads (the ones of the request, else every
     /// CPU of the process), and hold no GIL; `LoadedModel.fit` runs the whole fit instead.
     ///
+    /// `observe(question)` answers the observables of the host of a request whose curves read
+    /// them (the reduction `host`, sbmlsim's `Custom`), see `fit_problem_of_models`.
+    ///
     /// Raises the errors of `LoadedModel.fit`: the starts of the request are not read here.
-    #[pyo3(signature = (request, *, threads=None))]
+    #[pyo3(signature = (request, *, threads=None, observe=None))]
     fn fit_problem(
         &self,
         py: Python<'_>,
         request: &Bound<'_, PyAny>,
         threads: Option<usize>,
+        observe: Option<Bound<'_, PyAny>>,
     ) -> PyResult<crate::fit::FitProblem> {
         let request: sbmlsim_fit::FitRequest =
             serde_path_to_error::deserialize(&mut pythonize::Depythonizer::from_object(request))
@@ -212,7 +216,10 @@ impl LoadedModel {
         let problem = py
             .detach(|| sbmlsim_fit::problem_of(&request, model, threads))
             .map_err(fit_error)?;
-        Ok(crate::fit::FitProblem::new(problem))
+        Ok(crate::fit::FitProblem::new(match observe {
+            Some(observe) => problem.with_host(host_of(observe)),
+            None => problem,
+        }))
     }
 
     /// A persistent batch executor, with at most eight workers by default.
@@ -375,18 +382,43 @@ pub(crate) fn fit_models<'py>(
     run_fit(py, models_of(models)?, request, threads, on_run)
 }
 
+/// The function of the host of a problem from a callable of python, `observe(question)`: the
+/// question of the observables of the host of an evaluation as `Scan.ask` gives it, `{"observables":
+/// [id, ...], "points": [{"index", "time", "columns"}, ...], "scalars": []}`, answered as
+/// `Scan.tell_observed` takes it, `{"values": {id: [value of every point]}, "errors": [...]}`.
+/// The callable is called with the GIL, from the thread of the evaluation; an exception of it
+/// fails the evaluation.
+fn host_of(observe: Bound<'_, PyAny>) -> Arc<sbmlsim_fit::Observe> {
+    let observe: Py<PyAny> = observe.unbind();
+    Arc::new(
+        move |question: &sbmlsim_abi::HostObservables| -> Result<sbmlsim_abi::HostObserved, String> {
+            Python::attach(|py| {
+                let question =
+                    crate::scan::question_dict(py, question.clone()).map_err(|e| e.to_string())?;
+                let answer = observe
+                    .call1(py, (question,))
+                    .map_err(|error| error.to_string())?;
+                crate::scan::observed_of(answer.bind(py)).map_err(|error| error.to_string())
+            })
+        },
+    )
+}
+
 /// The problem of a fit of several models, for an optimizer which stays in python.
 ///
 /// This is `LoadedModel.fit_problem` of a fit of more than one model, see `fit_models`.
+/// `observe(question)` answers the observables of the host of a request whose curves read
+/// them (the reduction `host`, sbmlsim's `Custom`), see the module `fitproblem`.
 ///
 /// Raises the errors of `fit_models`: the starts of the request are not read here.
 #[pyfunction]
-#[pyo3(signature = (models, request, *, threads=None))]
+#[pyo3(signature = (models, request, *, threads=None, observe=None))]
 pub(crate) fn fit_problem_of_models(
     py: Python<'_>,
     models: &Bound<'_, PyDict>,
     request: &Bound<'_, PyAny>,
     threads: Option<usize>,
+    observe: Option<Bound<'_, PyAny>>,
 ) -> PyResult<crate::fit::FitProblem> {
     let request: sbmlsim_fit::FitRequest =
         serde_path_to_error::deserialize(&mut pythonize::Depythonizer::from_object(request))
@@ -397,5 +429,8 @@ pub(crate) fn fit_problem_of_models(
     let problem = py
         .detach(|| sbmlsim_fit::problem_of_models(&request, models, threads))
         .map_err(fit_error)?;
-    Ok(crate::fit::FitProblem::new(problem))
+    Ok(crate::fit::FitProblem::new(match observe {
+        Some(observe) => problem.with_host(host_of(observe)),
+        None => problem,
+    }))
 }

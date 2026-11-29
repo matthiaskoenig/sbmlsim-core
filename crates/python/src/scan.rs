@@ -112,7 +112,10 @@ fn round<'py>(py: Python<'py>, ask: Ask) -> PyResult<Bound<'py, PyTuple>> {
 /// The question of a round of the observables of the host: `{"observables": [id, ...],
 /// "points": [{"index": i, "time": array, "columns": {symbol: array}}, ...], "scalars":
 /// [symbol, ...]}`.
-fn question_dict(py: Python<'_>, question: HostObservables) -> PyResult<Bound<'_, PyDict>> {
+pub(crate) fn question_dict(
+    py: Python<'_>,
+    question: HostObservables,
+) -> PyResult<Bound<'_, PyDict>> {
     let points = PyList::empty(py);
     for point in question.points {
         let columns = PyDict::new(py);
@@ -209,7 +212,7 @@ fn point_values(object: &Bound<'_, PyAny>, at: &str) -> PyResult<Vec<f64>> {
 
 /// The answer of the host to a round of its observables, from the dict of python
 /// `{"values": {id: [values of every point]}, "errors": [{"observable", "index", "message"}]}`.
-fn observed_of(answer: &Bound<'_, PyAny>) -> PyResult<HostObserved> {
+pub(crate) fn observed_of(answer: &Bound<'_, PyAny>) -> PyResult<HostObserved> {
     let answer = answer
         .cast::<PyDict>()
         .map_err(|_| PyTypeError::new_err("the answer of the observables is a dict"))?;

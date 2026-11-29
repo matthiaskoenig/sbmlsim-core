@@ -29,6 +29,7 @@
 // engine of the page, on the workers of a pool next to each other, and tells their results.
 // The optimizer and its evaluations are the ones of `sbmlsim-core petab --fit`.
 
+import { encodeResults } from "./calls.mjs";
 import { withBuffers } from "./compile.mjs";
 import { EngineError } from "./loader.mjs";
 
@@ -422,39 +423,6 @@ class PetabProblem {
     this.api.exports.petab_close(this.handle);
     this.engine.close();
   }
-}
-
-/** Whether this host stores numbers little-endian, as WebAssembly does. */
-const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
-
-/**
- * The results of simulations as `compiler.wasm` reads them: the shape of every table, or its
- * error and the kind of the error, as JSON and the values of the tables one after the other
- * as the little-endian bytes of their doubles.
- */
-function encodeResults(simulated) {
-  let n = 0;
-  const results = simulated.map((result) => {
-    if (result.error !== undefined) {
-      return result.kind === undefined ? { error: String(result.error) } : { error: String(result.error), kind: result.kind };
-    }
-    n += result.values.length;
-    return { columns: result.columns, n_rows: result.nRows };
-  });
-  const values = new Float64Array(n);
-  let at = 0;
-  for (const result of simulated) {
-    if (result.error === undefined) {
-      values.set(result.values, at);
-      at += result.values.length;
-    }
-  }
-  const bytes = new Uint8Array(values.buffer);
-  if (!LITTLE_ENDIAN) {
-    const view = new DataView(values.buffer);
-    for (let k = 0; k < values.length; k += 1) view.setFloat64(8 * k, values[k], true);
-  }
-  return { results, bytes };
 }
 
 /** The settings of `sbmlsim_fit::Settings` from the options of `fit`. */

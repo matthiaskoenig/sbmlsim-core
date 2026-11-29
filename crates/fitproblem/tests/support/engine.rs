@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use sbmlsim_abi::{HostError, HostObservables, HostObserved};
 use sbmlsim_fit::Scale;
 use sbmlsim_fitproblem::{FitProblem, Planned};
 use sbmlsim_host::{LoadedModel, Runtime};
@@ -104,14 +105,61 @@ pub fn column_factors(document: &FitProblem) -> Vec<f64> {
         .collect()
 }
 
-/// The problem of the engine of a request, with the jacobian of the request.
+/// The problem of the engine of a request, with the jacobian of the request and, for a request
+/// of observables of the host, the functions of the host of the tests ([`observe`]).
 pub fn problem(
     planned: &Planned,
     jacobian: sbmlsim_fit::JacobianChoice,
 ) -> Result<sbmlsim_fit::Problem, String> {
     let mut request = planned.request.clone();
     request.jacobian = jacobian;
-    sbmlsim_fit::problem_of_models(&request, loaded(planned), Some(2)).map_err(|e| e.to_string())
+    let problem = sbmlsim_fit::problem_of_models(&request, loaded(planned), Some(2))
+        .map_err(|e| e.to_string())?;
+    Ok(if problem.observes() {
+        problem.with_host(Arc::new(observe))
+    } else {
+        problem
+    })
+}
+
+/// The `Custom` functions of the observables of the fixtures, the functions of sbmlsim's tests
+/// written again as the host of these tests: every observable of a question at every point,
+/// an exception of a function an error of its point, as sbmlsim's host answers.
+///
+/// - `peak`: `tests.fit.test_scalar_mappings:peak_below_20_litre`, the largest value of `[C]`
+///   (`numpy.max`, `NaN` where one is), which fails for a volume `V` above 20.
+pub fn observe(question: &HostObservables) -> Result<HostObserved, String> {
+    let mut values = std::collections::BTreeMap::new();
+    let mut errors = Vec::new();
+    for id in &question.observables {
+        let mut of = Vec::with_capacity(question.points.len());
+        for point in &question.points {
+            match id.as_str() {
+                "peak" => {
+                    if point.columns["V"][0] > 20.0 {
+                        errors.push(HostError {
+                            observable: id.clone(),
+                            index: point.index,
+                            message: "ValueError: the volume is too large".to_string(),
+                        });
+                        of.push(Vec::new());
+                        continue;
+                    }
+                    let peak = point.columns["[C]"].iter().fold(f64::NEG_INFINITY, |m, x| {
+                        if m.is_nan() || x.is_nan() {
+                            f64::NAN
+                        } else {
+                            m.max(*x)
+                        }
+                    });
+                    of.push(vec![peak]);
+                }
+                other => return Err(format!("the tests have no function of '{other}'")),
+            }
+        }
+        values.insert(id.clone(), of);
+    }
+    Ok(HostObserved { values, errors })
 }
 
 /// The residuals of a request at a point of the engine.

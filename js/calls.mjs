@@ -389,3 +389,87 @@ export function callJson(compiler, name, text, fail) {
     return { text: answer, bytes: second };
   });
 }
+
+/** The doubles of little-endian bytes. */
+export function doublesOf(bytes) {
+  if (bytes.length === 0) return new Float64Array(0);
+  if (LITTLE_ENDIAN) return new Float64Array(bytes.buffer, bytes.byteOffset, bytes.length / 8);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  return Float64Array.from({ length: bytes.length / 8 }, (_, k) => view.getFloat64(8 * k, true));
+}
+
+/** The little-endian bytes of doubles, the arrays one after the other. */
+export function bytesOf(arrays) {
+  const n = arrays.reduce((sum, values) => sum + values.length, 0);
+  const all = new Float64Array(n);
+  let at = 0;
+  for (const values of arrays) {
+    all.set(values, at);
+    at += values.length;
+  }
+  if (!LITTLE_ENDIAN) {
+    const view = new DataView(all.buffer);
+    for (let k = 0; k < n; k += 1) view.setFloat64(8 * k, all[k], true);
+  }
+  return new Uint8Array(all.buffer);
+}
+
+/**
+ * The results of simulations as `compiler.wasm` reads them (`petab_fit_tell`,
+ * `fitproblem_fit_tell`): the shape of every table, or its error and the kind of the error, as
+ * JSON and the values of the tables one after the other as the little-endian bytes of their
+ * doubles.
+ */
+export function encodeResults(simulated) {
+  const tables = [];
+  const results = simulated.map((result) => {
+    if (result.error !== undefined) {
+      return result.kind === undefined ? { error: String(result.error) } : { error: String(result.error), kind: result.kind };
+    }
+    tables.push(result.values);
+    return { columns: result.columns, n_rows: result.nRows };
+  });
+  return { results, bytes: bytesOf(tables) };
+}
+
+/**
+ * The question of a round of the observables of the host (sbmlsim's `Custom`) as
+ * `compiler.wasm` asks it (`scan_ask`, `fitproblem_fit_ask`): its JSON and the bytes of its
+ * numbers, as `{ observables, points: [{ index, time, columns: { symbol: Float64Array } }],
+ * scalars }`.
+ */
+export function questionOf(observe, bytes) {
+  const numbers = doublesOf(bytes);
+  let at = 0;
+  const next = (n) => {
+    const slice = numbers.slice(at, at + n);
+    at += n;
+    return slice;
+  };
+  const points = observe.points.map(({ index, time, columns }) => {
+    const t = next(time);
+    return { index, time: t, columns: Object.fromEntries(columns.map(([symbol, n]) => [symbol, next(n)])) };
+  });
+  return { observables: observe.observables, points, scalars: observe.scalars };
+}
+
+/**
+ * The answer of a round of the observables of the host as `compiler.wasm` takes it
+ * (`scan_observed`, `fitproblem_fit_observed`): `{ values: { id: [value of every point] },
+ * errors: [{ observable, index, message }] }` as its JSON, which counts the values of every
+ * point, and their bytes.
+ */
+export function encodeObserved({ values = {}, errors = [], ...rest }) {
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new TypeError(`unknown keys of the answer ${unknown.join(", ")}`);
+  const arrays = [];
+  const observables = Object.entries(values).map(([id, points]) => [
+    id,
+    Array.from(points, (value) => {
+      const array = typeof value === "number" ? [value] : Array.from(value);
+      arrays.push(array);
+      return array.length;
+    }),
+  ]);
+  return { input: new TextEncoder().encode(JSON.stringify({ observables, errors })), bytes: bytesOf(arrays) };
+}

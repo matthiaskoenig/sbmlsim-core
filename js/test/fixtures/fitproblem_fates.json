@@ -13,6 +13,7 @@
     "gap_objective_prior_unit",
     "gap_objective_prior_unit_chisquare",
     "gap_objective_prior_unit_inside",
+    "gap_observable_custom",
     "gap_observable_fitted_dose",
     "gap_observable_fitted_dose_parameters",
     "gap_observable_reduction",
@@ -36,9 +37,6 @@
   "refused": {
     "gap_objective_log_measurement": [
       "objective"
-    ],
-    "gap_observable_custom": [
-      "observable"
     ],
     "gap_parameter_equal_bounds": [
       "parameter"

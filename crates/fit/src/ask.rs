@@ -39,7 +39,7 @@ use basin::{
     Jacobian, PointState, PopulationProgress, Problem as Wrapped, Residual, Solver, SolverStep,
     State, Termination, TerminationReport, TerminationStage,
 };
-use sbmlsim_abi::{EngineError, SimulationResult};
+use sbmlsim_abi::{EngineError, HostObservables, HostObserved, SimulationResult};
 
 use crate::optimize::{evolution, levenberg_marquardt, trust_region};
 use crate::problem::{FitError, Opening, Problem, Simulation};
@@ -50,6 +50,9 @@ use crate::{Algorithm, Fit, Settings};
 pub enum Ask {
     /// Simulate these and tell their results, in this order ([`Asking::tell`]).
     Simulate(Vec<Simulation>),
+    /// Answer the observables of the host of the simulations told last, the curves of the host
+    /// of a fit ([`crate::Reduction::Host`]), and tell the answer ([`Asking::tell_observed`]).
+    Observe(HostObservables),
     /// The fit is done.
     Done(Fit),
 }
@@ -507,7 +510,25 @@ pub struct Asking {
     asked_at: Vec<Key>,
     /// The evaluations those simulations are for.
     wanted: Vec<Wanted>,
+    /// The evaluations whose simulations were told and whose observables of the host the host
+    /// is asked for, see [`Ask::Observe`].
+    observing: Option<Observing>,
     stopped: bool,
+}
+
+/// An evaluation whose simulations were told: the values of its varying targets and the outputs
+/// of its conditions.
+type ToldEvaluation = (Vec<f64>, Vec<Option<Vec<f64>>>);
+
+/// Evaluations which wait for the answer of the host to their question.
+struct Observing {
+    /// The evaluations the optimizer wants.
+    wanted: Vec<Wanted>,
+    /// The values of the varying targets of every evaluation of them, in their order, and the
+    /// outputs of its conditions.
+    evaluations: Vec<ToldEvaluation>,
+    /// The question of the host of those evaluations.
+    question: HostObservables,
 }
 
 impl std::fmt::Debug for Asking {
@@ -569,6 +590,7 @@ impl Asking {
             asked: Vec::new(),
             asked_at: Vec::new(),
             wanted: Vec::new(),
+            observing: None,
             stopped: false,
         }
     }
@@ -593,6 +615,9 @@ impl Asking {
     ///
     /// A failure of the optimizer, and an ask before the simulations of the last one were told.
     pub fn ask(&mut self) -> Result<Ask, FitError> {
+        if let Some(observing) = &self.observing {
+            return Ok(Ask::Observe(observing.question.clone()));
+        }
         if !self.asked.is_empty() {
             return Ok(Ask::Simulate(self.asked.clone()));
         }
@@ -765,44 +790,111 @@ impl Asking {
             };
             outputs.insert((simulation.condition, at), output);
         }
-        let evaluation = |values: &[f64]| -> Result<Vec<f64>, FitError> {
-            let k = key(values);
-            let mut of = Vec::with_capacity(problem.n_conditions());
-            for condition in 0..problem.n_conditions() {
-                of.push(
-                    outputs
-                        .get(&(condition, k.clone()))
-                        .cloned()
-                        .ok_or_else(|| {
-                            FitError::Request("was not told a simulation it asked for".to_string())
-                        })?,
-                );
+        // the evaluations of the wanted ones, each the values of its varying targets and the
+        // outputs of its conditions, in the order of the wanted ones
+        let mut evaluations: Vec<ToldEvaluation> = Vec::new();
+        for want in &self.wanted {
+            let points = match want {
+                Wanted::Residuals(x) | Wanted::Cost(x) => vec![problem.values(x)],
+                Wanted::Jacobian(x) => problem.differences(x).1,
+            };
+            for values in points {
+                let k = key(&values);
+                let mut of = Vec::with_capacity(problem.n_conditions());
+                for condition in 0..problem.n_conditions() {
+                    of.push(
+                        outputs
+                            .get(&(condition, k.clone()))
+                            .cloned()
+                            .ok_or_else(|| {
+                                FitError::Request(
+                                    "was not told a simulation it asked for".to_string(),
+                                )
+                            })?,
+                    );
+                }
+                evaluations.push((values, of));
             }
-            Ok(problem.residuals_of(values, &of))
+        }
+        let wanted = std::mem::take(&mut self.wanted);
+        let borrowed: Vec<&[Option<Vec<f64>>]> =
+            evaluations.iter().map(|(_, o)| o.as_slice()).collect();
+        if let Some(question) = problem.host_question(&borrowed) {
+            // the curves of the host wait for its answer, the next ask
+            self.observing = Some(Observing {
+                wanted,
+                evaluations,
+                question,
+            });
+            return Ok(());
+        }
+        self.complete(&problem, wanted, &evaluations, None);
+        Ok(())
+    }
+
+    /// Takes the answer of the host to the question of the last ask ([`Ask::Observe`]): the
+    /// values of its observables at every point of the question, and the functions which failed
+    /// on a point, whose curves there are [`crate::FAILED_RESIDUAL`].
+    ///
+    /// # Errors
+    ///
+    /// No question was asked.
+    pub fn tell_observed(&mut self, answer: HostObserved) -> Result<(), FitError> {
+        let Some(observing) = self.observing.take() else {
+            return Err(FitError::Request(
+                "asked for no observables of the host: ask() before tell_observed()".to_string(),
+            ));
         };
-        let mut evaluations = lock(&self.evaluations);
-        for want in std::mem::take(&mut self.wanted) {
+        let problem = Arc::clone(self.problem.as_ref().expect("a resolved problem"));
+        let Observing {
+            wanted,
+            evaluations,
+            question,
+        } = observing;
+        self.complete(&problem, wanted, &evaluations, Some((&question, &answer)));
+        Ok(())
+    }
+
+    /// Takes the evaluations of the wanted ones, in their order, the curves of the host from
+    /// the answer of the host where the fit has them.
+    fn complete(
+        &mut self,
+        problem: &Problem,
+        wanted: Vec<Wanted>,
+        evaluations: &[ToldEvaluation],
+        answered: Option<(&HostObservables, &HostObserved)>,
+    ) {
+        let mut residuals = evaluations
+            .iter()
+            .enumerate()
+            .map(|(e, (values, outputs))| {
+                let mut residuals = problem.residuals_of(values, outputs);
+                if let Some((question, answer)) = answered {
+                    problem.write_host(&mut residuals, e, outputs, question, answer);
+                }
+                residuals
+            });
+        let mut told = lock(&self.evaluations);
+        for want in wanted {
             match want {
                 Wanted::Residuals(x) => {
-                    let residuals = evaluation(&problem.values(&x))?;
-                    evaluations.residuals.insert(key(&x), residuals);
+                    let of = residuals.next().expect("an evaluation of every wanted one");
+                    told.residuals.insert(key(&x), of);
                 }
                 Wanted::Cost(x) => {
-                    let residuals = evaluation(&problem.values(&x))?;
-                    let cost = 0.5 * residuals.iter().map(|value| value * value).sum::<f64>();
-                    evaluations.costs.insert(key(&x), cost);
+                    let of = residuals.next().expect("an evaluation of every wanted one");
+                    let cost = 0.5 * of.iter().map(|value| value * value).sum::<f64>();
+                    told.costs.insert(key(&x), cost);
                 }
                 Wanted::Jacobian(x) => {
                     let (steps, moved) = problem.differences(&x);
-                    let residuals = moved
-                        .iter()
-                        .map(|values| evaluation(values))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let jacobian = problem.difference_quotient(&steps, &residuals);
-                    evaluations.jacobians.insert(key(&x), jacobian);
+                    let of: Vec<Vec<f64>> = (0..moved.len())
+                        .map(|_| residuals.next().expect("an evaluation of every wanted one"))
+                        .collect();
+                    let jacobian = problem.difference_quotient(&steps, &of);
+                    told.jacobians.insert(key(&x), jacobian);
                 }
             }
         }
-        Ok(())
     }
 }

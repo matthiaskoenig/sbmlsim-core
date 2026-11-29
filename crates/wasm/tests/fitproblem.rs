@@ -90,9 +90,28 @@ fn the_model_of_a_fit_compiles_and_the_plans_are_answered() {
 
 #[test]
 fn a_mapping_which_is_no_curve_keeps_the_evaluation_out_of_the_cost() {
+    // the validation data of a `Custom` is a curve of the host of the evaluation
     let (_, input) = fixture("validation_custom");
     let answer: Value =
         serde_json::from_str(&sbmlsim_wasm::fitproblem::build(input.as_bytes()).unwrap()).unwrap();
+    assert_eq!(answer["evaluation_error"], Value::Null);
+    let curves = answer["evaluation"]["request"]["curves"]
+        .as_array()
+        .unwrap();
+    assert!(curves.iter().any(|c| c["reduction"]["kind"] == "host"));
+    // a `Custom` of a timecourse, which no value per simulation of the validation data reads
+    let mut input: Value = serde_json::from_str(&input).unwrap();
+    for group in input["document"]["groups"].as_array_mut().unwrap() {
+        for observable in group["scan"]["observables"].as_array_mut().unwrap() {
+            if observable["type"] == "Custom" {
+                observable["kind"] = json!("timecourse");
+            }
+        }
+    }
+    let answer: Value = serde_json::from_str(
+        &sbmlsim_wasm::fitproblem::build(input.to_string().as_bytes()).unwrap(),
+    )
+    .unwrap();
     assert!(answer["cost"]["request"].is_object());
     assert_eq!(answer["evaluation"], Value::Null);
     assert_eq!(answer["evaluation_error"]["kind"], "unsupported");

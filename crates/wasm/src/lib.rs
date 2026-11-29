@@ -67,6 +67,8 @@ pub mod chaos;
 mod doubles;
 #[cfg(feature = "fitproblem")]
 pub mod fitproblem;
+#[cfg(any(feature = "scan", feature = "fitproblem"))]
+mod host;
 #[cfg(feature = "petab")]
 pub mod petab;
 #[cfg(feature = "sampling")]
@@ -77,6 +79,8 @@ pub mod scan;
 pub mod sensitivity;
 #[cfg(feature = "stats")]
 pub mod stats;
+#[cfg(any(feature = "petab", feature = "fitproblem"))]
+mod tables;
 #[cfg(feature = "units")]
 pub mod units;
 

@@ -7,10 +7,9 @@
     "build": "build",
     "loaded_models": null,
     "plans": "plans",
-    "problem": null
+    "problem": "fit"
   },
   "absent": {
-    "loaded_models": "a page loads the model of a fit with `compileFitModel` and the runtime of `loader.mjs`, whose instances are its own",
-    "problem": "the residuals of a request in a page are simulated by the instances of `loader.mjs` of the models of `compileFitModel`; a problem of the engine with its batch runs natively"
+    "loaded_models": "a page loads the model of a fit with `compileFitModel` and the runtime of `loader.mjs`, whose instances are its own"
   }
 }

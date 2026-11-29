@@ -30,9 +30,13 @@
 //! which reads the state or a parameter of the fit (a form, or an expression of the model of
 //! the fit which a form reads, so the engine evaluates it at the change from its own state), a
 //! change of the target of a parameter (a form of a constant of the model of the fit which
-//! holds the value of the parameter, a derived value), a linear form of the parameters before
-//! the initialization of a steady state (a derived value), and a formula of the columns and of
-//! the reductions of columns of a group which keeps its output (a `formula` reduction).
+//! holds the value of the parameter, a derived value), a linear form or an expression of the
+//! parameters before an initialization (a derived value, its `expression` evaluated by the
+//! engine), a formula of the columns and of the reductions of columns of a group which keeps its
+//! output (a `formula` reduction), a timecourse over another column than the time (a `formula`
+//! reduction interpolated over that column), the doses of a `PK` observable which the fit moves
+//! (read from the simulation, `dose_column`) and a `Custom` observable (a reduction of the host,
+//! whose values the host answers at every evaluation).
 //!
 //! What still cannot be expressed is refused by the code of its gap in the words of sbmlsim
 //! ([`ErrorKind::Gap`]); nothing is fitted with other residuals than the ones of sbmlsim. The

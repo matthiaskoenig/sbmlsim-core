@@ -16,6 +16,7 @@ import {
   FitProblemError,
   build,
   compileFitModel,
+  fit,
   plans,
 } from "../fitproblem.mjs";
 import { ROOT, compilerWasm, loaderRuntime } from "./helpers.mjs";
@@ -132,12 +133,7 @@ for (const name of CASES) {
     const built = build(problem.problem, models(fixture), options);
     assert.deepEqual(differences(built.cost.request, problem.request, "request", []), []);
     assert.deepEqual(built.cost.rows, problem.residual_rows);
-    if (name === "validation_custom") {
-      assert.equal(built.evaluation, null);
-      assert.equal(built.evaluation_error.kind, "unsupported");
-    } else {
-      assert.equal(built.evaluation_error, null);
-    }
+    assert.equal(built.evaluation_error, null);
     for (const [id, recorded] of Object.entries(problem.fit_models)) {
       const model = built.cost.models[id];
       assert.deepEqual(model.rules, Object.keys(recorded.rules));
@@ -235,4 +231,77 @@ test("a refusal of the optimizer is lifted for the residuals", async () => {
   assert.throws(() => build(fixture.problem.problem, models(fixture), options), FitProblemError);
   const built = build(fixture.problem.problem, models(fixture), { ...options, optimizer: true });
   assert.equal(built.cost.request.parameters[0].upper, "inf");
+});
+
+/** sbmlsim's `tests.fit.test_scalar_mappings:peak_below_20_litre`, the `Custom` `peak`. */
+function peakBelow20Litre(time, values) {
+  if (values.V[0] > 20) throw new Error("ValueError: the volume is too large");
+  let peak = -Infinity;
+  for (const value of values["[C]"]) peak = Number.isNaN(peak) || Number.isNaN(value) ? NaN : Math.max(peak, value);
+  return peak;
+}
+
+/** The host of the observables of the fixtures: every observable at every point. */
+function observeFixtures(question) {
+  const functions = { peak: peakBelow20Litre };
+  const values = {};
+  const errors = [];
+  for (const id of question.observables) {
+    values[id] = question.points.map((point) => {
+      try {
+        return functions[id](point.time, point.columns);
+      } catch (error) {
+        errors.push({ observable: id, index: point.index, message: error.message });
+        return NaN;
+      }
+    });
+  }
+  return { values, errors };
+}
+
+test("a fit of a Custom observable asks the page for its values", async () => {
+  // the fit of a page, ask/tell: the page simulates the conditions and then answers the
+  // observables of the host of those simulations; at the points of the record the residuals of
+  // the fit are the ones of python
+  const fixture = record("gap_observable_custom");
+  const problem = fixture.problem;
+  const given = models(fixture);
+  const options = { compiler: await compiler() };
+  const built = build(problem.problem, given, options);
+  assert.equal(built.cost.request.curves[0].reduction.kind, "host");
+  const fitModel = compileFitModel(problem.problem, given, options);
+  const runtime = await loaderRuntime();
+  const instance = await runtime.instantiate(fitModel.wasm, fitModel.description);
+  const simulate = async (simulations) =>
+    simulations.map(({ request }) => {
+      try {
+        return instance.simulate(request);
+      } catch (error) {
+        return { error: error.message, kind: error.kind };
+      }
+    });
+  for (const point of problem.points) {
+    const request = structuredClone(built.cost.request);
+    request.parameters[0].start = point.x[0];
+    request.optimizer = { ...(request.optimizer ?? {}), max_iterations: 0 };
+    let asked = 0;
+    const observe = async (question) => {
+      asked += 1;
+      assert.deepEqual(question.observables, ["peak"]);
+      return observeFixtures(question);
+    };
+    const done = await fit(request, { ...options, simulate, observe });
+    assert.ok(asked > 0);
+    assert.deepEqual(done.x, point.x);
+    const want = point.residuals[built.cost.rows[0]];
+    assert.ok(
+      close(done.residuals[0], want, problem.problem.mappings[0].data.y[0], 1),
+      `${done.residuals[0]} != ${want}`,
+    );
+  }
+  // a fit of observables of the host without an observe function is refused
+  await assert.rejects(
+    fit(built.cost.request, { ...options, simulate }),
+    (error) => error instanceof FitProblemError && /observe function/.test(error.message),
+  );
 });

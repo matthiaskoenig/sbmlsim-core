@@ -48,6 +48,7 @@
 mod ask;
 #[cfg(feature = "native")]
 mod contract;
+mod definition;
 mod formula;
 #[cfg(feature = "native")]
 mod identifiability;
@@ -66,6 +67,7 @@ pub use contract::{
     FitAnswer, FittedParameter, OnRun, RunAnswer, fit, fit_models, fit_reporting,
     fit_reporting_models, fit_with, problem_of, problem_of_models,
 };
+pub use definition::definition;
 pub use formula::{Expression, Op};
 #[cfg(feature = "native")]
 pub use identifiability::{Fisher, Profile, ProfilePoint, fisher, profile, profiles};
@@ -73,12 +75,12 @@ pub use optimize::{Algorithm, Evolution, Fit, Settings, Stop};
 pub use problem::{
     Condition, Correlation, Curve, DEFAULT_MODEL, DIFF_STEP, Definition, Derived, Dimension,
     FAILED_RESIDUAL, FitError, Form, JacobianChoice, LIKELIHOOD_OFFSET, LN_2, LN_2PI_HALF,
-    Likelihood, NoiseKind, Opening, Parameter, Pinned, Prior, PriorKind, Problem, Scale,
+    Likelihood, NoiseKind, Observe, Opening, Parameter, Pinned, Prior, PriorKind, Problem, Scale,
     Simulation, Term, with_values,
 };
 pub use reduction::{
-    FormulaArgument, FormulaReduction, Interpolation, MIN_PADDED_LENGTH, PK_STEP, PkReduction,
-    REDUCTIONS, Reduction,
+    FormulaArgument, FormulaReduction, HostReduction, Interpolation, MIN_PADDED_LENGTH, PK_STEP,
+    PkReduction, REDUCTIONS, Reduction,
 };
 pub use request::{
     ConditionRequest, CorrelationRequest, CurveRequest, DerivedRequest, DimensionRequest, FIELDS,

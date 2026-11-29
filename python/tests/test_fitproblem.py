@@ -236,11 +236,106 @@ def test_a_number_which_is_not_finite_is_a_float() -> None:
     assert noise == [math.inf] * len(noise)
 
 
-def test_a_mapping_which_is_no_curve_keeps_the_evaluation_out_of_the_cost() -> None:
+def _peak_below_20_litre(time: Any, values: Mapping[str, Any]) -> float:
+    """sbmlsim's `tests.fit.test_scalar_mappings:peak_below_20_litre`, the function of the
+    `Custom` observable `peak` of the fixtures."""
+    if values["V"][0] > 20.0:
+        raise ValueError("the volume is too large")
+    return float(np.max(values["[C]"]))
+
+
+#: the functions of the `Custom` observables of the fixtures by their ids
+_FUNCTIONS = {"peak": _peak_below_20_litre}
+
+
+def _observe(question: Mapping[str, Any]) -> dict[str, Any]:
+    """The host of the observables of the fixtures: every observable at every point, the
+    exception of a function the error of its point, as sbmlsim answers a scan."""
+    values: dict[str, list[float]] = {}
+    errors = []
+    for name in question["observables"]:
+        values[name] = []
+        for point in question["points"]:
+            try:
+                values[name].append(_FUNCTIONS[name](point["time"], point["columns"]))
+            except ValueError as error:
+                values[name].append(math.nan)
+                errors.append(
+                    {
+                        "observable": name,
+                        "index": point["index"],
+                        "message": f"ValueError: {error}",
+                    }
+                )
+    return {"values": values, "errors": errors}
+
+
+def test_a_custom_observable_is_a_curve_of_the_host() -> None:
+    """The values of a `Custom` observable are the host's, asked at every evaluation."""
+    record = _record("gap_observable_custom")
+    problem = record["problem"]
+    built = fitproblem.build(problem["problem"], _models(record))
+    cost = built["cost"]
+    (curve,) = cost["request"]["curves"]
+    assert curve["reduction"]["kind"] == "host"
+    assert curve["reduction"]["observable"] == "peak"
+    asked: list[Any] = []
+
+    def observe(question: Mapping[str, Any]) -> dict[str, Any]:
+        asked.append(question)
+        return _observe(question)
+
+    fit = fitproblem.problem(cost, threads=2, observe=observe)
+    for point in problem["points"]:
+        got = np.asarray(fit.residuals(_point_of(problem["problem"], point["x"])))
+        for r, row in enumerate(cost["rows"]):
+            assert _close(float(got[r]), float(point["residuals"][row]))
+    question = asked[0]
+    assert question["observables"] == ["peak"]
+    assert sorted(question["points"][0]["columns"]) == ["V", "[C]"]
+    # the jacobian is one question of the evaluations of the finite differences
+    fit.jacobian(_point_of(problem["problem"], problem["points"][0]["x"]))
+    assert len(asked[-1]["points"]) == 2
+    # a problem without a host is refused
+    alone = fitproblem.problem(cost, threads=2)
+    with pytest.raises(ValueError, match="no function of the host"):
+        alone.residuals(_point_of(problem["problem"], problem["points"][0]["x"]))
+
+
+def test_a_custom_observable_of_validation_data_is_evaluated_by_the_host() -> None:
     record = _record("validation_custom")
     problem = record["problem"]
     built = fitproblem.build(problem["problem"], _models(record))
     assert _differences(built["cost"]["request"], problem["request"], "request") == []
+    assert built["evaluation_error"] is None
+    evaluation = built["evaluation"]
+    fit = fitproblem.problem(evaluation, threads=2, observe=_observe)
+    point = problem["points"][0]
+    got = np.asarray(fit.residuals(_point_of(problem["problem"], point["x"])))
+    mappings = problem["evaluation"]["mappings"]
+    for r, row in enumerate(evaluation["rows"]):
+        k, block = next(
+            (k, b)
+            for k, b in enumerate(evaluation["mappings"])
+            if b["start"] <= row < b["start"] + b["measurements"]
+        )
+        want = mappings[k]["residuals_weighted"][row - block["start"]]
+        assert _close(float(got[r]), float(want)), (r, got[r], want)
+
+
+def test_a_mapping_which_is_no_curve_keeps_the_evaluation_out_of_the_cost() -> None:
+    record = _record("validation_custom")
+    document = json.loads(json.dumps(record["problem"]["problem"]))
+    # a `Custom` of a timecourse, which the value per simulation of the validation data reads
+    for group in document["groups"]:
+        for observable in group["scan"]["observables"]:
+            if observable["type"] == "Custom":
+                observable["kind"] = "timecourse"
+    built = fitproblem.build(document, _models(record))
+    assert (
+        _differences(built["cost"]["request"], record["problem"]["request"], "request")
+        == []
+    )
     assert built["evaluation"] is None
     assert built["evaluation_error"]["kind"] == "unsupported"
     assert "peak" in built["evaluation_error"]["message"]

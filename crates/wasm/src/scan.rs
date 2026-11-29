@@ -36,9 +36,7 @@
 use std::cell::RefCell;
 
 use sbmlsim_abi::{EngineError, ModelDescription, SimulationResult};
-use sbmlsim_scan::{
-    Ask, HostError, HostObserved, Ordered, PointError, Scan, ScanError, ScanRequest,
-};
+use sbmlsim_scan::{Ask, Ordered, PointError, Scan, ScanError, ScanRequest};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -75,26 +73,6 @@ fn with_scan<T>(
             .ok_or_else(|| ScanError::request(format!("There is no open scan {handle}.")))?;
         work(scan)
     })
-}
-
-/// The little-endian bytes of numbers, appended.
-fn put(out: &mut Vec<u8>, values: &[f64]) {
-    out.reserve(8 * values.len());
-    for value in values {
-        out.extend_from_slice(&value.to_le_bytes());
-    }
-}
-
-/// The numbers of the little-endian bytes of `f64`s.
-fn numbers_of(values: &[u8]) -> Result<Vec<f64>, ScanError> {
-    let (chunks, rest) = values.as_chunks::<8>();
-    if !rest.is_empty() {
-        return Err(ScanError::request(format!(
-            "The values are {} bytes, no whole number of f64.",
-            values.len()
-        )));
-    }
-    Ok(chunks.iter().map(|b| f64::from_le_bytes(*b)).collect())
 }
 
 /// The progress of a scan as JSON, `[done, total]`.
@@ -175,33 +153,7 @@ pub fn ask(handle: usize) -> Answer {
                 "finished": scan.finished_models(),
             }),
             Ask::Observe(question) => {
-                let points: Vec<Value> = question
-                    .points
-                    .iter()
-                    .map(|point| {
-                        put(&mut values, &point.time);
-                        let columns: Vec<Value> = point
-                            .columns
-                            .iter()
-                            .map(|(symbol, column)| {
-                                put(&mut values, column);
-                                json!([symbol, column.len()])
-                            })
-                            .collect();
-                        json!({
-                            "index": point.index,
-                            "time": point.time.len(),
-                            "columns": columns,
-                        })
-                    })
-                    .collect();
-                json!({
-                    "observe": {
-                        "observables": question.observables,
-                        "points": points,
-                        "scalars": question.scalars,
-                    }
-                })
+                json!({ "observe": crate::host::question_json(&question, &mut values) })
             }
             Ask::Done => json!({ "done": true }),
         };
@@ -259,7 +211,9 @@ struct TellRequest {
 pub fn tell(handle: usize, input: &[u8], values: &[u8]) -> Answer {
     let input: TellRequest = serde_json::from_slice(input)
         .map_err(|err| ScanError::request(format!("The answers are no such JSON: {err}")))?;
-    let mut values = numbers_of(values)?.into_iter();
+    let mut values = crate::host::numbers_of(values)
+        .map_err(ScanError::request)?
+        .into_iter();
     let mut answers = Vec::with_capacity(input.results.len());
     for result in input.results {
         answers.push(match result {
@@ -312,17 +266,6 @@ pub fn tell(handle: usize, input: &[u8], values: &[u8]) -> Answer {
     })
 }
 
-/// What [`observed`] reads.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ObservedRequest {
-    /// Per observable its id and the number of the values of every point, in the order of the
-    /// points of the question.
-    observables: Vec<(String, Vec<usize>)>,
-    #[serde(default)]
-    errors: Vec<HostError>,
-}
-
 /// Takes the values of the round of the observables of the host of an open scan: the JSON
 /// `{"observables": [[id, [n of every point]], ...], "errors": [{"observable": id, "index": i,
 /// "message": m}, ...]}` and the values, observable after observable and point after point, as
@@ -333,31 +276,7 @@ struct ObservedRequest {
 /// A handle of no open scan, an input which is no such JSON, values which are not those the
 /// input counts, an answer which does not fit the question, and the failure of the scan.
 pub fn observed(handle: usize, input: &[u8], values: &[u8]) -> Answer {
-    let input: ObservedRequest = serde_json::from_slice(input)
-        .map_err(|err| ScanError::request(format!("The answer is no such JSON: {err}")))?;
-    let mut values = numbers_of(values)?.into_iter();
-    let mut observed = HostObserved {
-        values: Default::default(),
-        errors: input.errors,
-    };
-    for (id, counts) in input.observables {
-        let mut points = Vec::with_capacity(counts.len());
-        for n in counts {
-            let point: Vec<f64> = values.by_ref().take(n).collect();
-            if point.len() != n {
-                return Err(ScanError::request(
-                    "The values end before the values the answer counts.",
-                ));
-            }
-            points.push(point);
-        }
-        observed.values.insert(id, points);
-    }
-    if values.next().is_some() {
-        return Err(ScanError::request(
-            "The values are more than the values the answer counts.",
-        ));
-    }
+    let observed = crate::host::observed_of(input, values).map_err(ScanError::request)?;
     with_scan(handle, |scan| {
         scan.tell_observed(observed)?;
         Ok((
@@ -388,7 +307,7 @@ pub fn result(handle: usize) -> Answer {
     let mut result = scan.result()?;
     let mut values = Vec::new();
     for variable in &mut result.variables {
-        put(&mut values, &std::mem::take(&mut variable.values));
+        crate::host::put(&mut values, &std::mem::take(&mut variable.values));
     }
     let text = serde_json::to_string(&result)
         .map_err(|err| ScanError::request(format!("The result is no JSON: {err}")))?;
@@ -448,7 +367,7 @@ pub fn references_of(request: &[u8], description: &[u8], table: &[u8], values: &
     let (request, description) = references_inputs(request, description)?;
     let table: ReferencesTable = serde_json::from_slice(table)
         .map_err(|err| ScanError::request(format!("The table is no such JSON: {err}")))?;
-    let values = numbers_of(values)?;
+    let values = crate::host::numbers_of(values).map_err(ScanError::request)?;
     if table.n_rows.checked_mul(table.columns.len()) != Some(values.len()) {
         return Err(ScanError::request(
             "The values are not the ones of the table of the references.",

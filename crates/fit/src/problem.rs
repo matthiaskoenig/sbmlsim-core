@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sbmlsim_abi::{EngineError, Output, SimulationRequest, SimulationResult};
+use sbmlsim_abi::{
+    EngineError, HostObservables, HostObserved, HostPoint, Output, SimulationRequest,
+    SimulationResult,
+};
 #[cfg(feature = "native")]
 use sbmlsim_batch::{BatchError, PointFailure, Workers};
 #[cfg(feature = "native")]
@@ -1269,6 +1272,45 @@ impl Resolved {
             .map_err(EngineError::Internal)
     }
 
+    /// The residual rows of a curve of the host from its predictions, as [`Point::residuals`]
+    /// writes the rows of every other reduction: the baseline subtracted, then the weighted
+    /// least squares or the two rows per measurement of a likelihood.
+    fn rows_from(&self, mut predictions: Vec<f64>) -> Vec<f64> {
+        if self.baseline {
+            let first = predictions[0];
+            for prediction in &mut predictions {
+                *prediction -= first;
+            }
+        }
+        let Some(likelihood) = self.likelihood else {
+            return predictions
+                .iter()
+                .zip(self.values.iter())
+                .zip(self.noise.iter())
+                .map(|((prediction, value), noise)| (prediction - value) / noise * self.weight)
+                .collect();
+        };
+        let rows: Vec<Option<Rows>> = predictions
+            .iter()
+            .enumerate()
+            .map(|(at, prediction)| {
+                measurement_rows(
+                    likelihood.distribution,
+                    self.noise[at],
+                    self.values[at],
+                    *prediction,
+                )
+            })
+            .collect();
+        let data = rows
+            .iter()
+            .map(|rows| rows.map_or(FAILED_RESIDUAL, |rows| rows.data * self.weight));
+        let scale = rows
+            .iter()
+            .map(|rows| rows.map_or(FAILED_RESIDUAL, |rows| rows.scale_root * self.weight));
+        data.chain(scale).collect()
+    }
+
     /// The two residual rows of the measurement `at` of a curve of the likelihood, without
     /// the weight of the curve, `None` for a measurement whose standard deviation is none
     /// ([`FAILED_RESIDUAL`] for both of them).
@@ -1343,6 +1385,29 @@ fn measurement_rows(kind: NoiseKind, sigma: f64, value: f64, prediction: f64) ->
     })
 }
 
+/// What the curves of the host of a condition read of its table, see [`PointHost`]; `None`
+/// for a condition without a curve of the host.
+fn point_host(curves: &[Resolved]) -> Option<PointHost> {
+    let mut host: Option<PointHost> = None;
+    for curve in curves {
+        let Some(Reduction::Host(reduction)) = &curve.reduction else {
+            continue;
+        };
+        let into = host.get_or_insert_with(|| PointHost {
+            symbols: Vec::new(),
+            columns: Vec::new(),
+            time_shift: reduction.time_shift,
+        });
+        for (symbol, column) in reduction.symbols.iter().zip(&curve.arguments) {
+            if !into.symbols.contains(symbol) {
+                into.symbols.push(symbol.clone());
+                into.columns.push(*column);
+            }
+        }
+    }
+    host
+}
+
 /// One condition of the fit: what to simulate and which residuals its table carries.
 #[derive(Debug)]
 struct Point {
@@ -1381,6 +1446,23 @@ struct Point {
     /// Where the predictions of every node begin after the residuals of the condition, in
     /// measurements.
     node_starts: Vec<usize>,
+    /// What the question of the host reads of the table of the condition, `None` for a
+    /// condition without a curve of the host, see [`PointHost`].
+    host: Option<PointHost>,
+}
+
+/// What the curves of the host of a condition read of its table: the finite time points of the
+/// table, shifted, and the columns of the symbols of their observables, which follow the
+/// residuals and the predictions of the nodes in the output of the condition (the number of the
+/// rows, the times and then every column), see [`Point::residuals`].
+#[derive(Clone, Debug)]
+struct PointHost {
+    /// The symbols, in the order of the first curve which reads each of them.
+    symbols: Vec<String>,
+    /// The column of every symbol in the table of the condition.
+    columns: Vec<usize>,
+    /// What is added to the time of every row.
+    time_shift: f64,
 }
 
 /// The values of the varying targets of a condition at the values of the parameters: the
@@ -1514,6 +1596,12 @@ impl Point {
     fn residuals(&self, table: &SimulationResult) -> Result<Vec<f64>, EngineError> {
         let mut out = Vec::with_capacity(self.n_outputs());
         for curve in &self.curves {
+            if matches!(curve.reduction, Some(Reduction::Host(_))) {
+                // the rows of a curve of the host are written once the host answered, see
+                // `Problem::write_host`
+                out.extend(std::iter::repeat_n(0.0, curve.n_rows()));
+                continue;
+            }
             if curve.likelihood.is_none() && curve.reduction.is_none() && !curve.baseline {
                 for ((row, value), noise) in curve
                     .rows
@@ -1556,7 +1644,43 @@ impl Point {
         for node in &self.nodes {
             out.extend(node.predictions(table, self.columns)?);
         }
+        if let Some(host) = &self.host {
+            let rows: Vec<usize> = (0..table.n_rows)
+                .filter(|&row| table.values[row * self.columns].is_finite())
+                .collect();
+            out.push(rows.len() as f64);
+            out.extend(
+                rows.iter()
+                    .map(|&row| table.values[row * self.columns] + host.time_shift),
+            );
+            for &column in &host.columns {
+                out.extend(
+                    rows.iter()
+                        .map(|&row| table.values[row * self.columns + column]),
+                );
+            }
+        }
         Ok(out)
+    }
+
+    /// The time and the columns of the question of the host in an output of the condition, see
+    /// [`PointHost`].
+    fn host_point(&self, output: &[f64], index: usize) -> Option<HostPoint> {
+        let host = self.host.as_ref()?;
+        let data = &output[self.n_outputs()..];
+        let n = data[0] as usize;
+        let time = data[1..=n].to_vec();
+        let columns = host
+            .symbols
+            .iter()
+            .enumerate()
+            .map(|(k, symbol)| (symbol.clone(), data[1 + n * (k + 1)..][..n].to_vec()))
+            .collect();
+        Some(HostPoint {
+            index,
+            time,
+            columns,
+        })
     }
 
     /// The block of the jacobian of the condition out of the sensitivities of its table: the
@@ -1928,6 +2052,15 @@ struct Shot<'a> {
     values: &'a [f64],
 }
 
+/// An evaluation of a fit: the values of the varying targets and the outputs of the conditions,
+/// see [`Problem::residuals_of`].
+pub(crate) type Evaluation<'a> = (&'a [f64], &'a [Option<Vec<f64>>]);
+
+/// The function of a host which answers the question of its observables at an evaluation of a
+/// fit ([`Reduction::Host`]), in the shapes of the round of the observables of a scan; an error
+/// fails the evaluation.
+pub type Observe = dyn Fn(&HostObservables) -> Result<HostObserved, String> + Send + Sync;
+
 /// The problem of a fit, resolved against a loaded model and the pool of its batch.
 ///
 /// The conditions are prepared once (`prepare` of the host), so an evaluation transfers the
@@ -1959,6 +2092,9 @@ pub struct Problem {
     /// The simulations the problem ran, shared with the problems which fix a parameter of it
     /// so that a profile counts the simulations of its fits as well.
     simulations: Arc<AtomicU64>,
+    /// The function which answers the questions of the host of a native evaluation, see
+    /// [`Problem::with_host`]; `None` for a problem without one.
+    host: Option<Arc<Observe>>,
     /// The pool of the batch, shared with those problems as well: the instance of a thread is
     /// made once, whatever is fitted on it; `None` for a problem whose tables a host hands in
     /// ([`Opening::resolve`]), which evaluates nothing itself.
@@ -2043,6 +2179,35 @@ impl Opening {
         for (at, condition) in conditions.iter().enumerate() {
             varyings.push(check_derived(at, condition, &varying)?);
             check_pinned(at, condition, parameters.len())?;
+        }
+        for (at, curve) in curves.iter().enumerate() {
+            let host =
+                |reduction: &Option<Reduction>| matches!(reduction, Some(Reduction::Host(_)));
+            let over = curve.dimension.as_ref().is_some_and(|dimension| {
+                dimension
+                    .reductions
+                    .iter()
+                    .any(|r| matches!(r, Reduction::Host(_)))
+            });
+            if curve.dimension.is_some() && (host(&curve.reduction) || over) {
+                return Err(FitError::Curve {
+                    at,
+                    message: "is a curve of the host over the points of a dimension, whose \
+                              values the host answers per condition and no interpolation \
+                              reads"
+                        .to_string(),
+                });
+            }
+            if host(&curve.reduction) && jacobian == JacobianChoice::Sensitivities {
+                return Err(FitError::Curve {
+                    at,
+                    message: "is a curve of an observable of the host, whose derivative is the \
+                              host's and no sensitivity of the engine: its jacobian is the \
+                              finite differences, and a request of the sensitivities is \
+                              refused"
+                        .to_string(),
+                });
+            }
         }
         let ats = models_of(models, &conditions)?;
         for (at, condition) in conditions.iter().enumerate() {
@@ -2188,6 +2353,7 @@ impl Opening {
                 pinned: condition.pinned.clone(),
                 nodes: Vec::new(),
                 node_starts: Vec::new(),
+                host: None,
             });
         }
         let mut n_residuals = 0;
@@ -2233,6 +2399,9 @@ impl Opening {
             point.n_residuals += resolved.n_rows();
             point.curves.push(resolved);
         }
+        for point in &mut points {
+            point.host = point_host(&point.curves);
+        }
         // the rows of the priors come after every row of a curve, so that the residuals of a
         // fit of the same data are the ones of its least squares and then the ones of its
         // priors, whatever the priors are
@@ -2251,6 +2420,7 @@ impl Opening {
             n_residuals,
             jacobian,
             simulations: Arc::new(AtomicU64::new(0)),
+            host: None,
             #[cfg(feature = "native")]
             workers,
         })
@@ -2486,9 +2656,27 @@ impl Problem {
             n_residuals: self.n_residuals,
             jacobian: self.jacobian,
             simulations: self.simulations.clone(),
+            host: self.host.clone(),
             #[cfg(feature = "native")]
             workers: self.workers.clone(),
         })
+    }
+
+    /// The same problem with the function which answers the questions of the host of its
+    /// curves of the host ([`Reduction::Host`]) at every native evaluation: one question per
+    /// evaluation (one for every evaluation of the finite differences of a jacobian), in the
+    /// shapes of the round of the observables of a scan. A problem whose tables a host hands in
+    /// asks its host in a round of the fit instead ([`crate::Ask::Observe`]).
+    #[must_use]
+    pub fn with_host(mut self, observe: Arc<Observe>) -> Problem {
+        self.host = Some(observe);
+        self
+    }
+
+    /// Whether the fit has a curve of the host, whose evaluations ask the host.
+    #[must_use]
+    pub fn observes(&self) -> bool {
+        self.points.iter().any(|point| point.host.is_some())
     }
 
     /// The parameters of the fit, in the order of the vector of an optimizer.
@@ -2596,7 +2784,126 @@ impl Problem {
             })
             .collect();
         let outputs = self.run(&shots)?;
-        Ok(self.residuals_of(&values, &outputs))
+        let mut evaluated = self.evaluated(&[(values.as_slice(), outputs.as_slice())])?;
+        Ok(evaluated.remove(0))
+    }
+
+    /// The residuals of evaluations, the values of the varying targets of every one and the
+    /// outputs of its conditions: [`Problem::residuals_of`], and the rows of the curves of the
+    /// host from one question of the host of all of them, which the function of
+    /// [`Problem::with_host`] answers.
+    ///
+    /// # Errors
+    ///
+    /// A fit with a curve of the host and no function which answers it, or a function which
+    /// fails; an answer which does not fit a curve fails that curve.
+    pub(crate) fn evaluated(
+        &self,
+        evaluations: &[Evaluation<'_>],
+    ) -> Result<Vec<Vec<f64>>, FitError> {
+        let mut residuals: Vec<Vec<f64>> = evaluations
+            .iter()
+            .map(|(values, outputs)| self.residuals_of(values, outputs))
+            .collect();
+        let outputs: Vec<&[Option<Vec<f64>>]> = evaluations.iter().map(|(_, o)| *o).collect();
+        if let Some(question) = self.host_question(&outputs) {
+            let observe = self.host.as_ref().ok_or_else(|| {
+                FitError::Request(
+                    "has curves of observables of the host, and no function of the host which \
+                     answers them: give the problem one (`Problem::with_host`)"
+                        .to_string(),
+                )
+            })?;
+            let answer = observe(&question)
+                .map_err(|message| FitError::Request(format!("the host failed: {message}")))?;
+            for (e, into) in residuals.iter_mut().enumerate() {
+                self.write_host(into, e, outputs[e], &question, &answer);
+            }
+        }
+        Ok(residuals)
+    }
+
+    /// The question of the host of evaluations, the outputs of the conditions of every one:
+    /// a point per evaluation and condition with a curve of the host whose integration did not
+    /// fail, its index `evaluation * conditions + condition`, and every observable of the host
+    /// of the fit; `None` for a fit without a curve of the host.
+    pub(crate) fn host_question(
+        &self,
+        evaluations: &[&[Option<Vec<f64>>]],
+    ) -> Option<HostObservables> {
+        if !self.observes() {
+            return None;
+        }
+        let mut observables: Vec<String> = Vec::new();
+        for point in self.points.iter() {
+            for curve in &point.curves {
+                if let Some(Reduction::Host(host)) = &curve.reduction
+                    && !observables.contains(&host.observable)
+                {
+                    observables.push(host.observable.clone());
+                }
+            }
+        }
+        let n = self.points.len();
+        let mut points = Vec::new();
+        for (e, outputs) in evaluations.iter().enumerate() {
+            for (c, (point, output)) in self.points.iter().zip(outputs.iter()).enumerate() {
+                if let Some(output) = output
+                    && let Some(host) = point.host_point(output, e * n + c)
+                {
+                    points.push(host);
+                }
+            }
+        }
+        Some(HostObservables {
+            observables,
+            points,
+            scalars: Vec::new(),
+        })
+    }
+
+    /// Writes the rows of the curves of the host of the evaluation `e` from the answer of the
+    /// host to `question`: the value of its observable at the point of its condition, or
+    /// [`FAILED_RESIDUAL`] where the host failed there or answered no value which fits.
+    pub(crate) fn write_host(
+        &self,
+        into: &mut [f64],
+        e: usize,
+        outputs: &[Option<Vec<f64>>],
+        question: &HostObservables,
+        answer: &HostObserved,
+    ) {
+        let n = self.points.len();
+        for (c, (point, output)) in self.points.iter().zip(outputs).enumerate() {
+            if output.is_none() || point.host.is_none() {
+                continue;
+            }
+            let index = e * n + c;
+            let at = question.points.iter().position(|p| p.index == index);
+            for curve in &point.curves {
+                let Some(Reduction::Host(host)) = &curve.reduction else {
+                    continue;
+                };
+                let failed = answer
+                    .errors
+                    .iter()
+                    .any(|error| error.observable == host.observable && error.index == index);
+                let predictions = at.filter(|_| !failed).and_then(|at| {
+                    let values = answer.values.get(&host.observable)?.get(at)?;
+                    host.values(
+                        values,
+                        &question.points[at].time,
+                        &curve.grid,
+                        curve.values.len(),
+                    )
+                });
+                let rows = &mut into[curve.offset..curve.offset + curve.n_rows()];
+                match predictions {
+                    Some(predictions) => rows.copy_from_slice(&curve.rows_from(predictions)),
+                    None => rows.fill(FAILED_RESIDUAL),
+                }
+            }
+        }
     }
 
     /// The residuals of the values of the varying targets of a point ([`Problem::values`])
@@ -2872,11 +3179,12 @@ impl Problem {
         let outputs = self.run(&shots)?;
         // the residuals of the base point and of every column of the difference, one after
         // the other: the points of a column are the conditions of one evaluation
-        let residuals: Vec<Vec<f64>> = moved
+        let evaluations: Vec<Evaluation<'_>> = moved
             .iter()
+            .map(Vec::as_slice)
             .zip(outputs.chunks(self.points.len()))
-            .map(|(values, outputs)| self.residuals_of(values, outputs))
             .collect();
+        let residuals = self.evaluated(&evaluations)?;
         Ok(self.difference_quotient(&steps, &residuals))
     }
 
@@ -3698,6 +4006,19 @@ fn resolve(
                                 argument.column, table.columns
                             ))
                         })
+                })
+                .collect::<Result<Vec<usize>, FitError>>()?,
+            Reduction::Host(host) => host
+                .columns
+                .iter()
+                .map(|name| {
+                    table.columns.iter().position(|c| c == name).ok_or_else(|| {
+                        fault(format!(
+                            "reads the column '{name}' for the observable '{}' of the host, \
+                             which its condition does not select: {:?}",
+                            host.observable, table.columns
+                        ))
+                    })
                 })
                 .collect::<Result<Vec<usize>, FitError>>()?,
             Reduction::Pk(pk) => match &pk.dose_column {

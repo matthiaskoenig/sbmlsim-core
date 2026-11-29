@@ -123,6 +123,116 @@ pub enum Reduction {
     /// A formula of columns and of reductions of columns, see [`FormulaReduction`]; the
     /// column of the curve is none of its arguments unless an argument names it.
     Formula(Box<FormulaReduction>),
+    /// A value of a function of the host (sbmlsim's `Custom` observable), which the host
+    /// answers at every evaluation, see [`HostReduction`].
+    Host(Box<HostReduction>),
+}
+
+/// A value of a function of the host, sbmlsim's `Custom` observable `function(time, values)`,
+/// whose value at every evaluation the host computes: the engine asks it with the time and
+/// the columns of the simulation of the condition, in the shapes of the round of the
+/// observables of a scan ([`sbmlsim_abi::HostObservables`], answered by
+/// [`sbmlsim_abi::HostObserved`]), and compares every measurement with the answer. The core
+/// computes nothing of the function: a native host gives the problem a function which answers
+/// the question ([`crate::Problem::with_host`]), a host which simulates itself answers it in a
+/// round of its own ([`crate::Ask::Observe`]).
+///
+/// The point of the question of a condition has the finite time points of its table, plus the
+/// `time_shift`, and the values of every symbol of the observables of the host of its curves at
+/// them; the host answers every observable of the question at every point, a value which it
+/// does not answer, or answers with an error, at a point a curve reads fails that curve, whose
+/// residuals are [`crate::FAILED_RESIDUAL`] as the ones of a failed integration.
+///
+/// The jacobian of such a curve is the one of the finite differences: a request of the
+/// sensitivities of a fit with a curve of the host is refused, since the derivative of the
+/// function is the host's and not the engine's.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostReduction {
+    /// The id of the observable of the host, which the question names.
+    pub observable: String,
+    /// The symbols the function reads, the names of the columns of the question.
+    pub symbols: Vec<String>,
+    /// The column of the condition of every symbol, which the condition selects.
+    pub columns: Vec<String>,
+    /// What the value is multiplied by, one when it is absent.
+    #[serde(default = "one")]
+    pub factor: f64,
+    /// What is added to the time of every row of the question, zero when it is absent.
+    #[serde(default)]
+    pub time_shift: f64,
+    /// The interpolation of a timecourse of the host, a value per time point, at the times of
+    /// the curve, as [`Reduction::At`] interpolates a column; `None` for a value per
+    /// simulation, one number, which every measurement is compared with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Interpolation>,
+}
+
+impl HostReduction {
+    /// Checks the reduction of a curve of `values` measurements at `times`.
+    fn check(&self, times: &[f64], values: usize) -> Result<(), String> {
+        if self.observable.is_empty() {
+            return Err("reduces by an observable of the host without an id".to_string());
+        }
+        if self.symbols.len() != self.columns.len() {
+            return Err(format!(
+                "reads {} symbols of the host and {} columns",
+                self.symbols.len(),
+                self.columns.len()
+            ));
+        }
+        match &self.at {
+            None if !times.is_empty() => Err(
+                "is a value per simulation of the host and has times: the measurements of such \
+                 a reduction have none"
+                    .to_string(),
+            ),
+            None => Ok(()),
+            Some(at) if at.over.is_some() => Err(
+                "interpolates a timecourse of the host over a column, which it reads at the \
+                 times of its rows only"
+                    .to_string(),
+            ),
+            Some(at) => at.at(self.factor).check(times, values),
+        }
+    }
+
+    /// The value of every measurement of a curve from the answer of the host at a point: the
+    /// one value of a value per simulation, or the value per time point of a timecourse at
+    /// the finite rows `time` of the point (in the time of the reduction), interpolated at the
+    /// times of the curve; with the factor applied. `None` for an answer which does not fit,
+    /// one value of a value per simulation or one per time point of a timecourse.
+    pub(crate) fn values(
+        &self,
+        answer: &[f64],
+        time: &[f64],
+        grid: &[f64],
+        n: usize,
+    ) -> Option<Vec<f64>> {
+        let scaled = |value: f64| {
+            if self.factor == 1.0 {
+                value
+            } else {
+                value * self.factor
+            }
+        };
+        match &self.at {
+            None => (answer.len() == 1).then(|| vec![scaled(answer[0]); n]),
+            Some(at) => {
+                if answer.len() != time.len() {
+                    return None;
+                }
+                let column = Column {
+                    times: time.to_vec(),
+                    shift: 0.0,
+                    values: answer,
+                    columns: 1,
+                    column: 0,
+                };
+                at.at(self.factor).values(&column, grid, n).ok()
+            }
+        }
+    }
 }
 
 /// A formula of the values a curve reads, see [`crate::formula`]: a value per simulation of
@@ -627,7 +737,7 @@ pub struct PkReduction {
 /// The kinds of a [`Reduction`] this build fits, which a host reads to know whether it may
 /// send a curve of a reduction: a release before the field does not deny it, see
 /// [`crate::CurveRequest::reduction`].
-pub const REDUCTIONS: &[&str] = &["max", "min", "mean", "at", "pk", "formula"];
+pub const REDUCTIONS: &[&str] = &["max", "min", "mean", "at", "pk", "formula", "host"];
 
 /// The shortest length of the padded sample of a [`Reduction::Pk`], `MIN_PADDED_LENGTH` of
 /// `sbmlsim.simulator.pk`.
@@ -669,6 +779,7 @@ impl Reduction {
             | Reduction::At { factor, .. } => *factor,
             Reduction::Pk(pk) => pk.factor,
             Reduction::Formula(formula) => formula.factor,
+            Reduction::Host(host) => host.factor,
         }
     }
 
@@ -679,6 +790,7 @@ impl Reduction {
             Reduction::Mean { time_shift, .. } | Reduction::At { time_shift, .. } => *time_shift,
             Reduction::Pk(pk) => pk.time_shift,
             Reduction::Formula(formula) => formula.at.as_ref().map_or(0.0, |at| at.time_shift),
+            Reduction::Host(host) => host.time_shift,
         }
     }
 
@@ -699,6 +811,7 @@ impl Reduction {
         }
         match self {
             Reduction::Formula(formula) => formula.check(times, values)?,
+            Reduction::Host(host) => host.check(times, values)?,
             Reduction::At {
                 tolerance, before, ..
             } => {
@@ -765,6 +878,9 @@ impl Reduction {
             Reduction::Formula(_) => {
                 return Err("a formula reads the columns of its arguments".to_string());
             }
+            Reduction::Host(_) => {
+                return Err("a reduction of the host reads the answer of the host".to_string());
+            }
         })
     }
 
@@ -811,6 +927,13 @@ impl Reduction {
             }
             Reduction::Formula(_) => {
                 return Err("a formula reads the columns of its arguments".to_string());
+            }
+            Reduction::Host(_) => {
+                return Err(
+                    "a reduction of the host has no sensitivities, its jacobian is the finite \
+                     differences"
+                        .to_string(),
+                );
             }
             Reduction::Pk(pk) => {
                 let scale = (0..column.rows())

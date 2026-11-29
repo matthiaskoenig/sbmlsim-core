@@ -35,8 +35,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(feature = "fit")]
-use sbmlsim_abi::EngineError;
 use sbmlsim_abi::{IntegratorSettings, SimulationResult, Tolerance};
 #[cfg(feature = "fit")]
 use sbmlsim_fit::{Ask, Asking, Opening, Settings};
@@ -44,6 +42,9 @@ use sbmlsim_petab::{DataAtChange, ExtensionPolicy, Options, PetabProblem, Plan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+#[cfg(feature = "fit")]
+use crate::tables::engine_results;
+use crate::tables::{HostResult, tables};
 use crate::{Compiled, answer, bytes, give, put_word};
 
 thread_local! {
@@ -87,25 +88,6 @@ struct OpenOptions {
 struct PlannedRequest {
     model: usize,
     request: sbmlsim_abi::SimulationRequest,
-}
-
-/// The result of a simulation as the host gives it: the shape of the table of `simulation/1`,
-/// whose values are in the buffer of the values, or the message of its failure.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum HostResult {
-    Table {
-        columns: Vec<String>,
-        n_rows: usize,
-    },
-    Failure {
-        error: String,
-        /// The kind of the error of the engine, `integration` for an integration which
-        /// failed: a fit reads a failed integration as a point it may not take, and any other
-        /// failure as its own.
-        #[serde(default)]
-        kind: Option<String>,
-    },
 }
 
 /// What [`evaluate`] reads: the values of the estimated parameters (their nominal values when
@@ -326,48 +308,6 @@ pub fn evaluate(handle: usize, input: &[u8], values: &[u8]) -> Result<String, St
     })
 }
 
-/// A result of a host: its table, or the message and the kind of its failure.
-type Told = Result<SimulationResult, (String, Option<String>)>;
-
-/// The results of a host with the values of their tables, the little-endian bytes of their
-/// `f64`s one table after the other.
-fn tables(results: Vec<HostResult>, values: &[u8]) -> Result<Vec<Told>, String> {
-    let (chunks, rest) = values.as_chunks::<8>();
-    if !rest.is_empty() {
-        return Err(format!(
-            "the values are {} bytes, no whole number of f64",
-            values.len()
-        ));
-    }
-    let mut values = chunks.iter().map(|bytes| f64::from_le_bytes(*bytes));
-    let mut tables = Vec::with_capacity(results.len());
-    for result in results {
-        tables.push(match result {
-            HostResult::Table { columns, n_rows } => {
-                let n = n_rows
-                    .checked_mul(columns.len())
-                    .ok_or("a table of more values than an address")?;
-                let table: Vec<f64> = values.by_ref().take(n).collect();
-                if table.len() != n {
-                    return Err("the values end before the tables of the results".to_string());
-                }
-                Ok(SimulationResult {
-                    columns,
-                    n_rows,
-                    values: table,
-                    sensitivities: None,
-                    local_errors: None,
-                })
-            }
-            HostResult::Failure { error, kind } => Err((error, kind)),
-        });
-    }
-    if values.next().is_some() {
-        return Err("the values are more than the tables of the results".to_string());
-    }
-    Ok(tables)
-}
-
 /// What [`fit_open`] reads: the settings of the optimizer of `sbmlsim-fit` (the command line
 /// fits with their defaults) and the values of the estimated parameters it starts from, their
 /// nominal values when absent.
@@ -466,6 +406,10 @@ pub fn fit_ask(fit: usize) -> Result<String, String> {
                     .collect();
                 Ok(json!({ "simulate": requests }).to_string())
             }
+            // a PEtab problem has no observable of the host
+            Ask::Observe(_) => Err("the fit of a PEtab problem asks no observables of the \
+                                    host"
+                .to_string()),
             Ask::Done(fit) => Ok(json!({
                 "done": {
                     "x": fit.values.iter().copied().map(number).collect::<Vec<_>>(),
@@ -496,21 +440,7 @@ pub fn fit_ask(fit: usize) -> Result<String, String> {
 #[cfg(feature = "fit")]
 pub fn fit_tell(fit: usize, input: &[u8], values: &[u8]) -> Result<String, String> {
     let input: TellRequest = serde_json::from_slice(input).map_err(|err| err.to_string())?;
-    let results = tables(input.results, values)?
-        .into_iter()
-        .map(|result| {
-            result.map_err(|(message, kind)| match kind.as_deref() {
-                Some("integration") => EngineError::Integration {
-                    flag: 0,
-                    time: f64::NAN,
-                    message,
-                },
-                Some("request") => EngineError::Request(message),
-                Some("unsupported") => EngineError::Unsupported(message),
-                _ => EngineError::Internal(message),
-            })
-        })
-        .collect();
+    let results = engine_results(tables(input.results, values)?);
     with_fit(fit, |running| {
         running
             .asking

@@ -62,6 +62,7 @@ fn asked(plan: &Plan, models: &[Arc<LoadedModel>], settings: &Settings) -> Fit {
     loop {
         match asking.ask().unwrap() {
             Ask::Simulate(simulations) => asking.tell(simulate(&simulations)).unwrap(),
+            Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => return fit,
         }
     }

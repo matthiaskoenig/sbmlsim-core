@@ -542,6 +542,7 @@ def test_a_curve_of_a_reduction_is_fitted_on_the_steps_of_the_integrator(decay):
         "at",
         "pk",
         "formula",
+        "host",
     }
     k = 0.3
     batch = {

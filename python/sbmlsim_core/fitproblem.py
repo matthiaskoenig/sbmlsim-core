@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import sbmlsim_core
@@ -154,9 +154,10 @@ def build(
 
     Returns `{"cost": ..., "evaluation": ..., "evaluation_error": ...}`, see the module; every
     number of a request is a float, an infinite noise the float `inf`. `evaluation` is `None`
-    where a validation or outlier mapping is no curve of a request (e.g. a `Custom`
-    observable), whose residuals a host evaluates itself, and `evaluation_error` then the
-    `kind` and the `message` of why. Raises `FitProblemError` for a document which cannot be
+    where a validation or outlier mapping is no curve of a request (e.g. the flags of a PK
+    analysis), whose residuals a host evaluates itself, and `evaluation_error` then the
+    `kind` and the `message` of why; a `Custom` observable is a curve of the reduction `host`,
+    whose values the host answers (`problem(..., observe=)`). Raises `FitProblemError` for a document which cannot be
     planned.
     """
     built = fitproblem_build(_text(document), dict(models), optimizer)
@@ -200,12 +201,20 @@ def problem(
     *,
     runtime: Runtime | None = None,
     threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
 ) -> FitProblem:
     """The problem of a request of a document, for an optimizer which stays in python.
 
     `FitProblem.residuals(x)` are the rows of the request at a point of the search space of the
-    engine; `planned["rows"]` places them in the residual vector of the problem.
+    engine; `planned["rows"]` places them in the residual vector of the problem. A request of a
+    `Custom` observable (a curve of the reduction `host`) asks the host for its values at every
+    evaluation: `observe(question)` calls the functions of the observables and answers, as
+    `sbmlsim_core.fit_problem_of_models` describes; the engine calls no function of python on
+    its own.
     """
     return sbmlsim_core.fit_problem_of_models(
-        loaded_models(planned, runtime), planned["request"], threads=threads
+        loaded_models(planned, runtime),
+        planned["request"],
+        threads=threads,
+        observe=observe,
     )

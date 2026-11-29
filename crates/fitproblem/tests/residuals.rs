@@ -89,10 +89,7 @@ fn check(name: &str) -> Result<(), String> {
     }
     let evaluation = &case.problem()["evaluation"];
     if let Err(err) = &built.evaluation {
-        // a validation mapping which is no curve of a request: its residuals stay python's
-        if err.kind != sbmlsim_fitproblem::ErrorKind::Unsupported || name != "validation_custom" {
-            found.push(format!("the evaluation is refused: {}", err.message));
-        }
+        found.push(format!("the evaluation is refused: {}", err.message));
     } else if evaluation.get("error").is_none() {
         let point = &case.problem()["points"][0];
         let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();

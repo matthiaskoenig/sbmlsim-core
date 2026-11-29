@@ -86,7 +86,6 @@ mod error;
 mod expand;
 mod fold;
 mod formula;
-mod host_observables;
 mod model;
 mod observables;
 mod pk;
@@ -114,7 +113,6 @@ use crate::requests::output_columns as columns_of;
 pub use error::{PointError, PointErrorKind, STEADY_STATE_FLAG, ScanError, ScanErrorKind};
 pub use expand::{CORE_MAX_CHUNK, Expanded, PointValues, RESERVED};
 pub use formula::{CompiledFormula, unescaped};
-pub use host_observables::{HostError, HostObservables, HostObserved, HostPoint};
 pub use model::{ModelInfo, TargetKind};
 pub use plan::{
     Assigned, Assignment, OutputMode, Plan, PlanEvent, STEADY_STATE, SteadyStatePlan, TIME_RTOL,
@@ -141,6 +139,7 @@ pub use result::{
     Block, Coord, CoordValues, FailedPoint, Layout, MAX_ERRORS, RESULT_CONTRACT, ScanResult, Size,
     Variable,
 };
+pub use sbmlsim_abi::{HostError, HostObservables, HostObserved, HostPoint};
 
 /// What the scan asks of its host next.
 #[derive(Debug, Clone, PartialEq)]

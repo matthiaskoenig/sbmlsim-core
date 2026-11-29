@@ -35,6 +35,7 @@ fn drive(mut asking: Asking) -> (Fit, usize) {
                 assert!(!simulations.is_empty());
                 asking.tell(simulate(&simulations)).unwrap();
             }
+            Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => return (fit, asks),
         }
     }
@@ -149,6 +150,7 @@ fn a_fit_which_is_stopped_answers_with_the_point_it_reached() {
                 }
                 asking.tell(simulate(&simulations)).unwrap();
             }
+            Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => break fit,
         }
     };
@@ -235,6 +237,7 @@ fn a_stopped_fit_of_an_optimizer_which_runs_again_from_its_start_keeps_its_steps
                     asking.stop();
                 }
             }
+            Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => break fit,
         }
     };

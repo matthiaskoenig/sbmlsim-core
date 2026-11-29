@@ -452,3 +452,79 @@ fn a_fitted_dose_which_may_be_zero_is_refused() {
         err.gaps
     );
 }
+
+#[test]
+fn a_fit_of_a_custom_observable_asks_its_host_in_a_round_of_its_own() {
+    // the fit of a page, ask/tell: the host simulates the conditions and then answers the
+    // observables of the host of those simulations in a round of its own, and the fit is the
+    // one of the native problem whose function of the host answers them, to the bit
+    use sbmlsim_fit::{Ask, Asking, JacobianChoice, Settings};
+    use support::engine::{loaded, observe, problem};
+    let case = Case::read("gap_observable_custom");
+    let built = build(&case.document(), &case.models()).unwrap();
+    let settings = Settings {
+        max_iterations: 4,
+        ..Settings::default()
+    };
+    let native = problem(&built.cost, JacobianChoice::Auto).unwrap();
+    let start = native.start();
+    let want = native.optimize_from(&settings, &start).unwrap();
+    // the same problem without a function of the host: its evaluations ask the host
+    let request = built.cost.request.clone();
+    let models = loaded(&built.cost);
+    let alone = sbmlsim_fit::problem_of_models(&request, models.clone(), Some(1)).unwrap();
+    assert!(alone.observes());
+    assert!(
+        alone
+            .residuals(&start)
+            .unwrap_err()
+            .to_string()
+            .contains("no function of the host")
+    );
+    let mut asking = Asking::new(alone, settings, &start).unwrap();
+    let mut rounds = 0;
+    let got = loop {
+        match asking.ask().unwrap() {
+            Ask::Simulate(simulations) => {
+                let results = simulations
+                    .iter()
+                    .map(|simulation| {
+                        models[simulation.model]
+                            .1
+                            .instantiate_native()
+                            .unwrap()
+                            .simulate(&simulation.request)
+                    })
+                    .collect();
+                asking.tell(results).unwrap();
+            }
+            Ask::Observe(question) => {
+                rounds += 1;
+                assert_eq!(question.observables, ["peak"]);
+                asking.tell_observed(observe(&question).unwrap()).unwrap();
+            }
+            Ask::Done(fit) => break fit,
+        }
+    };
+    assert!(rounds > 0);
+    assert_eq!(got.x, want.x);
+    assert_eq!(got.cost.to_bits(), want.cost.to_bits());
+    assert_eq!(got.residuals, want.residuals);
+    // the sensitivities of a curve of the host are the host's, refused with the reason
+    let err = problem(&built.cost, JacobianChoice::Sensitivities).unwrap_err();
+    assert!(err.contains("whose derivative is the host's"), "{err}");
+}
+
+#[test]
+fn a_function_of_the_host_which_fails_fails_its_curve() {
+    // `peak_below_20_litre` fails for a volume above 20: the rows of its curve are the
+    // residual of a failed evaluation, as the ones of a failed integration
+    use sbmlsim_fit::{FAILED_RESIDUAL, JacobianChoice};
+    let case = Case::read("gap_observable_custom");
+    let mut document = case.document();
+    document.parameters[0].upper = 30.0;
+    let built = build(&document, &case.models()).unwrap();
+    let problem = support::engine::problem(&built.cost, JacobianChoice::Auto).unwrap();
+    assert_eq!(problem.residuals(&[25.0]).unwrap(), [FAILED_RESIDUAL]);
+    assert_ne!(problem.residuals(&[15.0]).unwrap(), [FAILED_RESIDUAL]);
+}

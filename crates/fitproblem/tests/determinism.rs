@@ -65,6 +65,17 @@ const CLOSED: &[(&str, &str)] = &[
     fixture!("gap_objective_prior_unit_chisquare"),
 ];
 
+/// The gaps of sbmlsim 0.57 the planner closes with the reductions of the host, over another
+/// column and of a fitted dose, and the expression of a value before an initialization.
+const CLOSED_OBSERVABLES: &[(&str, &str)] = &[
+    fixture!("gap_observable_custom"),
+    fixture!("gap_observable_fitted_dose"),
+    fixture!("gap_observable_fitted_dose_parameters"),
+    fixture!("gap_observable_x"),
+    fixture!("gap_parameter_value_steady_state_product"),
+    fixture!("validation_custom"),
+];
+
 const MODELS: &[(&str, &str)] = &[
     model!("observables-a05e366b73a2.xml"),
     model!("urine-1e51539d9239.xml"),
@@ -151,4 +162,11 @@ fn the_requests_of_the_closed_gaps_have_the_same_bits_on_every_target() {
     let hash = hash(&numbers_of(CLOSED));
     println!("hash: {hash:#018x}");
     assert_eq!(hash, 0xbbd3_59c7_a3bd_4645);
+}
+
+#[test]
+fn the_requests_of_the_closed_observables_have_the_same_bits_on_every_target() {
+    let hash = hash(&numbers_of(CLOSED_OBSERVABLES));
+    println!("hash: {hash:#018x}");
+    assert_eq!(hash, 0x8c0d_b7cb_4c95_ae9c);
 }

@@ -14,11 +14,12 @@
 //! selection (`..__<id>__reduced`). What no curve reads is the gap `observable`.
 
 use sbmlsim_fit::{
-    Expression, FormulaArgument, FormulaReduction, Interpolation, Op, PkReduction, Reduction,
+    Expression, FormulaArgument, FormulaReduction, HostReduction, Interpolation, Op, PkReduction,
+    Reduction,
 };
 use sbmlsim_scan::{
-    Assigned, CompiledFormula, CompiledObservable, CompiledObservables, ObservableKind, OutputMode,
-    Plan, reduced_parts, time_tolerance,
+    Assigned, CompiledFormula, CompiledObservable, CompiledObservables, Observable, ObservableKind,
+    OutputMode, Plan, reduced_parts, time_tolerance,
 };
 
 use crate::document::{FitProblem, Observation};
@@ -72,6 +73,7 @@ impl KeptGroup {
                     formula.arguments.iter().map(|a| &a.column).collect()
                 }
                 Reduction::Pk(pk) => pk.dose_column.iter().collect(),
+                Reduction::Host(host) => host.columns.iter().collect(),
                 _ => Vec::new(),
             };
             for column in std::iter::once(&curve.column).chain(arguments) {
@@ -170,6 +172,64 @@ impl Builder<'_> {
 }
 
 impl Builder<'_> {
+    /// The reduction of a `Custom` observable of the group, sbmlsim's function of the host:
+    /// its symbols the columns of the condition (selections, or timecourses of formulas the
+    /// model of the fit carries), a value per simulation, or a timecourse interpolated at the
+    /// times of the curve (`at`).
+    fn host(
+        &mut self,
+        document: &FitProblem,
+        id: &str,
+        time_shift: f64,
+        at: Option<Interpolation>,
+    ) -> Result<Reduction, KeptGap> {
+        let observable = document.groups[self.group]
+            .scan
+            .observables
+            .iter()
+            .find_map(|o| match o {
+                Observable::Custom {
+                    id: own,
+                    symbols,
+                    kind,
+                    ..
+                } if own == id => Some((symbols.clone(), kind.clone())),
+                _ => None,
+            });
+        let Some((symbols, kind)) = observable else {
+            return Err(format!("'{id}' is no Custom observable of the group"));
+        };
+        match (kind.as_str(), at.is_some()) {
+            ("scalar", false) | ("timecourse", true) => {}
+            ("scalar", true) => {
+                return Err(format!(
+                    "the Custom observable '{id}' is a value per simulation, which no timecourse \
+                     of the data reads"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "the Custom observable '{id}' is a {kind}, which no value per simulation of \
+                     the data reads"
+                ));
+            }
+        }
+        let mut columns = Vec::with_capacity(symbols.len());
+        for symbol in &symbols {
+            columns.push(self.column_of(symbol).map_err(|reason| {
+                format!("the Custom observable '{id}' reads '{symbol}': {reason}")
+            })?);
+        }
+        Ok(Reduction::Host(Box::new(HostReduction {
+            observable: id.to_string(),
+            symbols,
+            columns,
+            factor: 1.0,
+            time_shift,
+            at,
+        })))
+    }
+
     /// The curve of a timecourse of `y` over the column `x` of the mapping `k` at the x of its
     /// data: the formula of `y` (its column, or a formula of columns and of reductions) at every
     /// row interpolated over the values of the column of `x` at the rows, a
@@ -190,6 +250,12 @@ impl Builder<'_> {
             before: None,
             over: None,
         };
+        if let Some(CompiledObservable::Custom { id }) = self.node(y) {
+            return Err(format!(
+                "the Custom observable '{id}' is read over another x than the time, whose rows \
+                 its timecourse has no value over"
+            ));
+        }
         let reduced = match self.node(y) {
             Some(CompiledObservable::Formula {
                 formula,
@@ -386,6 +452,19 @@ impl Builder<'_> {
     }
 }
 
+/// The column of the curve of a reduction of the host: its first column, or the time of a
+/// function which reads none, every condition's first column.
+fn host_column(reduction: &Reduction) -> String {
+    match reduction {
+        Reduction::Host(host) => host
+            .columns
+            .first()
+            .cloned()
+            .unwrap_or_else(|| crate::linear::TIME.to_string()),
+        _ => unreachable!("a reduction of the host"),
+    }
+}
+
 /// Checks a dose of a PK observable which is a parameter of the fit, which the analysis reads
 /// from the column of its target at every evaluation: sbmlsim sets the parameter wherever the
 /// plan sets the target and doses the positive values, so a lower bound which is not positive
@@ -517,6 +596,25 @@ pub(crate) fn kept_group(
                 .filter(|b| b.iter().any(|c| *c >= 0))
                 .map(|b| b.iter().map(|c| *c >= 0).collect());
             let tolerance = time_tolerance(plan.start, plan.end);
+            if let Some(CompiledObservable::Custom { id }) = builder.node(y).cloned() {
+                // a timecourse of the host, interpolated at the times of its data
+                let at = Interpolation {
+                    time_shift,
+                    tolerance,
+                    changes: changes.clone(),
+                    before,
+                    over: None,
+                };
+                let reduction = builder.host(document, &id, time_shift, Some(at))?;
+                let column = host_column(&reduction);
+                curves.push(KeptCurve {
+                    mapping: k,
+                    column,
+                    reduction,
+                    times,
+                });
+                continue;
+            }
             if let Some((formula, factor)) = reduced {
                 // a timecourse of the formula at every row of reductions of the whole column,
                 // interpolated at the times of its data
@@ -553,6 +651,15 @@ pub(crate) fn kept_group(
             continue;
         }
         match builder.node(y).cloned() {
+            Some(CompiledObservable::Custom { id }) => {
+                let reduction = builder.host(document, &id, time_shift, None)?;
+                curves.push(KeptCurve {
+                    mapping: k,
+                    column: host_column(&reduction),
+                    reduction,
+                    times: Vec::new(),
+                });
+            }
             Some(CompiledObservable::Formula {
                 id,
                 formula,

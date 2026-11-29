@@ -19,18 +19,44 @@
 //!   page loads the model of a fit without writing SBML.
 //! - `fitproblem_plans`: 1 and the JSON of the plan of every group, `[{"plan", "end"}]`.
 //!
+//! The fit of a request `fit/1` runs ask/tell ([`sbmlsim_fit::Asking`]), the optimizer in this
+//! module and the simulations and the observables of the host (sbmlsim's `Custom`) in the page:
+//!
+//! - `fitproblem_fit_open` of `{"request": <fit/1>, "models": [<id>, ...]}` (the ids of the
+//!   models in the order of the indices of the simulations the fit asks for, `["model"]` for a
+//!   fit of one model): 1 and `{"fit": handle}`;
+//! - `fitproblem_fit_ask` of the handle: 1 and `{"simulate": [{"model": k, "request": {...}}]}`,
+//!   the requests of `simulation/1` the optimizer needs, `{"observe": question}`, the question
+//!   of the observables of the host of the simulations told last as `scan_ask` writes it (its
+//!   numbers the bytes of the second buffer), or `{"done": {...}}`, the fit;
+//! - `fitproblem_fit_tell` of the handle, `{"results": [...]}` (the shape of a table or
+//!   `{"error", "kind"}` per simulation) and the values of the tables as the bytes of their
+//!   `f64`s, as `petab_fit_tell` takes them;
+//! - `fitproblem_fit_observed` of the handle and the answer as `scan_observed` takes it, its
+//!   JSON and the bytes of its values;
+//! - `fitproblem_fit_stop` and `fitproblem_fit_close` of the handle.
+//!
 //! An error is 0 and the JSON `{"kind", "message", "gaps"}`: the kind of
 //! `sbmlsim_fitproblem::ErrorKind` (`document`, `model`, `gap`, `unsupported`) and the
 //! `[code, message]` of every gap of a problem the engine does not fit, `TypeError` for an
 //! input which is none of the above.
 
+use std::cell::RefCell;
+
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use sbmlsim_abi::ModelDescription;
+use sbmlsim_fit::{Ask, Asking, FitRequest, Opening};
 use sbmlsim_fitproblem::{FitProblem, FitProblemError, ModelInput, Planned};
 
+use crate::tables::{HostResult, engine_results, tables};
 use crate::{bytes, give};
+
+thread_local! {
+    /// The open fits of requests `fit/1`, by their handle, their index.
+    static FITS: RefCell<Vec<Option<Asking>>> = const { RefCell::new(Vec::new()) };
+}
 
 /// A model of a document as a page gives it.
 #[derive(Deserialize)]
@@ -204,6 +230,130 @@ pub fn compile(input: &[u8]) -> Result<(String, Vec<u8>), String> {
     Ok((description, compiled.wasm))
 }
 
+/// What [`fit_open`] reads: the request and the ids of its models.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FitOpen {
+    request: FitRequest,
+    #[serde(default = "one_model")]
+    models: Vec<String>,
+}
+
+/// The models of a fit of one model, [`sbmlsim_fit::DEFAULT_MODEL`].
+fn one_model() -> Vec<String> {
+    vec![sbmlsim_fit::DEFAULT_MODEL.to_string()]
+}
+
+/// What [`fit_tell`] reads.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FitTell {
+    results: Vec<HostResult>,
+}
+
+/// The error of a fit, of the kind `fit`.
+fn fit_failure(message: impl std::fmt::Display) -> String {
+    failure("fit", message.to_string(), &[])
+}
+
+fn with_fit<T>(
+    fit: usize,
+    work: impl FnOnce(&mut Asking) -> Result<T, String>,
+) -> Result<T, String> {
+    FITS.with(|fits| {
+        let mut fits = fits.borrow_mut();
+        let asking = fits
+            .get_mut(fit)
+            .and_then(Option::as_mut)
+            .ok_or_else(|| fit_failure(format!("there is no open fit {fit}")))?;
+        work(asking)
+    })
+}
+
+/// Opens a fit of a request `fit/1`: its definition against the ids of its models, with the
+/// optimizer of the request, from the start of its parameters; the first ask is the
+/// simulations of its conditions at the start.
+fn fit_open(input: &[u8]) -> Result<String, String> {
+    let input: FitOpen =
+        serde_json::from_slice(input).map_err(|err| failure("TypeError", err.to_string(), &[]))?;
+    let definition = sbmlsim_fit::definition(&input.request).map_err(fit_failure)?;
+    let opening = Opening::new(definition, &input.models).map_err(fit_failure)?;
+    let asking = Asking::open(opening, input.request.optimizer.clone());
+    let fit = FITS.with(|fits| {
+        let mut fits = fits.borrow_mut();
+        fits.push(Some(asking));
+        fits.len() - 1
+    });
+    Ok(json!({ "fit": fit }).to_string())
+}
+
+/// What a fit needs next and the values of a question of the host, see the module.
+fn fit_ask(fit: usize) -> Result<(String, Vec<u8>), String> {
+    with_fit(fit, |asking| {
+        let mut values = Vec::new();
+        let answer = match asking.ask().map_err(fit_failure)? {
+            Ask::Simulate(simulations) => {
+                let requests: Vec<Value> = simulations
+                    .into_iter()
+                    .map(|simulation| {
+                        json!({"model": simulation.model, "request": simulation.request})
+                    })
+                    .collect();
+                json!({ "simulate": requests })
+            }
+            Ask::Observe(question) => {
+                json!({ "observe": crate::host::question_json(&question, &mut values) })
+            }
+            Ask::Done(fit) => json!({
+                "done": {
+                    "x": fit.values.iter().copied().map(number).collect::<Vec<_>>(),
+                    "cost": number(fit.cost),
+                    "residuals": fit.residuals.iter().copied().map(number).collect::<Vec<Value>>(),
+                    "iterations": fit.iterations,
+                    "evaluations": fit.evaluations,
+                    "jacobians": fit.jacobians,
+                    "status": fit.status,
+                }
+            }),
+        };
+        Ok((answer.to_string(), values))
+    })
+}
+
+/// A number of an answer, a text where JSON has none.
+fn number(x: f64) -> Value {
+    if x.is_finite() {
+        json!(x)
+    } else if x.is_nan() {
+        json!("NaN")
+    } else if x > 0.0 {
+        json!("inf")
+    } else {
+        json!("-inf")
+    }
+}
+
+/// Takes the results of the simulations of the last [`fit_ask`].
+fn fit_tell(fit: usize, input: &[u8], values: &[u8]) -> Result<String, String> {
+    let input: FitTell =
+        serde_json::from_slice(input).map_err(|err| failure("TypeError", err.to_string(), &[]))?;
+    let results = engine_results(tables(input.results, values).map_err(fit_failure)?);
+    with_fit(fit, |asking| {
+        asking.tell(results).map_err(fit_failure)?;
+        Ok(String::new())
+    })
+}
+
+/// Takes the answer of the host to the question of the last [`fit_ask`], as `scan_observed`
+/// takes it.
+fn fit_observed(fit: usize, input: &[u8], values: &[u8]) -> Result<String, String> {
+    let answer = crate::host::observed_of(input, values).map_err(fit_failure)?;
+    with_fit(fit, |asking| {
+        asking.tell_observed(answer).map_err(fit_failure)?;
+        Ok(String::new())
+    })
+}
+
 /// Writes an answer of the module into the four words at `out`.
 ///
 /// # Safety
@@ -253,4 +403,96 @@ pub unsafe extern "C" fn fitproblem_plans(input: *const u8, len: usize, out: *mu
 pub unsafe extern "C" fn fitproblem_compile(input: *const u8, len: usize, out: *mut usize) -> u32 {
     // SAFETY: the buffers are the caller's, as documented
     unsafe { deliver(compile(bytes(input, len)), out) }
+}
+
+/// [`fit_open`] of the C ABI.
+///
+/// # Safety
+///
+/// `input` is a buffer of [`crate::allocate`] of its length, `out` four words of the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fitproblem_fit_open(input: *const u8, len: usize, out: *mut usize) -> u32 {
+    // SAFETY: the buffers are the caller's, as documented
+    unsafe { deliver(fit_open(bytes(input, len)).map(|t| (t, Vec::new())), out) }
+}
+
+/// [`fit_ask`] of the C ABI.
+///
+/// # Safety
+///
+/// `out` is four words of the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fitproblem_fit_ask(fit: usize, out: *mut usize) -> u32 {
+    // SAFETY: the buffers are the caller's, as documented
+    unsafe { deliver(fit_ask(fit), out) }
+}
+
+/// [`fit_tell`] of the C ABI: the JSON of the results and the bytes of the values of their
+/// tables.
+///
+/// # Safety
+///
+/// `input` and `values` are buffers of [`crate::allocate`] of their lengths, `out` four words
+/// of the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fitproblem_fit_tell(
+    fit: usize,
+    input: *const u8,
+    len: usize,
+    values: *const u8,
+    values_len: usize,
+    out: *mut usize,
+) -> u32 {
+    // SAFETY: the buffers are the caller's, as documented
+    unsafe {
+        deliver(
+            fit_tell(fit, bytes(input, len), bytes(values, values_len)).map(|t| (t, Vec::new())),
+            out,
+        )
+    }
+}
+
+/// [`fit_observed`] of the C ABI: the JSON of the answer and the bytes of its values.
+///
+/// # Safety
+///
+/// `input` and `values` are buffers of [`crate::allocate`] of their lengths, `out` four words
+/// of the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fitproblem_fit_observed(
+    fit: usize,
+    input: *const u8,
+    len: usize,
+    values: *const u8,
+    values_len: usize,
+    out: *mut usize,
+) -> u32 {
+    // SAFETY: the buffers are the caller's, as documented
+    unsafe {
+        deliver(
+            fit_observed(fit, bytes(input, len), bytes(values, values_len))
+                .map(|t| (t, Vec::new())),
+            out,
+        )
+    }
+}
+
+/// Stops a fit at its next step: its next ask gives the best point it reached; a handle of no
+/// open fit is ignored.
+#[unsafe(no_mangle)]
+pub extern "C" fn fitproblem_fit_stop(fit: usize) {
+    let _ = with_fit(fit, |asking| {
+        asking.stop();
+        Ok(())
+    });
+}
+
+/// Drops a fit; a handle of none is ignored.
+#[unsafe(no_mangle)]
+pub extern "C" fn fitproblem_fit_close(fit: usize) {
+    FITS.with(|fits| {
+        if let Some(slot) = fits.borrow_mut().get_mut(fit) {
+            *slot = None;
+        }
+    });
 }

@@ -1,5 +1,6 @@
 //! The round of the observables of the host (sbmlsim's `Custom` observables): the native time
-//! and columns of every point which they read, and the values the host computes of them.
+//! and columns of every point which they read, and the values the host computes of them; the
+//! round of a scan (`sbmlsim-scan`) and of a fit (`sbmlsim-fit`), in the same shapes.
 //!
 //! A host observable is a function of the host, `function(time, values)`, which sbmlsim calls
 //! once per point with the finite time points of the simulation (the steady state after the
