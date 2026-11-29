@@ -30,6 +30,25 @@ import { answerNumber, askTell, callHandle, callJson, documentInput } from "./ca
 export const FITPROBLEM_CONTRACT = "fitproblem/1";
 
 /**
+ * The statuses of a run of a fit which converged, scipy's `success` (`sbmlsim_core.FIT_CONVERGED`
+ * of python, `sbmlsim_fit::CONVERGED`): the trust region at its `gtol`, `ftol`, `xtol` or both of
+ * the latter, and a differential evolution whose population converged.
+ */
+export const FIT_CONVERGED = Object.freeze([
+  "SolverConverged",
+  "RelativeCostTolerance",
+  "RelativeParamTolerance",
+  "RelativeCostAndParamTolerance",
+  "PopulationConverged",
+]);
+
+/**
+ * The status of a run of a fit which failed with an error of its own, its `message` the error
+ * (`sbmlsim_core.FIT_FAILED_RUN` of python, `sbmlsim_fit::FAILED_RUN`).
+ */
+export const FIT_FAILED_RUN = "Failed";
+
+/**
  * A document which cannot be planned: `kind` is `document`, `model`, `gap` or `unsupported` (see
  * `sbmlsim_core.FitProblemError`), and `gaps` the `[code, message]` of every gap of a problem
  * the engine does not fit, empty for the other kinds; `TypeError` is the kind of an input of

@@ -224,6 +224,8 @@ def test_every_name_has_its_counterpart_of_javascript() -> None:
         (ROOT / "js" / "test" / "fixtures" / "fitproblem_names.json").read_text()
     )
     assert sorted(names["names"]) == sorted(fitproblem.__all__)
+    for name, constant in names["constants"].items():
+        assert getattr(sbmlsim_core, name) == constant["value"], name
 
 
 def test_a_number_which_is_not_finite_is_a_float() -> None:
@@ -668,6 +670,88 @@ def test_a_column_of_infinities_is_a_column_of_numbers() -> None:
     assert answer["fit_settings"]["residual"] == "ABSOLUTE"
 
 
+def _unclassified(value: Any, path: str, under_numbers: bool = False) -> list[str]:
+    """The fields and columns of a raw answer of the core which hold floats or the texts of
+    numbers which are not finite but which the binding does not read as numbers."""
+    found = []
+    if isinstance(value, dict):
+        if "columns" in value and "rows" in value:
+            for c, name in enumerate(value["columns"]):
+                column = [row[c] for row in value["rows"]]
+                numbers = any(
+                    isinstance(v, float) or v in fitproblem._ANSWER_TEXTS
+                    for v in column
+                )
+                if numbers and not fitproblem._numeric_column(str(name)):
+                    found.append(f"{path}.{name}")
+            return found
+        for key, item in value.items():
+            found += _unclassified(
+                item,
+                f"{path}.{key}",
+                under_numbers or key in fitproblem._ANSWER_NUMBERS,
+            )
+        return found
+    if isinstance(value, list):
+        for k, item in enumerate(value):
+            found += _unclassified(item, f"{path}[{k}]", under_numbers)
+        return found
+    floats = isinstance(value, float) or (
+        isinstance(value, str) and value in fitproblem._ANSWER_TEXTS
+    )
+    return [path] if floats and not under_numbers else []
+
+
+def test_every_number_the_core_answers_is_read_as_a_number(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the binding decides by names which fields and columns hold numbers; every field and every
+    # column of the analyses of the fixtures which holds a float, or the text of a number which
+    # is not finite, is one of them, so a numeric field the core adds is not read as a text
+    raw: list[Any] = []
+    answer_of = fitproblem._answer
+
+    def recording(value: Any, key: str | None = None) -> Any:
+        if key is None:
+            raw.append(value)
+        return answer_of(value, key)
+
+    monkeypatch.setattr(fitproblem, "_answer", recording)
+    for name in ("toy_decay", "posterior_correlated", "likelihood_gsd"):
+        record = _record(name)
+        document = record["problem"]["problem"]
+        recorded = record["analyses"]
+        values = {
+            p["id"]: recorded["parameter_set"][p["id"]] for p in document["parameters"]
+        }
+        fitproblem.analyses(
+            document,
+            _models(record),
+            {
+                "parameter_set": {"sid": "recorded", "values": values},
+                "fisher": {},
+                "posterior": {},
+                "metrics": True,
+                "profile": {"settings": {"max_points": 3}, "pids": []},
+            },
+            threads=2,
+        )
+    checks = json.loads((FIXTURES / "analyses" / "predictive_check.json").read_text())
+    for check in checks["checks"]:
+        if check["case"] in ("toy_decay", "likelihood_gsd"):
+            record = _record(check["case"])
+            fitproblem.predictive_check(
+                record["problem"]["problem"],
+                _models(record),
+                check["parameters"],
+                check["variability"],
+                **check["options"],
+            )
+    assert len(raw) >= 5
+    found = [f for k, answer in enumerate(raw) for f in _unclassified(answer, f"[{k}]")]
+    assert not found, "\n".join(found)
+
+
 #: the rate of the toy model as loaded, which the hybridization of `gap_derived` scales
 TOY_RATE = 0.2
 
@@ -902,6 +986,35 @@ def test_a_fit_of_a_document_is_interrupted_with_the_runs_which_finished() -> No
     assert 1 <= len(runs) < size
 
 
+def test_a_fit_of_a_document_is_interrupted_by_a_signal_while_it_runs() -> None:
+    """A Ctrl-C which arrives while the fit runs, outside of any callback, stops it.
+
+    The interrupt is raised from another thread while the caller waits for the fit, so it is
+    the check of the signals of the loop which waits that sees it, and not the interpreter in a
+    callback: 100000 runs take about 30 s, the interrupted fit a fraction of a second.
+    """
+    import _thread
+    import threading
+    import time
+
+    record = _record("toy_decay")
+    timer = threading.Timer(0.2, _thread.interrupt_main)
+    began = time.perf_counter()
+    timer.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            fitproblem.fit(
+                record["problem"]["problem"],
+                _models(record),
+                seed=1234,
+                size=100000,
+                threads=1,
+            )
+    finally:
+        timer.cancel()
+    assert time.perf_counter() - began < 10.0
+
+
 def test_the_analyses_and_the_fit_of_a_document_problem() -> None:
     """The analyses on the handle are the ones of `analyses`; the fit is the one of `fit`."""
     record = _record("toy_decay")
@@ -946,7 +1059,9 @@ def test_the_runs_of_some_indices_of_a_document_problem() -> None:
 
 def test_the_options_of_a_fit_are_checked_without_a_document() -> None:
     """`check_options` refuses an argument the engine does not run by its name."""
-    fitproblem.check_options({"seed": 1, "arguments": {"x_scale": "jac", "max_nfev": 5}})
+    fitproblem.check_options(
+        {"seed": 1, "arguments": {"x_scale": "jac", "max_nfev": 5}}
+    )
     fitproblem.check_options(
         {"seed": 1, "algorithm": "DIFFERENTIAL_EVOLUTION", "arguments": {"maxiter": 2}}
     )

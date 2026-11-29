@@ -22,7 +22,7 @@
 // Plain ECMAScript without dependencies and without APIs of Node.
 
 import { askTell, callJson, documentInput, drawSeed } from "./calls.mjs";
-import { FitProblemError, build, fitRequest } from "./fitproblem.mjs";
+import { FIT_FAILED_RUN, FitProblemError, build, fitRequest } from "./fitproblem.mjs";
 
 /** The error of a call which failed. */
 function fail(json) {
@@ -160,7 +160,9 @@ export async function predictiveCheck(document, models, parameters, variability,
  * models, {fit: {seed, ...options}})` from the starts of the seed (`fitRequest` of
  * `fitproblem.mjs`), and the analyses of `identifiability` (a request of `analyses` without a
  * parameter set) at the best run, the parameter set `fit`, into `identifiability`; what they
- * refuse is refused before the first start runs.
+ * refuse is refused before the first start runs. A fit whose every run failed has no optimum to
+ * analyse: its answer keeps its runs, with `identifiability` `null` and the refusal of the
+ * analyses as `identifiability_error`.
  *
  * @param {object|string} document the document `fitproblem/1` or its JSON text
  * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
@@ -186,13 +188,15 @@ export async function fit(document, models, options = {}) {
     signal,
   });
   if (identifiability === undefined) return done;
-  if (done.status === "Failed") {
-    // a fit whose every run failed has no optimum to analyse, as natively
+  if (done.status === FIT_FAILED_RUN) {
+    // a fit whose every run failed has no optimum to analyse, as natively: its runs are the
+    // answer, with the refusal of the analyses in place of them
     const first = done.runs[0];
-    throw new FitProblemError(
-      "analysis",
-      `The analyses of the optimum of the fit: every run of the fit failed, ${first?.message ?? "Failed"}`,
-    );
+    return {
+      ...done,
+      identifiability: null,
+      identifiability_error: `The analyses of the optimum of the fit: every run of the fit failed, ${first?.message ?? FIT_FAILED_RUN}`,
+    };
   }
   const handle = open(compiler, document, models, identifiability, done.x);
   return { ...done, identifiability: await run(compiler, handle, { simulate, observe }) };

@@ -1,5 +1,5 @@
 {
-  "_comment": "The names of `sbmlsim_core.fitproblem.__all__` and their counterparts of `js/fitproblem.mjs` and `js/fit.mjs`, `null` where JavaScript has none, with the reason, and the exports of JavaScript which python has none of (`javascript`), with the reason; a name means the same in both. `python/tests/test_fitproblem.py` holds the keys of `names` to `__all__`, `js/test/fitproblem.test.mjs` the values of `names` and the keys of `javascript` to the exports of the two modules.",
+  "_comment": "The names of `sbmlsim_core.fitproblem.__all__` and their counterparts of `js/fitproblem.mjs` and `js/fit.mjs`, `null` where JavaScript has none, with the reason, and the exports of JavaScript which python has none of (`javascript`), with the reason; a name means the same in both. `constants` are the names of the top level of `sbmlsim_core` the answers of a fit read, by their counterparts of `js/fitproblem.mjs` and their values. `python/tests/test_fitproblem.py` holds the keys and the values of `constants` to `sbmlsim_core`, the keys of `names` to `__all__`, `js/test/fitproblem.test.mjs` the values of `names`, the keys of `javascript` and the counterparts of `constants` with their values to the exports of the two modules.",
   "names": {
     "analyses": "analyses",
     "build": "build",
@@ -30,5 +30,21 @@
   },
   "javascript": {
     "fitRequest": "the fit of a request `fit/1` ask/tell, which python runs natively with `sbmlsim_core.fit_models` of the loaded models of `loaded_models`"
+  },
+  "constants": {
+    "FIT_CONVERGED": {
+      "javascript": "FIT_CONVERGED",
+      "value": [
+        "SolverConverged",
+        "RelativeCostTolerance",
+        "RelativeParamTolerance",
+        "RelativeCostAndParamTolerance",
+        "PopulationConverged"
+      ]
+    },
+    "FIT_FAILED_RUN": {
+      "javascript": "FIT_FAILED_RUN",
+      "value": "Failed"
+    }
   }
 }

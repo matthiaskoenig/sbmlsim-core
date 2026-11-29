@@ -216,10 +216,17 @@ test("a document of another contract is refused", async () => {
 });
 
 test("every name of python is an export of the module or has the reason it is none", () => {
-  const { names, absent, javascript } = JSON.parse(
+  const { names, absent, javascript, constants } = JSON.parse(
     readFileSync(path.join(ROOT, "js", "test", "fixtures", "fitproblem_names.json"), "utf8"),
   );
-  const exported = [...Object.values(names).filter((name) => name !== null), ...Object.keys(javascript)];
+  const exported = [
+    ...Object.values(names).filter((name) => name !== null),
+    ...Object.keys(javascript),
+    ...Object.values(constants).map((constant) => constant.javascript),
+  ];
+  for (const constant of Object.values(constants)) {
+    assert.deepEqual(fitproblemModule[constant.javascript], constant.value, constant.javascript);
+  }
   const modules = [...Object.keys(fitproblemModule), ...Object.keys(fitModule)];
   assert.deepEqual([...new Set(modules)].sort(), [...exported].sort());
   const none = Object.keys(names).filter((name) => names[name] === null);
@@ -363,6 +370,22 @@ test("a run whose host throws fails alone in the fit of a page, as natively", as
     assert.equal(none.cost, Infinity);
     assert.deepEqual(none.x, [3.2]);
     assert.ok(none.runs.every((run) => run.status === "Failed" && /always/.test(run.message)));
+    // the fit of the document of such runs with analyses of its optimum answers its runs, with the
+    // refusal of the analyses in place of them, and does not throw them away
+    const analysed = await fitModule.fit(document, given, {
+      ...options,
+      simulate: (simulations) => simulate(simulations),
+      observe: throwing,
+      seed: 3,
+      size: 2,
+      arguments: { max_nfev: 3 },
+      identifiability: { fisher: {} },
+    });
+    assert.equal(analysed.status, fitproblemModule.FIT_FAILED_RUN);
+    assert.equal(analysed.runs.length, 2);
+    assert.ok(analysed.runs.every((run) => run.status === fitproblemModule.FIT_FAILED_RUN));
+    assert.equal(analysed.identifiability, null);
+    assert.match(analysed.identifiability_error, /every run of the fit failed, .*always/);
     // a host which throws while the fit opens fails the fit, with its error
     const brokenOpening = async () => {
       throw new TypeError("the simulation of the page threw");
