@@ -161,7 +161,7 @@ def test_no_point_is_no_row():
     [
         ({"d": 0, "degree": 2}, "at least one input, not 0"),
         ({"d": 2, "degree": -1}, "must not be negative, not -1"),
-        ({"d": 2, "degree": 2, "q": 0.0}, r"q must be in \(0, 1\], not 0"),
+        ({"d": 2, "degree": 2, "q": 0.0}, r"q must be in \(0, 1\], not 0\.0\.$"),
         ({"d": 2, "degree": 2, "q": 1.5}, r"q must be in \(0, 1\], not 1.5"),
         ({"d": 2, "degree": 2, "max_interaction": 0}, "at least 1, not 0"),
         ({"d": 22, "degree": 5}, "more than 20000 terms"),

@@ -50,8 +50,12 @@ pub enum ChaosError {
     /// A basis of no input.
     #[error("The basis needs at least one input, not {0}.")]
     Inputs(usize),
-    /// An exponent of the hyperbolic truncation outside of `(0, 1]`.
-    #[error("The hyperbolic truncation q must be in (0, 1], not {0}.")]
+    /// An exponent of the hyperbolic truncation outside of `(0, 1]`, written as python
+    /// writes a float (`0.0`, `nan`).
+    #[error(
+        "The hyperbolic truncation q must be in (0, 1], not {}.",
+        sbmlsim_stats::python::python_repr(*.0)
+    )]
     Truncation(f64),
     /// A cap on the interaction of no input.
     #[error("The interaction order must be at least 1, not {0}.")]
@@ -533,6 +537,15 @@ mod tests {
         assert_eq!(expansion(0, 2, 1.0, None), Err(ChaosError::Inputs(0)));
         assert_eq!(expansion(2, 2, 0.0, None), Err(ChaosError::Truncation(0.0)));
         assert_eq!(expansion(2, 2, 1.5, None), Err(ChaosError::Truncation(1.5)));
+        // the value as python writes a float, the message of sbmlsim
+        assert_eq!(
+            ChaosError::Truncation(0.0).to_string(),
+            "The hyperbolic truncation q must be in (0, 1], not 0.0."
+        );
+        assert_eq!(
+            ChaosError::Truncation(f64::NAN).to_string(),
+            "The hyperbolic truncation q must be in (0, 1], not nan."
+        );
         assert!(matches!(
             expansion(2, 2, f64::NAN, None),
             Err(ChaosError::Truncation(_))
