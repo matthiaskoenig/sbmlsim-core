@@ -1,0 +1,260 @@
+//! The residuals of points of a problem whose simulations a host runs, ask/tell: what an
+//! analysis of a page evaluates, which is no optimizer and asks for residuals only.
+//!
+//! [`Telling::residuals`] answers the residuals of points the host told and notes the others,
+//! [`Telling::ask`] asks for the simulations of the noted points (first the simulations of the
+//! conditions at the start, against which the definition is resolved), and [`Telling::tell`]
+//! takes their tables. The residuals of a point are the ones [`crate::Problem::residuals`]
+//! computes from the same tables, through the loss of the problem; every told point is kept, so
+//! a caller which runs its arithmetic again from its start after a tell asks for no simulation
+//! twice.
+
+use std::collections::HashMap;
+
+use sbmlsim_abi::{EngineError, HostObservables, HostObserved, SimulationResult};
+
+use crate::ask::Ask;
+use crate::problem::{FitError, Opening, Problem, Simulation};
+
+/// A point as a key: the bits of its values.
+fn key(x: &[f64]) -> Vec<u64> {
+    x.iter().map(|value| value.to_bits()).collect()
+}
+
+/// An evaluation whose simulations were told: the values of its varying targets and the outputs
+/// of its conditions.
+type ToldEvaluation = (Vec<f64>, Vec<Option<Vec<f64>>>);
+
+/// The points whose simulations were told and wait for the answer of the host to their
+/// question: the points, the values of their varying targets and the outputs of their
+/// conditions, and the question.
+struct Observing {
+    points: Vec<Vec<f64>>,
+    evaluations: Vec<ToldEvaluation>,
+    question: HostObservables,
+}
+
+/// The residuals of points of a problem told by a host, see the module.
+pub struct Telling {
+    /// The definition, which the tables of its conditions at the start resolve.
+    opening: Option<Box<Opening>>,
+    /// The problem, once the definition is resolved.
+    problem: Option<Problem>,
+    told: HashMap<Vec<u64>, Vec<f64>>,
+    /// The points a call of [`Telling::residuals`] missed, each once, in the order of the calls.
+    missed: Vec<Vec<f64>>,
+    /// The simulations of the last ask and the values of the varying targets of each of them.
+    asked: Vec<Simulation>,
+    asked_at: Vec<Vec<u64>>,
+    /// The points the simulations of the last ask are for.
+    wanted: Vec<Vec<f64>>,
+    observing: Option<Observing>,
+}
+
+impl std::fmt::Debug for Telling {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Telling")
+            .field("told", &self.told.len())
+            .field("missed", &self.missed.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Telling {
+    /// The evaluations of a definition which is still to be resolved, see the module.
+    #[must_use]
+    pub fn new(opening: Opening) -> Telling {
+        Telling {
+            opening: Some(Box::new(opening)),
+            problem: None,
+            told: HashMap::new(),
+            missed: Vec::new(),
+            asked: Vec::new(),
+            asked_at: Vec::new(),
+            wanted: Vec::new(),
+            observing: None,
+        }
+    }
+
+    /// The residuals of points, in their order, when the host told every one of them; `None`
+    /// otherwise, the points it has not told noted for the next ask.
+    pub fn residuals(&mut self, points: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
+        let mut found = Vec::with_capacity(points.len());
+        for point in points {
+            match self.told.get(&key(point)) {
+                Some(residuals) => found.push(residuals.clone()),
+                None => {
+                    if !self.missed.contains(point) {
+                        self.missed.push(point.clone());
+                    }
+                }
+            }
+        }
+        (found.len() == points.len()).then_some(found)
+    }
+
+    /// Whether a call of [`Telling::residuals`] missed points, or an ask waits for its tell.
+    #[must_use]
+    pub fn missing(&self) -> bool {
+        !self.missed.is_empty() || !self.asked.is_empty() || self.observing.is_some()
+    }
+
+    /// What the host is asked for: the simulations of the conditions at the start, then the
+    /// simulations of the points the calls missed, or the observables of the host of the
+    /// simulations told last; `None` when nothing is missed.
+    #[must_use]
+    pub fn ask(&mut self) -> Option<Ask> {
+        if let Some(observing) = &self.observing {
+            return Some(Ask::Observe(observing.question.clone()));
+        }
+        if !self.asked.is_empty() {
+            return Some(Ask::Simulate(self.asked.clone()));
+        }
+        if self.missed.is_empty() {
+            return None;
+        }
+        match (&self.opening, &self.problem) {
+            (Some(opening), _) => {
+                self.asked = opening.simulations();
+                self.asked_at = Vec::new();
+                Some(Ask::Simulate(self.asked.clone()))
+            }
+            (None, None) => None,
+            (None, Some(problem)) => {
+                let wanted = std::mem::take(&mut self.missed);
+                let mut seen: HashMap<(usize, Vec<u64>), ()> = HashMap::new();
+                let mut asked = Vec::new();
+                let mut asked_at = Vec::new();
+                for point in &wanted {
+                    let values = problem.values(point);
+                    let at = key(&values);
+                    for condition in 0..problem.n_conditions() {
+                        if seen.insert((condition, at.clone()), ()).is_none() {
+                            asked.push(problem.simulation(condition, &values));
+                            asked_at.push(at.clone());
+                        }
+                    }
+                }
+                self.wanted = wanted;
+                self.asked = asked;
+                self.asked_at = asked_at;
+                Some(Ask::Simulate(self.asked.clone()))
+            }
+        }
+    }
+
+    /// Takes the results of the simulations of the last ask, in its order: the table of a
+    /// simulation, or the error of the engine which failed it (a failed integration is a point
+    /// whose residuals are [`crate::FAILED_RESIDUAL`], as on the batch).
+    ///
+    /// # Errors
+    ///
+    /// Results which are not one per simulation of the last ask, a failure of the engine which
+    /// is no failed integration, and a table at the start which does not resolve the definition.
+    pub fn tell(
+        &mut self,
+        results: Vec<Result<SimulationResult, EngineError>>,
+    ) -> Result<(), FitError> {
+        if results.len() != self.asked.len() {
+            return Err(FitError::Request(format!(
+                "asked for {} simulations and was told {} results",
+                self.asked.len(),
+                results.len()
+            )));
+        }
+        let asked = std::mem::take(&mut self.asked);
+        let asked_at = std::mem::take(&mut self.asked_at);
+        if let Some(opening) = self.opening.take() {
+            let mut tables = Vec::with_capacity(results.len());
+            for (simulation, result) in asked.iter().zip(results) {
+                tables.push(result.map_err(|err| FitError::Condition {
+                    at: simulation.condition,
+                    message: format!("cannot be simulated at the start of the analysis: {err}"),
+                })?);
+            }
+            self.problem = Some(opening.resolve(&tables)?);
+            return Ok(());
+        }
+        let Some(problem) = &self.problem else {
+            return Err(FitError::Request("has no problem to tell".to_string()));
+        };
+        let mut outputs: HashMap<(usize, Vec<u64>), Option<Vec<f64>>> = HashMap::new();
+        for ((simulation, at), result) in asked.iter().zip(asked_at).zip(results) {
+            let output = match result {
+                Ok(table) => Some(problem.output_of(simulation.condition, &table)?),
+                Err(EngineError::Integration { .. }) => None,
+                Err(err) => return Err(FitError::Engine(err)),
+            };
+            outputs.insert((simulation.condition, at), output);
+        }
+        let points = std::mem::take(&mut self.wanted);
+        let mut evaluations = Vec::with_capacity(points.len());
+        for point in &points {
+            let values = problem.values(point);
+            let k = key(&values);
+            let mut of = Vec::with_capacity(problem.n_conditions());
+            for condition in 0..problem.n_conditions() {
+                of.push(
+                    outputs
+                        .get(&(condition, k.clone()))
+                        .cloned()
+                        .ok_or_else(|| {
+                            FitError::Request("was not told a simulation it asked for".into())
+                        })?,
+                );
+            }
+            evaluations.push((values, of));
+        }
+        let borrowed: Vec<&[Option<Vec<f64>>]> =
+            evaluations.iter().map(|(_, o)| o.as_slice()).collect();
+        if let Some(question) = problem.host_question(&borrowed) {
+            self.observing = Some(Observing {
+                points,
+                evaluations,
+                question,
+            });
+            return Ok(());
+        }
+        self.complete(&points, &evaluations, None);
+        Ok(())
+    }
+
+    /// Takes the answer of the host to the question of the last ask ([`Ask::Observe`]).
+    ///
+    /// # Errors
+    ///
+    /// No question was asked.
+    pub fn tell_observed(&mut self, answer: HostObserved) -> Result<(), FitError> {
+        let Some(observing) = self.observing.take() else {
+            return Err(FitError::Request(
+                "asked for no observables of the host: ask() before tell_observed()".to_string(),
+            ));
+        };
+        self.complete(
+            &observing.points,
+            &observing.evaluations,
+            Some((&observing.question, &answer)),
+        );
+        Ok(())
+    }
+
+    /// Keeps the residuals of the told points, through the loss of the problem.
+    fn complete(
+        &mut self,
+        points: &[Vec<f64>],
+        evaluations: &[ToldEvaluation],
+        answered: Option<(&HostObservables, &HostObserved)>,
+    ) {
+        let Some(problem) = &self.problem else {
+            return;
+        };
+        for (e, (point, (values, outputs))) in points.iter().zip(evaluations).enumerate() {
+            let mut residuals = problem.residuals_of(values, outputs);
+            if let Some((question, answer)) = answered {
+                problem.write_host(&mut residuals, e, outputs, question, answer);
+            }
+            problem.through_loss(&mut residuals);
+            self.told.insert(key(point), residuals);
+        }
+    }
+}

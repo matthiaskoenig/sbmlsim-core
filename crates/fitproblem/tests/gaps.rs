@@ -743,3 +743,36 @@ fn a_differential_evolution_of_an_infinite_bound_is_refused_when_it_is_built() {
     );
     assert_eq!(reported.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
+
+#[test]
+fn a_fisher_information_of_a_problem_without_a_jacobian_of_the_engine_is_refused_before_a_start() {
+    // an interpolation over another column on the steps of the integrator has no jacobian of the
+    // engine: a fit which asks for the Fisher information of its optimum is refused before a
+    // start runs, and not after every start ran
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use support::engine::{loaded, observe};
+    let case = Case::read("gap_observable_x");
+    let built = build(&case.document(), &case.models()).unwrap();
+    let mut request = built.cost.request.clone();
+    request.optimizer.max_iterations = 3;
+    request.identifiability = Some(sbmlsim_fit::Identifiability {
+        profiles: false,
+        ..sbmlsim_fit::Identifiability::default()
+    });
+    let runs = AtomicUsize::new(0);
+    let counted = |_: usize, _: &sbmlsim_fit::RunAnswer| {
+        runs.fetch_add(1, Ordering::Relaxed);
+    };
+    let err = sbmlsim_fit::fit_reporting_models_observed(
+        &request,
+        loaded(&built.cost),
+        Some(1),
+        &sbmlsim_fit::Stop::new(),
+        Some(&counted),
+        Some(std::sync::Arc::new(observe)),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("no jacobian of the engine"), "{err}");
+    assert_eq!(runs.load(Ordering::Relaxed), 0);
+}

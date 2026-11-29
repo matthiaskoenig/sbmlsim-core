@@ -288,8 +288,18 @@ pub fn fit_reporting_models_observed(
 ) -> Result<FitAnswer, FitError> {
     let problem = problem_of_models_observed(request, models, threads, observe)?;
     let starts = starts_of(request, &problem)?;
-    // the optimizer of the request is refused before a run starts
+    // the optimizer of the request is refused before a run starts, and so is a Fisher
+    // information of a problem which has no jacobian of the engine, which every run would
+    // otherwise compute before the analysis refuses it
     crate::optimize::check(&request.optimizer, &problem)?;
+    if request.identifiability.as_ref().is_some_and(|a| a.fisher)
+        && let Some(refused) = problem.refused_jacobian()
+    {
+        return Err(FitError::Request(format!(
+            "asks for the Fisher information of its optimum, and its problem has no jacobian of \
+             the engine: {refused}"
+        )));
+    }
     let began = std::time::Instant::now();
     // the starts do not depend on each other, so they run next to each other on the pool of
     // the batch: a start whose evaluation fans fewer conditions out than the pool has threads

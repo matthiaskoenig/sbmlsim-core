@@ -67,6 +67,7 @@ mod reduction;
 mod request;
 mod scaling;
 mod svd;
+mod told;
 mod trf;
 mod walk;
 
@@ -100,5 +101,6 @@ pub use request::{
     PriorRequest, TermRequest,
 };
 pub use scaling::XScale;
+pub use told::Telling;
 pub use trf::CONVERGED;
 pub use walk::{DELTA_95, Walk};
