@@ -21,7 +21,7 @@
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 
-import { askTell, callJson, documentInput } from "./calls.mjs";
+import { askTell, callJson, documentInput, drawSeed } from "./calls.mjs";
 import { FitProblemError, build, fitRequest } from "./fitproblem.mjs";
 
 /** The error of a call which failed. */
@@ -132,13 +132,15 @@ export function profile(document, models, values, options = {}) {
 /**
  * The predictive check of a document at parameter vectors (the values of the parameters in their
  * units, one row per vector), `predictive_check` of python: `variability` is `{factors: {target:
- * distribution}, covariance, between}`, `options` `n_subjects`, `indices`, `quantiles`, `groups`,
- * `seed`, `design` and `studies`.
+ * distribution}, covariance, between}`, `options.n_subjects` (required) the subjects of every
+ * vector (and study), `seed` the seed of the subjects and the groups, drawn without one as sbmlsim
+ * draws one (the answer keeps it), and `indices`, `quantiles`, `groups`, `design` and `studies`.
  *
  * @returns {Promise<object>} the bands of the data points and the coverage
  */
 export async function predictiveCheck(document, models, parameters, variability, options = {}) {
-  const { compiler, simulate, observe, ...rest } = options;
+  const { compiler, simulate, observe, seed = drawSeed(), ...rest } = options;
+  if (!Number.isInteger(rest.n_subjects)) throw new TypeError("a predictive check is given n_subjects");
   const documentObject = typeof document === "string" ? JSON.parse(document) : document;
   const values = Object.fromEntries(documentObject.parameters.map((p, k) => [p.id, parameters[0][k]]));
   const answer = await analyses(
@@ -146,7 +148,7 @@ export async function predictiveCheck(document, models, parameters, variability,
     models,
     {
       parameter_set: parameterSet(values),
-      predictive_check: { parameters, variability, options: rest },
+      predictive_check: { parameters, variability, options: { ...rest, seed } },
     },
     { compiler, simulate, observe },
   );

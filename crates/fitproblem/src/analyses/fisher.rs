@@ -7,6 +7,10 @@
 //! tolerance of the integrator, `cbrt(rtol)` relative to the parameter (`default_step`), never
 //! the fixed step `1e-3` of the differences of an optimizer, which does not follow the
 //! tolerance.
+//!
+//! An evaluation which fails in the engine (an integration of a condition, at the parameter set
+//! or at a point of the differences) is refused: sbmlsim computes the information of the
+//! residuals of a failure of its python, which are no residuals of the engine.
 
 use serde::{Deserialize, Serialize};
 
@@ -249,6 +253,17 @@ pub(crate) fn central_differences(
         steps.push(h);
     }
     let evaluated = analyses.residual_vectors(source, &points)?;
+    if let Some(at) = evaluated.iter().position(|rows| rows.failed) {
+        let document = analyses.document();
+        return Err(Miss::Failed(FitProblemError::analysis(format!(
+            "'{}': the simulations of the point {} of the central differences of the jacobian \
+             failed (an integration of a condition failed), whose residuals are no residuals of \
+             the data.",
+            document.id,
+            at + 1
+        ))));
+    }
+    let evaluated: Vec<Vec<f64>> = evaluated.into_iter().map(|rows| rows.values).collect();
     let mut jacobian = vec![0.0; rows * k];
     for c in 0..k {
         let (plus, minus) = (&evaluated[2 * c], &evaluated[2 * c + 1]);
@@ -275,7 +290,10 @@ pub fn fisher_information(
     let document = analyses.document();
     let values = analyses.values_of(set)?;
     let x = analyses.to_scale(&values);
-    let (residuals, cost, n) = analyses.data_residuals(source, &x)?;
+    let (residuals, cost, n, failed) = analyses.data_residuals(source, &x)?;
+    if failed {
+        return Err(analyses.failed_evaluation("Fisher information", &set.sid));
+    }
     let k = values.len();
     let jacobian = jacobian_of(
         analyses,

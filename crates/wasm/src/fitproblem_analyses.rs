@@ -32,9 +32,7 @@ use std::cell::RefCell;
 use serde::Deserialize;
 use serde_json::json;
 
-use sbmlsim_fitproblem::analyses::{
-    Analyses, AnalysisAsk, AnalysisAsking, JacobianOf, Of, ParameterSet,
-};
+use sbmlsim_fitproblem::analyses::{Analyses, AnalysisAsk, AnalysisAsking, Of, ParameterSet};
 
 use crate::bytes;
 use crate::fitproblem::{deliver, failure, of_error, read};
@@ -83,33 +81,15 @@ fn open(input: &[u8]) -> Result<String, String> {
             .with_variability(&models, &check.variability)
             .map_err(of_error)?;
     }
-    if request
-        .fisher
-        .as_ref()
-        .is_some_and(|f| f.jacobian == JacobianOf::Sensitivities)
-    {
-        return Err(of_error(sbmlsim_fitproblem::FitProblemError::unsupported(
-            format!(
-                "'{}': the jacobian of the Fisher information cannot come from the engine: a page \
-             hands in tables, which carry no forward sensitivities.",
-                document.id
-            ),
-        )));
-    }
-    let set = input.fitted.map(|values| {
-        let factors = sbmlsim_fitproblem::analyses::factors(&document);
-        ParameterSet {
-            sid: "fit".to_string(),
-            values: sbmlsim_scan::Ordered(
-                document
-                    .parameters
-                    .iter()
-                    .zip(values.iter().zip(&factors))
-                    .map(|(p, (value, factor))| (p.id.clone(), value / factor))
-                    .collect(),
-            ),
-        }
-    });
+    // a page hands in tables, which carry no forward sensitivities
+    request
+        .check_with(&analyses, || {
+            Some("a page hands in tables, which carry no forward sensitivities".to_string())
+        })
+        .map_err(of_error)?;
+    let set = input
+        .fitted
+        .map(|values| ParameterSet::of_fitted(&document, &values));
     let asking = AnalysisAsking::new(analyses, request, set).map_err(of_error)?;
     let handle = ANALYSES.with(|analyses| {
         let mut analyses = analyses.borrow_mut();

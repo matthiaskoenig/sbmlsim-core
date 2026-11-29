@@ -8,8 +8,8 @@ mod support;
 
 use sbmlsim_fitproblem::analyses::{
     Analyses, AnalysisRequest, FisherOptions, Miss, Of, ParameterSet, PosteriorOptions,
-    PredictiveOptions, PredictiveRequest, ProfileRequest, ProfileSettings, Source, Variability,
-    run_analyses,
+    PredictiveOptions, PredictiveRequest, ProfileRequest, ProfileSettings, Rows, Source,
+    Variability, run_analyses,
 };
 use sbmlsim_fitproblem::{FitProblem, build};
 use sbmlsim_scan::Ordered;
@@ -53,7 +53,7 @@ impl Plain {
 }
 
 impl Source for Plain {
-    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Miss> {
+    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss> {
         Ok(points
             .iter()
             .map(|point| {
@@ -72,6 +72,10 @@ impl Source for Plain {
                     rows.push(libm::sqrt(1.0 + libm::pow(point[1] - 1.9, 2.0) / 0.09));
                 }
                 rows
+            })
+            .map(|values| Rows {
+                values,
+                failed: false,
             })
             .collect())
     }
@@ -147,10 +151,8 @@ fn answers() -> String {
                 parameters: vec![vec![0.2], vec![0.25]],
                 variability: variability.clone(),
                 options: PredictiveOptions {
-                    n_subjects: 8,
                     groups: 10,
-                    seed: 5,
-                    ..PredictiveOptions::default()
+                    ..PredictiveOptions::new(8, 5)
                 },
             }),
         };

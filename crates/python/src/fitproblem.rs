@@ -323,7 +323,7 @@ pub(crate) fn fitproblem_analyses(
     observe: Option<Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     use sbmlsim_fitproblem::analyses::{
-        Analyses, AnalysisRequest, JacobianOf, Miss, ParameterSet, run_analyses,
+        Analyses, AnalysisRequest, Miss, ParameterSet, run_analyses,
     };
     use sbmlsim_fitproblem::native::Engines;
     let document = document_of(document)?;
@@ -344,32 +344,10 @@ pub(crate) fn fitproblem_analyses(
         }
         let mut engines = Engines::new(&analyses, cost, evaluation, threads, observe);
         if check {
-            request.check(&analyses)?;
-            let required = request
-                .fisher
-                .as_ref()
-                .is_some_and(|f| f.jacobian == JacobianOf::Sensitivities);
-            if required && let Some(refused) = engines.refused_sensitivities() {
-                return Err(FitProblemError::unsupported(format!(
-                    "'{}': the jacobian of the Fisher information cannot come from the engine: \
-                     {refused}.",
-                    document.id
-                )));
-            }
+            request.check_with(&analyses, || engines.refused_sensitivities())?;
             return Ok(String::new());
         }
-        let factors = sbmlsim_fitproblem::analyses::factors(&document);
-        let set = fitted.map(|values| ParameterSet {
-            sid: "fit".to_string(),
-            values: sbmlsim_scan::Ordered(
-                document
-                    .parameters
-                    .iter()
-                    .zip(values.iter().zip(&factors))
-                    .map(|(p, (value, factor))| (p.id.clone(), value / factor))
-                    .collect(),
-            ),
-        });
+        let set = fitted.map(|values| ParameterSet::of_fitted(&document, &values));
         let answer = run_analyses(&analyses, &mut engines, &request, set.as_ref()).map_err(
             |miss| match miss {
                 Miss::Failed(error) => error,

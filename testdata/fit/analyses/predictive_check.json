@@ -4754,6 +4754,181 @@
      ]
     }
    }
+  },
+  {
+   "name": "gsd_groups",
+   "case": "likelihood_gsd",
+   "parameters": [
+    [
+     10.5
+    ]
+   ],
+   "variability": {
+    "factors": {
+     "V": {
+      "type": "LogNormal",
+      "median": null,
+      "cv": 0.25
+     }
+    },
+    "covariance": [],
+    "between": null
+   },
+   "options": {
+    "n_subjects": 16,
+    "groups": 30,
+    "seed": 9,
+    "design": "random"
+   },
+   "result": {
+    "quantiles": [
+     0.05,
+     0.5,
+     0.95
+    ],
+    "n_subjects": 16,
+    "n_vectors": 1,
+    "n_studies": 1,
+    "groups": 30,
+    "seed": 9,
+    "targets": [
+     "V"
+    ],
+    "failed": 0,
+    "points": {
+     "columns": [
+      "index",
+      "experiment",
+      "mapping",
+      "kind",
+      "x",
+      "DV",
+      "N",
+      "statistic",
+      "PRED",
+      "n",
+      "q5",
+      "q50",
+      "q95",
+      "inside"
+     ],
+     "rows": [
+      [
+       0,
+       "GmeanCountStudy",
+       "fm_gmean",
+       "training",
+       4.0,
+       5.657045827835338,
+       6,
+       "gmean",
+       5.131104148375233,
+       30,
+       4.4007254860033065,
+       5.089824323619738,
+       5.810226434071172,
+       true
+      ],
+      [
+       0,
+       "GmeanCountStudy",
+       "fm_gmean",
+       "training",
+       12.0,
+       1.1905924950594937,
+       12,
+       "gmean",
+       1.0799024890543496,
+       30,
+       0.9976715179963742,
+       1.0779862514229064,
+       1.1909320077695922,
+       true
+      ],
+      [
+       0,
+       "GmeanCountStudy",
+       "fm_gmean",
+       "training",
+       20.0,
+       0.24039274029911809,
+       1,
+       "individual",
+       0.21804330016477766,
+       16,
+       0.15698131498278595,
+       0.2255578599427704,
+       0.29336880759933953,
+       true
+      ],
+      [
+       0,
+       "GmeanCountStudy",
+       "fm_gmean",
+       "training",
+       28.0,
+       0.04853450549666023,
+       20,
+       "gmean",
+       0.044022296338347436,
+       30,
+       0.0412334044283664,
+       0.043703516608706416,
+       0.04593298097724626,
+       false
+      ],
+      [
+       0,
+       "GmeanCountStudy",
+       "fm_gmean",
+       "training",
+       36.0,
+       0.009798957977507051,
+       8,
+       "gmean",
+       0.00888798068092838,
+       30,
+       0.007419191173477192,
+       0.00901966735743977,
+       0.010190698562854586,
+       true
+      ],
+      [
+       0,
+       "GmeanCountStudy",
+       "fm_gmean",
+       "training",
+       44.0,
+       0.0019783775761947186,
+       3,
+       "gmean",
+       0.0017944587804442729,
+       30,
+       0.001565298181303403,
+       0.0017992203235389134,
+       0.0021439053632067782,
+       true
+      ]
+     ]
+    },
+    "coverage": 0.8333333333333334,
+    "coverage_by_mapping": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "n",
+      "coverage"
+     ],
+     "rows": [
+      [
+       "GmeanCountStudy",
+       "fm_gmean",
+       6,
+       0.8333333333333334
+      ]
+     ]
+    }
+   }
   }
  ]
 }

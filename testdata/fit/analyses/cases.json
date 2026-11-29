@@ -1,0 +1,1587 @@
+{
+ "format": "case-analyses/1",
+ "cases": [
+  {
+   "case": "nan_data",
+   "parameter_set": {
+    "ke": 0.2
+   },
+   "fisher": {
+    "opid": "nan",
+    "sid": "recorded",
+    "pids": [
+     "ke"
+    ],
+    "values": [
+     0.2
+    ],
+    "scale": "LINEAR",
+    "scales": [
+     "LINEAR"
+    ],
+    "matrix": [
+     [
+      2689805.196483141
+     ]
+    ],
+    "cost": 2.2208797349090898e-12,
+    "n": 3,
+    "alpha": 0.95,
+    "rank_tolerance": 1e-08,
+    "step": 0.0,
+    "jacobian_of": "sensitivities",
+    "units": [
+     "1/hr"
+    ],
+    "targets": [
+     "ke"
+    ],
+    "objective": "least_squares",
+    "inverse": [
+     [
+      3.7177413491039325e-07
+     ]
+    ],
+    "spectrum": [
+     2689805.196483141
+    ]
+   },
+   "posterior": {
+    "opid": "nan",
+    "sid": "recorded",
+    "method": "laplace",
+    "objective": "least_squares",
+    "pids": [
+     "ke"
+    ],
+    "targets": [
+     "ke"
+    ],
+    "values": [
+     0.2
+    ],
+    "units": [
+     "1/hr"
+    ],
+    "scales": [
+     "LINEAR"
+    ],
+    "covariance": [
+     [
+      8.256656421858504e-19
+     ]
+    ],
+    "lower_bounds": [
+     0.01
+    ],
+    "upper_bounds": [
+     1.0
+    ],
+    "n": 3,
+    "sigma2": 2.2208797349090898e-12,
+    "step": 0.0,
+    "problems": []
+   },
+   "metrics": {
+    "datapoints": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "kind",
+      "x",
+      "DV",
+      "PRED",
+      "IPRED",
+      "RES",
+      "IRES",
+      "NRES",
+      "IWRES",
+      "observable",
+      "observation",
+      "DV_SD",
+      "N",
+      "x_unit",
+      "unit"
+     ],
+     "rows": [
+      [
+       "NanStudy",
+       "fm_nan",
+       "training",
+       12.0,
+       88.66040943380983,
+       88.66040943380983,
+       88.66040943380983,
+       0.0,
+       0.0,
+       0.0,
+       -0.0,
+       "Aurine",
+       "timecourse",
+       0.5,
+       null,
+       "hr",
+       "mg"
+      ],
+      [
+       "NanStudy",
+       "fm_nan",
+       "training",
+       24.0,
+       98.97128033766003,
+       98.9712805479859,
+       98.9712805479859,
+       -2.1032586516867013e-07,
+       -2.1032586516867013e-07,
+       -3.344665238770525e-09,
+       -2.0924123674618576e-06,
+       "Aurine",
+       "timecourse",
+       null,
+       null,
+       "hr",
+       "mg"
+      ],
+      [
+       "NanStudy",
+       "fm_nan",
+       "training",
+       48.0,
+       1.0202530872280635,
+       1.02025283761231,
+       1.02025283761231,
+       2.4961575362247856e-07,
+       2.4961575362247856e-07,
+       3.9694648754735025e-09,
+       2.521308277677367e-07,
+       "Aurine",
+       "timecourse",
+       1.0,
+       null,
+       "hr",
+       "mg"
+      ]
+     ]
+    },
+    "mappings": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "kind",
+      "n",
+      "MSE",
+      "RMSE",
+      "NRMSE",
+      "RMSE_w",
+      "R2",
+      "within_2fold",
+      "GMFE",
+      "AFE",
+      "within_1.25fold",
+      "within_1.5fold",
+      "within_1sd",
+      "within_2sd"
+     ],
+     "rows": [
+      [
+       "NanStudy",
+       "fm_nan",
+       "training",
+       3,
+       3.5514998005155844e-14,
+       1.8845423318449455e-07,
+       2.996855961228799e-09,
+       1.216793528064393e-06,
+       1.0,
+       100.0,
+       1.000000082261927,
+       0.9999999191548264,
+       100.0,
+       100.0,
+       100.0,
+       100.0
+      ]
+     ]
+    },
+    "summary": {
+     "columns": [
+      "parameter_set",
+      "kind",
+      "n",
+      "k",
+      "cost",
+      "MSE",
+      "RMSE",
+      "NRMSE",
+      "RMSE_w",
+      "R2",
+      "within_2fold",
+      "AIC",
+      "BIC",
+      "GMFE",
+      "AFE",
+      "within_1.25fold",
+      "within_1.5fold",
+      "within_1sd",
+      "within_2sd"
+     ],
+     "rows": [
+      [
+       "recorded",
+       "training",
+       3,
+       1,
+       2.2208797349090898e-12,
+       3.5514998005155844e-14,
+       1.8845423318449455e-07,
+       2.996855961228799e-09,
+       1.216793528064393e-06,
+       1.0,
+       100.0,
+       -90.90646392588992,
+       -91.80785163722182,
+       1.000000082261927,
+       0.9999999191548264,
+       100.0,
+       100.0,
+       100.0,
+       100.0
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "case": "zero_mapping_weight",
+   "parameter_set": {
+    "ke": 0.2
+   },
+   "fisher": {
+    "opid": "zero",
+    "sid": "recorded",
+    "pids": [
+     "ke"
+    ],
+    "values": [
+     0.2
+    ],
+    "scale": "LINEAR",
+    "scales": [
+     "LINEAR"
+    ],
+    "matrix": [
+     [
+      0.0
+     ]
+    ],
+    "cost": 0.0,
+    "n": 4,
+    "alpha": 0.95,
+    "rank_tolerance": 1e-08,
+    "step": 0.0,
+    "jacobian_of": "sensitivities",
+    "units": [
+     "1/hr"
+    ],
+    "targets": [
+     "ke"
+    ],
+    "objective": "least_squares",
+    "inverse": [
+     [
+      0.0
+     ]
+    ],
+    "spectrum": [
+     0.0
+    ]
+   },
+   "posterior": {
+    "error": {
+     "type": "ValueError",
+     "message": "'zero': the variance of the residuals of the fit of least squares is 0.0 (n=4 data points, k=1 parameters); the posterior is not defined."
+    }
+   },
+   "metrics": {
+    "datapoints": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "kind",
+      "x",
+      "DV",
+      "PRED",
+      "IPRED",
+      "RES",
+      "IRES",
+      "NRES",
+      "IWRES",
+      "observable",
+      "observation",
+      "DV_SD",
+      "N",
+      "x_unit",
+      "unit"
+     ],
+     "rows": [
+      [
+       "ZeroBaselineStudy",
+       "fm_urine",
+       "training",
+       12.0,
+       88.66040943380983,
+       88.66040943380983,
+       88.66040943380983,
+       0.0,
+       0.0,
+       0.0,
+       -0.0,
+       "Aurine",
+       "timecourse",
+       null,
+       null,
+       "hr",
+       "mg"
+      ],
+      [
+       "ZeroBaselineStudy",
+       "fm_urine",
+       "training",
+       24.0,
+       98.97128033766003,
+       98.9712805479859,
+       98.9712805479859,
+       -2.1032586516867013e-07,
+       -2.1032586516867013e-07,
+       -4.437550902312624e-09,
+       -0.0,
+       "Aurine",
+       "timecourse",
+       null,
+       null,
+       "hr",
+       "mg"
+      ],
+      [
+       "ZeroBaselineStudy",
+       "fm_urine",
+       "training",
+       36.0,
+       0.9353946603457878,
+       0.9353946644493363,
+       0.9353946644493363,
+       -4.103548500999921e-09,
+       -4.103548500999921e-09,
+       -8.657853535366466e-11,
+       -0.0,
+       "Aurine",
+       "timecourse",
+       null,
+       null,
+       "hr",
+       "mg"
+      ],
+      [
+       "ZeroBaselineStudy",
+       "fm_urine",
+       "training",
+       48.0,
+       1.0202530872280635,
+       1.020253091698878,
+       1.020253091698878,
+       -4.4708143853711135e-09,
+       -4.4708143853711135e-09,
+       -9.43272782639722e-11,
+       -0.0,
+       "Aurine",
+       "timecourse",
+       null,
+       null,
+       "hr",
+       "mg"
+      ]
+     ]
+    },
+    "mappings": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "kind",
+      "n",
+      "MSE",
+      "RMSE",
+      "NRMSE",
+      "RMSE_w",
+      "R2",
+      "within_2fold",
+      "GMFE",
+      "AFE",
+      "within_1.25fold",
+      "within_1.5fold",
+      "within_1sd",
+      "within_2sd"
+     ],
+     "rows": [
+      [
+       "ZeroBaselineStudy",
+       "fm_urine",
+       "training",
+       4,
+       1.1068449212629526e-14,
+       1.0520669756545696e-07,
+       2.219698824662045e-09,
+       0.0,
+       1.0,
+       100.0,
+       1.0000000027235385,
+       1.0000000027235385,
+       100.0,
+       100.0,
+       null,
+       null
+      ]
+     ]
+    },
+    "summary": {
+     "columns": [
+      "parameter_set",
+      "kind",
+      "n",
+      "k",
+      "cost",
+      "MSE",
+      "RMSE",
+      "NRMSE",
+      "RMSE_w",
+      "R2",
+      "within_2fold",
+      "AIC",
+      "BIC",
+      "GMFE",
+      "AFE",
+      "within_1.25fold",
+      "within_1.5fold",
+      "within_1sd",
+      "within_2sd"
+     ],
+     "rows": [
+      [
+       "recorded",
+       "training",
+       4,
+       1,
+       0.0,
+       1.1068449212629526e-14,
+       1.0520669756545696e-07,
+       2.219698824662045e-09,
+       0.0,
+       1.0,
+       100.0,
+       -126.53871098878761,
+       -127.15241662766772,
+       1.0000000027235385,
+       1.0000000027235385,
+       100.0,
+       100.0,
+       null,
+       null
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "case": "zero_measurement",
+   "parameter_set": {
+    "ke": 0.2
+   },
+   "fisher": {
+    "opid": "zero",
+    "sid": "recorded",
+    "pids": [
+     "ke"
+    ],
+    "values": [
+     0.2
+    ],
+    "scale": "LINEAR",
+    "scales": [
+     "LINEAR"
+    ],
+    "matrix": [
+     [
+      551284.0561946136
+     ]
+    ],
+    "cost": 2.1891128298624205e-11,
+    "n": 4,
+    "alpha": 0.95,
+    "rank_tolerance": 1e-08,
+    "step": 0.0,
+    "jacobian_of": "sensitivities",
+    "units": [
+     "1/hr"
+    ],
+    "targets": [
+     "ke"
+    ],
+    "objective": "least_squares",
+    "inverse": [
+     [
+      1.8139468913771402e-06
+     ]
+    ],
+    "spectrum": [
+     551284.0561946136
+    ]
+   },
+   "posterior": {
+    "opid": "zero",
+    "sid": "recorded",
+    "method": "laplace",
+    "objective": "least_squares",
+    "pids": [
+     "ke"
+    ],
+    "targets": [
+     "ke"
+    ],
+    "values": [
+     0.2
+    ],
+    "units": [
+     "1/hr"
+    ],
+    "scales": [
+     "LINEAR"
+    ],
+    "covariance": [
+     [
+      2.647289608401835e-17
+     ]
+    ],
+    "lower_bounds": [
+     0.01
+    ],
+    "upper_bounds": [
+     1.0
+    ],
+    "n": 4,
+    "sigma2": 1.4594085532416137e-11,
+    "step": 0.0,
+    "problems": []
+   },
+   "metrics": {
+    "datapoints": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "kind",
+      "x",
+      "DV",
+      "PRED",
+      "IPRED",
+      "RES",
+      "IRES",
+      "NRES",
+      "IWRES",
+      "observable",
+      "observation",
+      "DV_SD",
+      "N",
+      "x_unit",
+      "unit"
+     ],
+     "rows": [
+      [
+       "ZeroBaselineStudy",
+       "fm_zero",
+       "training",
+       12.0,
+       0.0,
+       88.66040943380983,
+       88.66040943380983,
+       -88.66040943380983,
+       -88.66040943380983,
+       -3.513845556021883,
+       -0.0,
+       "Aurine",
+       "timecourse",
+       0.1,
+       null,
+       "hr",
+       "mg"
+      ],
+      [
+       "ZeroBaselineStudy",
+       "fm_zero",
+       "training",
+       24.0,
+       98.97128033766003,
+       98.9712805479859,
+       98.9712805479859,
+       -2.1032586516867013e-07,
+       -2.1032586516867013e-07,
+       -8.335768031740652e-09,
+       -6.616788885484661e-06,
+       "Aurine",
+       "timecourse",
+       0.1,
+       null,
+       "hr",
+       "mg"
+      ],
+      [
+       "ZeroBaselineStudy",
+       "fm_zero",
+       "training",
+       36.0,
+       0.9353946603457878,
+       0.9353946644493363,
+       0.9353946644493363,
+       -4.103548500999921e-09,
+       -4.103548500999921e-09,
+       -1.6263443577850418e-10,
+       -1.255038400195335e-08,
+       "Aurine",
+       "timecourse",
+       0.1,
+       null,
+       "hr",
+       "mg"
+      ],
+      [
+       "ZeroBaselineStudy",
+       "fm_zero",
+       "training",
+       48.0,
+       1.0202530872280635,
+       1.020253091698878,
+       1.020253091698878,
+       -4.4708143853711135e-09,
+       -4.4708143853711135e-09,
+       -1.7719015014884676e-10,
+       -1.4280407433683877e-08,
+       "Aurine",
+       "timecourse",
+       0.1,
+       null,
+       "hr",
+       "mg"
+      ]
+     ]
+    },
+    "mappings": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "kind",
+      "n",
+      "MSE",
+      "RMSE",
+      "NRMSE",
+      "RMSE_w",
+      "R2",
+      "within_2fold",
+      "GMFE",
+      "AFE",
+      "within_1.25fold",
+      "within_1.5fold",
+      "within_1sd",
+      "within_2sd"
+     ],
+     "rows": [
+      [
+       "ZeroBaselineStudy",
+       "fm_zero",
+       "training",
+       4,
+       1965.167050242699,
+       44.330204716904916,
+       1.7569227780109415,
+       3.3084080989672514e-06,
+       -0.08413005644963478,
+       100.0,
+       1.0000000036313847,
+       1.0000000036313847,
+       100.0,
+       100.0,
+       75.0,
+       75.0
+      ]
+     ]
+    },
+    "summary": {
+     "columns": [
+      "parameter_set",
+      "kind",
+      "n",
+      "k",
+      "cost",
+      "MSE",
+      "RMSE",
+      "NRMSE",
+      "RMSE_w",
+      "R2",
+      "within_2fold",
+      "AIC",
+      "BIC",
+      "GMFE",
+      "AFE",
+      "within_1.25fold",
+      "within_1.5fold",
+      "within_1sd",
+      "within_2sd"
+     ],
+     "rows": [
+      [
+       "recorded",
+       "training",
+       4,
+       1,
+       2.1891128298624205e-11,
+       1965.167050242699,
+       44.330204716904916,
+       1.7569227780109415,
+       3.3084080989672514e-06,
+       -0.08413005644963478,
+       100.0,
+       32.333330134144525,
+       31.719624495264416,
+       1.0000000036313847,
+       1.0000000036313847,
+       100.0,
+       100.0,
+       75.0,
+       75.0
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "case": "likelihood_normal",
+   "parameter_set": {
+    "alpha": 1.3,
+    "beta": 0.9
+   },
+   "fisher": {
+    "opid": "PetabExperiment",
+    "sid": "recorded",
+    "pids": [
+     "alpha",
+     "beta"
+    ],
+    "values": [
+     1.3,
+     0.9
+    ],
+    "scale": "LINEAR",
+    "scales": [
+     "LINEAR",
+     "LINEAR"
+    ],
+    "matrix": [
+     [
+      1376311.3789827458,
+      -830097.5584894434
+     ],
+     [
+      -830097.5584894434,
+      509944.0043183638
+     ]
+    ],
+    "cost": -20.767934768503665,
+    "n": 10,
+    "alpha": 0.95,
+    "rank_tolerance": 1e-08,
+    "step": 0.0,
+    "jacobian_of": "sensitivities",
+    "units": [
+     "dimensionless",
+     "dimensionless"
+    ],
+    "targets": [
+     "alpha",
+     "beta"
+    ],
+    "objective": "likelihood",
+    "inverse": [
+     [
+      3.9902411242434676e-05,
+      6.49539829269328e-05
+     ],
+     [
+      6.49539829269328e-05,
+      0.00010769445699282286
+     ]
+    ],
+    "spectrum": [
+     1879455.6596088167,
+     6799.723692292755
+    ]
+   },
+   "posterior": {
+    "opid": "PetabExperiment",
+    "sid": "recorded",
+    "method": "laplace",
+    "objective": "likelihood",
+    "pids": [
+     "alpha",
+     "beta"
+    ],
+    "targets": [
+     "alpha",
+     "beta"
+    ],
+    "values": [
+     1.3,
+     0.9
+    ],
+    "units": [
+     "dimensionless",
+     "dimensionless"
+    ],
+    "scales": [
+     "LINEAR",
+     "LINEAR"
+    ],
+    "covariance": [
+     [
+      3.990241124243468e-05,
+      6.495398292693281e-05
+     ],
+     [
+      6.495398292693281e-05,
+      0.00010769445699282289
+     ]
+    ],
+    "lower_bounds": [
+     0.1,
+     0.1
+    ],
+    "upper_bounds": [
+     15.0,
+     15.0
+    ],
+    "n": 10,
+    "sigma2": 1.0,
+    "step": 0.0,
+    "problems": []
+   },
+   "metrics": {
+    "datapoints": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "kind",
+      "x",
+      "DV",
+      "PRED",
+      "IPRED",
+      "RES",
+      "IRES",
+      "NRES",
+      "IWRES",
+      "observable",
+      "observation",
+      "DV_SD",
+      "N",
+      "x_unit",
+      "unit"
+     ],
+     "rows": [
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       1.0,
+       0.1996,
+       0.19964323447244087,
+       0.19964323447244087,
+       -4.323447244086731e-05,
+       -4.323447244086731e-05,
+       -1.785139515542168e-05,
+       -0.0008646894488173462,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       2.0,
+       0.4843,
+       0.4842534622916932,
+       0.4842534622916932,
+       4.653770830681525e-05,
+       4.653770830681525e-05,
+       1.9215292189559174e-05,
+       0.000930754166136305,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       3.0,
+       1.6064,
+       1.6063512062405665,
+       1.6063512062405665,
+       4.879375943356301e-05,
+       4.879375943356301e-05,
+       2.0146809515449797e-05,
+       0.0009758751886712602,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       4.0,
+       5.4941,
+       5.494139656648769,
+       5.494139656648769,
+       -3.965664876837138e-05,
+       -3.965664876837138e-05,
+       -1.6374121568667452e-05,
+       -0.0007931329753674277,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       5.0,
+       3.0782,
+       3.0782134812878463,
+       3.0782134812878463,
+       -1.3481287846506262e-05,
+       -1.3481287846506262e-05,
+       -5.566386796580494e-06,
+       -0.00026962575693012525,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       6.0,
+       0.1952,
+       0.19515376170991824,
+       0.19515376170991824,
+       4.623829008176816e-05,
+       4.623829008176816e-05,
+       1.9091663225209927e-05,
+       0.0009247658016353633,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       7.0,
+       0.2965,
+       0.2964975531983584,
+       0.2964975531983584,
+       2.4468016415757354e-06,
+       2.4468016415757354e-06,
+       1.0102776905730337e-06,
+       4.893603283151471e-05,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       8.0,
+       0.9041,
+       0.9041408065062807,
+       0.9041408065062807,
+       -4.080650628068838e-05,
+       -4.080650628068838e-05,
+       -1.6848894583485098e-05,
+       -0.0008161301256137676,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       9.0,
+       3.1091,
+       3.1091320005335192,
+       3.1091320005335192,
+       -3.2000533519038754e-05,
+       -3.2000533519038754e-05,
+       -1.3212932569351775e-05,
+       -0.0006400106703807751,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       10.0,
+       8.8516,
+       8.851586901428178,
+       8.851586901428178,
+       1.3098571821856808e-05,
+       1.3098571821856808e-05,
+       5.408364399113431e-06,
+       0.00026197143643713616,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ]
+     ]
+    },
+    "mappings": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "kind",
+      "n",
+      "MSE",
+      "RMSE",
+      "NRMSE",
+      "RMSE_w",
+      "R2",
+      "within_2fold",
+      "GMFE",
+      "AFE",
+      "within_1.25fold",
+      "within_1.5fold",
+      "within_1sd",
+      "within_2sd"
+     ],
+     "rows": [
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       10,
+       1.3174947766959368e-09,
+       3.6297310874167203e-05,
+       1.4987060160851233e-05,
+       0.000725946217483344,
+       0.9999999998190742,
+       100.0,
+       1.000065673677363,
+       0.9999910497473746,
+       100.0,
+       100.0,
+       null,
+       null
+      ]
+     ]
+    },
+    "summary": {
+     "columns": [
+      "parameter_set",
+      "kind",
+      "n",
+      "k",
+      "cost",
+      "MSE",
+      "RMSE",
+      "NRMSE",
+      "RMSE_w",
+      "R2",
+      "within_2fold",
+      "AIC",
+      "BIC",
+      "GMFE",
+      "AFE",
+      "within_1.25fold",
+      "within_1.5fold",
+      "within_1sd",
+      "within_2sd"
+     ],
+     "rows": [
+      [
+       "recorded",
+       "training",
+       10,
+       2,
+       2.6349895533918733e-06,
+       1.3174947766959368e-09,
+       3.6297310874167203e-05,
+       1.4987060160851233e-05,
+       0.000725946217483344,
+       0.9999999998190742,
+       100.0,
+       -200.4753380007805,
+       -199.8701678147924,
+       1.000065673677363,
+       0.9999910497473746,
+       100.0,
+       100.0,
+       null,
+       null
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "case": "likelihood_laplace",
+   "parameter_set": {
+    "alpha": 1.3,
+    "beta": 0.9
+   },
+   "fisher": {
+    "opid": "PetabExperiment",
+    "sid": "recorded",
+    "pids": [
+     "alpha",
+     "beta"
+    ],
+    "values": [
+     1.3,
+     0.9
+    ],
+    "scale": "LINEAR",
+    "scales": [
+     "LINEAR",
+     "LINEAR"
+    ],
+    "matrix": [
+     [
+      2142898053.190854,
+      -1284880260.8096104
+     ],
+     [
+      -1284880260.8096104,
+      786963800.0653639
+     ]
+    ],
+    "cost": -23.01932503833757,
+    "n": 10,
+    "alpha": 0.95,
+    "rank_tolerance": 1e-08,
+    "step": 0.0,
+    "jacobian_of": "sensitivities",
+    "units": [
+     "dimensionless",
+     "dimensionless"
+    ],
+    "targets": [
+     "alpha",
+     "beta"
+    ],
+    "objective": "likelihood",
+    "inverse": [
+     [
+      2.218930205250976e-08,
+      3.622859934096578e-08
+     ],
+     [
+      3.622859934096578e-08,
+      6.042134614837129e-08
+     ]
+    ],
+    "spectrum": [
+     2917706445.873225,
+     12155407.382992506
+    ]
+   },
+   "posterior": {
+    "opid": "PetabExperiment",
+    "sid": "recorded",
+    "method": "laplace",
+    "objective": "likelihood",
+    "pids": [
+     "alpha",
+     "beta"
+    ],
+    "targets": [
+     "alpha",
+     "beta"
+    ],
+    "values": [
+     1.3,
+     0.9
+    ],
+    "units": [
+     "dimensionless",
+     "dimensionless"
+    ],
+    "scales": [
+     "LINEAR",
+     "LINEAR"
+    ],
+    "covariance": [
+     [
+      2.218930205250976e-08,
+      3.622859934096578e-08
+     ],
+     [
+      3.622859934096578e-08,
+      6.042134614837129e-08
+     ]
+    ],
+    "lower_bounds": [
+     0.1,
+     0.1
+    ],
+    "upper_bounds": [
+     15.0,
+     15.0
+    ],
+    "n": 10,
+    "sigma2": 1.0,
+    "step": 0.0,
+    "problems": []
+   },
+   "metrics": {
+    "datapoints": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "kind",
+      "x",
+      "DV",
+      "PRED",
+      "IPRED",
+      "RES",
+      "IRES",
+      "NRES",
+      "IWRES",
+      "observable",
+      "observation",
+      "DV_SD",
+      "N",
+      "x_unit",
+      "unit"
+     ],
+     "rows": [
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       1.0,
+       0.1996,
+       0.19964323447244087,
+       0.19964323447244087,
+       -4.323447244086731e-05,
+       -4.323447244086731e-05,
+       -1.785139515542168e-05,
+       -0.0415858016351097,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       2.0,
+       0.4843,
+       0.4842534622916932,
+       0.4842534622916932,
+       4.653770830681525e-05,
+       4.653770830681525e-05,
+       1.9215292189559174e-05,
+       0.04314520057054562,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       3.0,
+       1.6064,
+       1.6063512062405665,
+       1.6063512062405665,
+       4.879375943356301e-05,
+       4.879375943356301e-05,
+       2.0146809515449797e-05,
+       0.04417861900673809,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       4.0,
+       5.4941,
+       5.494139656648769,
+       5.494139656648769,
+       -3.965664876837138e-05,
+       -3.965664876837138e-05,
+       -1.6374121568667452e-05,
+       -0.039827954388028206,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       5.0,
+       3.0782,
+       3.0782134812878463,
+       3.0782134812878463,
+       -1.3481287846506262e-05,
+       -1.3481287846506262e-05,
+       -5.566386796580494e-06,
+       -0.02322178963517348,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       6.0,
+       0.1952,
+       0.19515376170991824,
+       0.19515376170991824,
+       4.623829008176816e-05,
+       4.623829008176816e-05,
+       1.9091663225209927e-05,
+       0.0430061809891407,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       7.0,
+       0.2965,
+       0.2964975531983584,
+       0.2964975531983584,
+       2.4468016415757354e-06,
+       2.4468016415757354e-06,
+       1.0102776905730337e-06,
+       0.009893031166585367,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       8.0,
+       0.9041,
+       0.9041408065062807,
+       0.9041408065062807,
+       -4.080650628068838e-05,
+       -4.080650628068838e-05,
+       -1.6848894583485098e-05,
+       -0.04040124071396243,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       9.0,
+       3.1091,
+       3.1091320005335192,
+       3.1091320005335192,
+       -3.2000533519038754e-05,
+       -3.2000533519038754e-05,
+       -1.3212932569351775e-05,
+       -0.03577738588496301,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ],
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       10.0,
+       8.8516,
+       8.851586901428178,
+       8.851586901428178,
+       1.3098571821856808e-05,
+       1.3098571821856808e-05,
+       5.408364399113431e-06,
+       0.022889798445470688,
+       "prey",
+       "timecourse",
+       null,
+       null,
+       "second",
+       ""
+      ]
+     ]
+    },
+    "mappings": {
+     "columns": [
+      "experiment",
+      "mapping",
+      "kind",
+      "n",
+      "MSE",
+      "RMSE",
+      "NRMSE",
+      "RMSE_w",
+      "R2",
+      "within_2fold",
+      "GMFE",
+      "AFE",
+      "within_1.25fold",
+      "within_1.5fold",
+      "within_1sd",
+      "within_2sd"
+     ],
+     "rows": [
+      [
+       "PetabExperiment",
+       "prey_o",
+       "training",
+       10,
+       1.3174947766959368e-09,
+       3.6297310874167203e-05,
+       1.4987060160851233e-05,
+       0.036127251771539505,
+       0.9999999998190742,
+       100.0,
+       1.000065673677363,
+       0.9999910497473746,
+       100.0,
+       100.0,
+       null,
+       null
+      ]
+     ]
+    },
+    "summary": {
+     "columns": [
+      "parameter_set",
+      "kind",
+      "n",
+      "k",
+      "cost",
+      "MSE",
+      "RMSE",
+      "NRMSE",
+      "RMSE_w",
+      "R2",
+      "within_2fold",
+      "AIC",
+      "BIC",
+      "GMFE",
+      "AFE",
+      "within_1.25fold",
+      "within_1.5fold",
+      "within_1sd",
+      "within_2sd"
+     ],
+     "rows": [
+      [
+       "recorded",
+       "training",
+       10,
+       2,
+       0.006525891602821021,
+       1.3174947766959368e-09,
+       3.6297310874167203e-05,
+       1.4987060160851233e-05,
+       0.036127251771539505,
+       0.9999999998190742,
+       100.0,
+       -200.4753380007805,
+       -199.8701678147924,
+       1.000065673677363,
+       0.9999910497473746,
+       100.0,
+       100.0,
+       null,
+       null
+      ]
+     ]
+    }
+   }
+  }
+ ]
+}

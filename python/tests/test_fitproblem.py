@@ -540,13 +540,11 @@ def test_the_analyses_are_the_ones_of_sbmlsim(name: str) -> None:
 
 
 def test_the_predictive_checks_are_the_ones_of_sbmlsim() -> None:
-    checks = json.loads(
-        (
-            ROOT / "crates" / "fitproblem" / "tests" / "data" / "predictive_check.json"
-        ).read_text()
-    )["checks"]
+    checks = json.loads((FIXTURES / "analyses" / "predictive_check.json").read_text())[
+        "checks"
+    ]
     for check in checks:
-        if check["case"] != "toy_decay":
+        if check["case"] not in ("toy_decay", "likelihood_gsd"):
             continue
         record = _record(check["case"])
         got = fitproblem.predictive_check(
@@ -609,3 +607,28 @@ def test_a_factor_of_a_target_a_simulation_sets_is_refused() -> None:
             n_subjects=2,
         )
     assert raised.value.kind == "unsupported"
+
+
+def test_a_text_of_an_answer_stays_a_text() -> None:
+    # a text of the metadata which reads like a number which is not finite is a text, a cost
+    # which is not finite a float
+    table = {"columns": ["tissue", "x"], "rows": [["inf", 1.0], ["NaN", "inf"]]}
+    answer = fitproblem._answer(
+        {"metrics": {"datapoints": table}, "cost": "inf", "opid": "inf"}
+    )
+    assert answer["metrics"]["datapoints"]["rows"] == [["inf", 1.0], ["NaN", math.inf]]
+    assert answer["cost"] == math.inf
+    assert answer["opid"] == "inf"
+
+
+def test_a_predictive_check_draws_a_seed_it_is_not_given() -> None:
+    record = _record("toy_decay")
+    check = fitproblem.predictive_check(
+        record["problem"]["problem"],
+        _models(record),
+        [[0.2]],
+        {"factors": {"k": {"type": "LogNormal", "median": None, "cv": 0.3}}},
+        n_subjects=4,
+        groups=5,
+    )
+    assert isinstance(check["seed"], int)

@@ -627,71 +627,91 @@ fn ordered_matrix(
         .collect()
 }
 
-/// The log density of the prior of the parameters of a document at their values, in their
-/// units, sbmlsim's `JointPrior.log_density`: the independent priors truncated at the bounds
-/// of their parameters, and the multivariate normal of the scores of the correlated ones,
-/// normalized without their bounds; `-inf` outside the bounds of a prior.
-///
-/// # Errors
-///
-/// A prior of a kind the engine does not evaluate, a correlation of priors which are neither
-/// normal nor log-normal or which is singular.
-pub(crate) fn log_density(document: &FitProblem, values: &[f64]) -> Result<f64, FitProblemError> {
-    let correlated = document
-        .prior_correlation
-        .as_ref()
-        .map(|c| correlated_of(document, c))
-        .transpose()?;
-    let in_correlation: Vec<usize> = correlated
-        .as_ref()
-        .map(|c| c.parameters.clone())
-        .unwrap_or_default();
-    let mut total = 0.0;
-    for (index, parameter) in document.parameters.iter().enumerate() {
-        let Some(prior) = &parameter.prior else {
-            continue;
+/// The prior of the parameters of a document, sbmlsim's `JointPrior`: the independent priors
+/// truncated at the bounds of their parameters and the multivariate normal of the scores of the
+/// correlated ones with its normalization, made once for the evaluations of its density.
+pub(crate) struct JointPrior {
+    independent: Vec<(usize, Distribution)>,
+    correlated: Option<(CorrelationRequest, f64)>,
+}
+
+impl JointPrior {
+    /// The prior of a document.
+    ///
+    /// # Errors
+    ///
+    /// A prior of a kind the engine does not evaluate, a correlation of priors which are neither
+    /// normal nor log-normal or which is singular.
+    pub(crate) fn new(document: &FitProblem) -> Result<JointPrior, FitProblemError> {
+        let correlated = match &document.prior_correlation {
+            None => None,
+            Some(c) => Some((correlated_of(document, c)?, correlated_constant(document)?)),
         };
-        if in_correlation.contains(&index) {
-            continue;
+        let in_correlation: Vec<usize> = correlated
+            .as_ref()
+            .map(|(c, _)| c.parameters.clone())
+            .unwrap_or_default();
+        let mut independent = Vec::new();
+        for (index, parameter) in document.parameters.iter().enumerate() {
+            let Some(prior) = &parameter.prior else {
+                continue;
+            };
+            if in_correlation.contains(&index) {
+                continue;
+            }
+            let refused = || {
+                FitProblemError::document(format!(
+                    "has the prior '{}' of '{}', which the engine does not evaluate",
+                    prior.distribution, parameter.id
+                ))
+            };
+            let kind = kind_of(&prior.distribution).ok_or_else(refused)?;
+            let distribution =
+                Distribution::new(kind, &prior.parameters, parameter.lower, parameter.upper)
+                    .ok_or_else(refused)?;
+            independent.push((index, distribution));
         }
-        let refused = || {
-            FitProblemError::document(format!(
-                "has the prior '{}' of '{}', which the engine does not evaluate",
-                prior.distribution, parameter.id
-            ))
-        };
-        let kind = kind_of(&prior.distribution).ok_or_else(refused)?;
-        let distribution =
-            Distribution::new(kind, &prior.parameters, parameter.lower, parameter.upper)
-                .ok_or_else(refused)?;
-        total += distribution.log_density(values[index]);
+        Ok(JointPrior {
+            independent,
+            correlated,
+        })
     }
-    if let Some(c) = &correlated {
-        let k = c.parameters.len();
-        let of: Vec<f64> = c.parameters.iter().map(|&j| values[j]).collect();
-        if (0..k).any(|i| of[i] < c.lower[i] || of[i] > c.upper[i]) {
-            return Ok(f64::NEG_INFINITY);
+
+    /// The log density of the prior at the values of the parameters, in their units, sbmlsim's
+    /// `JointPrior.log_density`: `-inf` outside the bounds of a prior, the correlated priors
+    /// normalized without their bounds.
+    pub(crate) fn log_density(&self, values: &[f64]) -> f64 {
+        let mut total = 0.0;
+        for (index, distribution) in &self.independent {
+            total += distribution.log_density(values[*index]);
         }
-        let z: Vec<f64> = (0..k)
-            .map(|i| {
-                let v = if c.log[i] { libm::log(of[i]) } else { of[i] };
-                (v - c.location[i]) / c.scale[i]
-            })
-            .collect();
-        // the whitened scores, `i` outer and `j` inner from `0.0`, as sbmlsim sums them
-        let w: Vec<f64> = (0..k)
-            .map(|i| (0..k).fold(0.0, |sum, j| sum + c.inverse[i][j] * z[j]))
-            .collect();
-        if w.iter().any(|v| !v.is_finite()) {
-            return Ok(f64::NEG_INFINITY);
+        if let Some((c, constant)) = &self.correlated {
+            let k = c.parameters.len();
+            let of: Vec<f64> = c.parameters.iter().map(|&j| values[j]).collect();
+            if (0..k).any(|i| of[i] < c.lower[i] || of[i] > c.upper[i]) {
+                return f64::NEG_INFINITY;
+            }
+            let z: Vec<f64> = (0..k)
+                .map(|i| {
+                    let v = if c.log[i] { libm::log(of[i]) } else { of[i] };
+                    (v - c.location[i]) / c.scale[i]
+                })
+                .collect();
+            // the whitened scores, `i` outer and `j` inner from `0.0`, as sbmlsim sums them
+            let w: Vec<f64> = (0..k)
+                .map(|i| (0..k).fold(0.0, |sum, j| sum + c.inverse[i][j] * z[j]))
+                .collect();
+            if w.iter().any(|v| !v.is_finite()) {
+                return f64::NEG_INFINITY;
+            }
+            let logs: Vec<f64> = (0..k)
+                .filter(|&i| c.log[i])
+                .map(|i| libm::log(of[i]))
+                .collect();
+            total += -0.5 * sbmlsim_stats::numpy::numpy_sum(k, |i| w[i] * w[i])
+                - sbmlsim_stats::numpy::numpy_sum(logs.len(), |i| logs[i])
+                - constant;
         }
-        let logs: Vec<f64> = (0..k)
-            .filter(|&i| c.log[i])
-            .map(|i| libm::log(of[i]))
-            .collect();
-        total += -0.5 * sbmlsim_stats::numpy::numpy_sum(k, |i| w[i] * w[i])
-            - sbmlsim_stats::numpy::numpy_sum(logs.len(), |i| logs[i])
-            - correlated_constant(document)?;
+        total
     }
-    Ok(total)
 }

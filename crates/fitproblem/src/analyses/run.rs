@@ -32,8 +32,7 @@ pub struct PredictiveRequest {
     pub parameters: Vec<Vec<f64>>,
     /// The variability of the subjects.
     pub variability: Variability,
-    /// The settings of the check.
-    #[serde(default)]
+    /// The settings of the check, its `n_subjects` and `seed` required.
     pub options: PredictiveOptions,
 }
 
@@ -117,6 +116,35 @@ impl AnalysisRequest {
                      predictive check",
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// [`AnalysisRequest::check`], and a Fisher information which requires the forward
+    /// sensitivities refused where the source has none: `refused` says why the source has no
+    /// sensitivities of the problem, `None` where it has them. A fit of a document asks this
+    /// before its first start.
+    ///
+    /// # Errors
+    ///
+    /// What [`AnalysisRequest::check`] refuses, and the refused sensitivities (kind
+    /// `unsupported`), naming why.
+    pub fn check_with(
+        &self,
+        analyses: &Analyses,
+        refused: impl FnOnce() -> Option<String>,
+    ) -> Result<(), FitProblemError> {
+        self.check(analyses)?;
+        let required = self
+            .fisher
+            .as_ref()
+            .is_some_and(|f| f.jacobian == super::JacobianOf::Sensitivities);
+        if required && let Some(refused) = refused() {
+            return Err(FitProblemError::unsupported(format!(
+                "'{}': the jacobian of the Fisher information cannot come from the engine: \
+                 {refused}.",
+                analyses.document().id
+            )));
         }
         Ok(())
     }

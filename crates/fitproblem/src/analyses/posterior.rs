@@ -259,9 +259,10 @@ fn prior_hessian(
     let center: Vec<f64> = (0..k)
         .map(|i| z[i].max(lower[i] + h[i]).min(upper[i] - h[i]))
         .collect();
+    let prior = crate::priors::JointPrior::new(document)?;
     let f = |point: &[f64]| -> Result<f64, Miss> {
         let linear = analyses.from_scale(point);
-        let value = -crate::priors::log_density(document, &linear)?;
+        let value = -prior.log_density(&linear);
         if !value.is_finite() {
             let at: Vec<String> = linear
                 .iter()

@@ -18,8 +18,7 @@ use sbmlsim_host::LoadedModel;
 
 use crate::FitProblemError;
 use crate::analyses::{
-    Analyses, AnalysisAnswer, AnalysisRequest, JacobianOf, Miss, Of, ParameterSet, Source,
-    run_analyses,
+    Analyses, AnalysisAnswer, AnalysisRequest, Miss, Of, ParameterSet, Rows, Source, run_analyses,
 };
 
 /// The loaded models of a request, by the ids its conditions name them by.
@@ -147,6 +146,19 @@ pub struct DocumentFit {
     pub identifiability: Option<AnalysisAnswer>,
 }
 
+/// What keeps a fit of a document from its answer: the refusal or the failure of its analyses,
+/// of the kinds of [`FitProblemError`], or the error of the fit of the engine as the engine gives
+/// it.
+#[derive(Debug, thiserror::Error)]
+pub enum DocumentFitError {
+    /// The analyses, refused before the first start or failed after the fit.
+    #[error("{0}")]
+    Analyses(FitProblemError),
+    /// The fit of the engine.
+    #[error("the fit failed: {0}")]
+    Fit(sbmlsim_fit::FitError),
+}
+
 /// Fits a document in the engine: the request of the cost of the analyses (built with the fit
 /// of its options, `build_with`) from its starts, and the analyses of `identifiability` at the
 /// best run, whose parameter set is `fit`.
@@ -157,7 +169,8 @@ pub struct DocumentFit {
 ///
 /// # Errors
 ///
-/// Those refusals, the errors of the fit of the engine and of the analyses.
+/// Those refusals and the errors of the analyses ([`DocumentFitError::Analyses`], of their
+/// kinds), and the error of the fit of the engine ([`DocumentFitError::Fit`]).
 #[allow(clippy::too_many_arguments)]
 pub fn fit_document(
     analyses: &Analyses,
@@ -168,20 +181,11 @@ pub fn fit_document(
     on_run: Option<OnRun<'_>>,
     observe: Option<Arc<Observe>>,
     identifiability: Option<&AnalysisRequest>,
-) -> Result<DocumentFit, FitProblemError> {
+) -> Result<DocumentFit, DocumentFitError> {
     if let Some(request) = identifiability {
-        request.check(analyses)?;
-        let required = request
-            .fisher
-            .as_ref()
-            .is_some_and(|f| f.jacobian == JacobianOf::Sensitivities);
-        if required && let Some(refused) = engines.refused_sensitivities() {
-            return Err(FitProblemError::unsupported(format!(
-                "'{}': the jacobian of the Fisher information cannot come from the engine: \
-                 {refused}.",
-                analyses.document().id
-            )));
-        }
+        request
+            .check_with(analyses, || engines.refused_sensitivities())
+            .map_err(DocumentFitError::Analyses)?;
     }
     let fit = fit_reporting_models_observed(
         &analyses.cost().request,
@@ -191,32 +195,21 @@ pub fn fit_document(
         on_run,
         observe,
     )
-    .map_err(|e| FitProblemError::analysis(e.to_string()))?;
+    .map_err(DocumentFitError::Fit)?;
     let identifiability = match identifiability {
         None => None,
         Some(request) => {
-            let factors = crate::build::factors_of(analyses.document());
-            let set = ParameterSet {
-                sid: "fit".to_string(),
-                values: sbmlsim_scan::Ordered(
-                    analyses
-                        .document()
-                        .parameters
-                        .iter()
-                        .zip(fit.parameters.iter().zip(&factors))
-                        .map(|(p, (fitted, factor))| (p.id.clone(), fitted.value / factor))
-                        .collect(),
-                ),
-            };
+            let values: Vec<f64> = fit.parameters.iter().map(|p| p.value).collect();
+            let set = ParameterSet::of_fitted(analyses.document(), &values);
             Some(
-                run_analyses(analyses, engines, request, Some(&set)).map_err(
-                    |miss| match miss {
+                run_analyses(analyses, engines, request, Some(&set)).map_err(|miss| {
+                    DocumentFitError::Analyses(match miss {
                         Miss::Failed(error) => error,
                         Miss::Pending => FitProblemError::analysis(
                             "the engine of the batch left an evaluation of the analyses untold",
                         ),
-                    },
-                )?,
+                    })
+                })?,
             )
         }
     };
@@ -227,7 +220,7 @@ pub fn fit_document(
 }
 
 impl Source for Engines {
-    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Miss> {
+    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss> {
         let (threads, observe) = (self.threads, self.observe.clone());
         let lazy = match of {
             Of::Cost => &mut self.cost,
@@ -237,7 +230,11 @@ impl Source for Engines {
             Of::Subjects => &mut self.subjects,
         };
         let problem = lazy.problem(threads, observe.as_ref())?;
-        Ok(problem.residuals_many(points)?)
+        Ok(problem
+            .residuals_failed(points)?
+            .into_iter()
+            .map(|(values, failed)| Rows { values, failed })
+            .collect())
     }
 
     fn sensitivities(&mut self, point: &[f64]) -> Result<Vec<f64>, Miss> {

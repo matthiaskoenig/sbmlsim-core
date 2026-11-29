@@ -144,8 +144,8 @@ test("the analyses of a page are the ones of sbmlsim", async () => {
 
 test("the predictive check of a page is the one of sbmlsim", async () => {
   const checks = JSON.parse(
-    readFileSync(path.join(ROOT, "crates", "fitproblem", "tests", "data", "predictive_check.json"), "utf8"),
-  ).checks.filter((check) => check.case === "toy_decay");
+    readFileSync(path.join(TESTDATA, "analyses", "predictive_check.json"), "utf8"),
+  ).checks.filter((check) => ["toy_decay", "likelihood_gsd"].includes(check.case));
   const options = { compiler: await compiler() };
   for (const check of checks) {
     const fixture = record(check.case);

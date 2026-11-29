@@ -13,7 +13,7 @@ use sbmlsim_abi::{EngineError, HostObservables, HostObserved, SimulationResult};
 use sbmlsim_fit::{Ask, Opening, Simulation, Telling};
 
 use super::{
-    Analyses, AnalysisAnswer, AnalysisRequest, Miss, Of, ParameterSet, Source, run_analyses,
+    Analyses, AnalysisAnswer, AnalysisRequest, Miss, Of, ParameterSet, Rows, Source, run_analyses,
 };
 use crate::FitProblemError;
 
@@ -98,8 +98,12 @@ impl Told {
 }
 
 impl Source for Told {
-    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Miss> {
-        self.telling(of)?.residuals(points).ok_or(Miss::Pending)
+    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss> {
+        let told = self.telling(of)?.residuals(points).ok_or(Miss::Pending)?;
+        Ok(told
+            .into_iter()
+            .map(|(values, failed)| Rows { values, failed })
+            .collect())
     }
 
     fn sensitivities(&mut self, _: &[f64]) -> Result<Vec<f64>, Miss> {

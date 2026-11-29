@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import math
+import secrets
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -335,19 +336,84 @@ def problem(
 _ANSWER_TEXTS = {"inf": math.inf, "-inf": -math.inf, "NaN": math.nan}
 
 
-def _answer(value: Any) -> Any:
-    """An answer of the analyses with every text of a number which is not finite its float.
+#: the fields of the answers of the analyses which hold numbers, which may be the texts of a
+#: number which is not finite; every other field (an id, a unit, a status, a text of metadata)
+#: is a text as it is
+_ANSWER_NUMBERS = frozenset(
+    {
+        "alpha",
+        "ci_lower",
+        "ci_upper",
+        "cost",
+        "costs",
+        "covariance",
+        "coverage",
+        "inverse",
+        "lower_bounds",
+        "matrix",
+        "paths",
+        "quantiles",
+        "rank_tolerance",
+        "sigma2",
+        "spectrum",
+        "step",
+        "upper_bounds",
+        "values",
+    }
+)
+
+
+def _number_of(value: Any) -> Any:
+    """A number of an answer, the float of a text of a number which is not finite, nested."""
+    if isinstance(value, str) and value in _ANSWER_TEXTS:
+        return _ANSWER_TEXTS[value]
+    if isinstance(value, list):
+        return [_number_of(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _number_of(item) for key, item in value.items()}
+    return value
+
+
+def _table_of(table: Mapping[str, Any]) -> dict[str, Any]:
+    """A table of an answer, the texts of the numbers which are not finite floats.
+
+    Only in its columns of numbers, the columns of no text but those texts; every other column
+    is as it is.
+    """
+    rows = [list(row) for row in table["rows"]]
+    for c in range(len(table["columns"])):
+        cells = [row[c] for row in rows]
+        numeric = all(
+            cell is None
+            or isinstance(cell, int | float)
+            or (isinstance(cell, str) and cell in _ANSWER_TEXTS)
+            for cell in cells
+        ) and any(not isinstance(cell, str) and cell is not None for cell in cells)
+        if numeric:
+            for row in rows:
+                row[c] = _number_of(row[c])
+    return {"columns": list(table["columns"]), "rows": rows}
+
+
+def _answer(value: Any, key: str | None = None) -> Any:
+    """An answer of the analyses with the texts of the numbers which are not finite floats.
 
     The answers are written as the records of sbmlsim write them: `NaN` as `None`, which stays
     `None` (an interval a profile does not reach is `None` as well), and an infinity as the
-    texts `"inf"` and `"-inf"`, which are floats here.
+    texts `"inf"` and `"-inf"`, which are floats here; only in a field of numbers
+    (`_ANSWER_NUMBERS`) and a column of numbers of a table, never in an id or a text of the
+    metadata of a mapping.
     """
-    if isinstance(value, str) and value in _ANSWER_TEXTS:
-        return _ANSWER_TEXTS[value]
     if isinstance(value, dict):
-        return {key: _answer(item) for key, item in value.items()}
+        if "columns" in value and "rows" in value:
+            return _table_of(value)
+        if key in _ANSWER_NUMBERS:
+            return {k: _number_of(item) for k, item in value.items()}
+        return {k: _answer(item, k) for k, item in value.items()}
+    if key in _ANSWER_NUMBERS:
+        return _number_of(value)
     if isinstance(value, list):
-        return [_answer(item) for item in value]
+        return [_answer(item, key) for item in value]
     return value
 
 
@@ -516,6 +582,8 @@ def predictive_check(
     *,
     runtime: Runtime | None = None,
     threads: int | None = None,
+    n_subjects: int,
+    seed: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     **options: Any,
 ) -> dict[str, Any]:
@@ -523,9 +591,13 @@ def predictive_check(
 
     The vectors are the values of the parameters in their units, one row per vector;
     `predictive_check` of sbmlsim: `variability` is `{"factors": {target: distribution},
-    "covariance": [...], "between": ...}` and `options` `n_subjects`, `indices`, `quantiles`,
-    `groups`, `seed`, `design` and `studies`.
+    "covariance": [...], "between": ...}`, `n_subjects` the subjects of every vector (and
+    study), `seed` the seed of the subjects and the groups, drawn where it is `None` as sbmlsim
+    draws one, which the answer keeps, and `options` `indices`, `quantiles`, `groups`, `design`
+    and `studies`.
     """
+    if seed is None:
+        seed = secrets.randbits(32)
     # the parameter set of the request is the first vector
     ids = [p["id"] for p in json.loads(_text(document))["parameters"]]
     first = dict(zip(ids, map(float, parameters[0]), strict=True))
@@ -534,7 +606,7 @@ def predictive_check(
         "predictive_check": {
             "parameters": [list(map(float, vector)) for vector in parameters],
             "variability": dict(variability),
-            "options": options,
+            "options": {"n_subjects": int(n_subjects), "seed": int(seed), **options},
         },
     }
     return analyses(

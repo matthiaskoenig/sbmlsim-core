@@ -40,7 +40,9 @@ pub struct Telling {
     opening: Option<Box<Opening>>,
     /// The problem, once the definition is resolved.
     problem: Option<Problem>,
-    told: HashMap<Vec<u64>, Vec<f64>>,
+    /// The residuals of every told point and whether the integration of a condition of it
+    /// failed.
+    told: HashMap<Vec<u64>, (Vec<f64>, bool)>,
     /// The points a call of [`Telling::residuals`] missed, each once, in the order of the calls.
     missed: Vec<Vec<f64>>,
     /// The simulations of the last ask and the values of the varying targets of each of them.
@@ -76,15 +78,18 @@ impl Telling {
         }
     }
 
-    /// The residuals of points, in their order, when the host told every one of them; `None`
-    /// otherwise, the points it has not told noted for the next ask.
-    pub fn residuals(&mut self, points: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
+    /// The residuals of points, in their order, each with whether the integration of a
+    /// condition of it failed (its rows are then [`crate::FAILED_RESIDUAL`]), when the host told
+    /// every one of them; `None` otherwise, the points it has not told noted for the next ask,
+    /// each once by the bits of its values.
+    pub fn residuals(&mut self, points: &[Vec<f64>]) -> Option<Vec<(Vec<f64>, bool)>> {
         let mut found = Vec::with_capacity(points.len());
         for point in points {
-            match self.told.get(&key(point)) {
-                Some(residuals) => found.push(residuals.clone()),
+            let at = key(point);
+            match self.told.get(&at) {
+                Some(told) => found.push(told.clone()),
                 None => {
-                    if !self.missed.contains(point) {
+                    if !self.missed.iter().any(|missed| key(missed) == at) {
                         self.missed.push(point.clone());
                     }
                 }
@@ -254,7 +259,8 @@ impl Telling {
                 problem.write_host(&mut residuals, e, outputs, question, answer);
             }
             problem.through_loss(&mut residuals);
-            self.told.insert(key(point), residuals);
+            let failed = outputs.iter().any(Option::is_none);
+            self.told.insert(key(point), (residuals, failed));
         }
     }
 }

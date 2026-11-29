@@ -251,6 +251,14 @@ struct Held<'a> {
     source: &'a mut dyn Source,
     theta: Vec<f64>,
     index: usize,
+    /// Whether the evaluation of every point the fit asked for failed, by the bits of the
+    /// point with the held parameter.
+    failed: std::collections::HashMap<Vec<u64>, bool>,
+}
+
+/// A point as a key: the bits of its values.
+fn key(x: &[f64]) -> Vec<u64> {
+    x.iter().map(|v| v.to_bits()).collect()
 }
 
 impl Held<'_> {
@@ -271,7 +279,15 @@ impl sbmlsim_fit::Objective for Held<'_> {
 
     fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Miss> {
         let embedded: Vec<Vec<f64>> = points.iter().map(|p| self.embed(p)).collect();
-        self.analyses.residual_vectors(self.source, &embedded)
+        let evaluated = self.analyses.residual_vectors(self.source, &embedded)?;
+        Ok(embedded
+            .iter()
+            .zip(evaluated)
+            .map(|(point, rows)| {
+                self.failed.insert(key(point), rows.failed);
+                rows.values
+            })
+            .collect())
     }
 
     fn sensitive(&self) -> bool {
@@ -295,13 +311,18 @@ struct Scans<'a> {
 }
 
 impl Scans<'_> {
-    /// The cost of a point, a failed evaluation of the source a point which did not converge.
+    /// The cost of a point, sbmlsim's `cost_least_square`: infinite where an integration of the
+    /// point failed, a point which did not converge.
     fn cost(&self, source: &mut dyn Source, theta: &[f64]) -> Result<f64, Miss> {
-        let residuals = self
+        let evaluated = self
             .analyses
             .residual_vectors(source, std::slice::from_ref(&theta.to_vec()))?
             .remove(0);
-        Ok(self.analyses.cost_of(&residuals))
+        Ok(if evaluated.failed {
+            f64::INFINITY
+        } else {
+            self.analyses.cost_of(&evaluated.values)
+        })
     }
 
     /// A point of a scan, sbmlsim's `_evaluate_point`.
@@ -336,14 +357,23 @@ impl Scans<'_> {
                 source: &mut *source,
                 theta: theta.clone(),
                 index,
+                failed: std::collections::HashMap::new(),
             };
             let minimum =
                 sbmlsim_fit::minimize(&mut held, &self.optimizer, &start, &lower, &upper, 0)?;
             let optimum = held.embed(&minimum.x);
-            let cost = if minimum.residuals.len() == self.analyses.cost.rows.len() {
-                self.analyses.cost_of(&minimum.residuals)
-            } else {
-                self.cost(source, &optimum)?
+            // the residuals of the optimum are the ones the fit evaluated there, whose failure
+            // the fit recorded; they are evaluated again only where the optimizer gives none
+            let reused = held.failed.get(&key(&optimum)).copied();
+            let cost = match reused {
+                Some(failed) if minimum.residuals.len() == self.analyses.length() => {
+                    if failed {
+                        f64::INFINITY
+                    } else {
+                        self.analyses.cost_of(&minimum.residuals)
+                    }
+                }
+                _ => self.cost(source, &optimum)?,
             };
             let converged = CONVERGED.contains(&minimum.status.as_str()) && cost.is_finite();
             Ok((optimum, cost, converged))
@@ -578,8 +608,8 @@ pub fn profile_likelihood(
     if !unknown.is_empty() {
         return Err(Miss::Failed(FitProblemError::analysis(format!(
             "'{id}': the parameters {} are not parameters of the problem {}.",
-            list(&unknown),
-            list(&all)
+            super::python_list(&unknown),
+            super::python_list(&all)
         ))));
     }
     let which: Vec<usize> = pids
@@ -598,7 +628,7 @@ pub fn profile_likelihood(
         return Err(Miss::Failed(FitProblemError::analysis(format!(
             "'{id}': the parameters must be positive, the scans run in the logarithmic space of \
              a parameter, got {}.",
-            list(&negative)
+            super::python_list(&negative)
         ))));
     }
     let (lower, upper) = analyses.scaled_bounds();
@@ -614,7 +644,7 @@ pub fn profile_likelihood(
     if !outside.is_empty() {
         return Err(Miss::Failed(FitProblemError::analysis(format!(
             "'{id}': the parameters {} of '{}' are outside of the bounds of the problem.",
-            list(&outside),
+            super::python_list(&outside),
             set.sid
         ))));
     }
@@ -633,14 +663,18 @@ pub fn profile_likelihood(
     };
     let cost_optimum = scans.cost(source, &optimum)?;
     let steps = first_steps(analyses, source, set, settings, &which)?;
+    // the timeout counts from here, where the scans begin, as sbmlsim's deadline of the
+    // analysis does: what ran before (a fit, the other analyses, the first steps) is none of it
+    let origin = source.seconds();
     let mut profiles: Vec<(String, ParameterProfile)> = Vec::new();
     let mut incomplete: Vec<(String, String)> = Vec::new();
     for (&index, &first) in which.iter().zip(&steps) {
         let pid = &all[index];
         let mut sides: Vec<Vec<ProfilePoint>> = Vec::new();
         for direction in [-1.0, 1.0] {
-            if let (Some(timeout), Some(seconds)) = (settings.timeout, source.seconds())
-                && seconds >= timeout
+            if let (Some(timeout), Some(origin), Some(seconds)) =
+                (settings.timeout, origin, source.seconds())
+                && seconds - origin >= timeout
             {
                 let side = if direction < 0.0 { "below" } else { "above" };
                 if !incomplete.iter().any(|(p, _)| p == pid) {
@@ -715,10 +749,4 @@ pub fn profile_likelihood(
         incomplete: Ordered(incomplete),
         profiles_of: RUN_IN_THE_ENGINE.to_string(),
     })
-}
-
-/// A list of texts as python writes it.
-fn list(items: &[String]) -> String {
-    let items: Vec<String> = items.iter().map(|i| super::repr(i)).collect();
-    format!("[{}]", items.join(", "))
 }

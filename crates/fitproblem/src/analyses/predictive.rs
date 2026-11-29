@@ -23,7 +23,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use sbmlsim_fit::{FAILED_RESIDUAL, ParameterRequest, Scale};
+use sbmlsim_fit::{ParameterRequest, Scale};
 use sbmlsim_sampling::datum::{Datum, Number};
 use sbmlsim_sampling::distributions::Distribution;
 use sbmlsim_scan::Ordered;
@@ -31,7 +31,7 @@ use sbmlsim_stats::draws::Design;
 
 use super::metrics::Table;
 use super::seeds::seed_sequence_u64;
-use super::{Analyses, Miss, Of, Source, repr};
+use super::{Analyses, Miss, Of, Source, number, repr};
 use crate::FitProblemError;
 use crate::build::{ModelInput, assigned_targets};
 use crate::document::{Covariance, FitProblem};
@@ -52,36 +52,61 @@ pub struct Variability {
     pub between: Option<Box<Variability>>,
 }
 
-/// The settings of a predictive check.
+/// The settings of a predictive check. `n_subjects` and `seed` are required, as in sbmlsim,
+/// whose host draws a seed where its caller gives none (the bindings draw one alike); the
+/// others have the defaults of sbmlsim.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct PredictiveOptions {
     /// The subjects of every parameter vector, of every study with a variability between them.
     pub n_subjects: usize,
     /// The mappings, every evaluated mapping when it is absent.
+    #[serde(default)]
     pub indices: Option<Vec<usize>>,
-    /// The quantiles of the bands, at least two in `(0, 1)`.
+    /// The quantiles of the bands, at least two in `(0, 1)`; 5 %, 50 % and 95 %.
+    #[serde(default = "default_quantiles")]
     pub quantiles: Vec<f64>,
-    /// The virtual groups of a data point of a group per study.
+    /// The virtual groups of a data point of a group per study; 1000.
+    #[serde(default = "default_groups")]
     pub groups: usize,
     /// The seed of the subjects and of the groups.
     pub seed: u64,
-    /// The design of the factors, `sobol`, `lhs` or `random`.
+    /// The design of the factors, `sobol` (the default), `lhs` or `random`.
+    #[serde(default = "default_design")]
     pub design: String,
-    /// The studies of every parameter vector with a variability between the studies.
+    /// The studies of every parameter vector with a variability between the studies; 16.
+    #[serde(default = "default_studies")]
     pub studies: usize,
 }
 
-impl Default for PredictiveOptions {
-    fn default() -> PredictiveOptions {
+fn default_quantiles() -> Vec<f64> {
+    vec![0.05, 0.5, 0.95]
+}
+
+fn default_groups() -> usize {
+    1000
+}
+
+fn default_design() -> String {
+    "sobol".to_string()
+}
+
+fn default_studies() -> usize {
+    16
+}
+
+impl PredictiveOptions {
+    /// The settings of `n_subjects` subjects of a seed, the others the defaults of sbmlsim.
+    #[must_use]
+    pub fn new(n_subjects: usize, seed: u64) -> PredictiveOptions {
         PredictiveOptions {
-            n_subjects: 100,
+            n_subjects,
             indices: None,
-            quantiles: vec![0.05, 0.5, 0.95],
-            groups: 1000,
-            seed: 0,
-            design: "sobol".to_string(),
-            studies: 16,
+            quantiles: default_quantiles(),
+            groups: default_groups(),
+            seed,
+            design: default_design(),
+            studies: default_studies(),
         }
     }
 }
@@ -218,7 +243,7 @@ impl Variability {
                 return Err(FitProblemError::unsupported(format!(
                     "The variability has a covariance of the factors of {}; the predictive \
                      check of sbmlsim-core takes a correlation of their normal scores.",
-                    python_list(&covariance.targets)
+                    super::python_list(&covariance.targets)
                 )));
             }
             let unknown: Vec<String> = covariance
@@ -231,9 +256,9 @@ impl Variability {
                 return Err(FitProblemError::analysis(format!(
                     "The covariance of {} names {}, which are no variables of the analysis: \
                      {}.",
-                    python_list(&covariance.targets),
-                    python_list(&unknown),
-                    python_list(&targets)
+                    super::python_list(&covariance.targets),
+                    super::python_list(&unknown),
+                    super::python_list(&targets)
                 )));
             }
             let mut twice: Vec<String> = covariance
@@ -246,7 +271,7 @@ impl Variability {
                 twice.sort();
                 return Err(FitProblemError::analysis(format!(
                     "The variables {} are in two covariances.",
-                    python_list(&twice)
+                    super::python_list(&twice)
                 )));
             }
             covered.extend(covariance.targets.iter().cloned());
@@ -306,12 +331,6 @@ impl Variability {
     }
 }
 
-/// A list of texts as python writes it.
-fn python_list(items: &[String]) -> String {
-    let items: Vec<String> = items.iter().map(|i| repr(i)).collect();
-    format!("[{}]", items.join(", "))
-}
-
 /// The subjects of a variability of a document, see the module.
 pub(crate) fn subjects_of(
     document: &FitProblem,
@@ -343,10 +362,9 @@ pub(crate) fn subjects_of(
             .filter(|(_, p)| p.target == *target)
             .map(|(k, _)| k)
             .collect();
-        if !parameters.is_empty() {
-            of.push(SubjectTarget::Parameters(parameters));
-            continue;
-        }
+        // a simulation which sets the target itself (a value before the initialization, a
+        // change, a steady state, a dimension of a scan, which also pins a parameter of the fit),
+        // whose values a subject of sbmlsim scales, is refused, the target of a parameter too
         if let Some(g) = assigned.iter().position(|a| a[t]) {
             return Err(FitProblemError::unsupported(format!(
                 "'{}': the simulation of the group '{}' sets '{target}', whose values a subject \
@@ -354,6 +372,10 @@ pub(crate) fn subjects_of(
                  of a parameter of the fit or one which no simulation sets.",
                 document.id, document.groups[g].id
             )));
+        }
+        if !parameters.is_empty() {
+            of.push(SubjectTarget::Parameters(parameters));
+            continue;
         }
         let mut value: Option<f64> = None;
         for group in &document.groups {
@@ -414,19 +436,6 @@ pub fn quantile_column(q: f64) -> String {
 /// the checked mappings: per mapping a row per subject, `NaN` of a subject which failed.
 struct UnitPredictions {
     predictions: Vec<Vec<Vec<f64>>>,
-}
-
-/// A number of a table.
-fn number(x: f64) -> Value {
-    if x.is_finite() {
-        json!(x)
-    } else if x.is_nan() {
-        Value::Null
-    } else if x > 0.0 {
-        json!("inf")
-    } else {
-        json!("-inf")
-    }
 }
 
 /// The predictive check of a document at parameter vectors (the values of the parameters in
@@ -571,14 +580,12 @@ pub fn predictive_check(
                 .map(|m| vec![vec![f64::NAN; m.data.y.len()]; n_subjects])
                 .collect();
             for (i, rows) in rows.iter().enumerate() {
-                let of = analyses.predictions_of(rows);
-                // a subject whose simulation failed has the residuals of a failure, and no
-                // prediction
-                let failure = chosen.iter().any(|&m| of[m].contains(&FAILED_RESIDUAL));
-                if failure {
+                // a subject whose simulation failed has no prediction, a row of `NaN`
+                if rows.failed {
                     failed += 1;
                     continue;
                 }
+                let of = analyses.predictions_of(&rows.values);
                 for &m in &chosen {
                     predictions[m][i].clone_from(&of[m]);
                 }
@@ -594,7 +601,10 @@ pub fn predictive_check(
             &[analyses.subject_point(&parameters[0], &ones, subjects)],
         )?
         .remove(0);
-    let typical = analyses.predictions_of(&typical);
+    if typical.failed {
+        return Err(analyses.failed_evaluation("predictions of the typical subject", "parameters"));
+    }
+    let typical = analyses.predictions_of(&typical.values);
     let columns: Vec<String> = qs.iter().map(|q| quantile_column(*q)).collect();
     let mut rows: Vec<Vec<Value>> = Vec::new();
     let mut inside_of: Vec<(usize, Option<bool>)> = Vec::new();

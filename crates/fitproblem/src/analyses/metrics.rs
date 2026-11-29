@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use sbmlsim_stats::metrics as m;
 use sbmlsim_stats::numpy::numpy_mean;
 
-use super::{Analyses, Miss, Of, ParameterSet, Source};
+use super::{Analyses, Miss, Of, ParameterSet, Source, number};
 use crate::FitProblemError;
 use crate::document::{Kind, Observation};
 
@@ -69,19 +69,6 @@ pub struct FitMetrics {
     pub mappings: Table,
     /// A row per kind of the data, `summary_df`.
     pub summary: Table,
-}
-
-/// A number of a table.
-fn number(x: f64) -> Value {
-    if x.is_finite() {
-        json!(x)
-    } else if x.is_nan() {
-        Value::Null
-    } else if x > 0.0 {
-        json!("inf")
-    } else {
-        json!("-inf")
-    }
 }
 
 /// The name of a kind.
@@ -188,7 +175,7 @@ pub fn fit_metrics(
     let document = analyses.document();
     let values = analyses.values_of(set)?;
     let x = analyses.to_scale(&values);
-    let evaluated = analyses.evaluate(source, &x, Of::Predictions, true)?;
+    let evaluated = analyses.evaluate(source, &x, Of::Predictions, true, &set.sid)?;
     let mut fields: Vec<String> = Vec::new();
     for &k in &evaluated.evaluated {
         for (key, _) in &document.mappings[k].metadata.0 {
@@ -335,8 +322,7 @@ pub fn fit_metrics(
                 kind_name(kind)
             ))));
         }
-        let is_training = kind == Kind::Training || kinds == [Kind::Training];
-        let cost = if !is_training {
+        let cost = if kind != Kind::Training {
             f64::NAN
         } else if of.iter().all(|p| p.ipred.is_finite()) {
             let iwres: Vec<f64> = of.iter().map(|p| p.iwres).collect();

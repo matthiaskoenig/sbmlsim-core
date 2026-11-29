@@ -108,10 +108,13 @@ pub trait Source {
     /// rows of the request in their order, one vector per point in the order of the points:
     /// the points of one call are independent, so a host evaluates them together.
     ///
+    /// The rows of a point whose integration failed are the residuals of a failure, which an
+    /// analysis tells by [`Rows::failed`] and never by their values.
+    ///
     /// # Errors
     ///
     /// [`Miss::Pending`] for points the host has not told, an error of the engine otherwise.
-    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Miss>;
+    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss>;
 
     /// The jacobian of the forward sensitivities of the request of the cost at a point of the
     /// search space of the engine, row major, its rows the ones of the request.
@@ -130,6 +133,16 @@ pub trait Source {
     }
 }
 
+/// The residuals of a point of a request and whether the integration of a condition of the point
+/// failed, whose rows are then the residuals of a failure ([`sbmlsim_fit::FAILED_RESIDUAL`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rows {
+    /// The rows of the request, in their order.
+    pub values: Vec<f64>,
+    /// Whether an integration of the point failed.
+    pub failed: bool,
+}
+
 /// A parameter set: the values of the parameters of a document in their units, by their ids,
 /// and its id, sbmlsim's `ParameterSet`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,6 +153,28 @@ pub struct ParameterSet {
     /// The value of every parameter of the document, in its unit; a value of another id is no
     /// value of the problem.
     pub values: Ordered<f64>,
+}
+
+impl ParameterSet {
+    /// The parameter set `fit` of the values of the parameters of a fit of a document in the
+    /// units of the model (the `value` of every parameter of the answer of the fit), in the
+    /// units of the parameters: every value over the factor of its parameter into the unit of
+    /// its target.
+    #[must_use]
+    pub fn of_fitted(document: &FitProblem, values: &[f64]) -> ParameterSet {
+        let factors = crate::build::factors_of(document);
+        ParameterSet {
+            sid: "fit".to_string(),
+            values: Ordered(
+                document
+                    .parameters
+                    .iter()
+                    .zip(values.iter().zip(&factors))
+                    .map(|(p, (value, factor))| (p.id.clone(), value / factor))
+                    .collect(),
+            ),
+        }
+    }
 }
 
 /// A row of the residual vector of the predictions: its mapping, its measurement and whether
@@ -188,8 +223,8 @@ impl Analyses {
     pub fn new(document: &FitProblem, built: &Built) -> Result<Analyses, FitProblemError> {
         let predictions = match &built.evaluation {
             Ok(evaluation) => {
-                let (subtracted, rows) = predictions_request(evaluation, true);
-                let (simulated, _) = predictions_request(evaluation, false);
+                let (subtracted, rows) = predictions_request(document, evaluation, true);
+                let (simulated, _) = predictions_request(document, evaluation, false);
                 (Ok((subtracted, simulated)), rows)
             }
             Err(error) => (Err(error.clone()), Vec::new()),
@@ -449,10 +484,32 @@ impl Analyses {
         &self,
         source: &mut dyn Source,
         xs: &[Vec<f64>],
-    ) -> Result<Vec<Vec<f64>>, Miss> {
+    ) -> Result<Vec<Rows>, Miss> {
         let points: Vec<Vec<f64>> = xs.iter().map(|x| self.engine_point(x)).collect();
         let rows = source.residuals(Of::Cost, &points)?;
-        rows.iter().map(|rows| self.placed(rows)).collect()
+        rows.iter()
+            .map(|rows| {
+                Ok(Rows {
+                    values: self.placed(&rows.values)?,
+                    failed: rows.failed,
+                })
+            })
+            .collect()
+    }
+
+    /// The error of an analysis whose evaluation failed in the engine: an integration of a
+    /// condition failed, whose residuals are no residuals of the data.
+    pub(crate) fn failed_evaluation(&self, what: &str, sid: &str) -> Miss {
+        Miss::Failed(FitProblemError::analysis(format!(
+            "'{}': the simulations of the parameter set '{sid}' failed (an integration of a \
+             condition failed), so the {what} of the complete data cannot be evaluated.",
+            self.document.id
+        )))
+    }
+
+    /// The length of the residual vector of the problem.
+    pub(crate) fn length(&self) -> usize {
+        self.length
     }
 
     /// The rows of the request of the cost in the places of the residual vector.
@@ -494,15 +551,18 @@ impl Analyses {
 
     /// The residuals of the data at a point of the problem, without the ones of the priors,
     /// the cost of the data (half their sum of squares less the offset of a likelihood) and
-    /// the number of the data points, sbmlsim's `fisher.data_residuals`.
+    /// the number of the data points, sbmlsim's `fisher.data_residuals`, and whether its
+    /// evaluation failed.
     pub(crate) fn data_residuals(
         &self,
         source: &mut dyn Source,
         x: &[f64],
-    ) -> Result<(Vec<f64>, f64, u64), Miss> {
-        let mut residuals = self
+    ) -> Result<(Vec<f64>, f64, u64, bool), Miss> {
+        let evaluated = self
             .residual_vectors(source, std::slice::from_ref(&x.to_vec()))?
             .remove(0);
+        let failed = evaluated.failed;
+        let mut residuals = evaluated.values;
         residuals.truncate(residuals.len() - self.prior_rows());
         let cost = 0.5
             * sbmlsim_stats::numpy::numpy_sum(residuals.len(), |i| residuals[i] * residuals[i])
@@ -511,7 +571,7 @@ impl Analyses {
         if self.document.settings.objective != Objective::LeastSquares {
             n /= 2;
         }
-        Ok((residuals, cost, n))
+        Ok((residuals, cost, n, failed))
     }
 
     /// The jacobian of the forward sensitivities of the residuals of the data at a point of the
@@ -556,6 +616,7 @@ impl Analyses {
         x: &[f64],
         of: Of,
         residuals: bool,
+        sid: &str,
     ) -> Result<Evaluated, Miss> {
         let evaluation = self
             .evaluation
@@ -566,9 +627,13 @@ impl Analyses {
         let mappings = &self.document.mappings;
         let mut weighted: Vec<Vec<f64>> = mappings.iter().map(|_| Vec::new()).collect();
         if residuals {
-            let rows = source
+            let evaluated = source
                 .residuals(Of::Evaluation, std::slice::from_ref(&point))?
                 .remove(0);
+            if evaluated.failed {
+                return Err(self.failed_evaluation("metrics", sid));
+            }
+            let rows = evaluated.values;
             if rows.len() != evaluation.rows.len() {
                 return Err(Miss::Failed(FitProblemError::analysis(format!(
                     "'{}': the source answered {} rows of the {} of the request of the \
@@ -588,10 +653,13 @@ impl Analyses {
                     placed[block.start..block.start + block.measurements].to_vec();
             }
         }
-        let rows = source
+        let evaluated = source
             .residuals(of, std::slice::from_ref(&point))?
             .remove(0);
-        let predictions = self.predictions_of(&rows);
+        if evaluated.failed {
+            return Err(self.failed_evaluation("predictions", sid));
+        }
+        let predictions = self.predictions_of(&evaluated.values);
         Ok(Evaluated {
             weighted,
             predictions,
@@ -621,13 +689,6 @@ impl Analyses {
             .map(|p| scale_name(p.scale).to_string())
             .collect()
     }
-}
-
-/// The factor of every parameter of a document into the unit of its target, which turns the
-/// values of the parameters of a fit in the units of the model into their units.
-#[must_use]
-pub fn factors(document: &FitProblem) -> Vec<f64> {
-    crate::build::factors_of(document)
 }
 
 /// The evaluation of the mappings at a point, see [`Analyses::evaluate`].
@@ -668,6 +729,26 @@ pub(crate) fn from_scale(scale: Scale, x: f64) -> f64 {
     }
 }
 
+/// A number of a table, `NaN` as `null` and an infinity as `"inf"` or `"-inf"`, as the tables
+/// of sbmlsim's records write them.
+pub(crate) fn number(x: f64) -> serde_json::Value {
+    if x.is_finite() {
+        serde_json::json!(x)
+    } else if x.is_nan() {
+        serde_json::Value::Null
+    } else if x > 0.0 {
+        serde_json::json!("inf")
+    } else {
+        serde_json::json!("-inf")
+    }
+}
+
+/// A list of texts as python writes it, `['a', 'b']`.
+pub(crate) fn python_list(items: &[String]) -> String {
+    let items: Vec<String> = items.iter().map(|i| repr(i)).collect();
+    format!("[{}]", items.join(", "))
+}
+
 /// A text as python writes it in a list, its `repr`.
 pub(crate) fn repr(text: &str) -> String {
     if text.contains('\'') && !text.contains('"') {
@@ -680,9 +761,15 @@ pub(crate) fn repr(text: &str) -> String {
 /// The request of the predictions of the request of the evaluation: every curve compares its
 /// column with zero, of the noise and the weight one, without a likelihood, a loss and priors,
 /// so its residuals are what it reads at its data; the baseline subtracted with `baseline`
-/// where the curve subtracts it. A curve of a log kind reads the logarithm of the prediction,
-/// which [`PredictionRow::log`] marks.
-fn predictions_request(evaluation: &Planned, baseline: bool) -> (FitRequest, Vec<PredictionRow>) {
+/// where the curve subtracts it. The curve of a mapping of a log kind of a likelihood reads the
+/// logarithm of the prediction (whether or not its request carries the likelihood, which a noise
+/// of a fixed scale does not send), which [`PredictionRow::log`] marks, by the one predicate the
+/// curves are built by (`noise::is_log`).
+fn predictions_request(
+    document: &FitProblem,
+    evaluation: &Planned,
+    baseline: bool,
+) -> (FitRequest, Vec<PredictionRow>) {
     let mut request = evaluation.request.clone();
     request.priors = Vec::new();
     request.prior_correlation = None;
@@ -692,9 +779,6 @@ fn predictions_request(evaluation: &Planned, baseline: bool) -> (FitRequest, Vec
     let mut offset = 0;
     for curve in &mut request.curves {
         let n = curve.values.len();
-        let log = curve.likelihood.as_ref().is_some_and(|l| {
-            matches!(l.distribution, NoiseKind::LogNormal | NoiseKind::LogLaplace)
-        });
         let width = if curve.likelihood.is_some() { 2 * n } else { n };
         for j in 0..n {
             let at = evaluation.rows[offset + j];
@@ -702,7 +786,7 @@ fn predictions_request(evaluation: &Planned, baseline: bool) -> (FitRequest, Vec
             rows.push(PredictionRow {
                 mapping: block.mapping,
                 measurement: at - block.start,
-                log,
+                log: crate::noise::is_log(document, block.mapping),
             });
         }
         offset += width;

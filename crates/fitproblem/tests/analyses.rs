@@ -8,13 +8,13 @@
 //! The profile of `KI__HCTZEX_k` of `hctz_pk` fits `Ka_dis_hctz` and `GU__HCTZABS_k` again at
 //! every point, which end on the ridge of their product, where a fit ends depends on the noise of
 //! its steps: sbmlsim's own profiles from the parameter set moved by `1e-13` to `1e-9` end up to
-//! 6 % apart in `Ka_dis_hctz` (`tests/data/hctz_pk_profile_nudged.json`, written by sbmlsim's
+//! 6 % apart in `Ka_dis_hctz` (`testdata/fit/analyses/hctz_pk_profile_nudged.json`, written by sbmlsim's
 //! `scripts/analysis_oracles.py`, 19 profiles). The values of the parameters at a point are held
 //! to the envelope of those profiles, widened by half its width, for what a sample of the noise
 //! does not reach, and at least by `1e-3` of their field; everything else of the profile, its
 //! costs, the held parameter and the interval, to the rule of the record.
 //!
-//! The predictive checks of `tests/data/predictive_check.json`, sbmlsim's `predictive_check` of
+//! The predictive checks of `testdata/fit/analyses/predictive_check.json`, sbmlsim's `predictive_check` of
 //! the problems of `toy_decay` and `hctz_pk` (correlated factors of a parameter of the fit and of
 //! a compartment no simulation sets, a variability between studies of two parameter vectors, and
 //! the virtual groups of the counts of the HCTZ data), are the ones of sbmlsim within `1e-9` of
@@ -39,7 +39,12 @@ use support::{Case, field_differences};
 use sbmlsim_fitproblem::analyses::{PredictiveOptions, Variability, predictive_check};
 
 /// The cases whose record has analyses.
-const CASES: [&str; 3] = ["toy_decay", "posterior_correlated", "hctz_pk"];
+const CASES: [&str; 4] = [
+    "toy_decay",
+    "posterior_correlated",
+    "likelihood_gsd",
+    "hctz_pk",
+];
 
 /// The rule of the analyses: within `1e-9` of the field with glibc, `1e-5` otherwise.
 fn analyses_tolerance() -> f64 {
@@ -182,7 +187,7 @@ fn the_metrics_are_the_ones_of_sbmlsim() {
 /// profiles of sbmlsim from its moved parameter set, widened by `1e-3` of the field.
 fn on_the_ridge(paths: &Value) -> Vec<String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data/hctz_pk_profile_nudged.json");
+        .join("../../testdata/fit/analyses/hctz_pk_profile_nudged.json");
     let nudged: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let runs = nudged["runs"].as_array().unwrap();
     let got: Vec<Vec<f64>> = serde_json::from_value(paths.clone()).unwrap();
@@ -298,7 +303,7 @@ fn the_predictive_checks_are_the_ones_of_sbmlsim() {
     let path = std::env::var("ANALYSES_CHECKS").map_or_else(
         |_| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/data/predictive_check.json")
+                .join("../../testdata/fit/analyses/predictive_check.json")
         },
         std::path::PathBuf::from,
     );
@@ -360,8 +365,31 @@ fn check_fields(name: &str, got: &Value, want: &Value) -> Vec<String> {
 
 /// Every analysis of a request at the recorded parameter set of a case, with `threads`.
 fn every_analysis(name: &str, threads: usize) -> Value {
-    use sbmlsim_fitproblem::analyses::{AnalysisRequest, ProfileRequest, run_analyses};
+    use sbmlsim_fitproblem::analyses::{
+        AnalysisRequest, PredictiveRequest, ProfileRequest, run_analyses,
+    };
     let mut s = setup(name, threads);
+    // a predictive check of the toy, of a parameter of the fit and a compartment
+    let toy = name == "toy_decay";
+    let variability: Variability = serde_json::from_str(
+        r#"{"factors": {"k": {"type": "LogNormal", "median": null, "cv": 0.3},
+            "Vc": {"type": "LogNormal", "median": null, "cv": 0.2}}}"#,
+    )
+    .unwrap();
+    if toy {
+        let case = Case::read(name);
+        let document = case.document();
+        let models = case.models();
+        let built = build(&document, &models).unwrap();
+        s.analyses = s.analyses.with_variability(&models, &variability).unwrap();
+        s.engines = Engines::new(
+            &s.analyses,
+            loaded(&built.cost),
+            built.evaluation.as_ref().ok().map(loaded),
+            Some(threads),
+            None,
+        );
+    }
     let request = AnalysisRequest {
         parameter_set: Some(s.set.clone()),
         fisher: Some(FisherOptions::default()),
@@ -374,13 +402,22 @@ fn every_analysis(name: &str, threads: usize) -> Value {
             },
             pids: Vec::new(),
         }),
-        predictive_check: None,
+        predictive_check: toy.then(|| PredictiveRequest {
+            parameters: vec![vec![0.2], vec![0.22]],
+            variability: variability.clone(),
+            options: PredictiveOptions {
+                groups: 20,
+                ..PredictiveOptions::new(16, 7)
+            },
+        }),
     };
     let answer = run_analyses(&s.analyses, &mut s.engines, &request, None)
         .unwrap_or_else(|e| panic!("{name}: {e:?}"));
     serde_json::to_value(&answer).unwrap()
 }
 
+/// Every analysis of a toy and of a posterior, the predictive check of the toy included, for 1, 2
+/// and 8 threads; `hctz_pk` stays out for its cost (a profile of three parameters).
 #[test]
 fn every_analysis_is_the_same_for_every_number_of_threads() {
     for name in ["toy_decay", "posterior_correlated"] {
@@ -484,6 +521,10 @@ fn what_an_analysis_cannot_run_is_refused_before_the_first_start() {
             Some(&request),
         )
         .unwrap_err();
+        // a refusal of the analyses keeps its kind
+        let sbmlsim_fitproblem::native::DocumentFitError::Analyses(err) = err else {
+            panic!("a refusal of the analyses, not {err}")
+        };
         assert!(matches!(
             err.kind,
             ErrorKind::Analysis | ErrorKind::Unsupported
@@ -578,8 +619,8 @@ fn a_factor_of_a_target_a_simulation_sets_is_refused_naming_it() {
 #[test]
 fn the_analyses_of_a_page_are_the_ones_of_the_engine() {
     use sbmlsim_fitproblem::analyses::{
-        AnalysisAsk, AnalysisAsking, AnalysisRequest, JacobianOf, Of, PredictiveRequest,
-        ProfileRequest, run_analyses,
+        AnalysisAsking, AnalysisRequest, JacobianOf, PredictiveRequest, ProfileRequest,
+        run_analyses,
     };
     for name in ["toy_decay", "posterior_correlated"] {
         let case = Case::read(name);
@@ -620,10 +661,8 @@ fn the_analyses_of_a_page_are_the_ones_of_the_engine() {
                 parameters: Vec::new(),
                 variability: variability.clone(),
                 options: PredictiveOptions {
-                    n_subjects: 4,
                     groups: 5,
-                    seed: 3,
-                    ..PredictiveOptions::default()
+                    ..PredictiveOptions::new(4, 3)
                 },
             }),
         };
@@ -640,34 +679,456 @@ fn the_analyses_of_a_page_are_the_ones_of_the_engine() {
         )
         .without_sensitivities();
         let native = run_analyses(&analyses, &mut engines, &request, None).unwrap();
-        let mut asking = AnalysisAsking::new(analyses, request, None).unwrap();
-        let mut asks = 0;
-        let answer = loop {
-            match asking.ask().unwrap() {
-                AnalysisAsk::Simulate(of, simulations) => {
-                    asks += 1;
-                    let models = if of == Of::Cost { &cost } else { &evaluation };
-                    let results = simulations
-                        .iter()
-                        .map(|simulation| {
-                            models[simulation.model]
-                                .1
-                                .instantiate_native()
-                                .unwrap()
-                                .simulate(&simulation.request)
-                        })
-                        .collect();
-                    asking.tell(results).unwrap();
-                }
-                AnalysisAsk::Observe(..) => panic!("{name} has no observable of the host"),
-                AnalysisAsk::Done(answer) => break answer,
-            }
-        };
+        let (answer, asks) = asked(
+            AnalysisAsking::new(analyses.clone(), request.clone(), None).unwrap(),
+            &cost,
+            &evaluation,
+        );
         assert!(asks > 3, "{name}: {asks}");
         assert_eq!(
-            serde_json::to_value(&*answer).unwrap(),
+            serde_json::to_value(&answer).unwrap(),
             serde_json::to_value(&native).unwrap(),
             "{name}"
         );
+        // the jacobian `auto` of a page is the central differences, which the native one of
+        // the differences is to the bit
+        let mut auto = request.clone();
+        auto.fisher = Some(FisherOptions::default());
+        let (answer, _) = asked(
+            AnalysisAsking::new(analyses.clone(), auto, None).unwrap(),
+            &cost,
+            &evaluation,
+        );
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            serde_json::to_value(&native).unwrap(),
+            "{name}: auto"
+        );
     }
+}
+
+#[test]
+fn the_analyses_of_the_cases_without_a_record_of_them_are_the_ones_of_sbmlsim() {
+    // `testdata/fit/analyses/cases.json`: missing data, weights of zero and the likelihoods of
+    // a fixed normal and Laplace noise, at the first point of their record
+    #[derive(serde::Deserialize)]
+    struct Record {
+        cases: Vec<Entry>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        case: String,
+        parameter_set: Ordered<f64>,
+        fisher: Value,
+        posterior: Value,
+        metrics: Value,
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/fit/analyses/cases.json");
+    let record: Record = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut failed = Vec::new();
+    for entry in &record.cases {
+        let name = entry.case.as_str();
+        let case = Case::read(name);
+        let document = case.document();
+        let built = build(&document, &case.models()).unwrap();
+        let analyses = Analyses::new(&document, &built).unwrap();
+        let mut engines = Engines::new(
+            &analyses,
+            loaded(&built.cost),
+            built.evaluation.as_ref().ok().map(loaded),
+            Some(2),
+            None,
+        );
+        let set = ParameterSet {
+            sid: "recorded".to_string(),
+            values: entry.parameter_set.clone(),
+        };
+        let fisher = fisher_information(&analyses, &mut engines, &set, &FisherOptions::default());
+        let posterior = posterior_laplace(
+            &analyses,
+            &mut engines,
+            &set,
+            fisher.as_ref().ok(),
+            &PosteriorOptions::default(),
+        );
+        let metrics = fit_metrics(&analyses, &mut engines, &set);
+        let mut compare =
+            |what: &str, got: Result<Value, String>, want: &Value| match (got, want.get("error")) {
+                (Ok(got), None) => {
+                    failed.extend(check(name, what, &got, want, analyses_tolerance()))
+                }
+                (Err(message), Some(error)) => {
+                    if error["message"].as_str() != Some(message.as_str()) {
+                        failed.push(format!("{name}.{what}: '{message}' != {error}"));
+                    }
+                }
+                (got, _) => failed.push(format!("{name}.{what}: {got:?} against {want}")),
+            };
+        let message = |miss: sbmlsim_fitproblem::analyses::Miss| match miss {
+            sbmlsim_fitproblem::analyses::Miss::Failed(error) => error.message,
+            sbmlsim_fitproblem::analyses::Miss::Pending => "pending".to_string(),
+        };
+        compare(
+            "fisher",
+            fisher
+                .map(|f| serde_json::to_value(f).unwrap())
+                .map_err(message),
+            &entry.fisher,
+        );
+        compare(
+            "posterior",
+            posterior
+                .map(|p| serde_json::to_value(p).unwrap())
+                .map_err(message),
+            &entry.posterior,
+        );
+        compare(
+            "metrics",
+            metrics
+                .map(|m| serde_json::to_value(m).unwrap())
+                .map_err(message),
+            &entry.metrics,
+        );
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The analyses of `toy_decay` whose integrations fail at a rate of the decay of 1: the
+/// integrator of every group allowed 25 steps, which the start of the fit (0.5) and the rates
+/// 0.01 to 0.2 take and the rate 1 does not, at the parameter set `k`.
+fn failing(k: f64) -> Setup {
+    let case = Case::read("toy_decay");
+    let mut document = case.document();
+    for group in &mut document.groups {
+        group.scan.settings.maximum_num_steps = 25;
+    }
+    let built = build(&document, &case.models()).unwrap();
+    let analyses = Analyses::new(&document, &built).unwrap();
+    let evaluation = built.evaluation.as_ref().ok().map(loaded);
+    let engines = Engines::new(&analyses, loaded(&built.cost), evaluation, Some(1), None);
+    let set = ParameterSet {
+        sid: "failing".to_string(),
+        values: Ordered(vec![("k".to_string(), k)]),
+    };
+    Setup {
+        analyses,
+        engines,
+        set,
+        record: Value::Null,
+    }
+}
+
+#[test]
+fn an_evaluation_which_fails_is_refused_by_the_metrics_and_the_fisher_information() {
+    let mut s = failing(1.0);
+    let failed = |miss: sbmlsim_fitproblem::analyses::Miss| match miss {
+        sbmlsim_fitproblem::analyses::Miss::Failed(error) => error,
+        sbmlsim_fitproblem::analyses::Miss::Pending => panic!("pending"),
+    };
+    // sbmlsim raises for the complete data of a failed simulation
+    let err = failed(fit_metrics(&s.analyses, &mut s.engines, &s.set).unwrap_err());
+    assert_eq!(err.kind, sbmlsim_fitproblem::ErrorKind::Analysis);
+    assert!(err.message.contains("failed"), "{}", err.message);
+    // the information of the residuals of a failure is no information of the data
+    let err = failed(
+        fisher_information(
+            &s.analyses,
+            &mut s.engines,
+            &s.set,
+            &FisherOptions::default(),
+        )
+        .unwrap_err(),
+    );
+    assert!(
+        err.message.contains("Fisher information"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn a_profile_of_a_failed_evaluation_has_points_which_did_not_converge() {
+    // sbmlsim's cost of a failed evaluation is infinite: the scan above the optimum walks into
+    // the rates whose integration fails, ends at the first such point, which did not converge,
+    // and the profile has no class; the side below it is the one of a profile
+    let mut s = failing(0.2);
+    let settings = ProfileSettings {
+        max_points: 10,
+        ..ProfileSettings::default()
+    };
+    let result = profile_likelihood(&s.analyses, &mut s.engines, &s.set, &settings, &[]).unwrap();
+    assert!(result.cost.is_finite());
+    let profile = &result.profiles.0[0].1;
+    let last = profile.costs.len() - 1;
+    assert!(profile.costs[last].is_infinite(), "{:?}", profile.costs);
+    assert!(!profile.converged[last]);
+    assert!(
+        profile.costs[..last].iter().all(|c| c.is_finite()),
+        "{:?}",
+        profile.costs
+    );
+    assert!(profile.converged[..last].iter().all(|c| *c));
+    assert_eq!(profile.identifiability, None);
+}
+
+/// A source which marks the evaluations of some subjects of a predictive check as failed, and
+/// gives another one the prediction `1e3` at every point, the residual of a failure.
+struct FailingSubjects<'a> {
+    engines: &'a mut Engines,
+    calls: usize,
+}
+
+impl sbmlsim_fitproblem::analyses::Source for FailingSubjects<'_> {
+    fn residuals(
+        &mut self,
+        of: sbmlsim_fitproblem::analyses::Of,
+        points: &[Vec<f64>],
+    ) -> Result<Vec<sbmlsim_fitproblem::analyses::Rows>, sbmlsim_fitproblem::analyses::Miss> {
+        let mut rows = self.engines.residuals(of, points)?;
+        if of == sbmlsim_fitproblem::analyses::Of::Subjects && points.len() > 1 {
+            self.calls += 1;
+            rows[0].failed = true;
+            rows[1]
+                .values
+                .iter_mut()
+                .for_each(|v| *v = sbmlsim_fit::FAILED_RESIDUAL);
+        }
+        Ok(rows)
+    }
+
+    fn sensitivities(
+        &mut self,
+        point: &[f64],
+    ) -> Result<Vec<f64>, sbmlsim_fitproblem::analyses::Miss> {
+        self.engines.sensitivities(point)
+    }
+}
+
+#[test]
+fn a_subject_which_fails_is_counted_by_its_flag() {
+    let case = Case::read("toy_decay");
+    let document = case.document();
+    let models = case.models();
+    let built = build(&document, &models).unwrap();
+    let variability: Variability = serde_json::from_str(
+        r#"{"factors": {"k": {"type": "LogNormal", "median": null, "cv": 0.3}}}"#,
+    )
+    .unwrap();
+    let analyses = Analyses::new(&document, &built)
+        .unwrap()
+        .with_variability(&models, &variability)
+        .unwrap();
+    let mut engines = Engines::new(
+        &analyses,
+        loaded(&built.cost),
+        built.evaluation.as_ref().ok().map(loaded),
+        Some(1),
+        None,
+    );
+    let mut source = FailingSubjects {
+        engines: &mut engines,
+        calls: 0,
+    };
+    let check = predictive_check(
+        &analyses,
+        &mut source,
+        &[vec![0.2]],
+        &variability,
+        &PredictiveOptions::new(4, 3),
+    )
+    .unwrap();
+    assert_eq!(source.calls, 1);
+    // the flagged subject, and not the one whose predictions are the number 1e3
+    assert_eq!(check.failed, 1);
+    let n = check.points.columns.iter().position(|c| c == "n").unwrap();
+    assert!(
+        check
+            .points
+            .rows
+            .iter()
+            .all(|r| r[n] == serde_json::json!(3))
+    );
+}
+
+/// The answer of analyses ask/tell, the host the native engine of the loaded models of the two
+/// requests, and the number of its asks.
+fn asked(
+    mut asking: sbmlsim_fitproblem::analyses::AnalysisAsking,
+    cost: &[(String, std::sync::Arc<sbmlsim_host::LoadedModel>)],
+    evaluation: &[(String, std::sync::Arc<sbmlsim_host::LoadedModel>)],
+) -> (sbmlsim_fitproblem::analyses::AnalysisAnswer, usize) {
+    use sbmlsim_fitproblem::analyses::{AnalysisAsk, Of};
+    let mut asks = 0;
+    loop {
+        match asking.ask().unwrap() {
+            AnalysisAsk::Simulate(of, simulations) => {
+                asks += 1;
+                let models = if of == Of::Cost { cost } else { evaluation };
+                let results = simulations
+                    .iter()
+                    .map(|simulation| {
+                        models[simulation.model]
+                            .1
+                            .instantiate_native()
+                            .unwrap()
+                            .simulate(&simulation.request)
+                    })
+                    .collect();
+                asking.tell(results).unwrap();
+            }
+            AnalysisAsk::Observe(..) => panic!("no observable of the host"),
+            AnalysisAsk::Done(answer) => return (*answer, asks),
+        }
+    }
+}
+
+#[test]
+fn a_failed_evaluation_of_a_page_is_the_one_of_the_engine() {
+    // the flag of a failed integration reaches the analyses of a page as it reaches the native
+    // ones: the profile above the optimum ends at the first failed point alike
+    use sbmlsim_fitproblem::analyses::{AnalysisAsking, AnalysisRequest, ProfileRequest};
+    let s = failing(0.2);
+    let request = AnalysisRequest {
+        parameter_set: Some(s.set.clone()),
+        profile: Some(ProfileRequest {
+            settings: ProfileSettings {
+                max_points: 10,
+                ..ProfileSettings::default()
+            },
+            pids: Vec::new(),
+        }),
+        ..AnalysisRequest::default()
+    };
+    let mut native = Engines::new(&s.analyses, loaded(s.analyses.cost()), None, Some(1), None)
+        .without_sensitivities();
+    let want = sbmlsim_fitproblem::analyses::run_analyses(&s.analyses, &mut native, &request, None)
+        .unwrap();
+    let cost = loaded(s.analyses.cost());
+    let (got, _) = asked(
+        AnalysisAsking::new(s.analyses.clone(), request, None).unwrap(),
+        &cost,
+        &cost,
+    );
+    assert_eq!(
+        serde_json::to_value(&got).unwrap(),
+        serde_json::to_value(&want).unwrap()
+    );
+    let profile = &got.profile.as_ref().unwrap().profiles.0[0].1;
+    assert!(profile.costs.iter().any(|c| c.is_infinite()));
+}
+
+/// A source of the engines whose clock reads `start` and then one second more at every read.
+struct Clocked<'a> {
+    engines: &'a mut Engines,
+    now: std::cell::Cell<f64>,
+    asked: std::cell::RefCell<Vec<Vec<u64>>>,
+}
+
+impl sbmlsim_fitproblem::analyses::Source for Clocked<'_> {
+    fn residuals(
+        &mut self,
+        of: sbmlsim_fitproblem::analyses::Of,
+        points: &[Vec<f64>],
+    ) -> Result<Vec<sbmlsim_fitproblem::analyses::Rows>, sbmlsim_fitproblem::analyses::Miss> {
+        if of == sbmlsim_fitproblem::analyses::Of::Cost {
+            for point in points {
+                self.asked
+                    .borrow_mut()
+                    .push(point.iter().map(|v| v.to_bits()).collect());
+            }
+        }
+        self.engines.residuals(of, points)
+    }
+
+    fn sensitivities(
+        &mut self,
+        point: &[f64],
+    ) -> Result<Vec<f64>, sbmlsim_fitproblem::analyses::Miss> {
+        self.engines.sensitivities(point)
+    }
+
+    fn seconds(&self) -> Option<f64> {
+        let now = self.now.get();
+        self.now.set(now + 1.0);
+        Some(now)
+    }
+}
+
+#[test]
+fn the_timeout_of_the_profiles_counts_from_their_scans() {
+    // a clock which reads 100 s when the analysis begins, as after a fit of 100 s, and a second
+    // more at every read: the scans begin at 101 s, the two scans of `p1` begin 1 and 2 s later,
+    // within the timeout of 2.5 s, and the ones of `p2` 3 and 4 s later, after it
+    let mut s = setup("posterior_correlated", 1);
+    let mut source = Clocked {
+        engines: &mut s.engines,
+        now: std::cell::Cell::new(100.0),
+        asked: std::cell::RefCell::new(Vec::new()),
+    };
+    let settings = ProfileSettings {
+        max_points: 2,
+        timeout: Some(2.5),
+        ..ProfileSettings::default()
+    };
+    let result = profile_likelihood(
+        &s.analyses,
+        &mut source,
+        &s.set,
+        &settings,
+        &["p1".to_string(), "p2".to_string()],
+    )
+    .unwrap();
+    assert_eq!(result.profiles.0.len(), 1, "{:?}", result.incomplete);
+    assert_eq!(result.profiles.0[0].0, "p1");
+    let (pid, why) = &result.incomplete.0[0];
+    assert_eq!(pid, "p2");
+    assert!(
+        why.contains("the scan below the optimum") && why.contains("timeout of 2.5 s"),
+        "{why}"
+    );
+}
+
+#[test]
+fn the_cost_of_a_point_of_a_profile_is_the_one_its_fit_evaluated() {
+    // the fit of the other parameters evaluated its optimum, whose residuals and failure are
+    // the ones of the point: a profile asks for no point of a scan twice (a likelihood whose
+    // residual vector carries the constant rows of a fixed noise, which the request does not
+    // send); the optimum is evaluated twice, by the cost of the analysis and by the Fisher
+    // information of its first steps, as sbmlsim evaluates it
+    let mut s = setup("posterior_correlated", 1);
+    let mut source = Clocked {
+        engines: &mut s.engines,
+        now: std::cell::Cell::new(0.0),
+        asked: std::cell::RefCell::new(Vec::new()),
+    };
+    let settings = ProfileSettings {
+        max_points: 3,
+        ..ProfileSettings::default()
+    };
+    profile_likelihood(
+        &s.analyses,
+        &mut source,
+        &s.set,
+        &settings,
+        &["p1".to_string()],
+    )
+    .unwrap();
+    let asked = source.asked.borrow();
+    let optimum: Vec<u64> = s
+        .analyses
+        .engine_point(&s.analyses.to_scale(&s.analyses.values_of(&s.set).unwrap()))
+        .iter()
+        .map(|v| v.to_bits())
+        .collect();
+    let mut twice: Vec<&Vec<u64>> = asked
+        .iter()
+        .filter(|point| asked.iter().filter(|other| other == point).count() > 1)
+        .collect();
+    twice.dedup();
+    assert_eq!(
+        twice,
+        vec![&optimum],
+        "a point of a scan was asked for twice"
+    );
 }

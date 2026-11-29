@@ -2930,6 +2930,23 @@ impl Problem {
     /// As [`Problem::residuals`].
     #[cfg(feature = "native")]
     pub fn residuals_many(&self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
+        Ok(self
+            .residuals_failed(points)?
+            .into_iter()
+            .map(|(residuals, _)| residuals)
+            .collect())
+    }
+
+    /// The residuals of points of the search space as [`Problem::residuals_many`], each with
+    /// whether the integration of a condition of the point failed, whose rows are then
+    /// [`FAILED_RESIDUAL`]: a host which tells a failed evaluation from its data reads the flag,
+    /// never the value of a row.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::residuals`].
+    #[cfg(feature = "native")]
+    pub fn residuals_failed(&self, points: &[Vec<f64>]) -> Result<Vec<(Vec<f64>, bool)>, FitError> {
         let values: Vec<Vec<f64>> = points.iter().map(|x| self.values(x)).collect();
         let mut shots: Vec<Shot<'_>> = Vec::with_capacity(values.len() * self.points.len());
         for values in &values {
@@ -2949,7 +2966,15 @@ impl Problem {
                 )
             })
             .collect();
-        self.evaluated(&evaluations)
+        let failed: Vec<bool> = evaluations
+            .iter()
+            .map(|(_, outputs)| outputs.iter().any(Option::is_none))
+            .collect();
+        Ok(self
+            .evaluated(&evaluations)?
+            .into_iter()
+            .zip(failed)
+            .collect())
     }
 
     /// The residuals of evaluations, the values of the varying targets of every one and the
