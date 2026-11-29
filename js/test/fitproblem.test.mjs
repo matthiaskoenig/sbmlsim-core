@@ -116,6 +116,12 @@ for (const name of CASES) {
     const built = build(problem.problem, models(fixture), options);
     assert.deepEqual(differences(built.cost.request, problem.request, "request", []), []);
     assert.deepEqual(built.cost.rows, problem.residual_rows);
+    if (name === "validation_custom") {
+      assert.equal(built.evaluation, null);
+      assert.equal(built.evaluation_error.kind, "unsupported");
+    } else {
+      assert.equal(built.evaluation_error, null);
+    }
     for (const [id, recorded] of Object.entries(problem.fit_models)) {
       const model = built.cost.models[id];
       assert.deepEqual(model.rules, Object.keys(recorded.rules));

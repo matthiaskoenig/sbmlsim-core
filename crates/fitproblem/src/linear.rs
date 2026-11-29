@@ -4,10 +4,13 @@
 //!
 //! The form is read off the parse tree of the math of PEtab: a sum or a difference of forms, a
 //! product of a form and a number, a quotient of a form by a number, a negation, a number and
-//! a symbol. Python reads the coefficients with sympy, whose arithmetic of floats of 53 bits
-//! rounds as the doubles do for the formulas of a fit (`50 * ke + 5 * ka`, `0.5 * Aurine`,
-//! `PODOSE + 25`); a formula of a higher degree, of a function or of a symbol which is neither
-//! a target nor known is no form.
+//! a symbol. Python reads the coefficients with sympy off the expression of the parser of
+//! PEtab, which reads every number as a float of 53 bits (`x/10 + x/10 + x/10` is
+//! `0.30000000000000004`, not `3/10`), and whose quotient by a number is the product with the
+//! double of its reciprocal; so a coefficient is the double of the operations of the formula
+//! in its order, with a quotient written as that product (the tests pin the values of sbmlsim
+//! 0.57). A formula of a higher degree, of a function or of a symbol which is neither a target
+//! nor known is no form.
 
 use std::collections::BTreeMap;
 
@@ -58,14 +61,6 @@ impl Affine {
         }
         self
     }
-
-    fn divided(mut self, by: f64) -> Affine {
-        self.constant /= by;
-        for factor in self.terms.values_mut() {
-            *factor /= by;
-        }
-        self
-    }
 }
 
 /// The form of a parse tree, a symbol's value substituted by `known` where it has one.
@@ -107,8 +102,11 @@ fn affine(node: &Node, known: &dyn Fn(&str) -> Option<f64>) -> Option<Affine> {
                 Some(product)
             }
             (Op::Divide, [left, right]) => {
+                // sympy writes a quotient as the product with the power `-1` of the divisor,
+                // which it evaluates into the double of the reciprocal: `x / 3` is
+                // `x * 0.3333333333333333`, so `10 * x / 3` is `3.333333333333333`
                 let by = affine(right, known)?.as_number()?;
-                Some(affine(left, known)?.divided(by))
+                Some(affine(left, known)?.scaled(1.0 / by))
             }
             _ => None,
         },
@@ -181,5 +179,73 @@ fn collect(node: &Node, out: &mut Vec<String>) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The form of a formula over `x` and `y`, nothing known.
+    fn form(text: &str) -> Option<(f64, Vec<(usize, f64)>)> {
+        let node = sbmlsim_petab::math::parse(text).unwrap();
+        let targets = |s: &str| match s {
+            "x" => Some(0),
+            "y" => Some(1),
+            _ => None,
+        };
+        linear_form(&node, &targets, &|_| None)
+    }
+
+    /// A formula, the constant and the terms of its form.
+    type Case<'a> = (&'a str, f64, &'a [(usize, f64)]);
+
+    #[test]
+    fn the_coefficients_are_the_ones_of_sbmlsim() {
+        // `sbmlsim.simulator.formula.linear_form` of sbmlsim 0.57: the parser of PEtab reads
+        // every number as a float of 53 bits, so the coefficients are the doubles of the
+        // operations of the formula in its order, `x/10 + x/10 + x/10` included
+        let cases: &[Case<'_>] = &[
+            ("x/10 + x/10 + x/10", 0.0, &[(0, 0.300_000_000_000_000_04)]),
+            ("0.1*x + 0.2*x", 0.0, &[(0, 0.300_000_000_000_000_04)]),
+            ("2*x/3", 0.0, &[(0, 0.666_666_666_666_666_6)]),
+            (
+                "(x + 1)/3",
+                0.333_333_333_333_333_3,
+                &[(0, 0.333_333_333_333_333_3)],
+            ),
+            ("x*2.0/3 + x/3", 0.0, &[(0, 1.0)]),
+            (
+                "x/3 + x/3 + x/3 + 1/10 + 1/10 + 1/10",
+                0.300_000_000_000_000_04,
+                &[(0, 1.0)],
+            ),
+            ("50 * x + 5 * y", 0.0, &[(0, 50.0), (1, 5.0)]),
+            ("0.5 * x + 10 * y", 0.0, &[(0, 0.5), (1, 10.0)]),
+            (
+                "-(x - 3)/7",
+                0.428_571_428_571_428_55,
+                &[(0, -0.142_857_142_857_142_85)],
+            ),
+            ("x + 25", 25.0, &[(0, 1.0)]),
+            ("1e1*x/3", 0.0, &[(0, 3.333_333_333_333_333)]),
+        ];
+        for (text, constant, terms) in cases {
+            let (c, t) = form(text).unwrap();
+            assert_eq!(c.to_bits(), constant.to_bits(), "{text}: {c}");
+            assert_eq!(t.len(), terms.len(), "{text}");
+            for ((i, f), (j, g)) in t.iter().zip(terms.iter()) {
+                assert_eq!((i, f.to_bits()), (j, g.to_bits()), "{text}: {f}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_formula_of_another_degree_or_symbol_is_no_form() {
+        assert!(form("x * x").is_none());
+        assert!(form("x / y").is_none());
+        assert!(form("x + z").is_none());
+        assert!(form("3").is_none());
+        assert!(form("exp(x)").is_none());
     }
 }

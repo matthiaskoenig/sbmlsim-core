@@ -10,8 +10,9 @@
 // A document is the object (or the JSON text) of `fitproblem/1`; a model is given by its id as
 // its SBML, which the planner compiles, or as `{sbml, description}` with the description
 // `model/2` of its compiled model. `build` gives the request of the cost (the training data)
-// and of the evaluation (every evaluated mapping), each `{request, rows, mappings, priors,
-// models}`: the request `fit/1` as its JSON has it (an infinite noise `"inf"`), the position in
+// and of the evaluation (every evaluated mapping; `null`, with `evaluation_error` the `kind`
+// and `message` of why, where a validation or outlier mapping is no curve of a request, whose
+// residuals a host evaluates itself), each `{request, rows, mappings, priors, models}`: the request `fit/1` as its JSON has it (an infinite noise `"inf"`), the position in
 // the residual vector of every row of the request, where every mapping is in it, the number of
 // the rows of the priors and what the model of the fit of every model adds to its SBML.
 // `compileFitModel` gives the compiled model of the fit (`{wasm, description}`), the model the
@@ -74,7 +75,7 @@ function inputText(document, models, extra = {}) {
  * @param {object|string} document the document `fitproblem/1` or its JSON text
  * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
  * @param {{compiler: {exports: object}}} options the compiler of `compile.mjs`
- * @returns {{cost: object, evaluation: object}} see the module
+ * @returns {{cost: object, evaluation: object|null, evaluation_error: object|null}} see the module
  * @throws {FitProblemError} for a document which cannot be planned
  */
 export function build(document, models, { compiler } = {}) {

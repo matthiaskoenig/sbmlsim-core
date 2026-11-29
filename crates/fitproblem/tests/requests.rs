@@ -30,6 +30,14 @@ fn check(name: &str) -> Result<(), String> {
             .ok_or(format!("gaps\n  {got:?}\n  != {want:?}"));
     }
     let built = built.map_err(|e| format!("{:?}: {}", e.kind, e.message))?;
+    // the evaluation of a case is a request, but where a validation mapping is no curve of a
+    // request (`validation_custom`), which is never a gap of the problem
+    match (&built.evaluation, name) {
+        (Ok(_), "validation_custom") => return Err("the evaluation is a request".to_string()),
+        (Err(err), "validation_custom") if err.kind == ErrorKind::Unsupported => {}
+        (Err(err), _) => return Err(format!("the evaluation: {:?}: {}", err.kind, err.message)),
+        (Ok(_), _) => {}
+    }
     let got = serde_json::to_value(&built.cost.request).unwrap();
     let mut found = Vec::new();
     differences(&got, &normalized(recorded), "request", &mut found);

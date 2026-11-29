@@ -9,20 +9,20 @@
 
 use sbmlsim_abi::ModelDescription;
 use sbmlsim_fit::{
-    ConditionRequest, CurveRequest, DimensionRequest, FIT_CONTRACT, FitRequest, ParameterRequest,
-    PinnedRequest, Reduction,
+    ConditionRequest, CurveRequest, FIT_CONTRACT, FitRequest, ParameterRequest, PinnedRequest,
 };
 use sbmlsim_sbml::Document;
 use sbmlsim_scan::ModelInfo;
 
-use crate::conditions::{derived_of, evaluated_plan, request_of};
+use crate::conditions::{Constants, derived_of, evaluated_plan, request_of};
+use crate::curves::{column_of, curve_of, dimension_curve, observable_column, reduced_curve};
 use crate::document::{FitProblem, Kind};
 use crate::entities::{Entities, Symbols, add_formula, add_observable, add_scaled_formula};
-use crate::kept::{KeptCurve, KeptGroup, kept_group};
+use crate::kept::{KeptGroup, kept_group};
 use crate::names::{group_observable, log_observable};
-use crate::noise::{is_log, likelihood, likelihood_of, noise_column, noise_helper, noise_of};
+use crate::noise::{is_log, likelihood, noise_column, noise_helper};
 use crate::parts::{Part, observable_names, parts_of, placeholder_rows};
-use crate::plans::{GroupPlan, MappingPlan, at_change, group_plan};
+use crate::plans::{GroupPlan, MappingPlan, group_plan};
 use crate::{FitProblemError, gaps};
 
 /// A model the host gives a document, by the id the document names it by.
@@ -101,8 +101,11 @@ pub struct Planned {
 pub struct Built {
     /// The request of the cost, of the training mappings.
     pub cost: Planned,
-    /// The request of the evaluation, of every evaluated mapping.
-    pub evaluation: Planned,
+    /// The request of the evaluation, of every evaluated mapping; an error where a validation
+    /// or outlier mapping is no curve of a request (e.g. a `Custom` observable), whose
+    /// residuals a host evaluates itself, as sbmlsim does in python. It is never a gap: the gaps
+    /// of a problem are the ones of its training data, and the cost does not depend on it.
+    pub evaluation: Result<Planned, FitProblemError>,
 }
 
 /// What a request is built of: the mappings which are its curves.
@@ -122,16 +125,16 @@ impl Of {
 }
 
 /// What a document resolves to against its models, shared by its two requests.
-struct Resolved<'a> {
-    document: &'a FitProblem,
-    infos: Vec<ModelInfo>,
-    sbml: Vec<Document>,
-    groups: Vec<GroupPlan>,
-    mappings: Vec<MappingPlan>,
+pub(crate) struct Resolved<'a> {
+    pub document: &'a FitProblem,
+    pub infos: Vec<ModelInfo>,
+    pub sbml: Vec<Document>,
+    pub groups: Vec<GroupPlan>,
+    pub mappings: Vec<MappingPlan>,
 }
 
 impl Resolved<'_> {
-    fn model_at(&self, id: &str) -> usize {
+    pub(crate) fn model_at(&self, id: &str) -> usize {
         self.document
             .models
             .iter()
@@ -191,8 +194,22 @@ pub fn build(document: &FitProblem, models: &[ModelInput]) -> Result<Built, FitP
     }
     Ok(Built {
         cost: planned(&resolved, Of::Cost)?,
-        evaluation: planned(&resolved, Of::Evaluation)?,
+        evaluation: planned(&resolved, Of::Evaluation)
+            .map_err(|err| evaluation_error(&document.id, err)),
     })
+}
+
+/// The error of a request of the evaluation: what keeps a mapping out of a request is no gap of
+/// the problem, whose gaps are the ones of its training data, so it is `Unsupported`.
+fn evaluation_error(id: &str, error: FitProblemError) -> FitProblemError {
+    if error.kind != crate::ErrorKind::Gap {
+        return error;
+    }
+    let reasons: Vec<String> = error.gaps.iter().map(|g| g.message.clone()).collect();
+    FitProblemError::unsupported(format!(
+        "'{id}': the evaluated data of the problem is no request of the engine: {}",
+        reasons.join("; ")
+    ))
 }
 
 /// A document resolved against its models: the plans of its groups and of its mappings.
@@ -299,30 +316,6 @@ fn parameters_of(document: &FitProblem) -> Vec<ParameterRequest> {
         .collect()
 }
 
-/// The column of a group a curve of an observable reads, sbmlsim's `_observable_column`.
-fn observable_column(resolved: &Resolved<'_>, g: usize, column: &str) -> String {
-    match &resolved.groups[g].pointwise {
-        Some(observables) if observables.nodes.iter().any(|n| n.id() == column) => {
-            group_observable(g, column)
-        }
-        _ => column.to_string(),
-    }
-}
-
-/// The column a part of a mapping reads, its logarithm for a log kind of a likelihood.
-fn column_of(resolved: &Resolved<'_>, k: usize, part: &Part) -> String {
-    let mapping = &resolved.document.mappings[k];
-    let column = part
-        .column
-        .clone()
-        .unwrap_or_else(|| observable_column(resolved, mapping.group, &mapping.y.id));
-    if is_log(resolved.document, k) {
-        log_observable(&column)
-    } else {
-        column
-    }
-}
-
 /// The columns the condition of a group which outputs the times of its data selects,
 /// sbmlsim's `_selections_of_a_condition`.
 fn selections_of(
@@ -374,87 +367,6 @@ fn condition_id(resolved: &Resolved<'_>, g: usize, first: usize, point: Option<u
     }
 }
 
-/// Which points of a mapping read the state after a change, sbmlsim's `after_change_of`.
-fn after_change_of(
-    resolved: &Resolved<'_>,
-    g: usize,
-    k: usize,
-) -> Result<Option<Vec<bool>>, FitProblemError> {
-    let gp = &resolved.groups[g];
-    let model = &resolved.infos[resolved.model_at(&resolved.document.groups[g].model)];
-    let plan = match &gp.points {
-        None => gp.plan.clone(),
-        Some(points) => points.plan(&gp.plan, 0, model)?,
-    };
-    let times = resolved.document.mappings[k]
-        .data
-        .x
-        .clone()
-        .unwrap_or_default();
-    if plan.change_times().is_empty() || times.is_empty() {
-        return Ok(None);
-    }
-    let shifted: Vec<f64> = times.iter().map(|t| t - plan.time_shift).collect();
-    let at = at_change(&plan, &shifted);
-    let after: Vec<bool> = match &resolved.mappings[k].before_change {
-        None => at.iter().map(|&c| c >= 0).collect(),
-        Some(before) => at
-            .iter()
-            .zip(before)
-            .map(|(&c, &b)| c >= 0 && b < 0)
-            .collect(),
-    };
-    Ok(after.iter().any(|a| *a).then_some(after))
-}
-
-/// The curve of a mapping of a group which outputs the times of its data, sbmlsim's `_curve`.
-fn curve_of(
-    resolved: &Resolved<'_>,
-    k: usize,
-    condition: &str,
-    part: &Part,
-    numbered: bool,
-) -> Result<CurveRequest, FitProblemError> {
-    let document = resolved.document;
-    let mapping = &document.mappings[k];
-    let times = resolved.mappings[k]
-        .x_plan
-        .clone()
-        .or_else(|| mapping.data.x.clone())
-        .unwrap_or_default();
-    let log = is_log(document, k);
-    let values: Vec<f64> = part
-        .at
-        .iter()
-        .map(|&i| {
-            let y = mapping.data.y[i];
-            if log { libm::log(y) } else { y }
-        })
-        .collect();
-    let noise = match noise_column(document, k) {
-        Some(_) => None,
-        None => {
-            let noise = noise_of(document, k)?;
-            Some(part.at.iter().map(|&i| noise[i]).collect())
-        }
-    };
-    let after = after_change_of(resolved, mapping.group, k)?
-        .map(|after| part.at.iter().map(|&i| after[i]).collect());
-    Ok(CurveRequest {
-        id: Some(curve_id(&mapping.mapping, part, numbered)),
-        condition: condition.to_string(),
-        column: column_of(resolved, k, part),
-        times: part.at.iter().map(|&i| times[i]).collect(),
-        values,
-        noise,
-        weight: 1.0,
-        after_change: after,
-        likelihood: likelihood_of(document, k),
-        reduction: None,
-        dimension: None,
-    })
-}
-
 /// The curves of a group which keeps its output on the plan of a point, the gap `observable`
 /// where a mapping is no curve.
 fn kept_of(
@@ -487,125 +399,6 @@ fn kept_of(
             )],
         )
     })
-}
-
-/// The curve of a mapping of a group which keeps its output, sbmlsim's `_reduced_curve`.
-fn reduced_curve(
-    resolved: &Resolved<'_>,
-    k: usize,
-    condition: &str,
-    kept: &KeptGroup,
-    part: &Part,
-    numbered: bool,
-) -> Result<CurveRequest, FitProblemError> {
-    let document = resolved.document;
-    let mapping = &document.mappings[k];
-    let curve = kept.curve(k);
-    let noise = noise_of(document, k)?;
-    Ok(CurveRequest {
-        id: Some(curve_id(&mapping.mapping, part, numbered)),
-        condition: condition.to_string(),
-        column: curve.column.clone(),
-        times: if curve.times.is_empty() {
-            Vec::new()
-        } else {
-            part.at.iter().map(|&i| curve.times[i]).collect()
-        },
-        values: part.at.iter().map(|&i| mapping.data.y[i]).collect(),
-        noise: Some(part.at.iter().map(|&i| noise[i]).collect()),
-        weight: 1.0,
-        after_change: None,
-        likelihood: likelihood_of(document, k),
-        reduction: Some(curve.reduction.clone()),
-        dimension: None,
-    })
-}
-
-/// The curve over a dimension of a mapping whose data is between the points of its scan,
-/// sbmlsim's `_dimension_curve`.
-fn dimension_curve<'k>(
-    resolved: &Resolved<'_>,
-    k: usize,
-    part: &Part,
-    condition_of: &dyn Fn(usize, usize) -> String,
-    kept_at: &dyn Fn(usize) -> Option<&'k KeptGroup>,
-) -> Result<CurveRequest, FitProblemError> {
-    let document = resolved.document;
-    let mapping = &document.mappings[k];
-    let g = mapping.group;
-    let kept: Vec<&KeptCurve> = part
-        .over
-        .iter()
-        .map(|&point| {
-            kept_at(point).map(|kept| kept.curve(k)).ok_or_else(|| {
-                FitProblemError::unsupported(format!(
-                    "the mapping '{}' is a curve over a dimension of a group which outputs \
-                         the times of its data",
-                    mapping.id
-                ))
-            })
-        })
-        .collect::<Result<_, _>>()?;
-    let first = kept[0];
-    if kept
-        .iter()
-        .any(|c| c.column != first.column || c.times != first.times)
-    {
-        return Err(FitProblemError::gaps(
-            &document.id,
-            vec![crate::Gap::new(
-                "observable",
-                format!(
-                    "the points of the scan of the mapping '{}' reduce other columns or at other \
-                     times, which a curve over a dimension reads alike",
-                    mapping.mapping
-                ),
-            )],
-        ));
-    }
-    let as_json = |r: &Reduction| serde_json::to_value(r).ok();
-    let same = kept
-        .iter()
-        .all(|c| as_json(&c.reduction) == as_json(&first.reduction));
-    let values = mapping.dimension_values.clone().unwrap_or_default();
-    let x = mapping.data.x.clone().unwrap_or_default();
-    let noise = noise_of(document, k)?;
-    Ok(CurveRequest {
-        id: Some(mapping.mapping.clone()),
-        condition: String::new(),
-        column: first.column.clone(),
-        times: if first.times.is_empty() {
-            Vec::new()
-        } else {
-            part.at.iter().map(|&i| first.times[i]).collect()
-        },
-        values: part.at.iter().map(|&i| mapping.data.y[i]).collect(),
-        noise: Some(part.at.iter().map(|&i| noise[i]).collect()),
-        weight: 1.0,
-        after_change: None,
-        likelihood: likelihood_of(document, k),
-        reduction: same.then(|| first.reduction.clone()),
-        dimension: Some(DimensionRequest {
-            conditions: part.over.iter().map(|&p| condition_of(g, p)).collect(),
-            values: part.over.iter().map(|&p| values[p]).collect(),
-            x: part.at.iter().map(|&i| x[i]).collect(),
-            reductions: if same {
-                Vec::new()
-            } else {
-                kept.iter().map(|c| c.reduction.clone()).collect()
-            },
-        }),
-    })
-}
-
-/// The id of a curve: the key of its mapping, with the positions of its measurements for a
-/// mapping of several curves.
-fn curve_id(key: &str, part: &Part, numbered: bool) -> String {
-    if numbered {
-        format!("{key}[{}:{}]", part.at[0], part.at[part.at.len() - 1] + 1)
-    } else {
-        key.to_string()
-    }
 }
 
 /// The entities of the model of the fit of a model, sbmlsim's `_observable_entities`.
@@ -792,6 +585,7 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
         for &point in &points {
             let with_point = gp.points.as_ref().map(|p| (p, point));
             let plan = evaluated_plan(&gp.plan, group, &starts, with_point, gp.end, model)?;
+            let constants = Constants::of(&plan);
             let (plan, derived) = derived_of(&plan, &free, model)?;
             let selections = match &gp.kept {
                 None => selections_of(resolved, g, &selected, &parts),
@@ -803,7 +597,7 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
                 }
             };
             let id = condition_id(resolved, g, selected[0], gp.points.as_ref().map(|_| point));
-            let request = request_of(&plan, model, &selections, &group.scan.settings)?;
+            let request = request_of(&plan, model, &selections, &group.scan.settings, &constants)?;
             let pinned: Vec<PinnedRequest> = match &gp.points {
                 None => Vec::new(),
                 Some(p) => {

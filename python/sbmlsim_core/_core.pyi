@@ -129,7 +129,10 @@ def fitproblem_build(
         str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
     ],
 ) -> dict[str, dict[str, Any]]:
-    """The requests `fit/1` of the cost and of the evaluation of the JSON text of a document."""
+    """The requests `fit/1` of the cost and of the evaluation of the JSON text of a document.
+
+    A number of a request which is not finite is the text JSON writes it as.
+    """
 
 def fitproblem_plans(
     document: str,

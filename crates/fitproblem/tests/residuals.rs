@@ -1,7 +1,10 @@
 //! The residuals of the requests of the oracle fixtures through the engine are the ones of
 //! sbmlsim 0.57 at the two recorded points of every case: the rows of the request of the cost
-//! in the places of the residual vector of the problem, and the rows of the data of the
-//! request of the evaluation in the places of the residuals of every evaluated mapping, within
+//! in the places of the residual vector of the problem (the scale rows of a likelihood among
+//! them), and the rows of the data of the request of the evaluation in the places of the
+//! residuals of every evaluated mapping (the record of the evaluation, `residuals_weighted`,
+//! has the residuals of the data alone, so the scale rows of the evaluation, which are the ones
+//! of the cost for its training mappings, are compared through the cost), within
 //! 4 units in the last place where the C library is glibc and the relative `1e-7` with another
 //! one, the rule of the tests of the scans.
 
@@ -122,14 +125,19 @@ fn check(name: &str) -> Result<(), String> {
         }
     }
     let evaluation = &case.problem()["evaluation"];
-    if evaluation.get("error").is_none() {
+    if let Err(err) = &built.evaluation {
+        // a validation mapping which is no curve of a request: its residuals stay python's
+        if err.kind != sbmlsim_fitproblem::ErrorKind::Unsupported || name != "validation_custom" {
+            found.push(format!("the evaluation is refused: {}", err.message));
+        }
+    } else if evaluation.get("error").is_none() {
         let point = &case.problem()["points"][0];
         let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
-        let got = residuals(&built.evaluation, &point_of(&document, &x))?;
+        let evaluated = built.evaluation.as_ref().map_err(|e| e.message.clone())?;
+        let got = residuals(evaluated, &point_of(&document, &x))?;
         let mappings = evaluation["mappings"].as_array().unwrap();
-        for (r, &row) in built.evaluation.rows.iter().enumerate() {
-            let Some((m, block)) = built
-                .evaluation
+        for (r, &row) in evaluated.rows.iter().enumerate() {
+            let Some((m, block)) = evaluated
                 .mappings
                 .iter()
                 .enumerate()
@@ -145,11 +153,9 @@ fn check(name: &str) -> Result<(), String> {
             }
         }
     }
-    eprintln!(
-        "{name}: {} rows of the cost, {} of the evaluation",
-        built.cost.rows.len(),
-        built.evaluation.rows.len()
-    );
+    if built.cost.rows.is_empty() {
+        found.push("no rows compared".to_string());
+    }
     if found.is_empty() {
         Ok(())
     } else {

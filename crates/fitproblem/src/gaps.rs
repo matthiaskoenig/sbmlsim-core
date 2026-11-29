@@ -19,7 +19,7 @@ use crate::document::{FitProblem, Kind, Loss, Objective, PlaceholderValue, Resid
 use crate::entities::{Entities, Symbols, add_observable};
 use crate::error::Gap;
 use crate::kept::kept_group;
-use crate::linear::{TIME, linear_form};
+use crate::linear::linear_form;
 use crate::noise::{noise_column, sends_likelihood};
 use crate::parts::{parts_of, placeholder_rows};
 use crate::plans::{GroupPlan, MappingPlan};
@@ -581,23 +581,8 @@ fn fold_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             continue;
         };
         let model = &inputs.infos[inputs.model_of(g)];
-        let assigned: Vec<&str> = plan
-            .events
-            .iter()
-            .flat_map(|e| e.assignments.iter().map(|a| a.target.as_str()))
-            .collect();
-        let by_formula: Vec<&str> = plan
-            .preinit
-            .iter()
-            .filter(|a| matches!(a.value, Assigned::Formula(_)))
-            .map(|a| a.target.as_str())
-            .collect();
-        let constant = |s: &str| {
-            s == TIME
-                || (model.constant_parameter(s)
-                    && !assigned.contains(&s)
-                    && !by_formula.contains(&s))
-        };
+        let constants = crate::conditions::Constants::of(&plan);
+        let constant = |s: &str| constants.is(s, model);
         let formed = crate::conditions::is_formed(&plan, model).unwrap_or(false);
         for event in &plan.events {
             for a in &event.assignments {

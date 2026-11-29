@@ -6,7 +6,9 @@
 //! words to `out`: the first buffer and the second one. A model without a description is
 //! compiled to plan the document.
 //!
-//! - `fitproblem_build`: 1 and the JSON `{"cost": ..., "evaluation": ...}`, each `{"request",
+//! - `fitproblem_build`: 1 and the JSON `{"cost": ..., "evaluation": ..., "evaluation_error":
+//!   ...}` (`evaluation` `null` and `evaluation_error` `{"kind", "message"}` where a validation
+//!   or outlier mapping is no curve of a request), each request `{"request",
 //!   "rows", "mappings", "priors", "models"}` with the request `fit/1` (an infinite noise
 //!   `"inf"`, a `NaN` of a batch of pkpdutils `"NaN"`), the position in the residual vector of
 //!   every row of the request, the `mapping`, `start` and `measurements` of every mapping of
@@ -132,9 +134,17 @@ fn planned_json(planned: &Planned) -> Result<Value, String> {
 pub fn build(input: &[u8]) -> Result<String, String> {
     let (_, document, models) = read(input)?;
     let built = sbmlsim_fitproblem::build(&document, &models).map_err(of_error)?;
+    let (evaluation, evaluation_error) = match &built.evaluation {
+        Ok(evaluation) => (planned_json(evaluation)?, Value::Null),
+        Err(error) => (
+            Value::Null,
+            json!({"kind": error.kind.name(), "message": error.message}),
+        ),
+    };
     Ok(json!({
         "cost": planned_json(&built.cost)?,
-        "evaluation": planned_json(&built.evaluation)?,
+        "evaluation": evaluation,
+        "evaluation_error": evaluation_error,
     })
     .to_string())
 }
@@ -162,7 +172,7 @@ pub fn compile(input: &[u8]) -> Result<(String, Vec<u8>), String> {
     let built = sbmlsim_fitproblem::build(&document, &models).map_err(of_error)?;
     let planned = match input.request.as_deref() {
         Some("cost") | None => &built.cost,
-        Some("evaluation") => &built.evaluation,
+        Some("evaluation") => built.evaluation.as_ref().map_err(|e| of_error(e.clone()))?,
         Some(other) => {
             return Err(failure(
                 "TypeError",

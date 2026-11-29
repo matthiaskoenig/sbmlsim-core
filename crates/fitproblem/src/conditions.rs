@@ -170,9 +170,64 @@ pub(crate) fn is_formed(plan: &Plan, model: &ModelInfo) -> Result<bool, FitProbl
     Ok(true)
 }
 
+/// The symbols whose value at a change of a plan is a constant of the simulation, sbmlsim's
+/// `_constant_at_the_changes`: the time, and a constant parameter of the model (of no rule and
+/// no initial assignment) which no change of the plan sets and its pre-initialization sets by no
+/// formula, with the number it has there: the one the pre-initialization (or the one of its
+/// steady state) sets, else its value as loaded.
+pub(crate) struct Constants {
+    assigned: Vec<String>,
+    by_formula: Vec<String>,
+    numbers: Vec<(String, f64)>,
+}
+
+impl Constants {
+    /// The constants of a plan, before its derived values are taken out of it.
+    pub fn of(plan: &Plan) -> Constants {
+        let steady = plan.steady_state.iter().flat_map(|s| s.preinit.iter());
+        Constants {
+            assigned: plan
+                .events
+                .iter()
+                .flat_map(|e| e.assignments.iter().map(|a| a.target.clone()))
+                .collect(),
+            by_formula: plan
+                .preinit
+                .iter()
+                .filter(|a| matches!(a.value, Assigned::Formula(_)))
+                .map(|a| a.target.clone())
+                .collect(),
+            numbers: plan
+                .preinit
+                .iter()
+                .chain(steady)
+                .filter_map(|a| a.number().map(|v| (a.target.clone(), v)))
+                .collect(),
+        }
+    }
+
+    /// Whether a symbol is a constant at the changes.
+    pub fn is(&self, symbol: &str, model: &ModelInfo) -> bool {
+        symbol == TIME
+            || (model.constant_parameter(symbol)
+                && !self.assigned.iter().any(|t| t == symbol)
+                && !self.by_formula.iter().any(|t| t == symbol))
+    }
+
+    /// The value of a constant at the changes.
+    fn value(&self, symbol: &str, model: &ModelInfo) -> Option<f64> {
+        match self.numbers.iter().rev().find(|(t, _)| t == symbol) {
+            Some((_, v)) => Some(*v),
+            None => model.loaded_value(symbol),
+        }
+    }
+}
+
 /// The request `simulation/1` of a plan, sbmlsim's `request_of` with forms: the formulas at a
-/// change written as forms when every one of them is a linear form, else folded, which a
-/// formula of the time alone is here.
+/// change written as forms when every one of them is a linear form, else folded: a formula of
+/// the time and of the constants of the simulation (`constants`, of the plan before its derived
+/// values were taken out) is evaluated into the number the fold of sbmlsim gives, the same at
+/// every point of the search.
 ///
 /// # Errors
 ///
@@ -183,6 +238,7 @@ pub(crate) fn request_of(
     model: &ModelInfo,
     selections: &[String],
     settings: &IntegratorSettings,
+    constants: &Constants,
 ) -> Result<SimulationRequest, FitProblemError> {
     let mut request = base_request(plan, model, selections, settings)?;
     let formed = is_formed(plan, model)?;
@@ -198,16 +254,24 @@ pub(crate) fn request_of(
                         continue;
                     }
                     let formula = CompiledFormula::new(text).map_err(FitProblemError::document)?;
-                    if !formula.symbols().is_empty() {
-                        return Err(FitProblemError::unsupported(format!(
-                            "the formula '{text}' of '{}' at the time {} reads the state of the \
-                             model and is no linear form, so its value is the fold of a \
-                             simulation of the segment before the change, which the planner \
-                             of a fit does not simulate",
-                            a.target, event.time
-                        )));
+                    let mut read = Vec::with_capacity(formula.symbols().len());
+                    for symbol in formula.symbols() {
+                        let value = constants
+                            .is(symbol, model)
+                            .then(|| constants.value(symbol, model))
+                            .flatten();
+                        let Some(value) = value else {
+                            return Err(FitProblemError::unsupported(format!(
+                                "the formula '{text}' of '{}' at the time {} reads the state of \
+                                 the model and is no linear form, so its value is the fold of a \
+                                 simulation of the segment before the change, which the planner \
+                                 of a fit does not simulate",
+                                a.target, event.time
+                            )));
+                        };
+                        read.push(value);
                     }
-                    values.push((a.target.clone(), formula.evaluate(&[], event.time)));
+                    values.push((a.target.clone(), formula.evaluate(&read, event.time)));
                 }
             }
         }

@@ -28,6 +28,7 @@ macro_rules! model {
 const CASES: &[(&str, &str)] = &[
     fixture!("change_form"),
     fixture!("change_form_parameter"),
+    fixture!("change_fold_constant"),
     fixture!("kept_reductions"),
     fixture!("likelihood_formula"),
     fixture!("likelihood_laplace"),
@@ -110,7 +111,7 @@ fn the_requests_have_the_same_bits_on_every_target() {
             })
             .collect();
         let built = build(&document, &models).unwrap_or_else(|e| panic!("{name}: {e}"));
-        for planned in [&built.cost, &built.evaluation] {
+        for planned in [&built.cost, built.evaluation.as_ref().unwrap()] {
             numbers(
                 &serde_json::to_value(&planned.request).unwrap(),
                 &mut values,
@@ -120,5 +121,5 @@ fn the_requests_have_the_same_bits_on_every_target() {
     }
     let hash = hash(&values);
     println!("hash: {hash:#018x}");
-    assert_eq!(hash, 0xe6ba_c5e2_310d_16e5);
+    assert_eq!(hash, 0xd477_3c75_ddac_16fd);
 }

@@ -211,3 +211,28 @@ def test_every_name_has_its_counterpart_of_javascript() -> None:
         (ROOT / "js" / "test" / "fixtures" / "fitproblem_names.json").read_text()
     )
     assert sorted(names["names"]) == sorted(fitproblem.__all__)
+
+
+def test_a_number_which_is_not_finite_is_a_float() -> None:
+    record = _record("zero_mapping_weight")
+    built = fitproblem.build(record["problem"]["problem"], _models(record))
+    noise = built["cost"]["request"]["curves"][0]["noise"]
+    assert all(isinstance(value, float) for value in noise)
+    assert noise == [math.inf] * len(noise)
+
+
+def test_a_mapping_which_is_no_curve_keeps_the_evaluation_out_of_the_cost() -> None:
+    record = _record("validation_custom")
+    problem = record["problem"]
+    built = fitproblem.build(problem["problem"], _models(record))
+    assert _differences(built["cost"]["request"], problem["request"], "request") == []
+    assert built["evaluation"] is None
+    assert built["evaluation_error"]["kind"] == "unsupported"
+    assert "peak" in built["evaluation_error"]["message"]
+
+
+def test_a_constant_of_the_simulation_at_a_change_is_folded() -> None:
+    record = _record("change_fold_constant")
+    built = fitproblem.build(record["problem"]["problem"], _models(record))
+    changes = built["cost"]["request"]["conditions"][0]["request"]["changes"]
+    assert _differences(changes[1]["values"], [["Aurine", 5.0]], "values") == []

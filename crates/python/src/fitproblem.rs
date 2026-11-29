@@ -4,9 +4,11 @@
 //! The document arrives as the JSON text of the dict of the caller, so its mappings keep the
 //! order of the caller. A model is given by its id as its SBML, which is compiled here, or as
 //! its SBML and its compiled model (a `CompiledModel`, a `LoadedModel` or the description
-//! `model/2` as a dict). The requests reach python as dicts whose numbers are floats, an
-//! infinite noise the float `inf`, and the models of the fit as objects which compile into the
-//! `CompiledModel` the engine loads, so a host never writes SBML.
+//! `model/2` as a dict). The requests reach python as dicts whose numbers are floats and whose
+//! numbers which are not finite are the texts JSON writes them as (`"inf"`, `"-inf"`, `"NaN"`,
+//! the codecs of the contract), which `sbmlsim_core.fitproblem.build` gives as floats; the
+//! models of the fit reach python as objects which compile into the `CompiledModel` the engine
+//! loads, so a host never writes SBML.
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
@@ -183,7 +185,9 @@ fn planned_dict<'py>(py: Python<'py>, planned: Planned) -> PyResult<Bound<'py, P
 /// Builds the requests `fit/1` of a document `fitproblem/1`, given as its JSON text, against
 /// its models by their ids (each its SBML, or the pair of its SBML and its `CompiledModel`,
 /// `LoadedModel` or description `model/2`): a dict of `cost` (the request of the training
-/// data) and `evaluation` (the request of every evaluated mapping), each a dict of `request`,
+/// data) and `evaluation` (the request of every evaluated mapping, `None` where a validation or
+/// outlier mapping is no curve of a request, `evaluation_error` then the `kind` and `message`
+/// of why, else `None`), each a dict of `request`,
 /// `rows` (the position in the residual vector of every row of the request), `mappings` (the
 /// `mapping`, `start` and `measurements` of every mapping of the residual vector), `priors`
 /// (the number of the rows of the priors, the last ones) and `models` (the `FitModel` of every
@@ -204,7 +208,19 @@ pub(crate) fn fitproblem_build<'py>(
         .map_err(fitproblem_error)?;
     let out = PyDict::new(py);
     out.set_item("cost", planned_dict(py, built.cost)?)?;
-    out.set_item("evaluation", planned_dict(py, built.evaluation)?)?;
+    match built.evaluation {
+        Ok(evaluation) => {
+            out.set_item("evaluation", planned_dict(py, evaluation)?)?;
+            out.set_item("evaluation_error", py.None())?;
+        }
+        Err(error) => {
+            out.set_item("evaluation", py.None())?;
+            let failure = PyDict::new(py);
+            failure.set_item("kind", error.kind.name())?;
+            failure.set_item("message", error.message)?;
+            out.set_item("evaluation_error", failure)?;
+        }
+    }
     Ok(out)
 }
 

@@ -154,9 +154,7 @@ pub fn differences(got: &Value, want: &Value, path: &str, out: &mut Vec<String>)
             }
         }
         _ => match (number(got), number(want)) {
-            (Some(a), Some(b))
-                if !matches!(got, Value::String(_)) || !matches!(want, Value::Bool(_)) =>
-            {
+            (Some(a), Some(b)) => {
                 let same = a.to_bits() == b.to_bits()
                     || (a.is_nan() && b.is_nan())
                     || (probe_value(path) && ulps(a, b) <= 8.0);

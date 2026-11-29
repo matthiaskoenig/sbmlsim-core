@@ -19,7 +19,8 @@ residuals = problem.residuals(x)
 
 `build` gives two requests: `cost`, whose curves are the training data, the request a fit
 minimizes; and `evaluation`, whose curves are every evaluated mapping (training, validation
-and outlier data), the request a report evaluates. Each is a dict of `request` (the request
+and outlier data), the request a report evaluates, or `None` with the reason in
+`evaluation_error` where a validation or outlier mapping is no curve of a request. Each is a dict of `request` (the request
 `fit/1`), `rows` (the position in the residual vector of the problem of every row of the
 request), `mappings` (where every mapping is in that vector), `priors` (the number of the rows
 of the priors, the last ones) and `models` (the `FitModel` of every model, the model of the
@@ -35,6 +36,7 @@ messages of sbmlsim. See the page Fit problems of the documentation for the cont
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -66,6 +68,71 @@ __all__ = [
 ModelOf = str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
 
 
+#: the fields of a request `fit/1` (and of a batch of pkpdutils of a PK reduction) whose
+#: numbers may be infinite or `NaN`, which the request writes as the texts of JSON
+_NUMBERS = frozenset(
+    {
+        "constant",
+        "dose_amount",
+        "dose_duration",
+        "dose_time",
+        "factor",
+        "lloq",
+        "lower",
+        "n",
+        "noise",
+        "nominal_time",
+        "normalizer",
+        "offset",
+        "parameters",
+        "sd",
+        "se",
+        "start",
+        "times",
+        "upper",
+        "value",
+        "values",
+        "x",
+    }
+)
+
+#: the texts of the numbers JSON has no number of
+_TEXTS = {"inf": math.inf, "-inf": -math.inf, "NaN": math.nan}
+
+
+def _number(value: Any) -> Any:
+    """A text of a number which is not finite as the float, every other value as it is."""
+    if isinstance(value, str) and value in _TEXTS:
+        return _TEXTS[value]
+    return value
+
+
+def _floats(value: Any) -> Any:
+    """A request with every number which is not finite a float.
+
+    Only a field of numbers is read (`_NUMBERS`), a number of its own or a list of them, so an
+    id, a column or the pair of an id and a value of a change stays what it is.
+    """
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if key in _NUMBERS:
+                if isinstance(item, list):
+                    item = [
+                        _number(v) if not isinstance(v, dict | list) else _floats(v)
+                        for v in item
+                    ]
+                else:
+                    item = _floats(_number(item))
+            else:
+                item = _floats(item)
+            out[key] = item
+        return out
+    if isinstance(value, list):
+        return [_floats(item) for item in value]
+    return value
+
+
 def _text(document: Mapping[str, Any] | str) -> str:
     """The JSON text of a document, its mappings in their order."""
     return request_text(document)
@@ -76,10 +143,19 @@ def build(
 ) -> dict[str, dict[str, Any]]:
     """The requests `fit/1` of a document `fitproblem/1` (a mapping or its JSON text).
 
-    Returns `{"cost": ..., "evaluation": ...}`, see the module. Raises `FitProblemError` for a
-    document which cannot be planned.
+    Returns `{"cost": ..., "evaluation": ..., "evaluation_error": ...}`, see the module; every
+    number of a request is a float, an infinite noise the float `inf`. `evaluation` is `None`
+    where a validation or outlier mapping is no curve of a request (e.g. a `Custom`
+    observable), whose residuals a host evaluates itself, and `evaluation_error` then the
+    `kind` and the `message` of why. Raises `FitProblemError` for a document which cannot be
+    planned.
     """
-    return fitproblem_build(_text(document), dict(models))
+    built = fitproblem_build(_text(document), dict(models))
+    for name in ("cost", "evaluation"):
+        planned = built[name]
+        if planned is not None:
+            planned["request"] = _floats(planned["request"])
+    return built
 
 
 def plans(

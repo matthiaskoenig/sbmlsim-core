@@ -87,3 +87,13 @@ fn the_model_of_a_fit_compiles_and_the_plans_are_answered() {
     let refused = sbmlsim_wasm::fitproblem::build(b"{\"document\": 3}").unwrap_err();
     assert!(refused.contains("TypeError"), "{refused}");
 }
+
+#[test]
+fn a_mapping_which_is_no_curve_keeps_the_evaluation_out_of_the_cost() {
+    let (_, input) = fixture("validation_custom");
+    let answer: Value =
+        serde_json::from_str(&sbmlsim_wasm::fitproblem::build(input.as_bytes()).unwrap()).unwrap();
+    assert!(answer["cost"]["request"].is_object());
+    assert_eq!(answer["evaluation"], Value::Null);
+    assert_eq!(answer["evaluation_error"]["kind"], "unsupported");
+}

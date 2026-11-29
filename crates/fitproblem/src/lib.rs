@@ -26,12 +26,19 @@
 //! A problem the engine does not fit is refused with the gaps of sbmlsim by their codes
 //! ([`ErrorKind::Gap`]); nothing is fitted with other residuals than the ones of sbmlsim.
 //!
+//! The arrays the planner makes are of the sizes of the document, which is in memory already,
+//! or of fixed sizes (the grids of 2001 points of a prior, the padded probe of a PK batch), so
+//! no small input asks for a large allocation and the size rule of `sbmlsim-stats`
+//! (`size.rs`) has nothing to refuse here.
+//!
 //! The planner simulates nothing: a formula at a change which reads the state of the model and
 //! is no linear form would be folded by a simulation of the segment before the change, which
-//! is refused ([`ErrorKind::Unsupported`]).
+//! is refused ([`ErrorKind::Unsupported`]); a formula of the time and of the constants of the
+//! simulation is folded into its number, as sbmlsim folds it.
 
 mod build;
 mod conditions;
+mod curves;
 pub mod document;
 mod entities;
 mod error;
