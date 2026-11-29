@@ -186,6 +186,14 @@ export async function fit(document, models, options = {}) {
     signal,
   });
   if (identifiability === undefined) return done;
+  if (done.status === "Failed") {
+    // a fit whose every run failed has no optimum to analyse, as natively
+    const first = done.runs[0];
+    throw new FitProblemError(
+      "analysis",
+      `The analyses of the optimum of the fit: every run of the fit failed, ${first?.message ?? "Failed"}`,
+    );
+  }
   const handle = open(compiler, document, models, identifiability, done.x);
   return { ...done, identifiability: await run(compiler, handle, { simulate, observe }) };
 }

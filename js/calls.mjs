@@ -549,27 +549,53 @@ export function answerNumber(value) {
  * `simulate(simulations, models)` resolves to their results (`models` the request whose models
  * simulate them, `"cost"` or `"evaluation"` where the answer names it), told by `<prefix>_tell`,
  * or for the observables of the host, which `observe(question, models)` answers, told by
- * `<prefix>_observed`; `stop()` true stops it at its next step (`<prefix>_stop`).
+ * `<prefix>_observed`; `stop()` true stops it at its next step (`<prefix>_stop`). With
+ * `runFails`, an exception of `simulate` or `observe` fails the run which asked
+ * (`<prefix>_fail`, its error as `name: message`), as a run of a native fit whose host fails,
+ * and the computation goes on with the next run; without, it is thrown.
  *
  * @param {{exports: object}} compiler an instance of `compiler.wasm`
  * @param {string} prefix the prefix of the exports
  * @param {number} handle the handle of the computation
  * @param {{simulate: Function, observe?: Function, stop?: () => boolean,
- *   fail: (json: object) => Error, noObserve: () => Error}} host the host
+ *   fail: (json: object) => Error, noObserve: () => Error, runFails?: boolean}} host the host
  * @returns {Promise<object>} the `done` of the last ask
  */
-export async function askTell(compiler, prefix, handle, { simulate, observe, stop, fail, noObserve }) {
+export async function askTell(
+  compiler,
+  prefix,
+  handle,
+  { simulate, observe, stop, fail, noObserve, runFails = false },
+) {
+  const failRun = (error) => {
+    if (!runFails) throw error;
+    const message = new TextEncoder().encode(`${error?.name ?? "Error"}: ${error?.message ?? error}`);
+    callHandle(compiler, `${prefix}_fail`, [handle], [message], fail);
+  };
   for (;;) {
     if (stop?.()) compiler.exports[`${prefix}_stop`]?.(handle);
     const { json: answer, bytes } = callHandle(compiler, `${prefix}_ask`, [handle], [], fail);
     if (answer.done !== undefined) return answer.done;
     if (answer.observe !== undefined) {
       if (typeof observe !== "function") throw noObserve();
-      const observed = encodeObserved(await observe(questionOf(answer.observe, bytes), answer.models));
+      let answered;
+      try {
+        answered = await observe(questionOf(answer.observe, bytes), answer.models);
+      } catch (error) {
+        failRun(error);
+        continue;
+      }
+      const observed = encodeObserved(answered);
       callHandle(compiler, `${prefix}_observed`, [handle], [observed.input, observed.bytes], fail);
       continue;
     }
-    const results = await simulate(answer.simulate, answer.models);
+    let results;
+    try {
+      results = await simulate(answer.simulate, answer.models);
+    } catch (error) {
+      failRun(error);
+      continue;
+    }
     const encoded = encodeResults(results);
     const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
     callHandle(compiler, `${prefix}_tell`, [handle], [told, encoded.bytes], fail);

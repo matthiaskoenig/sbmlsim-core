@@ -102,17 +102,12 @@ pub struct RunAnswer {
     pub jacobian: JacobianChoice,
     /// The time it took.
     pub seconds: f64,
-    /// Why the run failed, for a run of the status [`FAILED_RUN`]: the error of its optimizer
+    /// Why the run failed, for a run of the status [`crate::FAILED_RUN`]: the error of its optimizer
     /// or of its evaluations, e.g. a function of the host which raised; absent for every run
     /// which ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
-
-/// The status of a run which failed with an error of its own, see [`fit_reporting_runs`]: a
-/// status which is no convergence ([`crate::CONVERGED`]), whose run carries the error as its
-/// `message`.
-pub const FAILED_RUN: &str = "Failed";
 
 /// Runs a fit of the contract `fit/1` against a model and answers what it found.
 ///
@@ -364,7 +359,7 @@ pub fn fit_reporting_problem(
 ///
 /// An error of one run, of its optimizer or of the evaluations it asked for (e.g. a function
 /// of the host which raised), fails that run alone, as a run of a fit of sbmlsim does: the run
-/// is answered and reported with the status [`FAILED_RUN`], its start as its values, an
+/// is answered and reported with the status [`crate::FAILED_RUN`], its start as its values, an
 /// infinite cost and the error as its `message`, and the other runs go on. The best run is the
 /// lowest cost of the runs which did not fail; a fit whose every run failed answers with the
 /// first of them, and refuses an identifiability of its optimum, which it has none of.
@@ -557,7 +552,7 @@ fn failed_run(
         start: start.values.clone(),
         values: start.values.clone(),
         cost: f64::INFINITY,
-        status: FAILED_RUN.to_string(),
+        status: crate::FAILED_RUN.to_string(),
         polish_status: None,
         iterations: 0,
         evaluations: 0,
@@ -583,14 +578,14 @@ fn every_run_failed(
     if request.identifiability.is_some() {
         return Err(FitError::Request(format!(
             "asks for the identifiability of its optimum, and every run of it failed: {}",
-            first.message.as_deref().unwrap_or(FAILED_RUN)
+            first.message.as_deref().unwrap_or(crate::FAILED_RUN)
         )));
     }
     let points = problem.start_points(std::slice::from_ref(&first.start))?;
     let x = points.into_iter().next().unwrap_or_default();
     Ok(FitAnswer {
         contract: FIT_CONTRACT.to_string(),
-        status: FAILED_RUN.to_string(),
+        status: crate::FAILED_RUN.to_string(),
         polish_status: None,
         cost: f64::INFINITY,
         parameters: request

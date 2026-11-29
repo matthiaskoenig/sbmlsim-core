@@ -197,13 +197,22 @@ fn a_failed_integration_is_a_point_the_fit_does_not_take() {
 }
 
 #[test]
-fn another_failure_of_the_engine_refuses_the_fit() {
+fn another_failure_of_the_engine_fails_its_run() {
+    // a failure of the engine which is no failed integration fails the run alone, as on the
+    // batch: the fit of one start answers with that run, failed with the error of the engine
     let (mut asking, first) = at_the_first_evaluation();
     let refused = first
         .iter()
         .map(|_| Err(EngineError::Request("refused".to_string())))
         .collect();
-    assert!(asking.tell(refused).is_err());
+    asking.tell(refused).unwrap();
+    let Ask::Done(fit) = asking.ask().unwrap() else {
+        panic!("the fit of its one run is done");
+    };
+    assert_eq!(fit.status, sbmlsim_fit::FAILED_RUN);
+    assert!(fit.cost.is_infinite());
+    let message = asking.messages()[0].as_deref().unwrap();
+    assert!(message.contains("refused"), "{message}");
 }
 
 #[test]

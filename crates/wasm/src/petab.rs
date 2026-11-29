@@ -411,6 +411,15 @@ pub fn fit_ask(fit: usize) -> Result<String, String> {
             Ask::Observe(_) => Err("the fit of a PEtab problem asks no observables of the \
                                     host"
                 .to_string()),
+            // the fit of a PEtab problem is one run, whose failure is the failure of the fit,
+            // as a failure of the engine which is no failed integration ends it
+            Ask::Done(fit) if fit.status == sbmlsim_fit::FAILED_RUN => Err(running
+                .asking
+                .messages()
+                .first()
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| sbmlsim_fit::FAILED_RUN.to_string())),
             Ask::Done(fit) => Ok(json!({
                 "done": {
                     "x": fit.values.iter().copied().map(number).collect::<Vec<_>>(),

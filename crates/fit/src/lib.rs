@@ -75,7 +75,7 @@ mod walk;
 pub use ask::{Ask, Asking};
 #[cfg(feature = "native")]
 pub use contract::{
-    FAILED_RUN, FitAnswer, FittedParameter, OnRun, RunAnswer, fit, fit_models, fit_reporting,
+    FitAnswer, FittedParameter, OnRun, RunAnswer, fit, fit_models, fit_reporting,
     fit_reporting_models, fit_reporting_models_hosted, fit_reporting_models_observed,
     fit_reporting_problem, fit_reporting_runs, fit_with, problem_of, problem_of_models,
     problem_of_models_hosted, problem_of_models_observed,
@@ -105,5 +105,5 @@ pub use request::{
 };
 pub use scaling::XScale;
 pub use told::Telling;
-pub use trf::CONVERGED;
+pub use trf::{CONVERGED, FAILED_RUN};
 pub use walk::{DELTA_95, Walk};

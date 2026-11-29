@@ -816,3 +816,109 @@ fn a_fisher_information_of_a_problem_without_a_jacobian_of_the_engine_is_refused
     assert!(err.contains("no jacobian of the engine"), "{err}");
     assert_eq!(runs.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn a_run_whose_host_fails_fails_alone_ask_tell_and_on_the_batch_alike() {
+    // a function of the host which fails at the first question of the first run fails that run
+    // alone, on the batch (one thread, the runs in their order) and in the fit of a page
+    // (`Asking::fail`): the same failed run with the same message, the other runs the same to
+    // the bit; a fit whose every run fails answers with its first run in both
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use sbmlsim_abi::{HostObservables, HostObserved};
+    use sbmlsim_fit::{Ask, Asking, FAILED_RUN, Fit, FitAnswer, Settings, Stop};
+    use support::engine::{loaded, observe};
+    let case = Case::read("gap_observable_custom");
+    let built = build(&case.document(), &case.models()).unwrap();
+    let mut request = built.cost.request.clone();
+    request.starts = vec![vec![5.0], vec![10.0], vec![15.0]];
+    request.optimizer = Settings {
+        max_iterations: 3,
+        ..Settings::default()
+    };
+    let models = loaded(&built.cost);
+    let failing = |always: bool| {
+        let armed = Arc::new(AtomicBool::new(true));
+        move |question: &HostObservables| -> Result<HostObserved, String> {
+            if always || armed.swap(false, Ordering::SeqCst) {
+                return Err("the function of the test raised".to_string());
+            }
+            observe(question)
+        }
+    };
+    let native = |always: bool| -> FitAnswer {
+        let problem = sbmlsim_fit::problem_of_models_hosted(
+            &request,
+            models.clone(),
+            Some(1),
+            Some(Arc::new(failing(always))),
+            None,
+        )
+        .unwrap();
+        sbmlsim_fit::fit_reporting_problem(&problem, &request, &Stop::new(), None).unwrap()
+    };
+    let page = |always: bool| -> (Fit, Vec<Fit>, Vec<Option<String>>) {
+        let host = failing(always);
+        let ids: Vec<String> = models.iter().map(|(id, _)| id.clone()).collect();
+        let opening =
+            sbmlsim_fit::Opening::new(sbmlsim_fit::definition(&request).unwrap(), &ids).unwrap();
+        let mut asking = Asking::open(opening, request.optimizer.clone(), request.starts.clone());
+        let fit = loop {
+            match asking.ask().unwrap() {
+                Ask::Simulate(simulations) => {
+                    let results = simulations
+                        .iter()
+                        .map(|simulation| {
+                            models[simulation.model]
+                                .1
+                                .instantiate_native()
+                                .unwrap()
+                                .simulate(&simulation.request)
+                        })
+                        .collect();
+                    asking.tell(results).unwrap();
+                }
+                Ask::Observe(question) => match host(&question) {
+                    Ok(answer) => asking.tell_observed(answer).unwrap(),
+                    Err(message) => asking.fail(&message),
+                },
+                Ask::Done(fit) => break fit,
+            }
+        };
+        (fit, asking.runs().to_vec(), asking.messages().to_vec())
+    };
+    let want = native(false);
+    let (fit, runs, messages) = page(false);
+    assert_eq!(want.runs.len(), 3);
+    assert_eq!(want.runs[0].status, FAILED_RUN);
+    let message = want.runs[0].message.clone().unwrap();
+    assert!(
+        message.contains("the function of the test raised"),
+        "{message}"
+    );
+    assert_eq!(messages[0].as_deref(), Some(message.as_str()));
+    assert!(messages[1..].iter().all(Option::is_none));
+    for (native, page) in want.runs.iter().zip(&runs) {
+        assert_eq!(native.status, page.status);
+        assert_eq!(native.values, page.values);
+        assert_eq!(native.cost.to_bits(), page.cost.to_bits());
+        assert_eq!(native.iterations, page.iterations);
+        assert_eq!(native.evaluations, page.evaluations);
+    }
+    assert!(want.cost.is_finite());
+    assert_eq!(want.cost.to_bits(), fit.cost.to_bits());
+    assert_eq!(want.residuals, fit.residuals);
+    // every run fails
+    let want = native(true);
+    let (fit, runs, messages) = page(true);
+    assert_eq!(want.status, FAILED_RUN);
+    assert_eq!(fit.status, FAILED_RUN);
+    assert!(fit.cost.is_infinite() && want.cost.is_infinite());
+    assert_eq!(
+        want.parameters.iter().map(|p| p.value).collect::<Vec<_>>(),
+        fit.values
+    );
+    assert!(runs.iter().all(|run| run.status == FAILED_RUN));
+    assert!(messages.iter().all(Option::is_some));
+}

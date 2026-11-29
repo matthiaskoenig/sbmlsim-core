@@ -143,7 +143,10 @@ export function compileFitModel(document, models, { compiler, request = "cost", 
  *   values of the parameters, and every run of it in the order of its start, in the shape of a
  *   run of a native fit (`start`, `values`, `cost`, `status`, `polish_status`, `iterations`,
  *   `evaluations`, `jacobians`, `jacobian`, `seconds`); `status` is one name of the optimizer,
- *   of an evolution the one of its population, and `polish_status` the one of its polish
+ *   of an evolution the one of its population, and `polish_status` the one of its polish; a run
+ *   which failed with an error of its own (an exception of `simulate` or `observe`, a failure of
+ *   the engine which is no failed integration) has the status `Failed`, its `message`, its start
+ *   as its values and an infinite cost, as natively, and the other runs go on
  * @throws {FitProblemError} of the kind `fit` for a request the fit refuses or a host which
  *   answers what it was not asked
  */
@@ -161,6 +164,7 @@ export async function fitRequest(
       observe,
       stop: () => signal?.aborted === true,
       fail,
+      runFails: true,
       noObserve: () =>
         new FitProblemError(
           "fit",

@@ -37,12 +37,17 @@
 //!   numbers the bytes of the second buffer), or `{"done": {...}}`, the fit: the best of its
 //!   runs, the first of the lowest cost, with `runs`, every run in the order of its starts in
 //!   the shape of a run of a native fit (`start`, `values`, `cost`, `status`, `polish_status`,
-//!   `iterations`, `evaluations`, `jacobians`, `jacobian`, `seconds`);
+//!   `iterations`, `evaluations`, `jacobians`, `jacobian`, `seconds`, and the `message` of a run
+//!   of the status `Failed`, which failed with an error of its own while the other runs went
+//!   on, as natively);
 //! - `fitproblem_fit_tell` of the handle, `{"results": [...]}` (the shape of a table or
 //!   `{"error", "kind"}` per simulation) and the values of the tables as the bytes of their
 //!   `f64`s, as `petab_fit_tell` takes them;
 //! - `fitproblem_fit_observed` of the handle and the answer as `scan_observed` takes it, its
 //!   JSON and the bytes of its values;
+//! - `fitproblem_fit_fail` of the handle and the UTF-8 text of an error of the host (its
+//!   function of the observables or of the simulations threw): the run which asked fails with
+//!   it, as a run of a native fit whose host failed, and the others go on;
 //! - `fitproblem_fit_stop` and `fitproblem_fit_close` of the handle.
 //!
 //! An error is 0 and the JSON `{"kind", "message", "gaps"}`: the kind of
@@ -341,8 +346,9 @@ fn fit_ask(fit: usize) -> Result<(String, Vec<u8>), String> {
                     .runs()
                     .iter()
                     .zip(asking.starts())
-                    .map(|(run, start)| {
-                        json!({
+                    .zip(asking.messages())
+                    .map(|((run, start), message)| {
+                        let mut run = json!({
                             "start": numbers(&start),
                             "values": numbers(&run.values),
                             "cost": number(run.cost),
@@ -353,7 +359,12 @@ fn fit_ask(fit: usize) -> Result<(String, Vec<u8>), String> {
                             "jacobians": run.jacobians,
                             "jacobian": "difference_quotient",
                             "seconds": run.seconds,
-                        })
+                        });
+                        // the error of a run which failed, as a native run carries it
+                        if let Some(message) = message {
+                            run["message"] = json!(message);
+                        }
+                        run
                     })
                     .collect();
                 json!({
@@ -400,6 +411,16 @@ fn fit_tell(fit: usize, input: &[u8], values: &[u8]) -> Result<String, String> {
     let results = engine_results(tables(input.results, values).map_err(fit_failure)?);
     with_fit(fit, |asking| {
         asking.tell(results).map_err(fit_failure)?;
+        Ok(String::new())
+    })
+}
+
+/// Fails the run whose evaluations the host was asked for with the error of the host, the UTF-8
+/// text of `input`, see `Asking::fail`.
+fn fit_fail(fit: usize, input: &[u8]) -> Result<String, String> {
+    let message = String::from_utf8_lossy(input).into_owned();
+    with_fit(fit, |asking| {
+        asking.fail(&message);
         Ok(String::new())
     })
 }
@@ -532,6 +553,27 @@ pub unsafe extern "C" fn fitproblem_fit_observed(
         deliver(
             fit_observed(fit, bytes(input, len), bytes(values, values_len))
                 .map(|t| (t, Vec::new())),
+            out,
+        )
+    }
+}
+
+/// [`fit_fail`] of the C ABI: the text of the error of the host.
+///
+/// # Safety
+///
+/// `input` is a buffer of [`crate::allocate`] of its length, `out` four words of the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fitproblem_fit_fail(
+    fit: usize,
+    input: *const u8,
+    len: usize,
+    out: *mut usize,
+) -> u32 {
+    // SAFETY: the buffer is the caller's, as documented
+    unsafe {
+        deliver(
+            fit_fail(fit, bytes(input, len)).map(|t| (t, Vec::new())),
             out,
         )
     }

@@ -539,6 +539,10 @@ pub struct Asking {
     ended: Option<Ended>,
     /// The fits of the runs which ended, in the order of their starts.
     runs: Vec<Fit>,
+    /// Why every run of `runs` failed, `None` for a run which ended, see [`Asking::messages`].
+    messages: Vec<Option<String>>,
+    /// The fit which the next ask answers with, once its last run failed.
+    done: Option<Fit>,
     /// The simulations of the last ask, which the next tell answers.
     asked: Vec<Simulation>,
     /// The values of the varying targets of each of them, as the key of its output.
@@ -623,6 +627,8 @@ impl Asking {
             run: None,
             ended: None,
             runs: Vec::new(),
+            messages: Vec::new(),
+            done: None,
             asked: Vec::new(),
             asked_at: Vec::new(),
             wanted: Vec::new(),
@@ -642,6 +648,79 @@ impl Asking {
     #[must_use]
     pub fn runs(&self) -> &[Fit] {
         &self.runs
+    }
+
+    /// Why every run of [`Asking::runs`] failed, in their order: the error of a run of the status
+    /// [`crate::FAILED_RUN`], `None` for a run which ended. A run fails with an error of its own,
+    /// of its optimizer, of a simulation which failed otherwise than its integration, or of the
+    /// host ([`Asking::fail`]), as a run of the batch does (`fit_reporting_runs`), and the other
+    /// runs go on.
+    #[must_use]
+    pub fn messages(&self) -> &[Option<String>] {
+        &self.messages
+    }
+
+    /// Fails the run whose evaluations the host was asked for: the host could not answer them,
+    /// e.g. its function of the observables raised, as a function of the host of the batch which
+    /// fails fails its run. The run stays at its start with the error, the fit goes on with the
+    /// next run, and the next ask answers with the fit once it was the last one.
+    pub fn fail(&mut self, message: &str) {
+        let error = FitError::Request(format!("the host failed: {message}"));
+        self.fail_run(&error);
+    }
+
+    /// The run in progress failed with an error of its own.
+    fn fail_run(&mut self, error: &FitError) {
+        let Some(problem) = self.problem.clone() else {
+            return;
+        };
+        if matches!(self.phase, Phase::Done | Phase::Opening(_)) {
+            return;
+        }
+        let index = self.runs.len();
+        let x = self.points[index].clone();
+        self.runs.push(Fit {
+            values: problem.parameter_values(&x),
+            cost: f64::INFINITY,
+            residuals: Vec::new(),
+            x,
+            iterations: 0,
+            evaluations: 0,
+            jacobians: 0,
+            status: crate::FAILED_RUN.to_string(),
+            polish_status: None,
+            seconds: 0.0,
+        });
+        self.messages.push(Some(error.to_string()));
+        self.run = None;
+        self.ended = None;
+        self.asked.clear();
+        self.asked_at.clear();
+        self.wanted.clear();
+        self.observing = None;
+        let mut told = lock(&self.evaluations);
+        told.residuals.clear();
+        told.jacobians.clear();
+        told.missed.clear();
+        drop(told);
+        if self.runs.len() < self.points.len() && !self.stopped {
+            self.phase = Phase::Running;
+        } else {
+            self.phase = Phase::Done;
+            self.done = Some(self.best());
+        }
+    }
+
+    /// The best of the runs: the lowest cost of the ones which did not fail, the first run where
+    /// every run failed, as the batch answers.
+    fn best(&self) -> Fit {
+        let mut best: Option<&Fit> = None;
+        for (fit, message) in self.runs.iter().zip(&self.messages) {
+            if message.is_none() && best.is_none_or(|best| fit.cost < best.cost) {
+                best = Some(fit);
+            }
+        }
+        best.or(self.runs.first()).cloned().expect("a run")
     }
 
     /// The start of every run, the values of the parameters on the linear scale as a request
@@ -671,11 +750,17 @@ impl Asking {
     /// What the fit needs next: the simulations of the evaluations its optimizer misses, or the
     /// fit itself.
     ///
+    /// A failure of the optimizer of a run fails that run alone ([`crate::FAILED_RUN`]), as on
+    /// the batch, and the fit goes on with the next run.
+    ///
     /// # Errors
     ///
-    /// A failure of the optimizer, an ask before the simulations of the last one were told, and
-    /// a fit whose conditions derive values of the host ([`crate::ASK_DERIVE`]).
+    /// An ask after the fit is done and a fit whose conditions derive values of the host
+    /// ([`crate::ASK_DERIVE`]).
     pub fn ask(&mut self) -> Result<Ask, FitError> {
+        if let Some(done) = self.done.take() {
+            return Ok(Ask::Done(done));
+        }
         if let Some(observing) = &self.observing {
             return Ok(Ask::Observe(observing.question.clone()));
         }
@@ -723,20 +808,41 @@ impl Asking {
                         let (lower, upper) = problem.bounds();
                         let names: Vec<String> =
                             problem.parameters().iter().map(|p| p.id.clone()).collect();
-                        Box::new(Driven(Driver::new(
+                        match Driver::new(
                             &self.settings,
                             &from,
                             &lower,
                             &upper,
                             &names,
                             index as u64,
-                        )?))
+                        ) {
+                            Ok(driver) => Box::new(Driven(driver)),
+                            // an error of the run fails it alone
+                            Err(error) => {
+                                self.fail_run(&error);
+                                if let Some(done) = self.done.take() {
+                                    return Ok(Ask::Done(done));
+                                }
+                                continue;
+                            }
+                        }
                     }
                 });
             }
             let run = self.run.as_mut().expect("a run");
             lock(&self.evaluations).missed.clear();
-            match run.advance(&problem, &self.evaluations, self.stopped)? {
+            let progress = match run.advance(&problem, &self.evaluations, self.stopped) {
+                Ok(progress) => progress,
+                // an error of the run fails it alone
+                Err(error) => {
+                    self.fail_run(&error);
+                    if let Some(done) = self.done.take() {
+                        return Ok(Ask::Done(done));
+                    }
+                    continue;
+                }
+            };
+            match progress {
                 Progress::Missing => return Ok(self.simulations(&problem)),
                 Progress::Ended(ended) => {
                     self.run = None;
@@ -761,6 +867,7 @@ impl Asking {
     /// once they all ran or the fit is stopped.
     fn next_run(&mut self, problem: &Problem, residuals: Vec<f64>) -> Option<Fit> {
         let ended = self.ended.take().expect("an end");
+        self.messages.push(None);
         self.runs.push(Fit {
             values: problem.parameter_values(&ended.x),
             cost: 0.5 * crate::loss::dot(&residuals, &residuals),
@@ -783,13 +890,7 @@ impl Asking {
             return None;
         }
         self.phase = Phase::Done;
-        let mut best: Option<&Fit> = None;
-        for fit in &self.runs {
-            if best.is_none_or(|best| fit.cost < best.cost) {
-                best = Some(fit);
-            }
-        }
-        best.cloned()
+        Some(self.best())
     }
 
     /// The simulations of the evaluations the optimizer missed, each once.
@@ -824,14 +925,14 @@ impl Asking {
     ///
     /// A failed integration ([`EngineError::Integration`]) is a point the fit may not take,
     /// whose residuals are [`crate::FAILED_RESIDUAL`], as on the batch; any other failure of the
-    /// engine is an error of the fit, as on the batch.
+    /// engine and a table which is not the one of its condition fail the run which asked for
+    /// them ([`crate::FAILED_RUN`], [`Asking::messages`]), as on the batch, and the fit goes on
+    /// with the next run.
     ///
     /// # Errors
     ///
-    /// Results which are not one per simulation of the last ask, a failure of the engine which
-    /// is no failed integration, a table at the start which does not resolve the definition, a
-    /// start which is not one of the parameters, and a table which is not the one of its
-    /// condition.
+    /// Results which are not one per simulation of the last ask, a failure at the start which
+    /// does not resolve the definition and a start which is not one of the parameters.
     pub fn tell(
         &mut self,
         results: Vec<Result<SimulationResult, EngineError>>,
@@ -868,9 +969,21 @@ impl Asking {
         let mut outputs: HashMap<(usize, Key), Option<Vec<f64>>> = HashMap::new();
         for ((simulation, at), result) in asked.iter().zip(asked_at).zip(results) {
             let output = match result {
-                Ok(table) => Some(problem.output_of(simulation.condition, &table)?),
+                Ok(table) => match problem.output_of(simulation.condition, &table) {
+                    Ok(output) => Some(output),
+                    Err(error) => {
+                        // a table which is not the one of its condition fails the run
+                        self.fail_run(&FitError::Engine(error));
+                        return Ok(());
+                    }
+                },
                 Err(EngineError::Integration { .. }) => None,
-                Err(err) => return Err(FitError::Engine(err)),
+                // a failure of the engine which is no failed integration fails the run, as
+                // on the batch
+                Err(err) => {
+                    self.fail_run(&FitError::Engine(err));
+                    return Ok(());
+                }
             };
             outputs.insert((simulation.condition, at), output);
         }
