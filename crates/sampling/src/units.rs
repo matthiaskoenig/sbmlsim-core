@@ -29,8 +29,10 @@ static BUILTIN: LazyLock<Registry> = LazyLock::new(Registry::new);
 thread_local! {
     /// The registry of the units of the call which runs on this thread, see [`with_units`].
     static CURRENT: RefCell<Option<Rc<Registry>>> = const { RefCell::new(None) };
-    /// The units of the last call with units and their registry.
-    static LAST: RefCell<Option<(Units, Rc<Registry>)>> = const { RefCell::new(None) };
+    /// The units of the last calls with units and their registries, the most recent first, at
+    /// most [`KEPT`]: a host which alternates between a few sets of units (two models of a
+    /// run) builds each registry once.
+    static LAST: RefCell<Vec<(Units, Rc<Registry>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The units of a field `units` of a request: a dictionary of names to expressions, in its
@@ -59,13 +61,19 @@ pub fn units_of(datum: Option<&Datum>) -> Result<Units> {
     }
 }
 
+/// The registries of the units of the host a thread keeps, see `LAST`.
+const KEPT: usize = 4;
+
 /// The registry of the units of pint with the units of the host.
 fn registry_of(units: &[(String, String)]) -> Result<Rc<Registry>> {
     if let Some(registry) = LAST.with(|last| {
-        last.borrow()
-            .as_ref()
-            .filter(|(kept, _)| kept.as_slice() == units)
-            .map(|(_, registry)| Rc::clone(registry))
+        let mut last = last.borrow_mut();
+        let at = last.iter().position(|(kept, _)| kept.as_slice() == units)?;
+        // the one used now becomes the most recent
+        let entry = last.remove(at);
+        let registry = Rc::clone(&entry.1);
+        last.insert(0, entry);
+        Some(registry)
     }) {
         return Ok(registry);
     }
@@ -78,7 +86,11 @@ fn registry_of(units: &[(String, String)]) -> Result<Rc<Registry>> {
         })?;
     }
     let registry = Rc::new(registry);
-    LAST.with(|last| *last.borrow_mut() = Some((units.to_vec(), Rc::clone(&registry))));
+    LAST.with(|last| {
+        let mut last = last.borrow_mut();
+        last.insert(0, (units.to_vec(), Rc::clone(&registry)));
+        last.truncate(KEPT);
+    });
     Ok(registry)
 }
 

@@ -35,7 +35,9 @@ fn run(case: &Value) -> Result<Vec<(String, LocalIndex)>, String> {
     for (name, observable) in input["observables"].as_object().unwrap() {
         let mut values = Vec::new();
         flatten(&observable["values"], &mut values);
-        let index = local_index(&record, &labels, &values, "local").map_err(|e| e.to_string())?;
+        let shape = [labels.len(), values.len() / labels.len()];
+        let index =
+            local_index(&record, &labels, &values, &shape, "local").map_err(|e| e.to_string())?;
         out.push((name.clone(), index));
     }
     Ok(out)
@@ -108,9 +110,20 @@ fn the_failed_elements_are_counted() {
 #[test]
 fn a_record_of_another_design_is_refused() {
     let record = datum(&serde_json::json!({"method": "sobol", "options": {}}));
-    let error = local_index(&record, &[], &[], "local").unwrap_err();
+    let error = local_index(&record, &[], &[], &[0], "local").unwrap_err();
     assert_eq!(
         error.to_string(),
         "The local index needs the record of a local design, not of 'sobol'."
+    );
+}
+
+#[test]
+fn values_of_no_row_per_label_are_refused_with_the_shape_of_python() {
+    let record = datum(&serde_json::json!({"method": "local", "options": {}}));
+    let labels = ["ref".to_owned(), "k+".to_owned(), "k-".to_owned()];
+    let error = local_index(&record, &labels, &[0.0; 8], &[2, 4], "local").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "The values of the shape (2, 4) have no row per label of the 3 labels."
     );
 }

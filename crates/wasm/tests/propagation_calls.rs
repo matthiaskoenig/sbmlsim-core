@@ -174,6 +174,23 @@ fn a_call_which_does_not_fit_is_refused() {
     )
     .unwrap_err();
     assert_eq!(failure.kind, "TypeError");
+    // a level of the summary is one number, not none
+    let (opened, _) = call(
+        &json!({"function": "propagation_open", "request": request()}),
+        &[],
+    );
+    let failure = sampling::call(
+        json!({"function": "propagation_summary", "handle": opened["handle"],
+               "level": {"at": 0, "shape": [0]}})
+        .to_string()
+        .as_bytes(),
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(
+        (failure.kind, failure.message.as_str()),
+        ("TypeError", "summary(): the level is one number")
+    );
 }
 
 #[test]

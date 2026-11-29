@@ -532,10 +532,10 @@ fn propagation_call(function: &str, ordered: &Datum, v: &Values) -> Result<Answe
                 };
                 let level = match field("level") {
                     None => 0.95,
-                    Some(d) => doubles_of(v, d, "the level")?
-                        .first()
-                        .copied()
-                        .unwrap_or(0.95),
+                    Some(d) => match doubles_of(v, d, "the level")?.as_slice() {
+                        [level] => *level,
+                        _ => return Err(type_error("summary(): the level is one number")),
+                    },
                 };
                 let rows = propagation.summary(names.as_deref(), &quantiles, level)?;
                 ordered_answer(
@@ -816,15 +816,8 @@ pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
         "local_index" => {
             let a: LocalIndex = arguments(function, request)?;
             let (values, shape) = v.array(&a.values)?;
-            if shape.first() != Some(&a.labels.len()) {
-                return Err(SamplingError::value(format!(
-                    "The values of the shape {shape:?} have no row per label of the {} labels.",
-                    a.labels.len()
-                ))
-                .into());
-            }
             let dim = a.dim.as_deref().unwrap_or("local");
-            let index = local_index(&doubles(&a.record), &a.labels, values, dim)?;
+            let index = local_index(&doubles(&a.record), &a.labels, values, shape, dim)?;
             let mut indices_shape = vec![index.parameters.len()];
             indices_shape.extend(&shape[1..]);
             json!({

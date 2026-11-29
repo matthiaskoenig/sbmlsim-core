@@ -14,7 +14,9 @@ use numpy::{
     AllowTypeChange, PyArray1, PyArray2, PyArrayDyn, PyArrayLike1, PyArrayLikeDyn,
     PyUntypedArrayMethods,
 };
-use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
+use pyo3::exceptions::{
+    PyIndexError, PyOverflowError, PyTypeError, PyValueError, PyZeroDivisionError,
+};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use sbmlsim_sampling::design::{
@@ -34,11 +36,13 @@ use sbmlsim_sampling::{Datum, Distribution, EPS, ErrorKind, Number, SamplingErro
 type Array<'py> = PyArrayLikeDyn<'py, f64, AllowTypeChange>;
 
 /// The error of a function as the exception sbmlsim raised, by its kind.
-fn sampling_error(error: SamplingError) -> PyErr {
+pub(crate) fn sampling_error(error: SamplingError) -> PyErr {
     match error.kind {
         ErrorKind::Value => PyValueError::new_err(error.message),
         ErrorKind::Type => PyTypeError::new_err(error.message),
         ErrorKind::Overflow => PyOverflowError::new_err(error.message),
+        ErrorKind::ZeroDivision => PyZeroDivisionError::new_err(error.message),
+        ErrorKind::Index => PyIndexError::new_err(error.message),
     }
 }
 
@@ -417,14 +421,8 @@ pub(crate) fn sampling_local_index<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let record = datum(record)?;
     let (flat, shape) = values_and_shape(&values);
-    if shape.first() != Some(&labels.len()) {
-        return Err(PyValueError::new_err(format!(
-            "The values of the shape {shape:?} have no row per label of the {} labels.",
-            labels.len()
-        )));
-    }
     let index = py
-        .detach(|| local_index(&record, &labels, &flat, dim))
+        .detach(|| local_index(&record, &labels, &flat, &shape, dim))
         .map_err(sampling_error)?;
     let mut indices_shape = vec![index.parameters.len()];
     indices_shape.extend(&shape[1..]);

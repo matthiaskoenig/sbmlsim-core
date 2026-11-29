@@ -159,6 +159,10 @@ def test_a_propagation_refuses_what_sbmlsim_refuses() -> None:
     assert ask["kind"] == "draws" and ask["values"]["k"]["values"].shape == (4,)
     with pytest.raises(ValueError, match="has 3 values for the 4 draws 0-4"):
         propagation.tell(0, 4, {"default": {"y": [1.0, 2.0, 3.0]}})
+    with pytest.raises(
+        TypeError, match="start and stop are draws, integers which are not negative"
+    ):
+        propagation.tell(-1, 4, {"default": {"y": [1.0, 2.0, 3.0, 4.0]}})
     propagation.tell(0, 4, {"default": {"y": [1.0, math.nan, 3.0, 4.0]}})
     (row,) = propagation.summary(quantiles=[0.5])
     assert (row["n"], row["n_failed"], row["q0.5"]) == (3, 1, 3.0)

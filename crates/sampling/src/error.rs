@@ -44,6 +44,10 @@ pub enum ErrorKind {
     Type,
     /// `OverflowError`, of a power or an exponential of python past the largest double.
     Overflow,
+    /// `ZeroDivisionError`, of a division by zero of a statistic of `sbmlsim-stats`.
+    ZeroDivision,
+    /// `IndexError`, of a statistic of `sbmlsim-stats` which indexes draws by a mask.
+    Index,
 }
 
 impl ErrorKind {
@@ -54,15 +58,20 @@ impl ErrorKind {
             Self::Value => "ValueError",
             Self::Type => "TypeError",
             Self::Overflow => "OverflowError",
+            Self::ZeroDivision => "ZeroDivisionError",
+            Self::Index => "IndexError",
         }
     }
 }
 
 impl From<StatsError> for SamplingError {
     fn from(error: StatsError) -> Self {
+        // the class of the exception the statistic raises in python, which sbmlsim let through
         let kind = match error.kind {
+            sbmlsim_stats::ErrorKind::Value => ErrorKind::Value,
             sbmlsim_stats::ErrorKind::Overflow => ErrorKind::Overflow,
-            _ => ErrorKind::Value,
+            sbmlsim_stats::ErrorKind::ZeroDivision => ErrorKind::ZeroDivision,
+            sbmlsim_stats::ErrorKind::Index => ErrorKind::Index,
         };
         Self::new(kind, error.message)
     }

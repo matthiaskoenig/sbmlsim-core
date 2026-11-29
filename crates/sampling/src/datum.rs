@@ -108,6 +108,21 @@ impl Datum {
             _ => None,
         }
     }
+
+    /// The rows of a matrix of numbers, a list of lists of numbers (see [`Datum::as_f64`]);
+    /// `None` of another value.
+    #[must_use]
+    pub fn as_rows(&self) -> Option<Vec<Vec<f64>>> {
+        let Self::List(rows) = self else {
+            return None;
+        };
+        rows.iter()
+            .map(|row| match row {
+                Self::List(items) => items.iter().map(Self::as_f64).collect(),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// An integer as JSON: one of 64 bits as itself, a larger one as the nearest double, which JSON

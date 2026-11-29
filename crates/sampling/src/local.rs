@@ -17,7 +17,7 @@
 //! its element, and a zero `y_ref` a `NaN` normalized index. The arithmetic is the one of
 //! sbmlsim in its order, so the indices are its bits.
 
-use sbmlsim_stats::python::python_str_list;
+use sbmlsim_stats::python::{python_str_list, shape_text};
 
 use crate::{Datum, Number, Result, SamplingError};
 
@@ -45,20 +45,30 @@ pub struct LocalIndex {
 /// `record` is the record of the design (`Design.to_dict()` of sbmlsim, the `record` of
 /// `design/1`): its options `delta`, `targets` and `clamped`, and its `references`. `labels` are
 /// the labels of the points of the dimension of the design in the order of the values, which
-/// are a row of `values.len() / labels.len()` elements per label, row major; `dim` is the name
-/// of the dimension, for the message of labels which are not those of the design.
+/// are a row of `values.len() / labels.len()` elements per label, row major, of the `shape` of
+/// the array of the host (its first axis the labels); `dim` is the name of the dimension, for
+/// the message of labels which are not those of the design.
 ///
 /// # Errors
 ///
-/// A record which is not of a local design or misses a field, and labels which are not the
+/// Values whose first axis is not one row per label, a record which is not of a local design
+/// or misses a field, and labels which are not the
 /// points of the design (a result which was cut or whose labels changed), with the message of
 /// sbmlsim.
 pub fn local_index(
     record: &Datum,
     labels: &[String],
     values: &[f64],
+    shape: &[usize],
     dim: &str,
 ) -> Result<LocalIndex> {
+    if shape.first() != Some(&labels.len()) {
+        return Err(SamplingError::value(format!(
+            "The values of the shape {} have no row per label of the {} labels.",
+            shape_text(shape),
+            labels.len()
+        )));
+    }
     if let Some(method) = record.get("method")
         && method != &Datum::Text("local".into())
     {

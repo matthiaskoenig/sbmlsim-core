@@ -150,20 +150,6 @@ fn distribution_records(
     )
 }
 
-/// The matrix of a correlation of a request, its rows, and the text python writes it with
-/// (`tolist` of its floats); `None` of one which is no matrix of numbers.
-fn matrix_of(datum: &Datum) -> Option<Vec<Vec<f64>>> {
-    let Datum::List(rows) = datum else {
-        return None;
-    };
-    rows.iter()
-        .map(|row| match row {
-            Datum::List(items) => items.iter().map(Datum::as_f64).collect(),
-            _ => None,
-        })
-        .collect()
-}
-
 /// The text of a matrix as python writes `tolist()` of it.
 fn matrix_text(rows: &[Vec<f64>]) -> String {
     let rows: Vec<String> = rows.iter().map(|row| float_list(row)).collect();
@@ -191,7 +177,7 @@ pub(crate) fn correlation_factor(datum: &Datum, d: usize) -> Result<Vec<f64>> {
              diagonal, not {text}."
         ))
     };
-    let Some(rows) = matrix_of(datum) else {
+    let Some(rows) = datum.as_rows() else {
         return Err(not_a_correlation(datum.repr()));
     };
     let square = rows.len() == d && rows.iter().all(|row| row.len() == d);
@@ -222,7 +208,7 @@ pub(crate) fn correlation_factor(datum: &Datum, d: usize) -> Result<Vec<f64>> {
 
 /// The record of a correlation, `np.asarray(correlation, dtype=float).tolist()`.
 fn correlation_record(datum: Option<&Datum>) -> Datum {
-    match datum.and_then(matrix_of) {
+    match datum.and_then(Datum::as_rows) {
         None => Datum::Null,
         Some(rows) => Datum::List(
             rows.into_iter()

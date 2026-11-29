@@ -7,7 +7,7 @@
 //! replaces, its class the kind of the error of the crate.
 
 use numpy::{AllowTypeChange, PyArray1, PyArrayLike1};
-use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyMapping};
 use sbmlsim_sampling::propagation::{
@@ -16,15 +16,11 @@ use sbmlsim_sampling::propagation::{
 };
 use sbmlsim_sampling::uncertain::{MAX_INTERVALS, RTOL, WARN_TOLERANCE, moments};
 use sbmlsim_sampling::units::{units_of, with_units};
-use sbmlsim_sampling::{Datum, Distribution, ErrorKind, SamplingError};
+use sbmlsim_sampling::{Datum, Distribution, SamplingError};
 
 /// The error of the crate as the exception sbmlsim raised, by its kind.
 fn error(error: SamplingError) -> PyErr {
-    match error.kind {
-        ErrorKind::Value => PyValueError::new_err(error.message),
-        ErrorKind::Type => PyTypeError::new_err(error.message),
-        ErrorKind::Overflow => PyOverflowError::new_err(error.message),
-    }
+    crate::sampling::sampling_error(error)
 }
 
 /// A value of python as a [`Datum`].
@@ -113,10 +109,16 @@ impl UncertaintyPropagation {
     fn tell(
         &mut self,
         py: Python<'_>,
-        start: usize,
-        stop: usize,
+        start: i64,
+        stop: i64,
         outputs: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
+        // the refusal of `tell` of JavaScript, `js/uncertainty.mjs`
+        let (Ok(start), Ok(stop)) = (usize::try_from(start), usize::try_from(stop)) else {
+            return Err(PyTypeError::new_err(
+                "tell(): start and stop are draws, integers which are not negative",
+            ));
+        };
         let told = self::outputs(outputs)?;
         py.detach(|| self.inner.tell(start, stop, &told))
             .map_err(error)

@@ -38,7 +38,7 @@
 use sbmlsim_stats::Scale;
 use sbmlsim_stats::draws::{self as stats_draws, EPS};
 use sbmlsim_stats::linalg::eigh;
-use sbmlsim_stats::python::{python_str_list, python_str_repr};
+use sbmlsim_stats::python::{python_max, python_min, python_str_list, python_str_repr};
 use sbmlsim_stats::special::normal_ppf;
 
 use crate::datum::Datum;
@@ -91,7 +91,7 @@ fn numbers_of(datum: &Datum, method: &str, key: &str) -> Result<Vec<f64>> {
 }
 
 /// A square matrix of numbers of a datum, `k x k` row-major.
-fn matrix_of(datum: &Datum, k: usize, method: &str, key: &str) -> Result<Vec<f64>> {
+fn square_matrix(datum: &Datum, k: usize, method: &str, key: &str) -> Result<Vec<f64>> {
     let rows = match datum {
         Datum::List(rows) if rows.len() == k => rows,
         other => {
@@ -387,7 +387,7 @@ pub(crate) fn fit_parameters(request: &mut Request) -> Result<DesignOutput> {
     };
     let defaults = strings(options, "defaults")?;
     let overrides = overrides(options)?;
-    let information = matrix_of(options.required("information")?, k, method, "information")?;
+    let information = square_matrix(options.required("information")?, k, method, "information")?;
     let sigma2 = number(options.required("sigma2")?, method, "sigma2")?;
     let rank = match options.required("rank")? {
         Datum::Int(r) if *r >= 0 && *r <= k as i128 => *r as usize,
@@ -491,7 +491,7 @@ pub(crate) fn posterior_parameters(request: &mut Request) -> Result<DesignOutput
     let k = parameters.pids.len();
     let defaults = strings(options, "defaults")?;
     let overrides = overrides(options)?;
-    let covariance = matrix_of(options.required("covariance")?, k, method, "covariance")?;
+    let covariance = square_matrix(options.required("covariance")?, k, method, "covariance")?;
     options.finish()?;
     let names = targets_of(&parameters.pids, &defaults, &overrides)?;
     let seed = seed(request.seed)?;
@@ -868,16 +868,6 @@ fn density_of(profile: &Profile) -> Result<(Vec<f64>, Vec<f64>)> {
         }
     }
     Ok((x, density))
-}
-
-/// `max(a, b)` of python: `a` unless `b` is larger.
-fn python_max(a: f64, b: f64) -> f64 {
-    if b > a { b } else { a }
-}
-
-/// `min(a, b)` of python: `a` unless `b` is smaller.
-fn python_min(a: f64, b: f64) -> f64 {
-    if b < a { b } else { a }
 }
 
 /// The largest double below the positive double `x`, `np.nextafter(x, 0)`.
