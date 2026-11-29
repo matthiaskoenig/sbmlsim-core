@@ -76,6 +76,22 @@ pub fn cases() -> Vec<String> {
     names
 }
 
+/// The models of their SBML by id compiled, as a host gives them.
+fn compiled(sbml: Vec<(String, String)>) -> Vec<ModelInput> {
+    sbml.into_iter()
+        .map(|(id, sbml)| {
+            let compiled =
+                sbmlsim_compiler::compile(&sbml, &sbmlsim_compiler::CompileOptions::default())
+                    .unwrap();
+            ModelInput {
+                id,
+                sbml,
+                description: compiled.description,
+            }
+        })
+        .collect()
+}
+
 /// A case.
 pub struct Case {
     pub name: String,
@@ -98,10 +114,15 @@ struct Section {
 impl Case {
     pub fn read(name: &str) -> Case {
         let text = std::fs::read_to_string(fixtures().join(format!("{name}.json"))).unwrap();
+        Case::of_text(name, &text)
+    }
+
+    /// A case of the text of its record, e.g. compiled into a test of wasm, which reads no file.
+    pub fn of_text(name: &str, text: &str) -> Case {
         Case {
             name: name.to_string(),
-            record: serde_json::from_str(&text).unwrap(),
-            text,
+            record: serde_json::from_str(text).unwrap(),
+            text: text.to_string(),
         }
     }
 
@@ -139,19 +160,27 @@ impl Case {
 
     /// The models of the case compiled, as a host gives them.
     pub fn models(&self) -> Vec<ModelInput> {
-        self.sbml()
-            .into_iter()
-            .map(|(id, sbml)| {
-                let compiled =
-                    sbmlsim_compiler::compile(&sbml, &sbmlsim_compiler::CompileOptions::default())
-                        .unwrap();
-                ModelInput {
-                    id,
-                    sbml,
-                    description: compiled.description,
-                }
+        compiled(self.sbml())
+    }
+
+    /// The models of the case compiled, their SBML found by its file among `files` (the file
+    /// and its text), so that a test of wasm reads no file.
+    pub fn models_of(&self, files: &[(&str, &str)]) -> Vec<ModelInput> {
+        let sbml = self.record["models"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(id, model)| {
+                let file = model["file"].as_str().unwrap();
+                let text = files
+                    .iter()
+                    .find(|(f, _)| *f == file)
+                    .unwrap_or_else(|| panic!("{}: the model {file}", self.name))
+                    .1;
+                (id.clone(), text.to_string())
             })
-            .collect()
+            .collect();
+        compiled(sbml)
     }
 
     /// The gaps of the record, their codes and messages.

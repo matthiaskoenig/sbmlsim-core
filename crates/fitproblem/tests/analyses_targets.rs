@@ -2,7 +2,8 @@
 //! Fisher information, the posterior, the metrics, the profiles and a predictive check of the
 //! documents `toy_decay` and `posterior_correlated` over a source of plain arithmetic and libm
 //! (the residuals of the decay of the toy and of a line through the data of the posterior),
-//! natively and in wasm (`cargo test -p sbmlsim-fitproblem --target wasm32-wasip1`).
+//! natively and in wasm (`cargo test -p sbmlsim-fitproblem --target wasm32-wasip1`). The
+//! fixtures are compiled into the test, so it reads no file.
 
 mod support;
 
@@ -109,16 +110,38 @@ fn fnv(text: &str) -> u64 {
     })
 }
 
+/// The records of the two documents and the SBML of their models, by their files.
+const RECORDS: &[(&str, &str)] = &[
+    (
+        "toy_decay",
+        include_str!("../../../testdata/fit/toy_decay.json"),
+    ),
+    (
+        "posterior_correlated",
+        include_str!("../../../testdata/fit/posterior_correlated.json"),
+    ),
+];
+const MODELS: &[(&str, &str)] = &[
+    (
+        "toy-127df29798f6.xml",
+        include_str!("../../../testdata/fit/models/toy-127df29798f6.xml"),
+    ),
+    (
+        "observables-8c0978b165fa.xml",
+        include_str!("../../../testdata/fit/models/observables-8c0978b165fa.xml"),
+    ),
+];
+
 /// The JSON of the answers of every analysis of the two documents.
 fn answers() -> String {
     let mut texts = Vec::new();
-    for (name, values) in [
-        ("toy_decay", vec![("k", 0.2)]),
-        ("posterior_correlated", vec![("p1", 1.2), ("p2", 2.0)]),
-    ] {
-        let case = Case::read(name);
+    for ((name, text), values) in RECORDS
+        .iter()
+        .zip([vec![("k", 0.2)], vec![("p1", 1.2), ("p2", 2.0)]])
+    {
+        let case = Case::of_text(name, text);
         let document = case.document();
-        let models = case.models();
+        let models = case.models_of(MODELS);
         let built = build(&document, &models).unwrap();
         let mut analyses = Analyses::new(&document, &built).unwrap();
         let variability: Variability = serde_json::from_str(
@@ -128,7 +151,7 @@ fn answers() -> String {
                 "kind": "correlation", "scale": "linear", "units": null}]}"#,
         )
         .unwrap();
-        let toy = name == "toy_decay";
+        let toy = *name == "toy_decay";
         if toy {
             analyses = analyses
                 .with_variability(&models, &variability, None)

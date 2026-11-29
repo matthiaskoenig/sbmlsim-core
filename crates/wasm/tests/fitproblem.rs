@@ -1,6 +1,7 @@
 //! The calls of the planner of a fit of `compiler.wasm` (`fitproblem_build`,
 //! `fitproblem_plans`, `fitproblem_compile`) natively: the request of a fixture is the one of
 //! the record, a case with gaps answers its gaps and the model of a fit compiles.
+#![cfg(feature = "fitproblem")]
 
 use serde_json::{Value, json};
 

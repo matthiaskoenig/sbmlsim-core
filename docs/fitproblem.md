@@ -45,12 +45,18 @@ A document is a dict (or its JSON text), written with `json.dumps`, so every map
 
 ```python
 problem = fitproblem.document_problem(document, {"model": sbml}, threads=4)
-residuals, failed = problem.residuals(x)  # the whole residual vector, at a point of the problem
-cost = problem.cost(x)  # half its sum of squares less `problem.offset`, `inf` for a failure
-jacobian = problem.jacobian(x)  # {"values", "jacobian_of", "step"} of the residuals of the data
-evaluation = problem.evaluate(x)  # per mapping its predictions and weighted residuals
-curves = problem.curves(x)  # per mapping the curve of a report over the output of its group
-answer = problem.analyses({"parameter_set": {"sid": "fit", "values": values}, "fisher": {}})
+# the whole residual vector, at a point of the problem
+residuals, failed = problem.residuals(x)
+# half its sum of squares less `problem.offset`, `inf` for a failure
+cost = problem.cost(x)
+# {"values", "jacobian_of", "step"} of the residuals of the data
+jacobian = problem.jacobian(x)
+# per mapping its predictions and weighted residuals
+evaluation = problem.evaluate(x)
+# per mapping the curve of a report over the output of its group
+curves = problem.curves(x)
+parameter_set = {"sid": "fit", "values": values}
+answer = problem.analyses({"parameter_set": parameter_set, "fisher": {}})
 fitted = problem.fit(seed=1234, size=4)
 ```
 
