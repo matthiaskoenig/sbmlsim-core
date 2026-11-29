@@ -7,7 +7,8 @@
 //! settings of the document:
 //!
 //! - least squares: `diff_step = sqrt(rtol)` and `ftol = xtol = gtol = max(rtol, 1e-8)`, unless
-//!   given; scipy's `max_nfev`, 100 per parameter, unless given;
+//!   given (a given `None` is scipy's own: the default step of scipy, a tolerance disabled);
+//!   scipy's `max_nfev`, 100 per parameter, unless given;
 //! - differential evolution: `popsize` 5 (`max(5, 5 * parameters)` members), `maxiter` 1000,
 //!   `tol` 0.01, `atol` 0, `mutation` `(0.5, 1)`, `recombination` 0.7, `strategy` `best1bin`,
 //!   `init` `latinhypercube`, `updating` `deferred` and the least squares polish of the best
@@ -64,8 +65,9 @@ pub struct FitOptions {
     /// The lower bound of a logarithmic sampling whose lower bound is not positive.
     #[serde(default = "min_bound")]
     pub min_bound: f64,
-    /// The time a run may take, `timeout` of sbmlsim.
-    #[serde(default)]
+    /// The time a run may take, `timeout` of sbmlsim: not negative, an infinite time (the
+    /// text `"inf"` of the numbers of the contract) no limit.
+    #[serde(default, deserialize_with = "seconds")]
     pub max_seconds: Option<f64>,
     /// The arguments of the optimizer of scipy, by their names.
     #[serde(default)]
@@ -74,6 +76,23 @@ pub struct FitOptions {
 
 fn min_bound() -> f64 {
     MIN_BOUND
+}
+
+/// A time of the options of a fit: `null` none, a number, or the text of a number JSON has
+/// none of (`"inf"`, `"-inf"`, `"NaN"`).
+fn seconds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+    use serde::de::Error;
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => Ok(number.as_f64()),
+        Some(Value::String(text)) => match text.as_str() {
+            "inf" => Ok(Some(f64::INFINITY)),
+            "-inf" => Ok(Some(f64::NEG_INFINITY)),
+            "NaN" => Ok(Some(f64::NAN)),
+            other => Err(D::Error::custom(format!("'{other}' is no time"))),
+        },
+        Some(other) => Err(D::Error::custom(format!("{other} is no time"))),
+    }
 }
 
 /// The tolerances `ftol`, `xtol` and `gtol` of scipy's least squares, its default, the floor of
@@ -114,6 +133,13 @@ pub struct FitRun {
 /// An argument of scipy the fit does not take (named), a value of one it refuses, no run, and
 /// the errors of the sampling of the starts.
 pub fn fit_run(document: &FitProblem, options: &FitOptions) -> Result<FitRun, FitProblemError> {
+    if let Some(seconds) = options.max_seconds
+        && (seconds.is_nan() || seconds < 0.0)
+    {
+        return Err(crate::starts::refused(format!(
+            "'max_seconds' must not be negative, but '{seconds}' given."
+        )));
+    }
     if options.size < 1 {
         return Err(crate::starts::refused(format!(
             "'size' must be a positive integer, but '{}' given.",
@@ -128,7 +154,7 @@ pub fn fit_run(document: &FitProblem, options: &FitOptions) -> Result<FitRun, Fi
     match options.algorithm {
         FitAlgorithm::LeastSquare => {
             let mut optimizer = least_squares(&options.arguments, n, rtol)?;
-            optimizer.max_seconds = options.max_seconds;
+            optimizer.max_seconds = options.max_seconds.filter(|seconds| seconds.is_finite());
             let samples = create_samples(
                 &start_parameters(document),
                 options.size,
@@ -142,8 +168,23 @@ pub fn fit_run(document: &FitProblem, options: &FitOptions) -> Result<FitRun, Fi
             })
         }
         FitAlgorithm::DifferentialEvolution => {
+            // the population is drawn in the box of the bounds, which a bound that is not
+            // finite leaves without a size
+            if let Some(p) = document
+                .parameters
+                .iter()
+                .find(|p| !p.lower.is_finite() || !p.upper.is_finite())
+            {
+                return Err(FitProblemError::unsupported(format!(
+                    "The parameter '{}' has the bounds [{}, {}], and a differential evolution \
+                     draws its population in a box whose bounds are finite.",
+                    p.id,
+                    sbmlsim_stats::python::python_repr(p.lower),
+                    sbmlsim_stats::python::python_repr(p.upper)
+                )));
+            }
             let mut optimizer = evolution(&options.arguments, n, rtol, options.seed)?;
-            optimizer.max_seconds = options.max_seconds;
+            optimizer.max_seconds = options.max_seconds.filter(|seconds| seconds.is_finite());
             // an evolution draws its population, its runs report the start of the
             // parameters, and the run of a start draws from a stream of its own
             let start: Vec<f64> = document
@@ -290,9 +331,19 @@ fn least_squares_of(
             Arguments::refuse("x_scale", arguments.of, &format!("{value}: {err}"))
         })?,
     };
-    let diff_step = arguments
-        .number("diff_step")?
-        .unwrap_or_else(|| default_diff_step(rtol));
+    // a given `None` is scipy's own step, which sbmlsim leaves alone, and which the engine
+    // takes for a relative step of zero (`sqrt(eps) * sign(x) * max(1, |x|)`)
+    let diff_step = match arguments.take("diff_step") {
+        None => default_diff_step(rtol),
+        Some(Value::Null) => 0.0,
+        Some(value) => value.as_f64().ok_or_else(|| {
+            Arguments::refuse(
+                "diff_step",
+                arguments.of,
+                &format!("{value}, which is no number"),
+            )
+        })?,
+    };
     let max_nfev = match arguments.integer("max_nfev")? {
         Some(0) => {
             return Err(Arguments::refuse(
@@ -432,6 +483,9 @@ mod tests {
         .unwrap();
         assert_eq!(given.x_scale, XScale::Jacobian);
         assert_eq!(given.diff_step, Some(0.01));
+        // a given `None` is scipy's own step
+        let scipy = least_squares(&arguments(json!({"diff_step": null})), 3, 1e-6).unwrap();
+        assert_eq!(scipy.diff_step, Some(0.0));
         assert_eq!(given.cost_tolerance, Some(1e-4));
         assert_eq!(given.step_tolerance, Some(0.0));
     }

@@ -58,6 +58,19 @@ pub(crate) enum Status {
     Failed,
 }
 
+/// The statuses of a fit whose optimizer converged, scipy's `success`: the trust region at its
+/// `gtol`, `ftol`, `xtol` or both of the latter, and a differential evolution whose population
+/// converged (whose polish appends `, polish` and the status of the trust region). The one
+/// vocabulary of the statuses a host reads, the `CONVERGED` of sbmlsim's `fit_core` among
+/// them.
+pub const CONVERGED: [&str; 5] = [
+    "SolverConverged",
+    "RelativeCostTolerance",
+    "RelativeParamTolerance",
+    "RelativeCostAndParamTolerance",
+    "PopulationConverged",
+];
+
 impl Status {
     /// The name of the status in a fit.
     pub(crate) fn name(&self) -> &'static str {
@@ -338,7 +351,7 @@ impl Trf {
                     &config.lower,
                     &config.upper,
                     theta,
-                )
+                )?
             };
             let moved: Vec<f64> = state.x.iter().zip(&step).map(|(x, s)| x + s).collect();
             let x_new = if unbounded {
@@ -627,26 +640,26 @@ fn strictly_feasible(x: &[f64], lower: &[f64], upper: &[f64], rstep: f64) -> Vec
     let mut moved = x.to_vec();
     for k in 0..x.len() {
         let (l, u) = (lower[k], upper[k]);
-        let active = if rstep == 0.0 {
-            if x[k] <= l {
-                -1
-            } else if x[k] >= u {
-                1
-            } else {
-                0
-            }
+        // `find_active_constraints`: the lower bound first, then the upper one, which wins
+        // where both are active
+        let (lower_active, upper_active) = if rstep == 0.0 {
+            (x[k] <= l, x[k] >= u)
         } else {
             let lower_distance = x[k] - l;
             let upper_distance = u - x[k];
             let lower_threshold = rstep * l.abs().max(1.0);
             let upper_threshold = rstep * u.abs().max(1.0);
-            if l.is_finite() && lower_distance <= upper_distance.min(lower_threshold) {
-                -1
-            } else if u.is_finite() && upper_distance <= lower_distance.min(upper_threshold) {
-                1
-            } else {
-                0
-            }
+            (
+                l.is_finite() && lower_distance <= upper_distance.min(lower_threshold),
+                u.is_finite() && upper_distance <= lower_distance.min(upper_threshold),
+            )
+        };
+        let active = if upper_active {
+            1
+        } else if lower_active {
+            -1
+        } else {
+            0
         };
         match (active, rstep == 0.0) {
             (-1, true) => moved[k] = next_toward(l, u),
@@ -707,16 +720,27 @@ fn step_size_to_bound(x: &[f64], s: &[f64], lower: &[f64], upper: &[f64]) -> (f6
 }
 
 /// The roots of `||x + s t|| = delta` in `t`, `intersect_trust_region`, the negative one
-/// first; `x` inside the region (a rounding outside it is taken as on it).
-fn intersect_trust_region(x: &[f64], s: &[f64], delta: f64) -> (f64, f64) {
+/// first; `x` inside the region (a rounding outside it is taken as on it, where scipy raises).
+///
+/// # Errors
+///
+/// A direction `s` of zero, which scipy refuses as well.
+fn intersect_trust_region(x: &[f64], s: &[f64], delta: f64) -> Result<(f64, f64), FitError> {
     let a = dot(s, s);
+    if a == 0.0 {
+        return Err(FitError::Optimizer(
+            "reflected a step at a bound into a direction of zero, which has no intersection \
+             with the trust region"
+                .to_string(),
+        ));
+    }
     let b = dot(x, s);
     let c = (dot(x, x) - delta * delta).min(0.0);
     let d = libm::sqrt(b * b - a * c);
     let q = -(b + d.copysign(b));
     let t1 = q / a;
     let t2 = c / q;
-    if t1 < t2 { (t1, t2) } else { (t2, t1) }
+    Ok(if t1 < t2 { (t1, t2) } else { (t2, t1) })
 }
 
 /// The trust region subproblem of Moré on the singular value decomposition of the jacobian,
@@ -897,7 +921,8 @@ fn build_quadratic_1d(
 }
 
 /// The minimum of `a t^2 + b t + c` in `[lower, upper]`, `minimize_quadratic_1d`: the point
-/// and its value, the first of the bounds and the extremum on a tie.
+/// and its value, the first of the bounds and the extremum on a tie, and the first value
+/// which is no number where there is one, as `numpy.argmin` takes it.
 fn minimize_quadratic_1d(a: f64, b: f64, lower: f64, upper: f64, c: f64) -> (f64, f64) {
     let mut t = vec![lower, upper];
     if a != 0.0 {
@@ -906,14 +931,17 @@ fn minimize_quadratic_1d(a: f64, b: f64, lower: f64, upper: f64, c: f64) -> (f64
             t.push(extremum);
         }
     }
-    let mut best = (t[0], t[0] * (a * t[0] + b) + c);
-    for &point in &t[1..] {
-        let value = point * (a * point + b) + c;
-        if value < best.1 || (best.1.is_nan() && !value.is_nan()) {
-            best = (point, value);
+    let values: Vec<f64> = t.iter().map(|&point| point * (a * point + b) + c).collect();
+    if let Some(at) = values.iter().position(|value| value.is_nan()) {
+        return (t[at], values[at]);
+    }
+    let mut at = 0;
+    for (k, value) in values.iter().enumerate() {
+        if *value < values[at] {
+            at = k;
         }
     }
-    best
+    (t[at], values[at])
 }
 
 /// The step of the trust region reflective, `select_step`: the step itself when it stays in
@@ -933,7 +961,7 @@ fn select_step(
     lower: &[f64],
     upper: &[f64],
     theta: f64,
-) -> (Vec<f64>, Vec<f64>, f64) {
+) -> Result<(Vec<f64>, Vec<f64>, f64), FitError> {
     let n = x.len();
     let inside = (0..n).all(|k| {
         let moved = x[k] + p[k];
@@ -941,7 +969,7 @@ fn select_step(
     });
     if inside {
         let value = evaluate_quadratic(j_h, g_h, &p_h, Some(diag_h));
-        return (p, p_h, -value);
+        return Ok((p, p_h, -value));
     }
     let (p_stride, hits) = step_size_to_bound(x, &p, lower, upper);
     // the reflected direction
@@ -959,7 +987,7 @@ fn select_step(
     }
     let on_bound: Vec<f64> = (0..n).map(|k| x[k] + p[k]).collect();
     // the reflected direction crosses the bounds or the trust region first
-    let (_, to_tr) = intersect_trust_region(&p_h, &r_h, delta);
+    let (_, to_tr) = intersect_trust_region(&p_h, &r_h, delta)?;
     let (to_bound, _) = step_size_to_bound(&on_bound, &r, lower, upper);
     let r_stride = to_bound.min(to_tr);
     let (r_stride_l, r_stride_u) = if r_stride > 0.0 {
@@ -1001,18 +1029,77 @@ fn select_step(
     let (ag_stride, ag_value) = minimize_quadratic_1d(a, b, 0.0, ag_stride, 0.0);
     let ag_h: Vec<f64> = ag_h.iter().map(|value| value * ag_stride).collect();
     let ag: Vec<f64> = ag.iter().map(|value| value * ag_stride).collect();
-    if p_value < r_value && p_value < ag_value {
+    Ok(if p_value < r_value && p_value < ag_value {
         (p, p_h, -p_value)
     } else if r_value < p_value && r_value < ag_value {
         (r, r_h, -r_value)
     } else {
         (ag, ag_h, -ag_value)
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{next_toward, step_size_to_bound, strictly_feasible};
+    use super::{
+        CONVERGED, Status, intersect_trust_region, minimize_quadratic_1d, next_toward,
+        step_size_to_bound, strictly_feasible,
+    };
+
+    #[test]
+    fn a_point_active_at_both_bounds_is_moved_from_the_upper_one() {
+        // within `rstep` of both bounds `find_active_constraints` marks the upper one, which
+        // the point moves `rstep` inside of
+        let moved = strictly_feasible(&[1e-10], &[0.0], &[2e-10], 1e-10);
+        assert_eq!(moved[0], 2e-10 - 1e-10);
+        // on two equal bounds of `rstep` zero, the next double from the upper bound toward the
+        // lower one, which is the bound itself
+        assert_eq!(strictly_feasible(&[2.0], &[2.0], &[2.0], 0.0)[0], 2.0);
+        // a point on the upper bound of `rstep` zero is the next double below it
+        let moved = strictly_feasible(&[3.0], &[0.0], &[3.0], 0.0);
+        assert_eq!(moved[0], next_toward(3.0, 0.0));
+    }
+
+    #[test]
+    fn a_quadratic_of_a_value_which_is_no_number_has_its_minimum_there() {
+        // `numpy.argmin` takes the first `NaN`
+        let (t, value) = minimize_quadratic_1d(0.0, f64::NAN, 0.0, 1.0, 0.0);
+        assert_eq!(t, 0.0);
+        assert!(value.is_nan());
+        let (t, value) = minimize_quadratic_1d(1.0, -1.0, 0.0, 2.0, 0.0);
+        assert_eq!((t, value), (0.5, -0.25));
+        // a tie is the first of the bounds
+        assert_eq!(minimize_quadratic_1d(0.0, 0.0, 0.0, 1.0, 3.0), (0.0, 3.0));
+    }
+
+    #[test]
+    fn a_direction_of_zero_has_no_intersection_with_the_trust_region() {
+        assert!(intersect_trust_region(&[0.1, 0.0], &[0.0, 0.0], 1.0).is_err());
+        let (negative, positive) = intersect_trust_region(&[0.0, 0.0], &[1.0, 0.0], 2.0).unwrap();
+        assert_eq!((negative, positive), (-2.0, 2.0));
+    }
+
+    #[test]
+    fn every_status_which_converged_is_one_of_the_vocabulary() {
+        for status in [
+            Status::Gradient,
+            Status::Cost,
+            Status::Step,
+            Status::CostAndStep,
+            Status::MaxEvaluations,
+            Status::MaxIterations,
+            Status::MaxTime,
+            Status::Stopped,
+            Status::Failed,
+        ] {
+            assert_eq!(
+                status.success(),
+                CONVERGED.contains(&status.name()),
+                "{status:?}"
+            );
+        }
+        assert!(CONVERGED.contains(&crate::evolution::Status::Converged.name()));
+        assert!(!CONVERGED.contains(&crate::evolution::Status::MaxGenerations.name()));
+    }
 
     #[test]
     fn a_point_on_a_bound_is_moved_inside_it() {

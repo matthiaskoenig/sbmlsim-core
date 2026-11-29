@@ -110,6 +110,20 @@ def _number(value: Any) -> Any:
     return value
 
 
+def _texts(value: Any) -> Any:
+    """A value with every float which is not finite the text of the contract.
+
+    JSON has no infinity: an infinite `max_seconds` of a fit, which is no limit, is `"inf"`.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return "NaN" if math.isnan(value) else ("inf" if value > 0 else "-inf")
+    if isinstance(value, Mapping):
+        return {key: _texts(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_texts(item) for item in value]
+    return value
+
+
 def _floats(value: Any) -> Any:
     """A request with every number which is not finite a float.
 
@@ -170,7 +184,7 @@ def build(
     `host`, whose values the host answers (`problem(..., observe=)`). Raises
     `FitProblemError` for a document which cannot be planned.
     """
-    options = None if fit is None else json.dumps(dict(fit))
+    options = None if fit is None else json.dumps(_texts(dict(fit)), allow_nan=False)
     built = fitproblem_build(_text(document), dict(models), options)
     for name in ("cost", "evaluation"):
         planned = built[name]

@@ -35,7 +35,9 @@
 //!   the requests of `simulation/1` the optimizer needs, `{"observe": question}`, the question
 //!   of the observables of the host of the simulations told last as `scan_ask` writes it (its
 //!   numbers the bytes of the second buffer), or `{"done": {...}}`, the fit: the best of its
-//!   runs, the first of the lowest cost, with `runs`, every run in the order of its starts;
+//!   runs, the first of the lowest cost, with `runs`, every run in the order of its starts in
+//!   the shape of a run of a native fit (`start`, `values`, `cost`, `status`, `iterations`,
+//!   `evaluations`, `jacobians`, `jacobian`, `seconds`);
 //! - `fitproblem_fit_tell` of the handle, `{"results": [...]}` (the shape of a table or
 //!   `{"error", "kind"}` per simulation) and the values of the tables as the bytes of their
 //!   `f64`s, as `petab_fit_tell` takes them;
@@ -322,17 +324,25 @@ fn fit_ask(fit: usize) -> Result<(String, Vec<u8>), String> {
                 json!({ "observe": crate::host::question_json(&question, &mut values) })
             }
             Ask::Done(fit) => {
+                // the shape of a run of the answer of a native fit (`RunAnswer`), whose time the
+                // page measures and whose jacobian is the one of the differences
+                let numbers =
+                    |values: &[f64]| values.iter().copied().map(number).collect::<Vec<_>>();
                 let runs: Vec<Value> = asking
                     .runs()
                     .iter()
-                    .map(|run| {
+                    .zip(asking.starts())
+                    .map(|(run, start)| {
                         json!({
-                            "x": run.values.iter().copied().map(number).collect::<Vec<_>>(),
+                            "start": numbers(&start),
+                            "values": numbers(&run.values),
                             "cost": number(run.cost),
+                            "status": run.status,
                             "iterations": run.iterations,
                             "evaluations": run.evaluations,
                             "jacobians": run.jacobians,
-                            "status": run.status,
+                            "jacobian": "difference_quotient",
+                            "seconds": run.seconds,
                         })
                     })
                     .collect();

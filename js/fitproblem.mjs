@@ -179,8 +179,9 @@ function fitNumber(value) {
  *   of one model) and a signal which stops the fit at its next step
  * @returns {Promise<{x: number[], cost: number, residuals: number[], iterations: number,
  *   evaluations: number, jacobians: number, status: string, runs: object[]}>} the fit, `x` the
- *   values of the parameters, and every run of it (`x`, `cost`, `iterations`, `evaluations`,
- *   `jacobians`, `status`) in the order of its start
+ *   values of the parameters, and every run of it in the order of its start, in the shape of a
+ *   run of a native fit (`start`, `values`, `cost`, `status`, `iterations`, `evaluations`,
+ *   `jacobians`, `jacobian`, `seconds`)
  * @throws {FitProblemError} of the kind `fit` for a request the fit refuses or a host which
  *   answers what it was not asked
  */
@@ -200,7 +201,12 @@ export async function fit(request, { compiler, simulate, observe, models = ["mod
           x: done.x.map(fitNumber),
           cost: fitNumber(done.cost),
           residuals: done.residuals.map(fitNumber),
-          runs: done.runs.map((run) => ({ ...run, x: run.x.map(fitNumber), cost: fitNumber(run.cost) })),
+          runs: done.runs.map((run) => ({
+            ...run,
+            start: run.start.map(fitNumber),
+            values: run.values.map(fitNumber),
+            cost: fitNumber(run.cost),
+          })),
         };
       }
       if (answer.observe !== undefined) {

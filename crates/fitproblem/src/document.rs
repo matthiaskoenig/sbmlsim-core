@@ -150,6 +150,14 @@ pub struct Parameter {
     pub prior: Option<Prior>,
     /// The groups whose simulation the parameter writes.
     pub groups: Vec<usize>,
+    /// Whether `scale` is the scale of the parameter's own and not the default scale of the
+    /// settings, which a logarithmic sampling of the starts reads: a parameter on the linear
+    /// scale of its own is drawn uniformly, one which follows the default log-uniformly. sbmlsim
+    /// writes it only where `scale` does not tell it, `true` of a linear scale of its own under
+    /// a linear default; absent, a parameter on the linear scale is one of its own under a
+    /// logarithmic default and one which follows the default under the linear one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_scale: Option<bool>,
 }
 
 /// A prior of PEtab v2, `Prior.to_dict()`.

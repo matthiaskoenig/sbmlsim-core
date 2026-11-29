@@ -279,6 +279,8 @@ pub fn fit_reporting_models_observed(
 ) -> Result<FitAnswer, FitError> {
     let problem = problem_of_models_observed(request, models, threads, observe)?;
     let starts = starts_of(request, &problem)?;
+    // the optimizer of the request is refused before a run starts
+    crate::optimize::check(&request.optimizer, &problem)?;
     let began = std::time::Instant::now();
     // the starts do not depend on each other, so they run next to each other on the pool of
     // the batch: a start whose evaluation fans fewer conditions out than the pool has threads

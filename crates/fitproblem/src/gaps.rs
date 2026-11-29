@@ -5,9 +5,9 @@
 //! sbmlsim. Of the checks of sbmlsim 0.57 the ones are left which the planner does not close,
 //! in its order: the objective (a log kind of a measurement which is not positive, the scale of
 //! a noise whose placeholders have no value per measurement or which is no entity of the model
-//! of the fit), the loss function of least squares (a refusal of the optimizer), the parameters
-//! (an external target, the targets of the groups, the bounds, a bound which is not finite
-//! being a refusal of the optimizer), a formula before an initialization which reads a
+//! of the fit), the parameters (an external target, the targets of the groups, bounds which are
+//! not increasing or no number, a lower bound which is not positive on a logarithmic scale), a
+//! formula before an initialization which reads a
 //! parameter of the fit and is no linear form and no expression of them (`parameter_value`) and
 //! the data of every group (an observable which no curve reads, a baseline of a mapping of
 //! several curves, the weights).

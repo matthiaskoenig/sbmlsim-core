@@ -100,4 +100,5 @@ pub use request::{
     PriorRequest, TermRequest,
 };
 pub use scaling::XScale;
+pub use trf::CONVERGED;
 pub use walk::{DELTA_95, Walk};

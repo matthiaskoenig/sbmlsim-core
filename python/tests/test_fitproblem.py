@@ -407,3 +407,21 @@ def test_a_fit_of_a_document_from_the_starts_of_a_seed_is_the_one_of_scipy() -> 
         fitproblem.build(
             document, _models(record), fit={"seed": 1, "arguments": {"method": "lm"}}
         )
+
+
+def test_an_infinite_time_of_a_fit_is_no_limit() -> None:
+    """An infinite `max_seconds` is written as the contract writes it, and is no limit."""
+    record = _record("toy_decay")
+    document = record["problem"]["problem"]
+    built = fitproblem.build(
+        document, _models(record), fit={"seed": 1, "size": 1, "max_seconds": math.inf}
+    )
+    assert built["cost"]["request"]["optimizer"].get("max_seconds") is None
+    timed = fitproblem.build(
+        document, _models(record), fit={"seed": 1, "size": 1, "max_seconds": 30.0}
+    )
+    assert timed["cost"]["request"]["optimizer"]["max_seconds"] == 30.0
+    with pytest.raises(fitproblem.FitProblemError, match="max_seconds"):
+        fitproblem.build(
+            document, _models(record), fit={"seed": 1, "max_seconds": math.nan}
+        )

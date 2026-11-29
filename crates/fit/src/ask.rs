@@ -599,6 +599,7 @@ impl Asking {
                 problem.parameters().len()
             )));
         }
+        crate::optimize::check(&settings, &problem)?;
         let mut asking = Asking::with(Phase::Running, Some(Arc::new(problem)), settings);
         asking.points = vec![from.to_vec()];
         Ok(asking)
@@ -634,6 +635,22 @@ impl Asking {
     #[must_use]
     pub fn runs(&self) -> &[Fit] {
         &self.runs
+    }
+
+    /// The start of every run, the values of the parameters on the linear scale as a request
+    /// gives them, the start of the parameters for a fit of no starts; empty before the problem
+    /// is resolved.
+    #[must_use]
+    pub fn starts(&self) -> Vec<Vec<f64>> {
+        match &self.problem {
+            None => Vec::new(),
+            Some(_) if !self.starts.is_empty() => self.starts.clone(),
+            Some(problem) => self
+                .points
+                .iter()
+                .map(|point| problem.parameter_values(point))
+                .collect(),
+        }
     }
 
     /// Stops the fit: it takes the steps whose simulations were told and ends before the first
@@ -829,6 +846,8 @@ impl Asking {
             }
             let problem = opening.resolve(&tables)?;
             self.points = problem.start_points(&self.starts)?;
+            // the optimizer is refused before its first run asks for a simulation
+            crate::optimize::check(&self.settings, &problem)?;
             self.problem = Some(Arc::new(problem));
             return Ok(());
         }

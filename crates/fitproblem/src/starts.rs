@@ -196,23 +196,29 @@ pub fn create_samples(
 /// The parameters of a document as the parameters of its start values, every one in the
 /// unit of the parameter.
 ///
-/// A parameter of the document carries the scale it is searched on, resolved: a parameter on
-/// the linear scale of a document whose default scale is a logarithmic one is on the linear
-/// scale of its own, which a logarithmic sampling draws uniformly, and one of a document of the
-/// linear default is taken as on the default scale, which it draws log-uniformly, as sbmlsim
-/// draws a parameter without a scale of its own.
+/// sbmlsim draws a parameter uniformly under a logarithmic sampling when it is on the linear
+/// scale of its own (`is_log = sampling.is_log and p.scale is not LINEAR`), and log-uniformly
+/// when it has no scale of its own. A parameter of the document carries the scale it is
+/// searched on, resolved, and `own_scale` where that does not tell the two apart: a parameter
+/// on the linear scale is one of its own where `own_scale` is `true` or the default scale of
+/// the settings is a logarithmic one, and follows the default where `own_scale` is `false` or
+/// absent under the linear default.
 #[must_use]
 pub fn start_parameters(document: &FitProblem) -> Vec<StartParameter> {
     let linear_default = document.settings.parameter_scale == "LINEAR";
     document
         .parameters
         .iter()
-        .map(|p| StartParameter {
-            id: p.id.clone(),
-            lower: p.lower,
-            upper: p.upper,
-            start_value: p.start_value,
-            log: p.scale != sbmlsim_fit::Scale::Lin || linear_default,
+        .map(|p| {
+            let own_linear =
+                p.scale == sbmlsim_fit::Scale::Lin && p.own_scale.unwrap_or(!linear_default);
+            StartParameter {
+                id: p.id.clone(),
+                lower: p.lower,
+                upper: p.upper,
+                start_value: p.start_value,
+                log: !own_linear,
+            }
         })
         .collect()
 }

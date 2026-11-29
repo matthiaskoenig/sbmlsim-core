@@ -166,8 +166,13 @@ fn the_fit_of_every_case_of_the_test_suite_asked_for_its_simulations_is_the_one_
     assert!(fitted > 0);
 }
 
-/// The statuses of a least squares fit which stopped at a tolerance of its step or its cost.
-const CONVERGED: [&str; 2] = ["RelativeCostTolerance", "RelativeParamTolerance"];
+/// The statuses of a least squares fit which stopped at a tolerance of its step or its cost,
+/// scipy's `ftol`, `xtol` or both.
+const CONVERGED: [&str; 3] = [
+    "RelativeCostTolerance",
+    "RelativeParamTolerance",
+    "RelativeCostAndParamTolerance",
+];
 
 /// Fits a plan with the default settings, which test the step and the cost at the tolerance of
 /// the integrator, and with tolerances so tight that the optimizer runs until the noise of the

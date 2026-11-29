@@ -214,7 +214,8 @@ pub struct Settings {
     /// The largest number of iterations: of the trust region and of the Levenberg-Marquardt,
     /// and the generations of an evolution, the `maxiter` of scipy.
     pub max_iterations: u64,
-    /// The time the fit may take, after which the optimizer stops at its best point.
+    /// The time the fit may take, after which the optimizer stops at its best point; not
+    /// negative, and an infinite time is no limit.
     pub max_seconds: Option<f64>,
     /// The tolerance of the scaled gradient a step converges at, the `gtol` of scipy,
     /// `||g * v||_inf < gtol`; 1e-8 when it is absent, zero for no test of the gradient.
@@ -251,8 +252,10 @@ pub struct Settings {
     #[serde(skip_serializing_if = "is_unscaled")]
     pub x_scale: XScale,
     /// The relative step of the forward differences of the jacobian of the residuals, the
-    /// `diff_step` of scipy: the step of a parameter is `diff_step * |x|` in the direction
-    /// away from the bound it would cross; [`crate::DIFF_STEP`] when it is absent.
+    /// `diff_step` of scipy: the step of a parameter is `diff_step * sign(x) * |x|` (the sign
+    /// of zero is one), `sqrt(eps) * sign(x) * max(1, |x|)` where that is no step in floating
+    /// point, and reversed only where it would cross a bound it fits inside of; without it every
+    /// step is [`crate::DIFF_STEP`]` * sign(x) * max(1, |x|)`, see `scaling::forward_steps`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diff_step: Option<f64>,
 }
@@ -713,6 +716,41 @@ pub fn minimize<O: Objective>(
     driver.advance(objective, &mut || None)
 }
 
+/// The time a fit may take, `None` for a fit of no limit (an infinite time among them).
+#[cfg(feature = "native")]
+fn budget_of(settings: &Settings) -> Option<Duration> {
+    settings
+        .max_seconds
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+}
+
+/// Checks the settings of an optimizer against a problem before a run of it starts: what the
+/// trust region or the differential evolution refuse (a bound which is not finite of an
+/// evolution, a population, a scale, a tolerance or a time out of its range), so that a fit is
+/// refused when it is built and not when its first run starts.
+///
+/// # Errors
+///
+/// What [`Driver::new`] refuses.
+pub(crate) fn check(
+    settings: &Settings,
+    problem: &crate::problem::Problem,
+) -> Result<(), FitError> {
+    if let Some(seconds) = settings.max_seconds
+        && (seconds.is_nan() || seconds < 0.0)
+    {
+        return Err(FitError::Optimizer(format!(
+            "has the max_seconds {seconds}, and a time is not negative"
+        )));
+    }
+    if settings.algorithm == Algorithm::LevenbergMarquardt {
+        return Ok(());
+    }
+    let (lower, upper) = problem.bounds();
+    let names: Vec<String> = problem.parameters().iter().map(|p| p.id.clone()).collect();
+    Driver::new(settings, &problem.start(), &lower, &upper, &names, 0).map(|_| ())
+}
+
 /// Runs the optimizer of the settings over the problem, from a point of the search space.
 ///
 /// The point is the start of the parameters of the problem for a fit, the best member of a
@@ -735,7 +773,7 @@ pub(crate) fn run(
         )));
     }
     let began = Instant::now();
-    let budget = settings.max_seconds.map(Duration::from_secs_f64);
+    let budget = budget_of(settings);
     let mut halt = || -> Option<Halt> {
         if stop.stopped() {
             Some(Halt::Stopped)
@@ -776,7 +814,7 @@ fn levenberg_marquardt_run(
     stop: &Stop,
 ) -> Result<Minimum, FitError> {
     let (lower, upper) = problem.bounds();
-    let budget = settings.max_seconds.map(Duration::from_secs_f64);
+    let budget = budget_of(settings);
     let halt = {
         let stop = stop.clone();
         move || -> Option<ApplicationStop> {

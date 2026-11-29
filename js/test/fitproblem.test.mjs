@@ -261,7 +261,8 @@ test("a fit of a document from the starts of a seed is the one of scipy", async 
   recorded.runs.forEach((run, k) => {
     const got = done.runs[k];
     assert.ok(Math.abs(got.cost - run.cost) <= arguments_.ftol * run.cost, `run ${k}: ${got.cost}`);
-    assert.ok(Math.abs(got.x[0] - run.x[0]) <= arguments_.xtol * run.x[0], `run ${k}: ${got.x}`);
+    assert.ok(Math.abs(got.values[0] - run.x[0]) <= arguments_.xtol * run.x[0], `run ${k}: ${got.values}`);
+    assert.deepEqual(got.start, run.start);
   });
   assert.equal(done.cost, Math.min(...done.runs.map((run) => run.cost)));
   // an argument of scipy the engine does not run is refused by its name

@@ -687,3 +687,53 @@ fn a_generation_of_an_evolution_asks_its_host_once() {
     assert_eq!(got.cost.to_bits(), want.cost.to_bits());
     assert_eq!(got.residuals, want.residuals);
 }
+
+#[test]
+fn a_differential_evolution_of_an_infinite_bound_is_refused_when_it_is_built() {
+    // the population of an evolution is drawn in the box of the bounds: the fit of such a
+    // document is refused by the planner, naming the parameter, and a request of it by the fit
+    // of the engine before a run starts
+    use sbmlsim_fitproblem::{FitAlgorithm, FitOptions, Options, Sampling, build_with};
+    use support::engine::loaded;
+    let case = Case::read("gap_parameter_bounds");
+    let options = FitOptions {
+        algorithm: FitAlgorithm::DifferentialEvolution,
+        size: 1,
+        seed: 1,
+        sampling: Sampling::LoguniformLhs,
+        min_bound: sbmlsim_fitproblem::MIN_BOUND,
+        max_seconds: None,
+        arguments: serde_json::Map::new(),
+    };
+    let err = build_with(
+        &case.document(),
+        &case.models(),
+        &Options { fit: Some(options) },
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Unsupported);
+    assert!(
+        err.message.contains("differential evolution") && err.message.contains("'"),
+        "{}",
+        err.message
+    );
+    let built = build(&case.document(), &case.models()).unwrap();
+    let mut request = built.cost.request.clone();
+    request.optimizer.algorithm =
+        sbmlsim_fit::Algorithm::DifferentialEvolution(sbmlsim_fit::Evolution::default());
+    let reported = std::sync::atomic::AtomicUsize::new(0);
+    let on_run = |_: usize, _: &sbmlsim_fit::RunAnswer| {
+        reported.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    };
+    let err = sbmlsim_fit::fit_reporting_models(
+        &request,
+        loaded(&built.cost),
+        Some(1),
+        &sbmlsim_fit::Stop::new(),
+        Some(&on_run),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("differential evolution"), "{err}");
+    assert_eq!(reported.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
