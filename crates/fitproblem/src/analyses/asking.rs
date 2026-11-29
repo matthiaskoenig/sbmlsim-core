@@ -8,6 +8,12 @@
 //! the batch where the host simulates as the engine of the batch does; a host hands in tables,
 //! which carry no forward sensitivities, so the jacobian of a Fisher information of a page is
 //! the central differences.
+//!
+//! The replay costs the square of the asks in arithmetic: the profiles of every parameter of
+//! the HCTZ document `hctz_pk` (52 points, about 1000 asks) replay 1.5 s natively and about 4 s
+//! in a page, next to 2.3 s of the same analyses on the batch (`tests/page_replay.rs`); a
+//! finished point of a profile does not depend on a later tell, so a checkpoint per point is
+//! what a page of larger profiles would need.
 
 use sbmlsim_abi::{EngineError, HostObservables, HostObserved, SimulationResult};
 use sbmlsim_fit::{Ask, Opening, Simulation, Telling};
