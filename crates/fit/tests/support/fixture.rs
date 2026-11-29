@@ -78,6 +78,7 @@ pub fn definition(start: f64, scale: Scale) -> Definition {
             likelihood: None,
             reduction: None,
             baseline: false,
+            skip: Vec::new(),
             dimension: None,
         }],
     }
@@ -132,6 +133,7 @@ pub fn pair(k: f64, y: f64, scale: Scale) -> Definition {
             likelihood: None,
             reduction: None,
             baseline: false,
+            skip: Vec::new(),
             dimension: None,
         }],
     }

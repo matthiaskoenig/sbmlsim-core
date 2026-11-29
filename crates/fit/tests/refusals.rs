@@ -41,6 +41,7 @@ fn curve() -> Curve {
         likelihood: None,
         reduction: None,
         baseline: false,
+        skip: Vec::new(),
         dimension: None,
     }
 }
@@ -557,6 +558,7 @@ fn a_curve_to_its_baseline_subtracts_its_first_prediction() {
         Definition {
             curves: vec![Curve {
                 baseline: true,
+                skip: Vec::new(),
                 values: vec![0.0, -0.4, -0.6],
                 ..curve()
             }],
@@ -583,6 +585,7 @@ fn a_curve_to_its_baseline_of_a_likelihood_is_refused() {
     let message = refusal(Definition {
         curves: vec![Curve {
             baseline: true,
+            skip: Vec::new(),
             noise: Some(vec![1.0, 1.0, 1.0]),
             likelihood: Some(sbmlsim_fit::Likelihood {
                 distribution: sbmlsim_fit::NoiseKind::Normal,

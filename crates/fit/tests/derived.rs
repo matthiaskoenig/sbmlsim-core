@@ -99,6 +99,7 @@ fn definition(start: f64) -> Definition {
             likelihood: None,
             reduction: None,
             baseline: false,
+            skip: Vec::new(),
             dimension: None,
         }],
     }

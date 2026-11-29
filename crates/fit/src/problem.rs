@@ -863,6 +863,9 @@ pub struct Curve {
     /// [`crate::CurveRequest::baseline`]; a curve of a likelihood and one over a dimension
     /// carry none.
     pub baseline: bool,
+    /// The times of the simulation whose rows the reduction of the curve skips, see
+    /// [`crate::CurveRequest::skip`]; every row when it is empty.
+    pub skip: Vec<f64>,
 }
 
 /// The points of a dimension of a scan, every one of them a condition, which a curve
@@ -1098,6 +1101,8 @@ struct Resolved {
     /// Whether the residuals subtract the prediction of the first measurement, see
     /// [`Curve::baseline`].
     baseline: bool,
+    /// The times of the rows the reduction skips, see [`Curve::skip`].
+    skip: Vec<f64>,
     /// The column of every argument of a [`Reduction::Formula`] in the table of the condition;
     /// empty for every other curve.
     arguments: Vec<usize>,
@@ -1224,13 +1229,14 @@ impl Resolved {
                     .map_err(EngineError::Internal)?;
                 vec![value; self.values.len()]
             }
-            Some(reduction) => reduction
-                .values(
-                    &self.column_of(table, columns, reduction.time_shift()),
-                    &self.grid,
-                    self.values.len(),
-                )
-                .map_err(EngineError::Internal)?,
+            Some(reduction) => {
+                let full = self.column_of(table, columns, reduction.time_shift());
+                match crate::reduction::Skipped::of(&full, &self.skip) {
+                    None => reduction.values(&full, &self.grid, self.values.len()),
+                    Some(kept) => reduction.values(&kept.column(), &self.grid, self.values.len()),
+                }
+                .map_err(EngineError::Internal)?
+            }
         };
         if self.baseline {
             // the residuals to the baseline compare the change since the first measurement,
@@ -1288,16 +1294,21 @@ impl Resolved {
                 .map(Some)
                 .map_err(EngineError::Internal);
         }
-        reduction
-            .derivatives(
-                &self.column_of(table, columns, reduction.time_shift()),
+        let full = self.column_of(table, columns, reduction.time_shift());
+        match crate::reduction::Skipped::of(&full, &self.skip) {
+            None => reduction.derivatives(&full, &self.grid, self.values.len(), targets, |row| {
+                derivatives(row, self.column)
+            }),
+            Some(kept) => reduction.derivatives(
+                &kept.column(),
                 &self.grid,
                 self.values.len(),
                 targets,
-                |row| derivatives(row, self.column),
-            )
-            .map(Some)
-            .map_err(EngineError::Internal)
+                |row| derivatives(kept.rows[row], self.column),
+            ),
+        }
+        .map(Some)
+        .map_err(EngineError::Internal)
     }
 
     /// The residual rows of a curve of the host from its predictions, as [`Point::residuals`]
@@ -1366,12 +1377,33 @@ impl Resolved {
         at: usize,
         prediction: f64,
     ) -> Option<Rows> {
-        // a curve of a reduction has no row and no noise column, see `resolve`
-        let sigma = match likelihood.noise_column {
-            Some(column) => table.values[self.rows[at] * columns + column],
-            None => self.noise[at],
+        // a curve of an interpolation reads its noise column interpolated at the time of the
+        // measurement as its column, every other reduction has no noise column, see `resolve`
+        let sigma = match (likelihood.noise_column, &self.reduction) {
+            (Some(column), Some(reduction)) => {
+                let weight = self.noise_weight(table, columns, reduction, at);
+                weight.apply(
+                    table.values[weight.lower * columns + column],
+                    table.values[weight.upper * columns + column],
+                )
+            }
+            (Some(column), None) => table.values[self.rows[at] * columns + column],
+            (None, _) => self.noise[at],
         };
         measurement_rows(likelihood.distribution, sigma, self.values[at], prediction)
+    }
+
+    /// The weight of the rows of the table at the time of the measurement `at` of a curve of an
+    /// interpolation ([`Reduction::At`]), which its noise column is read with.
+    fn noise_weight(
+        &self,
+        table: &SimulationResult,
+        columns: usize,
+        reduction: &Reduction,
+        at: usize,
+    ) -> sbmlsim_timecourse::Weight {
+        let column = self.column_of(table, columns, reduction.time_shift());
+        reduction.weights(&column, &self.grid)[at]
     }
 }
 
@@ -1806,11 +1838,25 @@ impl Point {
                     continue;
                 };
                 let dcolumn = dprediction(point);
-                let dnoise = likelihood
-                    .noise_column
-                    .map(|column| derivatives(curve.rows[point], column));
+                let dnoise: Option<Vec<f64>> = likelihood.noise_column.map(|column| {
+                    match &curve.reduction {
+                        // the noise column of an interpolation is interpolated with the weights
+                        // of its value, and so is its derivative
+                        Some(reduction) => {
+                            let weight = curve.noise_weight(table, self.columns, reduction, point);
+                            let (lower, upper) = (
+                                derivatives(weight.lower, column),
+                                derivatives(weight.upper, column),
+                            );
+                            (0..targets)
+                                .map(|t| weight.apply(lower[t], upper[t]))
+                                .collect()
+                        }
+                        None => derivatives(curve.rows[point], column).to_vec(),
+                    }
+                });
                 for link in links {
-                    let dsigma = dnoise.map_or(0.0, |values| values[link.target]);
+                    let dsigma = dnoise.as_ref().map_or(0.0, |values| values[link.target]);
                     let dr = (dcolumn[link.target] - rows.r * dsigma) / rows.sigma;
                     let ddata = if likelihood.distribution.laplace() {
                         // the residual of the data of a Laplace kind is the root it carries,
@@ -4546,10 +4592,16 @@ fn resolve(
                         })?,
                 ),
             };
-            if column.is_some() && curve.reduction.is_some() {
+            if column.is_some()
+                && curve
+                    .reduction
+                    .as_ref()
+                    .is_some_and(|r| !matches!(r, Reduction::At { .. }))
+            {
                 return Err(fault(
-                    "carries a 'noise_column' and a reduction: the noise of a column is a \
-                     value at the row of a measurement, which a reduction has none of"
+                    "carries a 'noise_column' and a reduction to one value: the noise of a \
+                     column is a value at the time of a measurement, which a reduction to one \
+                     value has none of"
                         .to_string(),
                 ));
             }
@@ -4633,6 +4685,7 @@ fn resolve(
             reduction: Some(reduction.clone()),
             grid: curve.times.clone(),
             baseline: curve.baseline,
+            skip: curve.skip.clone(),
             arguments,
         };
         check_reduction(&resolved, reduction, table).map_err(fault)?;
@@ -4671,6 +4724,7 @@ fn resolve(
         reduction: None,
         grid: Vec::new(),
         baseline: curve.baseline,
+        skip: Vec::new(),
         arguments: Vec::new(),
     })
 }
@@ -4684,7 +4738,12 @@ fn check_reduction(
     reduction: &Reduction,
     table: &SimulationResult,
 ) -> Result<(), String> {
-    let column = resolved.column_of(table, table.columns.len(), reduction.time_shift());
+    let full = resolved.column_of(table, table.columns.len(), reduction.time_shift());
+    let kept = crate::reduction::Skipped::of(&full, &resolved.skip);
+    let column = match &kept {
+        None => full,
+        Some(kept) => kept.column(),
+    };
     match reduction {
         Reduction::At { .. } => {
             let finite = column.times.iter().copied().filter(|time| time.is_finite());

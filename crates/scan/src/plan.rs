@@ -176,6 +176,21 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Whether the plan assigns the entity of a target, by its amount or its concentration
+    /// alike (`A` and `[A]`, [`ModelInfo::entity`]), before the initialization, in the steady
+    /// state or at a time: the targets a value of a subject scales.
+    pub fn assigns_entity(&self, target: &str) -> bool {
+        let entity = ModelInfo::entity(target);
+        let has = |assignments: &[Assignment]| {
+            assignments
+                .iter()
+                .any(|a| ModelInfo::entity(&a.target) == entity)
+        };
+        has(&self.preinit)
+            || self.steady_state.as_ref().is_some_and(|s| has(&s.preinit))
+            || self.events.iter().any(|e| has(&e.assignments))
+    }
+
     /// The targets the plan assigns, before the initialization, in the steady state or at a
     /// time.
     pub fn assigns(&self, target: &str) -> bool {

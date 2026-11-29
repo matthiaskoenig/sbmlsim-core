@@ -80,6 +80,7 @@ fn definition(jacobian: JacobianChoice) -> Definition {
             likelihood: None,
             reduction: None,
             baseline: false,
+            skip: Vec::new(),
             dimension: None,
         }],
     }

@@ -44,7 +44,10 @@ pub const FIT_CONTRACT: &str = "fit/1";
 /// - `"loss"`: the loss of the residuals of a least squares fit, which a release before
 ///   refuses to fit ([`FitRequest::loss`]);
 /// - `"condition.derive"`: the targets of a condition whose values a function of the host
-///   derives from the parameters at every evaluation ([`ConditionRequest::derive`]).
+///   derives from the parameters at every evaluation ([`ConditionRequest::derive`]);
+/// - `"reduction.skip"`: the rows a reduction to one value skips, of a curve
+///   ([`CurveRequest::skip`]) and of an argument of a formula
+///   ([`crate::FormulaArgument::skip`]).
 pub const FIELDS: &[&str] = &[
     "curve.dimension",
     "condition.pinned",
@@ -52,6 +55,7 @@ pub const FIELDS: &[&str] = &[
     "derived.expression",
     "loss",
     "condition.derive",
+    "reduction.skip",
 ];
 
 /// The weight of a curve which does not give one.
@@ -523,6 +527,18 @@ pub struct CurveRequest {
     /// [`crate::FIELDS`].
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub baseline: bool,
+    /// The times of the simulation of the condition (without the `time_shift` of the
+    /// reduction) whose rows the reduction of the curve skips: the rows
+    /// of the changes a host added to the output times of a condition for its timecourses,
+    /// which a value per simulation of its plan is not computed over (sbmlsim's values per
+    /// simulation of a group which keeps its explicit output times, a run of which has no row
+    /// at a change between them). Only a reduction to one value of the column reads it.
+    ///
+    /// Empty, which is what an absent field is, the reduction reads every row. A release
+    /// before it does not deny the field and would reduce every row, so a host sends it only
+    /// to a build which names `"reduction.skip"` in [`crate::FIELDS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "numbers::many")]
+    pub skip: Vec<f64>,
 }
 
 /// The points of a dimension of a scan a curve interpolates over, see

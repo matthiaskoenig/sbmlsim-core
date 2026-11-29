@@ -295,6 +295,7 @@ impl Plan {
                     }),
                     reduction: None,
                     baseline: false,
+                    skip: Vec::new(),
                     dimension: None,
                 });
                 curves.len() - 1

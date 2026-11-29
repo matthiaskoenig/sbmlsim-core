@@ -85,6 +85,7 @@ pub fn definition(request: &FitRequest) -> Result<Definition, FitError> {
             }),
             reduction: curve.reduction.clone(),
             baseline: curve.baseline,
+            skip: curve.skip.clone(),
             dimension,
         });
     }

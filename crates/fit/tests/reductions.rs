@@ -70,6 +70,7 @@ fn curve(reduction: Reduction, times: Vec<f64>, values: Vec<f64>) -> Curve {
         likelihood: None,
         reduction: Some(reduction),
         baseline: false,
+        skip: Vec::new(),
         dimension: None,
     }
 }

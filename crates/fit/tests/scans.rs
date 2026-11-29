@@ -82,6 +82,7 @@ fn curve() -> Curve {
         likelihood: None,
         reduction: None,
         baseline: false,
+        skip: Vec::new(),
         dimension: Some(Dimension {
             conditions: (0..POINTS.len()).collect(),
             values: POINTS.to_vec(),
@@ -332,6 +333,7 @@ fn pinned(pin: f64, jacobian: JacobianChoice) -> Definition {
         likelihood: None,
         reduction: None,
         baseline: false,
+        skip: Vec::new(),
         dimension: None,
     };
     Definition {
@@ -465,7 +467,8 @@ fn a_request_carries_a_curve_over_a_dimension_and_a_pin() {
             "curve.baseline",
             "derived.expression",
             "loss",
-            "condition.derive"
+            "condition.derive",
+            "reduction.skip"
         ]
     );
 }

@@ -269,6 +269,55 @@ pub struct FormulaArgument {
     /// The time an `at` reduces the column at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<f64>,
+    /// The times of the simulation whose rows the reduction of the argument skips, see
+    /// [`crate::CurveRequest::skip`]; every row when it is empty.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "crate::numbers::many"
+    )]
+    pub skip: Vec<f64>,
+}
+
+/// The rows of a column a reduction reads without the rows at the times `skip` (times of the
+/// simulation, without the shift of the column), see [`crate::CurveRequest::skip`]: the kept
+/// rows of the table, with their times and values, which a [`Skipped::column`] reads as one
+/// column; `None` when `skip` is empty.
+pub(crate) struct Skipped {
+    /// The rows of the table which are kept, in their order.
+    pub rows: Vec<usize>,
+    times: Vec<f64>,
+    values: Vec<f64>,
+    shift: f64,
+}
+
+impl Skipped {
+    /// The kept rows of a column, `None` without times to skip.
+    pub(crate) fn of(column: &Column<'_>, skip: &[f64]) -> Option<Skipped> {
+        if skip.is_empty() {
+            return None;
+        }
+        let rows: Vec<usize> = (0..column.rows())
+            .filter(|&row| !skip.contains(&(column.times[row] - column.shift)))
+            .collect();
+        Some(Skipped {
+            times: rows.iter().map(|&row| column.times[row]).collect(),
+            values: rows.iter().map(|&row| column.at(row)).collect(),
+            rows,
+            shift: column.shift,
+        })
+    }
+
+    /// The kept rows as a column of their own, whose row `k` is the row `rows[k]` of the table.
+    pub(crate) fn column(&self) -> Column<'_> {
+        Column {
+            times: self.times.clone(),
+            shift: self.shift,
+            values: &self.values,
+            columns: 1,
+            column: 0,
+        }
+    }
 }
 
 /// The interpolation of a timecourse at the times of a curve, the fields of
@@ -592,13 +641,25 @@ impl FormulaReduction {
         for (k, argument) in self.arguments.iter().enumerate() {
             dreduced.push(match &argument.reduction {
                 None => vec![0.0; targets],
-                Some(reduction) => reduction.derivatives(
-                    &column(k),
-                    argument.time.as_slice(),
-                    1,
-                    targets,
-                    |row| sensitivity(k, row),
-                )?,
+                Some(reduction) => {
+                    let full = column(k);
+                    match Skipped::of(&full, &argument.skip) {
+                        None => reduction.derivatives(
+                            &full,
+                            argument.time.as_slice(),
+                            1,
+                            targets,
+                            |row| sensitivity(k, row),
+                        )?,
+                        Some(kept) => reduction.derivatives(
+                            &kept.column(),
+                            argument.time.as_slice(),
+                            1,
+                            targets,
+                            |row| sensitivity(k, kept.rows[row]),
+                        )?,
+                    }
+                }
             });
         }
         let Some(at) = &self.at else {
@@ -756,11 +817,17 @@ impl FormulaReduction {
             .enumerate()
             .map(|(k, argument)| match &argument.reduction {
                 None => Ok(f64::NAN),
-                Some(reduction) => Ok(reduction
-                    .values(&column(k), argument.time.as_slice(), 1)?
-                    .first()
-                    .copied()
-                    .unwrap_or(f64::NAN)),
+                Some(reduction) => {
+                    let full = column(k);
+                    let kept = Skipped::of(&full, &argument.skip);
+                    let reduced = match &kept {
+                        None => reduction.values(&full, argument.time.as_slice(), 1)?,
+                        Some(kept) => {
+                            reduction.values(&kept.column(), argument.time.as_slice(), 1)?
+                        }
+                    };
+                    Ok(reduced.first().copied().unwrap_or(f64::NAN))
+                }
             })
             .collect()
     }
@@ -1057,7 +1124,7 @@ impl Reduction {
 
     /// The weights of the times of the measurements of a [`Reduction::At`] on the rows of a
     /// column; none for every other kind.
-    fn weights(&self, column: &Column<'_>, grid: &[f64]) -> Vec<Weight> {
+    pub(crate) fn weights(&self, column: &Column<'_>, grid: &[f64]) -> Vec<Weight> {
         let Reduction::At {
             tolerance,
             changes,
@@ -1323,11 +1390,13 @@ mod tests {
                     column: "y".to_string(),
                     reduction: None,
                     time: None,
+                    skip: Vec::new(),
                 },
                 FormulaArgument {
                     column: "x".to_string(),
                     reduction: None,
                     time: None,
+                    skip: Vec::new(),
                 },
             ],
             at: Some(Interpolation {
@@ -1449,6 +1518,40 @@ mod tests {
                 .iter()
                 .all(|v| v.is_nan())
         );
+    }
+
+    #[test]
+    fn a_reduction_skips_the_rows_at_the_times_it_is_given() {
+        // the rows of a change at 2 a host added to the output of a run of the times 0, 1, 3:
+        // the maximum and the mean of the run itself, without them, and the derivative of the
+        // maximum the sensitivity of the row of the run it is at
+        let table = [0.0, 1.0, 1.0, 2.0, 2.0, 9.0, 2.0, 0.0, 3.0, 4.0];
+        let column = Column {
+            times: vec![0.0, 1.0, 2.0, 2.0, 3.0],
+            shift: 0.0,
+            values: &table,
+            columns: 2,
+            column: 1,
+        };
+        let kept = Skipped::of(&column, &[2.0]).unwrap();
+        assert_eq!(kept.rows, vec![0, 1, 4]);
+        let max = Reduction::Max { factor: 1.0 };
+        assert_eq!(max.values(&column, &[], 1).unwrap(), vec![9.0]);
+        assert_eq!(max.values(&kept.column(), &[], 1).unwrap(), vec![4.0]);
+        let mean = Reduction::Mean {
+            factor: 1.0,
+            time_shift: 0.0,
+        };
+        // the trapezoid over 0, 1, 3 of 1, 2, 4: (1.5 + 2 * 3) / 3
+        assert_eq!(mean.values(&kept.column(), &[], 1).unwrap(), vec![2.5]);
+        let sensitivities = [[10.0], [20.0], [30.0], [40.0], [50.0]];
+        let d = max
+            .derivatives(&kept.column(), &[], 1, 1, |row| {
+                &sensitivities[kept.rows[row]]
+            })
+            .unwrap();
+        assert_eq!(d, vec![50.0]);
+        assert!(Skipped::of(&column, &[]).is_none());
     }
 
     #[test]

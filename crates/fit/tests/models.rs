@@ -108,6 +108,7 @@ fn definition(start: f64, models: &[(String, Arc<LoadedModel>)]) -> Definition {
                 likelihood: None,
                 reduction: None,
                 baseline: false,
+                skip: Vec::new(),
                 dimension: None,
             }
         })
@@ -244,6 +245,7 @@ fn a_condition_of_a_fit_of_one_model_needs_no_model() {
             likelihood: None,
             reduction: None,
             baseline: false,
+            skip: Vec::new(),
             dimension: None,
         }],
     };
