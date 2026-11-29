@@ -49,7 +49,24 @@ const CASES: &[(&str, &str)] = &[
     fixture!("zero_measurement"),
 ];
 
+/// The gaps of sbmlsim 0.57 the planner closes, with the expressions of the model of the fit,
+/// the holders of the parameters, the derived values of a steady state, a formula of
+/// reductions, a noise per run of placeholders and the priors.
+const CLOSED: &[(&str, &str)] = &[
+    fixture!("gap_change_value"),
+    fixture!("gap_change_value_parameter"),
+    fixture!("gap_parameter_value_redose"),
+    fixture!("gap_parameter_value_steady_state"),
+    fixture!("gap_observable_reduction"),
+    fixture!("gap_observable_two_reductions"),
+    fixture!("gap_objective_placeholder"),
+    fixture!("gap_objective_prior_kind"),
+    fixture!("gap_objective_prior_unit_inside"),
+    fixture!("gap_objective_prior_unit_chisquare"),
+];
+
 const MODELS: &[(&str, &str)] = &[
+    model!("observables-a05e366b73a2.xml"),
     model!("urine-1e51539d9239.xml"),
     model!("lv-d7447550ed7c.xml"),
     model!("lv-ee615d867688.xml"),
@@ -86,10 +103,10 @@ fn hash(values: &[f64]) -> u64 {
     })
 }
 
-#[test]
-fn the_requests_have_the_same_bits_on_every_target() {
+/// The numbers of the requests and the layouts of cases.
+fn numbers_of(cases: &[(&str, &str)]) -> Vec<f64> {
     let mut values = Vec::new();
-    for (name, text) in CASES {
+    for (name, text) in cases {
         let record: Value = serde_json::from_str(text).unwrap();
         let document: FitProblem =
             serde_json::from_value(record["problem"]["problem"].clone()).unwrap();
@@ -119,7 +136,19 @@ fn the_requests_have_the_same_bits_on_every_target() {
             values.extend(planned.rows.iter().map(|&r| r as f64));
         }
     }
-    let hash = hash(&values);
+    values
+}
+
+#[test]
+fn the_requests_have_the_same_bits_on_every_target() {
+    let hash = hash(&numbers_of(CASES));
     println!("hash: {hash:#018x}");
     assert_eq!(hash, 0xd477_3c75_ddac_16fd);
+}
+
+#[test]
+fn the_requests_of_the_closed_gaps_have_the_same_bits_on_every_target() {
+    let hash = hash(&numbers_of(CLOSED));
+    println!("hash: {hash:#018x}");
+    assert_eq!(hash, 0xbbd3_59c7_a3bd_4645);
 }
