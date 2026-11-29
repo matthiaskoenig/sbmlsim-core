@@ -361,11 +361,17 @@ pub(crate) fn subjects_of(
             indices.to_vec()
         }
     };
+    // a variability of no factors has no correlation to check, as `draw` draws none: its
+    // subjects are the simulations of the parameters, sbmlsim's predictions without factors
     variability.distributions()?;
-    variability.correlation()?;
+    if !variability.factors.0.is_empty() {
+        variability.correlation()?;
+    }
     if let Some(between) = &variability.between {
         between.distributions()?;
-        between.correlation()?;
+        if !between.factors.0.is_empty() {
+            between.correlation()?;
+        }
     }
     let targets = variability.all_targets();
     let (assigned, infos) = assigned_targets(document, models, &targets)?;

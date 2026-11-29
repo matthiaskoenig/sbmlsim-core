@@ -563,6 +563,25 @@ fn subjects_are_one_batch_on_problems_prepared_once() {
 }
 
 #[test]
+fn a_subject_of_no_targets_is_the_simulation_of_the_parameters() {
+    // the typical subject, sbmlsim's predictions without factors: no factor to draw or to
+    // correlate, the simulation of the values of the parameters
+    let case = Case::read("toy_decay");
+    let problem = problem_of(&case, 1).unwrap();
+    let x = numbers(&case.problem()["points"][1]["x"]);
+    let evaluation = problem.evaluate(&x).unwrap();
+    let values: Vec<f64> = x.iter().map(|v| libm::pow(10.0, *v)).collect();
+    let answers = problem
+        .subject_predictions(&[(values, Vec::new())], &[], None)
+        .unwrap();
+    assert_eq!(answers.len(), 1);
+    assert!(!answers[0].1);
+    for (a, b) in answers[0].0[0].iter().zip(&evaluation[0].simulated) {
+        assert!((a - b).abs() <= 1e-12 * b.abs(), "{a} != {b}");
+    }
+}
+
+#[test]
 fn every_answer_is_the_same_for_every_number_of_threads() {
     for name in ["gap_derived", "hctz_iv", "scan_between", "toy_decay"] {
         let case = Case::read(name);
