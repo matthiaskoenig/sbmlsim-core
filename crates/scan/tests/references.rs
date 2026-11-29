@@ -178,3 +178,88 @@ fn the_request_of_the_references_converts_with_the_units_of_the_host() {
         err.message
     );
 }
+
+/// A model with two events whose trigger `dose > 0` a pre-initialization of `dose` makes true:
+/// `fires` is false before the time 0 (`initialValue="false"`), `waits` is taken as true then.
+const EVENT_AT_ZERO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="event_at_zero">
+    <listOfParameters>
+      <parameter id="dose" value="0" constant="false"/>
+      <parameter id="A" value="1" constant="false"/>
+      <parameter id="B" value="1" constant="false"/>
+    </listOfParameters>
+    <listOfEvents>
+      <event id="fires" useValuesFromTriggerTime="true">
+        <trigger initialValue="false" persistent="true">
+          <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><gt/><ci>dose</ci><cn>0</cn></apply></math>
+        </trigger>
+        <listOfEventAssignments>
+          <eventAssignment variable="A">
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><plus/><ci>A</ci><ci>dose</ci></apply></math>
+          </eventAssignment>
+        </listOfEventAssignments>
+      </event>
+      <event id="waits" useValuesFromTriggerTime="true">
+        <trigger initialValue="true" persistent="true">
+          <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><gt/><ci>dose</ci><cn>0</cn></apply></math>
+        </trigger>
+        <listOfEventAssignments>
+          <eventAssignment variable="B">
+            <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><plus/><ci>B</ci><ci>dose</ci></apply></math>
+          </eventAssignment>
+        </listOfEventAssignments>
+      </event>
+    </listOfEvents>
+  </model>
+</sbml>
+"#;
+
+/// The references of the targets of the model of [`EVENT_AT_ZERO`] after a pre-initialization.
+fn references_at_zero(changes: &Value) -> Vec<(String, f64)> {
+    let compiled = sbmlsim_compiler::compile(EVENT_AT_ZERO, &Default::default()).unwrap();
+    let request: ReferencesRequest = serde_json::from_value(json!({
+        "contract": REFERENCES_CONTRACT,
+        "targets": ["A", "B", "dose"],
+        "changes": changes,
+        "settings": settings(),
+    }))
+    .unwrap();
+    let simulation = references_request(&request, &compiled.description).unwrap();
+    let runtime = sbmlsim_host::Runtime::embedded().unwrap();
+    let mut instance = runtime
+        .load(&compiled.wasm, &compiled.description)
+        .unwrap()
+        .instantiate()
+        .unwrap();
+    let result = instance.simulate(&simulation).unwrap();
+    references_of(&request, &compiled.description, &result)
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.target, r.value))
+        .collect()
+}
+
+#[test]
+fn an_event_the_preinitialization_makes_true_at_the_time_0_fires_as_in_roadrunner() {
+    // roadrunner's initialize fires an event whose trigger is false before the time 0 and true
+    // after the pre-initialization, with the values of the pre-initialization; one whose
+    // trigger is taken as true before the time 0 does not fire
+    assert_eq!(
+        references_at_zero(&json!({"dose": 5.0})),
+        [
+            ("A".to_owned(), 6.0),
+            ("B".to_owned(), 1.0),
+            ("dose".to_owned(), 5.0)
+        ]
+    );
+    // without the pre-initialization the trigger stays false and nothing fires
+    assert_eq!(
+        references_at_zero(&json!({})),
+        [
+            ("A".to_owned(), 1.0),
+            ("B".to_owned(), 1.0),
+            ("dose".to_owned(), 0.0)
+        ]
+    );
+}
