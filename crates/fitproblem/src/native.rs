@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use sbmlsim_fit::{
-    FitAnswer, FitRequest, JacobianChoice, Observe, OnRun, Problem, Stop,
-    fit_reporting_models_observed, problem_of_models_observed,
+    Derive, FitAnswer, FitRequest, JacobianChoice, Observe, OnRun, Problem, Stop,
+    fit_reporting_models_hosted, problem_of_models_hosted,
 };
 use sbmlsim_host::LoadedModel;
 
@@ -20,6 +20,8 @@ use crate::FitProblemError;
 use crate::analyses::{
     Analyses, AnalysisAnswer, AnalysisRequest, Miss, Of, ParameterSet, Rows, Source, run_analyses,
 };
+use crate::derive::{ConditionGroups, DocumentDerive, condition_groups, derive_of};
+use crate::document::FitProblem;
 
 /// The loaded models of a request, by the ids its conditions name them by.
 pub type LoadedModels = Vec<(String, Arc<LoadedModel>)>;
@@ -44,14 +46,16 @@ impl Lazy {
         &mut self,
         threads: Option<usize>,
         observe: Option<&Arc<Observe>>,
+        derive: &Deriving,
     ) -> Result<&Problem, Miss> {
         if self.problem.is_none() {
             let resolved = match &self.request {
-                Ok(request) => problem_of_models_observed(
+                Ok(request) => problem_of_models_hosted(
                     request,
                     self.models.clone(),
                     threads,
                     observe.cloned(),
+                    derive.of(request),
                 )
                 .map_err(|e| FitProblemError::analysis(e.to_string())),
                 Err(error) => Err(error.clone()),
@@ -65,6 +69,24 @@ impl Lazy {
     }
 }
 
+/// The function of the host which derives the values of the groups of a document, with what
+/// turns it into the function of the fit of a request ([`derive_of`]).
+#[derive(Clone)]
+struct Deriving {
+    document: FitProblem,
+    groups: ConditionGroups,
+    derive: Option<Arc<DocumentDerive>>,
+}
+
+impl Deriving {
+    /// The function of the fit of a request, `None` without a function of the host.
+    fn of(&self, request: &FitRequest) -> Option<Arc<Derive>> {
+        self.derive
+            .as_ref()
+            .map(|derive| derive_of(&self.document, request, &self.groups, Arc::clone(derive)))
+    }
+}
+
 /// The problems of the requests of a document on the batch of the engine, see the module.
 pub struct Engines {
     cost: Lazy,
@@ -75,6 +97,7 @@ pub struct Engines {
     subjects: Lazy,
     threads: Option<usize>,
     observe: Option<Arc<Observe>>,
+    deriving: Deriving,
     began: Instant,
     /// Whether the source answers the forward sensitivities.
     sensitivities: bool,
@@ -99,6 +122,14 @@ impl Engines {
             request.jacobian = JacobianChoice::Sensitivities;
         }
         let evaluation = evaluation.unwrap_or_default();
+        let mut groups = condition_groups(analyses.cost());
+        if let Ok(planned) = analyses.evaluation() {
+            for entry in condition_groups(planned) {
+                if !groups.iter().any(|(id, _)| *id == entry.0) {
+                    groups.push(entry);
+                }
+            }
+        }
         Engines {
             cost: Lazy::new(request(Of::Cost), cost.clone()),
             sensitive: Lazy::new(sensitive, cost),
@@ -108,9 +139,30 @@ impl Engines {
             subjects: Lazy::new(request(Of::Subjects), evaluation),
             threads,
             observe,
+            deriving: Deriving {
+                document: analyses.document().clone(),
+                groups,
+                derive: None,
+            },
             began: Instant::now(),
             sensitivities: true,
         }
+    }
+
+    /// The source with the function of the host which derives the values of the groups of the
+    /// document (`derived`, sbmlsim's hybridizations), which every problem of a request of it
+    /// asks at every evaluation, see [`derive_of`].
+    #[must_use]
+    pub fn with_derive(mut self, derive: Arc<DocumentDerive>) -> Engines {
+        self.deriving.derive = Some(derive);
+        self
+    }
+
+    /// The function of the fit of a request of the document which derives the values of the
+    /// host, `None` for a source without a function of the host.
+    #[must_use]
+    pub fn derive_for(&self, request: &FitRequest) -> Option<Arc<Derive>> {
+        self.deriving.of(request)
     }
 
     /// The source without the forward sensitivities, as a host which hands in tables: an
@@ -127,7 +179,10 @@ impl Engines {
     /// which has it: the refusal of a curve, or of a condition which carries none.
     pub fn refused_sensitivities(&mut self) -> Option<String> {
         let (threads, observe) = (self.threads, self.observe.clone());
-        match self.sensitive.problem(threads, observe.as_ref()) {
+        match self
+            .sensitive
+            .problem(threads, observe.as_ref(), &self.deriving)
+        {
             Ok(problem) => problem.refused_jacobian().map(str::to_string),
             Err(Miss::Failed(error)) => Some(error.message),
             Err(Miss::Pending) => None,
@@ -187,13 +242,15 @@ pub fn fit_document(
             .check_with(analyses, || engines.refused_sensitivities())
             .map_err(DocumentFitError::Analyses)?;
     }
-    let fit = fit_reporting_models_observed(
-        &analyses.cost().request,
+    let request = &analyses.cost().request;
+    let fit = fit_reporting_models_hosted(
+        request,
         cost,
         threads,
         stop,
         on_run,
         observe,
+        engines.derive_for(request),
     )
     .map_err(DocumentFitError::Fit)?;
     let identifiability = match identifiability {
@@ -219,8 +276,9 @@ pub fn fit_document(
     })
 }
 
-impl Source for Engines {
-    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss> {
+impl Engines {
+    /// The problem of the request `of`, resolved on its first use.
+    pub(crate) fn problem(&mut self, of: Of) -> Result<&Problem, Miss> {
         let (threads, observe) = (self.threads, self.observe.clone());
         let lazy = match of {
             Of::Cost => &mut self.cost,
@@ -229,7 +287,13 @@ impl Source for Engines {
             Of::Simulated => &mut self.simulated,
             Of::Subjects => &mut self.subjects,
         };
-        let problem = lazy.problem(threads, observe.as_ref())?;
+        lazy.problem(threads, observe.as_ref(), &self.deriving)
+    }
+}
+
+impl Source for Engines {
+    fn residuals(&mut self, of: Of, points: &[Vec<f64>]) -> Result<Vec<Rows>, Miss> {
+        let problem = self.problem(of)?;
         Ok(problem
             .residuals_failed(points)?
             .into_iter()
@@ -244,7 +308,9 @@ impl Source for Engines {
             )));
         }
         let (threads, observe) = (self.threads, self.observe.clone());
-        let problem = self.sensitive.problem(threads, observe.as_ref())?;
+        let problem = self
+            .sensitive
+            .problem(threads, observe.as_ref(), &self.deriving)?;
         if let Some(refused) = problem.refused_jacobian() {
             return Err(Miss::Failed(FitProblemError::unsupported(
                 refused.to_string(),

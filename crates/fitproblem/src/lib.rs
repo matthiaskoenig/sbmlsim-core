@@ -70,7 +70,10 @@ pub mod analyses;
 mod build;
 mod conditions;
 mod curves;
+pub mod derive;
 pub mod document;
+#[cfg(feature = "native")]
+mod document_problem;
 mod entities;
 mod error;
 mod gaps;
@@ -87,10 +90,12 @@ pub(crate) mod priors;
 mod starts;
 
 pub use build::{
-    Built, FitModel, GroupPlanDocument, MappingRows, ModelInput, Options, Planned, build,
-    build_with, loss, plans,
+    Built, ConditionCurve, FitModel, GroupPlanDocument, MappingRows, ModelInput, Options, Planned,
+    build, build_with, loss, plans,
 };
 pub use document::{FITPROBLEM_CONTRACT, FitProblem};
+#[cfg(feature = "native")]
+pub use document_problem::{DataJacobian, DocumentProblem, MappingCurve, MappingEvaluation};
 pub use entities::Entities;
 pub use error::{ErrorKind, FitProblemError, Gap};
 pub use optimizer::{

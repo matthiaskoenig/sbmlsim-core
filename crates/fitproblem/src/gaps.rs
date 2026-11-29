@@ -10,7 +10,10 @@
 //! formula before an initialization which reads a
 //! parameter of the fit and is no linear form and no expression of them (`parameter_value`) and
 //! the data of every group (an observable which no curve reads, a baseline of a mapping of
-//! several curves, the weights).
+//! several curves, the weights). The derived values of the host of a group (`derived`) are
+//! refused where they cannot be set before the initialization (the gap `derived`), and an
+//! external parameter is a parameter of a document only where a group derives values of the
+//! host, which read it.
 
 use sbmlsim_scan::{Assigned, CompiledFormula, ModelInfo, Plan};
 use sbmlsim_stats::python::{python_repr, python_str_list};
@@ -98,8 +101,13 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>) -> Vec<Gap> {
         return objective;
     }
     let mut gaps = Vec::new();
+    // an external parameter is a parameter of the derived values of the host, which read it
+    let derives = document
+        .groups
+        .iter()
+        .any(|group| group.derived.as_ref().is_some_and(|d| !d.is_empty()));
     for parameter in &document.parameters {
-        if parameter.external {
+        if parameter.external && !derives {
             gaps.push(Gap::new(
                 "parameter",
                 format!(
@@ -109,6 +117,7 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>) -> Vec<Gap> {
             ));
         }
     }
+    gaps.extend(derived_gaps(inputs));
     gaps.extend(target_gaps(inputs));
     gaps.extend(bound_gaps(inputs));
     gaps.extend(value_gaps(inputs));
@@ -118,6 +127,63 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>) -> Vec<Gap> {
             continue;
         }
         gaps.extend(group_gaps(inputs, g, &training));
+    }
+    gaps
+}
+
+/// The gaps of the derived values of the host of the groups: a target which is no entity of
+/// the model, which a parameter of the fit writes in the group, or which a change of the
+/// simulation sets after the start. The host sets a derived value before the initialization,
+/// over the pre-initialization of the simulation and of its steady state; a value at a change
+/// is no value before the initialization, so it is refused instead of being overwritten.
+fn derived_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
+    let document = inputs.document;
+    let mut gaps = Vec::new();
+    for (g, group) in document.groups.iter().enumerate() {
+        let Some(derived) = &group.derived else {
+            continue;
+        };
+        let info = &inputs.infos[inputs.model_of(g)];
+        for target in derived {
+            if !info.has_selection(target) {
+                gaps.push(Gap::new(
+                    "derived",
+                    format!(
+                        "the derived changes of the group {g} set '{target}', which is no \
+                         entity of the model '{}'",
+                        group.model
+                    ),
+                ));
+                continue;
+            }
+            if let Some(written) = group.targets.iter().find(|t| t.target == *target) {
+                gaps.push(Gap::new(
+                    "derived",
+                    format!(
+                        "the derived changes of the group {g} set '{target}', which the \
+                         parameter '{}' writes as well",
+                        written.parameter
+                    ),
+                ));
+                continue;
+            }
+            let changed = inputs.groups[g]
+                .plan
+                .events
+                .iter()
+                .find(|event| event.assignments.iter().any(|a| a.target == *target));
+            if let Some(event) = changed {
+                gaps.push(Gap::new(
+                    "derived",
+                    format!(
+                        "the derived changes of the group {g} set '{target}', which a change of \
+                         its simulation sets at the time {}, and a derived value of the host is \
+                         set before the initialization",
+                        python_repr(event.time)
+                    ),
+                ));
+            }
+        }
     }
     gaps
 }

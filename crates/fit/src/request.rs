@@ -42,13 +42,16 @@ pub const FIT_CONTRACT: &str = "fit/1";
 /// - `"derived.expression"`: a derived value of a condition which is no linear form of the
 ///   parameters, an expression of them ([`DerivedRequest::expression`]);
 /// - `"loss"`: the loss of the residuals of a least squares fit, which a release before
-///   refuses to fit ([`FitRequest::loss`]).
+///   refuses to fit ([`FitRequest::loss`]);
+/// - `"condition.derive"`: the targets of a condition whose values a function of the host
+///   derives from the parameters at every evaluation ([`ConditionRequest::derive`]).
 pub const FIELDS: &[&str] = &[
     "curve.dimension",
     "condition.pinned",
     "curve.baseline",
     "derived.expression",
     "loss",
+    "condition.derive",
 ];
 
 /// The weight of a curve which does not give one.
@@ -342,6 +345,22 @@ pub struct ConditionRequest {
     /// in [`crate::FIELDS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned: Option<Vec<PinnedRequest>>,
+    /// The targets of the condition whose values a function of the host derives from the
+    /// parameters of the fit before every simulation, e.g. the outputs of a neural network
+    /// which set parameters and initial values of the model (the hybridizations of sbmlsim).
+    ///
+    /// The fit asks the host for their values at the values the optimizer is at (a function of
+    /// the host natively, [`crate::Problem::with_derive`]) and sets them on their targets before
+    /// the initialization, after the values of the parameters and the derived values of the
+    /// condition. The values are the host's, so the jacobian of such a fit is the one of the
+    /// finite differences and a request of the sensitivities is refused.
+    ///
+    /// Absent, which is every request written before the field existed, there are none. A
+    /// release before 0.47.0 does not deny the field and would simulate the condition without
+    /// them, so a host sends it only to a build which names `"condition.derive"` in
+    /// [`crate::FIELDS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derive: Option<Vec<String>>,
 }
 
 /// A parameter of a fit whose target a condition holds at a value of its own, see

@@ -123,6 +123,7 @@ pub fn definition(request: &FitRequest) -> Result<Definition, FitError> {
                             value: pin.value,
                         })
                         .collect(),
+                    host: condition.derive.clone().unwrap_or_default(),
                 })
             })
             .collect::<Result<_, FitError>>()?,

@@ -80,6 +80,17 @@ pub fn change_expression(n: usize) -> String {
     format!("{OBSERVABLE_PREFIX}{CHANGE_PREFIX}{n}")
 }
 
+/// The prefix of a constant of the model of a fit which holds the value of a parameter whose
+/// target is no entity of the model.
+pub const EXTERNAL_PREFIX: &str = "external__";
+
+/// The id of the constant of the model of a fit which holds the value of a parameter whose
+/// target is no entity of the model (an external parameter, which only the derived values of
+/// the host read): the entity the request sets, which no math of the model reads.
+pub fn external_holder(pid: &str) -> String {
+    format!("{OBSERVABLE_PREFIX}{EXTERNAL_PREFIX}{}", to_sid(pid))
+}
+
 /// The id of the constant of the model of a fit which holds the value of the parameter of a
 /// target, which a change of that target reads.
 pub fn parameter_holder(target: &str) -> String {

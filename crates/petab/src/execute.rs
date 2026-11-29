@@ -260,6 +260,7 @@ impl Plan {
                 model: Some(plan.models[simulation.model].id.clone()),
                 derived,
                 pinned: Vec::new(),
+                host: Vec::new(),
             });
         }
 

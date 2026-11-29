@@ -207,6 +207,11 @@ pub struct Group {
     pub points: Option<Vec<usize>>,
     /// What the parameters write in the group, in the order of the parameters.
     pub targets: Vec<Target>,
+    /// The entities the derived changes of the simulation of the group set (sbmlsim's
+    /// hybridizations, functions of the host of the parameters), whose values the host derives
+    /// at every evaluation; absent for a group without derived changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derived: Option<Vec<String>>,
     /// The simulation of the group as a request `scan/1`.
     pub scan: ScanRequest,
 }

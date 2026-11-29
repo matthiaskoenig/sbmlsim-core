@@ -171,6 +171,11 @@ fn jacobian_of(name: &str) -> Result<String, String> {
                 }
             }
         };
+        let derives = planned
+            .request
+            .conditions
+            .iter()
+            .any(|condition| condition.derive.is_some());
         let jacobian = match problem(planned, JacobianChoice::Sensitivities)
             .and_then(|p| p.jacobian(&at).map_err(|e| e.to_string()))
         {
@@ -264,7 +269,12 @@ fn jacobian_of(name: &str) -> Result<String, String> {
                 let truncation = 4.0 / 3.0 * (full[r] - half[r]).abs();
                 let tolerance = 2.0 * truncation + 10.0 * rtol / h * scale + noise[r];
                 let got = jacobian[r * k + c] * columns[c];
-                if (got - recorded).is_nan() || (got - recorded).abs() > tolerance {
+                // a problem which derives values of the host has no sensitivities: its jacobian
+                // is the forward difference of its optimizer at `DIFF_STEP`, whose truncation is
+                // no truncation of the central differences of the record, and the jacobian of
+                // its analyses is the central differences of the engine at the step of the
+                // record, the difference above (`tests/derived.rs`)
+                if !derives && ((got - recorded).is_nan() || (got - recorded).abs() > tolerance) {
                     found.push(format!(
                         "point {p} row {row} column {c}: the {of} {got} and the record \
                          {recorded}, beyond {tolerance}"

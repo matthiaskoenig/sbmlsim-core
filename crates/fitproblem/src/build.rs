@@ -7,7 +7,7 @@
 //! curves are every evaluated mapping (training, validation and outlier data), which a report
 //! of a fit evaluates. Validation and outlier data never enter the cost.
 
-use sbmlsim_abi::ModelDescription;
+use sbmlsim_abi::{ModelDescription, SimulationRequest};
 use sbmlsim_fit::{
     ConditionRequest, CurveRequest, FIT_CONTRACT, FitRequest, ParameterRequest, PinnedRequest,
 };
@@ -96,6 +96,26 @@ pub struct Planned {
     pub priors: usize,
     /// The models of the fit, in the order of the models of the document.
     pub models: Vec<FitModel>,
+    /// The group of every condition of the request, its position in the groups of the
+    /// document, in the order of the conditions.
+    pub groups: Vec<usize>,
+    /// The curve of a report of every condition, in the order of the conditions.
+    pub curves: Vec<ConditionCurve>,
+}
+
+/// The simulation of a condition with the own output of the simulation of its group, the curve
+/// of a report.
+#[derive(Debug, Clone)]
+pub struct ConditionCurve {
+    /// For a condition which outputs the times of its data, its request with the own output of
+    /// the simulation of its group and without the end at its last output time, of the same
+    /// varying targets; `None` for a condition which simulates its own output already (a group
+    /// which keeps its output) and for one whose own output reaches a change the model of the
+    /// fit carries no expression of.
+    pub request: Option<SimulationRequest>,
+    /// What is added to the time of its rows, the time shift of its simulation, which the
+    /// times of the data carry.
+    pub time_shift: f64,
 }
 
 /// The two requests of a document, see the module.
@@ -332,12 +352,25 @@ fn selected_of(resolved: &Resolved<'_>, g: usize, of: Of) -> Vec<usize> {
 pub(crate) fn parameter_targets(document: &FitProblem) -> Vec<(String, usize)> {
     let mut targets: Vec<(String, usize)> = Vec::new();
     for (at, p) in document.parameters.iter().enumerate() {
-        match targets.iter_mut().find(|(t, _)| *t == p.target) {
+        let target = parameter_entity(p);
+        match targets.iter_mut().find(|(t, _)| *t == target) {
             Some(entry) => entry.1 = at,
-            None => targets.push((p.target.clone(), at)),
+            None => targets.push((target, at)),
         }
     }
     targets
+}
+
+/// The entity of the models of the fit a parameter sets: its target, and for a parameter whose
+/// target is no entity of the model (`external`, which only the derived values of the host
+/// read) the constant of the models of the fit which holds its value
+/// ([`crate::names::external_holder`]).
+pub(crate) fn parameter_entity(parameter: &crate::document::Parameter) -> String {
+    if parameter.external {
+        crate::names::external_holder(&parameter.id)
+    } else {
+        parameter.target.clone()
+    }
 }
 
 /// The factor of every parameter into the unit of its target, sbmlsim's `_factors_of`.
@@ -368,7 +401,7 @@ fn parameters_of(document: &FitProblem) -> Vec<ParameterRequest> {
             let lower = p.lower * factor;
             let upper = p.upper * factor;
             ParameterRequest {
-                id: p.target.clone(),
+                id: parameter_entity(p),
                 start: (p.start * factor).max(lower).min(upper),
                 lower,
                 upper,
@@ -628,6 +661,9 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
     let mut expressions: Vec<Vec<String>> = vec![Vec::new(); document.models.len()];
     let mut holders: Vec<Vec<String>> = vec![Vec::new(); document.models.len()];
     let mut reduced: Vec<(usize, usize, KeptGroup)> = Vec::new();
+    // the group of every condition and its curve, in the order of the conditions
+    let mut groups_of: Vec<usize> = Vec::new();
+    let mut curves_of: Vec<ConditionCurve> = Vec::new();
     for (g, group) in document.groups.iter().enumerate() {
         let selected = selected_of(resolved, g, of);
         if selected.is_empty() {
@@ -690,6 +726,28 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
                 &free,
                 &mut expressions[at],
             )?;
+            let curve = match &gp.kept {
+                Some(_) => None,
+                None => {
+                    let own = evaluated_plan(&gp.own, group, &starts, with_point, None, model)?;
+                    let own_constants = Constants::of(&own);
+                    let (own, _) = derived_of(&own, &free, model)?;
+                    // the expressions of the model of the fit are the ones of the conditions:
+                    // a curve which needs another one has none
+                    let mut scratch = expressions[at].clone();
+                    let mut own_request = request_of(
+                        &own,
+                        model,
+                        &selections,
+                        &group.scan.settings,
+                        &own_constants,
+                        &free,
+                        &mut scratch,
+                    )?;
+                    hold(&mut own_request, &held);
+                    (scratch.len() == expressions[at].len()).then_some(own_request)
+                }
+            };
             for holder in hold(&mut request, &held) {
                 if !holders[at].contains(&holder.target) {
                     holders[at].push(holder.target.clone());
@@ -716,8 +774,14 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
                 model: (document.models.len() > 1).then(|| group.model.clone()),
                 derived: (!derived.is_empty()).then_some(derived),
                 pinned: (!pinned.is_empty()).then_some(pinned),
+                derive: group.derived.clone().filter(|targets| !targets.is_empty()),
             });
             of_point.push((g, point, id));
+            groups_of.push(g);
+            curves_of.push(ConditionCurve {
+                request: curve,
+                time_shift: plan.time_shift,
+            });
         }
     }
     let condition_of = |g: usize, point: usize| {
@@ -772,6 +836,14 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
             for holder in &holders[at] {
                 entities.constants.push((holder.clone(), 0.0));
             }
+            // a parameter which no entity of the model is holds its value in a constant of
+            // every model of the fit, the varying target of every condition
+            for parameter in document.parameters.iter().filter(|p| p.external) {
+                entities.constants.push((
+                    crate::names::external_holder(&parameter.id),
+                    parameter.start,
+                ));
+            }
             let written = crate::entities::with_entities(&resolved.sbml[at], &entities)?;
             Ok(FitModel {
                 id: id.clone(),
@@ -803,6 +875,8 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
         mappings: layout,
         priors: prior_rows,
         models,
+        groups: groups_of,
+        curves: curves_of,
     })
 }
 

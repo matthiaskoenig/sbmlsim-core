@@ -141,13 +141,26 @@ impl AnalysisAsking {
     ///
     /// # Errors
     ///
-    /// What [`AnalysisRequest::check`] refuses, and a timeout of the profiles, which a host
-    /// without a clock does not give up a scan by.
+    /// What [`AnalysisRequest::check`] refuses, a timeout of the profiles, which a host
+    /// without a clock does not give up a scan by, and a document whose groups derive values of
+    /// the host ([`sbmlsim_fit::ASK_DERIVE`]), whose analyses run natively.
     pub fn new(
         analyses: Analyses,
         request: AnalysisRequest,
         set: Option<ParameterSet>,
     ) -> Result<AnalysisAsking, FitProblemError> {
+        let document = analyses.document();
+        if document
+            .groups
+            .iter()
+            .any(|group| group.derived.as_ref().is_some_and(|d| !d.is_empty()))
+        {
+            return Err(FitProblemError::unsupported(format!(
+                "'{}': the analyses of a document which {}",
+                document.id,
+                sbmlsim_fit::ASK_DERIVE
+            )));
+        }
         request.check(&analyses)?;
         if request
             .profile

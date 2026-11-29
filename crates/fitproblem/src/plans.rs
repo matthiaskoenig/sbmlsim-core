@@ -25,6 +25,9 @@ use crate::linear::TIME;
 pub(crate) struct GroupPlan {
     /// The plan the group simulates, before the values of the parameters and of a point.
     pub plan: Plan,
+    /// The plan of the simulation of the group with its own output, before the output of the
+    /// times of its data: the plan of the curves of a report.
+    pub own: Plan,
     /// The end of a group which outputs the times of its data, [`until`] after the values.
     pub end: Option<f64>,
     /// The observables of a group of one point which reads observables at the times of its
@@ -165,6 +168,7 @@ pub(crate) fn group_plan(
     let group: &Group = &document.groups[g];
     let expanded = sbmlsim_scan::scan_points(&group.scan, model)?;
     let mut plan = expanded.plans[0].clone();
+    let own = plan.clone();
     let points = group.points.as_ref().map(|flat| Points {
         expanded: expanded.clone(),
         flat: flat.clone(),
@@ -313,6 +317,7 @@ pub(crate) fn group_plan(
     }
     Ok(GroupPlan {
         plan,
+        own,
         end,
         pointwise,
         points,

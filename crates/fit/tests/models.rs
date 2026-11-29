@@ -86,6 +86,7 @@ fn condition(id: Option<&str>) -> Condition {
         model: id.map(str::to_string),
         derived: Vec::new(),
         pinned: Vec::new(),
+        host: Vec::new(),
     }
 }
 

@@ -39,6 +39,8 @@ mod run;
 mod seeds;
 
 pub use asking::{AnalysisAsk, AnalysisAsking, Told};
+#[cfg(feature = "native")]
+pub(crate) use fisher::jacobian_of;
 pub use fisher::{FisherInformation, FisherOptions, JacobianOf, fisher_information};
 pub use metrics::{FitMetrics, Table, fit_metrics};
 pub use posterior::{ParameterPosterior, PosteriorOptions, posterior_laplace};
@@ -486,7 +488,7 @@ impl Analyses {
 
     /// The derivative of the point of the engine in the point of the problem, per parameter:
     /// the factor of a parameter searched on the linear scale, one on a logarithmic scale.
-    fn column_factors(&self) -> Vec<f64> {
+    pub(crate) fn column_factors(&self) -> Vec<f64> {
         self.document
             .parameters
             .iter()
@@ -551,12 +553,12 @@ impl Analyses {
     }
 
     /// The number of the rows of the priors, the last ones of the residual vector.
-    fn prior_rows(&self) -> usize {
+    pub(crate) fn prior_rows(&self) -> usize {
         self.cost.priors
     }
 
     /// The constant of the cost, the offsets of a likelihood and of the priors.
-    fn offset(&self) -> f64 {
+    pub(crate) fn offset(&self) -> f64 {
         self.likelihood_offset + self.prior_offset
     }
 
@@ -822,7 +824,7 @@ fn predictions_request(
 /// 0))` of sbmlsim's `likelihood_residuals` with the scale `s` of the noise of the curve of its
 /// measurement, `t = ln(s) (+ ln(m) of a log kind) + ln(2 pi) / 2` and the offset `c` of the
 /// measurement.
-fn constant_rows(document: &FitProblem, cost: &Planned) -> (usize, Vec<(usize, f64)>) {
+pub(crate) fn constant_rows(document: &FitProblem, cost: &Planned) -> (usize, Vec<(usize, f64)>) {
     let likelihood = document.settings.objective != Objective::LeastSquares;
     let data: usize = cost
         .mappings
@@ -892,31 +894,38 @@ fn mapping_of(mappings: &[MappingRows], at: usize) -> &MappingRows {
 /// `likelihood_offsets` summed as `_likelihood_terms` sums them.
 fn likelihood_offset(document: &FitProblem) -> f64 {
     let mut total = 0.0;
-    for mapping in &document.mappings {
+    for (k, mapping) in document.mappings.iter().enumerate() {
         if mapping.kind != Kind::Training {
             continue;
         }
-        let log = matches!(
-            mapping.noise.distribution,
-            NoiseKind::LogNormal | NoiseKind::LogLaplace
-        );
-        let y = &mapping.data.y;
-        let offsets: Vec<f64> = y
-            .iter()
-            .map(|&m| {
-                let mut offset = sbmlsim_fit::LIKELIHOOD_OFFSET;
-                if log {
-                    let log_m = libm::log(m);
-                    if log_m.is_finite() {
-                        offset += (-2.0 * log_m).max(0.0);
-                    }
-                }
-                offset
-            })
-            .collect();
-        total += 0.5 * sbmlsim_stats::numpy::numpy_sum(offsets.len(), |i| offsets[i]);
+        total += mapping_offset(document, k);
     }
     total
+}
+
+/// Half the offsets of the scale rows of the likelihood of a mapping, the offset sbmlsim's
+/// `_likelihood_terms` gives a mapping, which its cost of the complete data subtracts.
+pub(crate) fn mapping_offset(document: &FitProblem, k: usize) -> f64 {
+    let mapping = &document.mappings[k];
+    let log = matches!(
+        mapping.noise.distribution,
+        NoiseKind::LogNormal | NoiseKind::LogLaplace
+    );
+    let y = &mapping.data.y;
+    let offsets: Vec<f64> = y
+        .iter()
+        .map(|&m| {
+            let mut offset = sbmlsim_fit::LIKELIHOOD_OFFSET;
+            if log {
+                let log_m = libm::log(m);
+                if log_m.is_finite() {
+                    offset += (-2.0 * log_m).max(0.0);
+                }
+            }
+            offset
+        })
+        .collect();
+    0.5 * sbmlsim_stats::numpy::numpy_sum(offsets.len(), |i| offsets[i])
 }
 
 /// The constant of the cost of the priors, sbmlsim's `JointPrior.offset`: half the offset of

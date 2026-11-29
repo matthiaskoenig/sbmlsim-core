@@ -10,7 +10,7 @@ use sbmlsim_host::LoadedModel;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    DEFAULT_MODEL, FIT_CONTRACT, Fisher, Fit, FitError, FitRequest, Identifiability,
+    DEFAULT_MODEL, Derive, FIT_CONTRACT, Fisher, Fit, FitError, FitRequest, Identifiability,
     JacobianChoice, Observe, Problem, Profile, Stop, fisher, profiles,
 };
 
@@ -168,6 +168,25 @@ pub fn problem_of_models_observed(
     threads: Option<usize>,
     observe: Option<Arc<Observe>>,
 ) -> Result<Problem, FitError> {
+    problem_of_models_hosted(request, models, threads, observe, None)
+}
+
+/// The problem of a request of `fit/1` of several models with the functions of the host: the
+/// one which answers its curves of the host ([`Problem::with_host`]) and the one which derives
+/// the targets of the host of its conditions ([`crate::ConditionRequest::derive`],
+/// [`Problem::with_derive`]).
+///
+/// # Errors
+///
+/// As [`problem_of_models_observed`], and for a request whose conditions derive values of the
+/// host and no function which derives them, refused here and not at its first evaluation.
+pub fn problem_of_models_hosted(
+    request: &FitRequest,
+    models: Vec<(String, Arc<LoadedModel>)>,
+    threads: Option<usize>,
+    observe: Option<Arc<Observe>>,
+    derive: Option<Arc<Derive>>,
+) -> Result<Problem, FitError> {
     if request.contract != FIT_CONTRACT {
         return Err(FitError::Request(format!(
             "is of the contract {} and not of {FIT_CONTRACT}",
@@ -178,7 +197,7 @@ pub fn problem_of_models_observed(
     let threads = threads
         .or(request.threads)
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, Into::into));
-    let problem = Problem::of_models(definition, models, threads)?;
+    let problem = Problem::of_models_derived(definition, models, threads, derive)?;
     match observe {
         Some(observe) => Ok(problem.with_host(observe)),
         None if problem.observes() => Err(FitError::Request(NO_HOST.to_string())),
@@ -286,7 +305,26 @@ pub fn fit_reporting_models_observed(
     on_run: Option<OnRun<'_>>,
     observe: Option<Arc<Observe>>,
 ) -> Result<FitAnswer, FitError> {
-    let problem = problem_of_models_observed(request, models, threads, observe)?;
+    fit_reporting_models_hosted(request, models, threads, stop, on_run, observe, None)
+}
+
+/// Runs a fit of the contract `fit/1` of several models with the functions of the host, see
+/// [`fit_reporting_models_observed`] and [`problem_of_models_hosted`].
+///
+/// # Errors
+///
+/// As [`fit_reporting_models_observed`], and for a request whose conditions derive values of
+/// the host and no function which derives them, refused before a start runs.
+pub fn fit_reporting_models_hosted(
+    request: &FitRequest,
+    models: Vec<(String, Arc<LoadedModel>)>,
+    threads: Option<usize>,
+    stop: &Stop,
+    on_run: Option<OnRun<'_>>,
+    observe: Option<Arc<Observe>>,
+    derive: Option<Arc<Derive>>,
+) -> Result<FitAnswer, FitError> {
+    let problem = problem_of_models_hosted(request, models, threads, observe, derive)?;
     let starts = starts_of(request, &problem)?;
     // the optimizer of the request is refused before a run starts, and so is a Fisher
     // information of a problem which has no jacobian of the engine, which every run would

@@ -16,6 +16,9 @@ use sbmlsim_host::{LoadedModel, NativeInstance, PreparedSimulation};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::derive::Derive;
+#[cfg(feature = "native")]
+use crate::derive::NO_DERIVE;
 use crate::loss::ResidualLoss;
 use crate::reduction::{Column, Reduction};
 
@@ -953,6 +956,10 @@ pub struct Condition {
     /// The parameters of the fit whose targets the condition holds at a value of its own, see
     /// [`Pinned`]; empty for a condition every parameter reaches.
     pub pinned: Vec<Pinned>,
+    /// The targets whose values a function of the host derives from the parameters before
+    /// every simulation, see [`Problem::with_derive`]; empty for a condition the engine
+    /// simulates on its own.
+    pub host: Vec<String>,
 }
 
 /// A parameter of a fit whose target a condition holds at a value of its own.
@@ -1032,6 +1039,7 @@ impl From<SimulationRequest> for Condition {
             model: None,
             derived: Vec::new(),
             pinned: Vec::new(),
+            host: Vec::new(),
         }
     }
 }
@@ -1469,6 +1477,9 @@ struct Point {
     /// What the question of the host reads of the table of the condition, `None` for a
     /// condition without a curve of the host, see [`PointHost`].
     host: Option<PointHost>,
+    /// The targets whose values the host derives, the last varying targets of the request,
+    /// see [`Condition::host`].
+    derive: Vec<String>,
 }
 
 /// What the curves of the host of a condition read of its table: the finite time points of the
@@ -1529,9 +1540,16 @@ struct Link {
 
 impl Point {
     /// The values of the varying targets of the condition at the values of the parameters,
-    /// in the order [`Problem::new`] prepared them in, see [`varying_values`].
-    fn values<'a>(&self, parameters: &'a [f64]) -> Cow<'a, [f64]> {
-        varying_values(&self.derived, &self.pinned, parameters)
+    /// in the order [`Problem::new`] prepared them in, see [`varying_values`], and then the
+    /// values the host derived for its targets (`host`, empty for a condition without them).
+    fn values<'a>(&self, parameters: &'a [f64], host: &[f64]) -> Cow<'a, [f64]> {
+        let values = varying_values(&self.derived, &self.pinned, parameters);
+        if host.is_empty() {
+            return values;
+        }
+        let mut values = values.into_owned();
+        values.extend_from_slice(host);
+        Cow::Owned(values)
     }
 
     /// The links of the jacobian of the condition, the chain rule from the sensitivities of its
@@ -2082,6 +2100,10 @@ struct Shot<'a> {
     values: &'a [f64],
 }
 
+/// The varying targets of a condition and their values at a point, see
+/// [`Problem::condition_values`].
+pub type ConditionValues = (Vec<String>, Vec<f64>);
+
 /// An evaluation of a fit: the values of the varying targets and the outputs of the conditions,
 /// see [`Problem::residuals_of`].
 pub(crate) type Evaluation<'a> = (&'a [f64], &'a [Option<Vec<f64>>]);
@@ -2125,6 +2147,10 @@ pub struct Problem {
     /// The function which answers the questions of the host of a native evaluation, see
     /// [`Problem::with_host`]; `None` for a problem without one.
     host: Option<Arc<Observe>>,
+    /// The function which derives the values of the targets of the host of the conditions
+    /// before their simulations, see [`Problem::with_derive`]; `None` for a problem without
+    /// one.
+    derive: Option<Arc<Derive>>,
     /// Why the problem has no jacobian of the engine, see [`refused_jacobian`]; `None` for a
     /// problem which has one.
     refused_jacobian: Option<String>,
@@ -2264,8 +2290,23 @@ impl Opening {
         let varying: Vec<String> = parameters.iter().map(|p| p.id.clone()).collect();
         let mut varyings = Vec::with_capacity(conditions.len());
         for (at, condition) in conditions.iter().enumerate() {
-            varyings.push(check_derived(at, condition, &varying)?);
+            let mut targets = check_derived(at, condition, &varying)?;
+            check_host(at, condition, &targets)?;
+            targets.extend(condition.host.iter().cloned());
+            varyings.push(targets);
             check_pinned(at, condition, parameters.len())?;
+        }
+        if jacobian.resolved() == JacobianChoice::Sensitivities
+            && let Some(at) = conditions.iter().position(|c| !c.host.is_empty())
+        {
+            return Err(FitError::Condition {
+                at,
+                message: "has targets whose values the host derives from the parameters, \
+                          whose derivative is the host's and no sensitivity of the engine: its \
+                          jacobian is the finite differences, and a request of the \
+                          sensitivities is refused"
+                    .to_string(),
+            });
         }
         for (at, curve) in curves.iter().enumerate() {
             let host =
@@ -2330,6 +2371,15 @@ impl Opening {
         })
     }
 
+    /// Whether a condition of the definition has targets whose values the host derives
+    /// ([`Condition::host`]).
+    #[must_use]
+    pub fn derives(&self) -> bool {
+        self.conditions
+            .iter()
+            .any(|condition| !condition.host.is_empty())
+    }
+
     /// The values of the parameters at the start, on the linear scale, through the scale of
     /// every parameter and back, as an optimizer which starts there sets them.
     fn start(&self) -> Vec<f64> {
@@ -2337,6 +2387,55 @@ impl Opening {
             .iter()
             .map(|p| p.scale.to_model(p.scale.to_search(p.start)))
             .collect()
+    }
+
+    /// The values the host derives for the targets of every condition at the values of the
+    /// parameters `values`, empty for a condition without targets of the host.
+    ///
+    /// # Errors
+    ///
+    /// A condition which derives values of the host without a function of the host, a function
+    /// which fails, or which fails on a condition at these values.
+    #[cfg(feature = "native")]
+    fn derived_at(
+        &self,
+        values: &[f64],
+        derive: Option<&Derive>,
+    ) -> Result<Vec<Vec<f64>>, FitError> {
+        let mut points = Vec::new();
+        for (at, (condition, varying)) in self.conditions.iter().zip(&self.varyings).enumerate() {
+            if condition.host.is_empty() {
+                continue;
+            }
+            let own = varying_values(&condition.derived, &condition.pinned, values);
+            points.push(crate::derive::point(
+                at,
+                at,
+                &condition.request,
+                varying,
+                &own,
+                &condition.host,
+            ));
+        }
+        let mut host: Vec<Vec<f64>> = self.conditions.iter().map(|_| Vec::new()).collect();
+        if points.is_empty() {
+            return Ok(host);
+        }
+        let derive = derive.ok_or_else(|| FitError::Request(NO_DERIVE.to_string()))?;
+        let question = sbmlsim_abi::HostDerive { points };
+        for (point, values) in question
+            .points
+            .iter()
+            .zip(crate::derive::ask(derive, &question)?)
+        {
+            host[point.condition] = values.ok_or_else(|| FitError::Condition {
+                at: point.condition,
+                message: "cannot be simulated at the start of the fit: the host derived none \
+                          of the values of its targets there"
+                    .to_string(),
+            })?;
+        }
+        Ok(host)
     }
 
     /// The simulations of the conditions at the start of the fit, one per condition in their
@@ -2451,6 +2550,7 @@ impl Opening {
                 nodes: Vec::new(),
                 node_starts: Vec::new(),
                 host: None,
+                derive: condition.host.clone(),
             });
         }
         let mut n_residuals = 0;
@@ -2518,6 +2618,7 @@ impl Opening {
             jacobian,
             simulations: Arc::new(AtomicU64::new(0)),
             host: None,
+            derive: None,
             refused_jacobian,
             loss,
             #[cfg(feature = "native")]
@@ -2624,6 +2725,25 @@ impl Problem {
         models: Vec<(String, Arc<LoadedModel>)>,
         threads: usize,
     ) -> Result<Problem, FitError> {
+        Problem::of_models_derived(definition, models, threads, None)
+    }
+
+    /// Resolves a definition against several models as [`Problem::of_models`], with the
+    /// function of the host which derives the values of the targets of the host of its
+    /// conditions ([`Condition::host`]), see [`Problem::with_derive`]: the tables at the start
+    /// are simulated with the values the host derives there.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::of_models`], and for a definition whose conditions derive values of the
+    /// host and no function of the host, or a function which fails at the start.
+    #[cfg(feature = "native")]
+    pub fn of_models_derived(
+        definition: Definition,
+        models: Vec<(String, Arc<LoadedModel>)>,
+        threads: usize,
+        derive: Option<Arc<Derive>>,
+    ) -> Result<Problem, FitError> {
         let ids: Vec<String> = models.iter().map(|(id, _)| id.clone()).collect();
         let opening = Opening::new(definition, &ids)?;
         let workers = Workers::of_models(
@@ -2665,15 +2785,19 @@ impl Problem {
                 JacobianChoice::DifferenceQuotient,
             )
         };
-        // the table of every condition at the start, which the curves are resolved against
+        // the table of every condition at the start, which the curves are resolved against,
+        // with the values the host derives there
+        let start = opening.start();
+        let host = opening.derived_at(&start, derive.as_deref())?;
         let tables = simulate(
             &workers,
             &prepared,
             &opening.conditions,
             &opening.models,
-            &opening.start(),
+            &start,
+            &host,
         )?;
-        opening.assemble(
+        let problem = opening.assemble(
             &tables,
             jacobian,
             Some(Batch {
@@ -2681,7 +2805,11 @@ impl Problem {
                 prepared,
                 sensitive,
             }),
-        )
+        )?;
+        Ok(match derive {
+            Some(derive) => problem.with_derive(derive),
+            None => problem,
+        })
     }
 
     /// The same fit with parameters held at a value, which is the problem of a profile.
@@ -2757,6 +2885,7 @@ impl Problem {
             jacobian: self.jacobian,
             simulations: self.simulations.clone(),
             host: self.host.clone(),
+            derive: self.derive.clone(),
             refused_jacobian: self.refused_jacobian.clone(),
             loss: self.loss,
             #[cfg(feature = "native")]
@@ -2779,6 +2908,25 @@ impl Problem {
     #[must_use]
     pub fn observes(&self) -> bool {
         self.points.iter().any(|point| point.host.is_some())
+    }
+
+    /// The same problem with the function which derives the values of the targets of the host
+    /// of its conditions ([`Condition::host`]) at every native evaluation: one question per
+    /// batch of evaluations (one for all the evaluations of the finite differences of a
+    /// jacobian), whose answers are set on their targets before the initialization of every
+    /// simulation. A point whose function failed fails its simulation, as a failed integration
+    /// does.
+    #[must_use]
+    pub fn with_derive(mut self, derive: Arc<Derive>) -> Problem {
+        self.derive = Some(derive);
+        self
+    }
+
+    /// Whether the fit has a condition whose targets the host derives, whose evaluations ask
+    /// the host for them.
+    #[must_use]
+    pub fn derives(&self) -> bool {
+        self.points.iter().any(|point| !point.derive.is_empty())
     }
 
     /// The parameters of the fit, in the order of the vector of an optimizer.
@@ -3134,8 +3282,81 @@ impl Problem {
         Simulation {
             condition,
             model: point.model,
-            request: with_values(&point.request, &point.varying, &point.values(values)),
+            request: with_values(&point.request, &point.varying, &point.values(values, &[])),
         }
+    }
+
+    /// The varying targets of every condition and their values at a point of the search space,
+    /// the values the host derives for its targets of the host among them (one question of
+    /// every condition with such targets): what a condition sets before its initialization at
+    /// that point, which a simulation of another output of the condition takes
+    /// ([`with_values`]); `None` for a condition whose values the host failed to derive.
+    ///
+    /// # Errors
+    ///
+    /// A fit which derives values of the host without a function of the host, or a function
+    /// which fails as a whole.
+    #[cfg(feature = "native")]
+    pub fn condition_values(&self, x: &[f64]) -> Result<Vec<Option<ConditionValues>>, FitError> {
+        let values = self.values(x);
+        let shots: Vec<Shot<'_>> = self
+            .points
+            .iter()
+            .map(|point| Shot {
+                point,
+                values: &values,
+            })
+            .collect();
+        let host = self.derived_of(&shots)?;
+        Ok(self
+            .points
+            .iter()
+            .zip(host)
+            .map(|(point, host)| {
+                host.map(|host| {
+                    (
+                        point.varying.clone(),
+                        point.values(&values, &host).into_owned(),
+                    )
+                })
+            })
+            .collect())
+    }
+
+    /// Simulates requests of conditions on the batch, each on the model of its condition (its
+    /// index in the conditions of the fit), in their order: a simulation of a condition with
+    /// another output, e.g. the whole timecourse of a curve of a report, at the values of
+    /// [`Problem::condition_values`]. A failed integration is `None`.
+    ///
+    /// # Errors
+    ///
+    /// A condition the fit has not, a refusal or a failure of the engine in itself.
+    #[cfg(feature = "native")]
+    pub fn simulate_conditions(
+        &self,
+        requests: &[(usize, SimulationRequest)],
+    ) -> Result<Vec<Option<SimulationResult>>, FitError> {
+        if let Some((at, _)) = requests.iter().find(|(c, _)| *c >= self.points.len()) {
+            return Err(FitError::Request(format!(
+                "has no condition {at} of its {} conditions",
+                self.points.len()
+            )));
+        }
+        let outcomes = self.workers()?.map_at(
+            requests,
+            |(condition, _)| self.points[*condition].model,
+            |instance, (_, request)| instance.simulate(request),
+        );
+        let mut tables = Vec::with_capacity(requests.len());
+        for outcome in outcomes {
+            tables.push(match outcome {
+                Ok(table) => Some(table),
+                Err(PointFailure::Engine(EngineError::Integration { .. })) => None,
+                Err(PointFailure::Engine(err)) => return Err(FitError::Engine(err)),
+                Err(PointFailure::Internal(message)) => return Err(FitError::Point(message)),
+            });
+        }
+        Ok(tables)
     }
 
     /// The output of a condition from its table, what an evaluation reads of it, see
@@ -3349,7 +3570,7 @@ impl Problem {
                         "a condition of the fit carries no sensitivities".to_string(),
                     ));
                 };
-                let values = shot.point.values(shot.values);
+                let values = shot.point.values(shot.values, &[]);
                 let table = instance.simulate_prepared(prepared, &values)?;
                 let block =
                     shot.point
@@ -3478,24 +3699,41 @@ impl Problem {
     /// is an error of the fit.
     #[cfg(feature = "native")]
     fn run(&self, shots: &[Shot<'_>]) -> Result<Vec<Option<Vec<f64>>>, FitError> {
+        // the values the host derives for the shots of conditions with targets of the host,
+        // one question for the whole batch; a shot whose values the host failed to derive is
+        // not simulated and fails as a failed integration
+        let host = self.derived_of(shots)?;
+        let simulated: Vec<(&Shot<'_>, &[f64])> = shots
+            .iter()
+            .zip(&host)
+            .filter_map(|(shot, host)| host.as_deref().map(|host| (shot, host)))
+            .collect();
         self.simulations
-            .fetch_add(shots.len() as u64, Ordering::Relaxed);
-        let outcomes = self.workers()?.map_at(
-            shots,
-            |shot| shot.point.model,
-            |instance, shot| {
-                let Some(prepared) = &shot.point.prepared else {
-                    return Err(EngineError::Internal(
-                        "a condition of the fit is not prepared on the batch".to_string(),
-                    ));
-                };
-                let values = shot.point.values(shot.values);
-                let table = instance.simulate_prepared(prepared, &values)?;
-                shot.point.residuals(&table)
-            },
-        );
+            .fetch_add(simulated.len() as u64, Ordering::Relaxed);
+        let mut outcomes = self
+            .workers()?
+            .map_at(
+                &simulated,
+                |(shot, _)| shot.point.model,
+                |instance, (shot, host)| {
+                    let Some(prepared) = &shot.point.prepared else {
+                        return Err(EngineError::Internal(
+                            "a condition of the fit is not prepared on the batch".to_string(),
+                        ));
+                    };
+                    let values = shot.point.values(shot.values, host);
+                    let table = instance.simulate_prepared(prepared, &values)?;
+                    shot.point.residuals(&table)
+                },
+            )
+            .into_iter();
         let mut residuals = Vec::with_capacity(shots.len());
-        for outcome in outcomes {
+        for host in &host {
+            if host.is_none() {
+                residuals.push(None);
+                continue;
+            }
+            let outcome = outcomes.next().expect("an outcome of every simulated shot");
             residuals.push(match outcome {
                 Ok(residuals) => Some(residuals),
                 // a failed integration is a point of the search space the fit may not take
@@ -3505,6 +3743,57 @@ impl Problem {
             });
         }
         Ok(residuals)
+    }
+
+    /// The values the host derives for every shot of a batch ([`Problem::with_derive`]): empty
+    /// values for a shot of a condition without targets of the host, `None` for one whose
+    /// values the host failed to derive, from one question of every other shot, whose index
+    /// is the position of the shot in the batch.
+    ///
+    /// # Errors
+    ///
+    /// A fit which derives values of the host without a function of the host, or a function
+    /// which fails as a whole.
+    #[cfg(feature = "native")]
+    fn derived_of(&self, shots: &[Shot<'_>]) -> Result<Vec<Option<Vec<f64>>>, FitError> {
+        let mut host: Vec<Option<Vec<f64>>> = shots.iter().map(|_| Some(Vec::new())).collect();
+        let mut points = Vec::new();
+        for (index, shot) in shots.iter().enumerate() {
+            let point = shot.point;
+            if point.derive.is_empty() {
+                continue;
+            }
+            let condition = self
+                .points
+                .iter()
+                .position(|p| std::ptr::eq(p, point))
+                .expect("a shot of a condition of the problem");
+            let own = point.values(shot.values, &[]);
+            points.push(crate::derive::point(
+                index,
+                condition,
+                &point.request,
+                &point.varying,
+                &own,
+                &point.derive,
+            ));
+        }
+        if points.is_empty() {
+            return Ok(host);
+        }
+        let derive = self
+            .derive
+            .as_ref()
+            .ok_or_else(|| FitError::Request(NO_DERIVE.to_string()))?;
+        let question = sbmlsim_abi::HostDerive { points };
+        for (point, values) in question
+            .points
+            .iter()
+            .zip(crate::derive::ask(derive.as_ref(), &question)?)
+        {
+            host[point.index] = values;
+        }
+        Ok(host)
     }
 }
 
@@ -3752,6 +4041,28 @@ fn resolve_dimension(
 /// The varying targets of a condition are the parameters of the fit and then the targets of
 /// its derived values, which must be settable entities the parameters do not already set and
 /// which the condition must not name twice; a term reads a parameter of the fit.
+/// Checks the targets of the host of a condition ([`Condition::host`]) against its varying
+/// targets before them, the parameters and its derived values: a target of the host is set
+/// once and by the host alone.
+fn check_host(at: usize, condition: &Condition, varying: &[String]) -> Result<(), FitError> {
+    for (k, target) in condition.host.iter().enumerate() {
+        let fault = if target.is_empty() {
+            Some("has a target of the host without an id".to_string())
+        } else if varying.contains(target) || condition.host[..k].contains(target) {
+            Some(format!(
+                "derives '{target}' in the host and sets it as a parameter, a derived value or a \
+                 target of the host already"
+            ))
+        } else {
+            None
+        };
+        if let Some(message) = fault {
+            return Err(FitError::Condition { at, message });
+        }
+    }
+    Ok(())
+}
+
 fn check_derived(
     at: usize,
     condition: &Condition,
@@ -3819,14 +4130,19 @@ fn simulate(
     conditions: &[Condition],
     ats: &[usize],
     values: &[f64],
+    host: &[Vec<f64>],
 ) -> Result<Vec<SimulationResult>, FitError> {
     let mut tables = Vec::with_capacity(prepared.len());
     let shots: Vec<(usize, &PreparedSimulation, Cow<'_, [f64]>)> = prepared
         .iter()
         .zip(conditions.iter())
         .zip(ats.iter())
-        .map(|((prepared, condition), model)| {
-            let values = varying_values(&condition.derived, &condition.pinned, values);
+        .zip(host)
+        .map(|(((prepared, condition), model), host)| {
+            let mut values = varying_values(&condition.derived, &condition.pinned, values);
+            if !host.is_empty() {
+                values.to_mut().extend_from_slice(host);
+            }
             (*model, prepared, values)
         })
         .collect();

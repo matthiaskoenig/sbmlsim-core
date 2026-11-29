@@ -189,6 +189,7 @@
 //! the hosts check before they use it.
 
 pub mod history;
+mod host_derived;
 mod host_observables;
 mod request;
 
@@ -196,6 +197,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub use host_derived::{HostDerive, HostDeriveError, HostDerivePoint, HostDerived};
 pub use host_observables::{HostError, HostObservables, HostObserved, HostPoint};
 pub use request::*;
 

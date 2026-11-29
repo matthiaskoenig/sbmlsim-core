@@ -593,8 +593,12 @@ impl Asking {
     ///
     /// # Errors
     ///
-    /// A point which is not one value per parameter of the problem.
+    /// A point which is not one value per parameter of the problem, and a problem whose
+    /// conditions derive values of the host ([`crate::ASK_DERIVE`]).
     pub fn new(problem: Problem, settings: Settings, from: &[f64]) -> Result<Asking, FitError> {
+        if problem.derives() {
+            return Err(FitError::Request(crate::ASK_DERIVE.to_string()));
+        }
         if from.len() != problem.parameters().len() {
             return Err(FitError::Optimizer(format!(
                 "was started at {} values of the {} parameters of the fit",
@@ -669,7 +673,8 @@ impl Asking {
     ///
     /// # Errors
     ///
-    /// A failure of the optimizer, and an ask before the simulations of the last one were told.
+    /// A failure of the optimizer, an ask before the simulations of the last one were told, and
+    /// a fit whose conditions derive values of the host ([`crate::ASK_DERIVE`]).
     pub fn ask(&mut self) -> Result<Ask, FitError> {
         if let Some(observing) = &self.observing {
             return Ok(Ask::Observe(observing.question.clone()));
@@ -678,6 +683,9 @@ impl Asking {
             return Ok(Ask::Simulate(self.asked.clone()));
         }
         if let Phase::Opening(opening) = &self.phase {
+            if opening.derives() {
+                return Err(FitError::Request(crate::ASK_DERIVE.to_string()));
+            }
             self.asked = opening.simulations();
             return Ok(Ask::Simulate(self.asked.clone()));
         }

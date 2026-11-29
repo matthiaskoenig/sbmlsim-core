@@ -3,6 +3,7 @@
   "closed": [
     "gap_change_value",
     "gap_change_value_parameter",
+    "gap_derived",
     "gap_loss_function",
     "gap_objective_placeholder",
     "gap_objective_prior_cauchy",

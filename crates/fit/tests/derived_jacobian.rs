@@ -197,6 +197,7 @@ fn condition(derived: Vec<Derived>) -> Condition {
         model: None,
         derived,
         pinned: Vec::new(),
+        host: Vec::new(),
     }
 }
 

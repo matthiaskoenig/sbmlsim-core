@@ -319,6 +319,7 @@ fn pinned(pin: f64, jacobian: JacobianChoice) -> Definition {
         model: None,
         derived: Vec::new(),
         pinned,
+        host: Vec::new(),
     };
     let curve = |condition: usize| Curve {
         condition,
@@ -463,7 +464,8 @@ fn a_request_carries_a_curve_over_a_dimension_and_a_pin() {
             "condition.pinned",
             "curve.baseline",
             "derived.expression",
-            "loss"
+            "loss",
+            "condition.derive"
         ]
     );
 }

@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use sbmlsim_abi::{HostError, HostObservables, HostObserved};
+use sbmlsim_abi::{HostDerive, HostDerived, HostError, HostObservables, HostObserved};
 use sbmlsim_fit::Scale;
 use sbmlsim_fitproblem::{FitProblem, Planned};
 use sbmlsim_host::{LoadedModel, Runtime};
@@ -113,13 +113,45 @@ pub fn problem(
 ) -> Result<sbmlsim_fit::Problem, String> {
     let mut request = planned.request.clone();
     request.jacobian = jacobian;
-    sbmlsim_fit::problem_of_models_observed(
+    sbmlsim_fit::problem_of_models_hosted(
         &request,
         loaded(planned),
         Some(2),
         Some(Arc::new(observe)),
+        Some(Arc::new(derive)),
     )
     .map_err(|e| e.to_string())
+}
+
+/// The value of the rate `k` of the model of the toy project as loaded, which the hybridization
+/// of `gap_derived` scales.
+pub const TOY_RATE: f64 = 0.2;
+
+/// The derived values of the fixtures, the hybridizations of sbmlsim's tests written again as the
+/// host of these tests, in the shapes of the fit (the value of a parameter which is no entity of
+/// the model under the constant of the model of the fit which holds it):
+///
+/// - `k` of `gap_derived`: `tests.fit.hooks:Squared`, `theta ** 2 * k` of the rate of the model,
+///   the parameter `theta` held by `sbmlsim_observable__external__theta`.
+pub fn derive(question: &HostDerive) -> Result<HostDerived, String> {
+    let mut values = Vec::with_capacity(question.points.len());
+    for point in &question.points {
+        let mut of = Vec::with_capacity(point.targets.len());
+        for target in &point.targets {
+            match target.as_str() {
+                "k" => {
+                    let theta = point.values["sbmlsim_observable__external__theta"];
+                    of.push(theta.powi(2) * TOY_RATE);
+                }
+                other => return Err(format!("the tests derive no '{other}'")),
+            }
+        }
+        values.push(of);
+    }
+    Ok(HostDerived {
+        values,
+        errors: Vec::new(),
+    })
 }
 
 /// The `Custom` functions of the observables of the fixtures, the functions of sbmlsim's tests
