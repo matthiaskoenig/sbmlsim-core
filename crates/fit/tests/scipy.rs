@@ -221,3 +221,54 @@ fn a_start_whose_residuals_have_no_value_is_a_failed_point_and_no_error() {
     let defined = minimize(&mut Undefined, &settings, &[0.8], &[0.0], &[2.0], 0).unwrap();
     assert!((defined.x[0] - 1.0).abs() < 1e-6, "{:?}", defined.x);
 }
+
+/// `x - 1` of no value below 0.5, whose jacobian of the engine is a number everywhere, as the
+/// sensitivities of a formula where it has no value are: one where it has a value, and minus
+/// one below, which points the gradient of the failure residuals out of the failed region.
+struct UndefinedWithSensitivities;
+
+impl Objective for UndefinedWithSensitivities {
+    type Error = FitError;
+
+    fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
+        Undefined.residuals(points)
+    }
+
+    fn sensitive(&self) -> bool {
+        true
+    }
+
+    fn jacobian(&mut self, x: &[f64]) -> Result<Vec<f64>, FitError> {
+        Ok(vec![if x[0] < 0.5 { -1.0 } else { 1.0 }])
+    }
+}
+
+/// The row of the jacobian of the engine of a failed residual is zero for the optimizer, the
+/// derivative of the constant failure residual, as its difference quotients are: a run which
+/// starts there has no gradient and ends where it started, instead of stepping along the
+/// derivative of a formula where it has no value.
+#[test]
+fn the_jacobian_row_of_a_failed_residual_is_zero_for_the_optimizer() {
+    let settings = settings(&serde_json::json!({}));
+    let failed = minimize(
+        &mut UndefinedWithSensitivities,
+        &settings,
+        &[0.45],
+        &[0.0],
+        &[2.0],
+        0,
+    )
+    .unwrap();
+    assert_eq!(failed.x, vec![0.45]);
+    assert_eq!(failed.residuals, vec![sbmlsim_fit::FAILED_RESIDUAL]);
+    let defined = minimize(
+        &mut UndefinedWithSensitivities,
+        &settings,
+        &[0.8],
+        &[0.0],
+        &[2.0],
+        0,
+    )
+    .unwrap();
+    assert!((defined.x[0] - 1.0).abs() < 1e-6, "{:?}", defined.x);
+}

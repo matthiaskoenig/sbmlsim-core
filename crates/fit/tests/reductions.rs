@@ -8,8 +8,8 @@
 
 use sbmlsim_abi::Output;
 use sbmlsim_fit::{
-    Curve, CurveRequest, Definition, Expression, FitRequest, JacobianChoice, Likelihood, NoiseKind,
-    Op, PkReduction, Problem, Reduction, Scale, Settings, problem_of,
+    Curve, CurveRequest, Definition, FitRequest, JacobianChoice, Likelihood, NoiseKind,
+    PkReduction, Problem, Reduction, Scale, Settings, problem_of,
 };
 
 #[path = "support/fixture.rs"]
@@ -469,51 +469,6 @@ fn a_request_of_a_parameter_of_the_analysis_is_fitted_in_the_engine() {
         (fit.values[0] - K).abs() < 1e-4,
         "the fit found k = {}",
         fit.values[0]
-    );
-}
-
-#[test]
-fn the_jacobian_rows_of_a_curve_which_fails_at_a_point_are_zero() {
-    // `ln(min(y) - 0.5)` of `min(y) = exp(-10 k)` has a value below `k = ln(2) / 10` and none
-    // above it, where its residual is the failure of the point for the optimizer: a constant,
-    // whose derivative is zero, and not the derivative of the formula where it has no value
-    let formula = Reduction::Formula(Box::new(sbmlsim_fit::FormulaReduction {
-        factor: 1.0,
-        expression: Expression::Apply {
-            op: Op::Ln,
-            args: vec![Expression::Apply {
-                op: Op::Minus,
-                args: vec![Expression::Argument(0), Expression::Number(0.5)],
-            }],
-        },
-        arguments: vec![sbmlsim_fit::FormulaArgument {
-            column: "y".to_string(),
-            reduction: Some(Reduction::Min { factor: 1.0 }),
-            time: None,
-            skip: Vec::new(),
-        }],
-        at: None,
-    }));
-    let mut definition = definition(
-        0.03,
-        Output::Uniform { steps: 100 },
-        JacobianChoice::Sensitivities,
-    );
-    definition.curves = vec![
-        curve(formula, Vec::new(), vec![-1.0]),
-        curve(Reduction::Max { factor: 1.0 }, Vec::new(), vec![0.9]),
-    ];
-    let problem = Problem::new(definition, model(), 2).unwrap();
-    let defined = problem.start();
-    let failed = [Scale::Log10.to_search(0.2)];
-
-    assert!(problem.residuals(&defined).unwrap()[0].is_finite());
-    assert!(problem.jacobian(&defined).unwrap()[0] != 0.0);
-    assert!(problem.residuals(&failed).unwrap()[0].is_nan());
-    assert_eq!(
-        problem.jacobian(&failed).unwrap(),
-        vec![0.0, 0.0],
-        "the rows of the failed formula and of the maximum, which is no function of k"
     );
 }
 

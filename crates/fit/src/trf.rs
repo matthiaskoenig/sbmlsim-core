@@ -444,7 +444,7 @@ impl Trf {
         };
         let (f, jacobian) = if objective.sensitive() {
             let f = objective.residuals(std::slice::from_ref(&x))?.remove(0);
-            let jacobian = objective.jacobian(&x)?;
+            let jacobian = without_failed_rows(objective.jacobian(&x)?, &f);
             (f, jacobian)
         } else {
             let steps = forward_steps(
@@ -523,7 +523,7 @@ impl Trf {
         f: &[f64],
     ) -> Result<Vec<f64>, O::Error> {
         if objective.sensitive() {
-            return objective.jacobian(x);
+            return Ok(without_failed_rows(objective.jacobian(x)?, f));
         }
         let config = &self.config;
         let steps = forward_steps(
@@ -842,6 +842,29 @@ fn solve_lsq_trust_region(
         *value *= factor;
     }
     (p, alpha)
+}
+
+/// The jacobian of the engine with the row of every failed residual zero.
+///
+/// A residual which failed at the point (a failed integration, a reduction or an observable of
+/// no value, an x outside of the column of an interpolation) is the constant
+/// [`crate::FAILED_RESIDUAL`] for the optimizer, whose derivative is zero: the rows of a failed
+/// integration are zero already, and the sensitivities of a curve whose value failed are the
+/// derivative of a formula where it has no value, which would make a step of the gradient
+/// `J^T f` of the failure residuals. The difference quotients of such a row are zero by
+/// themselves. The jacobian a problem answers keeps its rows, so an analysis of a point which
+/// failed is refused for them.
+fn without_failed_rows(mut jacobian: Vec<f64>, f: &[f64]) -> Vec<f64> {
+    if f.is_empty() {
+        return jacobian;
+    }
+    let n = jacobian.len() / f.len();
+    for (row, residual) in f.iter().enumerate() {
+        if *residual == crate::FAILED_RESIDUAL {
+            jacobian[row * n..(row + 1) * n].fill(0.0);
+        }
+    }
+    jacobian
 }
 
 /// The radius after a step, `update_tr_radius`, and the ratio of the actual and the predicted
