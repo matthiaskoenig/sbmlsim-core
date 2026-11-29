@@ -9,6 +9,7 @@ use rayon::prelude::*;
 use sbmlsim_host::LoadedModel;
 use serde::{Deserialize, Serialize};
 
+use crate::formula::ExpressionForm;
 use crate::{
     Condition, Correlation, CorrelationRequest, Curve, DEFAULT_MODEL, Definition, Derived,
     Dimension, FIT_CONTRACT, Fisher, Fit, FitError, FitRequest, Identifiability, JacobianChoice,
@@ -441,42 +442,28 @@ fn definition_of(request: &FitRequest) -> Result<Definition, FitError> {
         conditions: request
             .conditions
             .iter()
-            .map(|condition| Condition {
-                request: condition.request.clone(),
-                model: condition.model.clone(),
-                derived: condition
-                    .derived
-                    .as_ref()
-                    .map(|derived| {
-                        derived
-                            .iter()
-                            .map(|value| Derived {
-                                target: value.target.clone(),
-                                constant: value.constant,
-                                terms: value
-                                    .terms
-                                    .iter()
-                                    .map(|term| Term {
-                                        parameter: term.parameter,
-                                        factor: term.factor,
-                                    })
-                                    .collect(),
-                                form: None,
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                pinned: condition
-                    .pinned
-                    .iter()
-                    .flatten()
-                    .map(|pin| Pinned {
-                        parameter: pin.parameter,
-                        value: pin.value,
-                    })
-                    .collect(),
+            .map(|condition| {
+                Ok(Condition {
+                    request: condition.request.clone(),
+                    model: condition.model.clone(),
+                    derived: condition
+                        .derived
+                        .iter()
+                        .flatten()
+                        .map(|value| derived_of(value, request.parameters.len()))
+                        .collect::<Result<_, FitError>>()?,
+                    pinned: condition
+                        .pinned
+                        .iter()
+                        .flatten()
+                        .map(|pin| Pinned {
+                            parameter: pin.parameter,
+                            value: pin.value,
+                        })
+                        .collect(),
+                })
             })
-            .collect(),
+            .collect::<Result<_, FitError>>()?,
         curves,
         priors: request
             .priors
@@ -492,6 +479,36 @@ fn definition_of(request: &FitRequest) -> Result<Definition, FitError> {
             })
             .collect(),
         prior_correlation: correlation_of(request.prior_correlation.as_ref())?,
+    })
+}
+
+/// A derived value of a request over the `n` parameters of a fit: its linear form and its
+/// expression.
+fn derived_of(value: &crate::DerivedRequest, n: usize) -> Result<Derived, FitError> {
+    let form = match &value.expression {
+        None => None,
+        Some(expression) => {
+            let form = ExpressionForm::new(expression.clone(), n).map_err(|message| {
+                FitError::Request(format!(
+                    "has the derived value '{}' of an expression which {message}",
+                    value.target
+                ))
+            })?;
+            Some(Arc::new(form) as Arc<dyn crate::Form>)
+        }
+    };
+    Ok(Derived {
+        target: value.target.clone(),
+        constant: value.constant,
+        terms: value
+            .terms
+            .iter()
+            .map(|term| Term {
+                parameter: term.parameter,
+                factor: term.factor,
+            })
+            .collect(),
+        form,
     })
 }
 

@@ -456,7 +456,12 @@ fn a_request_carries_a_curve_over_a_dimension_and_a_pin() {
     assert_eq!(residuals, want);
     assert_eq!(
         FIELDS,
-        ["curve.dimension", "condition.pinned", "curve.baseline"]
+        [
+            "curve.dimension",
+            "condition.pinned",
+            "curve.baseline",
+            "derived.expression"
+        ]
     );
 }
 

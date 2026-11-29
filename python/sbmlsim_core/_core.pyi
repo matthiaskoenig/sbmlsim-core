@@ -21,7 +21,8 @@ FIT_FIELDS: list[str]
 Since 0.35.0: `curve.dimension`, a curve over the points of a dimension of a scan which
 interpolates between their conditions, and `condition.pinned`, a parameter whose target a
 condition holds at a value of its own. Since 0.47.0: `curve.baseline`, a curve whose
-residuals subtract its first prediction. A release before 0.35.0 has no such constant, so a
+residuals subtract its first prediction, and `derived.expression`, a derived value of a
+condition which is an expression of the parameters. A release before 0.35.0 has no such constant, so a
 host reads it before it sends such a field.
 """
 FIT_REDUCTIONS: list[str]

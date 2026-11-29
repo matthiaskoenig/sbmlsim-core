@@ -10,15 +10,16 @@
     "gap_objective_prior_kind",
     "gap_objective_prior_rayleigh",
     "gap_objective_prior_support",
+    "gap_objective_prior_unit",
     "gap_objective_prior_unit_chisquare",
     "gap_objective_prior_unit_inside",
-    "gap_objective_prior_unit",
     "gap_observable_reduction",
     "gap_observable_two_reductions",
     "gap_parameter_value_change",
     "gap_parameter_value_fold",
     "gap_parameter_value_redose",
     "gap_parameter_value_steady_state",
+    "gap_parameter_value_steady_state_product",
     "gap_residual"
   ],
   "optimizer": {
@@ -44,9 +45,6 @@
     ],
     "gap_parameter_equal_bounds": [
       "parameter"
-    ],
-    "gap_parameter_value_steady_state_product": [
-      "parameter_value"
     ],
     "gap_weights": [
       "weights"

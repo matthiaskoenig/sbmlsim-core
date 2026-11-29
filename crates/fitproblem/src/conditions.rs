@@ -5,9 +5,10 @@
 //! The values of the parameters are applied to the plan first (`start * factor` of their
 //! targets), then the values of the point, so a dimension wins over a parameter, and then the
 //! end of a group which outputs the times of its data. A pre-initialization whose formula is a
-//! linear form over the targets of the parameters becomes a derived value of the condition,
-//! which the engine evaluates at the values the optimizer is at, and so is one of the
-//! pre-initialization of a steady state, which is applied at the same initialization; a change
+//! linear form over the targets of the parameters, or an expression of them and of numbers
+//! (`ke * ke`), becomes a derived value of the condition, which the engine evaluates at the
+//! values the optimizer is at, and so is one of the pre-initialization of a steady state, which
+//! is applied at the same initialization; a change
 //! whose formulas are all linear forms over the entities of the model is written as forms,
 //! which the engine evaluates at the change. In a plan where one of them is not, a formula of
 //! the time and of the constants of the simulation is folded into its number as sbmlsim folds
@@ -25,7 +26,7 @@ use sbmlsim_scan::{
 
 use crate::FitProblemError;
 use crate::document::Group;
-use crate::linear::{TIME, linear_form};
+use crate::linear::{TIME, derived_form, linear_form};
 
 /// The plan of a group at the values of the parameters, sbmlsim's `evaluated_plan`: the values
 /// of the parameters (`start * factor` of their targets), then the values of the point, then
@@ -55,7 +56,7 @@ pub(crate) fn evaluated_plan(
 
 /// The derived values of a condition and its plan without them, sbmlsim's `_derived_of`: a
 /// pre-initialization whose formula is a linear form over the targets of the parameters which
-/// the condition reads from the search (`targets`, the position of the parameter of every
+/// the condition reads from the search, or an expression of them ([`derived_form`]) (`targets`, the position of the parameter of every
 /// such target), with the numbers the pre-initialization sets and the constant parameters of
 /// the model known.
 pub(crate) fn derived_of(
@@ -96,16 +97,9 @@ pub(crate) fn derived_of(
             }
             None
         };
-        match linear_form(formula.node(), &target_of, &known) {
+        match derived_form(formula.node(), &target_of, &known) {
             None => kept.push(assignment.clone()),
-            Some((constant, terms)) => derived.push(DerivedRequest {
-                target: assignment.target.clone(),
-                constant,
-                terms: terms
-                    .into_iter()
-                    .map(|(parameter, factor)| TermRequest { parameter, factor })
-                    .collect(),
-            }),
+            Some(form) => derived.push(derived_request(&assignment.target, form)),
         }
     }
     // the pre-initialization of a steady state is applied at the one initialization of the
@@ -134,18 +128,11 @@ pub(crate) fn derived_of(
                     .map(|(_, at)| *at)
             };
             let known = |s: &str| steady_known(&sbmlsim_scan::unescaped(s), targets, &plain, model);
-            match linear_form(formula.node(), &target_of, &known) {
+            match derived_form(formula.node(), &target_of, &known) {
                 None => steady_kept.push(assignment.clone()),
-                Some((constant, terms)) => {
+                Some(form) => {
                     steady_changed = true;
-                    derived.push(DerivedRequest {
-                        target: assignment.target.clone(),
-                        constant,
-                        terms: terms
-                            .into_iter()
-                            .map(|(parameter, factor)| TermRequest { parameter, factor })
-                            .collect(),
-                    });
+                    derived.push(derived_request(&assignment.target, form));
                 }
             }
         }
@@ -159,6 +146,23 @@ pub(crate) fn derived_of(
         steady.preinit = steady_kept;
     }
     Ok((plan, derived))
+}
+
+/// The derived value of a target of the linear form or the expression of its formula
+/// ([`derived_form`]).
+fn derived_request(
+    target: &str,
+    (constant, terms, expression): crate::linear::DerivedForm,
+) -> DerivedRequest {
+    DerivedRequest {
+        target: target.to_string(),
+        constant,
+        terms: terms
+            .into_iter()
+            .map(|(parameter, factor)| TermRequest { parameter, factor })
+            .collect(),
+        expression,
+    }
 }
 
 /// The numbers both pre-initializations of a plan set (of the simulation and of its steady
@@ -264,6 +268,7 @@ pub(crate) fn hold(
                         parameter: *parameter,
                         factor: 1.0,
                     }],
+                    expression: None,
                 });
             }
         }
@@ -526,6 +531,38 @@ mod tests {
             times: vec![0.0, 1.0],
             time_shift: 0.0,
             steady_state_output: None,
+        }
+    }
+
+    #[test]
+    fn a_pre_initialization_which_is_no_linear_form_is_a_derived_expression() {
+        // `ka = ke * ke + kx` before the initialization of the simulation and of its steady
+        // state: the expression of the operations as written over the parameter, the
+        // constant parameter its value as loaded, so the engine evaluates it at the values
+        // the optimizer is at
+        let model = model();
+        let targets = vec![("ke".to_string(), 0)];
+        let formula = Assignment {
+            target: "ka".to_string(),
+            kind: TargetKind::Parameter,
+            value: Assigned::Formula("ke * ke + kx".to_string()),
+        };
+        for (main, steady) in [
+            (vec![formula.clone()], Vec::new()),
+            (Vec::new(), vec![formula]),
+        ] {
+            let (planned, derived) = derived_of(&plan(main, steady), &targets, &model).unwrap();
+            assert_eq!(derived.len(), 1);
+            assert!(derived[0].terms.is_empty());
+            assert_eq!(derived[0].constant, 0.0);
+            let expression = derived[0].expression.as_ref().unwrap();
+            let text = serde_json::to_string(expression).unwrap();
+            assert_eq!(
+                text,
+                r#"{"apply":{"op":"plus","args":[{"apply":{"op":"times","args":[{"argument":0},{"argument":0}]}},{"number":3.0}]}}"#
+            );
+            assert!(planned.preinit.is_empty());
+            assert!(planned.steady_state.unwrap().preinit.is_empty());
         }
     }
 

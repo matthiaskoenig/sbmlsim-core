@@ -963,8 +963,9 @@ pub struct Pinned {
 /// e.g. the product of two of them, carries a [`Form`], which gives its value and its partial
 /// derivatives: a fit of [`JacobianChoice::Sensitivities`] takes the sensitivity of the target
 /// and the chain rule over the terms and the derivatives of the form, and a fit of the
-/// differences moves it with the parameters it reads. The contract `fit/1` has no form, which
-/// is code of the host: a form is a value of a [`Definition`] in Rust.
+/// differences moves it with the parameters it reads. A form of the contract `fit/1` is an
+/// [`crate::Expression`] of the parameters ([`crate::DerivedRequest::expression`]); any other
+/// form is code of the host, a value of a [`Definition`] in Rust.
 #[derive(Clone, Debug)]
 pub struct Derived {
     /// The entity of the model the value is set on, a settable selection.
@@ -1019,6 +1020,9 @@ impl Derived {
             sum + term.factor * parameters[term.parameter]
         });
         match &self.form {
+            // a value which is the form alone is its value, not `0 + value`, which is the
+            // value of a host bitwise also where it is `-0.0`
+            Some(form) if self.terms.is_empty() && self.constant == 0.0 => form.value(parameters),
             Some(form) => linear + form.value(parameters),
             None => linear,
         }

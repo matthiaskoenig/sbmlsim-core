@@ -38,8 +38,15 @@ pub const FIT_CONTRACT: &str = "fit/1";
 /// - `"condition.pinned"`: a parameter whose target a condition holds at a value of its own
 ///   ([`ConditionRequest::pinned`]);
 /// - `"curve.baseline"`: a curve whose residuals subtract the first prediction of the curve
-///   from every one, the residuals to a baseline of sbmlsim ([`CurveRequest::baseline`]).
-pub const FIELDS: &[&str] = &["curve.dimension", "condition.pinned", "curve.baseline"];
+///   from every one, the residuals to a baseline of sbmlsim ([`CurveRequest::baseline`]);
+/// - `"derived.expression"`: a derived value of a condition which is no linear form of the
+///   parameters, an expression of them ([`DerivedRequest::expression`]).
+pub const FIELDS: &[&str] = &[
+    "curve.dimension",
+    "condition.pinned",
+    "curve.baseline",
+    "derived.expression",
+];
 
 /// The weight of a curve which does not give one.
 fn one() -> f64 {
@@ -343,10 +350,12 @@ pub struct PinnedRequest {
     pub value: f64,
 }
 
-/// A value of a condition which follows the parameters of a fit, `constant + Σ factor * p`.
+/// A value of a condition which follows the parameters of a fit, `constant + Σ factor * p`,
+/// or an expression of them.
 ///
 /// The form is linear by its shape, so a jacobian of the sensitivities carries it exactly, by
-/// the chain rule over its terms, see [`crate::Derived`].
+/// the chain rule over its terms, see [`crate::Derived`]; an expression carries it by the
+/// chain rule over its derivatives (forward mode).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct DerivedRequest {
     /// The entity of the model the value is set on, a settable selection, which must be no
@@ -358,6 +367,17 @@ pub struct DerivedRequest {
     /// The terms over the parameters of the fit, which may be empty for a constant value.
     #[serde(default)]
     pub terms: Vec<TermRequest>,
+    /// A value which is no linear form of the parameters, e.g. the product `ke * ke` of a
+    /// pre-initialization: an expression whose [`crate::Expression::Argument`] `k` is the value
+    /// of the parameter `k` of the fit on the linear scale, evaluated with its operations as
+    /// written at the values the optimizer is at and added to the linear form; the value is the
+    /// expression alone when the linear form has no term and the constant zero.
+    ///
+    /// Absent, there is none. A release before the field does not deny it and would set the
+    /// linear form alone, so a host sends it only to a build which names
+    /// `"derived.expression"` in [`crate::FIELDS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<crate::Expression>,
 }
 
 /// One term of a linear form of a derived value, the parameter it reads and its factor.

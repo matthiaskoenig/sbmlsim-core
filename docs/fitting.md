@@ -124,21 +124,9 @@ simulation:
 | `target` | the entity of the model the value is set on, a settable selection, which must be no parameter of the fit and no other derived value of the same condition |
 | `constant` | the constant term of the linear form, `0` when it is absent |
 | `terms` | the terms over the parameters, each the `parameter` (its position in `parameters`) and its `factor`; empty for a value which is a constant |
+| `expression` | an expression of the parameters added to the linear form, absent for a linear form |
 
-The value is `constant + Σ factor * parameter` on the linear scale of the parameters, whatever
-scale an optimizer searches them in. Its derivative in a parameter is the factor of its term,
-so a fit of `"sensitivities"` takes the forward sensitivities of its target, which is a
-varying target of the condition like the target of a parameter, and the chain rule: the
-column of a parameter is the sensitivity of its own target, unless the condition pins it, plus
-the sensitivity of the target of every derived value times the factor of its term of the
-parameter. That is as exact as the column of a parameter without derived values, and a target
-whose sensitivity the engine refuses refuses the condition. A value which is no linear form of
-the parameters, e.g. the product of two of them, is a derived value of a `Definition` in Rust
-alone: its `form` (the trait `sbmlsim_fit::Form`, code of the host) gives the value and its
-partial derivatives at the values of the parameters, which the fit adds to the linear form and
-takes the chain rule over, as it takes the factors of the terms. The contract has no form; the
-fit of a PEtab problem passes the formula of a value of a first period this way (see
-[PEtab](petab.md#the-fit)).
+The value is `constant + Σ factor * parameter` on the linear scale of the parameters, whatever scale an optimizer searches them in. Its derivative in a parameter is the factor of its term, so a fit of `"sensitivities"` takes the forward sensitivities of its target, which is a varying target of the condition like the target of a parameter, and the chain rule: the column of a parameter is the sensitivity of its own target, unless the condition pins it, plus the sensitivity of the target of every derived value times the factor of its term of the parameter. That is as exact as the column of a parameter without derived values, and a target whose sensitivity the engine refuses refuses the condition. A value which is no linear form of the parameters, e.g. the product of two of them, carries an `expression` (since 0.47.0, `FIT_FIELDS` names `derived.expression`): the expression of a formula reduction (see below) whose argument `k` is the value of the parameter `k` on the linear scale, e.g. `{"apply": {"op": "times", "args": [{"argument": 0}, {"argument": 0}]}}`, evaluated with its operations as written and added to the linear form (the value is the expression alone where the constant is zero and there is no term); its derivatives are the chain rule of the expression (forward mode). Any other value is a derived value of a `Definition` in Rust alone: its `form` (the trait `sbmlsim_fit::Form`, code of the host) gives the value and its partial derivatives at the values of the parameters, which the fit adds to the linear form and takes the chain rule over, as it takes the factors of the terms; the fit of a PEtab problem passes the formula of a value of a first period this way (see [PEtab](petab.md#the-fit)).
 
 The curves:
 
@@ -222,7 +210,7 @@ A dimension of a scan may set the target of a parameter of the fit. The engine s
 
 The target of a pinned parameter holds the `value` of the pin in that condition, on the linear scale, so the parameter has no effect on the condition and its column of the jacobian of the curves of the condition is zero. A parameter is pinned at most once per condition, at a finite value. A `derived` value of the condition reads the value of the parameter and not the pin.
 
-`sbmlsim_core.FIT_FIELDS` names the fields a build reads which an older release would not refuse: `"curve.dimension"`, `"condition.pinned"` and `"curve.baseline"` (since 0.47.0, a curve whose residuals subtract its first prediction, the residuals to a baseline of sbmlsim). A release before 0.35.0 has no such constant, does not deny `pinned` and would set the parameter over the value of the point, and refuses a curve without a `condition` like any other request: a host reads the constant before it sends either field.
+`sbmlsim_core.FIT_FIELDS` names the fields a build reads which an older release would not refuse: `"curve.dimension"`, `"condition.pinned"` and `"curve.baseline"` (since 0.47.0, a curve whose residuals subtract its first prediction, the residuals to a baseline of sbmlsim) and `"derived.expression"` (since 0.47.0, a derived value of an expression of the parameters). A release before 0.35.0 has no such constant, does not deny `pinned` and would set the parameter over the value of the point, and refuses a curve without a `condition` like any other request: a host reads the constant before it sends either field.
 
 ### The likelihood of a curve
 

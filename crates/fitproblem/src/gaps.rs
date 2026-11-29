@@ -8,7 +8,7 @@
 //! model of the fit), the loss function of least squares (a refusal of the optimizer), the
 //! parameters (an external target, the targets of the groups, the bounds, a bound which is not
 //! finite being a refusal of the optimizer), a formula before an initialization which reads a
-//! parameter of the fit and is no linear form of them (`parameter_value`) and the data of every
+//! parameter of the fit and is no linear form and no expression of them (`parameter_value`) and the data of every
 //! group (an observable which no curve reads, a baseline of a mapping of several curves, the
 //! weights).
 
@@ -20,7 +20,7 @@ use crate::document::{FitProblem, Kind, Loss, Objective, PlaceholderValue, Resid
 use crate::entities::{Entities, Symbols, add_observable};
 use crate::error::Gap;
 use crate::kept::kept_group;
-use crate::linear::linear_form;
+use crate::linear::derived_form;
 use crate::noise::{noise_column, sends_likelihood};
 use crate::parts::placeholder_rows;
 use crate::plans::{GroupPlan, MappingPlan};
@@ -397,8 +397,10 @@ fn free_targets(inputs: &Inputs<'_>, g: usize) -> Vec<(String, usize)> {
 
 /// The gaps of the values which follow a parameter, what is left of sbmlsim's
 /// `_gaps_of_the_values`: a formula before the initialization (of the simulation or of its
-/// steady state) which reads a parameter of the fit and is no linear form of them, whose value
-/// a request holds at a number. A linear form is a derived value of the condition, a change of
+/// steady state) which reads a parameter of the fit and is no linear form of them and no
+/// expression the engine evaluates (it reads a symbol which is neither a parameter nor a number
+/// there, or an operation the engine has not), whose value a request holds at a number. A
+/// linear form or an expression is a derived value of the condition, a change of
 /// the target of a parameter reads the value of the parameter from the model of the fit, and a
 /// formula at a change is a form or an expression of the model of the fit, which the engine
 /// evaluates at the change, so none of them is a gap.
@@ -466,7 +468,7 @@ fn value_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
                     .then(|| model.loaded_value(&s))
                     .flatten()
             };
-            if linear_form(formula.node(), &target_of, &known).is_some() {
+            if derived_form(formula.node(), &target_of, &known).is_some() {
                 continue;
             }
             let names: Vec<String> = read.iter().map(|s| format!("'{s}'")).collect();

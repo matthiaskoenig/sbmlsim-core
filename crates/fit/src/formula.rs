@@ -187,6 +187,60 @@ impl Expression {
     }
 }
 
+/// A derived value of a condition which is an [`Expression`] of the parameters of a fit, the
+/// [`crate::Form`] of a [`crate::DerivedRequest::expression`]: its argument `k` is the value of
+/// the parameter `k` on the linear scale.
+#[derive(Debug)]
+pub(crate) struct ExpressionForm {
+    expression: Expression,
+    /// The parameters the expression reads, ascending.
+    parameters: Vec<usize>,
+}
+
+// the request of the contract `fit/1`, which makes the form, is native
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
+impl ExpressionForm {
+    /// The form of an expression over the `n` parameters of a fit.
+    pub(crate) fn new(expression: Expression, n: usize) -> Result<ExpressionForm, String> {
+        expression.check(n)?;
+        let parameters = (0..n)
+            .filter(|k| expression.reads(&|at| at == *k))
+            .collect();
+        Ok(ExpressionForm {
+            expression,
+            parameters,
+        })
+    }
+}
+
+impl crate::Form for ExpressionForm {
+    fn parameters(&self) -> &[usize] {
+        &self.parameters
+    }
+
+    fn value(&self, parameters: &[f64]) -> f64 {
+        self.expression.value(parameters)
+    }
+
+    fn gradient(&self, parameters: &[f64]) -> Vec<f64> {
+        // the derivative of the argument `k` in the parameters read, a unit vector of its own
+        let targets = self.parameters.len();
+        let units: Vec<Vec<f64>> = (0..parameters.len())
+            .map(|k| {
+                let mut unit = vec![0.0; targets];
+                if let Some(at) = self.parameters.iter().position(|p| *p == k) {
+                    unit[at] = 1.0;
+                }
+                unit
+            })
+            .collect();
+        let derivatives: Vec<&[f64]> = units.iter().map(Vec::as_slice).collect();
+        self.expression
+            .gradient(parameters, &derivatives, targets)
+            .1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +269,12 @@ mod tests {
         );
         let x = [0.7, 1.3];
         let (value, d) = e.gradient(&x, &[&[1.0, 0.0], &[0.0, 1.0]], 2);
+        // the form of a derived value is the same expression over the parameters
+        let form = ExpressionForm::new(e.clone(), 2).unwrap();
+        // an argument which is no parameter of the fit is refused
+        assert!(ExpressionForm::new(e.clone(), 1).is_err());
+        assert_eq!(crate::Form::value(&form, &x), value);
+        assert_eq!(crate::Form::gradient(&form, &x), d);
         assert_eq!(value, e.value(&x));
         for (k, analytic) in d.iter().enumerate() {
             let h = 1e-6;

@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 
+use sbmlsim_fit::{Expression, Op as Fit};
 use sbmlsim_sbml::math::{Node, Op};
 
 /// The symbol of the time in a form.
@@ -157,6 +158,94 @@ pub(crate) fn linear_form(
     Some((form.constant, out))
 }
 
+/// The expression of a parse tree over the symbols `targets` names, its operations as written,
+/// a symbol of a target its [`Expression::Argument`] of the position `targets` gives and a
+/// symbol `known` gives a value its [`Expression::Number`]: the value of a formula which is no
+/// linear form of the targets, which the engine evaluates where the host evaluated the formula
+/// with its numpy code (the operations as written, the numbers as the doubles of their text).
+///
+/// Returns `None` for a parse tree which reads no target, which reads a symbol which is neither
+/// a target nor known, the time, or an operation the engine has no [`Op`] of (the operations
+/// of a formula reduction: `+ - * / ^ exp ln log10 sqrt abs`).
+pub(crate) fn expression_of(
+    node: &Node,
+    targets: &dyn Fn(&str) -> Option<usize>,
+    known: &dyn Fn(&str) -> Option<f64>,
+) -> Option<Expression> {
+    let expression = expression(node, targets, known)?;
+    expression_reads(&expression).then_some(expression)
+}
+
+/// Whether an expression reads an argument.
+fn expression_reads(expression: &Expression) -> bool {
+    match expression {
+        Expression::Number(_) => false,
+        Expression::Argument(_) => true,
+        Expression::Apply { args, .. } => args.iter().any(expression_reads),
+    }
+}
+
+fn expression(
+    node: &Node,
+    targets: &dyn Fn(&str) -> Option<usize>,
+    known: &dyn Fn(&str) -> Option<f64>,
+) -> Option<Expression> {
+    Some(match node {
+        Node::Number { value, .. } => Expression::Number(*value),
+        Node::Symbol(name) => match targets(name) {
+            Some(at) => Expression::Argument(at),
+            None => Expression::Number(known(name)?),
+        },
+        Node::Apply { op, args } => {
+            let op = match (op, args.len()) {
+                (Op::Plus, n) if n > 0 => Fit::Plus,
+                (Op::Minus, 1 | 2) => Fit::Minus,
+                (Op::Times, n) if n > 0 => Fit::Times,
+                (Op::Divide, 2) => Fit::Divide,
+                (Op::Power, 2) => Fit::Power,
+                (Op::Exp, 1) => Fit::Exp,
+                (Op::Ln, 1) => Fit::Ln,
+                (Op::Abs, 1) => Fit::Abs,
+                (Op::Root, 1) => Fit::Sqrt,
+                (Op::Log, 2) if matches!(&args[0], Node::Number { value, .. } if *value == 10.0) => {
+                    return Some(Expression::Apply {
+                        op: Fit::Log10,
+                        args: vec![expression(&args[1], targets, known)?],
+                    });
+                }
+                _ => return None,
+            };
+            Expression::Apply {
+                op,
+                args: args
+                    .iter()
+                    .map(|a| expression(a, targets, known))
+                    .collect::<Option<Vec<_>>>()?,
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// The constant, the terms and the expression of a derived value, see [`derived_form`].
+pub(crate) type DerivedForm = (f64, Vec<(usize, f64)>, Option<Expression>);
+
+/// A value before an initialization which follows the parameters of the fit: the linear form
+/// of its formula ([`linear_form`]), else its expression ([`expression_of`]) with the constant
+/// zero and no term; `None` for a formula which is neither, which a request would hold at a
+/// number. The builder of the derived values and the gaps of the values read it alike.
+pub(crate) fn derived_form(
+    node: &Node,
+    targets: &dyn Fn(&str) -> Option<usize>,
+    known: &dyn Fn(&str) -> Option<f64>,
+) -> Option<DerivedForm> {
+    if let Some((constant, terms)) = linear_form(node, targets, known) {
+        return Some((constant, terms, None));
+    }
+    let expression = expression_of(node, targets, known)?;
+    Some((0.0, Vec::new(), Some(expression)))
+}
+
 /// The symbols of a parse tree, `time` among them where it reads the time.
 fn symbols_of(node: &Node) -> Vec<String> {
     let mut out = Vec::new();
@@ -238,6 +327,43 @@ mod tests {
                 assert_eq!((i, f.to_bits()), (j, g.to_bits()), "{text}: {f}");
             }
         }
+    }
+
+    #[test]
+    fn a_formula_which_is_no_form_is_an_expression_of_its_operations() {
+        let targets = |s: &str| (s == "x").then_some(0);
+        let known = |s: &str| (s == "k").then_some(2.0);
+        let of = |text: &str| {
+            let node = sbmlsim_petab::math::parse(text).unwrap();
+            derived_form(&node, &targets, &known)
+        };
+        // a linear form stays one
+        let (c, t, e) = of("2 * x + k").unwrap();
+        assert_eq!((c, t, e.is_none()), (2.0, vec![(0, 2.0)], true));
+        // a product of the target, the operations as written
+        let (c, t, e) = of("x * x / k").unwrap();
+        assert_eq!((c, t.len()), (0.0, 0));
+        let e = e.unwrap();
+        let x = 0.3_f64;
+        let value = match &e {
+            Expression::Apply {
+                op: Fit::Divide,
+                args,
+            } => match &args[..] {
+                [
+                    Expression::Apply { op: Fit::Times, .. },
+                    Expression::Number(k),
+                ] => x * x / k,
+                _ => panic!("{e:?}"),
+            },
+            _ => panic!("{e:?}"),
+        };
+        assert_eq!(value.to_bits(), (x * x / 2.0).to_bits());
+        // a symbol neither a target nor known, the time and no target at all are none
+        assert!(of("x * z").is_none());
+        assert!(of("x * time").is_none());
+        assert!(of("k * k").is_none());
+        assert!(of("sin(x)").is_none());
     }
 
     #[test]
