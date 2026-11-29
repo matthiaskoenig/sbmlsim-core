@@ -280,3 +280,121 @@ fn batches(value: &mut Value) {
         _ => {}
     }
 }
+
+/// The numbers of a value of JSON which is a number or an array of them, nested, in order;
+/// `None` for any other value.
+fn leaves(value: &Value) -> Option<Vec<f64>> {
+    match value {
+        Value::Array(items) => {
+            let mut out = Vec::new();
+            for item in items {
+                out.extend(leaves(item)?);
+            }
+            Some(out)
+        }
+        other => number(other).map(|n| vec![n]),
+    }
+}
+
+/// Whether two numbers agree within `tolerance` of the scale of their field.
+fn within(a: f64, b: f64, scale: f64, tolerance: f64) -> bool {
+    if a.is_nan() || b.is_nan() {
+        return a.is_nan() && b.is_nan();
+    }
+    if a.is_infinite() || b.is_infinite() {
+        return a == b;
+    }
+    (a - b).abs() <= tolerance * scale
+}
+
+/// Where two values of JSON differ by the rule of the analyses of the record (`README.md`, the
+/// comparison by meaning): the texts, the booleans and the lengths as they are and every number
+/// within `tolerance` of the largest magnitude of the innermost key it is under (a whole array
+/// or matrix, a number of its own relative to itself), every column of a table (`columns` and
+/// `rows`) a field of its own.
+pub fn field_differences(
+    got: &Value,
+    want: &Value,
+    path: &str,
+    tolerance: f64,
+    out: &mut Vec<String>,
+) {
+    if let (Some(g), Some(w)) = (leaves(got), leaves(want))
+        && !(want.is_array() && want.as_array().unwrap().is_empty() && !got.is_array())
+    {
+        if g.len() != w.len() {
+            out.push(format!("{path}: lengths {} != {}", g.len(), w.len()));
+            return;
+        }
+        let scale = w
+            .iter()
+            .filter(|v| v.is_finite())
+            .fold(0.0_f64, |m, v| m.max(v.abs()));
+        for (k, (a, b)) in g.iter().zip(&w).enumerate() {
+            if !within(*a, *b, scale, tolerance) {
+                out.push(format!("{path}[{k}]: {a} != {b} (scale {scale})"));
+            }
+        }
+        return;
+    }
+    match (got, want) {
+        (Value::Object(a), Value::Object(b)) => {
+            if let (Some(Value::Array(rows_a)), Some(Value::Array(rows_b)), Some(columns)) =
+                (a.get("rows"), b.get("rows"), b.get("columns"))
+            {
+                if a.get("columns") != Some(columns) {
+                    out.push(format!(
+                        "{path}.columns: {:?} != {columns}",
+                        a.get("columns")
+                    ));
+                    return;
+                }
+                if rows_a.len() != rows_b.len() {
+                    out.push(format!(
+                        "{path}.rows: lengths {} != {}",
+                        rows_a.len(),
+                        rows_b.len()
+                    ));
+                    return;
+                }
+                let n = columns.as_array().unwrap().len();
+                for c in 0..n {
+                    let column = |rows: &[Value]| -> Value {
+                        Value::Array(rows.iter().map(|r| r[c].clone()).collect())
+                    };
+                    let name = columns[c].as_str().unwrap_or_default();
+                    field_differences(
+                        &column(rows_a),
+                        &column(rows_b),
+                        &format!("{path}.{name}"),
+                        tolerance,
+                        out,
+                    );
+                }
+                return;
+            }
+            for (key, value) in b {
+                match a.get(key) {
+                    Some(x) => {
+                        field_differences(x, value, &format!("{path}.{key}"), tolerance, out);
+                    }
+                    None => out.push(format!("{path}.{key}: missing")),
+                }
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            if a.len() != b.len() {
+                out.push(format!("{path}: lengths {} != {}", a.len(), b.len()));
+                return;
+            }
+            for (k, (x, y)) in a.iter().zip(b).enumerate() {
+                field_differences(x, y, &format!("{path}[{k}]"), tolerance, out);
+            }
+        }
+        _ => {
+            if got != want {
+                out.push(format!("{path}: {got} != {want}"));
+            }
+        }
+    }
+}

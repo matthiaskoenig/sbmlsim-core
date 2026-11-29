@@ -2741,6 +2741,7 @@ dependencies = [
  "sbmlsim-abi",
  "sbmlsim-compiler",
  "sbmlsim-fit",
+ "sbmlsim-fitproblem",
  "sbmlsim-host",
  "sbmlsim-petab",
  "sbmlsim-sampling",

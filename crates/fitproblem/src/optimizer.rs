@@ -201,6 +201,21 @@ pub fn fit_run(document: &FitProblem, options: &FitOptions) -> Result<FitRun, Fi
     }
 }
 
+/// The trust region of the arguments of `scipy.optimize.least_squares` with the defaults of
+/// sbmlsim for `n` parameters of a document, the optimizer of a fit of the other parameters of a
+/// profile.
+///
+/// # Errors
+///
+/// An argument of scipy the fit does not take (named), and a value of one it refuses.
+pub(crate) fn least_squares_settings(
+    arguments: &Map<String, Value>,
+    n: usize,
+    document: &FitProblem,
+) -> Result<Settings, FitProblemError> {
+    least_squares(arguments, n, document.settings.relative_tolerance)
+}
+
 /// The arguments of an optimizer, which every read takes out, so the ones left are refused.
 struct Arguments {
     of: &'static str,

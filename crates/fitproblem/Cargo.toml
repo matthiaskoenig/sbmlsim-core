@@ -8,10 +8,18 @@ license.workspace = true
 authors.workspace = true
 description = "The document fitproblem/1 of a fit of sbmlsim and the requests fit/1 of sbmlsim-core it plans, with the layout of their residuals and the models of the fit"
 
+[features]
+# the analyses of a document on the batch of the engine (`native::Engines`), the problems of
+# `sbmlsim-fit` and the models of `sbmlsim-host`; without it the analyses build for every
+# target and read the engine through the source a host gives them
+native = ["sbmlsim-fit/native", "dep:sbmlsim-host"]
+
 [dependencies]
 # the request `fit/1`, which the planner writes; without its feature `native`, so the planner
 # builds for every target
 sbmlsim-fit = { path = "../fit", default-features = false }
+# the models of the problems of the analyses on the batch of the engine (`native`)
+sbmlsim-host = { path = "../host", features = ["native"], optional = true }
 # the plans of the simulations of the groups, their points, the observables of a run and the
 # formulas of the math of PEtab, planned by the rules of the scans
 sbmlsim-scan = { path = "../scan" }
@@ -43,6 +51,9 @@ sbmlsim-sbml = { path = "../sbml" }
 
 # the engine of the residuals of the fixtures, natively
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# the analyses on the batch of the engine, which the tests of the analyses run natively
+sbmlsim-fitproblem = { path = ".", features = ["native"] }
+sbmlsim-scan = { path = "../scan" }
 sbmlsim-fit = { path = "../fit" }
 sbmlsim-host = { path = "../host", features = ["native"] }
 libm = "0.2"

@@ -15,6 +15,9 @@ pub enum ErrorKind {
     /// A request which needs what this planner does not do, e.g. a formula at a change which
     /// is folded by a simulation of the segment before it.
     Unsupported,
+    /// An analysis of a fit which is not defined at its inputs, e.g. a posterior of a direction
+    /// neither the data nor the priors constrain, or whose evaluation failed in the engine.
+    Analysis,
 }
 
 impl ErrorKind {
@@ -25,6 +28,7 @@ impl ErrorKind {
             ErrorKind::Model => "model",
             ErrorKind::Gap => "gap",
             ErrorKind::Unsupported => "unsupported",
+            ErrorKind::Analysis => "analysis",
         }
     }
 }
@@ -87,6 +91,11 @@ impl FitProblemError {
     /// An error of what the planner does not do.
     pub fn unsupported(message: impl Into<String>) -> FitProblemError {
         FitProblemError::new(ErrorKind::Unsupported, message)
+    }
+
+    /// An error of an analysis.
+    pub fn analysis(message: impl Into<String>) -> FitProblemError {
+        FitProblemError::new(ErrorKind::Analysis, message)
     }
 
     /// The refusal of a problem with gaps, which names every one of them.

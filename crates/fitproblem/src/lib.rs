@@ -49,6 +49,14 @@
 //! sampling of sbmlsim ([`fit_run`], [`create_samples`]), so the engine fits the document from
 //! the starts sbmlsim draws.
 //!
+//! The analyses of a fit of a document at a parameter set run in the engine end to end
+//! ([`analyses`]): the Fisher information, the Laplace posterior, the tables of the metrics, the
+//! profiles of the likelihood and a predictive check of sbmlsim 0.57, every one read through a
+//! source of the residuals of the requests of the document, the batch of the engine natively
+//! ([`native::Engines`], the feature `native`) and the host of a page ask/tell
+//! ([`analyses::AnalysisAsking`]); a fit of a document runs them at its best run
+//! ([`native::fit_document`]).
+//!
 //! The arrays the planner makes are of the sizes of the document, which is in memory already,
 //! or of fixed sizes (the grids of 2001 points of a prior, the padded probe of a PK batch), so
 //! no small input asks for a large allocation and the size rule of `sbmlsim-stats`
@@ -58,6 +66,7 @@
 //! the simulation is folded into its number, as sbmlsim folds it, and every other formula at a
 //! change is evaluated by the engine at the change.
 
+pub mod analyses;
 mod build;
 mod conditions;
 mod curves;
@@ -68,11 +77,13 @@ mod gaps;
 mod kept;
 mod linear;
 pub mod names;
+#[cfg(feature = "native")]
+pub mod native;
 mod noise;
 mod optimizer;
 mod parts;
 mod plans;
-mod priors;
+pub(crate) mod priors;
 mod starts;
 
 pub use build::{

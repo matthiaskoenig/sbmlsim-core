@@ -176,6 +176,37 @@ pub fn plans(
         .collect())
 }
 
+/// Per group whether its simulation (the plan of a point of a scan among them) sets each of
+/// `targets`, and the model of every model of the document, which a variability of subjects
+/// reads: a subject scales the values of a target its simulation sets and sets the value of the
+/// model of one it does not set.
+///
+/// # Errors
+///
+/// A document which does not fit its models.
+pub(crate) fn assigned_targets(
+    document: &FitProblem,
+    models: &[ModelInput],
+    targets: &[String],
+) -> Result<(Vec<Vec<bool>>, Vec<ModelInfo>), FitProblemError> {
+    let resolved = resolve(document, models)?;
+    let mut assigned = Vec::with_capacity(document.groups.len());
+    for (g, group) in document.groups.iter().enumerate() {
+        let model = &resolved.infos[resolved.model_at(&group.model)];
+        let gp = &resolved.groups[g];
+        let n = gp.points.as_ref().map_or(1, |p| p.flat.len());
+        let mut of = vec![false; targets.len()];
+        for k in 0..n {
+            let plan = gp.point_plan(k, model)?;
+            for (t, target) in targets.iter().enumerate() {
+                of[t] |= plan.assigns(target);
+            }
+        }
+        assigned.push(of);
+    }
+    Ok((assigned, resolved.infos))
+}
+
 /// Builds the two requests of a document against its models, see the module.
 ///
 /// # Errors
