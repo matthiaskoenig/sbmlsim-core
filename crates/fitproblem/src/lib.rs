@@ -43,7 +43,9 @@ mod parts;
 mod plans;
 mod priors;
 
-pub use build::{Built, FitModel, MappingRows, ModelInput, Planned, build};
+pub use build::{
+    Built, FitModel, GroupPlanDocument, MappingRows, ModelInput, Planned, build, plans,
+};
 pub use document::{FITPROBLEM_CONTRACT, FitProblem};
 pub use entities::Entities;
 pub use error::{ErrorKind, FitProblemError, Gap};

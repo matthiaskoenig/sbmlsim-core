@@ -138,13 +138,60 @@ impl Resolved<'_> {
     }
 }
 
+/// The plan a group simulates, before the values of the parameters and of a point.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GroupPlanDocument {
+    /// The plan, in the fields of `plan/1`.
+    pub plan: sbmlsim_scan::PlanDocument,
+    /// The time a group which outputs the times of its data ends at, `None` for a group which
+    /// simulates to the end of its plan.
+    pub end: Option<f64>,
+}
+
+/// The plan every group of a document simulates, sbmlsim's `OptimizationProblem.plans`, with
+/// the end of a group which outputs the times of its data.
+///
+/// # Errors
+///
+/// A document which does not fit its models.
+pub fn plans(
+    document: &FitProblem,
+    models: &[ModelInput],
+) -> Result<Vec<GroupPlanDocument>, FitProblemError> {
+    let resolved = resolve(document, models)?;
+    Ok(resolved
+        .groups
+        .iter()
+        .map(|g| GroupPlanDocument {
+            plan: sbmlsim_scan::PlanDocument::from(&g.plan),
+            end: g.end,
+        })
+        .collect())
+}
+
 /// Builds the two requests of a document against its models, see the module.
 ///
 /// # Errors
 ///
-/// A document which does not fit its models, a problem with gaps (every gap named, see
-/// [`crate::gaps_of`]) and a request this planner does not build.
+/// A document which does not fit its models, a problem with gaps (every gap named) and a
+/// request this planner does not build.
 pub fn build(document: &FitProblem, models: &[ModelInput]) -> Result<Built, FitProblemError> {
+    let resolved = resolve(document, models)?;
+    let found = gaps::gaps_of(document, &resolved.groups, &resolved.infos);
+    if !found.is_empty() {
+        return Err(FitProblemError::gaps(&document.id, found));
+    }
+    Ok(Built {
+        cost: planned(&resolved, Of::Cost)?,
+        evaluation: planned(&resolved, Of::Evaluation)?,
+    })
+}
+
+/// A document resolved against its models: the plans of its groups and of its mappings.
+fn resolve<'a>(
+    document: &'a FitProblem,
+    models: &[ModelInput],
+) -> Result<Resolved<'a>, FitProblemError> {
     document.check()?;
     let mut infos = Vec::with_capacity(document.models.len());
     let mut sbml = Vec::with_capacity(document.models.len());
@@ -180,14 +227,7 @@ pub fn build(document: &FitProblem, models: &[ModelInput]) -> Result<Built, FitP
     }
     resolved.groups = groups;
     resolved.mappings = mappings;
-    let found = gaps::gaps_of(document, &resolved.groups, &resolved.infos);
-    if !found.is_empty() {
-        return Err(FitProblemError::gaps(&document.id, found));
-    }
-    Ok(Built {
-        cost: planned(&resolved, Of::Cost)?,
-        evaluation: planned(&resolved, Of::Evaluation)?,
-    })
+    Ok(resolved)
 }
 
 /// The selected mappings of a group.
