@@ -1,0 +1,208 @@
+// The planner of the fits of sbmlsim in the JavaScript host (`fitproblem.mjs`): the requests
+// `fit/1` of the documents `fitproblem/1` of the fit fixtures (`testdata/fit`) are the ones of
+// sbmlsim 0.57 by the bits of their numbers, a case with gaps throws its gaps, and the compiled
+// model of a fit simulates the residuals of python, within the agreement of the engine of a page
+// with the native one.
+
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+
+import { createCompiler } from "../compile.mjs";
+import * as fitproblemModule from "../fitproblem.mjs";
+import {
+  FITPROBLEM_CONTRACT,
+  FitProblemError,
+  build,
+  compileFitModel,
+  plans,
+} from "../fitproblem.mjs";
+import { ROOT, compilerWasm, loaderRuntime } from "./helpers.mjs";
+
+const TESTDATA = path.join(ROOT, "testdata", "fit");
+/** The cases of the large model of HCTZ, which the tests of Rust and python cover. */
+const LARGE = new Set(["hctz_pk", "hctz_iv", "gap_loss_function", "gap_residual"]);
+const CASES = readdirSync(TESTDATA)
+  .filter((name) => name.endsWith(".json"))
+  .map((name) => name.slice(0, -5))
+  .filter((name) => !LARGE.has(name))
+  .sort();
+
+let compilerPromise = null;
+function compiler() {
+  compilerPromise ??= createCompiler({ compiler: compilerWasm() });
+  return compilerPromise;
+}
+
+function record(name) {
+  return JSON.parse(readFileSync(path.join(TESTDATA, `${name}.json`), "utf8"));
+}
+
+function models(fixture) {
+  return Object.fromEntries(
+    Object.entries(fixture.models).map(([id, model]) => [
+      id,
+      readFileSync(path.join(TESTDATA, "models", model.file), "utf8"),
+    ]),
+  );
+}
+
+/** A number of a record: `null` and `"NaN"` are `NaN`, `"inf"` and `"-inf"` the infinities. */
+function number(value) {
+  if (value === null || value === "NaN") return NaN;
+  if (value === "inf") return Infinity;
+  if (value === "-inf") return -Infinity;
+  return typeof value === "number" ? value : undefined;
+}
+
+/** Where the answer differs from the record, every number by its bits; a key of the answer the
+ * record does not write is a default of the contract. */
+function differences(got, want, at, found) {
+  if (want !== null && typeof want === "object" && !Array.isArray(want)) {
+    for (const [key, value] of Object.entries(want)) {
+      if (!(key in got)) {
+        if (value !== null) found.push(`${at}.${key}: missing`);
+        continue;
+      }
+      differences(got[key], value, `${at}.${key}`, found);
+    }
+    return found;
+  }
+  if (Array.isArray(want)) {
+    if (!Array.isArray(got) || got.length !== want.length) {
+      found.push(`${at}: other length`);
+      return found;
+    }
+    want.forEach((value, k) => differences(got[k], value, `${at}[${k}]`, found));
+    return found;
+  }
+  const [a, b] = [number(got), number(want)];
+  if (a !== undefined && b !== undefined) {
+    // the synthetic timecourse of a PK batch, which the engine replaces: differences of the
+    // exponentials of libm, which differ from numpy's by a unit in the last place
+    const probe = at.includes(".batch.values[") && Number.isFinite(a) && Number.isFinite(b);
+    if (probe ? !withinUlps(a, b, 8) : !Object.is(a, b)) found.push(`${at}: ${got} != ${want}`);
+    return found;
+  }
+  if (got !== want) found.push(`${at}: ${got} != ${want}`);
+  return found;
+}
+
+test("the contract", () => {
+  assert.equal(FITPROBLEM_CONTRACT, "fitproblem/1");
+});
+
+for (const name of CASES) {
+  test(`fixture ${name}`, async () => {
+    const fixture = record(name);
+    const problem = fixture.problem;
+    const options = { compiler: await compiler() };
+    if (problem.request === null) {
+      assert.throws(
+        () => build(problem.problem, models(fixture), options),
+        (error) => {
+          assert.ok(error instanceof FitProblemError);
+          assert.equal(error.kind, "gap");
+          assert.deepEqual(
+            error.gaps,
+            problem.gaps.map((g) => [g.code, g.message]),
+          );
+          return true;
+        },
+      );
+      return;
+    }
+    const built = build(problem.problem, models(fixture), options);
+    assert.deepEqual(differences(built.cost.request, problem.request, "request", []), []);
+    assert.deepEqual(built.cost.rows, problem.residual_rows);
+    for (const [id, recorded] of Object.entries(problem.fit_models)) {
+      const model = built.cost.models[id];
+      assert.deepEqual(model.rules, Object.keys(recorded.rules));
+      assert.deepEqual(model.observables, Object.keys(recorded.observables));
+    }
+  });
+}
+
+/** Whether two finite doubles are within `n` units in the last place. */
+function withinUlps(a, b, n) {
+  const larger = Math.max(Math.abs(a), Math.abs(b));
+  if (larger === 0) return true;
+  const ulp = 2 ** (Math.floor(Math.log2(larger)) - 52);
+  return Math.abs(a - b) <= n * ulp;
+}
+
+/**
+ * Whether a residual of `engine.wasm` is the one python computed with the native engine: the
+ * engine of a page is not the native one bitwise (`crates/host/src/native.rs`), so the
+ * simulated value within `1e-9` of the measurement, relative.
+ */
+function close(residual, expected, measurement, noise) {
+  if (!Number.isFinite(residual) || !Number.isFinite(expected)) return Object.is(residual, expected);
+  return Math.abs(residual - expected) * noise <= 1e-9 * Math.max(Math.abs(measurement), 1e-300);
+}
+
+for (const name of ["toy_decay", "observables_pointwise"]) {
+  test(`the model of the fit of ${name} simulates the residuals of python`, async () => {
+    const fixture = record(name);
+    const problem = fixture.problem;
+    const options = { compiler: await compiler() };
+    const given = models(fixture);
+    const built = build(problem.problem, given, options);
+    const fitModel = compileFitModel(problem.problem, given, options);
+    const runtime = await loaderRuntime();
+    const instance = await runtime.instantiate(fitModel.wasm, fitModel.description);
+    const want = problem.points[0].residuals;
+    const conditions = new Map(built.cost.request.conditions.map((c) => [c.id, c.request]));
+    let row = 0;
+    for (const curve of built.cost.request.curves) {
+      const { columns, nRows, values } = instance.simulate(conditions.get(curve.condition));
+      const width = columns.length;
+      const time = columns.indexOf("time");
+      const column = columns.indexOf(curve.column);
+      curve.times.forEach((t, k) => {
+        const rows = [...Array(nRows).keys()].filter((r) => values[r * width + time] === t);
+        const at = curve.after_change?.[k] ? rows[rows.length - 1] : rows[0];
+        const residual = (values[at * width + column] - curve.values[k]) / curve.noise[k];
+        const expected = want[built.cost.rows[row]];
+        assert.ok(
+          close(residual, expected, curve.values[k], curve.noise[k]),
+          `${curve.id}[${k}]: ${residual} != ${expected}`,
+        );
+        row += 1;
+      });
+    }
+    assert.equal(row, built.cost.rows.length);
+  });
+}
+
+test("the plans are the ones of sbmlsim", async () => {
+  const fixture = record("urine_shifted");
+  const got = plans(fixture.problem.problem, models(fixture), { compiler: await compiler() });
+  assert.deepEqual(differences(got, fixture.problem.plans, "plans", []), []);
+});
+
+test("a document of another contract is refused", async () => {
+  const fixture = record("toy_decay");
+  const document = { ...fixture.problem.problem, contract: "fitproblem/2" };
+  assert.throws(
+    () => build(document, models(fixture), { compiler: null }),
+    /does not export fitproblem_build/,
+  );
+  const options = { compiler: await compiler() };
+  assert.throws(
+    () => build(document, models(fixture), options),
+    (error) => error instanceof FitProblemError && error.kind === "document",
+  );
+  assert.throws(() => build(fixture.problem.problem, { model: 3 }, options), TypeError);
+});
+
+test("every name of python is an export of the module or has the reason it is none", () => {
+  const { names, absent } = JSON.parse(
+    readFileSync(path.join(ROOT, "js", "test", "fixtures", "fitproblem_names.json"), "utf8"),
+  );
+  const exported = Object.values(names).filter((name) => name !== null);
+  assert.deepEqual(Object.keys(fitproblemModule).sort(), [...exported].sort());
+  const none = Object.keys(names).filter((name) => names[name] === null);
+  assert.deepEqual(Object.keys(absent).sort(), none.sort());
+});

@@ -120,5 +120,5 @@ fn the_requests_have_the_same_bits_on_every_target() {
     }
     let hash = hash(&values);
     println!("hash: {hash:#018x}");
-    assert_eq!(hash, 0x3c6c_fd1b_f797_8835);
+    assert_eq!(hash, 0xe6ba_c5e2_310d_16e5);
 }

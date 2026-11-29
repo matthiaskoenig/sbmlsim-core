@@ -483,10 +483,11 @@ pub(crate) fn reduction_batch(node: &PkNode, plan: &Plan) -> Result<Batch, Strin
     for at in at_times {
         for (ci, ti) in c.iter_mut().zip(&t) {
             let tau = (ti - at).max(0.0);
+            // the exponential of libm, the same bits on every target
             let shape = if node.route == Some(Route::IvBolus) {
-                (-ke * tau).exp()
+                libm::exp(-ke * tau)
             } else {
-                (-ke * tau).exp() - (-ka * tau).exp()
+                libm::exp(-ke * tau) - libm::exp(-ka * tau)
             };
             if *ti >= at {
                 *ci += shape;

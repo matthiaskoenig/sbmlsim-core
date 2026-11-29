@@ -109,8 +109,28 @@ fn number(value: &Value) -> Option<f64> {
     }
 }
 
+/// Whether a path is one of the synthetic values of the batch of a PK reduction, the probe of
+/// sbmlsim's `pk_batch`, which the engine replaces with the values of every simulation: they are
+/// differences of the exponentials of libm, the same bits on every target, whose exponentials
+/// differ from the ones of numpy by a unit in the last place where these are not correctly
+/// rounded, so the values within 8 units in the last place.
+fn probe_value(path: &str) -> bool {
+    path.contains(".batch.values[")
+}
+
+/// The distance of two doubles in units in the last place.
+fn ulps(a: f64, b: f64) -> f64 {
+    let larger = a.abs().max(b.abs());
+    if larger == 0.0 {
+        return 0.0;
+    }
+    let ulp = f64::from_bits(larger.to_bits() + 1) - larger;
+    (a - b).abs() / ulp
+}
+
 /// Where two values of JSON differ, every number by its bits (`NaN` equal to itself), the
-/// keys of an object in any order.
+/// keys of an object in any order; a synthetic value of the batch of a PK reduction within 8
+/// units in the last place, see [`probe_value`].
 pub fn differences(got: &Value, want: &Value, path: &str, out: &mut Vec<String>) {
     match (got, want) {
         (Value::Object(a), Value::Object(b)) => {
@@ -137,7 +157,9 @@ pub fn differences(got: &Value, want: &Value, path: &str, out: &mut Vec<String>)
             (Some(a), Some(b))
                 if !matches!(got, Value::String(_)) || !matches!(want, Value::Bool(_)) =>
             {
-                let same = a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
+                let same = a.to_bits() == b.to_bits()
+                    || (a.is_nan() && b.is_nan())
+                    || (probe_value(path) && ulps(a, b) <= 8.0);
                 if !same {
                     out.push(format!("{path}: {got} != {want}"));
                 }

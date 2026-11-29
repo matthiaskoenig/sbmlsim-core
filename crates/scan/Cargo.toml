@@ -24,6 +24,9 @@ sbmlsim-sbml = { path = "../sbml" }
 # runs as well; the crate is not on crates.io, so it is a dependency on the tag of a release
 # (the one of `sbmlsim-fit`)
 pkpdutils-core = { git = "https://github.com/matthiaskoenig/pkpdutils-core", tag = "v0.7.1" }
+# the exponential of the synthetic timecourse of the batch of a PK curve of a fit, the same bits on
+# every target
+libm = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

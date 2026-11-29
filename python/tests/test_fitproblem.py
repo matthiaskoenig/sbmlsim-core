@@ -79,6 +79,10 @@ def _differences(got: Any, want: Any, path: str) -> list[str]:
         same = (math.isnan(a) and math.isnan(b)) or (
             a == b and math.copysign(1.0, a) == math.copysign(1.0, b)
         )
+        if ".batch.values[" in path and math.isfinite(a) and math.isfinite(b):
+            # the synthetic timecourse of a PK batch, which the engine replaces: differences
+            # of the exponentials of libm, which differ from numpy's by a unit in the last place
+            same = abs(a - b) <= 8 * math.ulp(max(abs(a), abs(b)))
         return [] if same else [f"{path}: {got!r} != {want!r}"]
     return [] if got == want else [f"{path}: {got!r} != {want!r}"]
 
@@ -200,3 +204,10 @@ def test_a_model_the_document_names_is_given() -> None:
     with pytest.raises(fitproblem.FitProblemError) as raised:
         fitproblem.build(record["problem"]["problem"], {})
     assert raised.value.kind == "model"
+
+
+def test_every_name_has_its_counterpart_of_javascript() -> None:
+    names = json.loads(
+        (ROOT / "js" / "test" / "fixtures" / "fitproblem_names.json").read_text()
+    )
+    assert sorted(names["names"]) == sorted(fitproblem.__all__)

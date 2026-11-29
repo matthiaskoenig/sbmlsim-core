@@ -361,3 +361,31 @@ export function createCalls({ compiler, call, feature, ErrorClass, functions, ki
   const constants = run(new Request("constants"), { function: "constants" });
   return Object.assign(module, constants);
 }
+
+/**
+ * Calls a function of `compiler.wasm` of one buffer of JSON which writes two buffers to four
+ * words (`fitproblem_build`, `fitproblem_plans`, `fitproblem_compile` of `crates/wasm/src`): the
+ * input written as `text`, the answer the text of the first buffer and the bytes of the second
+ * one, or the error of `fail(json)` of the JSON of the first buffer of a call which answered 0.
+ *
+ * @param {{exports: object}} compiler an instance of `compiler.wasm`, a compiler of `compile.mjs`
+ * @param {string} name the export
+ * @param {string} text the JSON of the input
+ * @param {(json: object) => Error} fail the error of a call which failed
+ * @returns {{text: string, bytes: Uint8Array}} the answer
+ */
+export function callJson(compiler, name, text, fail) {
+  const exports = compiler?.exports;
+  if (typeof exports?.[name] !== "function") {
+    throw new Error(`compiler.wasm does not export ${name}`);
+  }
+  return withBuffers(exports, "compiler.wasm", (buffers) => {
+    const [pointer, length] = buffers.put(new TextEncoder().encode(text));
+    const out = buffers.allocate(16);
+    const status = exports[name](pointer, length, out);
+    const [first, second] = buffers.results(out, 2);
+    const answer = new TextDecoder().decode(first);
+    if (status !== 1) throw fail(JSON.parse(answer));
+    return { text: answer, bytes: second };
+  });
+}

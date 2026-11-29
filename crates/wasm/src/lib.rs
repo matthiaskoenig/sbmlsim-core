@@ -65,6 +65,8 @@ pub mod chaos;
     feature = "chaos"
 ))]
 mod doubles;
+#[cfg(feature = "fitproblem")]
+pub mod fitproblem;
 #[cfg(feature = "petab")]
 pub mod petab;
 #[cfg(feature = "sampling")]
@@ -247,7 +249,7 @@ unsafe fn put_word(out: *mut usize, k: usize, value: usize) {
 /// # Safety
 ///
 /// `out` points at two words which the caller allocated.
-unsafe fn give(bytes: Vec<u8>, out: *mut usize) {
+pub(crate) unsafe fn give(bytes: Vec<u8>, out: *mut usize) {
     let mut bytes = bytes.into_boxed_slice();
     let len = bytes.len();
     let pointer = bytes.as_mut_ptr();
