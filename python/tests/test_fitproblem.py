@@ -100,19 +100,17 @@ def test_the_request_is_the_one_of_sbmlsim(name: str) -> None:
     if problem["request"] is None:
         # a gap of sbmlsim 0.57 by its fate (`js/test/fixtures/fitproblem_fates.json`): closed,
         # whose residuals the tests of the crate compare, or refused by the codes of its gaps
-        # in the words of sbmlsim, a refusal of the optimizer lifted by `optimizer`
+        # in the words of sbmlsim
         if name in FATES["closed"]:
             fitproblem.build(problem["problem"], _models(record))
             return
-        codes = FATES["refused"].get(name) or FATES["optimizer"][name]
+        codes = FATES["refused"][name]
         with pytest.raises(fitproblem.FitProblemError) as raised:
             fitproblem.build(problem["problem"], _models(record))
         assert raised.value.kind == "gap"
         recorded = [(g["code"], g["message"]) for g in problem["gaps"]]
         assert raised.value.gaps
         assert all(gap in recorded and gap[0] in codes for gap in raised.value.gaps)
-        if name in FATES["optimizer"]:
-            fitproblem.build(problem["problem"], _models(record), optimizer=True)
         return
     built = fitproblem.build(problem["problem"], _models(record))
     cost = built["cost"]
@@ -369,12 +367,43 @@ def test_a_constant_of_the_simulation_at_a_change_is_folded() -> None:
     assert _differences(changes[1]["values"], [["Aurine", 5.0]], "values") == []
 
 
-def test_a_refusal_of_the_optimizer_is_lifted_for_the_residuals() -> None:
-    """A bound which is not finite is a refusal of the optimizer, which `optimizer` lifts."""
+def test_a_bound_which_is_not_finite_and_a_loss_are_carried_by_the_request() -> None:
+    """The request carries a bound which is not finite and the loss of the settings."""
     record = _record("gap_parameter_bounds")
-    problem = record["problem"]
-    with pytest.raises(fitproblem.FitProblemError) as raised:
-        fitproblem.build(problem["problem"], _models(record))
-    assert [code for code, _ in raised.value.gaps] == ["parameter"]
-    built = fitproblem.build(problem["problem"], _models(record), optimizer=True)
+    built = fitproblem.build(record["problem"]["problem"], _models(record))
     assert built["cost"]["request"]["parameters"][0]["upper"] == math.inf
+    record = _record("gap_loss_function")
+    built = fitproblem.build(record["problem"]["problem"], _models(record))
+    assert built["cost"]["request"]["loss"] == "soft_l1"
+
+
+def test_a_fit_of_a_document_from_the_starts_of_a_seed_is_the_one_of_scipy() -> None:
+    """`fitproblem.fit` draws the starts of sbmlsim and finds the optimum of scipy.
+
+    The starts of the seed are the ones sbmlsim 0.57 drew, bit for bit, and the trust region of
+    the engine from them ends at the optimum scipy found, within the tolerances it ran with.
+    """
+    record = _record("toy_decay")
+    document = record["problem"]["problem"]
+    recorded = record["fits"][0]
+    runs = recorded["runs"]
+    arguments = runs[0]["arguments"]
+    starts = fitproblem.starts(document, size=len(runs), seed=recorded["seed"])
+    assert starts == [run["start"] for run in runs]
+    answer = fitproblem.fit(
+        document,
+        _models(record),
+        seed=recorded["seed"],
+        size=len(runs),
+        arguments=arguments,
+        threads=2,
+    )
+    assert len(answer["runs"]) == len(runs)
+    for run, got in zip(runs, answer["runs"], strict=True):
+        assert abs(got["cost"] - run["cost"]) <= arguments["ftol"] * run["cost"]
+        assert abs(got["values"][0] - run["x"][0]) <= arguments["xtol"] * run["x"][0]
+    assert answer["cost"] == min(run["cost"] for run in answer["runs"])
+    with pytest.raises(fitproblem.FitProblemError, match="'method'"):
+        fitproblem.build(
+            document, _models(record), fit={"seed": 1, "arguments": {"method": "lm"}}
+        )

@@ -51,6 +51,7 @@ from sbmlsim_core._core import (
     Runtime,
     fitproblem_build,
     fitproblem_plans,
+    fitproblem_starts,
 )
 from sbmlsim_core.scan import request_text
 
@@ -59,9 +60,11 @@ __all__ = [
     "FitModel",
     "FitProblemError",
     "build",
+    "fit",
     "loaded_models",
     "plans",
     "problem",
+    "starts",
 ]
 
 #: A model of a document: its SBML, or its SBML and its compiled or loaded model.
@@ -142,15 +145,22 @@ def build(
     document: Mapping[str, Any] | str,
     models: Mapping[str, ModelOf],
     *,
-    optimizer: bool = False,
+    fit: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The requests `fit/1` of a document `fitproblem/1` (a mapping or its JSON text).
 
-    `optimizer=True` lifts the refusals which are matters of the optimizer of a fit (the loss
-    function of least squares and a bound which is not finite), for a host which evaluates the
-    residuals of such a problem: the residuals of the request are the ones before the loss,
-    which the host applies itself (sbmlsim's `apply_loss_function`); the request carries the
-    loss as `loss`, and the fit of the engine refuses such a request.
+    The loss function of the settings is carried by the request as `loss`, which the fit of
+    the engine applies to the residuals of the curves, and a bound which is not finite is a
+    bound of the request.
+
+    `fit` is a fit of the document as sbmlsim runs it, whose optimizer and starts the request
+    of the cost carries: `seed` (required), `algorithm` (`"LEAST_SQUARE"`, the default, or
+    `"DIFFERENTIAL_EVOLUTION"`), `size` (the runs, 5), `sampling` of the starts
+    (`"LOGUNIFORM_LHS"`, the default, `"LOGUNIFORM"`, `"UNIFORM"`, `"UNIFORM_LHS"` or
+    `"START"`), `min_bound` (`1e-10`), `max_seconds` of a run and the `arguments` of scipy's
+    `least_squares` or `differential_evolution` by their names, with the defaults of sbmlsim
+    (see the page Fitting of the documentation); an argument the engine does not run is
+    refused by its name.
 
     Returns `{"cost": ..., "evaluation": ..., "evaluation_error": ...}`, see the module;
     every number of a request is a float, an infinite noise the float `inf`. `evaluation` is
@@ -160,12 +170,57 @@ def build(
     `host`, whose values the host answers (`problem(..., observe=)`). Raises
     `FitProblemError` for a document which cannot be planned.
     """
-    built = fitproblem_build(_text(document), dict(models), optimizer)
+    options = None if fit is None else json.dumps(dict(fit))
+    built = fitproblem_build(_text(document), dict(models), options)
     for name in ("cost", "evaluation"):
         planned = built[name]
         if planned is not None:
             planned["request"] = _floats(planned["request"])
     return built
+
+
+def starts(
+    document: Mapping[str, Any] | str,
+    *,
+    size: int,
+    seed: int,
+    sampling: str = "LOGUNIFORM_LHS",
+    min_bound: float = 1e-10,
+) -> list[list[float]]:
+    """The start values of `size` runs of a fit of a document, one row per run.
+
+    sbmlsim's `create_samples` on the designs of sbmlsim-core, so a seed gives the starts of
+    sbmlsim bit for bit: the values of the parameters in their units, in the order of the
+    parameters of the document.
+    """
+    return fitproblem_starts(_text(document), size, sampling, seed, min_bound)
+
+
+def fit(
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    *,
+    seed: int,
+    runtime: Runtime | None = None,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    on_run: Callable[[int, dict[str, Any]], None] | None = None,
+    **options: Any,
+) -> dict[str, Any]:
+    """Fits a document in the engine: its request of the cost with the fit of `options`.
+
+    The request is `build(document, models, fit={"seed": seed, **options})["cost"]`, its runs
+    from the starts of the seed, and the answer the one of `sbmlsim_core.fit_models`: the best
+    run, every run in `runs` in the order of its start.
+    """
+    planned = build(document, models, fit={"seed": seed, **options})["cost"]
+    return sbmlsim_core.fit_models(
+        loaded_models(planned, runtime),
+        planned["request"],
+        threads=threads,
+        on_run=on_run,
+        observe=observe,
+    )
 
 
 def plans(

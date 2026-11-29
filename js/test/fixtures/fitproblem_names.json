@@ -5,15 +5,16 @@
     "FitModel": "compileFitModel",
     "FitProblemError": "FitProblemError",
     "build": "build",
+    "fit": "fit",
     "loaded_models": null,
     "plans": "plans",
-    "problem": null
+    "problem": null,
+    "starts": null
   },
   "absent": {
     "loaded_models": "a page loads the model of a fit with `compileFitModel` and the runtime of `loader.mjs`, whose instances are its own",
-    "problem": "the residuals of a request in a page are simulated by the instances of `loader.mjs` of the models of `compileFitModel`; a problem of the engine with its batch runs natively, and a page fits a request with `fit`, whose optimizer asks the page for its simulations"
+    "problem": "the residuals of a request in a page are simulated by the instances of `loader.mjs` of the models of `compileFitModel`; a problem of the engine with its batch runs natively, and a page fits a request with `fit`, whose optimizer asks the page for its simulations",
+    "starts": "the starts of a fit of a page are the ones `build(..., {fit})` writes into the request of the cost, whose `fit` runs from them"
   },
-  "javascript": {
-    "fit": "the fit of a request ask/tell, its optimizer in `compiler.wasm` and its simulations and observables of the host in the page; python fits a request natively (`sbmlsim_core.fit_models`, `fitproblem.problem`)"
-  }
+  "javascript": {}
 }

@@ -87,6 +87,50 @@ impl FitModelPy {
     }
 }
 
+/// The options of a fit of the JSON text of a dict.
+fn fit_options(text: &str) -> PyResult<sbmlsim_fitproblem::FitOptions> {
+    serde_json::from_str(text).map_err(|error| {
+        fitproblem_error(FitProblemError::new(
+            sbmlsim_fitproblem::ErrorKind::Document,
+            format!("The options of the fit are none of a fit of a document: {error}"),
+        ))
+    })
+}
+
+/// The start values of `size` runs of a document, `create_samples` of sbmlsim: the rows, one
+/// per run, of the values of the parameters in their units.
+///
+/// Raises `FitProblemError` for a sampling sbmlsim refuses.
+#[pyfunction]
+#[pyo3(signature = (document, size, sampling, seed, min_bound))]
+pub(crate) fn fitproblem_starts(
+    document: &str,
+    size: usize,
+    sampling: &str,
+    seed: u64,
+    min_bound: f64,
+) -> PyResult<Vec<Vec<f64>>> {
+    let document = document_of(document)?;
+    let sampling: sbmlsim_fitproblem::Sampling =
+        serde_json::from_value(serde_json::Value::String(sampling.to_string())).map_err(|_| {
+            fitproblem_error(FitProblemError::new(
+                sbmlsim_fitproblem::ErrorKind::Document,
+                format!(
+                    "The sampling '{sampling}' is none of LOGUNIFORM, UNIFORM, \
+                         LOGUNIFORM_LHS, UNIFORM_LHS and START."
+                ),
+            ))
+        })?;
+    sbmlsim_fitproblem::create_samples(
+        &sbmlsim_fitproblem::start_parameters(&document),
+        size,
+        sampling,
+        seed,
+        min_bound,
+    )
+    .map_err(fitproblem_error)
+}
+
 /// The document of the JSON text of a dict.
 fn document_of(document: &str) -> PyResult<FitProblem> {
     FitProblem::from_json(document).map_err(fitproblem_error)
@@ -191,21 +235,25 @@ fn planned_dict<'py>(py: Python<'py>, planned: Planned) -> PyResult<Bound<'py, P
 /// `rows` (the position in the residual vector of every row of the request), `mappings` (the
 /// `mapping`, `start` and `measurements` of every mapping of the residual vector), `priors`
 /// (the number of the rows of the priors, the last ones) and `models` (the `FitModel` of every
-/// model by its id).
+/// model by its id). `fit`, the JSON text of the options of a fit of the document
+/// (`sbmlsim_fitproblem::FitOptions`), gives the request of the cost the optimizer and the
+/// starts of that fit.
 ///
 /// Raises `FitProblemError` for a document which cannot be planned, the gaps of a problem the
-/// engine does not fit among them.
+/// engine does not fit among them, and for options of a fit it does not run.
 #[pyfunction]
-#[pyo3(signature = (document, models, optimizer=false))]
+#[pyo3(signature = (document, models, fit=None))]
 pub(crate) fn fitproblem_build<'py>(
     py: Python<'py>,
     document: &str,
     models: &Bound<'py, PyDict>,
-    optimizer: bool,
+    fit: Option<&str>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let document = document_of(document)?;
     let models = models_of(py, models)?;
-    let options = sbmlsim_fitproblem::Options { optimizer };
+    let options = sbmlsim_fitproblem::Options {
+        fit: fit.map(fit_options).transpose()?,
+    };
     let built = py
         .detach(|| sbmlsim_fitproblem::build_with(&document, &models, &options))
         .map_err(fitproblem_error)?;

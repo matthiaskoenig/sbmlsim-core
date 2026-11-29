@@ -12,16 +12,13 @@ use serde_json::Value;
 pub mod engine;
 
 /// What becomes of a case: a problem sbmlsim 0.57 fitted in the engine, a gap of sbmlsim 0.57
-/// the planner closes (its residuals are the ones python computed), one it refuses with an
-/// error naming the feature, by the codes of its gaps, or one whose refusal is a matter of the
-/// optimizer, whose residuals the planner builds when the refusal is lifted (with the codes it
-/// is refused by otherwise).
+/// the planner closes (its residuals are the ones python computed), or one it refuses with an
+/// error naming the feature, by the codes of its gaps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fate {
     Engine,
     Closed,
     Refused(Vec<String>),
-    Optimizer(Vec<String>),
 }
 
 /// The fates of the gaps, `js/test/fixtures/fitproblem_fates.json`, which the tests of python
@@ -56,9 +53,6 @@ pub fn fate(name: &str) -> Fate {
     }
     if let Some(codes_of) = fates["refused"].get(name) {
         return Fate::Refused(codes(codes_of));
-    }
-    if let Some(codes_of) = fates["optimizer"].get(name) {
-        return Fate::Optimizer(codes(codes_of));
     }
     assert!(!name.starts_with("gap_"), "the case {name} has no fate");
     Fate::Engine

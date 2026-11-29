@@ -2,14 +2,15 @@
 //! (the planner builds its request, whose residuals are python's, `residuals.rs`, and whose
 //! jacobian agrees with the central differences python recorded within their error), refused
 //! with an error which names the feature (a problem whose residuals in sbmlsim are degenerate
-//! or an error), or refused as a matter of the optimizer (the loss function, a bound which is
-//! not finite), whose residuals the planner builds when the refusal is lifted.
+//! or an error). The loss function and a bound which is not finite are closed as well: the
+//! request carries them and the fit of the engine applies the loss to the residuals of its
+//! curves and searches the bound.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod support;
 
-use sbmlsim_fitproblem::{ErrorKind, Options, build, build_with};
+use sbmlsim_fitproblem::{ErrorKind, build, loss};
 use support::{Case, Fate, cases, fate};
 
 fn check(name: &str) -> Result<(), String> {
@@ -23,7 +24,7 @@ fn check(name: &str) -> Result<(), String> {
                 .map(|_| ())
                 .map_err(|e| format!("refused: {}", e.message));
         }
-        Fate::Refused(codes) | Fate::Optimizer(codes) => codes,
+        Fate::Refused(codes) => codes,
     };
     let err = built.err().ok_or("a refused case is built")?;
     if err.kind != ErrorKind::Gap {
@@ -341,58 +342,6 @@ fn the_jacobian_of_a_closed_gap_is_the_one_python_recorded() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-/// The residuals of a case of the optimizer with its refusal lifted, through the loss of its
-/// settings, against the ones python computed at both points.
-fn lifted(name: &str) -> Result<usize, String> {
-    use support::engine::{close, point_of, residuals};
-    let case = Case::read(name);
-    let document = case.document();
-    let built = build_with(&document, &case.models(), &Options { optimizer: true })
-        .map_err(|e| e.message)?;
-    let mut found = Vec::new();
-    let mut compared = 0;
-    for (p, point) in case.problem()["points"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .enumerate()
-    {
-        let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
-        let want: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
-        let got = residuals(&built.cost, &point_of(&document, &x))?;
-        for (r, &row) in built.cost.rows.iter().enumerate() {
-            // the engine applies the loss of the request itself
-            let got = got[r];
-            compared += 1;
-            if !close(got, want[row]) {
-                found.push(format!("point {p} row {r}: {got} != {}", want[row]));
-            }
-        }
-    }
-    if found.is_empty() {
-        Ok(compared)
-    } else {
-        found.truncate(8);
-        Err(found.join("\n  "))
-    }
-}
-
-#[test]
-fn the_residuals_of_a_refusal_of_the_optimizer_lifted_are_the_ones_of_sbmlsim() {
-    let mut failed = Vec::new();
-    for name in cases() {
-        if !matches!(fate(&name), Fate::Optimizer(_)) {
-            continue;
-        }
-        match lifted(&name) {
-            Ok(0) => failed.push(format!("{name}: no residual compared")),
-            Ok(_) => {}
-            Err(err) => failed.push(format!("{name}: {err}")),
-        }
-    }
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
-}
-
 #[test]
 fn a_parameter_of_other_targets_in_two_simulations_is_refused() {
     // the engine sets one entity per parameter in every condition: a parameter which writes
@@ -444,21 +393,34 @@ fn a_correlated_prior_of_a_unit_factor_is_refused() {
 }
 
 #[test]
-fn a_lifted_loss_is_carried_by_the_request_and_applied_by_the_fit_of_the_engine() {
+fn a_loss_is_carried_by_the_request_and_applied_by_the_fit_of_the_engine() {
     use support::engine::{close, loaded, point_of, residuals};
     let case = Case::read("gap_loss_function");
     let document = case.document();
-    let lifted = Options { optimizer: true };
-    let built = build_with(&document, &case.models(), &lifted).unwrap();
+    let built = build(&document, &case.models()).unwrap();
     assert_eq!(built.cost.request.loss.as_deref(), Some("soft_l1"));
-    // the residuals of the engine are the ones through the loss, sbmlsim's
+    // the residuals of the engine are the ones through the loss, sbmlsim's, and the loss of
+    // the crate is the one of the engine
     let point = &case.problem()["points"][0];
     let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
     let want: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
     let got = residuals(&built.cost, &point_of(&document, &x)).unwrap();
     for (r, &row) in built.cost.rows.iter().enumerate() {
-        assert!(close(got[r], want[row]), "row {r}: {} != {}", got[r], want[row]);
+        assert!(
+            close(got[r], want[row]),
+            "row {r}: {} != {}",
+            got[r],
+            want[row]
+        );
     }
+    let mut linear = document.clone();
+    linear.settings.loss_function = sbmlsim_fitproblem::document::Loss::Linear;
+    let before = build(&linear, &case.models()).unwrap();
+    let raw = residuals(&before.cost, &point_of(&linear, &x)).unwrap();
+    for (through, raw) in got.iter().zip(&raw) {
+        assert_eq!(*through, loss(document.settings.loss_function, *raw));
+    }
+    // and the fit of the engine runs such a request
     let mut request = built.cost.request.clone();
     request.optimizer.max_iterations = 2;
     let answer = sbmlsim_fit::fit_models(
@@ -469,21 +431,25 @@ fn a_lifted_loss_is_carried_by_the_request_and_applied_by_the_fit_of_the_engine(
     )
     .unwrap();
     let cost = 0.5 * answer.residuals.iter().map(|r| r * r).sum::<f64>();
-    assert!((answer.cost - cost).abs() <= 1e-12 * cost, "{} {cost}", answer.cost);
+    assert!(
+        (answer.cost - cost).abs() <= 1e-12 * cost,
+        "{} {cost}",
+        answer.cost
+    );
     // a bound which is not finite carries no loss
     let case = Case::read("gap_parameter_bounds");
-    let built = build_with(&case.document(), &case.models(), &lifted).unwrap();
+    let built = build(&case.document(), &case.models()).unwrap();
     assert_eq!(built.cost.request.loss, None);
 }
 
 #[test]
-fn a_lifted_bound_keeps_the_refusal_of_a_logarithmic_scale() {
+fn an_infinite_bound_keeps_the_refusal_of_a_logarithmic_scale() {
     let case = Case::read("gap_parameter_bounds");
     let mut document = case.document();
     document.parameters[0].lower = f64::NEG_INFINITY;
     document.parameters[0].upper = 1.0;
     document.parameters[0].scale = sbmlsim_fit::Scale::Log10;
-    let err = build_with(&document, &case.models(), &Options { optimizer: true }).unwrap_err();
+    let err = build(&document, &case.models()).unwrap_err();
     assert!(
         err.gaps
             .iter()
@@ -654,4 +620,70 @@ fn an_interpolation_outside_of_its_column_fails_its_curve() {
     );
     let outside = problem.residuals(&[0.01]).unwrap();
     assert!(outside.iter().all(|r| *r == FAILED_RESIDUAL), "{outside:?}");
+}
+
+#[test]
+fn a_generation_of_an_evolution_asks_its_host_once() {
+    // a generation of a differential evolution is one batch: the host simulates every member
+    // of it and answers the observables of the host of all of them in one round, and the fit
+    // is the one of the native problem whose function of the host answers them, to the bit
+    use sbmlsim_fit::{Algorithm, Ask, Asking, Evolution, JacobianChoice, Settings};
+    use support::engine::{loaded, observe, problem};
+    let case = Case::read("gap_observable_custom");
+    let built = build(&case.document(), &case.models()).unwrap();
+    let members = 6;
+    let settings = Settings {
+        algorithm: Algorithm::DifferentialEvolution(Evolution {
+            seed: 3,
+            population: Some(members),
+            polish: false,
+            ..Evolution::default()
+        }),
+        max_iterations: 3,
+        ..Settings::default()
+    };
+    let native = problem(&built.cost, JacobianChoice::Auto).unwrap();
+    let want = native.optimize(&settings).unwrap();
+    let request = built.cost.request.clone();
+    let models = loaded(&built.cost);
+    let ids: Vec<String> = models.iter().map(|(id, _)| id.clone()).collect();
+    let opening =
+        sbmlsim_fit::Opening::new(sbmlsim_fit::definition(&request).unwrap(), &ids).unwrap();
+    let conditions = opening.simulations().len();
+    let mut asking = Asking::open(opening, settings, Vec::new());
+    let mut questions = Vec::new();
+    let got = loop {
+        match asking.ask().unwrap() {
+            Ask::Simulate(simulations) => {
+                let results = simulations
+                    .iter()
+                    .map(|simulation| {
+                        models[simulation.model]
+                            .1
+                            .instantiate_native()
+                            .unwrap()
+                            .simulate(&simulation.request)
+                    })
+                    .collect();
+                asking.tell(results).unwrap();
+            }
+            Ask::Observe(question) => {
+                questions.push(question.points.len());
+                asking.tell_observed(observe(&question).unwrap()).unwrap();
+            }
+            Ask::Done(fit) => break fit,
+        }
+    };
+    // the population and every one of its three generations, a round of the host each, and
+    // the residuals of the best member
+    assert_eq!(questions.len(), 5, "{questions:?}");
+    assert!(
+        questions[..4]
+            .iter()
+            .all(|&points| points <= members * conditions && points > conditions),
+        "{questions:?}"
+    );
+    assert_eq!(got.x, want.x);
+    assert_eq!(got.cost.to_bits(), want.cost.to_bits());
+    assert_eq!(got.residuals, want.residuals);
 }

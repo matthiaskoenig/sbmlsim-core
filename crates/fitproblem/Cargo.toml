@@ -25,6 +25,9 @@ sbmlsim-petab = { path = "../petab", default-features = false }
 sbmlsim-compiler = { path = "../compiler" }
 # the sizes of the arrays a document asks for, refused as numpy refuses them
 sbmlsim-stats = { path = "../stats" }
+# the designs `random` and `lhs` of `design/1`, which draw the start values of the runs of a
+# fit as sbmlsim draws them
+sbmlsim-sampling = { path = "../sampling" }
 # every transcendental function, the same bits on every target
 libm = "0.2"
 serde.workspace = true

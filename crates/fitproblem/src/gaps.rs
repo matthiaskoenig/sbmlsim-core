@@ -16,7 +16,7 @@ use sbmlsim_scan::{Assigned, CompiledFormula, ModelInfo, Plan};
 use sbmlsim_stats::python::{python_repr, python_str_list};
 
 use crate::conditions::evaluated_plan;
-use crate::document::{FitProblem, Kind, Loss, Objective, PlaceholderValue, Residual};
+use crate::document::{FitProblem, Kind, Objective, PlaceholderValue, Residual};
 use crate::entities::{Entities, Symbols, add_observable};
 use crate::error::Gap;
 use crate::kept::kept_group;
@@ -91,29 +91,11 @@ impl Inputs<'_> {
 }
 
 /// The gaps of a problem, empty for a problem the engine fits, see the module.
-pub(crate) fn gaps_of(inputs: &Inputs<'_>, options: &crate::Options) -> Vec<Gap> {
+pub(crate) fn gaps_of(inputs: &Inputs<'_>) -> Vec<Gap> {
     let document = inputs.document;
     let objective = objective_gaps(inputs);
     if !objective.is_empty() {
         return objective;
-    }
-    if document.settings.objective == Objective::LeastSquares {
-        let settings = &document.settings;
-        if settings.loss_function != Loss::Linear && !options.optimizer {
-            let name = match settings.loss_function {
-                Loss::SoftL1 => "soft_l1",
-                Loss::Cauchy => "cauchy",
-                Loss::Arctan => "arctan",
-                Loss::Linear => "linear",
-            };
-            return vec![Gap::new(
-                "loss_function",
-                format!(
-                    "the residuals of the fit go through the loss function '{name}', which the \
-                     engine does not apply"
-                ),
-            )];
-        }
     }
     let mut gaps = Vec::new();
     for parameter in &document.parameters {
@@ -128,7 +110,7 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>, options: &crate::Options) -> Vec<Gap>
         }
     }
     gaps.extend(target_gaps(inputs));
-    gaps.extend(bound_gaps(inputs, options));
+    gaps.extend(bound_gaps(inputs));
     gaps.extend(value_gaps(inputs));
     for g in 0..document.groups.len() {
         let training = inputs.group_training(g);
@@ -335,24 +317,16 @@ fn target_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
 }
 
 /// The gaps of the bounds, sbmlsim's `_gaps_of_the_bounds`.
-fn bound_gaps(inputs: &Inputs<'_>, options: &crate::Options) -> Vec<Gap> {
+fn bound_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
     let factors = inputs.factors();
     let mut gaps = Vec::new();
     for (k, parameter) in inputs.document.parameters.iter().enumerate() {
         let lower = parameter.lower * factors[k];
         let upper = parameter.upper * factors[k];
         let bounds = format!("[{}, {}]", number(lower), number(upper));
-        let lifted = options.optimizer && !lower.is_nan() && !upper.is_nan() && lower < upper;
-        if (!lower.is_finite() || !upper.is_finite()) && !lifted {
-            gaps.push(Gap::new(
-                "parameter",
-                format!(
-                    "the parameter '{}' has the bounds {bounds}, and an optimizer of the engine \
-                     searches between finite bounds",
-                    parameter.id
-                ),
-            ));
-        } else if lower >= upper {
+        // a bound which is not finite is a bound of the request, which a trust region searches
+        // and a differential evolution refuses
+        if lower.is_nan() || upper.is_nan() || lower >= upper {
             gaps.push(Gap::new(
                 "parameter",
                 format!(

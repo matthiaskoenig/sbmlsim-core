@@ -40,8 +40,14 @@
 //!
 //! What still cannot be expressed is refused by the code of its gap in the words of sbmlsim
 //! ([`ErrorKind::Gap`]); nothing is fitted with other residuals than the ones of sbmlsim. The
-//! loss function and a bound which is not finite are refusals of the optimizer, which
-//! [`build_with`] lifts for a host which evaluates the residuals ([`loss`] applies the loss).
+//! loss function of the settings is carried by the request as `loss`, which the fit of the
+//! engine applies to the residuals of its curves ([`loss`] applies it to a residual), and a
+//! bound which is not finite is a bound of the request, which a trust region searches.
+//!
+//! A fit of the document is [`build_with`] of [`Options::fit`]: the request carries the
+//! optimizer of the arguments of scipy sbmlsim gives it and the start values of a seed of the
+//! sampling of sbmlsim ([`fit_run`], [`create_samples`]), so the engine fits the document from
+//! the starts sbmlsim draws.
 //!
 //! The arrays the planner makes are of the sizes of the document, which is in memory already,
 //! or of fixed sizes (the grids of 2001 points of a prior, the padded probe of a PK batch), so
@@ -63,9 +69,11 @@ mod kept;
 mod linear;
 pub mod names;
 mod noise;
+mod optimizer;
 mod parts;
 mod plans;
 mod priors;
+mod starts;
 
 pub use build::{
     Built, FitModel, GroupPlanDocument, MappingRows, ModelInput, Options, Planned, build,
@@ -74,3 +82,8 @@ pub use build::{
 pub use document::{FITPROBLEM_CONTRACT, FitProblem};
 pub use entities::Entities;
 pub use error::{ErrorKind, FitProblemError, Gap};
+pub use optimizer::{
+    DE_POPSIZE, FitAlgorithm, FitOptions, FitRun, LEAST_SQUARES_TOLERANCE, default_diff_step,
+    default_tolerance, fit_run,
+};
+pub use starts::{MIN_BOUND, Sampling, StartParameter, create_samples, start_parameters};

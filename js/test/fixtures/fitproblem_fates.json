@@ -1,8 +1,9 @@
 {
-  "comment": "What becomes of every case of the gaps of sbmlsim 0.57 (testdata/fit/gap_*.json) in the planner of a fit: closed (its residuals are the ones of python), refused by the codes of its gaps in the words of sbmlsim, or refused as a matter of the optimizer (lifted by the option optimizer). Read by the tests of the crate, of python and of JavaScript.",
+  "comment": "What becomes of every case of the gaps of sbmlsim 0.57 (testdata/fit/gap_*.json) in the planner of a fit: closed (its residuals are the ones of python), or refused by the codes of its gaps in the words of sbmlsim. Read by the tests of the crate, of python and of JavaScript.",
   "closed": [
     "gap_change_value",
     "gap_change_value_parameter",
+    "gap_loss_function",
     "gap_objective_placeholder",
     "gap_objective_prior_cauchy",
     "gap_objective_prior_chisquare",
@@ -20,6 +21,7 @@
     "gap_observable_reduction",
     "gap_observable_two_reductions",
     "gap_observable_x",
+    "gap_parameter_bounds",
     "gap_parameter_value_change",
     "gap_parameter_value_fold",
     "gap_parameter_value_redose",
@@ -27,14 +29,6 @@
     "gap_parameter_value_steady_state_product",
     "gap_residual"
   ],
-  "optimizer": {
-    "gap_loss_function": [
-      "loss_function"
-    ],
-    "gap_parameter_bounds": [
-      "parameter"
-    ]
-  },
   "refused": {
     "gap_objective_log_measurement": [
       "objective"

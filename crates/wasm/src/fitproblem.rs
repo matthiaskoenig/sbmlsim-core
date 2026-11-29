@@ -4,7 +4,10 @@
 //! Every call takes one buffer, the UTF-8 JSON of `{"document": <the document>, "models": {<id>:
 //! {"sbml": <its SBML>, "description": <its description model/2, optional>}}}`, and writes four
 //! words to `out`: the first buffer and the second one. A model without a description is
-//! compiled to plan the document.
+//! compiled to plan the document. `fitproblem_build` takes the fit of the document as `fit`
+//! (`sbmlsim_fitproblem::FitOptions`: `algorithm`, `size`, `seed`, `sampling`, `min_bound`,
+//! `max_seconds` and the `arguments` of scipy), whose optimizer and starts the request of the
+//! cost carries.
 //!
 //! - `fitproblem_build`: 1 and the JSON `{"cost": ..., "evaluation": ..., "evaluation_error":
 //!   ...}` (`evaluation` `null` and `evaluation_error` `{"kind", "message"}` where a validation
@@ -83,9 +86,10 @@ struct Input {
     request: Option<String>,
     #[serde(default)]
     model: Option<String>,
-    /// Whether the refusals of the optimizer are lifted, see `sbmlsim_fitproblem::Options`.
+    /// The fit of the document, whose optimizer and starts the request of the cost carries,
+    /// see `sbmlsim_fitproblem::Options`.
     #[serde(default)]
-    optimizer: bool,
+    fit: Option<sbmlsim_fitproblem::FitOptions>,
 }
 
 /// An error of a call as its JSON.
@@ -168,9 +172,7 @@ fn planned_json(planned: &Planned) -> Result<Value, String> {
 /// The JSON of the error, see the module.
 pub fn build(input: &[u8]) -> Result<String, String> {
     let (input, document, models) = read(input)?;
-    let options = sbmlsim_fitproblem::Options {
-        optimizer: input.optimizer,
-    };
+    let options = sbmlsim_fitproblem::Options { fit: input.fit };
     let built = sbmlsim_fitproblem::build_with(&document, &models, &options).map_err(of_error)?;
     let (evaluation, evaluation_error) = match &built.evaluation {
         Ok(evaluation) => (planned_json(evaluation)?, Value::Null),

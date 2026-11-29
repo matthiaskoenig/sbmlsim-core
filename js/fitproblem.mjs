@@ -77,16 +77,18 @@ function inputText(document, models, extra = {}) {
  *
  * @param {object|string} document the document `fitproblem/1` or its JSON text
  * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
- * @param {{compiler: {exports: object}, optimizer?: boolean}} options the compiler of
- *   `compile.mjs`, and whether the refusals which are matters of the optimizer (a loss function,
- *   a bound which is not finite) are lifted, for a host which evaluates the residuals of such a
- *   problem: the residuals of the request are the ones before the loss, which the request
- *   carries as `loss` and the fit of the engine refuses
+ * @param {{compiler: {exports: object}, fit?: object}} options the compiler of `compile.mjs`,
+ *   and a fit of the document as sbmlsim runs it, whose optimizer and starts the request of the
+ *   cost carries: `{seed, algorithm?, size?, sampling?, min_bound?, max_seconds?, arguments?}`,
+ *   `algorithm` `"LEAST_SQUARE"` (the default) or `"DIFFERENTIAL_EVOLUTION"`, `size` the runs (5),
+ *   `sampling` of the starts (`"LOGUNIFORM_LHS"`, ...) and `arguments` the ones of scipy by their
+ *   names, with the defaults of sbmlsim; the loss function of the settings is carried by the
+ *   request as `loss`, which the fit applies to the residuals of its curves
  * @returns {{cost: object, evaluation: object|null, evaluation_error: object|null}} see the module
- * @throws {FitProblemError} for a document which cannot be planned
+ * @throws {FitProblemError} for a document which cannot be planned, or a fit it does not run
  */
-export function build(document, models, { compiler, optimizer } = {}) {
-  const input = inputText(document, models, { optimizer: optimizer ? true : undefined });
+export function build(document, models, { compiler, fit } = {}) {
+  const input = inputText(document, models, { fit });
   return JSON.parse(callJson(compiler, "fitproblem_build", input, fail).text);
 }
 
@@ -165,7 +167,10 @@ function fitNumber(value) {
  * points: [{index, time, columns}], scalars}`, answered by `{values: {id: [value of every
  * point]}, errors: [{observable, index, message}]}`; a point of an error fails its curve. The
  * core runs no function of the host itself, and a request without curves of the host never
- * calls `observe`.
+ * calls `observe`. The fit runs from every start of the request (from the start of its
+ * parameters without), one after the other, with the optimizer and the loss of the request, and
+ * gives the best run, the first of the lowest cost, with every run in `runs`; a request with an
+ * `identifiability` is refused, which the fit of a page does not compute.
  *
  * @param {object} request the request `fit/1`, e.g. `build(...).cost.request`
  * @param {{compiler: {exports: object}, simulate: Function, observe?: Function,
@@ -173,8 +178,9 @@ function fitNumber(value) {
  *   the ids of the models in the order of the indices of the simulations (`["model"]` for a fit
  *   of one model) and a signal which stops the fit at its next step
  * @returns {Promise<{x: number[], cost: number, residuals: number[], iterations: number,
- *   evaluations: number, jacobians: number, status: string}>} the fit, `x` the values of the
- *   parameters
+ *   evaluations: number, jacobians: number, status: string, runs: object[]}>} the fit, `x` the
+ *   values of the parameters, and every run of it (`x`, `cost`, `iterations`, `evaluations`,
+ *   `jacobians`, `status`) in the order of its start
  * @throws {FitProblemError} of the kind `fit` for a request the fit refuses or a host which
  *   answers what it was not asked
  */
@@ -194,6 +200,7 @@ export async function fit(request, { compiler, simulate, observe, models = ["mod
           x: done.x.map(fitNumber),
           cost: fitNumber(done.cost),
           residuals: done.residuals.map(fitNumber),
+          runs: done.runs.map((run) => ({ ...run, x: run.x.map(fitNumber), cost: fitNumber(run.cost) })),
         };
       }
       if (answer.observe !== undefined) {

@@ -106,12 +106,12 @@ for (const name of CASES) {
     if (problem.request === null) {
       // a gap of sbmlsim 0.57 by its fate (`fixtures/fitproblem_fates.json`): closed, whose
       // residuals the tests of the crate compare, or refused by the codes of its gaps in the
-      // words of sbmlsim, a refusal of the optimizer lifted by `optimizer`
+      // words of sbmlsim
       if (FATES.closed.includes(name)) {
         build(problem.problem, models(fixture), options);
         return;
       }
-      const codes = FATES.refused[name] ?? FATES.optimizer[name];
+      const codes = FATES.refused[name];
       assert.ok(codes, `the case ${name} has no fate`);
       const recorded = problem.gaps.map((g) => JSON.stringify([g.code, g.message]));
       assert.throws(
@@ -127,7 +127,6 @@ for (const name of CASES) {
           return true;
         },
       );
-      if (FATES.optimizer[name]) build(problem.problem, models(fixture), { ...options, optimizer: true });
       return;
     }
     const built = build(problem.problem, models(fixture), options);
@@ -225,12 +224,51 @@ test("every name of python is an export of the module or has the reason it is no
   assert.deepEqual(Object.keys(absent).sort(), none.sort());
 });
 
-test("a refusal of the optimizer is lifted for the residuals", async () => {
-  const fixture = record("gap_parameter_bounds");
+test("a bound which is not finite and a loss are carried by the request", async () => {
   const options = { compiler: await compiler() };
-  assert.throws(() => build(fixture.problem.problem, models(fixture), options), FitProblemError);
-  const built = build(fixture.problem.problem, models(fixture), { ...options, optimizer: true });
+  const bounds = record("gap_parameter_bounds");
+  const built = build(bounds.problem.problem, models(bounds), options);
   assert.equal(built.cost.request.parameters[0].upper, "inf");
+  const loss = record("gap_loss_function");
+  assert.equal(build(loss.problem.problem, models(loss), options).cost.request.loss, "soft_l1");
+});
+
+test("a fit of a document from the starts of a seed is the one of scipy", async () => {
+  // the starts of the seed are the ones sbmlsim drew, bit for bit, and the fit of the page from
+  // them, the trust region of scipy in compiler.wasm, finds the optimum of scipy within the
+  // tolerances it ran with
+  const fixture = record("toy_decay");
+  const recorded = fixture.fits[0];
+  const given = models(fixture);
+  const options = { compiler: await compiler() };
+  const arguments_ = recorded.runs[0].arguments;
+  const built = build(fixture.problem.problem, given, {
+    ...options,
+    fit: { seed: recorded.seed, size: recorded.runs.length, arguments: arguments_ },
+  });
+  const request = built.cost.request;
+  assert.deepEqual(
+    request.starts,
+    recorded.runs.map((run) => run.start),
+  );
+  assert.equal(request.optimizer.diff_step, arguments_.diff_step);
+  const fitModel = compileFitModel(fixture.problem.problem, given, options);
+  const runtime = await loaderRuntime();
+  const instance = await runtime.instantiate(fitModel.wasm, fitModel.description);
+  const simulate = async (simulations) => simulations.map(({ request: r }) => instance.simulate(r));
+  const done = await fit(request, { ...options, simulate });
+  assert.equal(done.runs.length, recorded.runs.length);
+  recorded.runs.forEach((run, k) => {
+    const got = done.runs[k];
+    assert.ok(Math.abs(got.cost - run.cost) <= arguments_.ftol * run.cost, `run ${k}: ${got.cost}`);
+    assert.ok(Math.abs(got.x[0] - run.x[0]) <= arguments_.xtol * run.x[0], `run ${k}: ${got.x}`);
+  });
+  assert.equal(done.cost, Math.min(...done.runs.map((run) => run.cost)));
+  // an argument of scipy the engine does not run is refused by its name
+  assert.throws(
+    () => build(fixture.problem.problem, given, { ...options, fit: { seed: 1, arguments: { method: "lm" } } }),
+    (error) => error instanceof FitProblemError && /'method'/.test(error.message),
+  );
 });
 
 /** sbmlsim's `tests.fit.test_scalar_mappings:peak_below_20_litre`, the `Custom` `peak`. */

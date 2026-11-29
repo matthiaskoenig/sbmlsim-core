@@ -134,14 +134,19 @@ def fitproblem_build(
     models: Mapping[
         str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
     ],
-    optimizer: bool = False,
+    fit: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The requests `fit/1` of the cost and of the evaluation of the JSON text of a document.
 
-    A number of a request which is not finite is the text JSON writes it as. `optimizer`
-    lifts the refusals which are matters of the optimizer (a loss function, a bound which is
-    not finite).
+    A number of a request which is not finite is the text JSON writes it as. `fit`, the JSON
+    text of the options of a fit of the document, gives the request of the cost its optimizer
+    and its starts.
     """
+
+def fitproblem_starts(
+    document: str, size: int, sampling: str, seed: int, min_bound: float
+) -> list[list[float]]:
+    """The start values of `size` runs of the JSON text of a document, one row per run."""
 
 def fitproblem_plans(
     document: str,
