@@ -118,13 +118,13 @@ jobs:
         run: |
           export SBMLSIM_CORE_WASM_DIR="$GITHUB_WORKSPACE/runtime"
           uvx --from "$MATURIN" maturin build --release --locked ${{ matrix.args }} --out dist
-      - name: The wheel is abi3 for python 3.12
+      - name: The wheel is abi3 for python 3.14
         run: |
           ls dist
           test "$(ls dist/*.whl | wc -l)" -eq 1
-          test -n "$(ls dist/sbmlsim_core-*-cp312-abi3-*.whl)"
+          test -n "$(ls dist/sbmlsim_core-*-cp314-abi3-*.whl)"
       - name: The tests and the type check against the installed wheel, on python 3.14 and 3.15
-        # the wheel is cp312-abi3, one build for every later python; the tests hold it on the
+        # the wheel is cp314-abi3, one build for every later python; the tests hold it on the
         # current python and the next one
         run: |
           if [ "$RUNNER_OS" = Windows ]; then bin=Scripts; else bin=bin; fi
