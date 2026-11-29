@@ -58,18 +58,18 @@ pub(crate) enum Status {
     Failed,
 }
 
-/// The statuses of a fit whose optimizer converged, scipy's `success`: the trust region at its
-/// `gtol`, `ftol`, `xtol` or both of the latter, and a differential evolution whose population
-/// converged. The status of a run is always one name, of an evolution the one of its
-/// population, and the status of its polish a field of its own (`polish_status`). The one
-/// vocabulary of the statuses a host reads, the `CONVERGED` of sbmlsim's `fit_core` among
-/// them.
 /// The status of a run of a fit which failed with an error of its own (of its optimizer, of a
 /// simulation which failed otherwise than its integration, of a function of the host), see
 /// `fit_reporting_runs` and [`crate::Asking::messages`]: a status which is no convergence, whose
 /// run carries the error as its message.
 pub const FAILED_RUN: &str = "Failed";
 
+/// The statuses of a fit whose optimizer converged, scipy's `success`: the trust region at its
+/// `gtol`, `ftol`, `xtol` or both of the latter, and a differential evolution whose population
+/// converged. The status of a run is always one name, of an evolution the one of its
+/// population, and the status of its polish a field of its own (`polish_status`). The one
+/// vocabulary of the statuses a host reads, the `CONVERGED` of sbmlsim's `fit_core` among
+/// them.
 pub const CONVERGED: [&str; 5] = [
     "SolverConverged",
     "RelativeCostTolerance",

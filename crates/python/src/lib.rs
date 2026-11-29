@@ -113,6 +113,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("FIT_REDUCTIONS", sbmlsim_fit::REDUCTIONS.to_vec())?;
     m.add("FIT_FIELDS", sbmlsim_fit::FIELDS.to_vec())?;
     m.add("FIT_CONVERGED", sbmlsim_fit::CONVERGED.to_vec())?;
+    m.add("FIT_FAILED_RUN", sbmlsim_fit::FAILED_RUN)?;
     m.add("FIGURE_CONTRACT", sbmlsim_plot::FIGURE_CONTRACT)?;
     m.add("COLOR_SCALES", sbmlsim_plot::COLOR_SCALES.to_vec())?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

@@ -805,13 +805,13 @@ def test_a_run_whose_host_raises_fails_alone() -> None:
     )
     assert sorted(reported) == [0, 1, 2]
     failed = answer["runs"][0]
-    assert failed["status"] == "Failed"
+    assert failed["status"] == sbmlsim_core.FIT_FAILED_RUN == "Failed"
     assert failed["cost"] == math.inf
     assert "the hook of the test raised" in failed["message"]
     assert reported[0]["status"] == "Failed"
     assert all("message" not in run for run in answer["runs"][1:])
     assert math.isfinite(answer["cost"])
-    assert "Failed" not in sbmlsim_core.FIT_CONVERGED
+    assert sbmlsim_core.FIT_FAILED_RUN not in sbmlsim_core.FIT_CONVERGED
 
 
 def test_the_curves_of_a_report_and_a_subject_of_a_document_problem() -> None:

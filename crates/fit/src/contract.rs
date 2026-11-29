@@ -537,9 +537,6 @@ fn which_of(analysis: &Identifiability, problem: &Problem) -> Result<Vec<usize>,
     Ok(which)
 }
 
-/// The starts of a fit, the values of its parameters as given and the point of the search
-/// space of every one of them; the start of the parameters themselves when the request gives
-/// none.
 /// The answer of a run which failed with an error of its own: it stays at its start, with an
 /// infinite cost and the error as its message.
 fn failed_run(
@@ -629,6 +626,9 @@ fn answer_of(start: &Start, fit: &Fit, jacobian: JacobianChoice) -> RunAnswer {
     }
 }
 
+/// The starts of a fit, the values of its parameters as given and the point of the search
+/// space of every one of them; the start of the parameters themselves when the request gives
+/// none.
 fn starts_of(request: &FitRequest, problem: &Problem) -> Result<Vec<Start>, FitError> {
     let points = problem.start_points(&request.starts)?;
     if request.starts.is_empty() {

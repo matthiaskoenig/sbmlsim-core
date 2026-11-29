@@ -543,6 +543,9 @@ pub struct Asking {
     messages: Vec<Option<String>>,
     /// The fit which the next ask answers with, once its last run failed.
     done: Option<Fit>,
+    /// The error of the host while the fit opened, before any run started, which every ask
+    /// answers with: an error of the fit, see [`Asking::fail`].
+    failed_open: Option<String>,
     /// The simulations of the last ask, which the next tell answers.
     asked: Vec<Simulation>,
     /// The values of the varying targets of each of them, as the key of its output.
@@ -629,6 +632,7 @@ impl Asking {
             runs: Vec::new(),
             messages: Vec::new(),
             done: None,
+            failed_open: None,
             asked: Vec::new(),
             asked_at: Vec::new(),
             wanted: Vec::new(),
@@ -663,10 +667,27 @@ impl Asking {
     /// Fails the run whose evaluations the host was asked for: the host could not answer them,
     /// e.g. its function of the observables raised, as a function of the host of the batch which
     /// fails fails its run. The run stays at its start with the error, the fit goes on with the
-    /// next run, and the next ask answers with the fit once it was the last one.
+    /// next run, and the next ask answers with the fit once it was the last one. An error of the
+    /// host while the fit opens, before any run started, is an error of the fit, which every
+    /// ask answers with.
     pub fn fail(&mut self, message: &str) {
-        let error = FitError::Request(format!("the host failed: {message}"));
-        self.fail_run(&error);
+        let failure = format!("the host failed: {message}");
+        if self.problem.is_none() || matches!(self.phase, Phase::Opening(_)) {
+            self.asked.clear();
+            self.asked_at.clear();
+            self.failed_open = Some(failure);
+            return;
+        }
+        self.fail_run(&FitError::Request(failure));
+    }
+
+    /// The values of the parameters a run starts from as a request gives them, the start of
+    /// the parameters for a fit of no starts, as the runs of the batch report them.
+    fn start_values(&self, problem: &Problem, index: usize) -> Vec<f64> {
+        match self.starts.get(index) {
+            Some(start) => start.clone(),
+            None => problem.parameters().iter().map(|p| p.start).collect(),
+        }
     }
 
     /// The run in progress failed with an error of its own.
@@ -680,7 +701,8 @@ impl Asking {
         let index = self.runs.len();
         let x = self.points[index].clone();
         self.runs.push(Fit {
-            values: problem.parameter_values(&x),
+            // the start as it was given, as the batch reports a failed run
+            values: self.start_values(&problem, index),
             cost: f64::INFINITY,
             residuals: Vec::new(),
             x,
@@ -730,11 +752,8 @@ impl Asking {
     pub fn starts(&self) -> Vec<Vec<f64>> {
         match &self.problem {
             None => Vec::new(),
-            Some(_) if !self.starts.is_empty() => self.starts.clone(),
-            Some(problem) => self
-                .points
-                .iter()
-                .map(|point| problem.parameter_values(point))
+            Some(problem) => (0..self.points.len())
+                .map(|index| self.start_values(problem, index))
                 .collect(),
         }
     }
@@ -755,9 +774,12 @@ impl Asking {
     ///
     /// # Errors
     ///
-    /// An ask after the fit is done and a fit whose conditions derive values of the host
-    /// ([`crate::ASK_DERIVE`]).
+    /// An ask after the fit is done, a fit whose conditions derive values of the host
+    /// ([`crate::ASK_DERIVE`]) and a host which failed while the fit opened ([`Asking::fail`]).
     pub fn ask(&mut self) -> Result<Ask, FitError> {
+        if let Some(failure) = &self.failed_open {
+            return Err(FitError::Request(failure.clone()));
+        }
         if let Some(done) = self.done.take() {
             return Ok(Ask::Done(done));
         }

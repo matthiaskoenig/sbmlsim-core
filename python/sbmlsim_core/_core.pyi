@@ -28,6 +28,8 @@ such constant, so a host reads it before it sends such a field.
 """
 FIT_CONVERGED: list[str]
 """The statuses of a run of a fit which converged, scipy's `success`."""
+FIT_FAILED_RUN: str
+"""The status of a run of a fit which failed with an error of its own, its `message` the error."""
 FIT_REDUCTIONS: list[str]
 """The kinds of the `reduction` of a curve of `fit/1` this build fits.
 

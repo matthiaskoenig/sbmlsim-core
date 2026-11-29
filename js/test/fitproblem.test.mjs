@@ -302,62 +302,78 @@ function observeFixtures(question) {
 
 test("a run whose host throws fails alone in the fit of a page, as natively", async () => {
   // the function of the observables of the page throws at the first question of the first run:
-  // that run fails with the error as its message and its start as its values, the other runs
-  // are the runs of a fit of their starts alone, and a fit whose every run fails answers with
-  // its first run (`a_run_whose_host_fails_fails_alone_ask_tell_and_on_the_batch_alike` of
-  // `crates/fitproblem/tests/gaps.rs` holds the same against the native fit)
+  // that run fails with the error as its message and its start as given (3.2 of a logarithmic
+  // scale does not come back from its logarithm), the other runs are the runs of a fit of their
+  // starts alone, a fit whose every run fails answers with its first run, and a host which
+  // throws while the fit opens, before any run, fails the fit
+  // (`a_run_whose_host_fails_fails_alone_ask_tell_and_on_the_batch_alike` of
+  // `crates/fitproblem/tests/gaps.rs` holds the same against the native fit, bit for bit)
   const fixture = record("gap_observable_custom");
-  const problem = fixture.problem;
   const given = models(fixture);
   const options = { compiler: await compiler() };
-  const built = build(problem.problem, given, options);
-  const fitModel = compileFitModel(problem.problem, given, options);
-  const runtime = await loaderRuntime();
-  const instance = await runtime.instantiate(fitModel.wasm, fitModel.description);
-  const simulate = async (simulations) =>
-    simulations.map(({ request }) => {
-      try {
-        return instance.simulate(request);
-      } catch (error) {
-        return { error: error.message, kind: error.kind };
-      }
+  for (const scale of ["lin", "log10"]) {
+    const document = structuredClone(fixture.problem.problem);
+    document.parameters[0].scale = scale;
+    const built = build(document, given, options);
+    const fitModel = compileFitModel(document, given, options);
+    const runtime = await loaderRuntime();
+    const instance = await runtime.instantiate(fitModel.wasm, fitModel.description);
+    const simulate = async (simulations) =>
+      simulations.map(({ request }) => {
+        try {
+          return instance.simulate(request);
+        } catch (error) {
+          return { error: error.message, kind: error.kind };
+        }
+      });
+    const request = (starts) => ({
+      ...built.cost.request,
+      starts,
+      optimizer: { ...(built.cost.request.optimizer ?? {}), max_iterations: 3 },
     });
-  const request = (starts) => ({
-    ...built.cost.request,
-    starts,
-    optimizer: { ...(built.cost.request.optimizer ?? {}), max_iterations: 3 },
-  });
-  const failingOnce = () => {
-    let armed = true;
-    return async (question) => {
-      if (armed) {
-        armed = false;
-        throw new RangeError("the function of the test threw");
-      }
-      return observeFixtures(question);
+    const failingOnce = () => {
+      let armed = true;
+      return async (question) => {
+        if (armed) {
+          armed = false;
+          throw new RangeError("the function of the test threw");
+        }
+        return observeFixtures(question);
+      };
     };
-  };
-  const done = await fit(request([[5], [10], [15]]), { ...options, simulate, observe: failingOnce() });
-  assert.equal(done.runs.length, 3);
-  const [failed, ...others] = done.runs;
-  assert.equal(failed.status, "Failed");
-  assert.match(failed.message, /the host failed: RangeError: the function of the test threw/);
-  assert.deepEqual(failed.values, failed.start);
-  assert.equal(failed.cost, Infinity);
-  assert.ok(others.every((run) => run.message === undefined && run.status !== "Failed"));
-  const alone = await fit(request([[10], [15]]), { ...options, simulate, observe: observeFixtures });
-  const timeless = (run) => ({ ...run, seconds: 0 });
-  assert.deepEqual(others.map(timeless), alone.runs.map(timeless));
-  assert.equal(done.cost, alone.cost);
-  // every run fails
-  const throwing = async () => {
-    throw new Error("always");
-  };
-  const none = await fit(request([[5], [10]]), { ...options, simulate, observe: throwing });
-  assert.equal(none.status, "Failed");
-  assert.equal(none.cost, Infinity);
-  assert.deepEqual(none.x, [5]);
-  assert.ok(none.runs.every((run) => run.status === "Failed" && /always/.test(run.message)));
+    const done = await fit(request([[3.2], [10], [15]]), { ...options, simulate, observe: failingOnce() });
+    assert.equal(done.runs.length, 3);
+    const [failed, ...others] = done.runs;
+    assert.equal(failed.status, "Failed");
+    assert.match(failed.message, /the host failed: RangeError: the function of the test threw/);
+    assert.deepEqual(failed.start, [3.2]);
+    assert.deepEqual(failed.values, [3.2]);
+    assert.equal(failed.cost, Infinity);
+    assert.ok(others.every((run) => run.message === undefined && run.status !== "Failed"));
+    const alone = await fit(request([[10], [15]]), { ...options, simulate, observe: observeFixtures });
+    const timeless = (run) => ({ ...run, seconds: 0 });
+    assert.deepEqual(others.map(timeless), alone.runs.map(timeless));
+    assert.equal(done.cost, alone.cost);
+    // every run fails: the first start as given
+    const throwing = async () => {
+      throw new Error("always");
+    };
+    const none = await fit(request([[3.2], [10]]), { ...options, simulate, observe: throwing });
+    assert.equal(none.status, "Failed");
+    assert.equal(none.cost, Infinity);
+    assert.deepEqual(none.x, [3.2]);
+    assert.ok(none.runs.every((run) => run.status === "Failed" && /always/.test(run.message)));
+    // a host which throws while the fit opens fails the fit, with its error
+    const brokenOpening = async () => {
+      throw new TypeError("the simulation of the page threw");
+    };
+    await assert.rejects(
+      fit(request([[3.2]]), { ...options, simulate: brokenOpening, observe: observeFixtures }),
+      (error) =>
+        error instanceof FitProblemError &&
+        /the host failed: TypeError: the simulation of the page threw/.test(error.message),
+    );
+  }
 });
 
 test("a fit of a Custom observable asks the page for its values", async () => {
