@@ -483,11 +483,14 @@ fn deviation_slope(deviation: f64, scale: f64) -> f64 {
 /// The cost of a fit therefore carries `c / 2` per prior, a constant of the problem which the
 /// host subtracts; the engine never does.
 ///
-/// The row of a value outside the bounds, and of one whose density is zero, is `NaN`. That is
-/// no claim about the cost of such a point, as an infinite noise of a measurement is: the
-/// prior is not defined there, and a point of the search space an optimizer may take is
-/// inside the bounds of every parameter of the fit, which the bounds of its prior cover: a
-/// prior which does not cover them is refused when the fit is read.
+/// The row of a value outside the bounds is `NaN`. That is no claim about the cost of such a
+/// point, as an infinite noise of a measurement is: the prior is not defined there, and a
+/// point of the search space an optimizer may take is inside the bounds of every parameter of
+/// the fit, which the bounds of its prior cover: a prior which does not cover them is refused
+/// when the fit is read. The row of a value inside the bounds whose density is zero, e.g.
+/// outside the support of a uniform prior narrower than the bounds, is [`FAILED_RESIDUAL`],
+/// the penalty sbmlsim scores it with (`LIKELIHOOD_FAILURE_RESIDUAL`), which an optimizer
+/// walks out of, and its derivative is zero.
 #[derive(Clone, Debug)]
 pub struct Prior {
     /// The position of the parameter in [`Definition::parameters`].
@@ -525,18 +528,22 @@ impl Prior {
     /// the value, which the residuals and the jacobian of the fit share, so that a row and
     /// its derivative cannot drift apart.
     fn row_of(&self, value: f64) -> PriorRow {
-        // a value outside the bounds of the prior, `NaN` among them, is none of it, and so
-        // is one whose density is zero, e.g. outside the support of a uniform prior
-        let none = PriorRow {
-            residual: f64::NAN,
-            slope: 0.0,
-        };
+        // a value outside the bounds of the prior, `NaN` among them, is none of it
         if value.is_nan() || value < self.lower || value > self.upper {
-            return none;
+            return PriorRow {
+                residual: f64::NAN,
+                slope: 0.0,
+            };
         }
+        // a value inside them whose density is zero, e.g. outside the support of a uniform
+        // prior narrower than the bounds, is a point of the search the prior rules out: the
+        // penalty sbmlsim scores it with, which an optimizer walks out of
         let density = log_density(self.kind, &self.parameters, value);
         if !density.is_finite() {
-            return none;
+            return PriorRow {
+                residual: FAILED_RESIDUAL,
+                slope: 0.0,
+            };
         }
         let residual = (self.offset - 2.0 * (density - self.normalizer))
             .max(0.0)

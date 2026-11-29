@@ -24,16 +24,6 @@ use crate::noise::{noise_column, sends_likelihood};
 use crate::parts::{parts_of, placeholder_rows};
 use crate::plans::{GroupPlan, MappingPlan};
 
-/// The kinds of the priors the engine evaluates, sorted, sbmlsim's `ENGINE_PRIORS`.
-const ENGINE_PRIORS: [&str; 6] = [
-    "laplace",
-    "log-laplace",
-    "log-normal",
-    "log-uniform",
-    "normal",
-    "uniform",
-];
-
 /// What the gaps of a document read of it, resolved.
 pub(crate) struct Inputs<'a> {
     pub document: &'a FitProblem,
@@ -243,12 +233,6 @@ fn objective_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             ));
         }
     }
-    if document.settings.objective == Objective::Posterior {
-        let priors = prior_gaps(inputs);
-        if !priors.is_empty() {
-            gaps.extend(priors);
-        }
-    }
     gaps
 }
 
@@ -265,68 +249,6 @@ fn noise_name(kind: sbmlsim_fit::NoiseKind) -> &'static str {
 /// The text python gives a double in a list or an f-string, `str` of a float.
 fn number(x: f64) -> String {
     python_repr(x)
-}
-
-/// The gaps of the priors of a posterior, sbmlsim's `_gaps_of_the_priors`.
-fn prior_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
-    let factors = inputs.factors();
-    let mut gaps = Vec::new();
-    for (k, parameter) in inputs.document.parameters.iter().enumerate() {
-        let Some(prior) = &parameter.prior else {
-            continue;
-        };
-        let kind = prior.distribution.as_str();
-        if !ENGINE_PRIORS.contains(&kind) {
-            gaps.push(Gap::new(
-                "objective",
-                format!(
-                    "the prior of '{}' is '{kind}', whose log density is no expression of the \
-                     contract 'fit/1'; the engine evaluates the priors {}",
-                    parameter.id,
-                    python_str_list(&ENGINE_PRIORS)
-                ),
-            ));
-            continue;
-        }
-        let (low, high) = match kind {
-            "normal" | "laplace" => (f64::NEG_INFINITY, f64::INFINITY),
-            "log-normal" | "log-laplace" => (f64::from_bits(1), f64::INFINITY),
-            _ => (
-                prior.parameters.first().copied().unwrap_or(f64::NAN),
-                prior.parameters.get(1).copied().unwrap_or(f64::NAN),
-            ),
-        };
-        let (lower, upper) = (parameter.lower, parameter.upper);
-        if lower < low || upper > high {
-            gaps.push(Gap::new(
-                "objective",
-                format!(
-                    "the density of the prior of '{}' is zero between its bounds [{}, {}], which \
-                     the support [{}, {}] of its '{kind}' prior does not cover: such a row is a \
-                     penalty in python and no number of a request",
-                    parameter.id,
-                    number(lower),
-                    number(upper),
-                    number(low),
-                    number(high)
-                ),
-            ));
-        }
-        if factors[k] != 1.0 {
-            gaps.push(Gap::new(
-                "objective",
-                format!(
-                    "the prior of '{}' is a distribution of the value of the parameter, and the \
-                     factor {} of the unit of its target '{}' carries that value into the \
-                     model, where the engine holds it",
-                    parameter.id,
-                    number(factors[k]),
-                    parameter.target
-                ),
-            ));
-        }
-    }
-    gaps
 }
 
 /// The gaps of the bounds, sbmlsim's `_gaps_of_the_bounds`.

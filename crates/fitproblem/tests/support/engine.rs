@@ -1,0 +1,122 @@
+//! The residuals and the jacobian of a request through the engine, natively, and the rule by
+//! which they agree with the record.
+
+use std::sync::{Arc, OnceLock};
+
+use sbmlsim_fit::Scale;
+use sbmlsim_fitproblem::{FitProblem, Planned};
+use sbmlsim_host::{LoadedModel, Runtime};
+
+fn runtime() -> &'static Runtime {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| Runtime::embedded().unwrap())
+}
+
+/// Whether two residuals agree: within 4 units in the last place of the larger of the two
+/// where the C library is glibc and within the relative `1e-7` with another one, the rule of
+/// the tests of the scans.
+pub fn close(a: f64, b: f64) -> bool {
+    if a.is_nan() || b.is_nan() || a.is_infinite() || b.is_infinite() {
+        return (a.is_nan() && b.is_nan()) || a == b;
+    }
+    if cfg!(all(target_os = "linux", target_env = "gnu")) {
+        let larger = a.abs().max(b.abs());
+        if larger == 0.0 {
+            return true;
+        }
+        let ulp = f64::from_bits(larger.to_bits() + 1) - larger;
+        (a - b).abs() <= 4.0 * ulp
+    } else {
+        (a - b).abs() <= 1e-7 * a.abs().max(b.abs())
+    }
+}
+
+/// The models of the fit of a request, loaded in the runtime.
+pub fn loaded(planned: &Planned) -> Vec<(String, Arc<LoadedModel>)> {
+    planned
+        .models
+        .iter()
+        .map(|model| {
+            let compiled = model.compile().unwrap();
+            let loaded = runtime()
+                .load(&compiled.wasm, &compiled.description)
+                .unwrap();
+            (model.id.clone(), Arc::new(loaded))
+        })
+        .collect()
+}
+
+/// The factor of every parameter into the unit of its target.
+pub fn factors(document: &FitProblem) -> Vec<f64> {
+    document
+        .parameters
+        .iter()
+        .map(|p| {
+            document
+                .groups
+                .iter()
+                .flat_map(|g| g.targets.iter())
+                .rfind(|t| t.parameter == p.id)
+                .map_or(1.0, |t| t.factor)
+        })
+        .collect()
+}
+
+/// The point of the search space of the engine of a point of the problem, sbmlsim's
+/// `_point_of`: the engine searches the entity of the model on the scale of the parameter.
+pub fn point_of(document: &FitProblem, x: &[f64]) -> Vec<f64> {
+    document
+        .parameters
+        .iter()
+        .zip(x)
+        .zip(factors(document))
+        .map(|((p, &x), factor)| {
+            // the entity is the parameter itself, the point the same point: a conversion
+            // there and back may move it by a unit in the last place, which the integrator
+            // answers with other steps
+            if factor == 1.0 {
+                return x;
+            }
+            let value = match p.scale {
+                Scale::Lin => x,
+                Scale::Log => libm::exp(x),
+                Scale::Log10 => libm::pow(10.0, x),
+            };
+            let value = value * factor;
+            match p.scale {
+                Scale::Lin => value,
+                Scale::Log => libm::log(value),
+                Scale::Log10 => libm::log10(value),
+            }
+        })
+        .collect()
+}
+
+/// The derivative of the point of the engine in the point of the problem, per parameter,
+/// sbmlsim's `_column_factors`: the factor of a parameter searched on the linear scale, one
+/// on a logarithmic scale.
+pub fn column_factors(document: &FitProblem) -> Vec<f64> {
+    document
+        .parameters
+        .iter()
+        .zip(factors(document))
+        .map(|(p, factor)| if p.scale == Scale::Lin { factor } else { 1.0 })
+        .collect()
+}
+
+/// The problem of the engine of a request, with the jacobian of the request.
+pub fn problem(
+    planned: &Planned,
+    jacobian: sbmlsim_fit::JacobianChoice,
+) -> Result<sbmlsim_fit::Problem, String> {
+    let mut request = planned.request.clone();
+    request.jacobian = jacobian;
+    sbmlsim_fit::problem_of_models(&request, loaded(planned), Some(2)).map_err(|e| e.to_string())
+}
+
+/// The residuals of a request at a point of the engine.
+pub fn residuals(planned: &Planned, x: &[f64]) -> Result<Vec<f64>, String> {
+    problem(planned, sbmlsim_fit::JacobianChoice::Auto)?
+        .residuals(x)
+        .map_err(|e| e.to_string())
+}

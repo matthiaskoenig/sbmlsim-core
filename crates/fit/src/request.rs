@@ -104,11 +104,11 @@ pub struct FitRequest {
 /// The engine evaluates the density of the kind and the host the normalization of the
 /// truncation at the bounds, [`PriorRequest::normalizer`]: a distribution function is no term
 /// of a density, and a host which truncates a prior at the bounds of its parameter has it
-/// already. The row of a value outside the bounds, and of one whose density is zero, is
-/// `NaN`: the prior is not defined there, which is no claim about the cost of such a point.
-/// The bounds of a prior cover the ones of its parameter, so the first of these is no point
-/// an optimizer of the fit takes, while the second is, e.g. a uniform prior whose support is
-/// narrower than its parameter.
+/// already. The row of a value outside the bounds is `NaN`: the prior is not defined there,
+/// which is no claim about the cost of such a point, and the bounds of a prior cover the ones
+/// of its parameter, so it is no point an optimizer of the fit takes. The row of a value
+/// inside them whose density is zero, e.g. outside the support of a uniform prior narrower
+/// than its parameter, is the penalty `1e3` of a failed point (since 0.47.0; `NaN` before).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PriorRequest {
     /// The position of the parameter in the parameters of the fit.

@@ -1,34 +1,23 @@
-//! The requests `fit/1` of every case of the oracle fixtures equal the ones of sbmlsim 0.57 by
-//! the bits of their numbers, and every case with gaps is refused by its gaps.
+//! The requests `fit/1` of every case of the oracle fixtures sbmlsim 0.57 fitted in the engine
+//! equal the ones of sbmlsim by the bits of their numbers.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 mod support;
 
 use sbmlsim_fitproblem::{ErrorKind, build};
-use support::{Case, cases, differences, normalized};
+use support::{Case, Fate, cases, differences, fate, normalized};
 
 /// The cases whose request the planner builds, the others with the reason.
 fn check(name: &str) -> Result<(), String> {
+    // the gaps of sbmlsim, which the record has no request of, are the cases of `gaps.rs`
+    if fate(name) != Fate::Engine {
+        return Ok(());
+    }
     let case = Case::read(name);
     let document = case.document();
     let built = build(&document, &case.models());
     let recorded = &case.problem()["request"];
-    if recorded.is_null() {
-        let err = built.err().ok_or("a case with gaps is built")?;
-        if err.kind != ErrorKind::Gap {
-            return Err(format!("refused as {:?}: {}", err.kind, err.message));
-        }
-        let got: Vec<(String, String)> = err
-            .gaps
-            .iter()
-            .map(|g| (g.code.clone(), g.message.clone()))
-            .collect();
-        let want = case.gaps();
-        return (got == want)
-            .then_some(())
-            .ok_or(format!("gaps\n  {got:?}\n  != {want:?}"));
-    }
     let built = built.map_err(|e| format!("{:?}: {}", e.kind, e.message))?;
     // the evaluation of a case is a request, but where a validation mapping is no curve of a
     // request (`validation_custom`), which is never a gap of the problem

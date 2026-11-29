@@ -41,6 +41,20 @@ fn ndtr(x: f64) -> f64 {
     }
 }
 
+/// `scipy.special.xlogy(a, x)`: `a * ln(x)`, zero for `a` zero whatever `x`.
+fn xlogy(a: f64, x: f64) -> f64 {
+    if a == 0.0 && !x.is_nan() {
+        0.0
+    } else {
+        a * libm::log(x)
+    }
+}
+
+/// `scipy.special.gammaln`, the logarithm of the absolute value of the gamma function.
+fn gammaln(x: f64) -> f64 {
+    libm::lgamma_r(x).0
+}
+
 /// A prior of PEtab as the distributions of PEtab evaluate it.
 struct Distribution {
     kind: PriorKind,
@@ -54,13 +68,13 @@ struct Distribution {
 
 impl Distribution {
     fn new(kind: PriorKind, parameters: &[f64], lower: f64, upper: f64) -> Option<Distribution> {
-        let [first, second] = parameters else {
+        if parameters.len() != kind.arity() {
             return None;
-        };
+        }
         let mut distribution = Distribution {
             kind,
-            first: *first,
-            second: *second,
+            first: parameters[0],
+            second: parameters.get(1).copied().unwrap_or(f64::NAN),
             lower,
             upper,
             normalizer: 1.0,
@@ -79,23 +93,55 @@ impl Distribution {
         )
     }
 
+    /// The location and the scale of scipy's `pdf(x, loc, scale)` and `cdf` of the kind, and
+    /// its shape: `x` is standardized to `(x - loc) / scale`.
+    fn standardized(&self) -> (f64, f64) {
+        match self.kind {
+            PriorKind::Normal
+            | PriorKind::LogNormal
+            | PriorKind::Laplace
+            | PriorKind::LogLaplace
+            | PriorKind::Cauchy => (self.first, self.second),
+            PriorKind::Gamma => (0.0, self.second),
+            PriorKind::Exponential | PriorKind::Rayleigh => (0.0, self.first),
+            PriorKind::ChiSquare | PriorKind::Uniform | PriorKind::LogUniform => (0.0, 1.0),
+        }
+    }
+
     /// The distribution function of the untransformed distribution, scipy's.
     fn cdf_untransformed(&self, x: f64) -> f64 {
+        let (loc, scale) = self.standardized();
+        let z = (x - loc) / scale;
         match self.kind {
-            PriorKind::Normal | PriorKind::LogNormal => ndtr((x - self.first) / self.second),
+            PriorKind::Normal | PriorKind::LogNormal => ndtr(z),
             PriorKind::Laplace | PriorKind::LogLaplace => {
-                let z = (x - self.first) / self.second;
                 if z > 0.0 {
                     1.0 - 0.5 * libm::exp(-z)
                 } else {
                     0.5 * libm::exp(z)
                 }
             }
-            _ => {
+            PriorKind::Cauchy => libm::atan2(1.0, -z) / std::f64::consts::PI,
+            // scipy's generic `cdf`: zero below the support and one above it
+            _ if self.positive() && z <= 0.0 => 0.0,
+            _ if z == f64::INFINITY => 1.0,
+            PriorKind::Gamma => sbmlsim_stats::special::gamma_p(self.first, z),
+            PriorKind::ChiSquare => sbmlsim_stats::special::gamma_p(self.first / 2.0, z / 2.0),
+            PriorKind::Exponential => -libm::expm1(-z),
+            PriorKind::Rayleigh => -libm::expm1(-0.5 * (z * z)),
+            PriorKind::Uniform | PriorKind::LogUniform => {
                 let (low, high) = self.uniform_bounds();
                 ((x - low) / (high - low)).clamp(0.0, 1.0)
             }
         }
+    }
+
+    /// Whether the kind is a distribution of a value which is not negative.
+    fn positive(&self) -> bool {
+        matches!(
+            self.kind,
+            PriorKind::Gamma | PriorKind::ChiSquare | PriorKind::Exponential | PriorKind::Rayleigh
+        )
     }
 
     /// The bounds of a uniform kind, of the logarithm for a log-uniform one.
@@ -118,18 +164,33 @@ impl Distribution {
         }
     }
 
-    /// The density of the untransformed distribution, scipy's `pdf(x, loc, scale)`.
+    /// The density of the untransformed distribution, scipy's `pdf(x, loc, scale)`: the
+    /// density of the standardized value over the scale, zero outside the support.
     fn pdf_untransformed(&self, x: f64) -> f64 {
+        let (loc, scale) = self.standardized();
+        let z = (x - loc) / scale;
         match self.kind {
             PriorKind::Normal | PriorKind::LogNormal => {
-                let z = (x - self.first) / self.second;
-                libm::exp(-(z * z) / 2.0) / norm_pdf_c() / self.second
+                libm::exp(-(z * z) / 2.0) / norm_pdf_c() / scale
             }
-            PriorKind::Laplace | PriorKind::LogLaplace => {
-                let z = (x - self.first) / self.second;
-                0.5 * libm::exp(-z.abs()) / self.second
+            PriorKind::Laplace | PriorKind::LogLaplace => 0.5 * libm::exp(-z.abs()) / scale,
+            PriorKind::Cauchy => 1.0 / std::f64::consts::PI / (1.0 + z * z) / scale,
+            _ if self.positive() && (z < 0.0 || z.is_nan()) => 0.0,
+            PriorKind::Gamma => {
+                libm::exp(xlogy(self.first - 1.0, z) - z - gammaln(self.first)) / scale
             }
-            _ => {
+            PriorKind::ChiSquare => {
+                let df = self.first;
+                libm::exp(
+                    xlogy(df / 2.0 - 1.0, z)
+                        - z / 2.0
+                        - gammaln(df / 2.0)
+                        - (libm::log(2.0) * df) / 2.0,
+                ) / scale
+            }
+            PriorKind::Exponential => libm::exp(-z) / scale,
+            PriorKind::Rayleigh => libm::exp(libm::log(z) - 0.5 * z * z) / scale,
+            PriorKind::Uniform | PriorKind::LogUniform => {
                 let (low, high) = self.uniform_bounds();
                 let z = (x - low) / (high - low);
                 if (0.0..=1.0).contains(&z) {
@@ -164,9 +225,14 @@ impl Distribution {
         }
     }
 
-    /// The log density of the kind, not truncated, sbmlsim's `untruncated_log_density`.
+    /// The log density of the kind, not truncated, sbmlsim's `untruncated_log_density`, the
+    /// terms the engine evaluates.
     fn untruncated_log_density(&self, x: f64) -> f64 {
         let (first, second) = (self.first, self.second);
+        if self.positive() && x < 0.0 {
+            return f64::NEG_INFINITY;
+        }
+        let power = |a: f64| if a == 0.0 { 0.0 } else { a * libm::log(x) };
         match self.kind {
             PriorKind::Normal => {
                 let z = (x - first) / second;
@@ -189,28 +255,50 @@ impl Distribution {
                     f64::NEG_INFINITY
                 }
             }
-            _ => {
+            PriorKind::LogUniform => {
                 if first <= x && x <= second {
                     -libm::log(libm::log(second) - libm::log(first)) - libm::log(x)
                 } else {
                     f64::NEG_INFINITY
                 }
             }
+            PriorKind::Cauchy => {
+                let z = (x - first) / second;
+                -libm::log(std::f64::consts::PI * second) - libm::log1p(z * z)
+            }
+            PriorKind::Gamma => {
+                power(first - 1.0) - x / second - gammaln(first) - first * libm::log(second)
+            }
+            PriorKind::ChiSquare => {
+                let k = first / 2.0;
+                power(k - 1.0) - x / 2.0 - k * std::f64::consts::LN_2 - gammaln(k)
+            }
+            PriorKind::Exponential => -libm::log(first) - x / first,
+            PriorKind::Rayleigh => {
+                libm::log(x) - 2.0 * libm::log(first) - x * x / (2.0 * first * first)
+            }
         }
     }
 
-    /// The median of the kind, sbmlsim's `prior_median`.
+    /// The median of the kind, sbmlsim's `prior_median`, and for the kinds sbmlsim 0.57 did
+    /// not send the median of scipy.
     fn median(&self) -> f64 {
         match self.kind {
-            PriorKind::Normal | PriorKind::Laplace => self.first,
+            PriorKind::Normal | PriorKind::Laplace | PriorKind::Cauchy => self.first,
             PriorKind::LogNormal | PriorKind::LogLaplace => libm::exp(self.first),
             PriorKind::Uniform => 0.5 * (self.first + self.second),
-            _ => libm::sqrt(self.first * self.second),
+            PriorKind::LogUniform => libm::sqrt(self.first * self.second),
+            PriorKind::Gamma => self.second * sbmlsim_stats::special::gamma_p_inv(self.first, 0.5),
+            PriorKind::ChiSquare => {
+                2.0 * sbmlsim_stats::special::gamma_p_inv(self.first / 2.0, 0.5)
+            }
+            PriorKind::Exponential => self.first * std::f64::consts::LN_2,
+            PriorKind::Rayleigh => self.first * libm::sqrt(2.0 * std::f64::consts::LN_2),
         }
     }
 }
 
-/// The kinds of the priors the engine evaluates, sbmlsim's `ENGINE_PRIORS`.
+/// The kind of a prior of PEtab v2 by its name, every one of which the engine evaluates.
 fn kind_of(name: &str) -> Option<PriorKind> {
     Some(match name {
         "normal" => PriorKind::Normal,
@@ -219,8 +307,37 @@ fn kind_of(name: &str) -> Option<PriorKind> {
         "log-laplace" => PriorKind::LogLaplace,
         "uniform" => PriorKind::Uniform,
         "log-uniform" => PriorKind::LogUniform,
+        "cauchy" => PriorKind::Cauchy,
+        "gamma" => PriorKind::Gamma,
+        "chisquare" => PriorKind::ChiSquare,
+        "exponential" => PriorKind::Exponential,
+        "rayleigh" => PriorKind::Rayleigh,
         _ => return None,
     })
+}
+
+/// The prior of the target `t = f v` of a parameter whose value `v` has a prior, with the
+/// factor `f > 0` of the unit of the parameter into its target: the engine holds the target,
+/// and every kind of PEtab is a scale family in the value or in its logarithm, so the prior
+/// of the target is the one of the same kind with its location and scale multiplied by `f`
+/// (shifted by `ln(f)` for a log kind); a chi-squared prior of `k` degrees of freedom is the
+/// gamma prior of the shape `k / 2` and the scale `2`, which scales. The density of the
+/// target is the one of the value over `f`, which the normalizer of the request carries, so
+/// the row of the prior is the one of the value.
+fn in_the_model(kind: PriorKind, parameters: &[f64], f: f64) -> (PriorKind, Vec<f64>) {
+    let p = parameters;
+    match kind {
+        PriorKind::Normal
+        | PriorKind::Laplace
+        | PriorKind::Cauchy
+        | PriorKind::Uniform
+        | PriorKind::LogUniform
+        | PriorKind::Exponential
+        | PriorKind::Rayleigh => (kind, p.iter().map(|x| x * f).collect()),
+        PriorKind::LogNormal | PriorKind::LogLaplace => (kind, vec![p[0] + libm::log(f), p[1]]),
+        PriorKind::Gamma => (kind, vec![p[0], p[1] * f]),
+        PriorKind::ChiSquare => (PriorKind::Gamma, vec![p[0] / 2.0, 2.0 * f]),
+    }
 }
 
 /// The points of `numpy.linspace(start, stop, n)`.
@@ -341,6 +458,7 @@ pub(crate) fn priors_of(
         .as_ref()
         .map(|c| c.parameters.clone())
         .unwrap_or_default();
+    let factors = crate::build::factors_of(document);
     let mut priors = Vec::new();
     for (index, parameter) in document.parameters.iter().enumerate() {
         let Some(prior) = &parameter.prior else {
@@ -359,14 +477,27 @@ pub(crate) fn priors_of(
         let (lower, upper) = (parameter.lower, parameter.upper);
         let distribution =
             Distribution::new(kind, &prior.parameters, lower, upper).ok_or_else(refused)?;
+        let offset = offset_of(&distribution, &prior.parameters, lower, upper);
+        let normalizer = normalizer_of(&distribution, lower, upper).ok_or_else(refused)?;
+        let factor = factors[index];
+        let (kind, parameters) = if factor == 1.0 {
+            (kind, prior.parameters.clone())
+        } else {
+            in_the_model(kind, &prior.parameters, factor)
+        };
         priors.push(PriorRequest {
             parameter: index,
             kind,
-            parameters: prior.parameters.clone(),
-            offset: offset_of(&distribution, &prior.parameters, lower, upper),
-            normalizer: normalizer_of(&distribution, lower, upper).ok_or_else(refused)?,
-            lower,
-            upper,
+            parameters,
+            offset,
+            // the density of the target `t = f v` is the one of the value over `f`
+            normalizer: if factor == 1.0 {
+                normalizer
+            } else {
+                normalizer - libm::log(factor)
+            },
+            lower: lower * factor,
+            upper: upper * factor,
         });
     }
     Ok((priors, correlation))

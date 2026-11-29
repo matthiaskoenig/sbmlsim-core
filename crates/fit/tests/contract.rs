@@ -1345,7 +1345,7 @@ fn every_prior_kind_is_the_log_density_of_petab() {
 }
 
 #[test]
-fn a_prior_outside_its_bounds_is_nan() {
+fn a_prior_outside_its_bounds_is_nan_and_outside_its_support_a_penalty() {
     // the bounds of a prior cover the ones of its parameter, so a value outside them is
     // outside the box an optimizer searches in; `residuals` evaluates such a point anyway,
     // and the row of the prior says that it is not defined there and not that the point
@@ -1381,7 +1381,8 @@ fn a_prior_outside_its_bounds_is_nan() {
         );
     }
     // and a value inside the bounds whose density is zero, outside the support of a uniform
-    // prior, is `NaN` as well: that point is one of the box
+    // prior, is a point of the box: its row is the penalty of sbmlsim, which an optimizer
+    // walks out of
     let uniform = problem(of_a_prior(
         1.3,
         json!([{
@@ -1396,9 +1397,10 @@ fn a_prior_outside_its_bounds_is_nan() {
     ))
     .unwrap();
 
-    assert!(
-        uniform.residuals(&uniform.start()).unwrap()[2].is_nan(),
-        "the row of a value outside the support of its uniform prior is not NaN"
+    assert_eq!(
+        uniform.residuals(&uniform.start()).unwrap()[2],
+        sbmlsim_fit::FAILED_RESIDUAL,
+        "the row of a value outside the support of its uniform prior is not the penalty"
     );
 }
 

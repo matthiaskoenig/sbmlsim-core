@@ -8,6 +8,43 @@ use std::path::PathBuf;
 use sbmlsim_fitproblem::{FitProblem, ModelInput};
 use serde_json::Value;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod engine;
+
+/// What becomes of a case: a problem sbmlsim 0.57 fitted in the engine, a gap of sbmlsim 0.57
+/// the planner closes (its residuals are the ones python computed), one it refuses with an
+/// error naming the feature, by the code of the gap, or one whose refusal is a matter of the
+/// optimizer, whose residuals the planner builds when the refusal is lifted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fate {
+    Engine,
+    Closed,
+    Refused(&'static [&'static str]),
+    Optimizer,
+}
+
+/// The fate of a case, see [`Fate`].
+pub fn fate(name: &str) -> Fate {
+    match name {
+        name if name.starts_with("gap_objective_prior_") => Fate::Closed,
+        "gap_loss_function" | "gap_parameter_bounds" => Fate::Optimizer,
+        "gap_weights" | "gap_weights_nan" => Fate::Refused(&["weights"]),
+        "gap_parameter_equal_bounds" => Fate::Refused(&["parameter"]),
+        "gap_objective_log_measurement" | "gap_objective_placeholder" => {
+            Fate::Refused(&["objective"])
+        }
+        "gap_change_value" => Fate::Refused(&["change_value"]),
+        "gap_parameter_value_change" | "gap_parameter_value_steady_state" => {
+            Fate::Refused(&["parameter_value"])
+        }
+        "gap_residual" => Fate::Refused(&["residual"]),
+        "gap_observable_fitted_dose" => Fate::Refused(&["parameter_value", "observable"]),
+        name if name.starts_with("gap_observable") => Fate::Refused(&["observable"]),
+        name if name.starts_with("gap_") => panic!("the case {name} has no fate"),
+        _ => Fate::Engine,
+    }
+}
+
 /// The directory of the fixtures.
 pub fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/fit")
