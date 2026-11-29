@@ -179,6 +179,139 @@ pub struct Interpolation {
     /// Whether the measurement at a jump reads the state before it, one flag per time.
     #[serde(default)]
     pub before: Option<Vec<bool>>,
+    /// The argument of the formula whose column is the x the formula is interpolated over, a
+    /// column at a row; the time of the rows when it is absent.
+    ///
+    /// A timecourse over another x than the time, e.g. a concentration over the amount
+    /// eliminated, is the formula at every row interpolated at the x of every measurement
+    /// (the `times` of the curve) over the values of that column at the rows, as sbmlsim
+    /// interpolates it (`interp1d` of scipy, which is `numpy.interp` of the column in the
+    /// order of the rows, its arithmetic operation for operation, see [`numpy_interp`]): no
+    /// jump of a change is read, so `tolerance`, `changes` and `before` are none, and an x
+    /// outside of the first and the last value of the column has no value (`NaN`), where
+    /// sbmlsim fails the evaluation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<usize>,
+}
+
+/// Where `numpy.interp` finds a point `x` in the values `xp` of a column, in the order of its
+/// rows, see [`numpy_interp`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Found {
+    /// Below the first value or above the last one, which sbmlsim refuses (`NaN`).
+    Outside,
+    /// The value of the row itself: `x` is the value of the row, or the row is the last one.
+    Row(usize),
+    /// Between the row and the next one.
+    Between(usize),
+}
+
+/// The row of a sorted array at or below a key, `binary_search_with_guess` of numpy (the
+/// search of `numpy.interp`), from the result of the key before; `-1` below the first value
+/// and `len` above the last one. For values which do not decrease every guess finds the same
+/// row, the last whose value is at most the key; the guess is kept so that values which do
+/// decrease (the noise of an integrator) are found as numpy finds them.
+fn binary_search_with_guess(key: f64, arr: &[f64], guess: isize) -> isize {
+    const LIKELY_IN_CACHE_SIZE: isize = 8;
+    let len = arr.len() as isize;
+    let at = |i: isize| arr[i as usize];
+    let mut imin: isize = 0;
+    let mut imax: isize = len;
+    if key > at(len - 1) {
+        return len;
+    } else if key < at(0) {
+        return -1;
+    }
+    if len <= 4 {
+        let mut i = 1;
+        while i < len && key >= at(i) {
+            i += 1;
+        }
+        return i - 1;
+    }
+    let guess = guess.min(len - 3).max(1);
+    if key < at(guess) {
+        if key < at(guess - 1) {
+            imax = guess - 1;
+            if guess > LIKELY_IN_CACHE_SIZE && key >= at(guess - LIKELY_IN_CACHE_SIZE) {
+                imin = guess - LIKELY_IN_CACHE_SIZE;
+            }
+        } else {
+            return guess - 1;
+        }
+    } else if key < at(guess + 1) {
+        return guess;
+    } else if key < at(guess + 2) {
+        return guess + 1;
+    } else {
+        imin = guess + 2;
+        if guess < len - LIKELY_IN_CACHE_SIZE - 1 && key < at(guess + LIKELY_IN_CACHE_SIZE) {
+            imax = guess + LIKELY_IN_CACHE_SIZE;
+        }
+    }
+    while imin < imax {
+        let imid = imin + ((imax - imin) >> 1);
+        if key >= at(imid) {
+            imin = imid + 1;
+        } else {
+            imax = imid;
+        }
+    }
+    imin - 1
+}
+
+/// Where `numpy.interp` finds every point of `x` in `xp`, in the order of `x`, with the guess
+/// of each search the row of the point before (`arr_interp` of numpy), and a point below the
+/// first value or above the last one [`Found::Outside`], the bounds of `interp1d`.
+pub(crate) fn numpy_found(x: &[f64], xp: &[f64]) -> Vec<Found> {
+    let len = xp.len();
+    let mut guess: isize = 0;
+    x.iter()
+        .map(|&key| {
+            if len == 0 || key.is_nan() || key < xp[0] || key > xp[len - 1] {
+                return Found::Outside;
+            }
+            if len == 1 {
+                return Found::Row(0);
+            }
+            let j = binary_search_with_guess(key, xp, guess);
+            guess = j;
+            let j = j as usize;
+            if j == len - 1 || xp[j] == key {
+                Found::Row(j)
+            } else {
+                Found::Between(j)
+            }
+        })
+        .collect()
+}
+
+/// `numpy.interp(x, xp, fp)` within the bounds of `interp1d`, operation for operation: the
+/// slope of the rows around a point and the step from the lower row, from the upper one where
+/// that is `NaN`, and the value of the lower row where both are and the values are equal;
+/// `NaN` outside of `[xp[0], xp[last]]`.
+pub(crate) fn numpy_interp(x: &[f64], xp: &[f64], fp: &[f64]) -> Vec<f64> {
+    numpy_found(x, xp)
+        .iter()
+        .zip(x)
+        .map(|(found, &x)| match *found {
+            Found::Outside => f64::NAN,
+            Found::Row(j) => fp[j],
+            Found::Between(j) => {
+                let slope = (fp[j + 1] - fp[j]) / (xp[j + 1] - xp[j]);
+                let value = slope * (x - xp[j]) + fp[j];
+                if !value.is_nan() {
+                    return value;
+                }
+                let value = slope * (x - xp[j + 1]) + fp[j + 1];
+                if value.is_nan() && fp[j] == fp[j + 1] {
+                    fp[j]
+                } else {
+                    value
+                }
+            }
+        })
+        .collect()
 }
 
 impl Interpolation {
@@ -221,6 +354,39 @@ impl FormulaReduction {
             }
         }
         match &self.at {
+            Some(Interpolation {
+                over: Some(over),
+                tolerance,
+                changes,
+                before,
+                ..
+            }) => {
+                if self
+                    .arguments
+                    .get(*over)
+                    .is_none_or(|argument| argument.reduction.is_some())
+                {
+                    return Err(format!(
+                        "interpolates over the argument {over}, which is no column at a row of \
+                         its {} arguments",
+                        self.arguments.len()
+                    ));
+                }
+                if *tolerance != 0.0 || !changes.is_empty() || before.is_some() {
+                    return Err(
+                        "interpolates over a column and reads the jumps of the time, which an \
+                         x other than the time has none of"
+                            .to_string(),
+                    );
+                }
+                if times.len() != values {
+                    return Err(format!("has {} x and {} values", times.len(), values));
+                }
+                if let Some(x) = times.iter().find(|x| !x.is_finite()) {
+                    return Err(format!("measures at x = {x}, which is not finite"));
+                }
+                Ok(())
+            }
             Some(at) => at.at(self.factor).check(times, values),
             None => {
                 if self
@@ -268,6 +434,13 @@ impl FormulaReduction {
                 self.expression.value(&arguments)
             })
             .collect();
+        if let Some(over) = at.over {
+            let xp: Vec<f64> = (0..rows.len()).map(|row| column(over).at(row)).collect();
+            return Ok(numpy_interp(grid, &xp, &per_row)
+                .into_iter()
+                .map(scaled)
+                .collect());
+        }
         let synthetic = Column {
             times: rows,
             shift: 0.0,
@@ -331,6 +504,37 @@ impl FormulaReduction {
             let (value, d) = self.expression.gradient(&arguments, &borrowed, targets);
             per_row.push(value);
             dper_row.extend(d);
+        }
+        if let Some(over) = at.over {
+            // the interpolation between two rows of the values `v` of the formula over the
+            // values `x` of the column, `v_j + s (x* - x_j)` of the slope `s`, follows both:
+            // `dv_j + ds (x* - x_j) - s dx_j`, of the derivative `ds` of the slope
+            let xp: Vec<f64> = (0..n_rows).map(|row| column(over).at(row)).collect();
+            let dv = |row: usize| &dper_row[row * targets..(row + 1) * targets];
+            let mut out = vec![0.0; n * targets];
+            for (at, (found, x)) in numpy_found(grid, &xp).iter().zip(grid).enumerate() {
+                let into = &mut out[at * targets..(at + 1) * targets];
+                match *found {
+                    Found::Outside => {}
+                    Found::Row(j) => into.copy_from_slice(dv(j)),
+                    Found::Between(j) => {
+                        let width = xp[j + 1] - xp[j];
+                        let slope = (per_row[j + 1] - per_row[j]) / width;
+                        let (dx0, dx1) = (sensitivity(over, j), sensitivity(over, j + 1));
+                        for target in 0..targets {
+                            let dslope = ((dv(j + 1)[target] - dv(j)[target])
+                                - slope * (dx1[target] - dx0[target]))
+                                / width;
+                            into[target] =
+                                dv(j)[target] + dslope * (x - xp[j]) - slope * dx0[target];
+                        }
+                    }
+                }
+                if self.factor != 1.0 {
+                    into.iter_mut().for_each(|d| *d *= self.factor);
+                }
+            }
+            return Ok(out);
         }
         let synthetic = Column {
             times: rows,
@@ -437,12 +641,12 @@ pub(crate) struct Column<'a> {
 
 impl Column<'_> {
     /// The value of the column at a row.
-    fn at(&self, row: usize) -> f64 {
+    pub(crate) fn at(&self, row: usize) -> f64 {
         self.values[row * self.columns + self.column]
     }
 
     /// The rows of the table.
-    fn rows(&self) -> usize {
+    pub(crate) fn rows(&self) -> usize {
         self.times.len()
     }
 }
@@ -757,6 +961,146 @@ fn mean(column: &Column<'_>, value: impl Fn(usize) -> f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_derivative_of_an_interpolation_over_a_column_follows_both_columns() {
+        // y over x of the rows `x_r = r (1 + p / 10)`, `y_r = r^2 p`, at two x: the
+        // derivative in `p` of the sensitivities of both columns is the one of the values
+        let formula = FormulaReduction {
+            factor: 2.0,
+            expression: crate::Expression::Argument(0),
+            arguments: vec![
+                FormulaArgument {
+                    column: "y".to_string(),
+                    reduction: None,
+                    time: None,
+                },
+                FormulaArgument {
+                    column: "x".to_string(),
+                    reduction: None,
+                    time: None,
+                },
+            ],
+            at: Some(Interpolation {
+                time_shift: 0.0,
+                tolerance: 0.0,
+                changes: Vec::new(),
+                before: None,
+                over: Some(1),
+            }),
+        };
+        let grid = [1.5, 3.2];
+        formula.check(&grid, 2).unwrap();
+        let table = |p: f64| -> Vec<f64> {
+            (0..6)
+                .flat_map(|r| {
+                    let r = f64::from(r);
+                    [r, r * r * p, r * (1.0 + p / 10.0)]
+                })
+                .collect()
+        };
+        let values = |p: f64| {
+            let rows = table(p);
+            formula
+                .values(
+                    &|k| Column {
+                        times: (0..6).map(f64::from).collect(),
+                        shift: 0.0,
+                        values: &rows,
+                        columns: 3,
+                        column: k + 1,
+                    },
+                    &grid,
+                    2,
+                )
+                .unwrap()
+        };
+        let p = 0.7;
+        let rows = table(p);
+        let sensitivities: Vec<[f64; 1]> = (0..6)
+            .flat_map(|r| {
+                let r = f64::from(r);
+                [[0.0], [r * r], [r / 10.0]]
+            })
+            .collect();
+        let derivatives = formula
+            .derivatives(
+                &|k| Column {
+                    times: (0..6).map(f64::from).collect(),
+                    shift: 0.0,
+                    values: &rows,
+                    columns: 3,
+                    column: k + 1,
+                },
+                &grid,
+                2,
+                1,
+                &|k, row| &sensitivities[row * 3 + k + 1],
+            )
+            .unwrap();
+        let h = 1e-6;
+        let (up, down) = (values(p + h), values(p - h));
+        for k in 0..2 {
+            let numeric = (up[k] - down[k]) / (2.0 * h);
+            assert!(
+                (derivatives[k] - numeric).abs() < 1e-7,
+                "{k}: {} != {numeric}",
+                derivatives[k]
+            );
+        }
+    }
+
+    #[test]
+    fn an_interpolation_over_a_column_is_the_one_of_numpy() {
+        // `numpy.interp(x, xp, fp)` of numpy 2 on values which repeat and decrease, as the
+        // values of a column of the steps of an integrator may, so the guess of its search
+        // decides the row: the bits of numpy
+        let xp = [
+            0.0, 0.0, 1.0, 2.5, 2.5, 2.4, 4.0, 7.0, 7.0, 9.0, 12.0, 13.0, 20.0,
+        ];
+        let fp = [
+            1.0,
+            2.0,
+            0.5,
+            3.0,
+            4.0,
+            -1.0,
+            0.25,
+            8.0,
+            9.0,
+            1e-3,
+            7.0,
+            3.0,
+            f64::INFINITY,
+        ];
+        let x = [
+            0.0, 0.3, 2.5, 2.45, 3.0, 7.0, 10.0, 19.0, 20.0, 1.0, 12.5, 6.0,
+        ];
+        let numpy = [
+            2.0,
+            1.55,
+            -0.921_874_999_999_999_9,
+            -0.960_937_499_999_999_8,
+            -0.53125,
+            9.0,
+            2.333_999_999_999_999_6,
+            f64::INFINITY,
+            f64::INFINITY,
+            0.5,
+            5.0,
+            5.416_666_666_666_667,
+        ];
+        let got = numpy_interp(&x, &xp, &fp);
+        for (k, (got, want)) in got.iter().zip(numpy).enumerate() {
+            assert_eq!(got.to_bits(), want.to_bits(), "{k}: {got} != {want}");
+        }
+        // outside of the first and the last value, which `interp1d` refuses
+        assert!(
+            numpy_interp(&[-1.0, 21.0], &xp, &fp)
+                .iter()
+                .all(|v| v.is_nan())
+        );
+    }
 
     #[test]
     fn an_extreme_and_a_mean_of_a_column_ignore_the_rows_of_no_finite_time() {

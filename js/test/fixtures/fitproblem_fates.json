@@ -15,6 +15,7 @@
     "gap_objective_prior_unit_inside",
     "gap_observable_reduction",
     "gap_observable_two_reductions",
+    "gap_observable_x",
     "gap_parameter_value_change",
     "gap_parameter_value_fold",
     "gap_parameter_value_redose",
@@ -38,9 +39,6 @@
       "observable"
     ],
     "gap_observable_fitted_dose": [
-      "observable"
-    ],
-    "gap_observable_x": [
       "observable"
     ],
     "gap_parameter_equal_bounds": [

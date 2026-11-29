@@ -3760,6 +3760,28 @@ fn check_reduction(
                 ));
             }
         }
+        Reduction::Formula(formula) => {
+            if let Some(over) = formula.at.as_ref().and_then(|at| at.over) {
+                let x =
+                    resolved.column_at(table, table.columns.len(), 0.0, resolved.arguments[over]);
+                let (first, last) = match x.rows() {
+                    0 => (f64::NAN, f64::NAN),
+                    rows => (x.at(0), x.at(rows - 1)),
+                };
+                if let Some(value) = resolved
+                    .grid
+                    .iter()
+                    .find(|value| !(**value >= first && **value <= last))
+                {
+                    return Err(format!(
+                        "interpolates at x = {value} over the column '{}', which is outside of \
+                         its values [{first}, {last}] from the first row of its condition to \
+                         the last",
+                        table.columns[resolved.arguments[over]]
+                    ));
+                }
+            }
+        }
         Reduction::Pk(pk) if !pk.derives(&column)? => {
             return Err(format!(
                 "reads the parameter '{}', which the analysis of its column does not derive",

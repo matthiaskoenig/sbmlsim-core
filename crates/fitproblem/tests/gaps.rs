@@ -75,6 +75,17 @@ fn every_gap_of_sbmlsim_is_closed_or_refused() {
 /// sensitivities, or its differences where it has none) agrees with the record within twice
 /// that estimate and the integration error `10 rtol / h` times the largest magnitude of the
 /// whole recorded jacobian (every row and column, one scale for the case).
+///
+/// A curve which interpolates over another column than the time reads the steps of the
+/// integrator, whose rows move with the parameters: its residual is the interpolation of those
+/// steps, whose error jumps where the integrator takes another step, and the recorded central
+/// difference is a secant over such jumps (`gap_observable_x`, the second measurement: the
+/// central differences of the engine are `-1.807` at the step of the record and its half,
+/// `-1.70` below `1e-4`, where no step moves, and the derivative of the solution `-1.800`). Its
+/// jacobian is compared on a uniform grid of [`DENSE`] rows of the same conditions, where the
+/// interpolation of the rows is the solution within the tolerances and the sensitivities are
+/// its derivative; on the steps of the integrator they are the derivative of the interpolation
+/// with the rows held (`-1.740`).
 fn jacobian_of(name: &str) -> Result<String, String> {
     use sbmlsim_fit::JacobianChoice;
     use support::engine::{column_factors, point_of, problem, residuals};
@@ -100,13 +111,18 @@ fn jacobian_of(name: &str) -> Result<String, String> {
         let want: Vec<Vec<f64>> = serde_json::from_value(point["jacobian"].clone()).unwrap();
         let h = point["step"].as_f64().unwrap();
         let at = point_of(&document, &x);
-        let jacobian = match problem(&built.cost, JacobianChoice::Sensitivities)
+        let dense = dense(&built.cost);
+        if dense.is_some() {
+            of = "sensitivities on a uniform grid";
+        }
+        let planned = dense.as_ref().unwrap_or(&built.cost);
+        let jacobian = match problem(planned, JacobianChoice::Sensitivities)
             .and_then(|p| p.jacobian(&at).map_err(|e| e.to_string()))
         {
             Ok(j) => j,
             Err(_) => {
                 of = "differences";
-                problem(&built.cost, JacobianChoice::DifferenceQuotient)?
+                problem(planned, JacobianChoice::DifferenceQuotient)?
                     .jacobian(&at)
                     .map_err(|e| e.to_string())?
             }
@@ -166,6 +182,27 @@ fn jacobian_of(name: &str) -> Result<String, String> {
         found.truncate(8);
         Err(found.join("\n  "))
     }
+}
+
+/// The rows of the uniform grid of the jacobian of a curve over another column.
+const DENSE: u32 = 20_000;
+
+/// The request with every condition on a uniform grid of [`DENSE`] rows, for a request with a
+/// curve which interpolates over another column than the time, see [`jacobian_of`]; `None` for
+/// every other request.
+fn dense(planned: &sbmlsim_fitproblem::Planned) -> Option<sbmlsim_fitproblem::Planned> {
+    let over = planned.request.curves.iter().any(|curve| {
+        matches!(&curve.reduction, Some(sbmlsim_fit::Reduction::Formula(formula))
+            if formula.at.as_ref().is_some_and(|at| at.over.is_some()))
+    });
+    if !over {
+        return None;
+    }
+    let mut dense = planned.clone();
+    for condition in &mut dense.request.conditions {
+        condition.request.output = sbmlsim_abi::Output::Uniform { steps: DENSE };
+    }
+    Some(dense)
 }
 
 #[test]

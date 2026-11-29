@@ -6,7 +6,9 @@
 //! reduction of a column of the condition: a value per simulation of a `Formula` of one
 //! reduction (`max`, `min`, `mean`, `at` of a number) times the factor of its declared unit, a
 //! parameter of a `PK` observable (the batch of the analysis of pkpdutils, with the doses of
-//! the plan), or a timecourse over the time interpolated at the times of its data. The column
+//! the plan), a timecourse over the time interpolated at the times of its data, or a
+//! timecourse over another column interpolated at the x of its data over the values of that
+//! column (a `formula` reduction which interpolates over an argument). The column
 //! is a selection, or a formula the model of the fit carries: a timecourse observable without
 //! a reduction (`sbmlsim_observable__g<g>__<id>`) or the argument of a reduction which is no
 //! selection (`..__<id>__reduced`). What no curve reads is the gap `observable`.
@@ -167,6 +169,76 @@ impl Builder<'_> {
 }
 
 impl Builder<'_> {
+    /// The curve of a timecourse of `y` over the column `x` of the mapping `k` at the x of its
+    /// data: the formula of `y` (its column, or a formula of columns and of reductions) at every
+    /// row interpolated over the values of the column of `x` at the rows, a
+    /// [`Interpolation::over`] of an argument of the formula; the reductions of the formula
+    /// read the time of the rows shifted by `time_shift`.
+    fn over(
+        &mut self,
+        k: usize,
+        x: &str,
+        y: &str,
+        times: Vec<f64>,
+        time_shift: f64,
+    ) -> Result<KeptCurve, KeptGap> {
+        let over = Interpolation {
+            time_shift: 0.0,
+            tolerance: 0.0,
+            changes: Vec::new(),
+            before: None,
+            over: None,
+        };
+        let reduced = match self.node(y) {
+            Some(CompiledObservable::Formula {
+                formula,
+                reductions,
+                kind: ObservableKind::Timecourse,
+                factor,
+                ..
+            }) if *reductions > 0 => Some((formula.clone(), *factor)),
+            _ => None,
+        };
+        let (column, mut formula) = match reduced {
+            Some((formula, factor)) => {
+                match self.formula(y, &formula, factor, time_shift, Some(over))? {
+                    (column, Reduction::Formula(formula)) => (column, formula),
+                    _ => unreachable!("a formula of reductions is a formula reduction"),
+                }
+            }
+            None => {
+                let column = self.column_of(y)?;
+                let formula = Box::new(FormulaReduction {
+                    factor: 1.0,
+                    expression: Expression::Argument(0),
+                    arguments: vec![FormulaArgument {
+                        column: column.clone(),
+                        reduction: None,
+                        time: None,
+                    }],
+                    at: Some(over),
+                });
+                (column, formula)
+            }
+        };
+        let x_column = self.column_of(x)?;
+        formula.arguments.push(FormulaArgument {
+            column: x_column,
+            reduction: None,
+            time: None,
+        });
+        let position = formula.arguments.len() - 1;
+        if let Some(at) = &mut formula.at {
+            at.over = Some(position);
+        }
+        Ok(KeptCurve {
+            mapping: k,
+            column,
+            reduction: Reduction::Formula(formula),
+            times,
+        })
+    }
+
     /// The reduction of a formula of reductions and of columns, a value per simulation
     /// without `at`, a timecourse interpolated with it, and the column of the curve (its
     /// first argument).
@@ -356,10 +428,15 @@ pub(crate) fn kept_group(
         }
         let y = &mapping.y.id;
         if mapping.observation == Observation::Timecourse {
-            if mapping.x.as_ref().is_none_or(|x| x.id != TIME) {
-                return Err(format!(
-                    "the mapping '{key}' is over another x than the time"
-                ));
+            let Some(x) = mapping.x.as_ref() else {
+                return Err(format!("the mapping '{key}' is a timecourse without an x"));
+            };
+            if x.id != TIME {
+                // a timecourse over another column, interpolated at the x of its data over the
+                // values of that column at the rows (`interp1d` of sbmlsim)
+                let times = mapping.data.x.clone().unwrap_or_default();
+                curves.push(builder.over(k, &x.id, y, times, time_shift)?);
+                continue;
             }
             let reduced = match builder.node(y) {
                 Some(CompiledObservable::Formula {
@@ -390,6 +467,7 @@ pub(crate) fn kept_group(
                     tolerance,
                     changes: changes.clone(),
                     before,
+                    over: None,
                 };
                 let (column, reduction) =
                     builder.formula(y, &formula, factor, time_shift, Some(at))?;
