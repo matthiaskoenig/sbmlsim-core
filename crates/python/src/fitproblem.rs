@@ -10,7 +10,9 @@
 //! models of the fit reach python as objects which compile into the `CompiledModel` the engine
 //! loads, so a host never writes SBML.
 
-use pyo3::exceptions::{PyRuntimeError, PyTypeError};
+use std::sync::Arc;
+
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use sbmlsim_abi::ModelDescription;
@@ -308,7 +310,7 @@ pub(crate) fn fitproblem_plans(
 /// for a check. Raises `FitProblemError` for a document which cannot be planned and for what
 /// the analyses refuse (of the kinds `analysis` and `unsupported`).
 #[pyfunction]
-#[pyo3(signature = (document, models, cost, evaluation, request, *, fitted=None, check=false, threads=None, observe=None))]
+#[pyo3(signature = (document, models, cost, evaluation, request, *, fitted=None, check=false, threads=None, observe=None, derive=None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fitproblem_analyses(
     py: Python<'_>,
@@ -321,6 +323,7 @@ pub(crate) fn fitproblem_analyses(
     check: bool,
     threads: Option<usize>,
     observe: Option<Bound<'_, PyAny>>,
+    derive: Option<Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     use sbmlsim_fitproblem::analyses::{
         Analyses, AnalysisRequest, Miss, ParameterSet, run_analyses,
@@ -336,6 +339,7 @@ pub(crate) fn fitproblem_analyses(
     let cost = crate::runtime::models_of(cost)?;
     let evaluation = evaluation.map(crate::runtime::models_of).transpose()?;
     let observe = observe.map(crate::runtime::host_of);
+    let derive = derive.map(document_derive_of);
     let answer = py.detach(|| -> Result<String, FitProblemError> {
         let built = sbmlsim_fitproblem::build(&document, &inputs)?;
         let mut analyses = Analyses::new(&document, &built)?;
@@ -347,6 +351,9 @@ pub(crate) fn fitproblem_analyses(
             )?;
         }
         let mut engines = Engines::new(&analyses, cost, evaluation, threads, observe);
+        if let Some(derive) = derive {
+            engines = engines.with_derive(derive);
+        }
         if check {
             request.check_with(&analyses, || engines.refused_sensitivities())?;
             return Ok(String::new());
@@ -364,4 +371,374 @@ pub(crate) fn fitproblem_analyses(
             .map_err(|error| FitProblemError::analysis(format!("the answer as JSON: {error}")))
     });
     answer.map_err(fitproblem_error)
+}
+
+/// The function of the host which derives the values of the groups of a document from a
+/// callable of python, `derive(question)`: the question of the document,
+/// `{"points": [{"index", "group", "condition", "targets", "values"}, ...]}` (`values` by the id
+/// of an entity, an external parameter by its own id), answered by
+/// `{"values": [[value of every target] of every point], "errors": [{"index", "message"}]}`.
+fn document_derive_of(derive: Bound<'_, PyAny>) -> Arc<sbmlsim_fitproblem::derive::DocumentDerive> {
+    let derive: Py<PyAny> = derive.unbind();
+    Arc::new(
+        move |question: &sbmlsim_fitproblem::derive::DeriveQuestion| -> Result<sbmlsim_abi::HostDerived, String> {
+            Python::attach(|py| crate::runtime::derived_answer(py, &derive, question))
+        },
+    )
+}
+
+/// The problem of a document on the batch of the engine, built once: the residual vector, the
+/// cost, the jacobians, the evaluation and the curves of its mappings, the predictions of a
+/// subject, its analyses and its fit (since 0.47.0), see `sbmlsim_core.fitproblem`.
+#[pyclass(frozen, module = "sbmlsim_core", name = "DocumentProblem")]
+pub(crate) struct DocumentProblemPy {
+    problem: sbmlsim_fitproblem::DocumentProblem,
+}
+
+/// The constructor of a `DocumentProblem`: a document (its JSON text), its models (as
+/// `fitproblem_build` reads them), the loaded models of the fit of its request of the cost and of
+/// its request of the evaluation (none where the evaluation is no request), the threads and the
+/// functions of the host. Raises `FitProblemError` for a document which cannot be planned or
+/// fitted, a document whose groups derive values without `derive`.
+#[pyfunction]
+#[pyo3(signature = (document, models, cost, evaluation, *, threads=None, observe=None, derive=None))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fitproblem_document_problem(
+    py: Python<'_>,
+    document: &str,
+    models: &Bound<'_, PyDict>,
+    cost: &Bound<'_, PyDict>,
+    evaluation: Option<&Bound<'_, PyDict>>,
+    threads: Option<usize>,
+    observe: Option<Bound<'_, PyAny>>,
+    derive: Option<Bound<'_, PyAny>>,
+) -> PyResult<DocumentProblemPy> {
+    let document = document_of(document)?;
+    let inputs = models_of(py, models)?;
+    let cost = crate::runtime::models_of(cost)?;
+    let evaluation = evaluation.map(crate::runtime::models_of).transpose()?;
+    let observe = observe.map(crate::runtime::host_of);
+    let derive = derive.map(document_derive_of);
+    let problem = py
+        .detach(|| {
+            sbmlsim_fitproblem::DocumentProblem::new(
+                &document, &inputs, cost, evaluation, threads, observe, derive,
+            )
+        })
+        .map_err(fitproblem_error)?;
+    Ok(DocumentProblemPy { problem })
+}
+
+impl DocumentProblemPy {
+    fn point(&self, x: Vec<f64>) -> PyResult<Vec<f64>> {
+        let wanted = self.problem.document().parameters.len();
+        if x.len() != wanted {
+            return Err(PyValueError::new_err(format!(
+                "the problem has {wanted} parameters and the point has {} values",
+                x.len()
+            )));
+        }
+        if let Some(value) = x.iter().find(|value| !value.is_finite()) {
+            return Err(PyValueError::new_err(format!(
+                "the point of the search space has the value {value}, which is not finite"
+            )));
+        }
+        Ok(x)
+    }
+
+    fn matrix<'py>(
+        py: Python<'py>,
+        values: Vec<f64>,
+        rows: usize,
+        columns: usize,
+    ) -> PyResult<Bound<'py, numpy::PyArray2<f64>>> {
+        let array =
+            numpy::ndarray::Array2::from_shape_vec((rows, columns), values).map_err(|error| {
+                PyRuntimeError::new_err(format!("the jacobian has no shape: {error}"))
+            })?;
+        Ok(numpy::PyArray2::from_owned_array(py, array))
+    }
+}
+
+#[pymethods]
+impl DocumentProblemPy {
+    /// The ids of the parameters, in the order of a point.
+    #[getter]
+    fn parameters(&self) -> Vec<String> {
+        self.problem
+            .document()
+            .parameters
+            .iter()
+            .map(|p| p.id.clone())
+            .collect()
+    }
+
+    /// The length of the residual vector of the problem.
+    #[getter]
+    fn n_residuals(&self) -> usize {
+        self.problem.n_residuals()
+    }
+
+    /// The number of the rows of the priors, the last ones of the residual vector.
+    #[getter]
+    fn prior_rows(&self) -> usize {
+        self.problem.prior_rows()
+    }
+
+    /// The constant of the cost (sbmlsim's `_cost_offset`).
+    #[getter]
+    fn offset(&self) -> f64 {
+        self.problem.offset()
+    }
+
+    /// Why the problem has no jacobian of the forward sensitivities, `None` for one which has.
+    #[getter]
+    fn refused_jacobian(&self, py: Python<'_>) -> Option<String> {
+        py.detach(|| self.problem.refused_jacobian())
+    }
+
+    /// The residual vector of the problem at a point of its search space and whether its
+    /// evaluation failed.
+    fn residuals<'py>(
+        &self,
+        py: Python<'py>,
+        x: Vec<f64>,
+    ) -> PyResult<(Bound<'py, numpy::PyArray1<f64>>, bool)> {
+        Ok(self.residuals_many(py, vec![x])?.remove(0))
+    }
+
+    /// The residual vectors of points, one batch of the engine, each with whether its
+    /// evaluation failed.
+    fn residuals_many<'py>(
+        &self,
+        py: Python<'py>,
+        xs: Vec<Vec<f64>>,
+    ) -> PyResult<Vec<(Bound<'py, numpy::PyArray1<f64>>, bool)>> {
+        let xs = xs
+            .into_iter()
+            .map(|x| self.point(x))
+            .collect::<PyResult<Vec<_>>>()?;
+        let rows = py
+            .detach(|| self.problem.residuals(&xs))
+            .map_err(fitproblem_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|rows| (numpy::PyArray1::from_vec(py, rows.values), rows.failed))
+            .collect())
+    }
+
+    /// The cost of a point, infinite for a failed evaluation.
+    fn cost(&self, py: Python<'_>, x: Vec<f64>) -> PyResult<f64> {
+        let x = self.point(x)?;
+        Ok(py
+            .detach(|| self.problem.cost(std::slice::from_ref(&x)))
+            .map_err(fitproblem_error)?[0])
+    }
+
+    /// The costs of points, one batch of the engine.
+    fn cost_many(&self, py: Python<'_>, xs: Vec<Vec<f64>>) -> PyResult<Vec<f64>> {
+        let xs = xs
+            .into_iter()
+            .map(|x| self.point(x))
+            .collect::<PyResult<Vec<_>>>()?;
+        py.detach(|| self.problem.cost(&xs))
+            .map_err(fitproblem_error)
+    }
+
+    /// The residuals of the data without the rows of the priors, their cost, the number of the
+    /// data points and whether the evaluation failed.
+    fn data_residuals<'py>(
+        &self,
+        py: Python<'py>,
+        x: Vec<f64>,
+    ) -> PyResult<(Bound<'py, numpy::PyArray1<f64>>, f64, u64, bool)> {
+        let x = self.point(x)?;
+        let (residuals, cost, n, failed) = py
+            .detach(|| self.problem.data_residuals(&x))
+            .map_err(fitproblem_error)?;
+        Ok((numpy::PyArray1::from_vec(py, residuals), cost, n, failed))
+    }
+
+    /// The jacobian of the residuals of the data at a point, `{"values", "jacobian_of",
+    /// "step"}`: of the sensitivities where the problem has them (`of="auto"` without a step),
+    /// else of the central differences at `step` (`of` `"auto"`, `"sensitivities"` or
+    /// `"central_differences"`).
+    #[pyo3(signature = (x, *, step=None, of="auto"))]
+    fn jacobian<'py>(
+        &self,
+        py: Python<'py>,
+        x: Vec<f64>,
+        step: Option<f64>,
+        of: &str,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let x = self.point(x)?;
+        let of: sbmlsim_fitproblem::analyses::JacobianOf =
+            serde_json::from_value(serde_json::Value::String(of.to_string())).map_err(|_| {
+                PyValueError::new_err(format!(
+                    "the jacobian of '{of}' is none of auto, sensitivities and \
+                     central_differences"
+                ))
+            })?;
+        let k = x.len();
+        let jacobian = py
+            .detach(|| self.problem.jacobian(&x, step, of))
+            .map_err(fitproblem_error)?;
+        let out = PyDict::new(py);
+        out.set_item(
+            "values",
+            Self::matrix(py, jacobian.values, jacobian.rows, k)?,
+        )?;
+        out.set_item("jacobian_of", jacobian.jacobian_of)?;
+        out.set_item("step", jacobian.step)?;
+        Ok(out)
+    }
+
+    /// The jacobian an optimizer steps with at a point, `(n_residuals, parameters)`.
+    fn optimizer_jacobian<'py>(
+        &self,
+        py: Python<'py>,
+        x: Vec<f64>,
+    ) -> PyResult<Bound<'py, numpy::PyArray2<f64>>> {
+        let x = self.point(x)?;
+        let k = x.len();
+        let values = py
+            .detach(|| self.problem.optimizer_jacobian(&x))
+            .map_err(fitproblem_error)?;
+        Self::matrix(py, values, self.problem.n_residuals(), k)
+    }
+
+    /// The evaluation of every evaluated mapping at a point, one dict per mapping: `mapping`,
+    /// `predictions`, `simulated`, `weighted`, `scale` (`None` for least squares) and
+    /// `offset`.
+    fn evaluate<'py>(&self, py: Python<'py>, x: Vec<f64>) -> PyResult<Bound<'py, PyAny>> {
+        let x = self.point(x)?;
+        let evaluated = py
+            .detach(|| self.problem.evaluate(&x))
+            .map_err(fitproblem_error)?;
+        pythonize::pythonize(py, &evaluated)
+            .map_err(|error| PyRuntimeError::new_err(format!("the evaluation: {error}")))
+    }
+
+    /// The curve of a report of every evaluated mapping at a point, one dict per mapping:
+    /// `mapping`, `x`, `y` and `refused` (why it has none, else `None`).
+    fn curves<'py>(&self, py: Python<'py>, x: Vec<f64>) -> PyResult<Bound<'py, PyAny>> {
+        let x = self.point(x)?;
+        let curves = py
+            .detach(|| self.problem.curves(&x))
+            .map_err(fitproblem_error)?;
+        pythonize::pythonize(py, &curves)
+            .map_err(|error| PyRuntimeError::new_err(format!("the curves: {error}")))
+    }
+
+    /// The predictions of a subject: the values of the parameters in their units and the factor
+    /// of every target (target to factor), of the mappings `indices` (every evaluated mapping
+    /// without); per mapping of the document its predictions, `NaN` of one not predicted, and
+    /// whether the simulation failed.
+    #[pyo3(signature = (values, factors, *, indices=None))]
+    fn subject_predictions(
+        &self,
+        py: Python<'_>,
+        values: Vec<f64>,
+        factors: Vec<(String, f64)>,
+        indices: Option<Vec<usize>>,
+    ) -> PyResult<(Vec<Vec<f64>>, bool)> {
+        py.detach(|| {
+            self.problem
+                .subject_predictions(&values, &factors, indices.as_deref())
+        })
+        .map_err(fitproblem_error)
+    }
+
+    /// The analyses of a request (its JSON text) on the problems of the handle, at its
+    /// parameter set or at the values `fitted`; the answer as its JSON text.
+    #[pyo3(signature = (request, *, fitted=None))]
+    fn analyses(
+        &self,
+        py: Python<'_>,
+        request: &str,
+        fitted: Option<Vec<f64>>,
+    ) -> PyResult<String> {
+        let request: sbmlsim_fitproblem::analyses::AnalysisRequest = serde_json::from_str(request)
+            .map_err(|error| {
+                fitproblem_error(FitProblemError::analysis(format!(
+                    "The request of the analyses: {error}"
+                )))
+            })?;
+        let answer = py
+            .detach(|| self.problem.analyses(&request, fitted.as_deref()))
+            .map_err(fitproblem_error)?;
+        serde_json::to_string(&answer)
+            .map_err(|error| PyRuntimeError::new_err(format!("the answer as JSON: {error}")))
+    }
+
+    /// Fits the document with the options of a fit (their JSON text, as `fitproblem_build`
+    /// reads them) on the problems of the handle, `on_run(index, run)` called with every run
+    /// which finished and the analyses of `identifiability` (a JSON text) at the best run; the
+    /// answer as `LoadedModel.fit` gives it, with `identifiability` the JSON text of the answer
+    /// of the analyses where they ran.
+    #[pyo3(signature = (options, *, on_run=None, identifiability=None))]
+    fn fit<'py>(
+        &self,
+        py: Python<'py>,
+        options: &str,
+        on_run: Option<Bound<'py, PyAny>>,
+        identifiability: Option<&str>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let options = fit_options(options)?;
+        let identifiability: Option<sbmlsim_fitproblem::analyses::AnalysisRequest> =
+            identifiability
+                .map(|text| {
+                    serde_json::from_str(text).map_err(|error| {
+                        fitproblem_error(FitProblemError::analysis(format!(
+                            "The request of the analyses: {error}"
+                        )))
+                    })
+                })
+                .transpose()?;
+        let on_run: Option<Py<PyAny>> = on_run.map(Bound::unbind);
+        let report = |index: usize, run: &sbmlsim_fit::RunAnswer| {
+            if let Some(on_run) = &on_run {
+                Python::attach(|py| {
+                    if let Ok(run) = pythonize::pythonize(py, run) {
+                        drop(on_run.call1(py, (index, run)));
+                    }
+                });
+            }
+        };
+        let stop = sbmlsim_fit::Stop::new();
+        let fit = py
+            .detach(|| {
+                self.problem.fit(
+                    &options,
+                    &stop,
+                    on_run.is_some().then_some(&report),
+                    identifiability.as_ref(),
+                )
+            })
+            .map_err(|error| match error {
+                sbmlsim_fitproblem::native::DocumentFitError::Analyses(error) => {
+                    fitproblem_error(error)
+                }
+                sbmlsim_fitproblem::native::DocumentFitError::Fit(error) => {
+                    crate::errors::fit_error(error)
+                }
+            })?;
+        let answer = pythonize::pythonize(py, &fit.fit)
+            .map_err(|error| PyRuntimeError::new_err(format!("the answer: {error}")))?;
+        if let Some(analyses) = &fit.identifiability {
+            let text = serde_json::to_string(analyses)
+                .map_err(|error| PyRuntimeError::new_err(format!("the analyses: {error}")))?;
+            answer.set_item("identifiability", text)?;
+        }
+        Ok(answer)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "DocumentProblem(id={:?}, parameters={}, residuals={})",
+            self.problem.document().id,
+            self.problem.document().parameters.len(),
+            self.problem.n_residuals()
+        )
+    }
 }

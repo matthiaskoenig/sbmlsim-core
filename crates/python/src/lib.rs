@@ -145,6 +145,11 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fitproblem::fitproblem_analyses, m)?)?;
     m.add_function(wrap_pyfunction!(fitproblem::fitproblem_plans, m)?)?;
     m.add_function(wrap_pyfunction!(fitproblem::fitproblem_starts, m)?)?;
+    m.add_class::<fitproblem::DocumentProblemPy>()?;
+    m.add_function(wrap_pyfunction!(
+        fitproblem::fitproblem_document_problem,
+        m
+    )?)?;
     m.add_class::<scan::ScanPlanner>()?;
     m.add_function(wrap_pyfunction!(scan::compile_plans, m)?)?;
     m.add("REFERENCES_CONTRACT", sbmlsim_scan::REFERENCES_CONTRACT)?;

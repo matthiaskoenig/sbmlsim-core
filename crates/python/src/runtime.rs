@@ -173,8 +173,10 @@ impl LoadedModel {
     ///
     /// `observe(question)` answers the observables of the host of a request whose curves read
     /// them (the reduction `host`, sbmlsim's `Custom`), see `fit_problem_of_models`; such a
-    /// request without it raises `ValueError` before the fit runs.
-    #[pyo3(signature = (request, *, threads=None, on_run=None, observe=None))]
+    /// request without it raises `ValueError` before the fit runs. `derive(question)` derives
+    /// the targets of the host of the conditions of a request (`derive` of a condition of
+    /// `fit/1`, since 0.47.0), see `fit_problem_of_models`.
+    #[pyo3(signature = (request, *, threads=None, on_run=None, observe=None, derive=None))]
     fn fit<'py>(
         &self,
         py: Python<'py>,
@@ -182,6 +184,7 @@ impl LoadedModel {
         threads: Option<usize>,
         on_run: Option<Bound<'py, PyAny>>,
         observe: Option<Bound<'py, PyAny>>,
+        derive: Option<Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         run_fit(
             py,
@@ -189,7 +192,7 @@ impl LoadedModel {
             request,
             threads,
             on_run,
-            observe,
+            Hosts { observe, derive },
         )
     }
 
@@ -202,16 +205,18 @@ impl LoadedModel {
     /// CPU of the process), and hold no GIL; `LoadedModel.fit` runs the whole fit instead.
     ///
     /// `observe(question)` answers the observables of the host of a request whose curves read
-    /// them (the reduction `host`, sbmlsim's `Custom`), see `fit_problem_of_models`.
+    /// them (the reduction `host`, sbmlsim's `Custom`), and `derive(question)` derives the
+    /// targets of the host of its conditions, see `fit_problem_of_models`.
     ///
     /// Raises the errors of `LoadedModel.fit`: the starts of the request are not read here.
-    #[pyo3(signature = (request, *, threads=None, observe=None))]
+    #[pyo3(signature = (request, *, threads=None, observe=None, derive=None))]
     fn fit_problem(
         &self,
         py: Python<'_>,
         request: &Bound<'_, PyAny>,
         threads: Option<usize>,
         observe: Option<Bound<'_, PyAny>>,
+        derive: Option<Bound<'_, PyAny>>,
     ) -> PyResult<crate::fit::FitProblem> {
         let request: sbmlsim_fit::FitRequest =
             serde_path_to_error::deserialize(&mut pythonize::Depythonizer::from_object(request))
@@ -220,9 +225,12 @@ impl LoadedModel {
                 })?;
         let model = self.model.clone();
         let observe = observe.map(host_of);
+        let derive = derive.map(derive_of);
         let models = vec![(sbmlsim_fit::DEFAULT_MODEL.to_string(), model)];
         let problem = py
-            .detach(|| sbmlsim_fit::problem_of_models_observed(&request, models, threads, observe))
+            .detach(|| {
+                sbmlsim_fit::problem_of_models_hosted(&request, models, threads, observe, derive)
+            })
             .map_err(fit_error)?;
         Ok(crate::fit::FitProblem::new(problem))
     }
@@ -285,9 +293,10 @@ fn run_fit<'py>(
     request: &Bound<'_, PyAny>,
     threads: Option<usize>,
     on_run: Option<Bound<'py, PyAny>>,
-    observe: Option<Bound<'py, PyAny>>,
+    hosts: Hosts<'py>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let observe = observe.map(host_of);
+    let observe = hosts.observe.map(host_of);
+    let derive = hosts.derive.map(derive_of);
     let request: sbmlsim_fit::FitRequest =
         serde_path_to_error::deserialize(&mut pythonize::Depythonizer::from_object(request))
             .map_err(|error| {
@@ -303,8 +312,8 @@ fn run_fit<'py>(
             .spawn(move || {
                 if !reporting {
                     drop(sender);
-                    return sbmlsim_fit::fit_reporting_models_observed(
-                        &request, models, threads, &stop, None, observe,
+                    return sbmlsim_fit::fit_reporting_models_hosted(
+                        &request, models, threads, &stop, None, observe, derive,
                     );
                 }
                 // the runs are reported from the threads of the pool and are sent to the
@@ -315,13 +324,14 @@ fn run_fit<'py>(
                     let sender = sender.lock().unwrap_or_else(|held| held.into_inner());
                     drop(sender.send((index, run.clone())));
                 };
-                sbmlsim_fit::fit_reporting_models_observed(
+                sbmlsim_fit::fit_reporting_models_hosted(
                     &request,
                     models,
                     threads,
                     &stop,
                     Some(&report),
                     observe,
+                    derive,
                 )
             })
             .map_err(|error| InternalError::new_err(format!("the fit has no thread: {error}")))?
@@ -385,9 +395,9 @@ pub(crate) fn models_of(
 ///
 /// Raises `ValueError` for a mapping which is empty or holds something which is no loaded
 /// model, for a condition which names a model the fit has not or names none at all, and
-/// otherwise as `LoadedModel.fit`, whose `observe` it takes as well.
+/// otherwise as `LoadedModel.fit`, whose `observe` and `derive` it takes as well.
 #[pyfunction]
-#[pyo3(signature = (models, request, *, threads=None, on_run=None, observe=None))]
+#[pyo3(signature = (models, request, *, threads=None, on_run=None, observe=None, derive=None))]
 pub(crate) fn fit_models<'py>(
     py: Python<'py>,
     models: &Bound<'_, PyDict>,
@@ -395,8 +405,54 @@ pub(crate) fn fit_models<'py>(
     threads: Option<usize>,
     on_run: Option<Bound<'py, PyAny>>,
     observe: Option<Bound<'py, PyAny>>,
+    derive: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    run_fit(py, models_of(models)?, request, threads, on_run, observe)
+    run_fit(
+        py,
+        models_of(models)?,
+        request,
+        threads,
+        on_run,
+        Hosts { observe, derive },
+    )
+}
+
+/// The functions of the host of a fit from python: the one of its observables and the one of
+/// its derived values.
+pub(crate) struct Hosts<'py> {
+    observe: Option<Bound<'py, PyAny>>,
+    derive: Option<Bound<'py, PyAny>>,
+}
+
+/// The function of the host which derives the targets of the host of the conditions of a fit
+/// from a callable of python, `derive(question)`: the question of the derived values of an
+/// evaluation, `{"points": [{"index", "condition", "targets", "values"}, ...]}` (`values` by the
+/// id of an entity, what the condition sets before the initialization), answered by
+/// `{"values": [[value of every target] of every point], "errors": [{"index", "message"}]}`.
+/// The callable is called with the GIL, from the thread of the evaluation; an exception of it
+/// fails the evaluation.
+pub(crate) fn derive_of(derive: Bound<'_, PyAny>) -> Arc<sbmlsim_fit::Derive> {
+    let derive: Py<PyAny> = derive.unbind();
+    Arc::new(
+        move |question: &sbmlsim_abi::HostDerive| -> Result<sbmlsim_abi::HostDerived, String> {
+            Python::attach(|py| derived_answer(py, &derive, question))
+        },
+    )
+}
+
+/// Calls a function of the derived values of python with a question and reads its answer.
+pub(crate) fn derived_answer<Q: serde::Serialize>(
+    py: Python<'_>,
+    derive: &Py<PyAny>,
+    question: &Q,
+) -> Result<sbmlsim_abi::HostDerived, String> {
+    let question = pythonize::pythonize(py, question).map_err(|e| e.to_string())?;
+    let answer = derive
+        .call1(py, (question,))
+        .map_err(|error| error.to_string())?;
+    let answer = answer.bind(py);
+    serde_path_to_error::deserialize(&mut pythonize::Depythonizer::from_object(answer))
+        .map_err(|error| format!("the answer of derive: {}: {}", error.path(), error.inner()))
 }
 
 /// The function of the host of a problem from a callable of python, `observe(question)`: the
@@ -425,17 +481,21 @@ pub(crate) fn host_of(observe: Bound<'_, PyAny>) -> Arc<sbmlsim_fit::Observe> {
 ///
 /// This is `LoadedModel.fit_problem` of a fit of more than one model, see `fit_models`.
 /// `observe(question)` answers the observables of the host of a request whose curves read
-/// them (the reduction `host`, sbmlsim's `Custom`), see the module `fitproblem`.
+/// them (the reduction `host`, sbmlsim's `Custom`), see the module `fitproblem`, and
+/// `derive(question)` derives the targets of the host of its conditions (`derive` of a condition
+/// of `fit/1`, sbmlsim's hybridizations, since 0.47.0), see `derive_of`; a request of such
+/// conditions without it raises `ValueError`.
 ///
 /// Raises the errors of `fit_models`: the starts of the request are not read here.
 #[pyfunction]
-#[pyo3(signature = (models, request, *, threads=None, observe=None))]
+#[pyo3(signature = (models, request, *, threads=None, observe=None, derive=None))]
 pub(crate) fn fit_problem_of_models(
     py: Python<'_>,
     models: &Bound<'_, PyDict>,
     request: &Bound<'_, PyAny>,
     threads: Option<usize>,
     observe: Option<Bound<'_, PyAny>>,
+    derive: Option<Bound<'_, PyAny>>,
 ) -> PyResult<crate::fit::FitProblem> {
     let request: sbmlsim_fit::FitRequest =
         serde_path_to_error::deserialize(&mut pythonize::Depythonizer::from_object(request))
@@ -444,8 +504,11 @@ pub(crate) fn fit_problem_of_models(
             })?;
     let models = models_of(models)?;
     let observe = observe.map(host_of);
+    let derive = derive.map(derive_of);
     let problem = py
-        .detach(|| sbmlsim_fit::problem_of_models_observed(&request, models, threads, observe))
+        .detach(|| {
+            sbmlsim_fit::problem_of_models_hosted(&request, models, threads, observe, derive)
+        })
         .map_err(fit_error)?;
     Ok(crate::fit::FitProblem::new(problem))
 }

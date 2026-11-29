@@ -33,6 +33,17 @@ Fisher information (`fisher`), the Laplace posterior (`posterior`), the tables o
 (`predictive_check`), shaped as sbmlsim 0.57's `to_dict()` and tables; `fit` runs them at its
 best run where `identifiability` asks for them.
 
+`document_problem` builds the problem of a document once and gives one handle of everything a
+host which keeps its optimizer or its reports reads of it (since 0.47.0, `DocumentProblem`):
+the residual vector and the cost of points, the jacobians, the evaluation and the curves of a
+report of every mapping, the predictions of a subject, the analyses and the fit, on the same
+problems of the engine.
+
+A group of a document may name the entities its derived changes set (`derived`, sbmlsim's
+hybridizations, functions of python of the parameters): the engine asks the host for their
+values before every simulation, `derive(question)` of `problem`, `fit`, `analyses` and
+`document_problem` (since 0.47.0), see `DocumentProblem`.
+
 A model is given by its id as its SBML, which is compiled to plan the document, or as the pair
 of its SBML and its `CompiledModel`, `LoadedModel` or description `model/2`. A problem the
 engine does not fit raises `FitProblemError` of the kind `gap`, whose `gaps` are the codes and
@@ -58,6 +69,7 @@ from sbmlsim_core._core import (
     Runtime,
     fitproblem_analyses,
     fitproblem_build,
+    fitproblem_document_problem,
     fitproblem_plans,
     fitproblem_starts,
 )
@@ -65,10 +77,12 @@ from sbmlsim_core.scan import request_text
 
 __all__ = [
     "FITPROBLEM_CONTRACT",
+    "DocumentProblem",
     "FitModel",
     "FitProblemError",
     "analyses",
     "build",
+    "document_problem",
     "fisher",
     "fit",
     "loaded_models",
@@ -232,6 +246,7 @@ def fit(
     runtime: Runtime | None = None,
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     on_run: Callable[[int, dict[str, Any]], None] | None = None,
     identifiability: Mapping[str, Any] | None = None,
     **options: Any,
@@ -243,41 +258,20 @@ def fit(
     run, every run in `runs` in the order of its start. `identifiability` is a request of the
     analyses without a parameter set (see `analyses`), which run at the best run, the parameter
     set `fit`, into the answer's `identifiability` (since 0.47.0); what they refuse is refused
-    before the first start runs.
+    before the first start runs. The fit runs on the problem of `document_problem`, whose
+    `derive` answers the derived values of the groups of the document.
     """
-    runtime = runtime or Runtime()
-    built = build(document, models, fit={"seed": seed, **options})
-    planned = built["cost"]
-    cost = loaded_models(planned, runtime)
-    evaluation = None
-    request = None
-    if identifiability is not None:
-        request = json.dumps(_texts(dict(identifiability)), allow_nan=False)
-        if _needs_evaluation(identifiability) and built["evaluation"] is not None:
-            evaluation = loaded_models(built["evaluation"], runtime)
-        fitproblem_analyses(
-            _text(document), dict(models), cost, evaluation, request, check=True
-        )
-    answer: dict[str, Any] = sbmlsim_core.fit_models(
-        cost,
-        planned["request"],
+    problem = document_problem(
+        document,
+        models,
+        runtime=runtime,
         threads=threads,
-        on_run=on_run,
         observe=observe,
+        derive=derive,
     )
-    if request is not None:
-        analysed = fitproblem_analyses(
-            _text(document),
-            dict(models),
-            cost,
-            evaluation,
-            request,
-            fitted=[float(p["value"]) for p in answer["parameters"]],
-            threads=threads,
-            observe=observe,
-        )
-        answer["identifiability"] = _answer(json.loads(analysed))
-    return answer
+    return problem.fit(
+        seed=seed, on_run=on_run, identifiability=identifiability, **options
+    )
 
 
 def plans(
@@ -314,6 +308,7 @@ def problem(
     runtime: Runtime | None = None,
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
 ) -> FitProblem:
     """The problem of a request of a document, for an optimizer which stays in python.
 
@@ -322,13 +317,16 @@ def problem(
     `Custom` observable (a curve of the reduction `host`) asks the host for its values at every
     evaluation: `observe(question)` calls the functions of the observables and answers, as
     `sbmlsim_core.fit_problem_of_models` describes; the engine calls no function of python on
-    its own.
+    its own. A request whose conditions derive values of the host (`derive` of a condition of
+    `fit/1`) takes `derive=`, which answers the question of the request in the words of the
+    request (`fit_problem_of_models`; `document_problem` asks in the words of the document).
     """
     return sbmlsim_core.fit_problem_of_models(
         loaded_models(planned, runtime),
         planned["request"],
         threads=threads,
         observe=observe,
+        derive=derive,
     )
 
 
@@ -491,6 +489,7 @@ def analyses(
     runtime: Runtime | None = None,
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The analyses of a document at a parameter set, in the engine (since 0.47.0).
 
@@ -511,9 +510,215 @@ def analyses(
         json.dumps(_texts(dict(request)), allow_nan=False),
         threads=threads,
         observe=observe,
+        derive=derive,
     )
     result: dict[str, Any] = _answer(json.loads(answer))
     return result
+
+
+class DocumentProblem:
+    """The problem of a document on the batch of the engine, built once (since 0.47.0).
+
+    `document_problem(document, models)` builds it. A point is a point of the search space of
+    the problem: the values of the parameters on their scales, in the order of `parameters`.
+    Every call of points is one batch of the engine, the same for every number of threads.
+
+    - `residuals(x)`/`residuals_many(xs)`: the residual vector of the problem (the scale rows of
+      a likelihood and the rows of the priors in their places) and whether the evaluation
+      failed; `cost(x)`/`cost_many(xs)`, half the sum of the squares less `offset`, infinite
+      for a failed evaluation; `data_residuals(x)`, the residuals of the data, their cost, the
+      number of the data points and the failure.
+    - `jacobian(x, step=, of=)`: the jacobian of the residuals of the data, `{"values",
+      "jacobian_of", "step"}`, of the forward sensitivities where the problem has them, else of
+      the central differences at `step` (`of` `"auto"`, `"sensitivities"` or
+      `"central_differences"`); `refused_jacobian`, why the problem has no sensitivities;
+      `optimizer_jacobian(x)`, the jacobian an optimizer steps with, of the whole vector.
+    - `evaluate(x)`: per evaluated mapping its `predictions` (the baseline subtracted where the
+      residuals are the ones to the baseline), `simulated`, `weighted` residuals, `scale` rows
+      of a likelihood and `offset`; `curves(x)`: per evaluated mapping the curve of a report
+      over the output of the simulation of its group (`x`, `y`), or why it has none
+      (`refused`).
+    - `subject_predictions(values, factors, indices=)`: the predictions of a subject whose
+      inputs are the ones of the simulations times `factors` (target to factor), the values of
+      the parameters in their units.
+    - `analyses(request, fitted=)` and `fit(seed=, ...)`: the analyses and the fit of the
+      document on the same problems, as `analyses` and `fit` of the module.
+    """
+
+    def __init__(self, native: Any, document: Mapping[str, Any] | str) -> None:
+        """Wraps the problem of the engine of a document, see `document_problem`."""
+        self._native = native
+        self._document = document
+
+    @property
+    def parameters(self) -> list[str]:
+        """The ids of the parameters, in the order of a point."""
+        parameters: list[str] = self._native.parameters
+        return parameters
+
+    @property
+    def n_residuals(self) -> int:
+        """The length of the residual vector."""
+        n: int = self._native.n_residuals
+        return n
+
+    @property
+    def prior_rows(self) -> int:
+        """The number of the rows of the priors, the last ones of the residual vector."""
+        n: int = self._native.prior_rows
+        return n
+
+    @property
+    def offset(self) -> float:
+        """The constant of the cost, of a likelihood and of the priors."""
+        offset: float = self._native.offset
+        return offset
+
+    @property
+    def refused_jacobian(self) -> str | None:
+        """Why the problem has no jacobian of the forward sensitivities, `None` for one which has."""
+        refused: str | None = self._native.refused_jacobian
+        return refused
+
+    def residuals(self, x: Any) -> tuple[Any, bool]:
+        """The residual vector at a point and whether its evaluation failed."""
+        return self._native.residuals(_point(x))
+
+    def residuals_many(self, xs: Any) -> list[tuple[Any, bool]]:
+        """The residual vectors of points, one batch of the engine."""
+        return self._native.residuals_many([_point(x) for x in xs])
+
+    def cost(self, x: Any) -> float:
+        """The cost at a point, infinite for a failed evaluation."""
+        cost: float = self._native.cost(_point(x))
+        return cost
+
+    def cost_many(self, xs: Any) -> list[float]:
+        """The costs of points, one batch of the engine."""
+        costs: list[float] = self._native.cost_many([_point(x) for x in xs])
+        return costs
+
+    def data_residuals(self, x: Any) -> tuple[Any, float, int, bool]:
+        """The residuals of the data, their cost, the data points and the failure."""
+        return self._native.data_residuals(_point(x))
+
+    def jacobian(
+        self, x: Any, *, step: float | None = None, of: str = "auto"
+    ) -> dict[str, Any]:
+        """The jacobian of the residuals of the data at a point."""
+        jacobian: dict[str, Any] = self._native.jacobian(_point(x), step=step, of=of)
+        return jacobian
+
+    def optimizer_jacobian(self, x: Any) -> Any:
+        """The jacobian an optimizer steps with, `(n_residuals, parameters)`."""
+        return self._native.optimizer_jacobian(_point(x))
+
+    def evaluate(self, x: Any) -> list[dict[str, Any]]:
+        """The evaluation of every evaluated mapping at a point."""
+        evaluated: list[dict[str, Any]] = self._native.evaluate(_point(x))
+        return evaluated
+
+    def curves(self, x: Any) -> list[dict[str, Any]]:
+        """The curve of a report of every evaluated mapping at a point."""
+        curves: list[dict[str, Any]] = self._native.curves(_point(x))
+        return curves
+
+    def subject_predictions(
+        self,
+        values: Any,
+        factors: Mapping[str, float],
+        *,
+        indices: list[int] | None = None,
+    ) -> tuple[list[list[float]], bool]:
+        """The predictions of a subject per mapping and whether its simulation failed."""
+        return self._native.subject_predictions(
+            _point(values),
+            [(str(t), float(f)) for t, f in factors.items()],
+            indices=None if indices is None else [int(k) for k in indices],
+        )
+
+    def analyses(
+        self, request: Mapping[str, Any], *, fitted: Any = None
+    ) -> dict[str, Any]:
+        """The analyses of a request on the problems of the handle, see `analyses`."""
+        answer = self._native.analyses(
+            json.dumps(_texts(dict(request)), allow_nan=False),
+            fitted=None if fitted is None else _point(fitted),
+        )
+        result: dict[str, Any] = _answer(json.loads(answer))
+        return result
+
+    def fit(
+        self,
+        *,
+        seed: int,
+        on_run: Callable[[int, dict[str, Any]], None] | None = None,
+        identifiability: Mapping[str, Any] | None = None,
+        **options: Any,
+    ) -> dict[str, Any]:
+        """Fits the document on the problems of the handle, see `fit`."""
+        answer: dict[str, Any] = self._native.fit(
+            json.dumps(_texts({"seed": seed, **options}), allow_nan=False),
+            on_run=on_run,
+            identifiability=None
+            if identifiability is None
+            else json.dumps(_texts(dict(identifiability)), allow_nan=False),
+        )
+        if "identifiability" in answer:
+            answer["identifiability"] = _answer(json.loads(answer["identifiability"]))
+        return answer
+
+    def __repr__(self) -> str:
+        """The problem, its parameters and its residuals."""
+        return repr(self._native)
+
+
+def _point(x: Any) -> list[float]:
+    """A point as a list of floats."""
+    return [float(v) for v in x]
+
+
+def document_problem(
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    *,
+    runtime: Runtime | None = None,
+    threads: int | None = None,
+    observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+) -> DocumentProblem:
+    """The problem of a document on the batch of the engine, built once (since 0.47.0).
+
+    The models of the fit of the requests of the document are compiled and loaded here and
+    the problem of the cost is resolved, so a problem the engine does not fit raises
+    `FitProblemError` here and not at its first evaluation: its gaps, and a document whose
+    groups derive values without `derive`.
+
+    `observe(question)` answers the `Custom` observables of the host (see `problem`), and
+    `derive(question)` the derived values of the groups of the document (`derived`, sbmlsim's
+    hybridizations): `{"points": [{"index", "group", "condition", "targets", "values"}, ...]}`,
+    one point per condition of an evaluation of such a group, `values` what the condition sets
+    before the initialization by the entity (the value of a parameter which is no entity of the
+    model by the id of the parameter), answered by `{"values": [[value of every target] of every
+    point], "errors": [{"index", "message"}]}`; a point of an error fails its evaluation. The
+    jacobian of such a problem is the one of the finite differences, its sensitivities are
+    refused.
+    """
+    runtime = runtime or Runtime()
+    built = build(document, models)
+    cost = loaded_models(built["cost"], runtime)
+    planned = built["evaluation"]
+    evaluation = None if planned is None else loaded_models(planned, runtime)
+    native = fitproblem_document_problem(
+        _text(document),
+        dict(models),
+        cost,
+        evaluation,
+        threads=threads,
+        observe=observe,
+        derive=derive,
+    )
+    return DocumentProblem(native, document)
 
 
 def _parameter_set(values: Mapping[str, float], sid: str) -> dict[str, Any]:

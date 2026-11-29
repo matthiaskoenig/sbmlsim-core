@@ -648,3 +648,170 @@ def test_a_column_of_infinities_is_a_column_of_numbers() -> None:
     assert answer["summary"]["rows"] == [[-math.inf, "inf", math.inf]]
     assert answer["settings"]["timeout"] == math.inf
     assert answer["fit_settings"]["residual"] == "ABSOLUTE"
+
+
+#: the rate of the toy model as loaded, which the hybridization of `gap_derived` scales
+TOY_RATE = 0.2
+
+
+def _float(value: Any) -> float:
+    """A number of a record, which is one."""
+    number = _number(value)
+    assert number is not None, value
+    return number
+
+
+def _derive(question: Mapping[str, Any]) -> dict[str, Any]:
+    """The derived values of `gap_derived` in the words of the document: `theta ** 2 * k`,
+    sbmlsim's `tests.fit.hooks:Squared`."""
+    values = []
+    for point in question["points"]:
+        assert point["targets"] == ["k"]
+        values.append([point["values"]["theta"] ** 2 * TOY_RATE])
+    return {"values": values, "errors": []}
+
+
+def _document_problem(name: str, **hosts: Any) -> fitproblem.DocumentProblem:
+    record = _record(name)
+    return fitproblem.document_problem(
+        record["problem"]["problem"], _models(record), threads=2, **hosts
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "toy_decay",
+        "likelihood_laplace",
+        "likelihood_noise_parameter",
+        "posterior_correlated",
+        "kept_reductions",
+        "gap_observable_custom",
+        "gap_derived",
+    ],
+)
+def test_the_residual_vector_of_a_document_problem_is_the_one_of_sbmlsim(
+    name: str,
+) -> None:
+    """The whole residual vector, the cost and the evaluation of every mapping."""
+    record = _record(name)
+    problem = _document_problem(name, observe=_observe, derive=_derive)
+    assert problem.n_residuals == len(record["problem"]["points"][0]["residuals"])
+    for point in record["problem"]["points"]:
+        residuals, failed = problem.residuals(point["x"])
+        assert failed == point["failed"]
+        want = [_float(v) for v in point["residuals"]]
+        assert all(
+            _close(float(a), float(b)) for a, b in zip(residuals, want, strict=True)
+        )
+        assert _close(problem.cost(point["x"]), _float(point["cost"]))
+    evaluation = record["problem"]["evaluation"]["mappings"]
+    evaluated = problem.evaluate(record["problem"]["points"][0]["x"])
+    assert len(evaluated) == len(evaluation)
+    for got, want in zip(evaluated, evaluation, strict=True):
+        for a, b in zip(got["predictions"], want["prediction"], strict=True):
+            assert _close(float(a), _float(b))
+        squares = sum(v * v for v in got["weighted"]) + sum(
+            v * v for v in got["scale"] or []
+        )
+        assert math.isclose(0.5 * squares - got["offset"], want["cost"], rel_tol=1e-12)
+
+
+def test_a_document_problem_of_derived_values_asks_its_host() -> None:
+    """The question names the group and the parameter; the jacobian is the record's."""
+    record = _record("gap_derived")
+    asked: list[Any] = []
+
+    def derive(question: Mapping[str, Any]) -> dict[str, Any]:
+        asked.append(question)
+        return _derive(question)
+
+    problem = _document_problem("gap_derived", derive=derive)
+    assert "the host derives" in (problem.refused_jacobian or "")
+    point = record["problem"]["points"][0]
+    problem.residuals(point["x"])
+    (asked_point,) = asked[-1]["points"]
+    assert asked_point["group"] == 0
+    assert set(asked_point["values"]) == {"theta"}
+    jacobian = problem.jacobian(point["x"])
+    assert jacobian["jacobian_of"] == "central_differences"
+    assert jacobian["step"] == point["step"]
+    want = np.asarray(point["jacobian"], dtype=float)
+    assert np.allclose(
+        jacobian["values"], want, rtol=0.0, atol=1e-6 * np.abs(want).max()
+    )
+    with pytest.raises(sbmlsim_core.FitProblemError, match="the host derives"):
+        problem.jacobian(point["x"], of="sensitivities")
+    with pytest.raises(sbmlsim_core.FitProblemError, match="derive="):
+        _document_problem("gap_derived")
+
+
+def test_a_failure_of_the_host_of_derived_values_fails_its_point() -> None:
+    record = _record("gap_derived")
+    x = [p["x"] for p in record["problem"]["points"]]
+
+    def derive(question: Mapping[str, Any]) -> dict[str, Any]:
+        answer = _derive(question)
+        answer["errors"] = [
+            {"index": p["index"], "message": "ValueError: the network failed"}
+            for p in question["points"]
+            if p["values"]["theta"] > 1.4
+        ]
+        return answer
+
+    problem = _document_problem("gap_derived", derive=derive)
+    (_, ok), (_, failed) = problem.residuals_many(x)
+    assert not ok
+    assert failed
+    assert problem.cost_many(x)[1] == math.inf
+
+
+def test_the_curves_of_a_report_and_a_subject_of_a_document_problem() -> None:
+    record = _record("toy_decay")
+    problem = _document_problem("toy_decay")
+    x = record["problem"]["points"][0]["x"]
+    (curve,) = problem.curves(x)
+    assert curve["refused"] is None
+    assert len(curve["x"]) == 51
+    (evaluated,) = problem.evaluate(x)
+    values = [10.0**v for v in x]
+    predictions, failed = problem.subject_predictions(values, {"Vc": 1.0})
+    assert not failed
+    assert np.allclose(predictions[0], evaluated["simulated"], rtol=1e-12)
+
+
+def test_the_analyses_and_the_fit_of_a_document_problem() -> None:
+    """The analyses on the handle are the ones of `analyses`; the fit is the one of `fit`."""
+    record = _record("toy_decay")
+    document = record["problem"]["problem"]
+    values = record["analyses"]["parameter_set"]
+    problem = _document_problem("toy_decay")
+    request = {"parameter_set": {"sid": "recorded", "values": values}, "fisher": {}}
+    assert problem.analyses(request) == fitproblem.analyses(
+        document, _models(record), request
+    )
+
+    def timeless(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {k: timeless(v) for k, v in value.items() if k != "seconds"}
+        if isinstance(value, list):
+            return [timeless(v) for v in value]
+        return value
+
+    answer = problem.fit(seed=1234, size=2)
+    fitted = fitproblem.fit(document, _models(record), seed=1234, size=2)
+    assert timeless(answer) == timeless(fitted)
+    assert len(answer["runs"]) == 2
+
+
+def test_a_fit_problem_names_a_refused_jacobian() -> None:
+    """`jacobian_of` says `refused` where `jacobian` raises, and the optimizer has one."""
+    record = _record("gap_observable_x")
+    built = fitproblem.build(record["problem"]["problem"], _models(record))
+    fit = fitproblem.problem(built["cost"], threads=2)
+    assert fit.refused_jacobian is not None
+    assert fit.jacobian_of == "refused"
+    x = _point_of(record["problem"]["problem"], record["problem"]["points"][0]["x"])
+    with pytest.raises(ValueError):
+        fit.jacobian(x)
+    assert fit.optimizer_jacobian(x).shape == (fit.n_residuals, len(fit.parameters))

@@ -3,6 +3,8 @@
   "names": {
     "analyses": "analyses",
     "build": "build",
+    "document_problem": null,
+    "DocumentProblem": null,
     "fisher": "fisher",
     "fit": "fit",
     "FitModel": "compileFitModel",
@@ -18,6 +20,8 @@
     "starts": null
   },
   "absent": {
+    "document_problem": "see `DocumentProblem`",
+    "DocumentProblem": "the problem of a document on the batch of the engine, natively: a page evaluates, fits and analyses a document with `build`, `fit` and `analyses`, whose optimizers ask the page for their simulations, and has no native batch to hold",
     "loaded_models": "a page loads the model of a fit with `compileFitModel` and the runtime of `loader.mjs`, whose instances are its own",
     "problem": "the residuals of a request in a page are simulated by the instances of `loader.mjs` of the models of `compileFitModel`; a problem of the engine with its batch runs natively, and a page fits a request with `fitRequest` and a document with `fit`, whose optimizers ask the page for their simulations",
     "starts": "the starts of a fit of a page are the ones `build(..., {fit})` writes into the request of the cost, from which `fit` of `fit.mjs` runs"

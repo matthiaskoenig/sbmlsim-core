@@ -617,6 +617,7 @@ def test_a_curve_over_a_dimension_is_the_interpolation_of_numpy(decay):
         "curve.baseline",
         "derived.expression",
         "loss",
+        "condition.derive",
     }
     points = [1.0, 2.0, 4.0]
     x = [1.5, 2.0, 3.0, 4.0]
