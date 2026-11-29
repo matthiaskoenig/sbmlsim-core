@@ -836,6 +836,11 @@ pub struct Curve {
     /// The [`Curve::condition`] of a curve over a dimension is the first condition of its
     /// dimension.
     pub dimension: Option<Dimension>,
+    /// Whether the residuals are the ones to the baseline of the curve, the prediction of its
+    /// first measurement subtracted from every prediction, see
+    /// [`crate::CurveRequest::baseline`]; a curve of a likelihood and one over a dimension
+    /// carry none.
+    pub baseline: bool,
 }
 
 /// The points of a dimension of a scan, every one of them a condition, which a curve
@@ -1055,6 +1060,9 @@ struct Resolved {
     /// The times of the measurements of a reduction which interpolates, in the time of the
     /// reduction ([`Reduction::At`]); empty for every other curve.
     grid: Vec<f64>,
+    /// Whether the residuals subtract the prediction of the first measurement, see
+    /// [`Curve::baseline`].
+    baseline: bool,
 }
 
 /// The noise model of a curve, with the column of its standard deviation resolved.
@@ -1127,20 +1135,29 @@ impl Resolved {
         table: &SimulationResult,
         columns: usize,
     ) -> Result<Vec<f64>, EngineError> {
-        match &self.reduction {
-            None => Ok(self
+        let mut predictions = match &self.reduction {
+            None => self
                 .rows
                 .iter()
                 .map(|row| table.values[row * columns + self.column])
-                .collect()),
+                .collect(),
             Some(reduction) => reduction
                 .values(
                     &self.column_of(table, columns, reduction.time_shift()),
                     &self.grid,
                     self.values.len(),
                 )
-                .map_err(EngineError::Internal),
+                .map_err(EngineError::Internal)?,
+        };
+        if self.baseline {
+            // the residuals to the baseline compare the change since the first measurement,
+            // `f - f[0]`, the first one subtracted from every one
+            let first = predictions[0];
+            for prediction in &mut predictions {
+                *prediction -= first;
+            }
         }
+        Ok(predictions)
     }
 
     /// The derivatives of the reduction of the curve in every varying target, `targets` per
@@ -1414,7 +1431,7 @@ impl Point {
     fn residuals(&self, table: &SimulationResult) -> Result<Vec<f64>, EngineError> {
         let mut out = Vec::with_capacity(self.n_outputs());
         for curve in &self.curves {
-            if curve.likelihood.is_none() && curve.reduction.is_none() {
+            if curve.likelihood.is_none() && curve.reduction.is_none() && !curve.baseline {
                 for ((row, value), noise) in curve
                     .rows
                     .iter()
@@ -1506,9 +1523,15 @@ impl Point {
                 for (point, noise) in curve.noise.iter().enumerate() {
                     let scale = curve.weight / noise;
                     let values = dprediction(point);
+                    // the derivative of the residual to the baseline is the one of the
+                    // difference to the first prediction
+                    let first = curve.baseline.then(|| dprediction(0));
                     for link in links {
-                        out[(at + point) * k + link.column] +=
-                            values[link.target] * scale * link.factor;
+                        let value = match first {
+                            Some(first) => values[link.target] - first[link.target],
+                            None => values[link.target],
+                        };
+                        out[(at + point) * k + link.column] += value * scale * link.factor;
                     }
                 }
                 at += n;
@@ -3568,6 +3591,13 @@ fn resolve(
     if !curve.values.iter().all(|value| value.is_finite()) {
         return Err(fault("has a measurement which is not finite".to_string()));
     }
+    if curve.baseline && likelihood.is_some() {
+        return Err(fault(
+            "carries a baseline and a likelihood: the noise model of a measurement is not the \
+             one of its difference to the first measurement"
+                .to_string(),
+        ));
+    }
     if let Some(reduction) = &curve.reduction {
         if curve.after_change.is_some() {
             return Err(fault(
@@ -3586,6 +3616,7 @@ fn resolve(
             likelihood,
             reduction: Some(reduction.clone()),
             grid: curve.times.clone(),
+            baseline: curve.baseline,
         };
         check_reduction(&resolved, reduction, table).map_err(fault)?;
         return Ok(resolved);
@@ -3622,6 +3653,7 @@ fn resolve(
         likelihood,
         reduction: None,
         grid: Vec::new(),
+        baseline: curve.baseline,
     })
 }
 

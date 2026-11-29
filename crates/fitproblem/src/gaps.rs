@@ -113,19 +113,6 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>, options: &crate::Options) -> Vec<Gap>
                 ),
             )];
         }
-        if !matches!(settings.residual, Residual::Absolute | Residual::Normalized) {
-            let name = match settings.residual {
-                Residual::AbsoluteToBaseline => "absolute_to_baseline",
-                _ => "normalized_to_baseline",
-            };
-            return vec![Gap::new(
-                "residual",
-                format!(
-                    "the residuals of the fit are '{name}', which subtract a baseline of the \
-                     simulation"
-                ),
-            )];
-        }
     }
     let mut gaps = Vec::new();
     for parameter in &document.parameters {
@@ -413,6 +400,22 @@ fn group_gaps(inputs: &Inputs<'_>, g: usize, training: &[usize]) -> Vec<Gap> {
             gaps.push(gap);
             continue;
         }
+        if crate::noise::baseline(document) {
+            let curves = crate::parts::parts_of(document, k);
+            if curves.len() > 1 || curves.iter().any(|part| !part.over.is_empty()) {
+                gaps.push(Gap::new(
+                    "residual",
+                    format!(
+                        "the residuals to the baseline of the mapping '{}' subtract its first \
+                         prediction, and its measurements are {} curves of a request, which \
+                         carry the baseline of their own first measurement",
+                        document.mappings[k].mapping,
+                        curves.len()
+                    ),
+                ));
+                continue;
+            }
+        }
         gaps.extend(weight_gaps(inputs, k));
     }
     gaps
@@ -481,7 +484,10 @@ fn weight_gaps(inputs: &Inputs<'_>, k: usize) -> Vec<Gap> {
             ),
         ));
     }
-    if inputs.document.settings.residual == Residual::Normalized {
+    if matches!(
+        inputs.document.settings.residual,
+        Residual::Normalized | Residual::NormalizedToBaseline
+    ) {
         let y = &mapping.data.y;
         let mean = sbmlsim_stats::numpy::numpy_mean(y.len(), |i| y[i]);
         if mean == 0.0 || !mean.is_finite() {

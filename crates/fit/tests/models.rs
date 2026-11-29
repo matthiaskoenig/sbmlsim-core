@@ -106,6 +106,7 @@ fn definition(start: f64, models: &[(String, Arc<LoadedModel>)]) -> Definition {
                 after_change: None,
                 likelihood: None,
                 reduction: None,
+                baseline: false,
                 dimension: None,
             }
         })
@@ -239,6 +240,7 @@ fn a_condition_of_a_fit_of_one_model_needs_no_model() {
             after_change: None,
             likelihood: None,
             reduction: None,
+            baseline: false,
             dimension: None,
         }],
     };

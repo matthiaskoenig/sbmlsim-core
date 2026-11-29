@@ -37,7 +37,10 @@ pub const FIT_CONTRACT: &str = "fit/1";
 ///   interpolates between their conditions ([`CurveRequest::dimension`]);
 /// - `"condition.pinned"`: a parameter whose target a condition holds at a value of its own
 ///   ([`ConditionRequest::pinned`]).
-pub const FIELDS: &[&str] = &["curve.dimension", "condition.pinned"];
+///
+/// - `"curve.baseline"`: a curve whose residuals subtract the first prediction of the curve
+///   from every one, the residuals to a baseline of sbmlsim ([`CurveRequest::baseline`]).
+pub const FIELDS: &[&str] = &["curve.dimension", "condition.pinned", "curve.baseline"];
 
 /// The weight of a curve which does not give one.
 fn one() -> f64 {
@@ -455,6 +458,20 @@ pub struct CurveRequest {
     /// [`crate::FIELDS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dimension: Option<DimensionRequest>,
+    /// Whether the residuals of the curve are the ones to its baseline: the prediction of the
+    /// first measurement is subtracted from the prediction of every measurement, so the curve
+    /// compares the change of its column since its first measurement with measurements which
+    /// the host shifted by their first one, sbmlsim's residuals `absolute_to_baseline` and
+    /// `normalized_to_baseline` (`f - f[0]`). The jacobian is the one of the difference.
+    /// A curve of a likelihood, whose noise model is the one of the measurement and not of a
+    /// difference, and a curve over a dimension carry none.
+    ///
+    /// `false`, which is what an absent field is, is every request written before the field
+    /// existed; a release before it does not deny the field and would compare the column
+    /// itself, so a host sends it only to a build which names `"curve.baseline"` in
+    /// [`crate::FIELDS`].
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub baseline: bool,
 }
 
 /// The points of a dimension of a scan a curve interpolates over, see

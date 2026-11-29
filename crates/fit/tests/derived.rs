@@ -96,6 +96,7 @@ fn definition(start: f64) -> Definition {
             after_change: None,
             likelihood: None,
             reduction: None,
+            baseline: false,
             dimension: None,
         }],
     }

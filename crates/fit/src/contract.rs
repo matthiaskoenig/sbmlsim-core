@@ -370,6 +370,13 @@ fn definition_of(request: &FitRequest) -> Result<Definition, FitError> {
                 ))
             })
         };
+        if curve.baseline && curve.dimension.is_some() {
+            return Err(FitError::Request(format!(
+                "has the curve {at} over a dimension with a baseline: the baseline of a curve \
+                 is its first measurement, which a curve over the points of a scan has in no \
+                 one condition"
+            )));
+        }
         let dimension = match &curve.dimension {
             None => None,
             Some(_) if !curve.condition.is_empty() => {
@@ -408,6 +415,7 @@ fn definition_of(request: &FitRequest) -> Result<Definition, FitError> {
                 noise_column: likelihood.noise_column.clone(),
             }),
             reduction: curve.reduction.clone(),
+            baseline: curve.baseline,
             dimension,
         });
     }

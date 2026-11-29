@@ -40,6 +40,7 @@ fn curve() -> Curve {
         after_change: None,
         likelihood: None,
         reduction: None,
+        baseline: false,
         dimension: None,
     }
 }
@@ -544,4 +545,51 @@ fn a_failed_condition_scores_a_point_of_an_infinite_standard_deviation_as_a_fail
     .unwrap();
 
     assert_eq!(problem.residuals(&[2.0]).unwrap(), vec![FAILED_RESIDUAL; 3]);
+}
+
+#[test]
+fn a_curve_to_its_baseline_subtracts_its_first_prediction() {
+    // the residuals of the baseline are the ones of the plain curve less the residual the
+    // first prediction would have against a measurement of zero
+    let plain = Problem::new(definition(), model(), 2).unwrap();
+    let to_baseline = Problem::new(
+        Definition {
+            curves: vec![Curve {
+                baseline: true,
+                values: vec![0.0, -0.4, -0.6],
+                ..curve()
+            }],
+            ..definition()
+        },
+        model(),
+        2,
+    )
+    .unwrap();
+    let x = [0.7];
+    let a = plain.residuals(&x).unwrap();
+    let b = to_baseline.residuals(&x).unwrap();
+    let first = a[0] + 1.0;
+    for (row, (a, b)) in a.iter().zip(&b).enumerate() {
+        let shift = [1.0, 0.6, 0.4][row] - [0.0, -0.4, -0.6][row];
+        let want = (a + shift) - first;
+        assert!((b - want).abs() <= 1e-15, "row {row}: {b} != {want}");
+    }
+    assert_eq!(b[0], 0.0, "the first residual to the baseline is zero");
+}
+
+#[test]
+fn a_curve_to_its_baseline_of_a_likelihood_is_refused() {
+    let message = refusal(Definition {
+        curves: vec![Curve {
+            baseline: true,
+            noise: Some(vec![1.0, 1.0, 1.0]),
+            likelihood: Some(sbmlsim_fit::Likelihood {
+                distribution: sbmlsim_fit::NoiseKind::Normal,
+                noise_column: None,
+            }),
+            ..curve()
+        }],
+        ..definition()
+    });
+    assert!(message.contains("a baseline and a likelihood"), "{message}");
 }

@@ -76,6 +76,7 @@ pub fn definition(start: f64, scale: Scale) -> Definition {
             after_change: None,
             likelihood: None,
             reduction: None,
+            baseline: false,
             dimension: None,
         }],
     }
@@ -128,6 +129,7 @@ pub fn pair(k: f64, y: f64, scale: Scale) -> Definition {
             after_change: None,
             likelihood: None,
             reduction: None,
+            baseline: false,
             dimension: None,
         }],
     }

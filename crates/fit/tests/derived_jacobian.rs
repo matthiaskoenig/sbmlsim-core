@@ -214,6 +214,7 @@ fn timecourse(condition: usize) -> Curve {
         after_change: None,
         likelihood: None,
         reduction: None,
+        baseline: false,
         dimension: None,
     }
 }
@@ -230,6 +231,7 @@ fn cmax(condition: usize) -> Curve {
         after_change: None,
         likelihood: None,
         reduction: Some(Reduction::Max { factor: 1.0 }),
+        baseline: false,
         dimension: None,
     }
 }
@@ -557,6 +559,7 @@ fn a_curve_over_a_dimension_follows_the_derived_values_of_its_points() {
             after_change: None,
             likelihood: None,
             reduction: None,
+            baseline: false,
             dimension: Some(Dimension {
                 conditions: (0..DOSES.len()).collect(),
                 values: DOSES.to_vec(),

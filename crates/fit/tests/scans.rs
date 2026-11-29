@@ -81,6 +81,7 @@ fn curve() -> Curve {
         after_change: None,
         likelihood: None,
         reduction: None,
+        baseline: false,
         dimension: Some(Dimension {
             conditions: (0..POINTS.len()).collect(),
             values: POINTS.to_vec(),
@@ -328,6 +329,7 @@ fn pinned(pin: f64, jacobian: JacobianChoice) -> Definition {
         after_change: None,
         likelihood: None,
         reduction: None,
+        baseline: false,
         dimension: None,
     };
     Definition {
@@ -452,7 +454,7 @@ fn a_request_carries_a_curve_over_a_dimension_and_a_pin() {
         .map(|(x, value)| interp(*x, &values) - value)
         .collect();
     assert_eq!(residuals, want);
-    assert_eq!(FIELDS, ["curve.dimension", "condition.pinned"]);
+    assert_eq!(FIELDS, ["curve.dimension", "condition.pinned", "curve.baseline"]);
 }
 
 #[test]

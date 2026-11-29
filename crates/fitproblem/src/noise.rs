@@ -206,7 +206,10 @@ pub(crate) fn noise_of(document: &FitProblem, k: usize) -> Result<Vec<f64>, FitP
             ))
         });
     }
-    let reference = if document.settings.residual == Residual::Normalized {
+    let reference = if matches!(
+        document.settings.residual,
+        Residual::Normalized | Residual::NormalizedToBaseline
+    ) {
         let y = &mapping.data.y;
         sbmlsim_stats::numpy::numpy_mean(y.len(), |i| y[i])
     } else {
@@ -229,4 +232,15 @@ pub(crate) fn noise_helper(key: &str, suffix: &str) -> String {
         crate::names::NOISE_PREFIX,
         to_sid(key)
     )
+}
+
+/// Whether the residuals of least squares are the ones to the baseline of a mapping, the
+/// first prediction subtracted from every one (`absolute_to_baseline`,
+/// `normalized_to_baseline`).
+pub(crate) fn baseline(document: &FitProblem) -> bool {
+    !likelihood(document)
+        && matches!(
+            document.settings.residual,
+            Residual::AbsoluteToBaseline | Residual::NormalizedToBaseline
+        )
 }

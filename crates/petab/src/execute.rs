@@ -293,6 +293,7 @@ impl Plan {
                         noise_column,
                     }),
                     reduction: None,
+                    baseline: false,
                     dimension: None,
                 });
                 curves.len() - 1
