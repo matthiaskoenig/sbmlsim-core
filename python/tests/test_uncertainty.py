@@ -9,6 +9,7 @@ the moments of a distribution which sbmlsim integrated with scipy within 1e-9 re
 """
 
 import json
+import logging
 import math
 from pathlib import Path
 from typing import Any
@@ -212,3 +213,18 @@ def test_an_integral_which_misses_the_tolerance_of_quad_is_logged(
         )
     assert "did not reach the tolerance" in caplog.text
     assert uncertainty.MOMENTS_WARN_TOLERANCE == 1.49e-8
+
+
+def test_the_warnings_of_the_moments_go_to_the_logger_of_the_host(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def moments(
+        distribution: Any, unit: Any, units: Any = None
+    ) -> tuple[float, float, list[str]]:
+        return 1.0, 2.0, ["The integral of E[X] did not reach the tolerance 1.49e-08."]
+
+    monkeypatch.setattr(uncertainty, "uncertainty_moments", moments)
+    host = logging.getLogger("host.uncertainty")
+    with caplog.at_level("WARNING"):
+        uncertainty.uncertain_moments({"type": "Fixed", "value": 1.0}, log=host)
+    assert [r.name for r in caplog.records] == ["host.uncertainty"]

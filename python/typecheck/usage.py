@@ -13,6 +13,7 @@ type checker, and `jacobian` is a plain `str` in the stub, so an invalid value i
 Those are held by the tests of `python/tests`.
 """
 
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -588,6 +589,9 @@ def the_uncertainty() -> None:
     n: int = propagation.n
     mean, sd = uncertainty.uncertain_moments(uniform, None)
     mean, sd = uncertainty.uncertain_moments(uniform, None, units={"w": "7.3 * second"})
+    mean, sd = uncertainty.uncertain_moments(
+        uniform, None, log=logging.getLogger("host")
+    )
     contract: str = uncertainty.PROPAGATION_CONTRACT
     propagation.tell("0", 4, {})  # ty: ignore[invalid-argument-type]
     del ask, rows, report, record, rounds, warnings, n, mean, sd, contract

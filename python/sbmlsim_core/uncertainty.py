@@ -183,6 +183,7 @@ def uncertain_moments(
     unit: str | None = None,
     *,
     units: Mapping[str, str] | None = None,
+    log: logging.Logger | None = None,
 ) -> tuple[float, float]:
     """The mean and the standard deviation of a distribution in the unit of a value.
 
@@ -191,10 +192,13 @@ def uncertain_moments(
         unit: the unit of the uncertain value, `None` for a number.
         units: the units the host defines, name to expression in the order of their
             definitions, which the quantities convert with (since 0.46.0).
+        log: the logger of the host the warnings are logged on (sbmlsim gives
+            `sbmlsim.uncertainty.quantity`), the logger of this module without.
 
     An integral which does not reach the tolerance of `scipy.integrate.quad`
     (`MOMENTS_WARN_TOLERANCE`) within `MOMENTS_MAX_INTERVALS` subintervals is logged as a warning
-    of the logger `sbmlsim_core.uncertainty`, as `quad` warns, and its estimate returned.
+    of the logger `sbmlsim_core.uncertainty` (or of `log`), as `quad` warns, and its estimate
+    returned.
 
     Raises:
         ValueError: for a quantity which does not fit the unit, and a relative distribution.
@@ -203,5 +207,5 @@ def uncertain_moments(
         _plain(distribution), unit, units=None if units is None else dict(units)
     )
     for warning in warnings:
-        logger.warning("%s", warning)
+        (logger if log is None else log).warning("%s", warning)
     return mean, sd
