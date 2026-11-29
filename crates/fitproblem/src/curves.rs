@@ -144,10 +144,15 @@ pub(crate) fn reduced_curve(
             Some(part.at.iter().map(|&i| noise[i]).collect())
         }
     };
+    // the column of the row of placeholders of the part of an observable model
+    let column = match (&mapping.observable_model, &part.column) {
+        (Some(_), Some(column)) => column.clone(),
+        _ => curve.column.clone(),
+    };
     Ok(CurveRequest {
         id: Some(curve_id(&mapping.mapping, part, numbered)),
         condition: condition.to_string(),
-        column: curve.column.clone(),
+        column,
         times: if curve.times.is_empty() {
             Vec::new()
         } else {
@@ -158,11 +163,38 @@ pub(crate) fn reduced_curve(
         weight: 1.0,
         after_change: None,
         likelihood: likelihood_of(document, k, part),
-        reduction: Some(curve.reduction.clone()),
+        reduction: Some(part_reduction(&curve.reduction, &part.at)),
         baseline: baseline(document),
         skip: curve.skip.clone(),
         dimension: None,
     })
+}
+
+/// The reduction of the curve of a part of a mapping (a run of measurements of one row of the
+/// placeholders of an observable model) with the flags of the state before a jump of its
+/// measurements `at` only.
+fn part_reduction(reduction: &Reduction, at: &[usize]) -> Reduction {
+    let pick = |before: &Option<Vec<bool>>| {
+        before
+            .as_ref()
+            .map(|flags| at.iter().map(|&i| flags[i]).collect::<Vec<bool>>())
+    };
+    match reduction {
+        Reduction::At {
+            factor,
+            time_shift,
+            tolerance,
+            changes,
+            before,
+        } => Reduction::At {
+            factor: *factor,
+            time_shift: *time_shift,
+            tolerance: *tolerance,
+            changes: changes.clone(),
+            before: pick(before),
+        },
+        other => other.clone(),
+    }
 }
 
 /// The curve over a dimension of a mapping whose data is between the points of its scan,

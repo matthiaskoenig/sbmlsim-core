@@ -7,6 +7,8 @@
     "gap_kept_change_times",
     "gap_kept_noise_model",
     "gap_kept_observable_model",
+    "gap_kept_placeholder_rows",
+    "gap_kept_shifted_change",
     "gap_kept_value_per_simulation",
     "gap_kept_value_per_simulation_coarse",
     "gap_loss_function",

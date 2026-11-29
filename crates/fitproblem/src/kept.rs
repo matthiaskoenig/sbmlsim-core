@@ -698,9 +698,9 @@ pub(crate) fn kept_group(
                  reduction to one value has no time of"
             ));
         }
-        // the column of an observable model, a parameter of the model of the fit of the one row
-        // of its placeholders, which the curve interpolates at the times of its data as the
-        // column of a selection
+        // the column of an observable model, a parameter of the model of the fit per row of its
+        // placeholders, which the curve of a run of measurements of one row interpolates at the
+        // times of its data as the column of a selection
         let observable_column = match &mapping.observable_model {
             None => None,
             Some(observable) => {
@@ -717,16 +717,9 @@ pub(crate) fn kept_group(
                              without a value per measurement"
                         )
                     })?;
-                if rows.len() != 1 {
-                    return Err(format!(
-                        "the observable model of the mapping '{key}' of a group which keeps its \
-                         output has placeholders of {} rows of values, which are {} curves of \
-                         a request",
-                        rows.len(),
-                        rows.len()
-                    ));
-                }
-                Some(crate::parts::observable_names(key, 1).remove(0))
+                // the column of the first row of placeholders; a curve of every other run of
+                // measurements of one row reads the column of its row (`Part::column`)
+                Some(crate::parts::observable_names(key, rows.len()).remove(0))
             }
         };
         let y = &mapping.y.id;

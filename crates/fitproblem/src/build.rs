@@ -846,8 +846,18 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
                 Some(_) => {
                     let kept = kept_of(resolved, g, &selected, point)?;
                     let mut columns = kept.columns();
-                    // the noise columns of the timecourses of the group, read at their times
+                    // the noise columns of the timecourses of the group, read at their times,
+                    // and the columns of the rows of placeholders of an observable model
                     for &k in &selected {
+                        if document.mappings[k].observable_model.is_some() {
+                            for part in &parts[k] {
+                                if let Some(column) = &part.column
+                                    && !columns.contains(column)
+                                {
+                                    columns.push(column.clone());
+                                }
+                            }
+                        }
                         for (at, _) in parts[k].iter().enumerate() {
                             if let Some(column) = part_noise_column(document, k, &parts[k], at)
                                 && !columns.contains(&column)
