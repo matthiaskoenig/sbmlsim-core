@@ -175,6 +175,7 @@ impl Builder<'_> {
         id: &str,
         formula: &str,
         factor: f64,
+        time_shift: f64,
         at: Option<Interpolation>,
     ) -> Result<(String, Reduction), KeptGap> {
         let parts = reduced_parts(formula)?;
@@ -194,7 +195,7 @@ impl Builder<'_> {
                 "mean" => (
                     Reduction::Mean {
                         factor: 1.0,
-                        time_shift: at.as_ref().map_or(0.0, |a| a.time_shift),
+                        time_shift,
                     },
                     None,
                 ),
@@ -208,7 +209,7 @@ impl Builder<'_> {
                     (
                         Reduction::At {
                             factor: 1.0,
-                            time_shift: at.as_ref().map_or(0.0, |a| a.time_shift),
+                            time_shift,
                             tolerance: 0.0,
                             changes: Vec::new(),
                             before: None,
@@ -382,7 +383,8 @@ pub(crate) fn kept_group(
                     changes: changes.clone(),
                     before,
                 };
-                let (column, reduction) = builder.formula(y, &formula, factor, Some(at))?;
+                let (column, reduction) =
+                    builder.formula(y, &formula, factor, time_shift, Some(at))?;
                 curves.push(KeptCurve {
                     mapping: k,
                     column,
@@ -416,7 +418,8 @@ pub(crate) fn kept_group(
                 let parts = reduced_parts(&formula)?;
                 if parts.reductions.len() != 1 || parts.outer.trim() != parts.reductions[0].0 {
                     // a formula of several reductions, a value per simulation
-                    let (column, reduction) = builder.formula(&id, &formula, factor, None)?;
+                    let (column, reduction) =
+                        builder.formula(&id, &formula, factor, time_shift, None)?;
                     curves.push(KeptCurve {
                         mapping: k,
                         column,
