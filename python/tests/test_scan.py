@@ -616,3 +616,9 @@ def test_the_question_names_the_values_per_simulation() -> None:
     point = question["points"][0]
     assert point["columns"]["cmax"].shape == (1,)
     assert point["columns"]["[C]"].shape == point["time"].shape
+
+
+def test_every_name_of_the_module_has_its_counterpart_in_javascript() -> None:
+    """`js/test/scan.test.mjs` holds the values of the table to the exports of `scan.mjs`."""
+    table = json.loads((ROOT / "js" / "test" / "fixtures" / "scan_names.json").read_text())
+    assert sorted(table["names"]) == sorted(scan.__all__)

@@ -15,6 +15,7 @@ import { test } from "node:test";
 
 import { createCompiler } from "../compile.mjs";
 import { createPool } from "../pool.mjs";
+import * as scanModule from "../scan.mjs";
 import {
   REFERENCES_CONTRACT,
   SCAN_CONTRACT,
@@ -226,6 +227,16 @@ function sameResult(a, b) {
   }
   assert.deepEqual(a.errors, b.errors);
 }
+
+test("every name of python is an export of the module or has the reason it is none", () => {
+  const { names, absent } = JSON.parse(
+    readFileSync(path.join(ROOT, "js", "test", "fixtures", "scan_names.json"), "utf8"),
+  );
+  const exported = Object.values(names).filter((name) => name !== null);
+  assert.deepEqual(Object.keys(scanModule).sort(), [...exported].sort());
+  const none = Object.keys(names).filter((name) => names[name] === null);
+  assert.deepEqual(Object.keys(absent).sort(), none.sort());
+});
 
 test("there is a fixture per case", () => {
   assert.equal(CASES.length, 25);
