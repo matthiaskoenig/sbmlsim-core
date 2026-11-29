@@ -23,18 +23,30 @@
 //!   logarithmic columns, the scales of a noise and their helper parameters written in, which
 //!   [`FitModel::compile`] compiles, so a host never writes SBML.
 //!
-//! A problem the engine does not fit is refused with the gaps of sbmlsim by their codes
-//! ([`ErrorKind::Gap`]); nothing is fitted with other residuals than the ones of sbmlsim.
+//! The problems sbmlsim 0.57 fitted in python (its gaps) are planned as well, with the residuals
+//! python computed: the priors of every kind of PEtab v2 (of a unit factor too, a zero density
+//! inside the bounds the penalty of sbmlsim), a scale of a noise per run of the values of its
+//! placeholders, the residuals to a baseline (`baseline` of a curve), a formula at a change
+//! which reads the state or a parameter of the fit (a form, or an expression of the model of
+//! the fit which a form reads, so the engine evaluates it at the change from its own state), a
+//! change of the target of a parameter (a form of a constant of the model of the fit which
+//! holds the value of the parameter, a derived value), a linear form of the parameters before
+//! the initialization of a steady state (a derived value), and a formula of the columns and of
+//! the reductions of columns of a group which keeps its output (a `formula` reduction).
+//!
+//! What still cannot be expressed is refused by the code of its gap in the words of sbmlsim
+//! ([`ErrorKind::Gap`]); nothing is fitted with other residuals than the ones of sbmlsim. The
+//! loss function and a bound which is not finite are refusals of the optimizer, which
+//! [`build_with`] lifts for a host which evaluates the residuals ([`loss`] applies the loss).
 //!
 //! The arrays the planner makes are of the sizes of the document, which is in memory already,
 //! or of fixed sizes (the grids of 2001 points of a prior, the padded probe of a PK batch), so
 //! no small input asks for a large allocation and the size rule of `sbmlsim-stats`
 //! (`size.rs`) has nothing to refuse here.
 //!
-//! The planner simulates nothing: a formula at a change which reads the state of the model and
-//! is no linear form would be folded by a simulation of the segment before the change, which
-//! is refused ([`ErrorKind::Unsupported`]); a formula of the time and of the constants of the
-//! simulation is folded into its number, as sbmlsim folds it.
+//! The planner simulates nothing: a formula at a change of the time and of the constants of
+//! the simulation is folded into its number, as sbmlsim folds it, and every other formula at a
+//! change is evaluated by the engine at the change.
 
 mod build;
 mod conditions;

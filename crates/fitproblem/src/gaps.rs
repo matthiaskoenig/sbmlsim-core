@@ -2,13 +2,14 @@
 //! `fit_core.gaps_of`, by the codes and in the words of sbmlsim.
 //!
 //! A problem with gaps is refused; nothing is fitted with other residuals than the ones of
-//! sbmlsim. The checks are the ones of sbmlsim 0.57 with the bindings of this release, in its
-//! order: the objective (a log kind of a measurement which is not positive, the scale of a
-//! noise which is no column, the priors the engine does not evaluate), the loss function and
-//! the residuals of least squares, the parameters (an external target, the targets of the
-//! groups, the bounds), the values which follow a parameter but are numbers of a request
-//! (`parameter_value`), the formulas at a change which are folded into a number of the start
-//! (`change_value`) and the data of every group (an observable which no curve reads, the
+//! sbmlsim. Of the checks of sbmlsim 0.57 the ones are left which the planner does not close,
+//! in its order: the objective (a log kind of a measurement which is not positive, the scale
+//! of a noise whose placeholders have no value per measurement or which is no entity of the
+//! model of the fit), the loss function of least squares (a refusal of the optimizer), the
+//! parameters (an external target, the targets of the groups, the bounds, a bound which is not
+//! finite being a refusal of the optimizer), a formula before an initialization which reads a
+//! parameter of the fit and is no linear form of them (`parameter_value`) and the data of every
+//! group (an observable which no curve reads, a baseline of a mapping of several curves, the
 //! weights).
 
 use sbmlsim_scan::{Assigned, CompiledFormula, ModelInfo, Plan};

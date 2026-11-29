@@ -6,9 +6,16 @@
 //! targets), then the values of the point, so a dimension wins over a parameter, and then the
 //! end of a group which outputs the times of its data. A pre-initialization whose formula is a
 //! linear form over the targets of the parameters becomes a derived value of the condition,
-//! which the engine evaluates at the values the optimizer is at; a change whose formulas are
-//! all linear forms over the entities of the model is written as forms, which the engine
-//! evaluates at the change.
+//! which the engine evaluates at the values the optimizer is at, and so is one of the
+//! pre-initialization of a steady state, which is applied at the same initialization; a change
+//! whose formulas are all linear forms over the entities of the model is written as forms,
+//! which the engine evaluates at the change. In a plan where one of them is not, a formula of
+//! the time and of the constants of the simulation is folded into its number as sbmlsim folds
+//! it, a linear form is a form, and any other formula is an expression of the model of the fit
+//! (`names::change_expression`) which a form reads, so the engine evaluates it from its state
+//! at the change. A change of the target of a parameter of the fit, which sbmlsim sets to the
+//! value of the parameter, is a form of the constant of the model of the fit which holds that
+//! value (`names::parameter_holder`), a derived value of the condition.
 
 use sbmlsim_abi::{Change, Form, IntegratorSettings, SimulationRequest};
 use sbmlsim_fit::{DerivedRequest, TermRequest};
