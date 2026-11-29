@@ -226,7 +226,15 @@ impl Builder<'_> {
             symbols.push(symbol.clone());
         }
         let node = sbmlsim_petab::math::parse(&parts.outer).map_err(|e| e.message)?;
+        let reduced = symbols.len();
         let expression = self.expression(&node, formula, &mut symbols, &mut arguments)?;
+        if at.is_none() && symbols.len() > reduced {
+            return Err(format!(
+                "the formula '{formula}' is a value per simulation and reads '{}' outside of a \
+                 reduction, a column at a row, which no value per simulation of a curve reads",
+                symbols[reduced]
+            ));
+        }
         let column = arguments
             .first()
             .map(|a| a.column.clone())

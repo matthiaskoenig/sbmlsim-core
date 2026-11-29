@@ -16,16 +16,14 @@ fn check(name: &str) -> Result<(), String> {
     let case = Case::read(name);
     let document = case.document();
     let built = build(&document, &case.models());
-    let codes: &[&str] = match fate(name) {
+    let codes: Vec<String> = match fate(name) {
         Fate::Engine => return Ok(()),
         Fate::Closed => {
             return built
                 .map(|_| ())
                 .map_err(|e| format!("refused: {}", e.message));
         }
-        Fate::Refused(codes) => codes,
-        Fate::Optimizer if name == "gap_loss_function" => &["loss_function"],
-        Fate::Optimizer => &["parameter"],
+        Fate::Refused(codes) | Fate::Optimizer(codes) => codes,
     };
     let err = built.err().ok_or("a refused case is built")?;
     if err.kind != ErrorKind::Gap {
@@ -33,7 +31,7 @@ fn check(name: &str) -> Result<(), String> {
     }
     let recorded = case.gaps();
     for gap in &err.gaps {
-        if !codes.contains(&gap.code.as_str()) {
+        if !codes.contains(&gap.code) {
             return Err(format!("refused by {}: {}", gap.code, gap.message));
         }
         // a gap of sbmlsim which stays a refusal keeps the words of sbmlsim
@@ -75,7 +73,8 @@ fn every_gap_of_sbmlsim_is_closed_or_refused() {
 /// one within that rule over the step. The truncation of `D(d)` is estimated by Richardson's
 /// rule from `D(d / 2)`, `4/3 |D(d) - D(d/2)|`, and the jacobian of the engine (its forward
 /// sensitivities, or its differences where it has none) agrees with the record within twice
-/// that estimate and the integration error `10 rtol / h` of the largest element.
+/// that estimate and the integration error `10 rtol / h` times the largest magnitude of the
+/// whole recorded jacobian (every row and column, one scale for the case).
 fn jacobian_of(name: &str) -> Result<String, String> {
     use sbmlsim_fit::JacobianChoice;
     use support::engine::{column_factors, point_of, problem, residuals};
@@ -223,7 +222,7 @@ fn lifted(name: &str) -> Result<usize, String> {
 fn the_residuals_of_a_refusal_of_the_optimizer_lifted_are_the_ones_of_sbmlsim() {
     let mut failed = Vec::new();
     for name in cases() {
-        if fate(&name) != Fate::Optimizer {
+        if !matches!(fate(&name), Fate::Optimizer(_)) {
             continue;
         }
         match lifted(&name) {
@@ -260,6 +259,82 @@ fn a_parameter_of_other_targets_in_two_simulations_is_refused() {
         err.gaps
             .iter()
             .any(|g| g.code == "parameter" && g.message.contains("in another one")),
+        "{:?}",
+        err.gaps
+    );
+}
+
+#[test]
+fn a_correlated_prior_of_a_unit_factor_is_refused() {
+    // the block of the correlated priors carries the location and the scale of the value of
+    // the parameter, where the engine holds its target: refused in the words of sbmlsim, which
+    // the planner scales for an independent prior only
+    let case = Case::read("posterior_correlated");
+    let mut document = case.document();
+    document.groups[0].targets[0].factor = 2.0;
+    let err = build(&document, &case.models()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Gap);
+    assert_eq!(err.gaps.len(), 1, "{:?}", err.gaps);
+    assert_eq!(err.gaps[0].code, "objective");
+    assert_eq!(
+        err.gaps[0].message,
+        "the prior of 'p1' is a distribution of the value of the parameter, and the factor 2.0 \
+         of the unit of its target 'p1' carries that value into the model, where the engine \
+         holds it"
+    );
+}
+
+#[test]
+fn a_lifted_loss_is_carried_by_the_request_and_refused_by_the_fit_of_the_engine() {
+    use support::engine::loaded;
+    let case = Case::read("gap_loss_function");
+    let lifted = Options { optimizer: true };
+    let built = build_with(&case.document(), &case.models(), &lifted).unwrap();
+    assert_eq!(built.cost.request.loss.as_deref(), Some("soft_l1"));
+    let err = sbmlsim_fit::fit_models(
+        &built.cost.request,
+        loaded(&built.cost),
+        Some(1),
+        &sbmlsim_fit::Stop::new(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("the loss function 'soft_l1'"), "{err}");
+    // a bound which is not finite carries no loss
+    let case = Case::read("gap_parameter_bounds");
+    let built = build_with(&case.document(), &case.models(), &lifted).unwrap();
+    assert_eq!(built.cost.request.loss, None);
+}
+
+#[test]
+fn a_lifted_bound_keeps_the_refusal_of_a_logarithmic_scale() {
+    let case = Case::read("gap_parameter_bounds");
+    let mut document = case.document();
+    document.parameters[0].lower = f64::NEG_INFINITY;
+    document.parameters[0].upper = 1.0;
+    document.parameters[0].scale = sbmlsim_fit::Scale::Log10;
+    let err = build_with(&document, &case.models(), &Options { optimizer: true }).unwrap_err();
+    assert!(
+        err.gaps
+            .iter()
+            .any(|g| g.code == "parameter" && g.message.contains("which is not positive")),
+        "{:?}",
+        err.gaps
+    );
+}
+
+#[test]
+fn a_value_per_simulation_of_a_column_at_a_row_is_refused() {
+    // `max(Aurine) / ke` reads `ke` outside of a reduction, a column at a row, which no value
+    // per simulation of a curve reads: refused at construction, not by the engine later
+    let case = Case::read("gap_observable_two_reductions");
+    let document = case.document_replaced("max(Aurine) - min(Aurine)", "max(Aurine) / ke");
+    let err = build(&document, &case.models()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Gap);
+    assert!(
+        err.gaps.iter().any(|g| g.code == "observable"
+            && g.message
+                .contains("is a value per simulation and reads 'ke' outside")),
         "{:?}",
         err.gaps
     );

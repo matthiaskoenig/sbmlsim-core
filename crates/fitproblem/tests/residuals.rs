@@ -13,7 +13,8 @@
 //! value 10 of a normal prior of the mean 1.3 and the standard deviation 0.2, a score of 43.5)
 //! has a density which underflows to zero in the density of scipy, `exp(-946)`, which sbmlsim
 //! scored with the penalty `1e3`; the engine evaluates the log density in closed form, whose
-//! row is a number, and `gap_objective_prior_unit_inside` covers the same prior of a unit at a
+//! row is compared with the closed form of that prior (within `1e-12`, two orders of the same
+//! operations), and `gap_objective_prior_unit_inside` covers the same prior of a unit at a
 //! density which does not underflow.
 
 #![cfg(not(target_arch = "wasm32"))]
@@ -23,6 +24,22 @@ mod support;
 use sbmlsim_fitproblem::build;
 use support::engine::{close, point_of, residuals};
 use support::{Case, Fate, cases, fate};
+
+/// The row of the prior of `gap_objective_prior_unit` at a value of its parameter in closed
+/// form: the normal prior of the mean 1.3 and the standard deviation 0.2 truncated at the
+/// bounds 0.1 and 10, `sqrt(c - 2 log p)` with the offset `c` of the largest log density, at
+/// the mean, which is inside the bounds.
+fn unit_prior_row(x: f64) -> f64 {
+    let (mu, sigma, lower, upper) = (1.3_f64, 0.2_f64, 0.1_f64, 10.0_f64);
+    let cdf = |v: f64| 0.5 * libm::erfc(-(v - mu) / (sigma * std::f64::consts::SQRT_2));
+    let mass = cdf(upper) - cdf(lower);
+    let log_density = |v: f64| {
+        let z = (v - mu) / sigma;
+        -0.5 * z * z - sigma.ln() - 0.5 * (2.0 * std::f64::consts::PI).ln() - mass.ln()
+    };
+    let offset = 2.0 * log_density(mu).max(0.0) + 1.0;
+    (offset - 2.0 * log_density(x)).sqrt()
+}
 
 fn check(name: &str) -> Result<(), String> {
     if !matches!(fate(name), Fate::Engine | Fate::Closed) {
@@ -54,10 +71,12 @@ fn check(name: &str) -> Result<(), String> {
         }
         for (r, &row) in built.cost.rows.iter().enumerate() {
             if name == "gap_objective_prior_unit" && row == want.len() - 1 {
-                // the underflow of scipy, see the module
-                if want[row] != 1e3 || !got[r].is_finite() || got[r] >= 1e3 {
+                // the underflow of scipy, see the module: python's row is the penalty, the
+                // engine's the closed form of the prior at the value of the point
+                let closed = unit_prior_row(x[0]);
+                if want[row] != 1e3 || (got[r] - closed).abs() > 1e-12 * closed {
                     found.push(format!(
-                        "point {p}: the prior row {} of {}",
+                        "point {p}: the prior row {} of the closed form {closed} (python {})",
                         got[r], want[row]
                     ));
                 }

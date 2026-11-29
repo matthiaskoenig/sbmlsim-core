@@ -13,36 +13,55 @@ pub mod engine;
 
 /// What becomes of a case: a problem sbmlsim 0.57 fitted in the engine, a gap of sbmlsim 0.57
 /// the planner closes (its residuals are the ones python computed), one it refuses with an
-/// error naming the feature, by the code of the gap, or one whose refusal is a matter of the
-/// optimizer, whose residuals the planner builds when the refusal is lifted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// error naming the feature, by the codes of its gaps, or one whose refusal is a matter of the
+/// optimizer, whose residuals the planner builds when the refusal is lifted (with the codes it
+/// is refused by otherwise).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fate {
     Engine,
     Closed,
-    Refused(&'static [&'static str]),
-    Optimizer,
+    Refused(Vec<String>),
+    Optimizer(Vec<String>),
 }
 
-/// The fate of a case, see [`Fate`].
+/// The fates of the gaps, `js/test/fixtures/fitproblem_fates.json`, which the tests of python
+/// and of JavaScript read as well.
+fn fates() -> &'static Value {
+    static FATES: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    FATES.get_or_init(|| {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../js/test/fixtures/fitproblem_fates.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    })
+}
+
+/// The fate of a case, see [`Fate`]; every case of a gap has one.
 pub fn fate(name: &str) -> Fate {
-    match name {
-        name if name.starts_with("gap_objective_prior_") => Fate::Closed,
-        "gap_loss_function" | "gap_parameter_bounds" => Fate::Optimizer,
-        "gap_weights" | "gap_weights_nan" => Fate::Refused(&["weights"]),
-        "gap_parameter_equal_bounds" => Fate::Refused(&["parameter"]),
-        "gap_objective_placeholder" => Fate::Closed,
-        "gap_objective_log_measurement" => Fate::Refused(&["objective"]),
-        "gap_change_value" | "gap_change_value_parameter" => Fate::Closed,
-        "gap_parameter_value_fold" | "gap_parameter_value_redose" => Fate::Closed,
-        "gap_parameter_value_steady_state_product" => Fate::Refused(&["parameter_value"]),
-        "gap_parameter_value_change" | "gap_parameter_value_steady_state" => Fate::Closed,
-        "gap_residual" => Fate::Closed,
-        "gap_observable_fitted_dose" => Fate::Refused(&["observable"]),
-        "gap_observable_two_reductions" | "gap_observable_reduction" => Fate::Closed,
-        name if name.starts_with("gap_observable") => Fate::Refused(&["observable"]),
-        name if name.starts_with("gap_") => panic!("the case {name} has no fate"),
-        _ => Fate::Engine,
+    let fates = fates();
+    let codes = |value: &Value| -> Vec<String> {
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap().to_string())
+            .collect()
+    };
+    if fates["closed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c.as_str() == Some(name))
+    {
+        return Fate::Closed;
     }
+    if let Some(codes_of) = fates["refused"].get(name) {
+        return Fate::Refused(codes(codes_of));
+    }
+    if let Some(codes_of) = fates["optimizer"].get(name) {
+        return Fate::Optimizer(codes(codes_of));
+    }
+    assert!(!name.starts_with("gap_"), "the case {name} has no fate");
+    Fate::Engine
 }
 
 /// The directory of the fixtures.
@@ -94,6 +113,14 @@ impl Case {
 
     pub fn problem(&self) -> &Value {
         &self.record["problem"]
+    }
+
+    /// The document with every `from` of the text of the record replaced by `to`.
+    pub fn document_replaced(&self, from: &str, to: &str) -> FitProblem {
+        let text = self.text.replace(from, to);
+        let record: Record = serde_json::from_str(&text)
+            .unwrap_or_else(|err| panic!("{}: the document: {err}", self.name));
+        record.problem.problem
     }
 
     pub fn document(&self) -> FitProblem {

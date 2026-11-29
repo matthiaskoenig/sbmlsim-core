@@ -217,7 +217,7 @@ impl FormulaReduction {
                 }
             }
             if let Some(reduction) = &argument.reduction {
-                reduction.check(argument.time.as_slice(), argument.time.map_or(1, |_| 1))?;
+                reduction.check(argument.time.as_slice(), 1)?;
             }
         }
         match &self.at {

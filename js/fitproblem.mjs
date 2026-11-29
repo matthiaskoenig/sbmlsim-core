@@ -77,7 +77,8 @@ function inputText(document, models, extra = {}) {
  * @param {{compiler: {exports: object}, optimizer?: boolean}} options the compiler of
  *   `compile.mjs`, and whether the refusals which are matters of the optimizer (a loss function,
  *   a bound which is not finite) are lifted, for a host which evaluates the residuals of such a
- *   problem
+ *   problem: the residuals of the request are the ones before the loss, which the request
+ *   carries as `loss` and the fit of the engine refuses
  * @returns {{cost: object, evaluation: object|null, evaluation_error: object|null}} see the module
  * @throws {FitProblemError} for a document which cannot be planned
  */

@@ -232,6 +232,12 @@ pub fn fit_reporting_models(
     stop: &Stop,
     on_run: Option<OnRun<'_>>,
 ) -> Result<FitAnswer, FitError> {
+    if let Some(loss) = request.loss.as_deref().filter(|loss| *loss != "linear") {
+        return Err(FitError::Request(format!(
+            "carries the loss function '{loss}', which the optimizers of the engine do not \
+             apply: its residuals are the ones before the loss, which a host transforms itself"
+        )));
+    }
     let problem = problem_of_models(request, models, threads)?;
     let starts = starts_of(request, &problem)?;
     let began = std::time::Instant::now();

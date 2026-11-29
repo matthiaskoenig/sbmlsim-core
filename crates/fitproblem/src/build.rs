@@ -191,10 +191,11 @@ pub fn build(document: &FitProblem, models: &[ModelInput]) -> Result<Built, FitP
 pub struct Options {
     /// Whether the refusals which are matters of the optimizer of a fit are lifted: the loss
     /// function of least squares, which transforms the residuals of a request and changes none
-    /// of them ([`loss`] applies it to a residual), and a bound which is not finite, which a
-    /// request carries and which the optimizers of the engine do not search. A host which
-    /// evaluates the residuals of such a problem, or an optimizer which applies the loss and
-    /// searches without a bound, builds its requests with them lifted.
+    /// of them ([`loss`] applies it to a residual; the request carries it as `loss`, and the fit
+    /// of the engine refuses such a request, so the loss is never dropped silently), and a
+    /// bound which is not finite, which a request carries and which the optimizers of the
+    /// engine do not search. A host which evaluates the residuals of such a problem builds its
+    /// requests with them lifted.
     pub optimizer: bool,
 }
 
@@ -764,6 +765,7 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
         identifiability: None,
         priors,
         prior_correlation: correlation,
+        loss: loss_of(document),
     };
     Ok(Planned {
         request,
@@ -807,6 +809,22 @@ fn residual_rows(
     }
     rows.extend(base..base + priors);
     (rows, layout)
+}
+
+/// The loss function of least squares a request carries, `None` for the residuals as they
+/// are (and for a likelihood, which has none): a request of a loss is built only with the
+/// refusals of the optimizer lifted, and the fit of the engine refuses it.
+fn loss_of(document: &FitProblem) -> Option<String> {
+    use crate::document::{Loss, Objective};
+    if document.settings.objective != Objective::LeastSquares {
+        return None;
+    }
+    match document.settings.loss_function {
+        Loss::Linear => None,
+        Loss::SoftL1 => Some("soft_l1".to_string()),
+        Loss::Cauchy => Some("cauchy".to_string()),
+        Loss::Arctan => Some("arctan".to_string()),
+    }
 }
 
 /// A residual of least squares through the loss function of the settings, sbmlsim's

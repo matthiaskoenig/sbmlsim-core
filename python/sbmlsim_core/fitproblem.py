@@ -147,8 +147,10 @@ def build(
     """The requests `fit/1` of a document `fitproblem/1` (a mapping or its JSON text).
 
     `optimizer=True` lifts the refusals which are matters of the optimizer of a fit (the loss
-    function of least squares, which `loss` applies to a residual of a request, and a bound
-    which is not finite), for a host which evaluates the residuals of such a problem.
+    function of least squares and a bound which is not finite), for a host which evaluates the
+    residuals of such a problem: the residuals of the request are the ones before the loss,
+    which the host applies itself (sbmlsim's `apply_loss_function`); the request carries the
+    loss as `loss`, and the fit of the engine refuses such a request.
 
     Returns `{"cost": ..., "evaluation": ..., "evaluation_error": ...}`, see the module; every
     number of a request is a float, an infinite noise the float `inf`. `evaluation` is `None`

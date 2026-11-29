@@ -21,6 +21,10 @@ import {
 import { ROOT, compilerWasm, loaderRuntime } from "./helpers.mjs";
 
 const TESTDATA = path.join(ROOT, "testdata", "fit");
+// what becomes of every gap of sbmlsim 0.57, which the tests of the crate and of python read
+const FATES = JSON.parse(
+  readFileSync(path.join(ROOT, "js", "test", "fixtures", "fitproblem_fates.json"), "utf8"),
+);
 /** The cases of the large model of HCTZ, which the tests of Rust and python cover. */
 const LARGE = new Set(["hctz_pk", "hctz_iv", "gap_loss_function", "gap_residual"]);
 const CASES = readdirSync(TESTDATA)
@@ -99,17 +103,30 @@ for (const name of CASES) {
     const problem = fixture.problem;
     const options = { compiler: await compiler() };
     if (problem.request === null) {
-      // a gap of sbmlsim 0.57: closed, whose residuals the tests of the crate compare, or
-      // refused by gaps in the words of sbmlsim
-      try {
+      // a gap of sbmlsim 0.57 by its fate (`fixtures/fitproblem_fates.json`): closed, whose
+      // residuals the tests of the crate compare, or refused by the codes of its gaps in the
+      // words of sbmlsim, a refusal of the optimizer lifted by `optimizer`
+      if (FATES.closed.includes(name)) {
         build(problem.problem, models(fixture), options);
-      } catch (error) {
-        assert.ok(error instanceof FitProblemError);
-        assert.equal(error.kind, "gap");
-        const recorded = problem.gaps.map((g) => JSON.stringify([g.code, g.message]));
-        assert.ok(error.gaps.length > 0);
-        for (const gap of error.gaps) assert.ok(recorded.includes(JSON.stringify(gap)));
+        return;
       }
+      const codes = FATES.refused[name] ?? FATES.optimizer[name];
+      assert.ok(codes, `the case ${name} has no fate`);
+      const recorded = problem.gaps.map((g) => JSON.stringify([g.code, g.message]));
+      assert.throws(
+        () => build(problem.problem, models(fixture), options),
+        (error) => {
+          assert.ok(error instanceof FitProblemError);
+          assert.equal(error.kind, "gap");
+          assert.ok(error.gaps.length > 0);
+          for (const gap of error.gaps) {
+            assert.ok(recorded.includes(JSON.stringify(gap)));
+            assert.ok(codes.includes(gap[0]));
+          }
+          return true;
+        },
+      );
+      if (FATES.optimizer[name]) build(problem.problem, models(fixture), { ...options, optimizer: true });
       return;
     }
     const built = build(problem.problem, models(fixture), options);

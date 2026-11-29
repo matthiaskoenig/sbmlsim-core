@@ -48,13 +48,12 @@
 mod ask;
 #[cfg(feature = "native")]
 mod contract;
+mod formula;
 #[cfg(feature = "native")]
 mod identifiability;
 pub mod numbers;
 mod optimize;
 // the jacobian of the sensitivities is the batch's alone: a table a host hands in carries none
-#[cfg_attr(not(feature = "native"), allow(dead_code))]
-mod formula;
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 mod problem;
 mod reduction;

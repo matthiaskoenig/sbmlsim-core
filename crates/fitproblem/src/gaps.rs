@@ -205,7 +205,41 @@ fn objective_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             }
         }
     }
+    if document.settings.objective == Objective::Posterior {
+        gaps.extend(correlated_unit_gaps(inputs));
+    }
     gaps
+}
+
+/// The correlated priors of parameters whose unit factor into their target is not one,
+/// sbmlsim's `_gaps_of_the_priors` for them: the block of the correlated priors carries the
+/// location and the scale of the value of the parameter, where the engine holds the target, and
+/// it is no prior of a kind the planner scales (an independent prior of such a parameter is).
+fn correlated_unit_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
+    let document = inputs.document;
+    let Some(correlation) = &document.prior_correlation else {
+        return Vec::new();
+    };
+    let factors = inputs.factors();
+    document
+        .parameters
+        .iter()
+        .enumerate()
+        .filter(|(k, p)| factors[*k] != 1.0 && correlation.targets.contains(&p.id))
+        .map(|(k, parameter)| {
+            Gap::new(
+                "objective",
+                format!(
+                    "the prior of '{}' is a distribution of the value of the parameter, and the \
+                     factor {} of the unit of its target '{}' carries that value into the \
+                     model, where the engine holds it",
+                    parameter.id,
+                    number(factors[k]),
+                    parameter.target
+                ),
+            )
+        })
+        .collect()
 }
 
 /// The name of a noise distribution.
@@ -308,10 +342,8 @@ fn bound_gaps(inputs: &Inputs<'_>, options: &crate::Options) -> Vec<Gap> {
         let lower = parameter.lower * factors[k];
         let upper = parameter.upper * factors[k];
         let bounds = format!("[{}, {}]", number(lower), number(upper));
-        if !lower.is_finite() || !upper.is_finite() {
-            if options.optimizer && !lower.is_nan() && !upper.is_nan() && lower < upper {
-                continue;
-            }
+        let lifted = options.optimizer && !lower.is_nan() && !upper.is_nan() && lower < upper;
+        if (!lower.is_finite() || !upper.is_finite()) && !lifted {
             gaps.push(Gap::new(
                 "parameter",
                 format!(
@@ -387,6 +419,7 @@ fn value_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             .iter()
             .filter_map(|a| a.number().map(|v| (a.target.as_str(), v)))
             .collect();
+        let plain = crate::conditions::steady_numbers(&plan);
         let steady = plan.steady_state.iter().flat_map(|s| {
             s.preinit
                 .iter()
@@ -419,10 +452,13 @@ fn value_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             };
             let known = |s: &str| {
                 let s = sbmlsim_scan::unescaped(s);
+                if !main {
+                    return crate::conditions::steady_known(&s, &free, &plain, model);
+                }
                 if free.iter().any(|(t, _)| *t == s) {
                     return None;
                 }
-                if main && let Some((_, v)) = numbers.iter().rev().find(|(t, _)| *t == s) {
+                if let Some((_, v)) = numbers.iter().rev().find(|(t, _)| *t == s) {
                     return Some(*v);
                 }
                 model
@@ -481,14 +517,25 @@ fn group_gaps(inputs: &Inputs<'_>, g: usize, training: &[usize]) -> Vec<Gap> {
         }
         if crate::noise::baseline(document) {
             let curves = crate::parts::parts_of(document, k);
-            if curves.len() > 1 || curves.iter().any(|part| !part.over.is_empty()) {
+            let key = &document.mappings[k].mapping;
+            if curves.iter().any(|part| !part.over.is_empty()) {
                 gaps.push(Gap::new(
                     "residual",
                     format!(
-                        "the residuals to the baseline of the mapping '{}' subtract its first \
+                        "the residuals to the baseline of the mapping '{key}' subtract its first \
+                         prediction, and its measurements are a curve over the points of a \
+                         dimension of a scan, which has its first prediction in no one condition"
+                    ),
+                ));
+                continue;
+            }
+            if curves.len() > 1 {
+                gaps.push(Gap::new(
+                    "residual",
+                    format!(
+                        "the residuals to the baseline of the mapping '{key}' subtract its first \
                          prediction, and its measurements are {} curves of a request, which \
                          carry the baseline of their own first measurement",
-                        document.mappings[k].mapping,
                         curves.len()
                     ),
                 ));

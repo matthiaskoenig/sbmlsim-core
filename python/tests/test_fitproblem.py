@@ -22,6 +22,10 @@ from sbmlsim_core import fitproblem
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "testdata" / "fit"
+#: what becomes of every gap of sbmlsim 0.57, which the tests of the crate read as well
+FATES = json.loads(
+    (ROOT / "js" / "test" / "fixtures" / "fitproblem_fates.json").read_text("utf-8")
+)
 CASES = sorted(p.stem for p in FIXTURES.glob("*.json"))
 #: the cases of the large model of HCTZ, whose compilation takes seconds
 LARGE = {"hctz_pk", "hctz_iv", "gap_loss_function", "gap_residual"}
@@ -94,14 +98,21 @@ def test_the_request_is_the_one_of_sbmlsim(name: str) -> None:
     record = _record(name)
     problem = record["problem"]
     if problem["request"] is None:
-        # a gap of sbmlsim 0.57: closed, whose residuals the tests of the crate compare, or
-        # refused by gaps in the words of sbmlsim
-        try:
+        # a gap of sbmlsim 0.57 by its fate (`js/test/fixtures/fitproblem_fates.json`): closed,
+        # whose residuals the tests of the crate compare, or refused by the codes of its gaps
+        # in the words of sbmlsim, a refusal of the optimizer lifted by `optimizer`
+        if name in FATES["closed"]:
             fitproblem.build(problem["problem"], _models(record))
-        except fitproblem.FitProblemError as raised:
-            assert raised.kind == "gap"
-            recorded = [(g["code"], g["message"]) for g in problem["gaps"]]
-            assert raised.gaps and all(gap in recorded for gap in raised.gaps)
+            return
+        codes = FATES["refused"].get(name) or FATES["optimizer"][name]
+        with pytest.raises(fitproblem.FitProblemError) as raised:
+            fitproblem.build(problem["problem"], _models(record))
+        assert raised.value.kind == "gap"
+        recorded = [(g["code"], g["message"]) for g in problem["gaps"]]
+        assert raised.value.gaps
+        assert all(gap in recorded and gap[0] in codes for gap in raised.value.gaps)
+        if name in FATES["optimizer"]:
+            fitproblem.build(problem["problem"], _models(record), optimizer=True)
         return
     built = fitproblem.build(problem["problem"], _models(record))
     cost = built["cost"]

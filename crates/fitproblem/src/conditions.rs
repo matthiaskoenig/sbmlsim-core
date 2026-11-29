@@ -19,7 +19,9 @@
 
 use sbmlsim_abi::{Change, Form, IntegratorSettings, SimulationRequest};
 use sbmlsim_fit::{DerivedRequest, TermRequest};
-use sbmlsim_scan::{Assigned, Assignment, CompiledFormula, ModelInfo, Plan, base_request};
+use sbmlsim_scan::{
+    Assigned, Assignment, CompiledFormula, ModelInfo, Plan, TargetKind, base_request,
+};
 
 use crate::FitProblemError;
 use crate::document::Group;
@@ -112,6 +114,7 @@ pub(crate) fn derived_of(
     // which the engine sets at that initialization
     let mut steady_kept: Vec<Assignment> = Vec::new();
     let mut steady_changed = false;
+    let plain = steady_numbers(plan);
     if let Some(steady) = &plan.steady_state {
         for assignment in &steady.preinit {
             if targets.iter().any(|(t, _)| *t == assignment.target) {
@@ -130,16 +133,7 @@ pub(crate) fn derived_of(
                     .find(|(t, _)| *t == symbol)
                     .map(|(_, at)| *at)
             };
-            let known = |s: &str| {
-                let symbol = sbmlsim_scan::unescaped(s);
-                if targets.iter().any(|(t, _)| *t == symbol) {
-                    return None;
-                }
-                if model.constant_parameter(&symbol) {
-                    return model.loaded_value(&symbol);
-                }
-                None
-            };
+            let known = |s: &str| steady_known(&sbmlsim_scan::unescaped(s), targets, &plain, model);
             match linear_form(formula.node(), &target_of, &known) {
                 None => steady_kept.push(assignment.clone()),
                 Some((constant, terms)) => {
@@ -165,6 +159,47 @@ pub(crate) fn derived_of(
         steady.preinit = steady_kept;
     }
     Ok((plan, derived))
+}
+
+/// The numbers both pre-initializations of a plan set (of the simulation and of its steady
+/// state, the later of a target winning) with the kind of their target, which a formula of the
+/// pre-initialization of a steady state reads, sbmlsim's `plain_values(preinit_targets(plan))`.
+pub(crate) fn steady_numbers(plan: &Plan) -> Vec<(String, TargetKind, f64)> {
+    let mut plain: Vec<(String, TargetKind, f64)> = Vec::new();
+    let steady = plan.steady_state.iter().flat_map(|s| s.preinit.iter());
+    for a in plan.preinit.iter().chain(steady) {
+        let Some(value) = a.number() else {
+            continue;
+        };
+        match plain.iter_mut().find(|(t, ..)| *t == a.target) {
+            Some(entry) => *entry = (a.target.clone(), a.kind, value),
+            None => plain.push((a.target.clone(), a.kind, value)),
+        }
+    }
+    plain
+}
+
+/// The value of a symbol which is no target of the search in a formula of the
+/// pre-initialization of a steady state, sbmlsim's `_preinit_value`: the number a
+/// pre-initialization sets for a parameter, else the value as loaded of a constant parameter;
+/// `None` (no linear form) for a symbol a pre-initialization sets as anything but a parameter,
+/// for a target of the search and for any other symbol.
+pub(crate) fn steady_known(
+    symbol: &str,
+    targets: &[(String, usize)],
+    plain: &[(String, TargetKind, f64)],
+    model: &ModelInfo,
+) -> Option<f64> {
+    if targets.iter().any(|(t, _)| t == symbol) {
+        return None;
+    }
+    if let Some((_, kind, value)) = plain.iter().find(|(t, ..)| t == symbol) {
+        return (*kind == TargetKind::Parameter).then_some(*value);
+    }
+    if model.constant_parameter(symbol) {
+        return model.loaded_value(symbol);
+    }
+    None
 }
 
 /// The changes of the base plan of a group which set the target of a parameter the condition
@@ -437,4 +472,111 @@ pub(crate) fn request_of(
         });
     }
     Ok(request)
+}
+
+#[cfg(test)]
+mod tests {
+    use sbmlsim_scan::{OutputMode, SteadyStatePlan};
+
+    use super::*;
+
+    /// A model of the constant parameters `ka`, `ke` and `kx` and the species `S`.
+    fn model() -> ModelInfo {
+        let sbml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="m">
+    <listOfCompartments><compartment id="c" size="1" constant="true"/></listOfCompartments>
+    <listOfSpecies>
+      <species id="S" compartment="c" initialAmount="1" hasOnlySubstanceUnits="true"
+               boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="ka" value="1" constant="true"/>
+      <parameter id="ke" value="0.2" constant="true"/>
+      <parameter id="kx" value="3" constant="true"/>
+    </listOfParameters>
+  </model>
+</sbml>"#;
+        let compiled =
+            sbmlsim_compiler::compile(sbml, &sbmlsim_compiler::CompileOptions::default()).unwrap();
+        ModelInfo::new(&compiled.description).unwrap()
+    }
+
+    fn number(target: &str, kind: TargetKind, value: f64) -> Assignment {
+        Assignment {
+            target: target.to_string(),
+            kind,
+            value: Assigned::Number(value),
+        }
+    }
+
+    fn plan(preinit: Vec<Assignment>, steady: Vec<Assignment>) -> Plan {
+        Plan {
+            start: 0.0,
+            end: 1.0,
+            preinit,
+            events: Vec::new(),
+            steady_state: Some(SteadyStatePlan {
+                preinit: steady,
+                absolute_tolerance: 1e-8,
+                relative_tolerance: 1e-6,
+                max_time: 1e8,
+            }),
+            output: OutputMode::Times,
+            times: vec![0.0, 1.0],
+            time_shift: 0.0,
+            steady_state_output: None,
+        }
+    }
+
+    #[test]
+    fn a_derived_value_of_a_steady_state_reads_the_numbers_of_both_pre_initializations() {
+        // sbmlsim folds a formula of the pre-initialization of a steady state with the numbers
+        // both pre-initializations set (`_preinit_value`), the later winning, parameters only
+        let model = model();
+        let targets = vec![("ke".to_string(), 0)];
+        let formula = Assignment {
+            target: "ka".to_string(),
+            kind: TargetKind::Parameter,
+            value: Assigned::Formula("2 * ke + kx".to_string()),
+        };
+        let with = plan(
+            vec![number("kx", TargetKind::Parameter, 5.0)],
+            vec![formula.clone()],
+        );
+        let (planned, derived) = derived_of(&with, &targets, &model).unwrap();
+        assert_eq!(derived.len(), 1);
+        assert_eq!(derived[0].target, "ka");
+        assert_eq!(
+            derived[0].constant, 5.0,
+            "the number of the pre-initialization"
+        );
+        assert_eq!(derived[0].terms.len(), 1);
+        assert_eq!(derived[0].terms[0].factor, 2.0);
+        assert!(planned.steady_state.unwrap().preinit.is_empty());
+        // without it, the value as loaded of the constant parameter
+        let (_, derived) =
+            derived_of(&plan(Vec::new(), vec![formula.clone()]), &targets, &model).unwrap();
+        assert_eq!(derived[0].constant, 3.0);
+        // the number of the steady state itself wins over the one of the simulation
+        let both = plan(
+            vec![number("kx", TargetKind::Parameter, 5.0)],
+            vec![number("kx", TargetKind::Parameter, 7.0), formula.clone()],
+        );
+        let (_, derived) = derived_of(&both, &targets, &model).unwrap();
+        assert_eq!(derived[0].constant, 7.0);
+        // a symbol a pre-initialization sets as a species is no number of the formula: no
+        // derived value, the formula stays in the plan
+        let species = Assignment {
+            value: Assigned::Formula("2 * ke + S".to_string()),
+            ..formula
+        };
+        let set = plan(
+            vec![number("S", TargetKind::SpeciesAmount, 2.0)],
+            vec![species],
+        );
+        let (planned, derived) = derived_of(&set, &targets, &model).unwrap();
+        assert!(derived.is_empty());
+        assert_eq!(planned.steady_state.unwrap().preinit.len(), 1);
+    }
 }

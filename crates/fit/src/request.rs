@@ -36,8 +36,7 @@ pub const FIT_CONTRACT: &str = "fit/1";
 /// - `"curve.dimension"`: a curve over the points of a dimension of a scan, which
 ///   interpolates between their conditions ([`CurveRequest::dimension`]);
 /// - `"condition.pinned"`: a parameter whose target a condition holds at a value of its own
-///   ([`ConditionRequest::pinned`]).
-///
+///   ([`ConditionRequest::pinned`]);
 /// - `"curve.baseline"`: a curve whose residuals subtract the first prediction of the curve
 ///   from every one, the residuals to a baseline of sbmlsim ([`CurveRequest::baseline`]).
 pub const FIELDS: &[&str] = &["curve.dimension", "condition.pinned", "curve.baseline"];
@@ -93,6 +92,14 @@ pub struct FitRequest {
     /// their values, see [`CorrelationRequest`]; none when the block is absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prior_correlation: Option<CorrelationRequest>,
+    /// The loss function of least squares the host applies to the residuals of the curves
+    /// (`"soft_l1"`, `"cauchy"`, `"arctan"`), sbmlsim's `loss_function`: the residuals of the
+    /// engine are the ones before it, and the optimizers of the engine do not apply it, so a
+    /// fit of a request which carries one is refused (its residuals and jacobian are not), and
+    /// the loss is never dropped without a word. None, or `"linear"`, is the residuals as they
+    /// are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss: Option<String>,
 }
 
 /// The prior of one parameter of a fit, which the engine evaluates without a simulation.
