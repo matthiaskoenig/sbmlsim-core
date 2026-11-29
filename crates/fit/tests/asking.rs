@@ -37,6 +37,7 @@ fn drive(mut asking: Asking) -> (Fit, usize) {
             }
             Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => return (fit, asks),
+            _ => unreachable!("an ask of a later release"),
         }
     }
 }
@@ -153,6 +154,7 @@ fn a_fit_which_is_stopped_answers_with_the_point_it_reached() {
             }
             Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => break fit,
+            _ => unreachable!("an ask of a later release"),
         }
     };
     assert_eq!(fit.status, "UserRequested");
@@ -249,6 +251,7 @@ fn a_stopped_fit_of_an_optimizer_which_runs_again_from_its_start_keeps_its_steps
             }
             Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => break fit,
+            _ => unreachable!("an ask of a later release"),
         }
     };
     assert_eq!(fit.status, "UserRequested");

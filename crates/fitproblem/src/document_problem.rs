@@ -1151,6 +1151,11 @@ impl DocumentProblem {
     /// analyses of `identifiability` at the best run, see [`crate::native::fit_document`]: what
     /// they refuse is refused before a start runs.
     ///
+    /// The fit holds the engines of the handle until it ends, so an evaluation of the handle
+    /// from another thread (the `on_run` of a host which evaluates the optimum of a run) waits
+    /// until the fit ended; a host which evaluates while a fit runs evaluates on a second
+    /// handle of the same document.
+    ///
     /// # Errors
     ///
     /// The refusals and the errors of the analyses and the error of the fit of the engine.

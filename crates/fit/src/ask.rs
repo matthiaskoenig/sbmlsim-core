@@ -53,8 +53,10 @@ use crate::optimize::{Driver, Halt, Minimum, levenberg_marquardt};
 use crate::problem::{FitError, Opening, Problem, Simulation};
 use crate::{Algorithm, Fit, Settings};
 
-/// What a fit asks of its host.
+/// What a fit asks of its host; a later release may ask for more, so a host matches the asks
+/// it answers and refuses the others.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Ask {
     /// Simulate these and tell their results, in this order ([`Asking::tell`]).
     Simulate(Vec<Simulation>),

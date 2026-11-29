@@ -433,6 +433,7 @@ pub fn fit_ask(fit: usize) -> Result<String, String> {
                 }
             })
             .to_string()),
+            _ => Err("the fit asked for what this host does not answer".to_string()),
         }
     })
 }

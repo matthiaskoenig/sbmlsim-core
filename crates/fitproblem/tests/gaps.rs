@@ -587,6 +587,7 @@ fn a_fit_of_a_custom_observable_asks_its_host_in_a_round_of_its_own() {
                 asking.tell_observed(observe(&question).unwrap()).unwrap();
             }
             Ask::Done(fit) => break fit,
+            _ => unreachable!("an ask of a later release"),
         }
     };
     assert!(rounds > 0);
@@ -711,6 +712,7 @@ fn a_generation_of_an_evolution_asks_its_host_once() {
                 asking.tell_observed(observe(&question).unwrap()).unwrap();
             }
             Ask::Done(fit) => break fit,
+            _ => unreachable!("an ask of a later release"),
         }
     };
     // the population and every one of its three generations, a round of the host each, and
@@ -892,6 +894,7 @@ fn a_run_whose_host_fails_fails_alone_ask_tell_and_on_the_batch_alike() {
                         Err(message) => asking.fail(&message),
                     },
                     Ask::Done(fit) => break fit,
+                    _ => unreachable!("an ask of a later release"),
                 }
             };
             (

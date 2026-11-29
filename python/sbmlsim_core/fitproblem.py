@@ -701,6 +701,11 @@ class DocumentProblem:
         `indices` of the options runs some of the `size` runs of the fit,
         every one with its index, its start and the stream of an evolution, so the runs of
         the pieces of a fit are the runs of the whole fit; `on_run` is called with that index.
+
+        The fit holds the engines of the handle until it ends: an `on_run` which evaluates on
+        this handle (its residuals, curves, predictions or analyses) waits until the fit ended,
+        and Ctrl-C is not seen while it waits; an `on_run` which evaluates does so on a second
+        handle of the same document (`document_problem`).
         """
         answer: dict[str, Any] = self._native.fit(
             json.dumps(_texts({"seed": seed, **options}), allow_nan=False),

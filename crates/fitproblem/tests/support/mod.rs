@@ -246,11 +246,45 @@ pub fn differences(got: &Value, want: &Value, path: &str, out: &mut Vec<String>)
 
 /// The request of a record read as the engine reads it and written again, so that the
 /// defaults of the contract are written on both sides.
+///
+/// The reader of the engine denies no unknown field of a request, so a field of the record
+/// which the engine does not know would be dropped here, and the comparison would not see it:
+/// every field of the record which is not `null` is a field of the request written again.
 pub fn normalized(request: &Value) -> Value {
     let mut request = request.clone();
     batches(&mut request);
-    let read: sbmlsim_fit::FitRequest = serde_json::from_value(request).unwrap();
-    serde_json::to_value(&read).unwrap()
+    let read: sbmlsim_fit::FitRequest = serde_json::from_value(request.clone()).unwrap();
+    let written = serde_json::to_value(&read).unwrap();
+    let mut dropped = Vec::new();
+    kept_fields(&request, &written, "request", &mut dropped);
+    assert!(
+        dropped.is_empty(),
+        "fields of the record the engine does not read: {}",
+        dropped.join(", ")
+    );
+    written
+}
+
+/// The fields of `recorded` which are not `null` and not fields of `written`, by their path.
+fn kept_fields(recorded: &Value, written: &Value, path: &str, dropped: &mut Vec<String>) {
+    match (recorded, written) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (key, value) in a {
+                let at = format!("{path}.{key}");
+                match b.get(key) {
+                    Some(inner) => kept_fields(value, inner, &at, dropped),
+                    None if value.is_null() => {}
+                    None => dropped.push(at),
+                }
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            for (k, (x, y)) in a.iter().zip(b).enumerate() {
+                kept_fields(x, y, &format!("{path}[{k}]"), dropped);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The batches of pkpdutils of a request, whose `NaN` the record writes as `null` and the

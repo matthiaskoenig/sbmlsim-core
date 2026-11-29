@@ -386,6 +386,7 @@ fn fit_ask(fit: usize) -> Result<(String, Vec<u8>), String> {
                     }
                 })
             }
+            _ => return Err("the fit asked for what this host does not answer".to_string()),
         };
         Ok((answer.to_string(), values))
     })

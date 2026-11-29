@@ -494,6 +494,7 @@ fn the_fit_of_a_page_is_the_one_of_the_engine() {
                 }
                 Ask::Observe(_) => panic!("the decay has no observable of the host"),
                 Ask::Done(fit) => break fit,
+                _ => unreachable!("an ask of a later release"),
             }
         };
         assert_eq!(asking.runs().len(), native.runs.len());

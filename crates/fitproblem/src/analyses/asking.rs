@@ -220,7 +220,7 @@ impl AnalysisAsking {
         match ask {
             Ask::Simulate(simulations) => AnalysisAsk::Simulate(of, simulations),
             Ask::Observe(question) => AnalysisAsk::Observe(of, question),
-            Ask::Done(_) => unreachable!("a telling asks for simulations and observables only"),
+            _ => unreachable!("a telling asks for simulations and observables only"),
         }
     }
 

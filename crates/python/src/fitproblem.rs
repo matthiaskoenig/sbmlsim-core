@@ -709,7 +709,9 @@ impl DocumentProblemPy {
     /// reads them) on the problems of the handle, `on_run(index, run)` called with every run
     /// which finished and the analyses of `identifiability` (a JSON text) at the best run; the
     /// answer as `LoadedModel.fit` gives it, with `identifiability` the JSON text of the answer
-    /// of the analyses where they ran.
+    /// of the analyses where they ran. The fit holds the engines of the handle until it ends,
+    /// so an `on_run` which evaluates on the handle waits until then, see
+    /// `DocumentProblem.fit`.
     #[pyo3(signature = (options, *, on_run=None, identifiability=None))]
     fn fit<'py>(
         &self,

@@ -65,6 +65,7 @@ fn asked(plan: &Plan, models: &[Arc<LoadedModel>], settings: &Settings) -> Fit {
             Ask::Simulate(simulations) => asking.tell(simulate(&simulations)).unwrap(),
             Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
             Ask::Done(fit) => return fit,
+            _ => unreachable!("an ask of a later release"),
         }
     }
 }
