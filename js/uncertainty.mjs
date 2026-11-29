@@ -20,7 +20,8 @@
 //   const [mean, sd] = uncertainty.uncertainMoments({ type: "Truncated", distribution: normal, lower: 0, upper: null });
 //
 // - `Propagation` is the class of python: the request `propagation/1` (the fields of python,
-//   `n_start`, `block_size`, `short_units`, ... as python names them), `ask()` (`{kind: "draws",
+//   `n_start`, `block_size`, `short_units`, `unit_definitions` (the units the host defines), ...
+//   as python names them), `ask()` (`{kind: "draws",
 //   scenario, start, stop, values}` with the values of every variable as `{values: Float64Array,
 //   unit}`, `{kind: "pending", blocks}` or `{kind: "done"}`), `tell(start, stop, outputs)` (scenario
 //   to output to an array of its value per draw, a failed draw NaN), `summary({outputs, quantiles,
@@ -31,13 +32,15 @@
 //   collected without it is closed then). A request without a seed gets one drawn of 53 bits by
 //   `crypto.getRandomValues`; a seed past `Number.MAX_SAFE_INTEGER` is a `BigInt`, and so is the one
 //   of the record.
-// - `uncertainMoments(distribution, unit, {warn})` is `uncertain_moments` of python, `[mean, sd]`;
+// - `uncertainMoments(distribution, unit, {warn, units})` is `uncertain_moments` of python, `[mean, sd]`
+//   (`units` the units the host defines, name to expression);
 //   an integral which does not reach the tolerance of `quad` is reported to `warn` (a function of
 //   the message, `console.warn` by default, `null` for none), as python logs it.
 // - A value python refuses throws an `UncertaintyError` with the message of python and `kind`, the
 //   class of its exception; a value of a type python refuses a `TypeError`.
 
 import { withBuffers } from "./compile.mjs";
+import { hostUnits } from "./sampling.mjs";
 
 /** The exports of `compiler.wasm` the uncertainty needs, the feature `sampling` of `sbmlsim-wasm`. */
 const EXPORTS = ["allocate", "deallocate", "memory", "sampling_call"];
@@ -308,12 +311,18 @@ export function createUncertainty({ compiler } = {}) {
     }
   }
 
-  const uncertainMoments = (distribution, unit = null, { warn = (message) => console.warn(message) } = {}) => {
+  const uncertainMoments = (distribution, unit = null, options = {}) => {
+    const { warn = (message) => console.warn(message) } = options;
     if (distribution === null || typeof distribution !== "object") {
       throw new TypeError("uncertainMoments(): the distribution is an object of its to_dict");
     }
     if (unit !== null && typeof unit !== "string") throw new TypeError("uncertainMoments(): the unit is a string");
-    const { moments, warnings } = api.call({ function: "uncertain_moments", distribution: toJson(distribution), unit });
+    const { moments, warnings } = api.call({
+      function: "uncertain_moments",
+      distribution: toJson(distribution),
+      unit,
+      ...hostUnits("uncertainMoments", options),
+    });
     if (typeof warn === "function") for (const warning of warnings) warn(warning);
     return moments;
   };

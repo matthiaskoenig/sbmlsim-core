@@ -4152,6 +4152,19 @@ var sbmlsimCore = (() => {
       return decode2(parsed, toDoubles2(doubles));
     }
   };
+  function hostUnits(name, options) {
+    const units = options?.units;
+    if (units === void 0 || units === null) return {};
+    if (typeof units !== "object" || Array.isArray(units) || units instanceof Map) {
+      throw new TypeError(`${name}(): the units are an object of names to expressions`);
+    }
+    for (const [unit, expression] of Object.entries(units)) {
+      if (typeof expression !== "string") {
+        throw new TypeError(`${name}(): the expression of the unit '${unit}' is a string`);
+      }
+    }
+    return { units };
+  }
   function createSampling({ compiler } = {}) {
     if (!compiler) throw new TypeError("createSampling needs the compiler of createCompiler");
     const api = new Interface3(compiler);
@@ -4161,12 +4174,22 @@ var sbmlsimCore = (() => {
     };
     const reference = (value) => value === void 0 || value === null ? null : toJson(value);
     const sampling = {
-      ppf: (distribution, u, ref) => run("ppf", (r) => ({ distribution: toJson(distribution), u: r.array(u, "u"), reference: reference(ref) })),
-      cdf: (distribution, x, ref) => run("cdf", (r) => ({ distribution: toJson(distribution), x: r.array(x, "x"), reference: reference(ref) })),
-      unit: (distribution, ref) => run("unit", () => ({ distribution: toJson(distribution), reference: reference(ref) })),
-      isRelative: (distribution) => run("is_relative", () => ({ distribution: toJson(distribution) })),
-      normalize: (distribution) => fromJson(run("normalize", () => ({ distribution: toJson(distribution) }))),
-      distributionText: (distribution) => run("distribution_text", () => ({ distribution: toJson(distribution) })),
+      ppf: (distribution, u, ref, options) => run("ppf", (r) => ({
+        distribution: toJson(distribution),
+        u: r.array(u, "u"),
+        reference: reference(ref),
+        ...hostUnits("ppf", options)
+      })),
+      cdf: (distribution, x, ref, options) => run("cdf", (r) => ({
+        distribution: toJson(distribution),
+        x: r.array(x, "x"),
+        reference: reference(ref),
+        ...hostUnits("cdf", options)
+      })),
+      unit: (distribution, ref, options) => run("unit", () => ({ distribution: toJson(distribution), reference: reference(ref), ...hostUnits("unit", options) })),
+      isRelative: (distribution, options) => run("is_relative", () => ({ distribution: toJson(distribution), ...hostUnits("isRelative", options) })),
+      normalize: (distribution, options) => fromJson(run("normalize", () => ({ distribution: toJson(distribution), ...hostUnits("normalize", options) }))),
+      distributionText: (distribution, options) => run("distribution_text", () => ({ distribution: toJson(distribution), ...hostUnits("distributionText", options) })),
       parseDistrib: (formula) => run("parse_distrib", () => ({ formula: text("parseDistrib", formula, "formula") })),
       support: (formula) => run("support", () => ({ formula: text("support", formula, "formula") })),
       distributionFromFormula: (formula) => fromJson(
@@ -4716,12 +4739,18 @@ var sbmlsimCore = (() => {
         this.#handle = null;
       }
     }
-    const uncertainMoments = (distribution, unit = null, { warn = (message) => console.warn(message) } = {}) => {
+    const uncertainMoments = (distribution, unit = null, options = {}) => {
+      const { warn = (message) => console.warn(message) } = options;
       if (distribution === null || typeof distribution !== "object") {
         throw new TypeError("uncertainMoments(): the distribution is an object of its to_dict");
       }
       if (unit !== null && typeof unit !== "string") throw new TypeError("uncertainMoments(): the unit is a string");
-      const { moments, warnings } = api.call({ function: "uncertain_moments", distribution: toJson2(distribution), unit });
+      const { moments, warnings } = api.call({
+        function: "uncertain_moments",
+        distribution: toJson2(distribution),
+        unit,
+        ...hostUnits("uncertainMoments", options)
+      });
       if (typeof warn === "function") for (const warning of warnings) warn(warning);
       return moments;
     };

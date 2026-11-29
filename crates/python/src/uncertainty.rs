@@ -15,6 +15,7 @@ use sbmlsim_sampling::propagation::{
     Told,
 };
 use sbmlsim_sampling::uncertain::{MAX_INTERVALS, RTOL, WARN_TOLERANCE, moments};
+use sbmlsim_sampling::units::{units_of, with_units};
 use sbmlsim_sampling::{Datum, Distribution, ErrorKind, SamplingError};
 
 /// The error of the crate as the exception sbmlsim raised, by its kind.
@@ -187,13 +188,19 @@ impl UncertaintyPropagation {
 /// The mean and the standard deviation of the distribution of an uncertain value in its unit,
 /// and the warnings of an integral which did not reach the tolerance of `quad`.
 #[pyfunction]
-#[pyo3(signature = (distribution, unit = None))]
+#[pyo3(signature = (distribution, unit = None, *, units = None))]
 pub(crate) fn uncertainty_moments(
     distribution: &Bound<'_, PyAny>,
     unit: Option<&str>,
+    units: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<(f64, f64, Vec<String>)> {
-    let distribution = Distribution::from_datum(&datum(distribution)?).map_err(error)?;
-    let found = moments(&distribution, unit).map_err(error)?;
+    let d = datum(distribution)?;
+    let units = match units {
+        None => Vec::new(),
+        Some(units) => units_of(Some(&datum(units)?)).map_err(error)?,
+    };
+    let found =
+        with_units(&units, || moments(&Distribution::from_datum(&d)?, unit)).map_err(error)?;
     Ok((found.mean, found.sd, found.warnings))
 }
 

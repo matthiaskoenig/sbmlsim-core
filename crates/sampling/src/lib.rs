@@ -22,6 +22,8 @@
 //!   of an interval onto it, and the domains an SBML model states with distrib.
 //! - [`local`]: the local sensitivity index of a scan over a local design, the central
 //!   differences of its values over the steps of its targets (`raw` and `normalized`).
+//! - [`units`]: the units a host defines (`units` of a request, name to expression), which
+//!   every quantity of a call converts with ([`units::with_units`]).
 //! - [`datum`]: the values a host gives and takes, a dictionary of python or JSON
 //!   ([`Datum`]), and a number or a quantity of a distribution ([`Number`]).
 //!
@@ -63,6 +65,7 @@ pub mod iman_conover;
 pub mod local;
 pub mod propagation;
 pub mod uncertain;
+pub mod units;
 
 pub use datum::{Datum, Number};
 pub use distributions::{Distribution, EPS, Quantity};

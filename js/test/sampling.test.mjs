@@ -219,3 +219,46 @@ test("a design takes and records every seed of 64 bits, a drawn one of 53", asyn
   assert.equal(generator, "sbmlsim-core");
   assert.throws(() => sampling.unitCube(old, 2), (error) => error instanceof SamplingError && /sbmlsim 0\.56/.test(error.message));
 });
+
+test("the units of the host convert the quantities of a call", async () => {
+  const sampling = await samplingOf();
+  const normal = {
+    type: "Normal",
+    mean: { value: 1, unit: "IU_x" },
+    sd: { value: 100, unit: "milliIU_x" },
+    cv: null,
+  };
+  const units = { IU_x: "0.6 * microgram" };
+  assert.throws(() => sampling.ppf(normal, [0.5]), (error) => error instanceof SamplingError && /milliIU_x/.test(error.message));
+  const [values, unit] = sampling.ppf(normal, [0.5, 0.975], null, { units });
+  assert.equal(unit, "IU_x");
+  assert.equal(values[0], 1);
+  assert.ok(Math.abs(values[1] - (1 + 0.1 * 1.959963984540054)) < 1e-12);
+  assert.deepEqual(Array.from(sampling.cdf(normal, [1], null, { units })), [0.5]);
+  assert.equal(sampling.unit(normal, null, { units }), "IU_x");
+  assert.equal(sampling.isRelative(normal, { units }), false);
+  assert.ok(sampling.distributionText(normal, { units }).startsWith("Normal("));
+  assert.equal(sampling.normalize(normal, { units }).type, "Normal");
+  const truncated = {
+    type: "Truncated",
+    distribution: { type: "LogNormal", median: null, cv: 0.5 },
+    lower: { value: 14, unit: "second" },
+    upper: null,
+  };
+  const request = {
+    method: "random",
+    distributions: { k: truncated },
+    options: { n: 8 },
+    seed: 3,
+    references: { k: { value: 2, unit: "weird" } },
+  };
+  assert.throws(() => sampling.design(request), /is not defined/);
+  const { values: drawn } = sampling.design({ ...request, units: { weird: "7.3 * second" } });
+  assert.equal(drawn.k.unit, "weird");
+  assert.ok(Array.from(drawn.k.values).every((v) => v >= 14 / 7.3 - 1e-12));
+  assert.throws(
+    () => sampling.ppf(normal, [0.5], null, { units: { second: "2 * second" } }),
+    /^SamplingError|The unit 'second' = '2 \* second' of the host:/,
+  );
+  assert.throws(() => sampling.ppf(normal, [0.5], null, { units: { IU_x: 1 } }), TypeError);
+});

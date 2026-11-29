@@ -42,6 +42,14 @@ field a distribution does not have, an `OverflowError` of an `exp` past the larg
   `clip` widens onto the integers is logged as a warning of the logger `sbmlsim_core.sampling`,
   as sbmlsim logs it.
 
+The units a host defines (sbmlsim's `define_unit`, a unit of a model whose factor is no prefix),
+which the registry of pint of sbmlsim-core does not have, are given as `units`, a dictionary of
+names to expressions in the order of their definitions (as `units` of `scan/1`): the field
+`units` of a request of `design`, the keyword `units` of `ppf`, `cdf`, `unit`, `is_relative`,
+`normalize` and `distribution_text`. Every quantity of the call converts with them, so a bound
+in `milliIU_x` of a distribution in `IU_x` converts; a definition the registry refuses is a
+`ValueError` naming the unit.
+
 An array of probabilities or values of any shape is read in the order numpy ravels it and the
 values come back as an array of its shape. The numbers are the bits of sbmlsim where it
 computes with the same operations (the uniform, normal, truncated, empirical and fixed

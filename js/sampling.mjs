@@ -35,6 +35,11 @@
 //   class of the exception of python (`ValueError` or `OverflowError`); where python raises a
 //   `TypeError` (a field a distribution does not have) a `TypeError` with its message is thrown,
 //   as for an argument the module cannot convert.
+// - The units a host defines (sbmlsim's `define_unit`, a unit of a model whose factor is no
+//   prefix) are the option `units` of `ppf`, `cdf`, `unit`, `isRelative`, `normalize` and
+//   `distributionText` (`ppf(d, u, ref, {units: {IU_x: "0.6 * microgram"}})`) and the field
+//   `units` of a request of `design`: an object of names to expressions in the order of their
+//   definitions, which every quantity of the call converts with.
 // - An interval which `clip` widens onto the integers of a domain is reported to the option
 //   `warn` (a function of the message, `console.warn` by default, `null` for none), as python logs
 //   it as a warning.
@@ -289,6 +294,27 @@ class Interface {
  *   (`compile.mjs`) of a `compiler.wasm` built with the feature `sampling`, the default
  * @returns {object} the functions and the constants, synchronous
  */
+/**
+ * The field `units` of a call of the units a host defines, of its option `units`.
+ *
+ * @param {string} name the function, for a message
+ * @param {{units?: Object<string, string>}|undefined} options the options of the call
+ * @returns {{units?: Object<string, string>}} the field, none without units
+ */
+export function hostUnits(name, options) {
+  const units = options?.units;
+  if (units === undefined || units === null) return {};
+  if (typeof units !== "object" || Array.isArray(units) || units instanceof Map) {
+    throw new TypeError(`${name}(): the units are an object of names to expressions`);
+  }
+  for (const [unit, expression] of Object.entries(units)) {
+    if (typeof expression !== "string") {
+      throw new TypeError(`${name}(): the expression of the unit '${unit}' is a string`);
+    }
+  }
+  return { units };
+}
+
 export function createSampling({ compiler } = {}) {
   if (!compiler) throw new TypeError("createSampling needs the compiler of createCompiler");
   const api = new Interface(compiler);
@@ -299,16 +325,28 @@ export function createSampling({ compiler } = {}) {
   };
   const reference = (value) => (value === undefined || value === null ? null : toJson(value));
   const sampling = {
-    ppf: (distribution, u, ref) =>
-      run("ppf", (r) => ({ distribution: toJson(distribution), u: r.array(u, "u"), reference: reference(ref) })),
-    cdf: (distribution, x, ref) =>
-      run("cdf", (r) => ({ distribution: toJson(distribution), x: r.array(x, "x"), reference: reference(ref) })),
-    unit: (distribution, ref) =>
-      run("unit", () => ({ distribution: toJson(distribution), reference: reference(ref) })),
-    isRelative: (distribution) => run("is_relative", () => ({ distribution: toJson(distribution) })),
-    normalize: (distribution) => fromJson(run("normalize", () => ({ distribution: toJson(distribution) }))),
-    distributionText: (distribution) =>
-      run("distribution_text", () => ({ distribution: toJson(distribution) })),
+    ppf: (distribution, u, ref, options) =>
+      run("ppf", (r) => ({
+        distribution: toJson(distribution),
+        u: r.array(u, "u"),
+        reference: reference(ref),
+        ...hostUnits("ppf", options),
+      })),
+    cdf: (distribution, x, ref, options) =>
+      run("cdf", (r) => ({
+        distribution: toJson(distribution),
+        x: r.array(x, "x"),
+        reference: reference(ref),
+        ...hostUnits("cdf", options),
+      })),
+    unit: (distribution, ref, options) =>
+      run("unit", () => ({ distribution: toJson(distribution), reference: reference(ref), ...hostUnits("unit", options) })),
+    isRelative: (distribution, options) =>
+      run("is_relative", () => ({ distribution: toJson(distribution), ...hostUnits("isRelative", options) })),
+    normalize: (distribution, options) =>
+      fromJson(run("normalize", () => ({ distribution: toJson(distribution), ...hostUnits("normalize", options) }))),
+    distributionText: (distribution, options) =>
+      run("distribution_text", () => ({ distribution: toJson(distribution), ...hostUnits("distributionText", options) })),
     parseDistrib: (formula) => run("parse_distrib", () => ({ formula: text("parseDistrib", formula, "formula") })),
     support: (formula) => run("support", () => ({ formula: text("support", formula, "formula") })),
     distributionFromFormula: (formula) =>

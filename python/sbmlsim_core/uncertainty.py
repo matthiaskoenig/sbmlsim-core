@@ -26,7 +26,9 @@ by_scenario}` and the fields `targets`, `kind`, `source` the record keeps), `cov
 of `Covariance.to_dict()`), `references` (scenario to key to the reference of a relative
 distribution), `design` (`DESIGNS`), `seed`, `n`, `block_size`, `rel_tol`, `n_start`, `n_max`,
 `outputs`, `hypotheses` (a list of `Hypothesis.to_dict()`, the bounds in the unit of the output),
-`adjust` and `units`/`short_units` of the outputs; a request without a seed gets one drawn here,
+`adjust`, `units`/`short_units` of the outputs and `unit_definitions`, the units the host defines
+(name to expression in the order of their definitions, `units` of `scan/1`, since 0.46.0), which
+every quantity of the propagation converts with; a request without a seed gets one drawn here,
 of 64 bits, which the record keeps. The draws of a Sobol' and of a random design are the bits of
 sbmlsim 0.56, a Latin hypercube draws from the streams of sbmlsim-core.
 """
@@ -177,13 +179,18 @@ class Propagation:
 
 
 def uncertain_moments(
-    distribution: Mapping[str, Any], unit: str | None = None
+    distribution: Mapping[str, Any],
+    unit: str | None = None,
+    *,
+    units: Mapping[str, str] | None = None,
 ) -> tuple[float, float]:
     """The mean and the standard deviation of a distribution in the unit of a value.
 
     Args:
         distribution: the dictionary of the distribution (`to_dict` of sbmlsim).
         unit: the unit of the uncertain value, `None` for a number.
+        units: the units the host defines, name to expression in the order of their
+            definitions, which the quantities convert with (since 0.46.0).
 
     An integral which does not reach the tolerance of `scipy.integrate.quad`
     (`MOMENTS_WARN_TOLERANCE`) within `MOMENTS_MAX_INTERVALS` subintervals is logged as a warning
@@ -192,7 +199,9 @@ def uncertain_moments(
     Raises:
         ValueError: for a quantity which does not fit the unit, and a relative distribution.
     """
-    mean, sd, warnings = uncertainty_moments(_plain(distribution), unit)
+    mean, sd, warnings = uncertainty_moments(
+        _plain(distribution), unit, units=None if units is None else dict(units)
+    )
     for warning in warnings:
         logger.warning("%s", warning)
     return mean, sd

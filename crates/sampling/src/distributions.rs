@@ -29,12 +29,10 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 use std::fmt;
-use std::sync::LazyLock;
 
 use sbmlsim_stats::python::{python_max, python_min, python_pow, python_repr, python_str_repr};
 use sbmlsim_stats::size::buffer;
 use sbmlsim_stats::special::{normal_cdf, normal_ppf};
-use sbmlsim_units::Registry;
 
 use crate::datum::{Datum, Number};
 use crate::{Result, SamplingError};
@@ -53,9 +51,6 @@ pub const TYPES: [&str; 7] = [
     "Truncated",
     "Uniform",
 ];
-
-/// The registry of the units of pint, which converts the quantities of a distribution.
-static REGISTRY: LazyLock<Registry> = LazyLock::new(Registry::new);
 
 /// Values with their unit: the values of [`Distribution::ppf`].
 #[derive(Debug, Clone, PartialEq)]
@@ -142,12 +137,13 @@ pub(crate) enum Shape<'a> {
     Other,
 }
 
-/// The factor of a unit into another one, as pint converts it (`sbmlsim-units`).
+/// The factor of a unit into another one, as pint converts it (`sbmlsim-units`), with the
+/// units of the host of the call ([`crate::units::with_units`]).
 pub(crate) fn unit_factor(
     from: &str,
     to: &str,
 ) -> std::result::Result<f64, sbmlsim_units::UnitError> {
-    REGISTRY.factor(from, to)
+    crate::units::factor(from, to)
 }
 
 /// The unit of the first quantity, `None` without one (`_unit_of`).
@@ -673,7 +669,7 @@ impl Distribution {
         if from == to {
             return Ok(value.value);
         }
-        match REGISTRY.factor(from, to) {
+        match crate::units::factor(from, to) {
             Ok(factor) => Ok(value.value * factor),
             Err(sbmlsim_units::UnitError::Dimension { .. }) => Err(SamplingError::value(format!(
                 "{self}: the unit {from} of {} does not fit the unit {to}.",

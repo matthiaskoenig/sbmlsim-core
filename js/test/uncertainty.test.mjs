@@ -215,3 +215,29 @@ test("a propagation of many blocks keeps its state in the module, a tell sends i
   assert.throws(() => propagation.ask(), /closed/);
   propagation.close();
 });
+
+test("the moments and a propagation read the units of the host", async () => {
+  const compiler = await createCompiler({ compiler: compilerWasm() });
+  const uncertainty = createUncertainty({ compiler });
+  const normal = {
+    type: "Normal",
+    mean: { value: 1, unit: "IU_x" },
+    sd: { value: 100, unit: "milliIU_x" },
+    cv: null,
+  };
+  const [mean, sd] = uncertainty.uncertainMoments(normal, "milliIU_x", { units: { IU_x: "0.6 * microgram" } });
+  assert.ok(Math.abs(mean - 1000) < 1e-9);
+  assert.ok(Math.abs(sd - 100) < 1e-9);
+  const propagation = new uncertainty.Propagation({
+    scenarios: ["default"],
+    variables: [{ key: "a", distribution: normal }],
+    seed: 1,
+    n: 8,
+    outputs: ["y"],
+    unit_definitions: { IU_x: "0.6 * microgram" },
+  });
+  const asked = propagation.ask();
+  assert.equal(asked.kind, "draws");
+  assert.equal(asked.values.a.unit, "IU_x");
+  propagation.close();
+});

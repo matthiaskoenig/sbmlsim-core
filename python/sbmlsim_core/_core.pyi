@@ -1450,6 +1450,8 @@ def sampling_ppf(
     distribution: Mapping[str, Any],
     u: numpy.typing.ArrayLike,
     reference: float | Mapping[str, Any] | None = None,
+    *,
+    units: Mapping[str, str] | None = None,
 ) -> tuple[numpy.typing.NDArray[numpy.float64], str | None]:
     """The values of a distribution at probabilities and their unit (since 0.46.0).
 
@@ -1463,22 +1465,32 @@ def sampling_cdf(
     distribution: Mapping[str, Any],
     x: numpy.typing.ArrayLike,
     reference: float | Mapping[str, Any] | None = None,
+    *,
+    units: Mapping[str, str] | None = None,
 ) -> numpy.typing.NDArray[numpy.float64]:
     """The probabilities of values of a distribution, numbers in its unit (since 0.46.0)."""
 
 def sampling_unit(
     distribution: Mapping[str, Any],
     reference: float | Mapping[str, Any] | None = None,
+    *,
+    units: Mapping[str, str] | None = None,
 ) -> str | None:
     """The unit of the values of a distribution, none without one (since 0.46.0)."""
 
-def sampling_is_relative(distribution: Mapping[str, Any]) -> bool:
+def sampling_is_relative(
+    distribution: Mapping[str, Any], *, units: Mapping[str, str] | None = None
+) -> bool:
     """Whether the location of a distribution is the reference of its target (since 0.46.0)."""
 
-def sampling_normalize(distribution: Mapping[str, Any]) -> dict[str, Any]:
+def sampling_normalize(
+    distribution: Mapping[str, Any], *, units: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     """The dictionary of a distribution checked as sbmlsim checks it (since 0.46.0)."""
 
-def sampling_distribution_text(distribution: Mapping[str, Any]) -> str:
+def sampling_distribution_text(
+    distribution: Mapping[str, Any], *, units: Mapping[str, str] | None = None
+) -> str:
     """The `repr` of a distribution in sbmlsim (since 0.46.0)."""
 
 def sampling_parse_distrib(formula: str) -> dict[str, Any]:
@@ -1686,7 +1698,10 @@ class UncertaintyPropagation:
         """The outputs told, in the order of the first tell."""
 
 def uncertainty_moments(
-    distribution: Mapping[str, Any], unit: str | None = None
+    distribution: Mapping[str, Any],
+    unit: str | None = None,
+    *,
+    units: Mapping[str, str] | None = None,
 ) -> tuple[float, float, list[str]]:
     """The mean, the standard deviation and the warnings of a distribution (since 0.46.0)."""
 

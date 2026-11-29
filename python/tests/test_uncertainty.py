@@ -199,7 +199,9 @@ def test_the_moments_of_an_uncertain_value_are_those_of_sbmlsim(
 def test_an_integral_which_misses_the_tolerance_of_quad_is_logged(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    def moments(distribution: Any, unit: Any) -> tuple[float, float, list[str]]:
+    def moments(
+        distribution: Any, unit: Any, units: Any = None
+    ) -> tuple[float, float, list[str]]:
         return 1.0, 2.0, ["The integral of E[X] did not reach the tolerance 1.49e-08."]
 
     monkeypatch.setattr(uncertainty, "uncertainty_moments", moments)

@@ -28,6 +28,9 @@
 //! - `domains`: target to its domain `{lower, upper, values}`, which a `local` design clamps its
 //!   steps to.
 //! - `id`: the id of the dimension, which a warning names, the name of the method by default.
+//! - `units`: the units the host defines, name to expression in the order of their definitions
+//!   (as `units` of `scan/1`), which every quantity of the request converts with
+//!   ([`crate::units`]), e.g. a bound in `milliIU_x` of a distribution in `IU_x`.
 //!
 //! # The answer
 //!
@@ -80,7 +83,7 @@ pub const METHODS: [&str; 11] = [
 pub const CUBE_METHODS: [&str; 5] = ["sobol", "fast", "morris", "random", "lhs"];
 
 /// The fields of a request.
-const FIELDS: [&str; 10] = [
+const FIELDS: [&str; 11] = [
     "contract",
     "method",
     "id",
@@ -91,6 +94,7 @@ const FIELDS: [&str; 10] = [
     "correlation",
     "references",
     "domains",
+    "units",
 ];
 
 /// The answer of a design, see the module.
@@ -338,6 +342,15 @@ fn references_of(datum: Option<&Datum>) -> Result<Vec<(String, Number)>> {
 /// request which is no dictionary, has a field `design/1` does not have or an option the design
 /// does not take.
 pub fn design(request: &Datum) -> Result<DesignOutput> {
+    let units = match request {
+        Datum::Map(fields) => crate::units::units_of(field(fields, "units"))?,
+        _ => Vec::new(),
+    };
+    crate::units::with_units(&units, || design_in_units(request))
+}
+
+/// The design of a request, its units of the host defined, see [`design`].
+fn design_in_units(request: &Datum) -> Result<DesignOutput> {
     let Datum::Map(fields) = request else {
         return Err(SamplingError::r#type(format!(
             "A request of {DESIGN_CONTRACT} is a dictionary, not {}.",

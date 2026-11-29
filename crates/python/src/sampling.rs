@@ -27,6 +27,7 @@ use sbmlsim_sampling::domains::{self, DOMAIN, Domain, Values};
 use sbmlsim_sampling::fit::{TAIL_POINTS, TAIL_RISE, draw_profile, profile_density};
 use sbmlsim_sampling::iman_conover::MAX_REDRAWS;
 use sbmlsim_sampling::local::{REFERENCE, local_index};
+use sbmlsim_sampling::units::{Units, units_of, with_units};
 use sbmlsim_sampling::{Datum, Distribution, EPS, ErrorKind, Number, SamplingError};
 
 /// The array of values of numpy the functions take, of any shape.
@@ -47,16 +48,20 @@ fn datum(object: &Bound<'_, PyAny>) -> PyResult<Datum> {
     pythonize::depythonize(object).map_err(|error| PyTypeError::new_err(error.to_string()))
 }
 
-/// The distribution of its dictionary.
-fn distribution(object: &Bound<'_, PyAny>) -> PyResult<Distribution> {
-    Distribution::from_datum(&datum(object)?).map_err(sampling_error)
-}
-
 /// The reference of a target, a number or a quantity, `None` without one.
 fn reference(object: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Number>> {
     match object {
         None => Ok(None),
         Some(object) => Number::from_datum(&datum(object)?).map_err(sampling_error),
+    }
+}
+
+/// The units of the host of a call, a dict of names to expressions in the order of their
+/// definitions, `None` without.
+fn host_units(object: Option<&Bound<'_, PyAny>>) -> PyResult<Units> {
+    match object {
+        None => Ok(Vec::new()),
+        Some(object) => units_of(Some(&datum(object)?)).map_err(sampling_error),
     }
 }
 
@@ -85,18 +90,24 @@ fn shaped<'py>(
 /// The values of a distribution at probabilities of the unit interval, in the shape of `u`,
 /// and their unit (`None` for plain numbers): `Distribution.ppf` of sbmlsim.
 #[pyfunction]
-#[pyo3(signature = (distribution, u, reference=None))]
+#[pyo3(signature = (distribution, u, reference=None, *, units=None))]
 pub(crate) fn sampling_ppf<'py>(
     py: Python<'py>,
     distribution: &Bound<'py, PyAny>,
     u: Array<'py>,
     reference: Option<&Bound<'py, PyAny>>,
+    units: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(Bound<'py, PyArrayDyn<f64>>, Option<String>)> {
-    let d = self::distribution(distribution)?;
+    let d = datum(distribution)?;
     let reference = self::reference(reference)?;
+    let units = host_units(units)?;
     let (u, shape) = values_and_shape(&u);
     let quantity = py
-        .detach(|| d.ppf(&u, reference.as_ref()))
+        .detach(|| {
+            with_units(&units, || {
+                Distribution::from_datum(&d)?.ppf(&u, reference.as_ref())
+            })
+        })
         .map_err(sampling_error)?;
     Ok((shaped(py, quantity.values, &shape)?, quantity.unit))
 }
@@ -104,54 +115,83 @@ pub(crate) fn sampling_ppf<'py>(
 /// The probabilities of values of a distribution, numbers in its unit, in the shape of `x`:
 /// `Distribution.cdf` of sbmlsim.
 #[pyfunction]
-#[pyo3(signature = (distribution, x, reference=None))]
+#[pyo3(signature = (distribution, x, reference=None, *, units=None))]
 pub(crate) fn sampling_cdf<'py>(
     py: Python<'py>,
     distribution: &Bound<'py, PyAny>,
     x: Array<'py>,
     reference: Option<&Bound<'py, PyAny>>,
+    units: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
-    let d = self::distribution(distribution)?;
+    let d = datum(distribution)?;
     let reference = self::reference(reference)?;
+    let units = host_units(units)?;
     let (x, shape) = values_and_shape(&x);
     let p = py
-        .detach(|| d.cdf(&x, reference.as_ref()))
+        .detach(|| {
+            with_units(&units, || {
+                Distribution::from_datum(&d)?.cdf(&x, reference.as_ref())
+            })
+        })
         .map_err(sampling_error)?;
     shaped(py, p, &shape)
 }
 
 /// The unit of the values of a distribution, `None` without one.
 #[pyfunction]
-#[pyo3(signature = (distribution, reference=None))]
+#[pyo3(signature = (distribution, reference=None, *, units=None))]
 pub(crate) fn sampling_unit(
     distribution: &Bound<'_, PyAny>,
     reference: Option<&Bound<'_, PyAny>>,
+    units: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Option<String>> {
-    let d = self::distribution(distribution)?;
+    let d = datum(distribution)?;
     let reference = self::reference(reference)?;
-    d.unit(reference.as_ref()).map_err(sampling_error)
+    with_units(&host_units(units)?, || {
+        Distribution::from_datum(&d)?.unit(reference.as_ref())
+    })
+    .map_err(sampling_error)
+}
+
+/// A distribution of its dictionary, checked with the units of the host.
+fn checked(
+    distribution: &Bound<'_, PyAny>,
+    units: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Distribution> {
+    let d = datum(distribution)?;
+    with_units(&host_units(units)?, || Distribution::from_datum(&d)).map_err(sampling_error)
 }
 
 /// Whether the location of a distribution is the reference of its target.
 #[pyfunction]
-pub(crate) fn sampling_is_relative(distribution: &Bound<'_, PyAny>) -> PyResult<bool> {
-    Ok(self::distribution(distribution)?.is_relative())
+#[pyo3(signature = (distribution, *, units=None))]
+pub(crate) fn sampling_is_relative(
+    distribution: &Bound<'_, PyAny>,
+    units: Option<&Bound<'_, PyAny>>,
+) -> PyResult<bool> {
+    Ok(checked(distribution, units)?.is_relative())
 }
 
 /// The dictionary of a distribution checked as sbmlsim checks it when it is created: its
 /// `to_dict`, the values of an empirical distribution sorted.
 #[pyfunction]
+#[pyo3(signature = (distribution, *, units=None))]
 pub(crate) fn sampling_normalize<'py>(
     py: Python<'py>,
     distribution: &Bound<'py, PyAny>,
+    units: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    to_python(py, &self::distribution(distribution)?.to_datum())
+    to_python(py, &checked(distribution, units)?.to_datum())
 }
 
 /// The text python writes a distribution with, `repr` of its dataclass in sbmlsim.
 #[pyfunction]
-pub(crate) fn sampling_distribution_text(distribution: &Bound<'_, PyAny>) -> PyResult<String> {
-    Ok(self::distribution(distribution)?.to_string())
+#[pyo3(signature = (distribution, *, units=None))]
+pub(crate) fn sampling_distribution_text(
+    distribution: &Bound<'_, PyAny>,
+    units: Option<&Bound<'_, PyAny>>,
+) -> PyResult<String> {
+    Ok(checked(distribution, units)?.to_string())
 }
 
 /// A formula of distrib parsed: `{"name", "args", "bounds"}`, the arguments a tuple and the

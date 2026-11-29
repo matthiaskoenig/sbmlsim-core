@@ -39,6 +39,9 @@
 //! - `hypotheses`: a list of `Hypothesis.to_dict()` (`output`, `greater`/`less`/`between`,
 //!   `at_least`, `scenario`, `contrast`, `kind`, `margin`, `level`), the bounds numbers in the
 //!   unit of the output; `adjust`: `bonferroni` (the default) or `none`.
+//! - `unit_definitions`: the units the host defines, name to expression in the order of their
+//!   definitions (`units` of `scan/1` and of `design/1`, a name `units` has here already),
+//!   which every quantity of the propagation converts with ([`crate::units`]).
 //! - `units`, `short_units`: output to its unit (the column `unit` of the summary) and to the
 //!   short text of its unit (the statements, `P(cmax:high > 12 mg/l) >= 0.5`).
 //!
@@ -83,6 +86,7 @@ use sbmlsim_stats::uncertainty::{mean_se, precise, quantile_ci, sd_se};
 
 use crate::datum::{Datum, Number};
 use crate::distributions::{Distribution, Quantity, Shape, unit_factor};
+use crate::units::{Units, units_of, with_units};
 use crate::{ErrorKind, Result, SamplingError};
 
 /// The name of the contract.
@@ -110,7 +114,7 @@ pub const MARGIN: f64 = testing::MARGIN;
 pub const VARIANCE_RTOL: f64 = 1e-6;
 
 /// The fields of a request.
-const FIELDS: [&str; 17] = [
+const FIELDS: [&str; 18] = [
     "contract",
     "scenarios",
     "variables",
@@ -128,6 +132,7 @@ const FIELDS: [&str; 17] = [
     "adjust",
     "units",
     "short_units",
+    "unit_definitions",
 ];
 
 /// The outputs of a block: scenario to its outputs, output to its value per draw.
@@ -574,6 +579,8 @@ pub struct Propagation {
     bonferroni: bool,
     units: Vec<(String, String)>,
     short_units: Vec<(String, String)>,
+    /// The units of the host, which every quantity of the propagation converts with.
+    unit_definitions: Units,
     blocks: Vec<Block>,
     asked: usize,
     names: Option<Vec<String>>,
@@ -1116,6 +1123,15 @@ impl Propagation {
     /// scenario or which is not valid, a covariance which does not fit the marginals), and a
     /// `TypeError` of a field the request does not have or of a value of another type.
     pub fn open(request: &Datum) -> Result<Self> {
+        let definitions = match request {
+            Datum::Map(entries) => units_of(field(entries, "unit_definitions"))?,
+            _ => Vec::new(),
+        };
+        with_units(&definitions, || Self::open_in_units(request))
+    }
+
+    /// The propagation of a request, its units of the host defined, see [`Propagation::open`].
+    fn open_in_units(request: &Datum) -> Result<Self> {
         let Datum::Map(entries) = request else {
             return Err(SamplingError::r#type(format!(
                 "A request of {PROPAGATION_CONTRACT} is a dictionary, not {}.",
@@ -1298,6 +1314,7 @@ impl Propagation {
             bonferroni: adjust == "bonferroni",
             units: names(field(entries, "units"), "units of the outputs")?,
             short_units: names(field(entries, "short_units"), "short units of the outputs")?,
+            unit_definitions: units_of(field(entries, "unit_definitions"))?,
             blocks,
             asked: 0,
             names: None,
@@ -1437,6 +1454,12 @@ impl Propagation {
     /// The errors of the draws: of a correlation of the normal scores, of a distribution (its
     /// `ValueError` named by the key of the variable, `'ka': ...`) and of the points.
     pub fn ask(&mut self) -> Result<Ask> {
+        let definitions = self.unit_definitions.clone();
+        with_units(&definitions, || self.ask_in_units())
+    }
+
+    /// [`Propagation::ask`] with the units of the host defined.
+    fn ask_in_units(&mut self) -> Result<Ask> {
         if let Some((block, scenario)) = self.next_position() {
             let draws = self.draws(block, scenario)?;
             self.asked += 1;
@@ -1520,6 +1543,12 @@ impl Propagation {
     /// output of no draw which did not fail or with infinite draws, and no outputs and no
     /// hypotheses.
     pub fn tell(&mut self, start: usize, stop: usize, outputs: &Outputs) -> Result<()> {
+        let definitions = self.unit_definitions.clone();
+        with_units(&definitions, || self.tell_in_units(start, stop, outputs))
+    }
+
+    /// [`Propagation::tell`] with the units of the host defined.
+    fn tell_in_units(&mut self, start: usize, stop: usize, outputs: &Outputs) -> Result<()> {
         let index = self
             .blocks
             .iter()
@@ -1910,6 +1939,18 @@ impl Propagation {
         quantiles: &[f64],
         level: f64,
     ) -> Result<Vec<SummaryRow>> {
+        with_units(&self.unit_definitions, || {
+            self.summary_in_units(outputs, quantiles, level)
+        })
+    }
+
+    /// [`Propagation::summary`] with the units of the host defined.
+    fn summary_in_units(
+        &self,
+        outputs: Option<&[String]>,
+        quantiles: &[f64],
+        level: f64,
+    ) -> Result<Vec<SummaryRow>> {
         let blocks = self.told_blocks()?;
         let names: Vec<String> = match outputs {
             Some(outputs) => outputs.to_vec(),
@@ -1960,6 +2001,12 @@ impl Propagation {
     /// No draws told, a gap in the draws told, an output of no draw which did not fail, and
     /// the errors of the statements.
     pub fn report(&self) -> Result<Vec<ReportRow>> {
+        let definitions = self.unit_definitions.clone();
+        with_units(&definitions, || self.report_in_units())
+    }
+
+    /// [`Propagation::report`] with the units of the host defined.
+    fn report_in_units(&self) -> Result<Vec<ReportRow>> {
         if self.hypotheses.is_empty() {
             return Ok(Vec::new());
         }

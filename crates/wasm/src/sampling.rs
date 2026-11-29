@@ -17,7 +17,10 @@
 //! cross as their bits. A distribution is the JSON of its dictionary (`to_dict` of sbmlsim) and
 //! a reference a JSON number or a quantity `{"value", "unit"}`, a double JSON cannot hold the
 //! string `"inf"`, `"-inf"` or `"nan"`; a domain is `{"lower": <doubles>, "upper": <doubles>,
-//! "values": <name>}`. Every number of JavaScript is a double, so an integer of the JSON of a
+//! "values": <name>}`. The units a host defines are the argument `units` of `ppf`, `cdf`,
+//! `unit`, `is_relative`, `normalize`, `distribution_text` and `uncertain_moments`, the field
+//! `units` of a request of `design/1` and `unit_definitions` of `propagation/1`: name to
+//! expression, in the order of their definitions. Every number of JavaScript is a double, so an integer of the JSON of a
 //! distribution is read as a float (python writes the float `1.0` into a message, the int `1`).
 //!
 //! The propagation of uncertainty (`propagation/1`, `js/uncertainty.mjs`) keeps its state in
@@ -55,6 +58,7 @@ use sbmlsim_sampling::propagation::{
     Tell,
 };
 use sbmlsim_sampling::uncertain::{MAX_INTERVALS, RTOL, WARN_TOLERANCE, moments};
+use sbmlsim_sampling::units::{Units, units_of, with_units};
 use sbmlsim_sampling::{Datum, Distribution, EPS, Number, SamplingError};
 
 pub use crate::doubles::{Answer, Failure};
@@ -87,9 +91,20 @@ fn doubles(datum: &Datum) -> Datum {
     }
 }
 
-/// A distribution of its JSON.
-fn distribution(datum: &Datum) -> Result<Distribution, Failure> {
-    Ok(Distribution::from_datum(&doubles(datum))?)
+/// A distribution of its JSON, checked with the units of the host of the request.
+fn checked(datum: &Datum, bytes: &[u8]) -> Result<Distribution, Failure> {
+    let d = doubles(datum);
+    Ok(with_units(&host_units(bytes)?, || {
+        Distribution::from_datum(&d)
+    })?)
+}
+
+/// The units of the host of a call, its argument `units` (name to expression), read from the
+/// bytes of the request, which keep the order of their definitions.
+fn host_units(bytes: &[u8]) -> Result<Units, Failure> {
+    let ordered: Datum = serde_json::from_slice(bytes)
+        .map_err(|error| type_error(format!("the units of the host: {error}")))?;
+    Ok(units_of(ordered.get("units"))?)
 }
 
 /// A reference of its JSON, `None` without one.
@@ -518,6 +533,8 @@ struct Probabilities {
     distribution: Datum,
     u: Doubles,
     reference: Option<Datum>,
+    #[allow(dead_code)]
+    units: Option<Datum>,
 }
 
 #[derive(Deserialize)]
@@ -526,6 +543,8 @@ struct Points {
     distribution: Datum,
     x: Doubles,
     reference: Option<Datum>,
+    #[allow(dead_code)]
+    units: Option<Datum>,
 }
 
 #[derive(Deserialize)]
@@ -533,12 +552,16 @@ struct Points {
 struct WithReference {
     distribution: Datum,
     reference: Option<Datum>,
+    #[allow(dead_code)]
+    units: Option<Datum>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OfDistribution {
     distribution: Datum,
+    #[allow(dead_code)]
+    units: Option<Datum>,
 }
 
 #[derive(Deserialize)]
@@ -624,6 +647,8 @@ struct DrawProfile {
 struct Moments {
     distribution: Datum,
     unit: Option<String>,
+    #[allow(dead_code)]
+    units: Option<Datum>,
 }
 
 /// Runs a function of `sbmlsim_core.sampling`: the request, its JSON and the bytes of its
@@ -726,32 +751,44 @@ pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
         "ppf" => {
             let a: Probabilities = arguments(function, request)?;
             let (u, shape) = v.array(&a.u)?;
-            let quantity =
-                distribution(&a.distribution)?.ppf(u, reference(a.reference.as_ref())?.as_ref())?;
+            let r = reference(a.reference.as_ref())?;
+            let d = doubles(&a.distribution);
+            let quantity = with_units(&host_units(bytes_of_request)?, || {
+                Distribution::from_datum(&d)?.ppf(u, r.as_ref())
+            })?;
             json!([out.array(quantity.values, shape), quantity.unit])
         }
         "cdf" => {
             let a: Points = arguments(function, request)?;
             let (x, shape) = v.array(&a.x)?;
-            let p =
-                distribution(&a.distribution)?.cdf(x, reference(a.reference.as_ref())?.as_ref())?;
+            let r = reference(a.reference.as_ref())?;
+            let d = doubles(&a.distribution);
+            let p = with_units(&host_units(bytes_of_request)?, || {
+                Distribution::from_datum(&d)?.cdf(x, r.as_ref())
+            })?;
             out.array(p, shape)
         }
         "unit" => {
             let a: WithReference = arguments(function, request)?;
-            json!(distribution(&a.distribution)?.unit(reference(a.reference.as_ref())?.as_ref())?)
+            let r = reference(a.reference.as_ref())?;
+            let d = doubles(&a.distribution);
+            json!(with_units(&host_units(bytes_of_request)?, || {
+                Distribution::from_datum(&d)?.unit(r.as_ref())
+            })?)
         }
         "is_relative" => {
             let a: OfDistribution = arguments(function, request)?;
-            json!(distribution(&a.distribution)?.is_relative())
+            json!(checked(&a.distribution, bytes_of_request)?.is_relative())
         }
         "normalize" => {
             let a: OfDistribution = arguments(function, request)?;
-            distribution(&a.distribution)?.to_datum().to_json()
+            checked(&a.distribution, bytes_of_request)?
+                .to_datum()
+                .to_json()
         }
         "distribution_text" => {
             let a: OfDistribution = arguments(function, request)?;
-            json!(distribution(&a.distribution)?.to_string())
+            json!(checked(&a.distribution, bytes_of_request)?.to_string())
         }
         "parse_distrib" => {
             let a: Formula = arguments(function, request)?;
@@ -827,7 +864,10 @@ pub fn call(request: &[u8], values: &[u8]) -> Result<Answer, Failure> {
         }),
         "uncertain_moments" => {
             let a: Moments = arguments(function, request)?;
-            let found = moments(&distribution(&a.distribution)?, a.unit.as_deref())?;
+            let d = doubles(&a.distribution);
+            let found = with_units(&host_units(bytes_of_request)?, || {
+                moments(&Distribution::from_datum(&d)?, a.unit.as_deref())
+            })?;
             json!({
                 "moments": [out.number(found.mean), out.number(found.sd)],
                 "warnings": found.warnings,

@@ -452,6 +452,7 @@ def the_sampling(sbml: str, path: Path) -> None:
     normal: dict[str, Any] = {"type": "Normal", "mean": None, "sd": None, "cv": 0.2}
     values, unit = sampling.ppf(normal, [0.1, 0.5], {"value": 2.0, "unit": "mg"})
     p: numpy.typing.NDArray[numpy.float64] = sampling.cdf(normal, values, 2.0)
+    host, _ = sampling.ppf(normal, [0.5], 2.0, units={"IU_x": "0.6 * microgram"})
     relative: bool = sampling.is_relative(normal)
     checked: dict[str, Any] = sampling.normalize(normal)
     text: str = sampling.distribution_text(checked)
@@ -475,7 +476,7 @@ def the_sampling(sbml: str, path: Path) -> None:
     )
     label: str = sampling.REFERENCE
     del index, label
-    del unit, p, relative, text, parsed, low, high, from_formula, by_id, value
+    del unit, p, host, relative, text, parsed, low, high, from_formula, by_id, value
     del interval, accepted, notation, eps
 
 
@@ -586,6 +587,7 @@ def the_uncertainty() -> None:
     warnings: list[str] = propagation.warnings
     n: int = propagation.n
     mean, sd = uncertainty.uncertain_moments(uniform, None)
+    mean, sd = uncertainty.uncertain_moments(uniform, None, units={"w": "7.3 * second"})
     contract: str = uncertainty.PROPAGATION_CONTRACT
     propagation.tell("0", 4, {})  # ty: ignore[invalid-argument-type]
     del ask, rows, report, record, rounds, warnings, n, mean, sd, contract
