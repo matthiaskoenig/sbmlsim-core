@@ -7,8 +7,9 @@ optimizer and, when the request asks for it, how well the data determines that o
 
 A fit is a batch problem. One evaluation of its objective is one simulation per condition, at
 the same parameters, and the Jacobian of a step of a least squares optimizer is that
-evaluation once per parameter and once at the parameters themselves, so
-`(parameters + 1) * conditions` simulations which do not depend on each other. Every one of
+evaluation once per parameter at the point shifted in it, so `parameters * conditions`
+simulations which do not depend on each other, and a generation of a differential evolution
+one evaluation per member. Every one of
 them is one fan out over the threads of the engine
 ([Reusing Python batch workers](simulating.md#reusing-python-batch-workers) is the same pool),
 the residuals of a point are computed on the thread of the point, and a fit in python holds no

@@ -320,7 +320,7 @@ pub struct Fit {
     pub seconds: f64,
 }
 
-/// A [`Problem`] as a least squares problem of basin.
+/// A [`Problem`] as a least squares problem of basin, which its Levenberg-Marquardt fits.
 ///
 /// The residuals and their jacobian are the ones of the problem, so an evaluation of the
 /// optimizer is one batch of the engine and the jacobian of a step is one batch of
@@ -412,7 +412,7 @@ fn halted(halt: Halt) -> crate::trf::Status {
 /// # Errors
 ///
 /// Settings the trust region refuses.
-pub(crate) fn trust_region(
+fn trust_region(
     settings: &Settings,
     start: &[f64],
     lower: &[f64],
@@ -430,12 +430,12 @@ pub(crate) fn trust_region(
 }
 
 /// The differential evolution of the settings over the box of the bounds, the run `run` of a
-/// fit.
+/// fit; `names` are the parameters a refusal of a bound names.
 ///
 /// # Errors
 ///
 /// A population the evolution refuses, and a bound which is not finite.
-pub(crate) fn evolution(
+fn evolution(
     evolution: &Evolution,
     settings: &Settings,
     names: &[String],
@@ -717,14 +717,14 @@ pub fn minimize<O: Objective>(
 ///
 /// The point is the start of the parameters of the problem for a fit, the best member of a
 /// population for the polish of an evolution and the optimum of a fit for a step of a profile.
-/// `run` is the run of a fit of several, whose evolution draws from a stream of its own.
+/// `index` is the run of a fit of several, whose evolution draws from a stream of its own.
 #[cfg(feature = "native")]
 pub(crate) fn run(
     problem: &Problem,
     settings: &Settings,
     from: &[f64],
     stop: &Stop,
-    run: u64,
+    index: u64,
 ) -> Result<Fit, FitError> {
     let (lower, upper) = problem.bounds();
     if from.len() != problem.parameters().len() {
@@ -749,7 +749,7 @@ pub(crate) fn run(
         Algorithm::LevenbergMarquardt => levenberg_marquardt_run(problem, settings, from, stop)?,
         _ => {
             let names: Vec<String> = problem.parameters().iter().map(|p| p.id.clone()).collect();
-            let mut driver = Driver::new(settings, from, &lower, &upper, &names, run)?;
+            let mut driver = Driver::new(settings, from, &lower, &upper, &names, index)?;
             let mut objective = crate::objective::ProblemObjective { problem };
             driver.advance(&mut objective, &mut halt)?
         }

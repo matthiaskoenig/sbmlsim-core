@@ -569,8 +569,10 @@ def fit_problem_of_models(
     them (the reduction `host`, sbmlsim's `Custom`) at every evaluation, the question and the
     answer in the shapes of `Scan.ask` and `Scan.tell_observed`: `{"observables": [id, ...],
     "points": [{"index", "time", "columns"}, ...], "scalars": []}`, one point per condition
-    of a curve of the host (`index` is `evaluation * conditions + condition`, one evaluation
-    of the residuals, `parameters + 1` of the finite differences of a jacobian), answered by
+    of a curve of the host (`index` is `evaluation * conditions + condition` of the
+    evaluations of one batch: one of the residuals, one per parameter of the finite
+    differences of a jacobian of the trust region, one per member of a generation of an
+    evolution), answered by
     `{"values": {id: [value of every point]}, "errors": [{"observable", "index",
     "message"}]}`; a curve whose host failed or answered no value is the residual of a failed
     evaluation. The jacobian of such a curve is the one of the finite differences, a request
