@@ -120,6 +120,257 @@ pub enum Reduction {
     /// A parameter of the non-compartmental analysis of the column, the analysis of
     /// pkpdutils (`pkpdutils_core`).
     Pk(Box<PkReduction>),
+    /// A formula of columns and of reductions of columns, see [`FormulaReduction`]; the
+    /// column of the curve is none of its arguments unless an argument names it.
+    Formula(Box<FormulaReduction>),
+}
+
+/// A formula of the values a curve reads, see [`crate::formula`]: a value per simulation of
+/// reductions of columns (`max(A) - min(A)`), or without [`FormulaReduction::at`] none of
+/// them per row, or a timecourse: the formula at every row of the table, the columns at the
+/// row and the reductions of the whole column, interpolated at the times of the curve as
+/// [`Reduction::At`] interpolates a column (`A / max(A)`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormulaReduction {
+    /// What the value is multiplied by, one when it is absent.
+    #[serde(default = "one")]
+    pub factor: f64,
+    /// The expression of the arguments.
+    pub expression: crate::formula::Expression,
+    /// The arguments of the expression, in the order it reads them by.
+    pub arguments: Vec<FormulaArgument>,
+    /// The interpolation of the formula at every row at the times of the curve; `None` for a
+    /// value per simulation, whose arguments are all reductions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Interpolation>,
+}
+
+/// An argument of a [`FormulaReduction`]: a column at a row, or the reduction of a column.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormulaArgument {
+    /// The column of the condition, which it selects.
+    pub column: String,
+    /// The reduction of the column, `max`, `min`, `mean` or `at` (of one time), which is one
+    /// value of the simulation; the column at the row when it is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduction: Option<Reduction>,
+    /// The time an `at` reduces the column at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
+}
+
+/// The interpolation of a timecourse at the times of a curve, the fields of
+/// [`Reduction::At`] but its factor.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Interpolation {
+    /// What is added to the time of every row, zero when it is absent.
+    #[serde(default)]
+    pub time_shift: f64,
+    /// The resolution of the time, see [`Reduction::At`].
+    #[serde(default)]
+    pub tolerance: f64,
+    /// The times of the changes of the condition after its start, in the time of the
+    /// reduction.
+    #[serde(default)]
+    pub changes: Vec<f64>,
+    /// Whether the measurement at a jump reads the state before it, one flag per time.
+    #[serde(default)]
+    pub before: Option<Vec<bool>>,
+}
+
+impl Interpolation {
+    /// The reduction of a column which interpolates it so.
+    fn at(&self, factor: f64) -> Reduction {
+        Reduction::At {
+            factor,
+            time_shift: self.time_shift,
+            tolerance: self.tolerance,
+            changes: self.changes.clone(),
+            before: self.before.clone(),
+        }
+    }
+}
+
+impl FormulaReduction {
+    /// Checks the formula: its expression, a reduction of a value of every argument which
+    /// reduces, the arguments of a value per simulation which are all reductions.
+    fn check(&self, times: &[f64], values: usize) -> Result<(), String> {
+        self.expression.check(self.arguments.len())?;
+        for argument in &self.arguments {
+            match &argument.reduction {
+                None => {}
+                Some(Reduction::Max { .. } | Reduction::Min { .. } | Reduction::Mean { .. }) => {
+                    if argument.time.is_some() {
+                        return Err("reduces an argument to one value at a time".to_string());
+                    }
+                }
+                Some(Reduction::At { .. }) if argument.time.is_some_and(f64::is_finite) => {}
+                Some(_) => {
+                    return Err(
+                        "reduces an argument by other than `max`, `min`, `mean` and `at` of a \
+                         finite time"
+                            .to_string(),
+                    );
+                }
+            }
+            if let Some(reduction) = &argument.reduction {
+                reduction.check(argument.time.as_slice(), argument.time.map_or(1, |_| 1))?;
+            }
+        }
+        match &self.at {
+            Some(at) => at.at(self.factor).check(times, values),
+            None => {
+                if self
+                    .expression
+                    .reads(&|k| self.arguments[k].reduction.is_none())
+                {
+                    return Err("is a value per simulation and reads a column at a row".to_string());
+                }
+                if !times.is_empty() {
+                    return Err("is a value per simulation and has times".to_string());
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The value of every measurement of a curve, with the factor applied: `column(k)` is the
+    /// column of the argument `k`.
+    pub(crate) fn values<'a>(
+        &self,
+        column: &dyn Fn(usize) -> Column<'a>,
+        grid: &[f64],
+        n: usize,
+    ) -> Result<Vec<f64>, String> {
+        let reduced = self.reduced(column)?;
+        let scaled = |value: f64| {
+            if self.factor == 1.0 {
+                value
+            } else {
+                value * self.factor
+            }
+        };
+        let Some(at) = &self.at else {
+            return Ok(vec![scaled(self.expression.value(&reduced)); n]);
+        };
+        let rows = self.rows(column);
+        let mut arguments = reduced.clone();
+        let per_row: Vec<f64> = (0..rows.len())
+            .map(|row| {
+                for (k, argument) in self.arguments.iter().enumerate() {
+                    if argument.reduction.is_none() {
+                        arguments[k] = column(k).at(row);
+                    }
+                }
+                self.expression.value(&arguments)
+            })
+            .collect();
+        let synthetic = Column {
+            times: rows,
+            shift: 0.0,
+            values: &per_row,
+            columns: 1,
+            column: 0,
+        };
+        at.at(self.factor).values(&synthetic, grid, n)
+    }
+
+    /// The derivative of every measurement in every target, `n * targets` row major:
+    /// `sensitivity(k, row)` is the derivative of the column of the argument `k` at a row.
+    pub(crate) fn derivatives<'a, 's>(
+        &self,
+        column: &dyn Fn(usize) -> Column<'a>,
+        grid: &[f64],
+        n: usize,
+        targets: usize,
+        sensitivity: &dyn Fn(usize, usize) -> &'s [f64],
+    ) -> Result<Vec<f64>, String> {
+        let reduced = self.reduced(column)?;
+        // the derivative of every reduced argument, zeros for an argument of a row
+        let mut dreduced: Vec<Vec<f64>> = Vec::with_capacity(self.arguments.len());
+        for (k, argument) in self.arguments.iter().enumerate() {
+            dreduced.push(match &argument.reduction {
+                None => vec![0.0; targets],
+                Some(reduction) => reduction.derivatives(
+                    &column(k),
+                    argument.time.as_slice(),
+                    1,
+                    targets,
+                    |row| sensitivity(k, row),
+                )?,
+            });
+        }
+        let Some(at) = &self.at else {
+            let borrowed: Vec<&[f64]> = dreduced.iter().map(Vec::as_slice).collect();
+            let (_, d) = self.expression.gradient(&reduced, &borrowed, targets);
+            let one: Vec<f64> = d.iter().map(|x| x * self.factor).collect();
+            let mut out = Vec::with_capacity(n * targets);
+            for _ in 0..n {
+                out.extend_from_slice(&one);
+            }
+            return Ok(out);
+        };
+        let rows = self.rows(column);
+        let n_rows = rows.len();
+        let mut arguments = reduced.clone();
+        let mut per_row = Vec::with_capacity(n_rows);
+        let mut dper_row = Vec::with_capacity(n_rows * targets);
+        for row in 0..n_rows {
+            let mut borrowed: Vec<&[f64]> = Vec::with_capacity(self.arguments.len());
+            for (k, argument) in self.arguments.iter().enumerate() {
+                if argument.reduction.is_none() {
+                    arguments[k] = column(k).at(row);
+                    borrowed.push(sensitivity(k, row));
+                } else {
+                    borrowed.push(&dreduced[k]);
+                }
+            }
+            let (value, d) = self.expression.gradient(&arguments, &borrowed, targets);
+            per_row.push(value);
+            dper_row.extend(d);
+        }
+        let synthetic = Column {
+            times: rows,
+            shift: 0.0,
+            values: &per_row,
+            columns: 1,
+            column: 0,
+        };
+        at.at(self.factor)
+            .derivatives(&synthetic, grid, n, targets, |row| {
+                &dper_row[row * targets..(row + 1) * targets]
+            })
+    }
+
+    /// The values of the reduced arguments, `NaN` for an argument of a row.
+    fn reduced<'a>(&self, column: &dyn Fn(usize) -> Column<'a>) -> Result<Vec<f64>, String> {
+        self.arguments
+            .iter()
+            .enumerate()
+            .map(|(k, argument)| match &argument.reduction {
+                None => Ok(f64::NAN),
+                Some(reduction) => Ok(reduction
+                    .values(&column(k), argument.time.as_slice(), 1)?
+                    .first()
+                    .copied()
+                    .unwrap_or(f64::NAN)),
+            })
+            .collect()
+    }
+
+    /// The times of the rows of the table in the time of the interpolation.
+    fn rows<'a>(&self, column: &dyn Fn(usize) -> Column<'a>) -> Vec<f64> {
+        let shift = self.at.as_ref().map_or(0.0, |at| at.time_shift);
+        let first = column(0);
+        first
+            .times
+            .iter()
+            .map(|t| t - first.shift + shift)
+            .collect()
+    }
 }
 
 /// A parameter of the non-compartmental analysis of a column, see [`Reduction::Pk`].
@@ -164,7 +415,7 @@ pub struct PkReduction {
 /// The kinds of a [`Reduction`] this build fits, which a host reads to know whether it may
 /// send a curve of a reduction: a release before the field does not deny it, see
 /// [`crate::CurveRequest::reduction`].
-pub const REDUCTIONS: &[&str] = &["max", "min", "mean", "at", "pk"];
+pub const REDUCTIONS: &[&str] = &["max", "min", "mean", "at", "pk", "formula"];
 
 /// The shortest length of the padded sample of a [`Reduction::Pk`], `MIN_PADDED_LENGTH` of
 /// `sbmlsim.simulator.pk`.
@@ -174,6 +425,8 @@ pub const MIN_PADDED_LENGTH: usize = sbmlsim_timecourse::MIN_PADDED_LENGTH;
 pub(crate) struct Column<'a> {
     /// The time of every row, shifted.
     pub times: Vec<f64>,
+    /// What the times are shifted by.
+    pub shift: f64,
     /// The table, row major.
     pub values: &'a [f64],
     /// The number of columns of the table.
@@ -203,6 +456,7 @@ impl Reduction {
             | Reduction::Mean { factor, .. }
             | Reduction::At { factor, .. } => *factor,
             Reduction::Pk(pk) => pk.factor,
+            Reduction::Formula(formula) => formula.factor,
         }
     }
 
@@ -212,6 +466,7 @@ impl Reduction {
             Reduction::Max { .. } | Reduction::Min { .. } => 0.0,
             Reduction::Mean { time_shift, .. } | Reduction::At { time_shift, .. } => *time_shift,
             Reduction::Pk(pk) => pk.time_shift,
+            Reduction::Formula(formula) => formula.at.as_ref().map_or(0.0, |at| at.time_shift),
         }
     }
 
@@ -231,6 +486,7 @@ impl Reduction {
             ));
         }
         match self {
+            Reduction::Formula(formula) => formula.check(times, values)?,
             Reduction::At {
                 tolerance, before, ..
             } => {
@@ -294,6 +550,9 @@ impl Reduction {
                 })
                 .collect(),
             Reduction::Pk(pk) => one(pk.analyse(column, |row| column.at(row))?),
+            Reduction::Formula(_) => {
+                return Err("a formula reads the columns of its arguments".to_string());
+            }
         })
     }
 
@@ -337,6 +596,9 @@ impl Reduction {
                     }
                 }
                 return Ok(out);
+            }
+            Reduction::Formula(_) => {
+                return Err("a formula reads the columns of its arguments".to_string());
             }
             Reduction::Pk(pk) => {
                 let scale = (0..column.rows())
@@ -501,6 +763,7 @@ mod tests {
         let values = [1.0, f64::NAN, 3.0, 9.0];
         let column = Column {
             times: vec![0.0, 1.0, 2.0, f64::INFINITY],
+            shift: 0.0,
             values: &values,
             columns: 1,
             column: 0,
@@ -510,6 +773,7 @@ mod tests {
         let values = [1.0, 1.0, 3.0, 3.0];
         let column = Column {
             times: vec![0.0, 1.0, 1.0, 2.0],
+            shift: 0.0,
             values: &values,
             columns: 1,
             column: 0,

@@ -54,8 +54,9 @@ pub mod numbers;
 mod optimize;
 // the jacobian of the sensitivities is the batch's alone: a table a host hands in carries none
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
-mod problem;
+mod formula;
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
+mod problem;
 mod reduction;
 mod request;
 mod walk;
@@ -66,6 +67,7 @@ pub use contract::{
     FitAnswer, FittedParameter, OnRun, RunAnswer, fit, fit_models, fit_reporting,
     fit_reporting_models, fit_with, problem_of, problem_of_models,
 };
+pub use formula::{Expression, Op};
 #[cfg(feature = "native")]
 pub use identifiability::{Fisher, Profile, ProfilePoint, fisher, profile, profiles};
 pub use optimize::{Algorithm, Evolution, Fit, Settings, Stop};
@@ -75,7 +77,10 @@ pub use problem::{
     Likelihood, NoiseKind, Opening, Parameter, Pinned, Prior, PriorKind, Problem, Scale,
     Simulation, Term, with_values,
 };
-pub use reduction::{MIN_PADDED_LENGTH, PK_STEP, PkReduction, REDUCTIONS, Reduction};
+pub use reduction::{
+    FormulaArgument, FormulaReduction, Interpolation, MIN_PADDED_LENGTH, PK_STEP, PkReduction,
+    REDUCTIONS, Reduction,
+};
 pub use request::{
     ConditionRequest, CorrelationRequest, CurveRequest, DerivedRequest, DimensionRequest, FIELDS,
     FIT_CONTRACT, FitRequest, Identifiability, LikelihoodRequest, ParameterRequest, PinnedRequest,

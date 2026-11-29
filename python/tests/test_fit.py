@@ -535,7 +535,7 @@ def test_a_curve_of_a_reduction_is_fitted_on_the_steps_of_the_integrator(decay):
     they come, and the batch of the analysis carries `NaN` as a float of python, which
     `pkpdutils.nca.engine.batch_dict` writes for a dose without a duration.
     """
-    assert set(sbmlsim_core.FIT_REDUCTIONS) == {"max", "min", "mean", "at", "pk"}
+    assert set(sbmlsim_core.FIT_REDUCTIONS) == {"max", "min", "mean", "at", "pk", "formula"}
     k = 0.3
     batch = {
         "contract": "batch/1",

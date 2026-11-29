@@ -454,7 +454,10 @@ fn a_request_carries_a_curve_over_a_dimension_and_a_pin() {
         .map(|(x, value)| interp(*x, &values) - value)
         .collect();
     assert_eq!(residuals, want);
-    assert_eq!(FIELDS, ["curve.dimension", "condition.pinned", "curve.baseline"]);
+    assert_eq!(
+        FIELDS,
+        ["curve.dimension", "condition.pinned", "curve.baseline"]
+    );
 }
 
 #[test]

@@ -1063,6 +1063,9 @@ struct Resolved {
     /// Whether the residuals subtract the prediction of the first measurement, see
     /// [`Curve::baseline`].
     baseline: bool,
+    /// The column of every argument of a [`Reduction::Formula`] in the table of the condition;
+    /// empty for every other curve.
+    arguments: Vec<usize>,
 }
 
 /// The noise model of a curve, with the column of its standard deviation resolved.
@@ -1113,14 +1116,42 @@ impl Resolved {
     /// The rows of the column of the curve in a table, with their times in the time of a
     /// reduction.
     fn column_of<'a>(&self, table: &'a SimulationResult, columns: usize, shift: f64) -> Column<'a> {
+        self.column_at(table, columns, shift, self.column)
+    }
+
+    /// The rows of a column of a table, with their times shifted.
+    fn column_at<'a>(
+        &self,
+        table: &'a SimulationResult,
+        columns: usize,
+        shift: f64,
+        column: usize,
+    ) -> Column<'a> {
         Column {
             times: (0..table.n_rows)
                 .map(|row| table.values[row * columns] + shift)
                 .collect(),
+            shift,
             values: &table.values,
             columns,
-            column: self.column,
+            column,
         }
+    }
+
+    /// The column of the argument `k` of a formula of the curve, with the times of the
+    /// reduction of the argument.
+    fn argument<'a>(
+        &self,
+        formula: &crate::FormulaReduction,
+        table: &'a SimulationResult,
+        columns: usize,
+        k: usize,
+    ) -> Column<'a> {
+        let shift = formula.arguments[k]
+            .reduction
+            .as_ref()
+            .map_or(0.0, Reduction::time_shift);
+        self.column_at(table, columns, shift, self.arguments[k])
     }
 
     /// What every measurement of the curve is compared with: the column at its row, or the
@@ -1136,6 +1167,13 @@ impl Resolved {
         columns: usize,
     ) -> Result<Vec<f64>, EngineError> {
         let mut predictions = match &self.reduction {
+            Some(Reduction::Formula(formula)) => formula
+                .values(
+                    &|k| self.argument(formula, table, columns, k),
+                    &self.grid,
+                    self.values.len(),
+                )
+                .map_err(EngineError::Internal)?,
             None => self
                 .rows
                 .iter()
@@ -1174,6 +1212,18 @@ impl Resolved {
         let Some(reduction) = &self.reduction else {
             return Ok(None);
         };
+        if let Reduction::Formula(formula) = reduction {
+            return formula
+                .derivatives(
+                    &|k| self.argument(formula, table, columns, k),
+                    &self.grid,
+                    self.values.len(),
+                    targets,
+                    &|k, row| derivatives(row, self.arguments[k]),
+                )
+                .map(Some)
+                .map_err(EngineError::Internal);
+        }
         reduction
             .derivatives(
                 &self.column_of(table, columns, reduction.time_shift()),
@@ -3599,6 +3649,26 @@ fn resolve(
         ));
     }
     if let Some(reduction) = &curve.reduction {
+        let arguments = match reduction {
+            Reduction::Formula(formula) => formula
+                .arguments
+                .iter()
+                .map(|argument| {
+                    table
+                        .columns
+                        .iter()
+                        .position(|name| *name == argument.column)
+                        .ok_or_else(|| {
+                            fault(format!(
+                                "reads the column '{}' in its formula, which its condition does \
+                                 not select: {:?}",
+                                argument.column, table.columns
+                            ))
+                        })
+                })
+                .collect::<Result<Vec<usize>, FitError>>()?,
+            _ => Vec::new(),
+        };
         if curve.after_change.is_some() {
             return Err(fault(
                 "carries the flags of the state after a change and a reduction: a reduction \
@@ -3617,6 +3687,7 @@ fn resolve(
             reduction: Some(reduction.clone()),
             grid: curve.times.clone(),
             baseline: curve.baseline,
+            arguments,
         };
         check_reduction(&resolved, reduction, table).map_err(fault)?;
         return Ok(resolved);
@@ -3654,6 +3725,7 @@ fn resolve(
         reduction: None,
         grid: Vec::new(),
         baseline: curve.baseline,
+        arguments: Vec::new(),
     })
 }
 

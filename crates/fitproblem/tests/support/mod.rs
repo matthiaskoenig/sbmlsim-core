@@ -38,6 +38,7 @@ pub fn fate(name: &str) -> Fate {
         "gap_parameter_value_change" | "gap_parameter_value_steady_state" => Fate::Closed,
         "gap_residual" => Fate::Closed,
         "gap_observable_fitted_dose" => Fate::Refused(&["observable"]),
+        "gap_observable_two_reductions" | "gap_observable_reduction" => Fate::Closed,
         name if name.starts_with("gap_observable") => Fate::Refused(&["observable"]),
         name if name.starts_with("gap_") => panic!("the case {name} has no fate"),
         _ => Fate::Engine,

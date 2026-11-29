@@ -11,7 +11,9 @@
 //! a reduction (`sbmlsim_observable__g<g>__<id>`) or the argument of a reduction which is no
 //! selection (`..__<id>__reduced`). What no curve reads is the gap `observable`.
 
-use sbmlsim_fit::{PkReduction, Reduction};
+use sbmlsim_fit::{
+    Expression, FormulaArgument, FormulaReduction, Interpolation, Op, PkReduction, Reduction,
+};
 use sbmlsim_scan::{
     CompiledFormula, CompiledObservable, CompiledObservables, ObservableKind, Plan, reduced_parts,
     time_tolerance,
@@ -63,8 +65,16 @@ impl KeptGroup {
     pub fn columns(&self) -> Vec<String> {
         let mut columns: Vec<String> = Vec::new();
         for curve in &self.curves {
-            if !columns.contains(&curve.column) {
-                columns.push(curve.column.clone());
+            let arguments: Vec<&String> = match &curve.reduction {
+                Reduction::Formula(formula) => {
+                    formula.arguments.iter().map(|a| &a.column).collect()
+                }
+                _ => Vec::new(),
+            };
+            for column in std::iter::once(&curve.column).chain(arguments) {
+                if !columns.contains(column) {
+                    columns.push(column.clone());
+                }
             }
         }
         columns
@@ -156,6 +166,144 @@ impl Builder<'_> {
     }
 }
 
+impl Builder<'_> {
+    /// The reduction of a formula of reductions and of columns, a value per simulation
+    /// without `at`, a timecourse interpolated with it, and the column of the curve (its
+    /// first argument).
+    fn formula(
+        &mut self,
+        id: &str,
+        formula: &str,
+        factor: f64,
+        at: Option<Interpolation>,
+    ) -> Result<(String, Reduction), KeptGap> {
+        let parts = reduced_parts(formula)?;
+        let mut arguments: Vec<FormulaArgument> = Vec::new();
+        let mut symbols: Vec<String> = Vec::new();
+        let several = parts.reductions.len() > 1;
+        for (n, (symbol, function, texts)) in parts.reductions.iter().enumerate() {
+            let owner = if several {
+                format!("{id}__{n}")
+            } else {
+                id.to_string()
+            };
+            let column = self.argument_of(&owner, &texts[0])?;
+            let (reduction, time) = match function.as_str() {
+                "max" => (Reduction::Max { factor: 1.0 }, None),
+                "min" => (Reduction::Min { factor: 1.0 }, None),
+                "mean" => (
+                    Reduction::Mean {
+                        factor: 1.0,
+                        time_shift: at.as_ref().map_or(0.0, |a| a.time_shift),
+                    },
+                    None,
+                ),
+                _ => {
+                    let when = CompiledFormula::new(&texts[1])?;
+                    if !when.symbols().is_empty() || when.reads_time() {
+                        return Err(format!(
+                            "the formula '{formula}' reads a time of `at` which is no number"
+                        ));
+                    }
+                    (
+                        Reduction::At {
+                            factor: 1.0,
+                            time_shift: at.as_ref().map_or(0.0, |a| a.time_shift),
+                            tolerance: 0.0,
+                            changes: Vec::new(),
+                            before: None,
+                        },
+                        Some(when.evaluate(&[], 0.0)),
+                    )
+                }
+            };
+            arguments.push(FormulaArgument {
+                column,
+                reduction: Some(reduction),
+                time,
+            });
+            symbols.push(symbol.clone());
+        }
+        let node = sbmlsim_petab::math::parse(&parts.outer).map_err(|e| e.message)?;
+        let expression = self.expression(&node, formula, &mut symbols, &mut arguments)?;
+        let column = arguments
+            .first()
+            .map(|a| a.column.clone())
+            .ok_or_else(|| format!("the formula '{formula}' reads no column"))?;
+        Ok((
+            column,
+            Reduction::Formula(Box::new(FormulaReduction {
+                factor,
+                expression,
+                arguments,
+                at,
+            })),
+        ))
+    }
+
+    /// The expression of the parse tree of the outer formula: a reduction is its argument, a
+    /// symbol a column at a row, the operations the ones the engine evaluates.
+    fn expression(
+        &mut self,
+        node: &sbmlsim_sbml::math::Node,
+        formula: &str,
+        symbols: &mut Vec<String>,
+        arguments: &mut Vec<FormulaArgument>,
+    ) -> Result<Expression, KeptGap> {
+        use sbmlsim_sbml::math::{Node, Op as Sbml};
+        let refused = || {
+            format!(
+                "the formula '{formula}' applies an operation the engine does not evaluate in a \
+                 formula of reductions"
+            )
+        };
+        Ok(match node {
+            Node::Number { value, .. } => Expression::Number(*value),
+            Node::Symbol(name) => match symbols.iter().position(|s| s == name) {
+                Some(at) => Expression::Argument(at),
+                None => {
+                    let column = self.column_of(name)?;
+                    arguments.push(FormulaArgument {
+                        column,
+                        reduction: None,
+                        time: None,
+                    });
+                    symbols.push(name.clone());
+                    Expression::Argument(arguments.len() - 1)
+                }
+            },
+            Node::Apply { op, args } => {
+                let op = match (op, args.len()) {
+                    (Sbml::Plus, _) => Op::Plus,
+                    (Sbml::Minus, _) => Op::Minus,
+                    (Sbml::Times, _) => Op::Times,
+                    (Sbml::Divide, _) => Op::Divide,
+                    (Sbml::Power, _) => Op::Power,
+                    (Sbml::Exp, _) => Op::Exp,
+                    (Sbml::Ln, _) => Op::Ln,
+                    (Sbml::Abs, _) => Op::Abs,
+                    (Sbml::Root, 1) => Op::Sqrt,
+                    (Sbml::Log, 2) if matches!(&args[0], Node::Number { value, .. } if *value == 10.0) =>
+                    {
+                        let inner = self.expression(&args[1], formula, symbols, arguments)?;
+                        return Ok(Expression::Apply {
+                            op: Op::Log10,
+                            args: vec![inner],
+                        });
+                    }
+                    _ => return Err(refused()),
+                };
+                let args = args
+                    .iter()
+                    .map(|a| self.expression(a, formula, symbols, arguments))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Expression::Apply { op, args }
+            }
+            _ => return Err(refused()),
+        })
+    }
+}
+
 /// The columns and the curves of a group which keeps its output on the plan of a point
 /// (without the values of the parameters), sbmlsim's `kept_group`.
 ///
@@ -204,7 +352,16 @@ pub(crate) fn kept_group(
                     "the mapping '{key}' is over another x than the time"
                 ));
             }
-            let column = builder.column_of(y)?;
+            let reduced = match builder.node(y) {
+                Some(CompiledObservable::Formula {
+                    formula,
+                    reductions,
+                    kind: ObservableKind::Timecourse,
+                    factor,
+                    ..
+                }) if *reductions > 0 => Some((formula.clone(), *factor)),
+                _ => None,
+            };
             let times = mappings[k]
                 .x_at_data
                 .clone()
@@ -215,13 +372,33 @@ pub(crate) fn kept_group(
                 .as_ref()
                 .filter(|b| b.iter().any(|c| *c >= 0))
                 .map(|b| b.iter().map(|c| *c >= 0).collect());
+            let tolerance = time_tolerance(plan.start, plan.end);
+            if let Some((formula, factor)) = reduced {
+                // a timecourse of the formula at every row of reductions of the whole column,
+                // interpolated at the times of its data
+                let at = Interpolation {
+                    time_shift,
+                    tolerance,
+                    changes: changes.clone(),
+                    before,
+                };
+                let (column, reduction) = builder.formula(y, &formula, factor, Some(at))?;
+                curves.push(KeptCurve {
+                    mapping: k,
+                    column,
+                    reduction,
+                    times,
+                });
+                continue;
+            }
+            let column = builder.column_of(y)?;
             curves.push(KeptCurve {
                 mapping: k,
                 column,
                 reduction: Reduction::At {
                     factor: 1.0,
                     time_shift,
-                    tolerance: time_tolerance(plan.start, plan.end),
+                    tolerance,
                     changes: changes.clone(),
                     before,
                 },
@@ -238,10 +415,15 @@ pub(crate) fn kept_group(
             }) => {
                 let parts = reduced_parts(&formula)?;
                 if parts.reductions.len() != 1 || parts.outer.trim() != parts.reductions[0].0 {
-                    return Err(format!(
-                        "the mapping '{key}' reads '{formula}', which is no single reduction \
-                         of a column"
-                    ));
+                    // a formula of several reductions, a value per simulation
+                    let (column, reduction) = builder.formula(&id, &formula, factor, None)?;
+                    curves.push(KeptCurve {
+                        mapping: k,
+                        column,
+                        reduction,
+                        times: Vec::new(),
+                    });
+                    continue;
                 }
                 let (_, function, arguments) = &parts.reductions[0];
                 let column = builder.argument_of(&id, &arguments[0])?;
