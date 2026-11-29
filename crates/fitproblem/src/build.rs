@@ -250,7 +250,7 @@ fn selected_of(resolved: &Resolved<'_>, g: usize, of: Of) -> Vec<usize> {
 
 /// The parameter of every target, by its entity, sbmlsim's `_parameter_targets` (a later
 /// parameter of a target wins).
-fn parameter_targets(document: &FitProblem) -> Vec<(String, usize)> {
+pub(crate) fn parameter_targets(document: &FitProblem) -> Vec<(String, usize)> {
     let mut targets: Vec<(String, usize)> = Vec::new();
     for (at, p) in document.parameters.iter().enumerate() {
         match targets.iter_mut().find(|(t, _)| *t == p.target) {
@@ -262,7 +262,7 @@ fn parameter_targets(document: &FitProblem) -> Vec<(String, usize)> {
 }
 
 /// The factor of every parameter into the unit of its target, sbmlsim's `_factors_of`.
-fn factors_of(document: &FitProblem) -> Vec<f64> {
+pub(crate) fn factors_of(document: &FitProblem) -> Vec<f64> {
     let mut factors = vec![1.0; document.parameters.len()];
     for group in &document.groups {
         for target in &group.targets {

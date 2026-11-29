@@ -68,32 +68,12 @@ impl Inputs<'_> {
     }
 
     fn factors(&self) -> Vec<f64> {
-        let document = self.document;
-        let mut factors = vec![1.0; document.parameters.len()];
-        for group in &document.groups {
-            for target in &group.targets {
-                if let Some(k) = document
-                    .parameters
-                    .iter()
-                    .position(|p| p.id == target.parameter)
-                {
-                    factors[k] = target.factor;
-                }
-            }
-        }
-        factors
+        crate::build::factors_of(self.document)
     }
 
     /// The entity of every parameter, a later parameter of a target winning.
     fn targets(&self) -> Vec<(String, usize)> {
-        let mut targets: Vec<(String, usize)> = Vec::new();
-        for (at, p) in self.document.parameters.iter().enumerate() {
-            match targets.iter_mut().find(|(t, _)| *t == p.target) {
-                Some(entry) => entry.1 = at,
-                None => targets.push((p.target.clone(), at)),
-            }
-        }
-        targets
+        crate::build::parameter_targets(self.document)
     }
 
     /// The plan of a group at the start of the fit, of the first point of a scan.
@@ -456,33 +436,6 @@ fn places(plan: &Plan) -> Vec<(Assignment, String, Place)> {
     out
 }
 
-/// Whether every formula at a change of a plan is a linear form over the entities.
-fn is_formed(plan: &Plan, model: &ModelInfo) -> bool {
-    plan.events.iter().all(|event| {
-        event.assignments.iter().all(|a| match &a.value {
-            Assigned::Number(_) => true,
-            Assigned::Formula(text) => CompiledFormula::new(text).is_ok_and(|f| {
-                if f.symbols().is_empty() && !f.reads_time() {
-                    return true;
-                }
-                let entities: Vec<&String> = f
-                    .symbols()
-                    .iter()
-                    .filter(|s| *s != TIME && model.is_entity(s))
-                    .collect();
-                let at = |s: &str| {
-                    if s == TIME {
-                        return Some(entities.len());
-                    }
-                    let s = sbmlsim_scan::unescaped(s);
-                    entities.iter().position(|e| **e == s)
-                };
-                linear_form(f.node(), &at, &|_| None).is_some()
-            }),
-        })
-    })
-}
-
 /// The targets a group reads from the search, sbmlsim's `_free_targets`.
 fn free_targets(inputs: &Inputs<'_>, g: usize) -> Vec<(String, usize)> {
     let targets = inputs.targets();
@@ -512,7 +465,7 @@ fn value_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             continue;
         };
         let model = &inputs.infos[inputs.model_of(g)];
-        let formed = is_formed(&plan, model);
+        let formed = crate::conditions::is_formed(&plan, model).unwrap_or(false);
         let mut held_values = held(&plan);
         if inputs.groups[g].points.is_some()
             && let Some(other) = inputs.plan_at_start(g, 2.0, 1.0)
@@ -645,7 +598,7 @@ fn fold_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
                     && !assigned.contains(&s)
                     && !by_formula.contains(&s))
         };
-        let formed = is_formed(&plan, model);
+        let formed = crate::conditions::is_formed(&plan, model).unwrap_or(false);
         for event in &plan.events {
             for a in &event.assignments {
                 let Assigned::Formula(text) = &a.value else {

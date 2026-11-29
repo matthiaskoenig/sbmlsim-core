@@ -159,7 +159,7 @@ fn form_of(
 }
 
 /// Whether every formula at a change of a plan is a linear form, sbmlsim's `is_formed`.
-fn is_formed(plan: &Plan, model: &ModelInfo) -> Result<bool, FitProblemError> {
+pub(crate) fn is_formed(plan: &Plan, model: &ModelInfo) -> Result<bool, FitProblemError> {
     for event in &plan.events {
         for a in &event.assignments {
             if matches!(a.value, Assigned::Formula(_)) && form_of(a, model, event.time)?.is_none() {
