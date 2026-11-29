@@ -382,6 +382,33 @@ fn a_curve_which_does_not_fit_its_condition_is_refused() {
                 ..curve()
             },
         ),
+        (
+            "skips rows and has no reduction, which reads the column at the rows of its times",
+            Curve {
+                skip: vec![1.0],
+                ..curve()
+            },
+        ),
+        (
+            "skips the rows at the time 0.5, which is the time of no row of its condition",
+            Curve {
+                times: Vec::new(),
+                values: vec![1.0],
+                reduction: Some(sbmlsim_fit::Reduction::Max { factor: 1.0 }),
+                skip: vec![0.5],
+                ..curve()
+            },
+        ),
+        (
+            "skips the rows at t = NaN, which is not finite",
+            Curve {
+                times: Vec::new(),
+                values: vec![1.0],
+                reduction: Some(sbmlsim_fit::Reduction::Max { factor: 1.0 }),
+                skip: vec![f64::NAN],
+                ..curve()
+            },
+        ),
     ];
     for (fault, curve) in cases {
         let refusal = refusal(Definition {

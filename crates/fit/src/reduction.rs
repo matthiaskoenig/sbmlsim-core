@@ -270,7 +270,8 @@ pub struct FormulaArgument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<f64>,
     /// The times of the simulation whose rows the reduction of the argument skips, see
-    /// [`crate::CurveRequest::skip`]; every row when it is empty.
+    /// [`crate::CurveRequest::skip`]; every row when it is empty, and refused on an argument of
+    /// no reduction.
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -282,7 +283,11 @@ pub struct FormulaArgument {
 /// The rows of a column a reduction reads without the rows at the times `skip` (times of the
 /// simulation, without the shift of the column), see [`crate::CurveRequest::skip`]: the kept
 /// rows of the table, with their times and values, which a [`Skipped::column`] reads as one
-/// column; `None` when `skip` is empty.
+/// column.
+///
+/// A time is matched by its bits against the time of the table (its column `0`), not against
+/// the shifted time of the column, whose shift does not come back exactly (`(t + 24) - 24` of
+/// `t = 0.1` is `0.10000000000000142`).
 pub(crate) struct Skipped {
     /// The rows of the table which are kept, in their order.
     pub rows: Vec<usize>,
@@ -292,20 +297,37 @@ pub(crate) struct Skipped {
 }
 
 impl Skipped {
-    /// The kept rows of a column, `None` without times to skip.
-    pub(crate) fn of(column: &Column<'_>, skip: &[f64]) -> Option<Skipped> {
+    /// The kept rows of a column of a table (whose column `0` is the time), `None` without
+    /// times to skip.
+    ///
+    /// # Errors
+    ///
+    /// A time of `skip` which is the time of no row of the table: the host added it to the
+    /// output of the condition, which has a row there, so a time which matches none is no time
+    /// of the condition, and a reduction over it would reduce rows the host meant to skip.
+    pub(crate) fn of(column: &Column<'_>, skip: &[f64]) -> Result<Option<Skipped>, String> {
         if skip.is_empty() {
-            return None;
+            return Ok(None);
+        }
+        let time = |row: usize| column.values[row * column.columns];
+        if let Some(missing) = skip
+            .iter()
+            .find(|s| !(0..column.rows()).any(|row| time(row).to_bits() == s.to_bits()))
+        {
+            return Err(format!(
+                "skips the rows at the time {missing}, which is the time of no row of its \
+                 condition"
+            ));
         }
         let rows: Vec<usize> = (0..column.rows())
-            .filter(|&row| !skip.contains(&(column.times[row] - column.shift)))
+            .filter(|&row| !skip.iter().any(|s| s.to_bits() == time(row).to_bits()))
             .collect();
-        Some(Skipped {
+        Ok(Some(Skipped {
             times: rows.iter().map(|&row| column.times[row]).collect(),
             values: rows.iter().map(|&row| column.at(row)).collect(),
             rows,
             shift: column.shift,
-        })
+        }))
     }
 
     /// The kept rows as a column of their own, whose row `k` is the row `rows[k]` of the table.
@@ -643,7 +665,7 @@ impl FormulaReduction {
                 None => vec![0.0; targets],
                 Some(reduction) => {
                     let full = column(k);
-                    match Skipped::of(&full, &argument.skip) {
+                    match Skipped::of(&full, &argument.skip)? {
                         None => reduction.derivatives(
                             &full,
                             argument.time.as_slice(),
@@ -819,7 +841,7 @@ impl FormulaReduction {
                 None => Ok(f64::NAN),
                 Some(reduction) => {
                     let full = column(k);
-                    let kept = Skipped::of(&full, &argument.skip);
+                    let kept = Skipped::of(&full, &argument.skip)?;
                     let reduced = match &kept {
                         None => reduction.values(&full, argument.time.as_slice(), 1)?,
                         Some(kept) => {
@@ -1533,7 +1555,7 @@ mod tests {
             columns: 2,
             column: 1,
         };
-        let kept = Skipped::of(&column, &[2.0]).unwrap();
+        let kept = Skipped::of(&column, &[2.0]).unwrap().unwrap();
         assert_eq!(kept.rows, vec![0, 1, 4]);
         let max = Reduction::Max { factor: 1.0 };
         assert_eq!(max.values(&column, &[], 1).unwrap(), vec![9.0]);
@@ -1551,7 +1573,24 @@ mod tests {
             })
             .unwrap();
         assert_eq!(d, vec![50.0]);
-        assert!(Skipped::of(&column, &[]).is_none());
+        assert!(Skipped::of(&column, &[]).unwrap().is_none());
+        // a time of no row is an error, not a reduction over every row
+        let err = Skipped::of(&column, &[2.5]).err().unwrap();
+        assert!(err.contains("the time 2.5"), "{err}");
+        // a time is matched against the time of the table, not the shifted one: a shift of 24
+        // moves 1/3 in its last bits, `(1/3 + 24) - 24` is not `1/3`
+        let third = 1.0 / 3.0;
+        let shifted = [0.0, 1.0, third, 2.0, third, 0.0, 1.0, 4.0];
+        let column = Column {
+            times: [0.0, third, third, 1.0].iter().map(|t| t + 24.0).collect(),
+            shift: 24.0,
+            values: &shifted,
+            columns: 2,
+            column: 1,
+        };
+        assert_ne!((third + 24.0) - 24.0, third);
+        let kept = Skipped::of(&column, &[third]).unwrap().unwrap();
+        assert_eq!(kept.rows, vec![0, 3]);
     }
 
     #[test]

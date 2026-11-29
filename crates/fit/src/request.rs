@@ -532,7 +532,11 @@ pub struct CurveRequest {
     /// of the changes a host added to the output times of a condition for its timecourses,
     /// which a value per simulation of its plan is not computed over (sbmlsim's values per
     /// simulation of a group which keeps its explicit output times, a run of which has no row
-    /// at a change between them). Only a reduction to one value of the column reads it.
+    /// at a change between them). A time is matched by its bits against the time of a row of
+    /// the table of the condition, and a time of no row is refused. `max`, `min`, `mean`, `at`
+    /// (which interpolates over the kept rows) and a `PK` analysis of fixed doses read it; a
+    /// curve of no reduction, of a `PK` analysis of the doses of a column, of a formula (whose
+    /// arguments carry their own) or of the host is refused with one.
     ///
     /// Empty, which is what an absent field is, the reduction reads every row. A release
     /// before it does not deny the field and would reduce every row, so a host sends it only
