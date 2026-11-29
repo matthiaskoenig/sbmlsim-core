@@ -43,7 +43,7 @@ uncertainty.uncertain_moments(
 | `covariance` | a list of `Covariance.to_dict()` (`targets`, `matrix`, `kind`, `scale`, `units`), which correlates the normal scores of the draws (a Gaussian copula); the variances of a covariance must be the ones of the marginals |
 | `references` | scenario to key to the reference of a relative distribution, a number or `{value, unit}` (the value after the pre-initialization, from the engine core, see [Sampling](sampling.md#the-designs)) |
 | `design` | `sobol`, `lhs` (only with `n`) or `random`; `random` with hypotheses, else `sobol`, by default |
-| `seed` | an integer of `[0, 2^64)`; the bindings draw one without it |
+| `seed` | an integer of `[0, 2^64)`; without it python draws one of 64 bits and JavaScript one of 53 bits of `crypto.getRandomValues`, which a double holds exactly, and the record keeps it (a seed past `Number.MAX_SAFE_INTEGER` given to JavaScript as a `BigInt` comes back as one) |
 | `n`, `block_size` | the number of draws and the draws of a block of it; `null` for the adaptive number |
 | `rel_tol`, `n_start`, `n_max` | the adaptive number of draws (0.1, 256, 16384) |
 | `outputs` | the outputs of the stopping and of the summary; every output told by default (none with hypotheses) |

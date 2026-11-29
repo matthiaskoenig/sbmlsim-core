@@ -73,7 +73,7 @@ sampling.unit_cube(answer["record"], 2)  # the points of the unit cube again, (1
 | `targets` | the targets of a `local` design |
 | `distributions` | target to its distribution (the dictionary of `to_dict`), in the order of the columns of the unit cube; the covariates of a `population` |
 | `options` | the other arguments of the function of sbmlsim by their names, and the numbers of the record of a fit of its designs |
-| `seed` | the seed of a design which draws, an integer of `[0, 2^64)`; `None` draws one in the python and JavaScript modules, which the record keeps |
+| `seed` | the seed of a design which draws, an integer of `[0, 2^64)`; `None` draws one, of 64 bits in python and of 53 bits in JavaScript, which the record keeps |
 | `correlation` | the Spearman rank correlation of the values of `random` and `lhs`, a matrix in the order of `distributions` |
 | `references` | the reference of a target (a number or `{"value", "unit"}`): of the targets of `local` and of the relative distributions, see [the references](scan.md#the-references-of-a-design) |
 | `domains` | target to its domain, which `local` clamps its steps to; the domains of the model (`domains(sbml)`) unless the caller gives others |
