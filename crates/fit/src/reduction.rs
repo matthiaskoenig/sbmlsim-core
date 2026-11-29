@@ -614,6 +614,14 @@ pub struct PkReduction {
     pub batch: Batch,
     /// The options of the analysis.
     pub options: NcaOptions,
+    /// The column of the target of the doses when the fit moves them, e.g. a dose which is a
+    /// parameter of the fit: the amount of every dose of the batch is the value of that column
+    /// at the last row of the time of the dose (the state after the change which gives it, the
+    /// time in the time of the reduction), so the analysis follows the dose of the simulation,
+    /// and its derivative follows the sensitivity of the dose; the amounts of the batch when it
+    /// is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dose_column: Option<String>,
 }
 
 /// The kinds of a [`Reduction`] this build fits, which a host reads to know whether it may
@@ -881,8 +889,19 @@ impl PkReduction {
     /// The parameter of the analysis of the values of the rows of a column, with the time
     /// points of the column; `NaN` where the analysis has no value of it.
     fn analyse(&self, column: &Column<'_>, value: impl Fn(usize) -> f64) -> Result<f64, String> {
+        self.analyse_dosed(column, value, None)
+    }
+
+    /// The parameter of the analysis of the values of the rows of a column with the amounts of
+    /// the doses of the batch replaced by `doses` (see [`PkReduction::dose_column`]).
+    fn analyse_dosed(
+        &self,
+        column: &Column<'_>,
+        value: impl Fn(usize) -> f64,
+        doses: Option<&[f64]>,
+    ) -> Result<f64, String> {
         Ok(self
-            .run(column, value)?
+            .run(column, value, doses)?
             .and_then(|result| {
                 result
                     .parameters
@@ -895,9 +914,14 @@ impl PkReduction {
 
     /// Whether the analysis of a column has the parameter of the reduction; a column of no
     /// time point has no analysis and is taken to have it.
-    pub(crate) fn derives(&self, column: &Column<'_>) -> Result<bool, String> {
+    pub(crate) fn derives(
+        &self,
+        column: &Column<'_>,
+        dose: Option<&Column<'_>>,
+    ) -> Result<bool, String> {
+        let doses = dose.map(|dose| self.doses(dose)).transpose()?;
         Ok(self
-            .run(column, |row| column.at(row))?
+            .run(column, |row| column.at(row), doses.as_deref())?
             .is_none_or(|result| {
                 result
                     .parameters
@@ -912,6 +936,7 @@ impl PkReduction {
         &self,
         column: &Column<'_>,
         value: impl Fn(usize) -> f64,
+        doses: Option<&[f64]>,
     ) -> Result<Option<AnalysisResult>, String> {
         let (times, values) = self.sample(&column.times, value);
         let points = times.len();
@@ -930,9 +955,120 @@ impl PkReduction {
         batch.values = values;
         batch.times.resize(length, f64::NAN);
         batch.values.resize(length, f64::NAN);
+        if let Some(doses) = doses {
+            batch.dose_amount[..doses.len()].copy_from_slice(doses);
+        }
         pkpdutils_core::analyze_batch_in_shards(&batch, &self.options, 1)
             .map(Some)
             .map_err(|error| format!("the analysis of its column failed: {error}"))
+    }
+
+    /// The amount of every dose of the batch read from the column of its target, see
+    /// [`PkReduction::dose_column`]: the value at the last row of the time of the dose.
+    ///
+    /// # Errors
+    ///
+    /// A dose at a time which is no row of the column.
+    pub(crate) fn doses(&self, dose: &Column<'_>) -> Result<Vec<f64>, String> {
+        let n = self.batch.max_doses.min(self.batch.dose_time.len());
+        self.batch.dose_time[..n]
+            .iter()
+            .map(|time| {
+                (0..dose.rows())
+                    .rev()
+                    .find(|&row| dose.times[row] == *time)
+                    .map(|row| dose.at(row))
+                    .ok_or_else(|| {
+                        format!(
+                            "reads the dose at t = {time} of its column, which is no time of a \
+                             row of its condition"
+                        )
+                    })
+            })
+            .collect()
+    }
+
+    /// The value of the reduction with the doses of its column, with the factor applied.
+    pub(crate) fn dosed_value(
+        &self,
+        column: &Column<'_>,
+        dose: &Column<'_>,
+    ) -> Result<f64, String> {
+        let doses = self.doses(dose)?;
+        let value = self.analyse_dosed(column, |row| column.at(row), Some(&doses))?;
+        Ok(if self.factor == 1.0 {
+            value
+        } else {
+            value * self.factor
+        })
+    }
+
+    /// The derivative of the reduction with the doses of its column in every target, with the
+    /// factor applied: the central difference of the analysis along the sensitivities of the
+    /// column and of the doses together, the step moving the larger of the two by at most
+    /// [`PK_STEP`] of its largest value. `sensitivity(row)` and `dose_sensitivity(row)` are the
+    /// derivatives of the column and of the column of the doses at a row.
+    pub(crate) fn dosed_derivatives<'s>(
+        &self,
+        column: &Column<'_>,
+        dose: &Column<'_>,
+        targets: usize,
+        sensitivity: impl Fn(usize) -> &'s [f64],
+        dose_sensitivity: impl Fn(usize) -> &'s [f64],
+    ) -> Result<Vec<f64>, String> {
+        let doses = self.doses(dose)?;
+        let rows: Vec<usize> = self.batch.dose_time[..doses.len()]
+            .iter()
+            .map(|time| {
+                (0..dose.rows())
+                    .rev()
+                    .find(|&row| dose.times[row] == *time)
+                    .expect("a row of every dose, see `doses`")
+            })
+            .collect();
+        let largest_of = |values: &mut dyn Iterator<Item = f64>| {
+            values
+                .map(f64::abs)
+                .filter(|value| value.is_finite())
+                .fold(0.0, f64::max)
+        };
+        let scale = largest_of(
+            &mut (0..column.rows())
+                .filter(|&row| column.times[row].is_finite())
+                .map(|row| column.at(row)),
+        );
+        let dose_scale = largest_of(&mut doses.iter().copied());
+        let mut out = vec![0.0; targets];
+        for (target, value) in out.iter_mut().enumerate() {
+            let moved = largest_of(&mut (0..column.rows()).map(|row| sensitivity(row)[target]));
+            let dosed = largest_of(&mut rows.iter().map(|&row| dose_sensitivity(row)[target]));
+            // the relative move of the column and of the doses per unit of the step
+            let relative = |largest: f64, of: f64| if of > 0.0 { largest / of } else { 0.0 };
+            let rate = relative(moved, scale).max(relative(dosed, dose_scale));
+            if rate == 0.0 {
+                continue;
+            }
+            let h = PK_STEP / rate;
+            let shifted = |sign: f64| -> Vec<f64> {
+                doses
+                    .iter()
+                    .zip(&rows)
+                    .map(|(amount, &row)| amount + sign * h * dose_sensitivity(row)[target])
+                    .collect()
+            };
+            let above = self.analyse_dosed(
+                column,
+                |row| column.at(row) + h * sensitivity(row)[target],
+                Some(&shifted(1.0)),
+            )?;
+            let below = self.analyse_dosed(
+                column,
+                |row| column.at(row) - h * sensitivity(row)[target],
+                Some(&shifted(-1.0)),
+            )?;
+            *value = (above - below) / (2.0 * h) * self.factor;
+        }
+        Ok(out)
     }
 
     /// The time points and the values of the sample of a column: the rows of a finite time

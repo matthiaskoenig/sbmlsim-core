@@ -76,16 +76,20 @@ fn every_gap_of_sbmlsim_is_closed_or_refused() {
 /// that estimate and the integration error `10 rtol / h` times the largest magnitude of the
 /// whole recorded jacobian (every row and column, one scale for the case).
 ///
-/// A curve which interpolates over another column than the time reads the steps of the
-/// integrator, whose rows move with the parameters: its residual is the interpolation of those
-/// steps, whose error jumps where the integrator takes another step, and the recorded central
-/// difference is a secant over such jumps (`gap_observable_x`, the second measurement: the
-/// central differences of the engine are `-1.807` at the step of the record and its half,
-/// `-1.70` below `1e-4`, where no step moves, and the derivative of the solution `-1.800`). Its
-/// jacobian is compared on a uniform grid of [`DENSE`] rows of the same conditions, where the
-/// interpolation of the rows is the solution within the tolerances and the sensitivities are
-/// its derivative; on the steps of the integrator they are the derivative of the interpolation
-/// with the rows held (`-1.740`).
+/// A request whose conditions output the steps of the integrator has curves which read those
+/// steps (an interpolation, the largest value of a column), whose rows move with the
+/// parameters: the residual is the interpolation of the steps, whose error jumps where the
+/// integrator takes another step, and the recorded central difference is a secant over such
+/// jumps, which the difference of half the step does not see (`gap_observable_x`, the second
+/// measurement: the central differences of the engine are `-1.807` at the step of the record
+/// and its half, `-1.70` below `1e-4`, where no step moves, and the derivative of the solution
+/// `-1.800`; the `cmax` of `gap_observable_fitted_dose` of a dose of 11 is `0.066777` in the
+/// record and `0.066874` in the solution, which is linear in the dose). Such a jacobian is
+/// compared on a uniform grid of [`DENSE`] rows of the same conditions, where the rows are the
+/// solution within the tolerances and the sensitivities are its derivative, and the error of
+/// the record has the noise of the steps besides: the difference of the residuals on the steps
+/// and on the grid at both ends of the step, over the step. On the steps of the integrator the
+/// sensitivities are the derivative of the reduction with its rows held (`-1.740`).
 fn jacobian_of(name: &str) -> Result<String, String> {
     use sbmlsim_fit::JacobianChoice;
     use support::engine::{column_factors, point_of, problem, residuals};
@@ -116,6 +120,11 @@ fn jacobian_of(name: &str) -> Result<String, String> {
             of = "sensitivities on a uniform grid";
         }
         let planned = dense.as_ref().unwrap_or(&built.cost);
+        let on_the_steps = dense.as_ref().and_then(|_| {
+            problem(&built.cost, JacobianChoice::Sensitivities)
+                .and_then(|p| p.jacobian(&at).map_err(|e| e.to_string()))
+                .ok()
+        });
         let jacobian = match problem(planned, JacobianChoice::Sensitivities)
             .and_then(|p| p.jacobian(&at).map_err(|e| e.to_string()))
         {
@@ -145,10 +154,49 @@ fn jacobian_of(name: &str) -> Result<String, String> {
             Ok((quotient, largest))
         };
         let scale = want.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+        if let Some(steps) = &on_the_steps {
+            // what the steps of the integrator move the jacobian by: the derivative of a
+            // reduction with its rows held, the one of the solution within `1e-3` of the scale
+            // of the record; an interpolation over another column, whose rows move along that
+            // column as well, is reported (4 % of the scale on `gap_observable_x`)
+            let moved = steps
+                .iter()
+                .zip(&jacobian)
+                .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+            println!(
+                "{name}: point {p}: the jacobian on the steps of the integrator is the one on \
+                 the grid within {moved:.3e} of the scale {scale:.3e}"
+            );
+            if !over_a_column(&built.cost) && moved > 1e-3 * scale {
+                found.push(format!(
+                    "point {p}: the jacobian on the steps of the integrator moves by {moved} \
+                     from the one on the grid, of the scale {scale}"
+                ));
+            }
+        }
         for c in 0..k {
             let d = h * x[c].abs().max(1.0);
             let (full, largest) = difference(c, d)?;
             let (half, _) = difference(c, d / 2.0)?;
+            // the noise of the steps of the integrator in the recorded difference: the residuals
+            // on the steps against the ones on the uniform grid at both ends of the step
+            let noise: Vec<f64> = match &dense {
+                None => vec![0.0; built.cost.rows.len()],
+                Some(dense) => {
+                    let mut noise = vec![0.0; built.cost.rows.len()];
+                    for sign in [1.0, -1.0] {
+                        let mut moved = x.clone();
+                        moved[c] += sign * d;
+                        let moved = point_of(&document, &moved);
+                        let steps = residuals(&built.cost, &moved)?;
+                        let grid = residuals(dense, &moved)?;
+                        for (r, value) in noise.iter_mut().enumerate() {
+                            *value += (steps[r] - grid[r]).abs() / (2.0 * d);
+                        }
+                    }
+                    noise
+                }
+            };
             for (r, &row) in built.cost.rows.iter().enumerate() {
                 if row >= want.len() {
                     continue;
@@ -165,7 +213,7 @@ fn jacobian_of(name: &str) -> Result<String, String> {
                     ));
                 }
                 let truncation = 4.0 / 3.0 * (full[r] - half[r]).abs();
-                let tolerance = 2.0 * truncation + 10.0 * rtol / h * scale;
+                let tolerance = 2.0 * truncation + 10.0 * rtol / h * scale + noise[r];
                 let got = jacobian[r * k + c] * columns[c];
                 if (got - recorded).is_nan() || (got - recorded).abs() > tolerance {
                     found.push(format!(
@@ -184,18 +232,27 @@ fn jacobian_of(name: &str) -> Result<String, String> {
     }
 }
 
-/// The rows of the uniform grid of the jacobian of a curve over another column.
-const DENSE: u32 = 20_000;
-
-/// The request with every condition on a uniform grid of [`DENSE`] rows, for a request with a
-/// curve which interpolates over another column than the time, see [`jacobian_of`]; `None` for
-/// every other request.
-fn dense(planned: &sbmlsim_fitproblem::Planned) -> Option<sbmlsim_fitproblem::Planned> {
-    let over = planned.request.curves.iter().any(|curve| {
+/// Whether a curve of a request interpolates over another column than the time.
+fn over_a_column(planned: &sbmlsim_fitproblem::Planned) -> bool {
+    planned.request.curves.iter().any(|curve| {
         matches!(&curve.reduction, Some(sbmlsim_fit::Reduction::Formula(formula))
             if formula.at.as_ref().is_some_and(|at| at.over.is_some()))
-    });
-    if !over {
+    })
+}
+
+/// The rows of the uniform grid of the jacobian of a request on the steps of the integrator.
+const DENSE: u32 = 2000;
+
+/// The request with every condition on a uniform grid of [`DENSE`] rows, for a request with a
+/// condition which outputs the steps of the integrator, see [`jacobian_of`]; `None` for every
+/// other request.
+fn dense(planned: &sbmlsim_fitproblem::Planned) -> Option<sbmlsim_fitproblem::Planned> {
+    let steps = planned
+        .request
+        .conditions
+        .iter()
+        .any(|c| c.request.output == sbmlsim_abi::Output::IntegratorSteps);
+    if !steps {
         return None;
     }
     let mut dense = planned.clone();
@@ -372,6 +429,25 @@ fn a_value_per_simulation_of_a_column_at_a_row_is_refused() {
         err.gaps.iter().any(|g| g.code == "observable"
             && g.message
                 .contains("is a value per simulation and reads 'ke' outside")),
+        "{:?}",
+        err.gaps
+    );
+}
+
+#[test]
+fn a_fitted_dose_which_may_be_zero_is_refused() {
+    // sbmlsim doses the positive values the plan sets, so a dose which the search may take to
+    // zero would change the doses of the analysis: refused at construction, naming the bound
+    let case = Case::read("gap_observable_fitted_dose");
+    let mut document = case.document();
+    document.parameters[0].lower = 0.0;
+    let err = build(&document, &case.models()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Gap);
+    assert!(
+        err.gaps.iter().any(|g| g.code == "observable"
+            && g.message.contains(
+                "is the parameter 'PODOSE' of the fit, whose lower bound 0.0 is not positive"
+            )),
         "{:?}",
         err.gaps
     );

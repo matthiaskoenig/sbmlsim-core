@@ -6,7 +6,7 @@
 //! reduction of a column of the condition: a value per simulation of a `Formula` of one
 //! reduction (`max`, `min`, `mean`, `at` of a number) times the factor of its declared unit, a
 //! parameter of a `PK` observable (the batch of the analysis of pkpdutils, with the doses of
-//! the plan), a timecourse over the time interpolated at the times of its data, or a
+//! the plan, read from the simulation where the dose is a parameter of the fit), a timecourse over the time interpolated at the times of its data, or a
 //! timecourse over another column interpolated at the x of its data over the values of that
 //! column (a `formula` reduction which interpolates over an argument). The column
 //! is a selection, or a formula the model of the fit carries: a timecourse observable without
@@ -17,8 +17,8 @@ use sbmlsim_fit::{
     Expression, FormulaArgument, FormulaReduction, Interpolation, Op, PkReduction, Reduction,
 };
 use sbmlsim_scan::{
-    CompiledFormula, CompiledObservable, CompiledObservables, ObservableKind, Plan, reduced_parts,
-    time_tolerance,
+    Assigned, CompiledFormula, CompiledObservable, CompiledObservables, ObservableKind, OutputMode,
+    Plan, reduced_parts, time_tolerance,
 };
 
 use crate::document::{FitProblem, Observation};
@@ -71,6 +71,7 @@ impl KeptGroup {
                 Reduction::Formula(formula) => {
                     formula.arguments.iter().map(|a| &a.column).collect()
                 }
+                Reduction::Pk(pk) => pk.dose_column.iter().collect(),
                 _ => Vec::new(),
             };
             for column in std::iter::once(&curve.column).chain(arguments) {
@@ -385,6 +386,63 @@ impl Builder<'_> {
     }
 }
 
+/// Checks a dose of a PK observable which is a parameter of the fit, which the analysis reads
+/// from the column of its target at every evaluation: sbmlsim sets the parameter wherever the
+/// plan sets the target and doses the positive values, so a lower bound which is not positive
+/// would change the doses of the analysis in the search, and a plan of output times reads a
+/// dose only at a time which is one of them.
+fn fitted_dose(document: &FitProblem, plan: &Plan, id: &str, dose: &str) -> Result<(), KeptGap> {
+    let factors = crate::build::factors_of(document);
+    for (k, parameter) in document.parameters.iter().enumerate() {
+        let lower = parameter.lower * factors[k];
+        if parameter.target == dose && (lower.is_nan() || lower <= 0.0) {
+            return Err(format!(
+                "the dose '{dose}' of the PK observable '{id}' is the parameter '{}' of the fit, \
+                 whose lower bound {} is not positive: a dose of zero is no dose of the \
+                 analysis, whose doses would change in the search",
+                parameter.id,
+                sbmlsim_stats::python::python_repr(lower)
+            ));
+        }
+    }
+    if plan.output == OutputMode::Times {
+        let preinit = plan.preinit.iter().map(|a| (plan.start, a));
+        let changes = plan
+            .events
+            .iter()
+            .flat_map(|e| e.assignments.iter().map(move |a| (e.time, a)));
+        for (time, assignment) in preinit.chain(changes) {
+            if assignment.target == dose && !plan.times.contains(&time) {
+                return Err(format!(
+                    "the dose '{dose}' of the PK observable '{id}' is a parameter of the fit, \
+                     which the analysis reads from the simulation at the time {} of the dose, \
+                     which is no output time of the simulation",
+                    sbmlsim_stats::python::python_repr(time)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The plan with every value of a dose a positive number, sbmlsim's plan with the value of the
+/// parameter of the dose: the batch doses at every time the plan sets the dose, whose amounts
+/// the engine reads from the simulation.
+fn with_doses_set(plan: &Plan, dose: &str) -> Plan {
+    let mut plan = plan.clone();
+    let preinit = plan.preinit.iter_mut();
+    let changes = plan
+        .events
+        .iter_mut()
+        .flat_map(|e| e.assignments.iter_mut());
+    for assignment in preinit.chain(changes) {
+        if assignment.target == dose {
+            assignment.value = Assigned::Number(1.0);
+        }
+    }
+    plan
+}
+
 /// The columns and the curves of a group which keeps its output on the plan of a point
 /// (without the values of the parameters), sbmlsim's `kept_group`.
 ///
@@ -565,12 +623,6 @@ pub(crate) fn kept_group(
                          and no parameter of a PK observable"
                     ));
                 };
-                if let Some(dose) = dose.filter(|d| targets.contains(&d.as_str())) {
-                    return Err(format!(
-                        "the dose '{dose}' of the PK observable '{id}' is a parameter of the \
-                         fit, which the batch of a request holds at a value"
-                    ));
-                }
                 let parameter = y[id.len() + 1..].to_string();
                 if parameter == "flags" {
                     return Err(format!(
@@ -578,7 +630,16 @@ pub(crate) fn kept_group(
                     ));
                 }
                 let column = builder.column_of(&selection)?;
-                let (batch, options) = observables.pk_batch(&id, plan)?;
+                // a dose which is a parameter of the fit is read from the column of its target
+                // at every evaluation, the doses of the batch at the times the plan sets it
+                let dose_column = dose.filter(|d| targets.contains(&d.as_str()));
+                let (batch, options) = match &dose_column {
+                    None => observables.pk_batch(&id, plan)?,
+                    Some(dose) => {
+                        fitted_dose(document, plan, &id, dose)?;
+                        observables.pk_batch(&id, &with_doses_set(plan, dose))?
+                    }
+                };
                 curves.push(KeptCurve {
                     mapping: k,
                     column,
@@ -589,6 +650,7 @@ pub(crate) fn kept_group(
                         parameter,
                         batch,
                         options,
+                        dose_column,
                     })),
                     times: Vec::new(),
                 });

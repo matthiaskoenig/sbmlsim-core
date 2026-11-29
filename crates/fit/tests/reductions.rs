@@ -53,6 +53,7 @@ fn pk(parameter: &str) -> Reduction {
         parameter: parameter.to_string(),
         batch: serde_json::from_str(BATCH).unwrap(),
         options: serde_json::from_str(OPTIONS).unwrap(),
+        dose_column: None,
     }))
 }
 

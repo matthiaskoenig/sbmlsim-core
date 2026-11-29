@@ -1183,6 +1183,16 @@ impl Resolved {
                 .iter()
                 .map(|row| table.values[row * columns + self.column])
                 .collect(),
+            Some(Reduction::Pk(pk)) if pk.dose_column.is_some() => {
+                let shift = pk.time_shift;
+                let value = pk
+                    .dosed_value(
+                        &self.column_of(table, columns, shift),
+                        &self.column_at(table, columns, shift, self.arguments[0]),
+                    )
+                    .map_err(EngineError::Internal)?;
+                vec![value; self.values.len()]
+            }
             Some(reduction) => reduction
                 .values(
                     &self.column_of(table, columns, reduction.time_shift()),
@@ -1216,6 +1226,25 @@ impl Resolved {
         let Some(reduction) = &self.reduction else {
             return Ok(None);
         };
+        if let Reduction::Pk(pk) = reduction
+            && pk.dose_column.is_some()
+        {
+            let shift = pk.time_shift;
+            let one = pk
+                .dosed_derivatives(
+                    &self.column_of(table, columns, shift),
+                    &self.column_at(table, columns, shift, self.arguments[0]),
+                    targets,
+                    |row| derivatives(row, self.column),
+                    |row| derivatives(row, self.arguments[0]),
+                )
+                .map_err(EngineError::Internal)?;
+            let mut out = Vec::with_capacity(self.values.len() * targets);
+            for _ in 0..self.values.len() {
+                out.extend_from_slice(&one);
+            }
+            return Ok(Some(out));
+        }
         if let Reduction::Formula(formula) = reduction {
             return formula
                 .derivatives(
@@ -3671,6 +3700,18 @@ fn resolve(
                         })
                 })
                 .collect::<Result<Vec<usize>, FitError>>()?,
+            Reduction::Pk(pk) => match &pk.dose_column {
+                None => Vec::new(),
+                Some(name) => vec![table.columns.iter().position(|c| c == name).ok_or_else(
+                    || {
+                        fault(format!(
+                            "reads the doses of its analysis from the column '{name}', which its \
+                             condition does not select: {:?}",
+                            table.columns
+                        ))
+                    },
+                )?],
+            },
             _ => Vec::new(),
         };
         if curve.after_change.is_some() {
@@ -3782,7 +3823,22 @@ fn check_reduction(
                 }
             }
         }
-        Reduction::Pk(pk) if !pk.derives(&column)? => {
+        Reduction::Pk(pk)
+            if !pk.derives(
+                &column,
+                pk.dose_column
+                    .as_ref()
+                    .map(|_| {
+                        resolved.column_at(
+                            table,
+                            table.columns.len(),
+                            pk.time_shift,
+                            resolved.arguments[0],
+                        )
+                    })
+                    .as_ref(),
+            )? =>
+        {
             return Err(format!(
                 "reads the parameter '{}', which the analysis of its column does not derive",
                 pk.parameter
