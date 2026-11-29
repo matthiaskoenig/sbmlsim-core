@@ -604,3 +604,107 @@ fn an_event_at_the_end_of_an_advance() {
     }
     assert_eq!(states[4][1], 1.0);
 }
+
+/// What a caller holds to advance steppers on several threads moves between threads: the
+/// stepper, the native model of the C target it is made of, a test model and the shared
+/// description.
+#[test]
+fn steppers_are_send() {
+    fn assert_send<T: Send>() {}
+    assert_send::<Stepper>();
+    assert_send::<CModel>();
+    assert_send::<Box<dyn sbmlsim_engine::ModelFns + Send>>();
+    assert_send::<EventModel>();
+    assert_send::<std::sync::Arc<ModelDescription>>();
+    assert_send::<IntegratorSettings>();
+}
+
+/// The states after every advance of `stepper` over `intervals` intervals of `dt` from `t0`,
+/// each from the state the advance before left.
+fn advance_series(stepper: &mut Stepper, t0: f64, dt: f64, intervals: usize) -> Vec<Vec<f64>> {
+    (0..intervals)
+        .map(|k| {
+            let start = t0 + dt * k as f64;
+            let y = stepper.state().to_vec();
+            stepper.advance(&y, start, start + dt).unwrap();
+            stepper.state().to_vec()
+        })
+        .collect()
+}
+
+/// Several steppers of one compiled model advanced on 4 threads, half of the intervals on one
+/// thread and the other half on another one (each stepper moves between threads, as the tasks
+/// of a pool of threads move it), give the states of the same steppers advanced on one thread
+/// to the bit: a stepper shares nothing with the other steppers of its model.
+#[test]
+fn steppers_on_threads_match_one_thread() {
+    const THREADS: usize = 4;
+    const INTERVALS: usize = 60;
+    let (model, description) = native(&cell_model());
+    let description = std::sync::Arc::new(description);
+    let sets: Vec<Vec<(String, f64)>> = cell_parameter_sets().into_iter().take(12).collect();
+    let steppers = || -> Vec<Stepper> {
+        sets.iter()
+            .map(|preinit| {
+                Stepper::new(
+                    Box::new(model.clone()),
+                    std::sync::Arc::clone(&description),
+                    settings(),
+                    preinit,
+                )
+                .unwrap()
+            })
+            .collect()
+    };
+    let half = INTERVALS / 2;
+
+    let mut sequential = steppers();
+    let expected: Vec<Vec<Vec<f64>>> = sequential
+        .iter_mut()
+        .map(|stepper| {
+            let mut states = advance_series(stepper, 0.0, 1.0, half);
+            states.extend(advance_series(stepper, half as f64, 1.0, INTERVALS - half));
+            states
+        })
+        .collect();
+
+    // the steppers in 4 groups, each group advanced over the first half on one thread and over
+    // the second half on the next one, every group with the states it gave so far
+    type Group = Vec<(usize, Stepper, Vec<Vec<f64>>)>;
+    let mut groups: Vec<Group> = (0..THREADS).map(|_| Vec::new()).collect();
+    for (i, stepper) in steppers().into_iter().enumerate() {
+        groups[i % THREADS].push((i, stepper, Vec::new()));
+    }
+    for (t0, intervals) in [(0.0, half), (half as f64, INTERVALS - half)] {
+        let handles: Vec<std::thread::JoinHandle<Group>> = groups
+            .into_iter()
+            .map(|mut group| {
+                std::thread::spawn(move || {
+                    for (_, stepper, states) in &mut group {
+                        states.extend(advance_series(stepper, t0, 1.0, intervals));
+                    }
+                    group
+                })
+            })
+            .collect();
+        let mut done: Vec<Group> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        done.rotate_left(1);
+        groups = done;
+    }
+
+    let mut threaded: Vec<(usize, Stepper, Vec<Vec<f64>>)> = groups.into_iter().flatten().collect();
+    threaded.sort_by_key(|(i, _, _)| *i);
+    assert_eq!(threaded.len(), sets.len());
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+    for ((i, stepper, states), expected) in threaded.iter().zip(&expected) {
+        assert_eq!(states.len(), INTERVALS);
+        for (k, (state, row)) in states.iter().zip(expected).enumerate() {
+            assert_eq!(bits(state), bits(row), "stepper {i}, interval {k}");
+        }
+        assert_eq!(
+            bits(stepper.parameters()),
+            bits(sequential[*i].parameters()),
+            "stepper {i}"
+        );
+    }
+}
