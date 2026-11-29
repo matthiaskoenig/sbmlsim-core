@@ -13,8 +13,9 @@ use sbmlsim_fit::{LikelihoodRequest, NoiseKind};
 use sbmlsim_scan::CompiledFormula;
 
 use crate::FitProblemError;
-use crate::document::{FitProblem, Objective, PlaceholderValue, Residual};
+use crate::document::{FitProblem, Objective, ObservableModel, PlaceholderValue, Residual};
 use crate::names::{noise_observable, to_sid};
+use crate::parts::{Part, placeholder_rows};
 
 /// Whether the objective is a likelihood (or a posterior).
 pub(crate) fn likelihood(document: &FitProblem) -> bool {
@@ -112,14 +113,80 @@ pub(crate) fn noise_column(document: &FitProblem, k: usize) -> Option<String> {
     Some(noise_observable(&document.mappings[k].mapping))
 }
 
-/// The `likelihood` of the curve of a mapping, sbmlsim's `_likelihood_of`.
-pub(crate) fn likelihood_of(document: &FitProblem, k: usize) -> Option<LikelihoodRequest> {
+/// The noise formula of a mapping as an observable model of its placeholders.
+pub(crate) fn noise_model(document: &FitProblem, k: usize) -> ObservableModel {
+    let noise = &document.mappings[k].noise;
+    ObservableModel {
+        formula: noise.formula.clone(),
+        placeholders: noise.placeholders.clone(),
+        placeholder_values: noise.placeholder_values.clone(),
+        unit: None,
+    }
+}
+
+/// The rows of the values of the placeholders of the noise of a mapping whose scale is a
+/// column, in the order they first appear; `None` for a scale which is a number and for
+/// placeholders without a value per measurement.
+pub(crate) fn noise_rows(document: &FitProblem, k: usize) -> Option<Vec<Vec<PlaceholderValue>>> {
+    noise_column(document, k)?;
+    placeholder_rows(&noise_model(document, k), document.mappings[k].data.y.len())
+}
+
+/// The column of the scale of the noise of a curve of a mapping, the one of the mapping where
+/// every curve of it reads one scale (sbmlsim's `_noise_column`), and one per curve,
+/// `<column>__r<n>` in the order of the curves, where the placeholders of the noise or the
+/// observable it reads differ between them: a scale of a value per run of measurements, e.g.
+/// an estimated `sd` of every replicate, is one column per run.
+pub(crate) fn part_noise_column(
+    document: &FitProblem,
+    k: usize,
+    parts: &[Part],
+    at: usize,
+) -> Option<String> {
+    let column = noise_column(document, k)?;
+    if parts.len() == 1 || distinct_scales(document, k, parts) == 1 {
+        return Some(column);
+    }
+    Some(format!("{column}__r{at}"))
+}
+
+/// The number of the distinct scales of the curves of a mapping: the rows of the placeholders
+/// of its noise and, for a noise which reads the observable, the columns of the curves.
+fn distinct_scales(document: &FitProblem, k: usize, parts: &[Part]) -> usize {
+    let reads_observable = document.mappings[k].noise.observable.is_some();
+    let mut keys: Vec<(usize, Option<&String>)> = Vec::new();
+    for part in parts {
+        let key = (
+            part.noise,
+            reads_observable.then_some(part.column.as_ref()).flatten(),
+        );
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys.len()
+}
+
+/// The column of the scale of the noise of a curve of a mapping, [`part_noise_column`] of its
+/// position among the curves of the mapping.
+pub(crate) fn noise_column_of(document: &FitProblem, k: usize, part: &Part) -> Option<String> {
+    let parts = crate::parts::parts_of(document, k);
+    let at = parts.iter().position(|p| p == part).unwrap_or(0);
+    part_noise_column(document, k, &parts, at)
+}
+
+/// The `likelihood` of a curve of a mapping, sbmlsim's `_likelihood_of`.
+pub(crate) fn likelihood_of(
+    document: &FitProblem,
+    k: usize,
+    part: &Part,
+) -> Option<LikelihoodRequest> {
     if !sends_likelihood(document, k) {
         return None;
     }
     Some(LikelihoodRequest {
         distribution: document.mappings[k].noise.distribution,
-        noise_column: noise_column(document, k),
+        noise_column: noise_column_of(document, k, part),
     })
 }
 
@@ -153,10 +220,11 @@ pub(crate) fn noise_of(document: &FitProblem, k: usize) -> Result<Vec<f64>, FitP
         .collect())
 }
 
-/// The id of the helper of the observable a noise formula reads, by the key of its mapping.
-pub(crate) fn noise_helper(key: &str) -> String {
+/// The id of the helper of the observable a noise formula reads, by the key of its mapping and
+/// the suffix of the column of its scale (`__r<n>` of one of several scales, else empty).
+pub(crate) fn noise_helper(key: &str, suffix: &str) -> String {
     format!(
-        "{}{}{}_observable",
+        "{}{}{}_observable{suffix}",
         crate::names::HELPER_PREFIX,
         crate::names::NOISE_PREFIX,
         to_sid(key)

@@ -30,9 +30,8 @@ pub fn fate(name: &str) -> Fate {
         "gap_loss_function" | "gap_parameter_bounds" => Fate::Optimizer,
         "gap_weights" | "gap_weights_nan" => Fate::Refused(&["weights"]),
         "gap_parameter_equal_bounds" => Fate::Refused(&["parameter"]),
-        "gap_objective_log_measurement" | "gap_objective_placeholder" => {
-            Fate::Refused(&["objective"])
-        }
+        "gap_objective_placeholder" => Fate::Closed,
+        "gap_objective_log_measurement" => Fate::Refused(&["objective"]),
         "gap_change_value" => Fate::Refused(&["change_value"]),
         "gap_parameter_value_change" | "gap_parameter_value_steady_state" => {
             Fate::Refused(&["parameter_value"])

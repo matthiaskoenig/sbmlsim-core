@@ -116,7 +116,7 @@ pub(crate) fn curve_of(
         noise,
         weight: 1.0,
         after_change: after,
-        likelihood: likelihood_of(document, k),
+        likelihood: likelihood_of(document, k, part),
         reduction: None,
         dimension: None,
     })
@@ -148,7 +148,7 @@ pub(crate) fn reduced_curve(
         noise: Some(part.at.iter().map(|&i| noise[i]).collect()),
         weight: 1.0,
         after_change: None,
-        likelihood: likelihood_of(document, k),
+        likelihood: likelihood_of(document, k, part),
         reduction: Some(curve.reduction.clone()),
         dimension: None,
     })
@@ -216,7 +216,7 @@ pub(crate) fn dimension_curve<'k>(
         noise: Some(part.at.iter().map(|&i| noise[i]).collect()),
         weight: 1.0,
         after_change: None,
-        likelihood: likelihood_of(document, k),
+        likelihood: likelihood_of(document, k, part),
         reduction: same.then(|| first.reduction.clone()),
         dimension: Some(DimensionRequest {
             conditions: part.over.iter().map(|&p| condition_of(g, p)).collect(),

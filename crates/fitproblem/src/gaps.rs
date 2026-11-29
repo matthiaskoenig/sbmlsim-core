@@ -21,7 +21,7 @@ use crate::error::Gap;
 use crate::kept::kept_group;
 use crate::linear::linear_form;
 use crate::noise::{noise_column, sends_likelihood};
-use crate::parts::{parts_of, placeholder_rows};
+use crate::parts::placeholder_rows;
 use crate::plans::{GroupPlan, MappingPlan};
 
 /// What the gaps of a document read of it, resolved.
@@ -180,14 +180,10 @@ fn objective_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
             continue;
         }
         let noise = &mapping.noise;
-        let formula = crate::document::ObservableModel {
-            formula: noise.formula.clone(),
-            placeholders: noise.placeholders.clone(),
-            placeholder_values: noise.placeholder_values.clone(),
-            unit: None,
-        };
-        let rows = placeholder_rows(&formula, mapping.data.y.len());
-        if rows.as_ref().is_none_or(|r| r.len() != 1) {
+        let formula = crate::noise::noise_model(document, k);
+        // a scale of a value per run of measurements is one column per run, and a scale which
+        // reads the observable one per column of the observable: the curves of the mapping
+        let Some(rows) = placeholder_rows(&formula, mapping.data.y.len()) else {
             gaps.push(Gap::new(
                 "objective",
                 format!(
@@ -198,39 +194,27 @@ fn objective_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
                 ),
             ));
             continue;
-        }
-        if let Some(observable) = &noise.observable
-            && parts_of(document, k).len() > 1
-        {
-            gaps.push(Gap::new(
-                "objective",
-                format!(
-                    "the scale of the noise of '{key}', '{}', reads the observable \
-                     '{observable}', whose placeholders have a value per measurement, so it is \
-                     no one column of the simulation",
-                    noise.formula
-                ),
-            ));
-            continue;
-        }
+        };
         let symbols = Symbols::new(&inputs.sbml[inputs.model_of(mapping.group)]);
-        let rows = rows.expect("one row");
-        if let Err(err) = add_observable(
-            "noise",
-            &formula,
-            &rows[0],
-            &symbols,
-            &mut Entities::default(),
-            &[],
-        ) {
-            gaps.push(Gap::new(
-                "objective",
-                format!(
-                    "the scale of the noise of '{key}', '{}', is no entity of the model of the \
-                     fit: {}",
-                    noise.formula, err.message
-                ),
-            ));
+        for row in &rows {
+            if let Err(err) = add_observable(
+                "noise",
+                &formula,
+                row,
+                &symbols,
+                &mut Entities::default(),
+                &[],
+            ) {
+                gaps.push(Gap::new(
+                    "objective",
+                    format!(
+                        "the scale of the noise of '{key}', '{}', is no entity of the model of \
+                         the fit: {}",
+                        noise.formula, err.message
+                    ),
+                ));
+                break;
+            }
         }
     }
     gaps

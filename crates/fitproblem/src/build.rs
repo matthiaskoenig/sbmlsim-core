@@ -20,7 +20,9 @@ use crate::document::{FitProblem, Kind};
 use crate::entities::{Entities, Symbols, add_formula, add_observable, add_scaled_formula};
 use crate::kept::{KeptGroup, kept_group};
 use crate::names::{group_observable, log_observable};
-use crate::noise::{is_log, likelihood, noise_column, noise_helper};
+use crate::noise::{
+    is_log, likelihood, noise_column, noise_helper, noise_model, noise_rows, part_noise_column,
+};
 use crate::parts::{Part, observable_names, parts_of, placeholder_rows};
 use crate::plans::{GroupPlan, MappingPlan, group_plan};
 use crate::{FitProblemError, gaps};
@@ -375,10 +377,12 @@ fn selections_of(
                 selections.push(column);
             }
         }
-        if let Some(column) = noise_column(document, k)
-            && !selections.contains(&column)
-        {
-            selections.push(column);
+        for (at, _) in parts[k].iter().enumerate() {
+            if let Some(column) = part_noise_column(document, k, &parts[k], at)
+                && !selections.contains(&column)
+            {
+                selections.push(column);
+            }
         }
     }
     selections
@@ -521,34 +525,44 @@ fn entities_of(
                 )?;
             }
         }
-        if let Some(column) = noise_column(document, k) {
+        if noise_column(document, k).is_some() {
             let noise = &mapping.noise;
-            let formula = crate::document::ObservableModel {
-                formula: noise.formula.clone(),
-                placeholders: noise.placeholders.clone(),
-                placeholder_values: noise.placeholder_values.clone(),
-                unit: None,
-            };
-            let rows = placeholder_rows(&formula, mapping.data.y.len());
-            let Some(rows) = rows.filter(|r| r.len() == 1) else {
+            let formula = noise_model(document, k);
+            let Some(rows) = noise_rows(document, k) else {
                 return Err(FitProblemError::document(format!(
                     "has the noise '{}' of the mapping '{}', whose placeholders have not one \
                      value for every measurement",
                     noise.formula, mapping.id
                 )));
             };
-            let mut names: Vec<(String, String)> = Vec::new();
-            if let Some(observable) = &noise.observable {
-                let part = &parts[k][0];
-                let read = part
-                    .column
-                    .clone()
-                    .unwrap_or_else(|| observable_column(resolved, mapping.group, &mapping.y.id));
-                let helper = noise_helper(&mapping.mapping);
-                add_formula(&helper, &read, &symbols, &mut entities, &[])?;
-                names.push((observable.clone(), helper));
+            let mut written: Vec<String> = Vec::new();
+            for (at, part) in parts[k].iter().enumerate() {
+                let column = part_noise_column(document, k, &parts[k], at)
+                    .expect("a scale which is a column");
+                if written.contains(&column) {
+                    continue;
+                }
+                let base = noise_column(document, k).expect("a scale which is a column");
+                let suffix = column.strip_prefix(&base).unwrap_or("").to_string();
+                let mut names: Vec<(String, String)> = Vec::new();
+                if let Some(observable) = &noise.observable {
+                    let read = part.column.clone().unwrap_or_else(|| {
+                        observable_column(resolved, mapping.group, &mapping.y.id)
+                    });
+                    let helper = noise_helper(&mapping.mapping, &suffix);
+                    add_formula(&helper, &read, &symbols, &mut entities, &[])?;
+                    names.push((observable.clone(), helper));
+                }
+                add_observable(
+                    &column,
+                    &formula,
+                    &rows[part.noise],
+                    &symbols,
+                    &mut entities,
+                    &names,
+                )?;
+                written.push(column);
             }
-            add_observable(&column, &formula, &rows[0], &symbols, &mut entities, &names)?;
         }
     }
     Ok(entities)

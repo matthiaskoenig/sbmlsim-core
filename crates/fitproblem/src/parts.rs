@@ -27,6 +27,9 @@ pub(crate) struct Part {
     /// The points a curve over a dimension interpolates between, in the order of their
     /// values; empty for a curve of one point.
     pub over: Vec<usize>,
+    /// The row of the placeholders of the noise of its measurements, a position in
+    /// `noise_rows`, 0 for a mapping whose noise is one scale.
+    pub noise: usize,
 }
 
 /// The rows of the values of the placeholders of an observable, in the order they first
@@ -111,8 +114,50 @@ pub(crate) fn over_points(document: &FitProblem, k: usize) -> Vec<usize> {
     read.into_iter().map(|i| order[i]).collect()
 }
 
-/// The curves of a mapping, see the module.
+/// The curves of a mapping, see the module, and (d) one per run of consecutive measurements
+/// of one row of the placeholders of a noise whose scale is a column, each reading the scale
+/// of its row: a scale which is a value per run of measurements, e.g. an estimated `sd` per
+/// replicate, is one column of the model of the fit per run.
 pub(crate) fn parts_of(document: &FitProblem, k: usize) -> Vec<Part> {
+    let parts = observable_parts(document, k);
+    let Some(rows) = crate::noise::noise_rows(document, k) else {
+        return parts;
+    };
+    if rows.len() < 2 || parts.iter().any(|p| !p.over.is_empty()) {
+        return parts;
+    }
+    let values = &document.mappings[k].noise.placeholder_values;
+    let row_of = |i: usize| {
+        rows.iter()
+            .position(|r| *r == values[i])
+            .expect("a row of the noise")
+    };
+    let mut split: Vec<Part> = Vec::new();
+    for part in parts {
+        let mut current: Option<Part> = None;
+        for &i in &part.at {
+            let row = row_of(i);
+            match current.as_mut() {
+                Some(c) if c.noise == row => c.at.push(i),
+                _ => {
+                    if let Some(done) = current.take() {
+                        split.push(done);
+                    }
+                    current = Some(Part {
+                        at: vec![i],
+                        noise: row,
+                        ..part.clone()
+                    });
+                }
+            }
+        }
+        split.extend(current);
+    }
+    split
+}
+
+/// The curves of a mapping by (a), (b) and (c) of the module.
+fn observable_parts(document: &FitProblem, k: usize) -> Vec<Part> {
     let mapping = &document.mappings[k];
     let n = mapping.data.y.len();
     let all: Vec<usize> = (0..n).collect();
@@ -122,6 +167,7 @@ pub(crate) fn parts_of(document: &FitProblem, k: usize) -> Vec<Part> {
             at: all.clone(),
             point: 0,
             over: Vec::new(),
+            noise: 0,
         }]
     };
     if let Some(at_points) = data_points(document, k)
@@ -138,6 +184,7 @@ pub(crate) fn parts_of(document: &FitProblem, k: usize) -> Vec<Part> {
                     at: vec![i],
                     point,
                     over: Vec::new(),
+                    noise: 0,
                 }),
             }
         }
@@ -150,6 +197,7 @@ pub(crate) fn parts_of(document: &FitProblem, k: usize) -> Vec<Part> {
             at: all,
             point: over[0],
             over,
+            noise: 0,
         }];
     }
     let Some(observable) = &mapping.observable_model else {
@@ -181,6 +229,7 @@ pub(crate) fn parts_of(document: &FitProblem, k: usize) -> Vec<Part> {
                 at: std::mem::take(&mut at),
                 point: 0,
                 over: Vec::new(),
+                noise: 0,
             });
         }
         row = Some(values);
@@ -192,6 +241,7 @@ pub(crate) fn parts_of(document: &FitProblem, k: usize) -> Vec<Part> {
             at,
             point: 0,
             over: Vec::new(),
+            noise: 0,
         });
     }
     parts

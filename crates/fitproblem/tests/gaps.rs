@@ -64,60 +64,109 @@ fn every_gap_of_sbmlsim_is_closed_or_refused() {
 }
 
 /// The jacobian of the engine of a closed case at both points against the central differences
-/// python recorded: where the engine's comes from, the largest deviation relative to the
-/// largest magnitude of the recorded jacobian, and the error of the recorded differences.
+/// python recorded, within the error of those differences; `Err` names every element beyond
+/// it.
 ///
-/// A central difference of the relative step `h` (the `step` of the record, the cube root of
-/// the relative tolerance `rtol` of the integrator) is off the derivative by its truncation,
-/// of the order `h^2`, and by the error of the integration over the step, of the order
-/// `rtol / h`; ten times their sum bounds the deviation of an exact jacobian from the record.
-fn jacobian_deviations(name: &str) -> Result<Vec<(String, f64, f64)>, String> {
+/// The record is a central difference of the step `d = h max(|x|, 1)` of the relative step `h`
+/// of the record (the cube root of the relative tolerance of the integrator), which is off the
+/// derivative by its truncation, of the order `d^2`, and by the error of the integration over
+/// the step. The engine reproduces the difference itself: its residuals at `x +- d` are the
+/// ones of python within the rule of the residuals, so its difference `D(d)` is the recorded
+/// one within that rule over the step. The truncation of `D(d)` is estimated by Richardson's
+/// rule from `D(d / 2)`, `4/3 |D(d) - D(d/2)|`, and the jacobian of the engine (its forward
+/// sensitivities, or its differences where it has none) agrees with the record within twice
+/// that estimate and the integration error `10 rtol / h` of the largest element.
+fn jacobian_of(name: &str) -> Result<String, String> {
     use sbmlsim_fit::JacobianChoice;
-    use support::engine::{column_factors, point_of, problem};
+    use support::engine::{column_factors, point_of, problem, residuals};
     let case = Case::read(name);
     let document = case.document();
     let built = build(&document, &case.models()).map_err(|e| e.message)?;
     let columns = column_factors(&document);
     let k = document.parameters.len();
-    let mut out = Vec::new();
-    for point in case.problem()["points"].as_array().unwrap() {
+    let rtol = document.settings.relative_tolerance;
+    let glibc = cfg!(all(target_os = "linux", target_env = "gnu"));
+    let mut found = Vec::new();
+    let mut of = "sensitivities";
+    for (p, point) in case.problem()["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
         if point["failed"].as_bool().unwrap() {
             continue;
         }
         let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
         let want: Vec<Vec<f64>> = serde_json::from_value(point["jacobian"].clone()).unwrap();
+        let h = point["step"].as_f64().unwrap();
         let at = point_of(&document, &x);
-        let (of, jacobian) = match problem(&built.cost, JacobianChoice::Sensitivities)
+        let jacobian = match problem(&built.cost, JacobianChoice::Sensitivities)
             .and_then(|p| p.jacobian(&at).map_err(|e| e.to_string()))
         {
-            Ok(j) => ("sensitivities", j),
-            Err(_) => (
-                "differences",
+            Ok(j) => j,
+            Err(_) => {
+                of = "differences";
                 problem(&built.cost, JacobianChoice::DifferenceQuotient)?
                     .jacobian(&at)
-                    .map_err(|e| e.to_string())?,
-            ),
-        };
-        let scale = want
-            .iter()
-            .flatten()
-            .fold(0.0_f64, |m, v| m.max(v.abs()))
-            .max(f64::MIN_POSITIVE);
-        let mut worst = 0.0_f64;
-        for (r, &row) in built.cost.rows.iter().enumerate() {
-            if row >= want.len() {
-                continue;
+                    .map_err(|e| e.to_string())?
             }
-            for c in 0..k {
+        };
+        // the central difference of the engine of a column at a step, and the larger
+        // magnitude of the two residuals of every row, which bounds its rounding
+        let difference = |c: usize, d: f64| -> Result<(Vec<f64>, Vec<f64>), String> {
+            let mut ahead = x.clone();
+            let mut behind = x.clone();
+            ahead[c] += d;
+            behind[c] -= d;
+            let a = residuals(&built.cost, &point_of(&document, &ahead))?;
+            let b = residuals(&built.cost, &point_of(&document, &behind))?;
+            let quotient = a.iter().zip(&b).map(|(a, b)| (a - b) / (2.0 * d)).collect();
+            let largest = a
+                .iter()
+                .zip(&b)
+                .map(|(a, b)| a.abs().max(b.abs()))
+                .collect();
+            Ok((quotient, largest))
+        };
+        let scale = want.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+        for c in 0..k {
+            let d = h * x[c].abs().max(1.0);
+            let (full, largest) = difference(c, d)?;
+            let (half, _) = difference(c, d / 2.0)?;
+            for (r, &row) in built.cost.rows.iter().enumerate() {
+                if row >= want.len() {
+                    continue;
+                }
+                let recorded = want[row][c];
+                // the rule of the residuals at both ends of the step, over the step
+                let rule = if glibc { 8.0 * f64::EPSILON } else { 2e-7 };
+                let rounding = rule * largest[r] / d;
+                if (full[r] - recorded).abs() > rounding {
+                    found.push(format!(
+                        "point {p} row {row} column {c}: the difference {} of the engine and \
+                         {recorded} of the record",
+                        full[r]
+                    ));
+                }
+                let truncation = 4.0 / 3.0 * (full[r] - half[r]).abs();
+                let tolerance = 2.0 * truncation + 10.0 * rtol / h * scale;
                 let got = jacobian[r * k + c] * columns[c];
-                worst = worst.max((got - want[row][c]).abs() / scale);
+                if (got - recorded).is_nan() || (got - recorded).abs() > tolerance {
+                    found.push(format!(
+                        "point {p} row {row} column {c}: the {of} {got} and the record \
+                         {recorded}, beyond {tolerance}"
+                    ));
+                }
             }
         }
-        let h = point["step"].as_f64().unwrap();
-        let rtol = document.settings.relative_tolerance;
-        out.push((of.to_string(), worst, 10.0 * (h * h + rtol / h)));
     }
-    Ok(out)
+    if found.is_empty() {
+        Ok(of.to_string())
+    } else {
+        found.truncate(8);
+        Err(found.join("\n  "))
+    }
 }
 
 #[test]
@@ -127,17 +176,8 @@ fn the_jacobian_of_a_closed_gap_is_the_one_python_recorded() {
         if fate(&name) != Fate::Closed {
             continue;
         }
-        match jacobian_deviations(&name) {
-            Ok(found) => {
-                for (of, deviation, tolerance) in found {
-                    if deviation.is_nan() || deviation > tolerance {
-                        failed.push(format!(
-                            "{name}: the jacobian of the {of} is {deviation} off, beyond {tolerance}"
-                        ));
-                    }
-                }
-            }
-            Err(err) => failed.push(format!("{name}: {err}")),
+        if let Err(err) = jacobian_of(&name) {
+            failed.push(format!("{name}: {err}"));
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
