@@ -90,7 +90,7 @@ impl Inputs<'_> {
 }
 
 /// The gaps of a problem, empty for a problem the engine fits, see the module.
-pub(crate) fn gaps_of(inputs: &Inputs<'_>) -> Vec<Gap> {
+pub(crate) fn gaps_of(inputs: &Inputs<'_>, options: &crate::Options) -> Vec<Gap> {
     let document = inputs.document;
     let objective = objective_gaps(inputs);
     if !objective.is_empty() {
@@ -98,7 +98,7 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>) -> Vec<Gap> {
     }
     if document.settings.objective == Objective::LeastSquares {
         let settings = &document.settings;
-        if settings.loss_function != Loss::Linear {
+        if settings.loss_function != Loss::Linear && !options.optimizer {
             let name = match settings.loss_function {
                 Loss::SoftL1 => "soft_l1",
                 Loss::Cauchy => "cauchy",
@@ -139,7 +139,7 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>) -> Vec<Gap> {
             ));
         }
     }
-    gaps.extend(bound_gaps(inputs));
+    gaps.extend(bound_gaps(inputs, options));
     gaps.extend(value_gaps(inputs));
     gaps.extend(fold_gaps(inputs));
     for g in 0..document.groups.len() {
@@ -252,7 +252,7 @@ fn number(x: f64) -> String {
 }
 
 /// The gaps of the bounds, sbmlsim's `_gaps_of_the_bounds`.
-fn bound_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
+fn bound_gaps(inputs: &Inputs<'_>, options: &crate::Options) -> Vec<Gap> {
     let factors = inputs.factors();
     let mut gaps = Vec::new();
     for (k, parameter) in inputs.document.parameters.iter().enumerate() {
@@ -260,6 +260,9 @@ fn bound_gaps(inputs: &Inputs<'_>) -> Vec<Gap> {
         let upper = parameter.upper * factors[k];
         let bounds = format!("[{}, {}]", number(lower), number(upper));
         if !lower.is_finite() || !upper.is_finite() {
+            if options.optimizer && !lower.is_nan() && !upper.is_nan() && lower < upper {
+                continue;
+            }
             gaps.push(Gap::new(
                 "parameter",
                 format!(

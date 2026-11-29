@@ -181,14 +181,43 @@ pub fn plans(
 /// A document which does not fit its models, a problem with gaps (every gap named) and a
 /// request this planner does not build.
 pub fn build(document: &FitProblem, models: &[ModelInput]) -> Result<Built, FitProblemError> {
+    build_with(document, models, &Options::default())
+}
+
+/// What the planner of a document lifts, see [`build_with`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Whether the refusals which are matters of the optimizer of a fit are lifted: the loss
+    /// function of least squares, which transforms the residuals of a request and changes none
+    /// of them ([`loss`] applies it to a residual), and a bound which is not finite, which a
+    /// request carries and which the optimizers of the engine do not search. A host which
+    /// evaluates the residuals of such a problem, or an optimizer which applies the loss and
+    /// searches without a bound, builds its requests with them lifted.
+    pub optimizer: bool,
+}
+
+/// Builds the two requests of a document against its models with the refusals of `options`
+/// lifted, see [`build`] and [`Options`].
+///
+/// # Errors
+///
+/// As [`build`].
+pub fn build_with(
+    document: &FitProblem,
+    models: &[ModelInput],
+    options: &Options,
+) -> Result<Built, FitProblemError> {
     let resolved = resolve(document, models)?;
-    let found = gaps::gaps_of(&gaps::Inputs {
-        document,
-        groups: &resolved.groups,
-        mappings: &resolved.mappings,
-        infos: &resolved.infos,
-        sbml: &resolved.sbml,
-    });
+    let found = gaps::gaps_of(
+        &gaps::Inputs {
+            document,
+            groups: &resolved.groups,
+            mappings: &resolved.mappings,
+            infos: &resolved.infos,
+            sbml: &resolved.sbml,
+        },
+        options,
+    );
     if !found.is_empty() {
         return Err(FitProblemError::gaps(&document.id, found));
     }
@@ -727,4 +756,32 @@ fn residual_rows(
     }
     rows.extend(base..base + priors);
     (rows, layout)
+}
+
+/// A residual of least squares through the loss function of the settings, sbmlsim's
+/// `apply_loss_function`: the cost of a fit is `0.5 * sum(rho(r^2))`, so a residual is
+/// `sign(r) * sqrt(rho(r^2))` with the `rho` of `scipy.optimize.least_squares` (`soft_l1` as
+/// `r * sqrt(2 / (hypot(1, r) + 1))`, which keeps the gradient of a small residual and does
+/// not overflow for a large one, an infinity staying one). The residuals of a request are the
+/// ones before the loss, which no request carries: the loss is applied to every residual of
+/// the data, never to the rows of a likelihood or of a prior, whose objective has none.
+#[must_use]
+pub fn loss(kind: crate::document::Loss, r: f64) -> f64 {
+    use crate::document::Loss;
+    let sign = |r: f64| {
+        if r > 0.0 {
+            1.0
+        } else if r < 0.0 {
+            -1.0
+        } else {
+            r
+        }
+    };
+    match kind {
+        Loss::Linear => r,
+        Loss::SoftL1 if r.is_finite() => r * libm::sqrt(2.0 / (libm::hypot(1.0, r) + 1.0)),
+        Loss::SoftL1 => r,
+        Loss::Cauchy => sign(r) * libm::sqrt(libm::log1p(r * r)),
+        Loss::Arctan => sign(r) * libm::sqrt(libm::atan(r * r)),
+    }
 }

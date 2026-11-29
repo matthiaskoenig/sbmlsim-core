@@ -9,7 +9,7 @@
 
 mod support;
 
-use sbmlsim_fitproblem::{ErrorKind, build};
+use sbmlsim_fitproblem::{ErrorKind, Options, build, build_with, loss};
 use support::{Case, Fate, cases, fate};
 
 fn check(name: &str) -> Result<(), String> {
@@ -137,6 +137,57 @@ fn the_jacobian_of_a_closed_gap_is_the_one_python_recorded() {
                     }
                 }
             }
+            Err(err) => failed.push(format!("{name}: {err}")),
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The residuals of a case of the optimizer with its refusal lifted, through the loss of its
+/// settings, against the ones python computed at both points.
+fn lifted(name: &str) -> Result<usize, String> {
+    use support::engine::{close, point_of, residuals};
+    let case = Case::read(name);
+    let document = case.document();
+    let built = build_with(&document, &case.models(), &Options { optimizer: true })
+        .map_err(|e| e.message)?;
+    let mut found = Vec::new();
+    let mut compared = 0;
+    for (p, point) in case.problem()["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
+        let want: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
+        let got = residuals(&built.cost, &point_of(&document, &x))?;
+        for (r, &row) in built.cost.rows.iter().enumerate() {
+            let got = loss(document.settings.loss_function, got[r]);
+            compared += 1;
+            if !close(got, want[row]) {
+                found.push(format!("point {p} row {r}: {got} != {}", want[row]));
+            }
+        }
+    }
+    if found.is_empty() {
+        Ok(compared)
+    } else {
+        found.truncate(8);
+        Err(found.join("\n  "))
+    }
+}
+
+#[test]
+fn the_residuals_of_a_refusal_of_the_optimizer_lifted_are_the_ones_of_sbmlsim() {
+    let mut failed = Vec::new();
+    for name in cases() {
+        if fate(&name) != Fate::Optimizer {
+            continue;
+        }
+        match lifted(&name) {
+            Ok(0) => failed.push(format!("{name}: no residual compared")),
+            Ok(_) => {}
             Err(err) => failed.push(format!("{name}: {err}")),
         }
     }
