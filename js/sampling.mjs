@@ -60,10 +60,7 @@
 // `-0` is `0`. Where python writes a number of a distribution into a message as it was given
 // (`1` of the int 1), JavaScript cannot tell 1 from 1.0 and the message has the double (`1.0`).
 
-import { withBuffers } from "./compile.mjs";
-
-/** The exports of `compiler.wasm` the sampling needs, the feature `sampling` of `sbmlsim-wasm`. */
-const SAMPLING_EXPORTS = ["allocate", "deallocate", "memory", "sampling_call"];
+import { Request, createCall, double, drawSeed, toJson } from "./calls.mjs";
 
 /** A value the sampling refuses, with the message of python and the class of its exception. */
 export class SamplingError extends Error {
@@ -79,171 +76,83 @@ export class SamplingError extends Error {
   }
 }
 
-/** Whether this host stores numbers little-endian, as WebAssembly does. */
-const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
-
-/** The doubles of the arguments of a call and the JSON which refers to them. */
-class Request {
-  constructor(name) {
-    this.name = name;
-    this.chunks = [];
-    this.length = 0;
+/** A domain of a request, its bounds as doubles. */
+function domainOf(request, value, what = "the domain") {
+  if (value === null || typeof value !== "object") {
+    throw new TypeError(`${request.name}(): ${what} is an object {lower, upper, values}`);
   }
-
-  /** Adds values of a shape: their `{at, shape}`. */
-  push(values, shape) {
-    const at = this.length;
-    this.chunks.push(values);
-    this.length += values.length;
-    return { at, shape };
-  }
-
-  /** The values of any shape as `{at, shape}`, in the order numpy ravels them. */
-  array(value, what) {
-    const shape = [];
-    const flat = [];
-    const ragged = () => new TypeError(`${this.name}(): the nested arrays of ${what} are not of one shape`);
-    const walk = (item, depth) => {
-      if (typeof item === "number") {
-        if (depth !== shape.length) throw ragged();
-        flat.push(item);
-        return;
-      }
-      const isView = ArrayBuffer.isView(item) && !(item instanceof DataView);
-      if (!isView && !Array.isArray(item)) {
-        throw new TypeError(`${this.name}(): ${what} is neither a number nor an array of numbers`);
-      }
-      if (depth === shape.length) {
-        if (flat.length > 0) throw ragged();
-        shape.push(item.length);
-      } else if (depth > shape.length || shape[depth] !== item.length) {
-        throw ragged();
-      }
-      for (const element of item) walk(typeof element === "bigint" ? Number(element) : element, depth + 1);
-    };
-    walk(value, 0);
-    return this.push(Float64Array.from(flat), shape);
-  }
-
-  /** A number alone. */
-  number(value, what) {
-    if (typeof value !== "number") throw new TypeError(`${this.name}(): ${what} is a number`);
-    return this.push(Float64Array.of(value), []);
-  }
-
-  /** A domain, its bounds as doubles. */
-  domain(value, what = "the domain") {
-    if (value === null || typeof value !== "object") {
-      throw new TypeError(`${this.name}(): ${what} is an object {lower, upper, values}`);
-    }
-    return {
-      lower: this.number(value.lower, `the lower bound of ${what}`),
-      upper: this.number(value.upper, `the upper bound of ${what}`),
-      values: value.values ?? null,
-    };
-  }
-
-  /** The bytes of the values, the little-endian bytes of their doubles. */
-  bytes() {
-    const values = new Float64Array(this.length);
-    let at = 0;
-    for (const chunk of this.chunks) {
-      values.set(chunk, at);
-      at += chunk.length;
-    }
-    if (!LITTLE_ENDIAN) {
-      const view = new DataView(values.buffer);
-      for (let k = 0; k < values.length; k += 1) view.setFloat64(8 * k, values[k], true);
-    }
-    return new Uint8Array(values.buffer);
-  }
+  return {
+    lower: request.number(value.lower, `the lower bound of ${what}`),
+    upper: request.number(value.upper, `the upper bound of ${what}`),
+    values: value.values ?? null,
+  };
 }
 
-/** The JSON of a distribution or a reference: a double JSON cannot hold as its string. */
-function toJson(value) {
-  if (typeof value === "bigint") return value.toString();
-  if (typeof value === "number") {
-    if (Number.isNaN(value)) return "nan";
-    if (value === Infinity) return "inf";
-    if (value === -Infinity) return "-inf";
-    return value;
-  }
-  if (Array.isArray(value) || ArrayBuffer.isView(value)) return Array.from(value, toJson);
+/** A number of a distribution or a reference of its JSON: a double or a quantity `{value, unit}`. */
+function numberOf(value) {
+  if (Array.isArray(value)) return value.map(numberOf);
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toJson(item)]));
+    return Object.hasOwn(value, "value") ? { ...value, value: double(value.value) } : value;
   }
-  return value === undefined ? null : value;
+  return double(value);
 }
 
-/** The strings of the doubles JSON cannot hold, a number of a distribution. */
-const NON_FINITE = { inf: Infinity, "-inf": -Infinity, nan: NaN };
-
-/** A distribution of its JSON, its strings of doubles as numbers (`type` and `unit` are names). */
-function fromJson(value, key = "") {
-  if (typeof value === "string") {
-    return key !== "type" && key !== "unit" && Object.hasOwn(NON_FINITE, value) ? NON_FINITE[value] : value;
-  }
-  if (Array.isArray(value)) return value.map((item) => fromJson(item));
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, item]) => [k, fromJson(item, k)]));
-  }
-  return value;
+/**
+ * A distribution of its JSON: its `type` a name, a nested `distribution` (of `Truncated`) a
+ * distribution and every other field a number of it (a double, a quantity, `values` of an
+ * `Empirical`), the strings of the doubles JSON cannot hold read as the doubles.
+ */
+function distributionOf(json) {
+  if (json === null || typeof json !== "object" || Array.isArray(json)) return json;
+  return Object.fromEntries(
+    Object.entries(json).map(([key, item]) => {
+      if (key === "type") return [key, item];
+      if (key === "distribution") return [key, distributionOf(item)];
+      return [key, numberOf(item)];
+    }),
+  );
 }
 
-/** The record of a design of its JSON: a seed past the integers a double holds is a `BigInt`. */
+/** The values of an object by its keys through a function; another value as it is. */
+function mapValues(value, fn) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fn(item)]));
+}
+
+/**
+ * The options of a record whose values are doubles: the step of a local design, its clamped
+ * pairs, the level of a profile and the costs of the repeats of a fit. Every other option (a
+ * target, a pid, a scale, an opid, a sid, the method of a population) is text, an SId `inf` as well.
+ */
+const DOUBLE_OPTIONS = {
+  delta: numberOf,
+  alpha: numberOf,
+  costs: numberOf,
+  clamped: (clamped) => mapValues(clamped, numberOf),
+};
+
+/**
+ * The record of a design of its JSON: the doubles of its distributions, references and options
+ * as numbers, a seed past the integers a double holds a `BigInt`.
+ */
 function recordOf(json) {
-  const record = fromJson(json);
-  const seed = record?.options?.seed;
-  if (typeof seed === "string" && /^[0-9]+$/.test(seed)) record.options.seed = BigInt(seed);
+  if (json === null || typeof json !== "object" || Array.isArray(json)) return json;
+  const record = { ...json };
+  if (Object.hasOwn(record, "distributions")) record.distributions = mapValues(record.distributions, distributionOf);
+  if (Object.hasOwn(record, "references")) record.references = mapValues(record.references, numberOf);
+  const options = record.options;
+  if (options !== null && typeof options === "object" && !Array.isArray(options)) {
+    record.options = Object.fromEntries(
+      Object.entries(options).map(([key, item]) => [key, Object.hasOwn(DOUBLE_OPTIONS, key) ? DOUBLE_OPTIONS[key](item) : item]),
+    );
+    const seed = record.options.seed;
+    if (typeof seed === "string" && /^[0-9]+$/.test(seed)) record.options.seed = BigInt(seed);
+  }
   return record;
 }
 
 /** The methods of a design which draw no points and take no seed. */
 const SEEDLESS = new Set(["local", "fit_repeats"]);
-
-/** A seed of 53 bits of `crypto.getRandomValues`, which a double holds exactly. */
-function drawSeed() {
-  const [high, low] = globalThis.crypto.getRandomValues(new Uint32Array(2));
-  return (high & 0x1fffff) * 2 ** 32 + low;
-}
-
-/** Whether a value of an answer is an array of its doubles, `{at, shape}`. */
-function isDoubles(value) {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    Object.keys(value).length === 2 &&
-    typeof value.at === "number" &&
-    Array.isArray(value.shape)
-  );
-}
-
-/** An array of the doubles of an answer: a number, a `Float64Array` or nested rows. */
-function shaped(values, at, shape) {
-  if (shape.length === 0) return values[at];
-  if (shape.length === 1) return values.slice(at, at + shape[0]);
-  const [rows, ...rest] = shape;
-  const size = rest.reduce((product, n) => product * n, 1);
-  return Array.from({ length: rows }, (_, i) => shaped(values, at + i * size, rest));
-}
-
-/** The arrays of doubles of an answer as numbers and arrays. */
-function decode(value, values) {
-  if (Array.isArray(value)) return value.map((item) => decode(item, values));
-  if (isDoubles(value)) return shaped(values, value.at, value.shape);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode(item, values)]));
-  }
-  return value;
-}
-
-/** The doubles of the little-endian bytes of an answer. */
-function toDoubles(bytes) {
-  if (LITTLE_ENDIAN) return new Float64Array(bytes.buffer, bytes.byteOffset, bytes.length / 8);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-  return Float64Array.from({ length: bytes.length / 8 }, (_, k) => view.getFloat64(8 * k, true));
-}
 
 /** A text argument. */
 function text(name, value, what) {
@@ -251,49 +160,6 @@ function text(name, value, what) {
   return value;
 }
 
-/** The calls of the sampling of one instance of `compiler.wasm`. */
-class Interface {
-  constructor(compiler) {
-    const exports = compiler?.exports;
-    const missing = SAMPLING_EXPORTS.filter((name) => exports?.[name] === undefined);
-    if (missing.length > 0) {
-      throw new Error(
-        `compiler.wasm does not export ${missing.join(", ")}: it is built without the feature sampling`,
-      );
-    }
-    this.exports = exports;
-  }
-
-  /** Runs `sampling_call` of a request: the decoded answer, or the error thrown. */
-  call(request, json) {
-    const encoded = new TextEncoder().encode(JSON.stringify(json));
-    const bytes = request.bytes();
-    // every buffer of the call is freed whatever happens, the words read little-endian
-    const { status, answer, doubles } = withBuffers(this.exports, "compiler.wasm", (buffers) => {
-      const input = buffers.put(encoded);
-      const values = buffers.put(bytes);
-      const out = buffers.allocate(16);
-      const status = this.exports.sampling_call(...input, ...values, out);
-      const [answer, doubles] = buffers.results(out, 2);
-      return { status, answer, doubles };
-    });
-    const parsed = JSON.parse(new TextDecoder().decode(answer));
-    if (status !== 1) {
-      if (parsed.kind === "TypeError") throw new TypeError(parsed.message);
-      throw new SamplingError(parsed.kind, parsed.message);
-    }
-    return decode(parsed, toDoubles(doubles));
-  }
-}
-
-/**
- * The sampling of a compiler: every function of `sbmlsim_core.sampling` of python by its name in
- * camelCase and its constants by their names (`EPS`, `MAX_SIGMA`, `TYPES`, ...).
- *
- * @param {{compiler: {exports: WebAssembly.Exports}}} options the compiler of `createCompiler`
- *   (`compile.mjs`) of a `compiler.wasm` built with the feature `sampling`, the default
- * @returns {object} the functions and the constants, synchronous
- */
 /**
  * The field `units` of a call of the units a host defines, of its option `units`.
  *
@@ -315,27 +181,41 @@ export function hostUnits(name, options) {
   return { units };
 }
 
+/**
+ * The sampling of a compiler: every function of `sbmlsim_core.sampling` of python by its name in
+ * camelCase and its constants by their names (`EPS`, `MAX_SIGMA`, `TYPES`, ...).
+ *
+ * @param {{compiler: {exports: WebAssembly.Exports}}} options the compiler of `createCompiler`
+ *   (`compile.mjs`) of a `compiler.wasm` built with the feature `sampling`, the default
+ * @returns {object} the functions and the constants, synchronous
+ */
 export function createSampling({ compiler } = {}) {
   if (!compiler) throw new TypeError("createSampling needs the compiler of createCompiler");
-  const api = new Interface(compiler);
+  const call = createCall({
+    compiler,
+    call: "sampling_call",
+    feature: "sampling",
+    ErrorClass: SamplingError,
+    key: (key) => key,
+  });
   /** A call of a function of python of the arguments a function of a request builds. */
   const run = (name, build) => {
     const request = new Request(name);
-    return api.call(request, { function: name, ...build(request) });
+    return call(request, { function: name, ...build(request) });
   };
   const reference = (value) => (value === undefined || value === null ? null : toJson(value));
   const sampling = {
     ppf: (distribution, u, ref, options) =>
       run("ppf", (r) => ({
         distribution: toJson(distribution),
-        u: r.array(u, "u"),
+        u: r.doubles(u, "u"),
         reference: reference(ref),
         ...hostUnits("ppf", options),
       })),
     cdf: (distribution, x, ref, options) =>
       run("cdf", (r) => ({
         distribution: toJson(distribution),
-        x: r.array(x, "x"),
+        x: r.doubles(x, "x"),
         reference: reference(ref),
         ...hostUnits("cdf", options),
       })),
@@ -344,13 +224,13 @@ export function createSampling({ compiler } = {}) {
     isRelative: (distribution, options) =>
       run("is_relative", () => ({ distribution: toJson(distribution), ...hostUnits("isRelative", options) })),
     normalize: (distribution, options) =>
-      fromJson(run("normalize", () => ({ distribution: toJson(distribution), ...hostUnits("normalize", options) }))),
+      distributionOf(run("normalize", () => ({ distribution: toJson(distribution), ...hostUnits("normalize", options) }))),
     distributionText: (distribution, options) =>
       run("distribution_text", () => ({ distribution: toJson(distribution), ...hostUnits("distributionText", options) })),
     parseDistrib: (formula) => run("parse_distrib", () => ({ formula: text("parseDistrib", formula, "formula") })),
     support: (formula) => run("support", () => ({ formula: text("support", formula, "formula") })),
     distributionFromFormula: (formula) =>
-      fromJson(
+      distributionOf(
         run("distribution_from_formula", () => ({
           formula: text("distributionFromFormula", formula, "formula"),
         })),
@@ -365,7 +245,7 @@ export function createSampling({ compiler } = {}) {
       Object.fromEntries(run("domains", () => ({ sbml: text("domains", sbml, "the SBML") }))),
     clip: (domain, lower, upper, { warn = (message) => console.warn(message) } = {}) => {
       const answer = run("clip", (r) => ({
-        domain: r.domain(domain),
+        domain: domainOf(r, domain),
         lower: r.number(lower, "lower"),
         upper: upper === undefined || upper === null ? null : r.number(upper, "upper"),
       }));
@@ -374,8 +254,8 @@ export function createSampling({ compiler } = {}) {
       return answer.interval;
     },
     contains: (domain, value) =>
-      run("contains", (r) => ({ domain: r.domain(domain), value: r.number(value, "value") })),
-    domainText: (domain) => run("domain_text", (r) => ({ domain: r.domain(domain) })),
+      run("contains", (r) => ({ domain: domainOf(r, domain), value: r.number(value, "value") })),
+    domainText: (domain) => run("domain_text", (r) => ({ domain: domainOf(r, domain) })),
     design: (request) => {
       if (request === null || typeof request !== "object") throw new TypeError("design(): the request is an object");
       const drawn = { ...request };
@@ -398,13 +278,13 @@ export function createSampling({ compiler } = {}) {
       return run("local_index", (r) => ({
         record: toJson(record),
         labels: labels.map(String),
-        values: r.array(values, "values"),
+        values: r.doubles(values, "values"),
         dim: text("localIndex", dim, "dim"),
       }));
     },
     profileDensity: (profile) => run("profile_density", () => ({ profile: toJson(profile) })),
     drawProfile: (x, density, u) =>
-      run("draw_profile", (r) => ({ x: r.array(x, "x"), density: r.array(density, "density"), u: r.array(u, "u") })),
+      run("draw_profile", (r) => ({ x: r.doubles(x, "x"), density: r.doubles(density, "density"), u: r.doubles(u, "u") })),
   };
   for (const [name, fn] of Object.entries(sampling)) Object.defineProperty(fn, "name", { value: name });
   const constants = run("constants", () => ({}));

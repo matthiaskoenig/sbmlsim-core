@@ -1,7 +1,9 @@
-// The calls of the analyses of `compiler.wasm` which `sensitivity.mjs` and `chaos.mjs` share
-// (since 0.46.0): a function of python as a function of JavaScript, its arguments as the JSON and
-// the doubles of one call of the C ABI (`sensitivity_call`, `chaos_call` of `crates/wasm/src`) and
-// its answer decoded.
+// The calls of the analyses of `compiler.wasm` which `stats.mjs`, `sampling.mjs`,
+// `sensitivity.mjs`, `chaos.mjs` and `uncertainty.mjs` share (since 0.46.0): a function of
+// python as a function of JavaScript, its arguments as the JSON and the doubles of one call of
+// the C ABI (`stats_call`, `sampling_call`, `sensitivity_call`, `chaos_call` of
+// `crates/wasm/src`) and its answer decoded. This is the one place the wire format of these calls
+// is written and read.
 //
 // - The required arguments of python are the arguments of the function, in its order; every
 //   optional or keyword-only argument of python is a key of an object of options after them, in
@@ -13,13 +15,17 @@
 // - An argument python refuses throws the error class of the module with the message of python and
 //   `kind`, the class of the exception of python; an argument of a type python refuses throws a
 //   `TypeError`.
+// - A number which crosses as JSON and not as its bits (a number of a distribution, a reference)
+//   writes `NaN` and the infinities as the strings `"nan"`, `"inf"` and `"-inf"` (`toJson`), which
+//   a reader takes as the double only where its contract has a double (`double`), never as an SId,
+//   a label or a target.
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 
 import { withBuffers } from "./compile.mjs";
 
 /** Whether this host stores numbers little-endian, as WebAssembly does. */
-const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
+export const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
 
 /** The smallest and the largest integer of python a function takes, an `i64`. */
 const I64 = [-(2n ** 63n), 2n ** 63n - 1n];
@@ -38,9 +44,16 @@ export function camel(name) {
 }
 
 /** The doubles of the arguments of a call and the JSON which refers to them. */
-class Request {
-  constructor(name) {
+export class Request {
+  /**
+   * @param {string} name the function, for a message
+   * @param {object} [options]
+   * @param {boolean} [options.bigints] whether an array may hold `BigInt`s, converted to doubles
+   *   (the statistics refuse them, as they did before 0.46.0)
+   */
+  constructor(name, { bigints = true } = {}) {
     this.name = name;
+    this.bigints = bigints;
     this.chunks = [];
     this.length = 0;
   }
@@ -71,10 +84,23 @@ class Request {
         for (let k = 0; k < item.length; k += 1) flat.push(item[k]);
         return;
       }
-      for (const element of item) walk(typeof element === "bigint" ? Number(element) : element, depth + 1);
+      for (const element of item) {
+        walk(this.bigints && typeof element === "bigint" ? Number(element) : element, depth + 1);
+      }
     };
     walk(value, 0);
     return this.push(Float64Array.from(flat), shape);
+  }
+
+  /** A vector of numbers alone, as `{at, shape}`; `what` is the whole subject of a message. */
+  vector(values, what) {
+    const isView = ArrayBuffer.isView(values) && !(values instanceof DataView);
+    if (!isView && !Array.isArray(values)) throw new TypeError(`${what} is an array of numbers`);
+    const flat = Float64Array.from(values, (x) => {
+      if (typeof x !== "number") throw new TypeError(`${what} is an array of numbers`);
+      return x;
+    });
+    return this.push(flat, [flat.length]);
   }
 
   /** A double alone; a boolean is 1 or 0, as `float` of python converts it. */
@@ -126,7 +152,7 @@ class Request {
 }
 
 /** The JSON of an argument of a kind, its doubles added to the request. */
-const KINDS = {
+export const KINDS = Object.freeze({
   /** numbers of any shape */
   array: (request, value, what) => request.doubles(value, what),
   number: (request, value, what) => request.number(value, what),
@@ -147,7 +173,44 @@ const KINDS = {
     }
     return Array.from(value, String);
   },
-};
+});
+
+/**
+ * The JSON of a value which crosses as JSON and not as its bits: a double JSON cannot hold as
+ * its string (`"nan"`, `"inf"`, `"-inf"`), a `BigInt` as its digits, `undefined` as `null`.
+ */
+export function toJson(value) {
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) return "nan";
+    if (value === Infinity) return "inf";
+    if (value === -Infinity) return "-inf";
+    return value;
+  }
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return Array.from(value, toJson);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toJson(item)]));
+  }
+  return value === undefined ? null : value;
+}
+
+/** The strings of the doubles JSON cannot hold. */
+const NON_FINITE = Object.freeze({ inf: Infinity, "-inf": -Infinity, nan: NaN });
+
+/**
+ * A value of JSON at a position where its contract has a double: the string of a double JSON
+ * cannot hold is that double, every other value is itself. Only a reader which knows the
+ * position calls it, so an SId `inf` stays the text it is.
+ */
+export function double(value) {
+  return typeof value === "string" && Object.hasOwn(NON_FINITE, value) ? NON_FINITE[value] : value;
+}
+
+/** A seed of 53 bits of `crypto.getRandomValues`, which a double holds exactly. */
+export function drawSeed() {
+  const [high, low] = globalThis.crypto.getRandomValues(new Uint32Array(2));
+  return (high & 0x1fffff) * 2 ** 32 + low;
+}
 
 /** The doubles of the little-endian bytes of an answer. */
 function toDoubles(bytes) {
@@ -177,43 +240,43 @@ function shaped(values, at, shape) {
   return Array.from({ length: rows }, (_, i) => shaped(values, at + i * size, rest));
 }
 
-/** The value of an answer of JavaScript: its arrays of doubles, its keys in camelCase. */
-function decode(value, values) {
-  if (Array.isArray(value)) return value.map((item) => decode(item, values));
+/**
+ * The value of an answer of JavaScript: its arrays of doubles, its keys renamed by `key`
+ * (camelCase by default) and every other value of a key through `item(key, value)`.
+ */
+function decode(value, values, key, item, name = "") {
+  if (Array.isArray(value)) return value.map((element) => decode(element, values, key, item));
   if (isDoubles(value)) return shaped(values, value.at, value.shape);
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [camel(key), decode(item, values)]));
+    return Object.fromEntries(
+      Object.entries(value).map(([k, element]) => [key(k), decode(element, values, key, item, k)]),
+    );
   }
-  return value;
-}
-
-/** Whether a value is an object of options: a plain object. */
-function isOptions(value) {
-  return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
+  return item(name, value);
 }
 
 /**
- * The functions of python of one call of the C ABI of a compiler, by their names in camelCase,
- * and its constants (`{"function": "constants"}`), frozen.
+ * The call of an export of a compiler: `(request, json) => answer`, the answer decoded, or the
+ * error of the call thrown.
  *
  * @param {object} options
  * @param {{exports: WebAssembly.Exports}} options.compiler the compiler of `createCompiler`
- * @param {string} options.call the export of the call, e.g. `sensitivity_call`
+ * @param {string} options.call the export of the call, e.g. `sampling_call`
  * @param {string} options.feature the feature of `sbmlsim-wasm` which builds it
  * @param {Function} options.ErrorClass the class of an error, `new ErrorClass(kind, message)`
- * @param {object} options.functions the name of python of every function, its required
- *   arguments (`name:kind`) and its options by their names in camelCase (a kind ending in `!` is
- *   required)
- * @returns {object} the functions and the constants
+ * @param {(key: string) => string} [options.key] the name of a key of the answer, camelCase by
+ *   default
+ * @param {(key: string, value: unknown) => unknown} [options.item] a value of the answer which is
+ *   no array and no object by the key it is the value of, itself by default
+ * @returns {(request: Request, json: object) => unknown} the call
  */
-export function createCalls({ compiler, call, feature, ErrorClass, functions }) {
+export function createCall({ compiler, call, feature, ErrorClass, key = camel, item = (_, value) => value }) {
   const exports = compiler?.exports;
   const missing = ["allocate", "deallocate", "memory", call].filter((name) => exports?.[name] === undefined);
   if (missing.length > 0) {
     throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature ${feature}`);
   }
-  /** Runs the call of a request: the decoded answer, or the error thrown. */
-  const run = (request, json) => {
+  return (request, json) => {
     const text = new TextEncoder().encode(JSON.stringify(json));
     const bytes = request.bytes();
     // every buffer of the call is freed whatever happens, the words read little-endian
@@ -230,14 +293,41 @@ export function createCalls({ compiler, call, feature, ErrorClass, functions }) 
       if (parsed.kind === "TypeError") throw new TypeError(parsed.message);
       throw new ErrorClass(parsed.kind, parsed.message);
     }
-    return decode(parsed, toDoubles(doubles));
+    return decode(parsed, toDoubles(doubles), key, item);
   };
+}
+
+/** Whether a value is an object of options: a plain object. */
+function isOptions(value) {
+  return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+/**
+ * The functions of python of one call of the C ABI of a compiler, by their names in camelCase,
+ * and its constants (`{"function": "constants"}`).
+ *
+ * @param {object} options
+ * @param {{exports: WebAssembly.Exports}} options.compiler the compiler of `createCompiler`
+ * @param {string} options.call the export of the call, e.g. `sensitivity_call`
+ * @param {string} options.feature the feature of `sbmlsim-wasm` which builds it
+ * @param {Function} options.ErrorClass the class of an error, `new ErrorClass(kind, message)`
+ * @param {object} options.functions the name of python of every function, its required
+ *   arguments (`name:kind`) and its options by their names in camelCase (a kind ending in `!` is
+ *   required)
+ * @param {object} [options.kinds] kinds of arguments of the module besides (or in place of) the
+ *   ones of `KINDS`
+ * @param {boolean} [options.bigints] whether an array may hold `BigInt`s
+ * @returns {object} the functions and the constants
+ */
+export function createCalls({ compiler, call, feature, ErrorClass, functions, kinds = {}, bigints = true }) {
+  const run = createCall({ compiler, call, feature, ErrorClass });
+  const all = { ...KINDS, ...kinds };
   const module = {};
   for (const [name, [positional, options = {}]] of Object.entries(functions)) {
     const parameters = positional.map((parameter) => parameter.split(":"));
     const jsName = camel(name);
     const fn = (...args) => {
-      const request = new Request(jsName);
+      const request = new Request(jsName, { bigints });
       let given = {};
       if (args.length === parameters.length + 1 && (isOptions(args.at(-1)) || args.at(-1) === undefined)) {
         given = args.pop() ?? {};
@@ -249,7 +339,7 @@ export function createCalls({ compiler, call, feature, ErrorClass, functions }) 
       }
       const json = { function: name };
       parameters.forEach(([parameter, kind], k) => {
-        json[parameter] = KINDS[kind](request, args[k], parameter);
+        json[parameter] = all[kind](request, args[k], parameter);
       });
       const unknown = Object.keys(given).filter((key) => !Object.hasOwn(options, key));
       if (unknown.length > 0) throw new TypeError(`${jsName}(): unknown options ${unknown.join(", ")}`);
@@ -261,7 +351,7 @@ export function createCalls({ compiler, call, feature, ErrorClass, functions }) 
           if (required) throw new TypeError(`${jsName}() needs the option ${option}`);
           continue;
         }
-        json[snake(option)] = KINDS[kind](request, value, option);
+        json[snake(option)] = all[kind](request, value, option);
       }
       return run(request, json);
     };

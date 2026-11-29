@@ -36,10 +36,7 @@
 // a message as it was given (`'1'` of the int 1), JavaScript cannot tell 1 from 1.0 and the
 // message has the double (`'1.0'`); and `null` takes the default where python refuses `None`.
 
-import { withBuffers } from "./compile.mjs";
-
-/** The exports of `compiler.wasm` the statistics need, the feature `stats` of `sbmlsim-wasm`. */
-const STATS_EXPORTS = ["allocate", "deallocate", "memory", "stats_call"];
+import { createCalls } from "./calls.mjs";
 
 /** An argument the statistics refuse, with the message of python and the kind of its error. */
 export class StatsError extends Error {
@@ -56,130 +53,10 @@ export class StatsError extends Error {
   }
 }
 
-/** Whether this host stores numbers little-endian, as WebAssembly does. */
-const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
-
-/** The smallest and the largest integer of python a function takes, an `i64`. */
-const I64 = [-(2n ** 63n), 2n ** 63n - 1n];
-
-/** The largest seed, of 64 bits. */
-const U64_MAX = 2n ** 64n - 1n;
-
-/** A name of python of a name in camelCase: `rankTolerance` is `rank_tolerance`. */
-function snake(name) {
-  return name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
-}
-
-/** A name in camelCase of a name of python. */
-function camel(name) {
-  return name.replace(/_([a-z0-9])/g, (_, letter) => letter.toUpperCase());
-}
-
-/** The doubles of the arguments of a call and the JSON which refers to them. */
-class Request {
-  constructor(name) {
-    this.name = name;
-    this.chunks = [];
-    this.length = 0;
-  }
-
-  /** The values as `{at, shape}` of the request, in the order numpy ravels them. */
-  doubles(value, what) {
-    const shape = [];
-    const flat = [];
-    const walk = (item, depth) => {
-      if (typeof item === "number" || typeof item === "boolean") {
-        if (depth !== shape.length) throw this.ragged(what);
-        flat.push(Number(item));
-        return;
-      }
-      const isView = ArrayBuffer.isView(item) && !(item instanceof DataView);
-      if (!isView && !Array.isArray(item)) {
-        throw new TypeError(`${this.name}(): ${what} is neither a number nor an array of numbers`);
-      }
-      if (depth === shape.length) {
-        if (flat.length > 0) throw this.ragged(what);
-        shape.push(item.length);
-      } else if (depth > shape.length || shape[depth] !== item.length) {
-        throw this.ragged(what);
-      }
-      if (isView && typeof item[0] !== "bigint") {
-        if (depth !== shape.length - 1) throw this.ragged(what);
-        for (let k = 0; k < item.length; k += 1) flat.push(item[k]);
-        return;
-      }
-      for (const element of item) walk(element, depth + 1);
-    };
-    walk(value, 0);
-    return this.push(Float64Array.from(flat), shape);
-  }
-
-  /** The error of nested arrays which are not of one shape. */
-  ragged(what) {
-    return new TypeError(`${this.name}(): the nested arrays of ${what} are not of one shape`);
-  }
-
-  /** A double alone; a boolean is 1 or 0, as `float` of python converts it. */
-  number(value, what) {
-    if (typeof value !== "number" && typeof value !== "boolean") {
-      throw new TypeError(`${this.name}(): ${what} is a number`);
-    }
-    return this.push(Float64Array.of(Number(value)), []);
-  }
-
-  /** Adds values of a shape: their `{at, shape}`. */
-  push(values, shape) {
-    const at = this.length;
-    this.chunks.push(values);
-    this.length += values.length;
-    return { at, shape };
-  }
-
-  /** An integer as its digits, of `i64` (`u64` of a seed). */
-  integer(value, what, max = I64[1]) {
-    let big;
-    if (typeof value === "bigint") {
-      big = value;
-    } else if (Number.isSafeInteger(value)) {
-      big = BigInt(value);
-    } else {
-      throw new TypeError(`${this.name}(): ${what} is an integer`);
-    }
-    if (big < I64[0] || big > max) {
-      throw new RangeError(`${this.name}(): ${what} ${big} is past the integers it takes`);
-    }
-    return big.toString();
-  }
-
-  /** The bytes of the values, the little-endian bytes of their doubles. */
-  bytes() {
-    const values = new Float64Array(this.length);
-    let at = 0;
-    for (const chunk of this.chunks) {
-      values.set(chunk, at);
-      at += chunk.length;
-    }
-    if (!LITTLE_ENDIAN) {
-      const view = new DataView(values.buffer);
-      for (let k = 0; k < values.length; k += 1) view.setFloat64(8 * k, values[k], true);
-    }
-    return new Uint8Array(values.buffer);
-  }
-}
-
-/** The JSON of an argument of a kind, its doubles added to the request. */
-const KINDS = {
-  /** numbers of any shape */
-  array: (request, value, what) => request.doubles(value, what),
+/** The kinds of the arguments of the statistics besides the ones of `calls.mjs`. */
+const STATS_KINDS = {
   /** booleans of any shape, `np.asarray(values, dtype=bool)`: a number is true unless 0 */
   booleans: (request, value, what) => request.doubles(value, what),
-  number: (request, value, what) => request.number(value, what),
-  integer: (request, value, what) => request.integer(value, what),
-  seed: (request, value, what) => request.integer(value, what, U64_MAX),
-  boolean: (request, value, what) => {
-    if (typeof value !== "boolean") throw new TypeError(`${request.name}(): ${what} is a boolean`);
-    return value;
-  },
   /** a name (a scale, a design, a side): python refuses another value with its message */
   name: (request, value) => value,
   /** the names of the scales of the parameters */
@@ -188,10 +65,6 @@ const KINDS = {
   strings: (request, value, what) => Array.from(iterable(request, value, what), String),
   /** the pids of a precision, which its error names */
   pids: (request, value, what) => Array.from(iterable(request, value, what)),
-  text: (request, value, what) => {
-    if (typeof value !== "string") throw new TypeError(`${request.name}(): ${what} is a string`);
-    return value;
-  },
   /** a marginal of a covariance, `[family, mean, sd]` */
   marginal: (request, value, what) => {
     const items = Array.from(iterable(request, value, what));
@@ -293,121 +166,6 @@ const FUNCTIONS = {
   gamma: [["x:array"]],
 };
 
-/** Whether a value is an object of options: a plain object. */
-function isOptions(value) {
-  return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
-}
-
-/** The calls of the statistics of one instance of `compiler.wasm`. */
-class Interface {
-  constructor(compiler) {
-    const exports = compiler?.exports;
-    const missing = STATS_EXPORTS.filter((name) => exports?.[name] === undefined);
-    if (missing.length > 0) {
-      throw new Error(
-        `compiler.wasm does not export ${missing.join(", ")}: it is built without the feature stats`,
-      );
-    }
-    this.exports = exports;
-  }
-
-  /** Runs `stats_call` of a request: the decoded answer, or the error thrown. */
-  call(request, json) {
-    const text = new TextEncoder().encode(JSON.stringify(json));
-    const bytes = request.bytes();
-    // every buffer of the call is freed whatever happens, the words read little-endian
-    const { status, answer, doubles } = withBuffers(this.exports, "compiler.wasm", (buffers) => {
-      const input = buffers.put(text);
-      const values = buffers.put(bytes);
-      const out = buffers.allocate(16);
-      const status = this.exports.stats_call(...input, ...values, out);
-      const [answer, doubles] = buffers.results(out, 2);
-      return { status, answer, doubles };
-    });
-    const parsed = JSON.parse(new TextDecoder().decode(answer));
-    if (status !== 1) {
-      if (parsed.kind === "TypeError") throw new TypeError(parsed.message);
-      throw new StatsError(parsed.kind, parsed.message);
-    }
-    return decode(parsed, toDoubles(doubles));
-  }
-
-  /** The function of python `name` as a function of JavaScript. */
-  function(name, [positional, options = {}]) {
-    const parameters = positional.map((parameter) => parameter.split(":"));
-    const jsName = camel(name);
-    const fn = (...args) => {
-      const request = new Request(jsName);
-      let given = {};
-      if (args.length === parameters.length + 1 && (isOptions(args.at(-1)) || args.at(-1) === undefined)) {
-        given = args.pop() ?? {};
-      }
-      if (args.length !== parameters.length) {
-        throw new TypeError(
-          `${jsName}() takes ${parameters.length} arguments and an object of options, not ${args.length} arguments`,
-        );
-      }
-      const json = { function: name };
-      parameters.forEach(([parameter, kind], k) => {
-        json[parameter] = KINDS[kind](request, args[k], parameter);
-      });
-      const unknown = Object.keys(given).filter((key) => !Object.hasOwn(options, key));
-      if (unknown.length > 0) throw new TypeError(`${jsName}(): unknown options ${unknown.join(", ")}`);
-      for (const [option, spec] of Object.entries(options)) {
-        const required = spec.endsWith("!");
-        const kind = required ? spec.slice(0, -1) : spec;
-        const value = given[option];
-        if (value === undefined || value === null) {
-          if (required) throw new TypeError(`${jsName}() needs the option ${option}`);
-          continue;
-        }
-        json[snake(option)] = KINDS[kind](request, value, option);
-      }
-      return this.call(request, json);
-    };
-    Object.defineProperty(fn, "name", { value: jsName });
-    return fn;
-  }
-}
-
-/** The doubles of the little-endian bytes of an answer. */
-function toDoubles(bytes) {
-  if (LITTLE_ENDIAN) return new Float64Array(bytes.buffer, bytes.byteOffset, bytes.length / 8);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-  return Float64Array.from({ length: bytes.length / 8 }, (_, k) => view.getFloat64(8 * k, true));
-}
-
-/** Whether a value of an answer is an array of its doubles, `{at, shape}`. */
-function isDoubles(value) {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    Object.keys(value).length === 2 &&
-    typeof value.at === "number" &&
-    Array.isArray(value.shape)
-  );
-}
-
-/** An array of the doubles of an answer: a number, a `Float64Array` or nested rows. */
-function shaped(values, at, shape) {
-  if (shape.length === 0) return values[at];
-  if (shape.length === 1) return values.slice(at, at + shape[0]);
-  const [rows, ...rest] = shape;
-  const size = rest.reduce((product, n) => product * n, 1);
-  return Array.from({ length: rows }, (_, i) => shaped(values, at + i * size, rest));
-}
-
-/** The value of an answer of JavaScript: its arrays of doubles, its keys in camelCase. */
-function decode(value, values) {
-  if (Array.isArray(value)) return value.map((item) => decode(item, values));
-  if (isDoubles(value)) return shaped(values, value.at, value.shape);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [camel(key), decode(item, values)]));
-  }
-  return value;
-}
-
 /**
  * The statistics of a compiler: every function of `sbmlsim_core.stats` of python by its name in
  * camelCase and its constants by their names (`EPS`, `MARGIN`, `MIXTURE`, ...).
@@ -418,11 +176,16 @@ function decode(value, values) {
  */
 export function createStats({ compiler } = {}) {
   if (!compiler) throw new TypeError("createStats needs the compiler of createCompiler");
-  const api = new Interface(compiler);
-  const stats = {};
-  for (const [name, spec] of Object.entries(FUNCTIONS)) stats[camel(name)] = api.function(name, spec);
-  const constants = api.call(new Request("constants"), { function: "constants" });
+  const stats = createCalls({
+    compiler,
+    call: "stats_call",
+    feature: "stats",
+    ErrorClass: StatsError,
+    functions: FUNCTIONS,
+    kinds: STATS_KINDS,
+    bigints: false,
+  });
   // `MIXTURE` is a tuple of python, which cannot change
-  Object.assign(stats, constants, { MIXTURE: Object.freeze(constants.MIXTURE) });
+  stats.MIXTURE = Object.freeze(stats.MIXTURE);
   return Object.freeze(stats);
 }
