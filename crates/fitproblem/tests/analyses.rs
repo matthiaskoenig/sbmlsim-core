@@ -7,11 +7,13 @@
 //!
 //! The profile of `KI__HCTZEX_k` of `hctz_pk` fits `Ka_dis_hctz` and `GU__HCTZABS_k` again at
 //! every point, which end on the ridge of their product, where a fit ends depends on the noise of
-//! its steps: sbmlsim's own profiles from the parameter set moved by `1e-13` to `1e-9` end up to
-//! 6 % apart in `Ka_dis_hctz` (`testdata/fit/analyses/hctz_pk_profile_nudged.json`, written by sbmlsim's
-//! `scripts/analysis_oracles.py`, 19 profiles). The values of the parameters at a point are held
-//! to the envelope of those profiles, widened by half its width, for what a sample of the noise
-//! does not reach, and at least by `1e-3` of their field; everything else of the profile, its
+//! its steps: sbmlsim's own profiles from the parameter set moved by `1e-13` to `1e-9` end up
+//! about 6 % apart in `Ka_dis_hctz` (`testdata/fit/analyses/hctz_pk_profile_nudged.json`,
+//! written by sbmlsim's `scripts/analysis_oracles.py`, 75 profiles). The values of the
+//! parameters at a point are held to the envelope of those profiles widened by `1e-3` of their
+//! field, the rule of the profile: of the 45 values of the path 3 lie outside the envelope
+//! itself (by at most 7.9e-4 of the field) and none outside it widened by `1e-3`; everything
+//! else of the profile, its
 //! costs, the held parameter and the interval, to the rule of the record.
 //!
 //! The predictive checks of `testdata/fit/analyses/predictive_check.json`, sbmlsim's `predictive_check` of
@@ -212,9 +214,10 @@ fn on_the_ridge(paths: &Value) -> Vec<String> {
             }
             let low = of.iter().copied().fold(f64::INFINITY, f64::min);
             let high = of.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            // the envelope of a sample of the noise of the steps, widened by half its width
-            // for what the sample did not reach, and by the rule of the profile
-            let margin = (PROFILE_TOLERANCE * scale).max(0.5 * (high - low));
+            // the envelope of the 75 profiles of sbmlsim, widened by the rule of the profile:
+            // 3 of the 45 values lie outside the envelope itself, by at most 7.9e-4 of the
+            // field, and none outside it widened by `1e-3`
+            let margin = PROFILE_TOLERANCE * scale;
             if *value < low - margin || *value > high + margin {
                 found.push(format!(
                     "hctz_pk.paths[{i}][{j}]: {value} outside of [{low}, {high}] of sbmlsim's \
