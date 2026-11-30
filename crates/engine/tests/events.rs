@@ -391,6 +391,37 @@ fn events_in_a_cycle_stop_at_the_limit() {
 }
 
 #[test]
+fn events_in_a_cycle_which_a_change_triggers_are_refused() {
+    // sbmlsim-core#221: the executor of roadrunner of sbmlsim 0.59 stopped such a cycle after
+    // 100 executions of one event, warned and went on in the state the cap left (which of the
+    // two assignments came last, a count of 200), while roadrunner itself refused the same cycle
+    // when the integration triggered it (`MAX_EVENT_CASCADE`): the engine refuses both, with
+    // the flag of the limit at the time of the change
+    let mut up = TestEvent::new("up", |_, _, p| p[1] > 0.5 && p[0] < 0.5, vec![]);
+    up.initial_value = false;
+    up.assignments = vec![(X, |_, _, _| 1.0)];
+    let mut down = TestEvent::new("down", |_, _, p| p[1] > 0.5 && p[0] > 0.5, vec![]);
+    down.initial_value = false;
+    down.assignments = vec![(X, |_, _, _| 0.0)];
+    let model = ramp(vec![up, down]);
+    for output in [Output::Times(vec![0.0, 5.0, 10.0]), Output::IntegratorSteps] {
+        let mut req = request(0.0, 10.0, output, 1);
+        req.changes = vec![sbmlsim_abi::Change {
+            time: 5.0,
+            values: vec![("n".to_string(), 1.0)],
+            increments: vec![],
+            forms: vec![],
+        }];
+        match simulate(&model, &model.description(), &req) {
+            Err(EngineError::Integration { flag, time, .. }) => {
+                assert_eq!((flag, time), (EVENT_LIMIT_FLAG, 5.0));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
 fn a_description_of_other_sizes_is_refused() {
     let model = ramp(vec![after_one()]);
     let mut desc = model.description();
