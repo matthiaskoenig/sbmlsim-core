@@ -13,6 +13,7 @@ default = []
 filesystem = []
 
 [dependencies]
+sbmlsim-structural = { path = "../structural" }
 sbmlsim-document = { path = "../document" }
 sbmlsim-reader = { path = "../reader" }
 indexmap = { version = "2", features = ["serde"] }

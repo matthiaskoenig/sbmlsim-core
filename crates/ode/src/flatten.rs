@@ -145,12 +145,9 @@ struct Flatten<'a> {
 impl<'a> Flatten<'a> {
     fn new(
         document: &'a Document,
+        model: &'a Model,
         context: Option<(&dyn ModelResolver<'a>, usize)>,
     ) -> Result<Self, String> {
-        let model = document
-            .model
-            .as_ref()
-            .ok_or("The SBML document has no model.")?;
         let definitions: HashMap<_, _> = document
             .models()
             .filter_map(|m| m.element.id.as_deref().map(|id| (id, m)))
@@ -706,7 +703,21 @@ pub fn flatten<'a>(
     if let Some(error) = external_error(document, context) {
         return Err(error);
     }
-    let mut expanded = Flatten::new(document, context)?;
+    let model = document
+        .model
+        .as_ref()
+        .ok_or("The SBML document has no model.")?;
+    flatten_model(document, model, context)
+}
+
+/// Flatten one explicit root model within its original document and confined source context.
+/// Only reached submodels are resolved, so unrelated external definitions do not block it.
+pub fn flatten_model<'a>(
+    document: &'a Document,
+    model: &'a Model,
+    context: Option<(&dyn ModelResolver<'a>, usize)>,
+) -> Result<Model, String> {
+    let mut expanded = Flatten::new(document, model, context)?;
     expanded.aliases()?;
     let mut models = (0..expanded.instances.len()).map(|i| expanded.model(i));
     let Some(mut model) = models.next() else {

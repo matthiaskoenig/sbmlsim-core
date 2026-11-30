@@ -5,6 +5,7 @@ members = [
     "crates/document",
     "crates/reader",
     "crates/ode",
+    "crates/structural",
     "crates/mathlib",
     "crates/sbml",
     "crates/ir",

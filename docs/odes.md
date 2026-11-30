@@ -85,7 +85,11 @@ kinetic parameters, assignment and rate rules, functions and simultaneous event
 assignments share one resolved plan across targets. Generated event drivers retain
 trigger-time values, delays, priorities and compartment-size conversion.
 
-Documents report unsupported constructs with the equations. Executable exports
+Math and document exports retain algebraic residuals as `0 = f(...)` and complete
+`delay(expression, duration)` calls. Algebraic structural matching prevents inferred
+dilution equations from redetermining constrained species; algebraic compartment
+sizes retain their symbolic derivatives in concentration balances. Other unsupported
+constructs remain diagnostic entries alongside the equations. Executable exports
 refuse constructs their generated solver cannot implement, including algebraic
 rules and delay functions. This export layer does not change the existing
 `model/2` simulation compiler or its amount-state convention.

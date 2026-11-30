@@ -2776,6 +2776,7 @@ dependencies = [
  "sbmlsim-abi",
  "sbmlsim-mathlib",
  "sbmlsim-sbml",
+ "sbmlsim-structural",
  "sbmlsim-units",
  "thiserror 2.0.21",
 ]
@@ -2799,6 +2800,7 @@ dependencies = [
  "roxmltree 0.21.2",
  "sbmlsim-document",
  "sbmlsim-reader",
+ "sbmlsim-structural",
  "serde",
  "serde_json",
 ]
@@ -2942,6 +2944,10 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "sbmlsim-structural"
+version = "0.51.0"
 
 [[package]]
 name = "sbmlsim-thin"

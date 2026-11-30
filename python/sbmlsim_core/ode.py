@@ -177,7 +177,8 @@ class OdeSystem:
         """Return linked LaTeX equations using opaque identifiers supplied by the caller.
 
         ``links`` contains ``symbols`` by SId, ``locals`` with reaction/index/link,
-        and ``metadata`` with kind/metaid/link. No report object model is required.
+        ``rules`` with index/link for an authored model, and ``metadata`` with
+        kind/metaid/link. No report object model is required.
         """
         return json.loads(self._native.typeset_json(json.dumps(links or {})))
 

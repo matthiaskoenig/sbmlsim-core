@@ -18,6 +18,7 @@ fn role(role: Role) -> &'static str {
     match role {
         Role::Constant => "constant",
         Role::Assigned => "assigned",
+        Role::Algebraic => "algebraic",
         Role::State => "state",
     }
 }

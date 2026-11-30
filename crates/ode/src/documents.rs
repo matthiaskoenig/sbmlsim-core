@@ -403,6 +403,7 @@ pub(super) fn build(
     let unsupported = analysis
         .unsupported
         .iter()
+        .filter(|(kind, _)| !matches!(kind.as_str(), "algebraic rule" | "delay"))
         .map(|(kind, sid)| {
             if !sid
                 .chars()
@@ -428,6 +429,6 @@ pub(super) fn build(
     })
     .collect::<Vec<_>>();
     Ok(
-        json!({"model":{"title":title,"plain_title":plain_title,"id":sid.map(|s|ctx.code(s)),"level":document.level,"version":document.version,"source":options.source.as_deref().map(|s|ctx.breakable(s)),"generator":env!("CARGO_PKG_VERSION"),"notes":notes(model.element.notes.as_deref()).iter().map(|n|ctx.text(n)).collect::<Vec<_>>()},"units":units,"compartments":compartments,"species":species,"parameters":parameters,"functions":functions,"initial":system["initial"],"assignments":system["assignments"],"reactions":reactions,"odes":system["odes"],"events":events,"unsupported":unsupported,"dilution":analysis.odes.iter().any(|o|o.size_rate.is_some()),"options":{"standalone":options.standalone,"symbols":options.symbols}}),
+        json!({"model":{"title":title,"plain_title":plain_title,"id":sid.map(|s|ctx.code(s)),"level":document.level,"version":document.version,"source":options.source.as_deref().map(|s|ctx.breakable(s)),"generator":env!("CARGO_PKG_VERSION"),"notes":notes(model.element.notes.as_deref()).iter().map(|n|ctx.text(n)).collect::<Vec<_>>()},"units":units,"compartments":compartments,"species":species,"parameters":parameters,"functions":functions,"initial":system["initial"],"assignments":system["assignments"],"reactions":reactions,"odes":system["odes"],"algebraic":system["algebraic"],"events":events,"unsupported":unsupported,"dilution":analysis.odes.iter().any(|o|o.size_rate.is_some()),"options":{"standalone":options.standalone,"symbols":options.symbols}}),
     )
 }

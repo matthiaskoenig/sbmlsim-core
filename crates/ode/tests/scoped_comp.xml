@@ -1,0 +1,14 @@
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="2" comp:required="true">
+ <model id="parent" name="Composition parent">
+  <listOfParameters><parameter id="p" value="99" constant="false"/><parameter id="clock_scale" value="2" constant="true"/></listOfParameters>
+  <listOfRules><rateRule variable="p"><math xmlns="http://www.w3.org/1998/Math/MathML"><cn>99</cn></math></rateRule></listOfRules>
+  <comp:listOfSubmodels><comp:submodel comp:id="instance_a" comp:modelRef="standard_decay" comp:timeConversionFactor="clock_scale"/><comp:submodel comp:id="instance_b" comp:modelRef="standard_decay"/></comp:listOfSubmodels>
+ </model>
+ <comp:listOfModelDefinitions>
+  <comp:modelDefinition id="standard_decay" name="Standard decay definition">
+   <listOfParameters><parameter id="x" value="2" constant="false"/></listOfParameters>
+   <listOfRules><rateRule variable="x"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><minus/><ci>x</ci></apply></math></rateRule></listOfRules>
+  </comp:modelDefinition>
+  <comp:modelDefinition id="standard_nested" name="Nested definition"><comp:listOfSubmodels><comp:submodel comp:id="nested_child" comp:modelRef="standard_decay"/></comp:listOfSubmodels></comp:modelDefinition>
+ </comp:listOfModelDefinitions>
+</sbml>
