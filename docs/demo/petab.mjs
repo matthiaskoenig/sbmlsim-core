@@ -29,6 +29,7 @@
 // engine of the page, on the workers of a pool next to each other, and tells their results.
 // The optimizer and its evaluations are the ones of `sbmlsim-core petab --fit`.
 
+import { encodeResults } from "./calls.mjs";
 import { withBuffers } from "./compile.mjs";
 import { EngineError } from "./loader.mjs";
 
@@ -294,7 +295,8 @@ class PetabProblem {
    * @param {number} [options.costTolerance] the relative tolerance of the cost (`ftol`); each
    *   of the three tolerances is (since 0.41.0) the relative tolerance of the integrator of the
    *   problem, at least `1e-8`, when it is not given, so a fit stops at the noise of its
-   *   simulations (`RelativeCostTolerance`, `RelativeParamTolerance`) instead of chasing it
+   *   simulations (`RelativeCostTolerance`, `RelativeParamTolerance`,
+   *   `RelativeCostAndParamTolerance`) instead of chasing it
    * @param {number} [options.maxSeconds] the time the fits may take, measured by the page,
    *   after which they stop at the best point they reached
    * @param {AbortSignal} [options.signal] stops the fits at their next step, with the best
@@ -302,8 +304,10 @@ class PetabProblem {
    * @param {(step: {start: number, step: number, simulations: number, seconds: number}) => void} [options.onStep]
    *   called after the simulations of every step of every fit
    * @returns {Promise<{x: Float64Array, objective: number, cost: number, iterations: number,
-   *   evaluations: number, jacobians: number, status: string, simulations: number,
-   *   seconds: number, start: Float64Array, runs: object[]}>} the best fit, the one of the
+   *   evaluations: number, jacobians: number, status: string, polishStatus: string|null,
+   *   simulations: number, seconds: number, start: Float64Array, runs: object[]}>} the best
+   *   fit (`status` one name of the optimizer, of an evolution the one of its population,
+   *   `polishStatus` the status of its polish), the one of the
    *   lowest `objective` (the negative log posterior, the negative log-likelihood of a problem
    *   without priors), and every fit as `runs`, in the order of the starts
    */
@@ -399,6 +403,7 @@ class PetabProblem {
           evaluations: done.evaluations,
           jacobians: done.jacobians,
           status: done.status,
+          polishStatus: done.polish_status ?? null,
           simulations,
           start: Float64Array.from(start),
         };
@@ -422,39 +427,6 @@ class PetabProblem {
     this.api.exports.petab_close(this.handle);
     this.engine.close();
   }
-}
-
-/** Whether this host stores numbers little-endian, as WebAssembly does. */
-const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
-
-/**
- * The results of simulations as `compiler.wasm` reads them: the shape of every table, or its
- * error and the kind of the error, as JSON and the values of the tables one after the other
- * as the little-endian bytes of their doubles.
- */
-function encodeResults(simulated) {
-  let n = 0;
-  const results = simulated.map((result) => {
-    if (result.error !== undefined) {
-      return result.kind === undefined ? { error: String(result.error) } : { error: String(result.error), kind: result.kind };
-    }
-    n += result.values.length;
-    return { columns: result.columns, n_rows: result.nRows };
-  });
-  const values = new Float64Array(n);
-  let at = 0;
-  for (const result of simulated) {
-    if (result.error === undefined) {
-      values.set(result.values, at);
-      at += result.values.length;
-    }
-  }
-  const bytes = new Uint8Array(values.buffer);
-  if (!LITTLE_ENDIAN) {
-    const view = new DataView(values.buffer);
-    for (let k = 0; k < values.length; k += 1) view.setFloat64(8 * k, values[k], true);
-  }
-  return { results, bytes };
 }
 
 /** The settings of `sbmlsim_fit::Settings` from the options of `fit`. */
