@@ -138,8 +138,12 @@ The curves:
 The cost of a point of the search space is half the sum of the squares of its residuals, and a
 residual is `(simulated - measured) / noise * sqrt(weight)`. A condition whose integration
 fails scores every residual of its curves at 1e3 instead, which is finite and large, so an
-optimizer walks away from a region it cannot integrate instead of ending the fit; a condition
-which cannot be simulated at the start of the fit is an error of the request.
+optimizer walks away from a region it cannot integrate instead of ending the fit. The same holds
+at the start values of the parameters, which the fit simulates once to resolve its curves
+against the columns and the output times of every condition: a condition whose integration
+fails there has its curves resolved against the table of every evaluation instead, so a fit
+whose starts do not integrate is built and its runs go on; a refusal of the engine at the start
+(an invalid request, an unsupported model) is an error of the request.
 
 ### The reduction of a curve
 

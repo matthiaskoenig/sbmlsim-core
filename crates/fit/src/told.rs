@@ -172,12 +172,22 @@ impl Telling {
         if let Some(opening) = self.opening.take() {
             let mut tables = Vec::with_capacity(results.len());
             for (simulation, result) in asked.iter().zip(results) {
-                tables.push(result.map_err(|err| FitError::Condition {
-                    at: simulation.condition,
-                    message: format!("cannot be simulated at the start of the analysis: {err}"),
-                })?);
+                tables.push(match result {
+                    Ok(table) => Some(table),
+                    // a start which does not integrate is a point of the analysis where the
+                    // evaluation fails, see `Opening::resolve_at`
+                    Err(EngineError::Integration { .. }) => None,
+                    Err(err) => {
+                        return Err(FitError::Condition {
+                            at: simulation.condition,
+                            message: format!(
+                                "cannot be simulated at the start of the analysis: {err}"
+                            ),
+                        });
+                    }
+                });
             }
-            self.problem = Some(opening.resolve(&tables)?);
+            self.problem = Some(opening.resolve_at(&tables)?);
             return Ok(());
         }
         let Some(problem) = &self.problem else {

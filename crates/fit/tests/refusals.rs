@@ -8,8 +8,8 @@
 
 use sbmlsim_abi::{Output, SimulationRequest};
 use sbmlsim_fit::{
-    Correlation, Curve, Definition, FAILED_RESIDUAL, FitError, Parameter, Prior, PriorKind,
-    Problem, Scale,
+    Correlation, Curve, Definition, FAILED_RESIDUAL, FitError, JacobianChoice, Parameter, Prior,
+    PriorKind, Problem, Scale, Settings,
 };
 
 #[path = "support/fixture.rs"]
@@ -481,21 +481,85 @@ fn a_condition_whose_integration_fails_has_the_residuals_of_a_failure() {
     );
 }
 
-#[test]
-fn a_condition_which_does_not_integrate_at_the_start_is_refused() {
-    // one step of the integrator reaches no output time at all
+/// The fit of the decay of 60 steps of the integrator at most, which reach the end of the
+/// condition at k = 0.5 and not at k = 2, starting at `start`.
+fn tight(start: f64, jacobian: JacobianChoice) -> Definition {
     let mut request = request();
-    request.settings.maximum_num_steps = 1;
-
-    let refusal = refusal(Definition {
+    request.settings.maximum_num_steps = 60;
+    Definition {
+        jacobian,
+        parameters: vec![Parameter {
+            start,
+            ..parameter()
+        }],
         conditions: vec![request.into()],
         ..definition()
-    });
+    }
+}
 
-    assert!(
-        refusal.starts_with("the condition 0 cannot be simulated at the start of the fit:"),
-        "{refusal}"
-    );
+#[test]
+fn a_condition_which_does_not_integrate_at_the_start_fails_its_evaluation_there() {
+    // sbmlsim did not simulate the start values of the parameters before a fit: a start which
+    // does not integrate is a point of the search the fit may not take, and the curves are
+    // read off the table of every evaluation, as off the one at the start of a fit which
+    // integrates there
+    for jacobian in [
+        JacobianChoice::DifferenceQuotient,
+        JacobianChoice::Sensitivities,
+    ] {
+        let failing = Problem::new(tight(2.0, jacobian), model(), 2).unwrap();
+        let resolved = Problem::new(tight(0.5, jacobian), model(), 2).unwrap();
+
+        assert_eq!(
+            failing.residuals(&failing.start()).unwrap(),
+            vec![FAILED_RESIDUAL; 3]
+        );
+        for x in [[0.5], [0.3], [1.0]] {
+            assert_eq!(
+                failing.residuals(&x).unwrap(),
+                resolved.residuals(&x).unwrap(),
+                "{jacobian:?} at {x:?}"
+            );
+            assert_eq!(
+                failing.jacobian(&x).unwrap(),
+                resolved.jacobian(&x).unwrap(),
+                "{jacobian:?} at {x:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_fit_which_starts_where_a_condition_does_not_integrate_goes_on() {
+    let failing = Problem::new(tight(2.0, JacobianChoice::DifferenceQuotient), model(), 2).unwrap();
+
+    let resolved =
+        Problem::new(tight(0.5, JacobianChoice::DifferenceQuotient), model(), 2).unwrap();
+
+    // a run of another start fits as the one of a fit which starts where it integrates
+    let fit = failing.optimize_from(&Settings::default(), &[0.4]).unwrap();
+    let want = resolved
+        .optimize_from(&Settings::default(), &[0.4])
+        .unwrap();
+
+    assert!(fit.cost < FAILED_RESIDUAL, "{fit:?}");
+    assert_eq!(fit.values, want.values);
+    assert_eq!(fit.cost, want.cost);
+}
+
+#[test]
+fn a_curve_of_a_condition_which_does_not_integrate_at_the_start_is_checked_at_an_evaluation() {
+    // the column a curve reads is known from the table of its condition only, so the curve of
+    // a condition without a table at the start is refused where an evaluation reads it
+    let mut definition = tight(2.0, JacobianChoice::DifferenceQuotient);
+    definition.curves[0].column = "z".to_string();
+    let failing = Problem::new(definition.clone(), model(), 2).unwrap();
+    definition.parameters[0].start = 0.5;
+
+    let err = failing.residuals(&[0.5]).unwrap_err().to_string();
+
+    assert!(err.contains("the curve 0 reads the column 'z'"), "{err}");
+    assert!(refusal(definition).starts_with("the curve 0 reads the column 'z'"));
 }
 
 #[test]

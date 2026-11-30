@@ -504,3 +504,36 @@ fn a_dimension_of_a_condition_the_fit_has_not_is_refused() {
         "{refusal}"
     );
 }
+
+#[test]
+fn a_curve_over_a_dimension_reads_a_point_which_does_not_integrate_at_the_start() {
+    // 60 steps of the integrator reach the end of a point at k = 0.5 and not at k = 2: the
+    // points are resolved against the tables of every evaluation, which read as the ones of a
+    // fit which starts where they integrate
+    let tight = |start: f64| {
+        let mut definition = definition(start, JacobianChoice::Sensitivities);
+        for condition in &mut definition.conditions {
+            condition.request.settings.maximum_num_steps = 60;
+        }
+        problem(definition)
+    };
+    let failing = tight(2.0);
+    let resolved = tight(0.5);
+
+    assert!(
+        failing
+            .residuals(&failing.start())
+            .unwrap()
+            .contains(&sbmlsim_fit::FAILED_RESIDUAL)
+    );
+    for x in [f64::log10(0.5), -0.3] {
+        assert_eq!(
+            failing.residuals(&[x]).unwrap(),
+            resolved.residuals(&[x]).unwrap()
+        );
+        assert_eq!(
+            failing.jacobian(&[x]).unwrap(),
+            resolved.jacobian(&[x]).unwrap()
+        );
+    }
+}
