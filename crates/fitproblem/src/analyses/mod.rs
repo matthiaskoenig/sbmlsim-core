@@ -814,6 +814,8 @@ pub(crate) fn predictions_request(
         curve.values = vec![0.0; n];
         curve.noise = Some(vec![1.0; n]);
         curve.weight = 1.0;
+        // the rows are the predictions, whatever the sign of the residuals of the curve
+        curve.negated = false;
         curve.likelihood = None;
         curve.baseline = baseline && curve.baseline;
     }

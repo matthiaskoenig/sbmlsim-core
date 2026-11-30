@@ -76,6 +76,7 @@ fn definition(jacobian: JacobianChoice) -> Definition {
             values,
             noise: None,
             weight: 1.0,
+            negated: false,
             after_change: None,
             likelihood: None,
             reduction: None,

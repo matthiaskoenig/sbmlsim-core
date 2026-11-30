@@ -192,5 +192,5 @@ fn answers() -> String {
 #[test]
 fn the_analyses_give_the_same_bits_on_every_target() {
     let text = answers();
-    assert_eq!(fnv(&text), 0xfa8d_e673_6345_020d, "{text}");
+    assert_eq!(fnv(&text), 0x14dc_df85_46fd_321c, "{text}");
 }

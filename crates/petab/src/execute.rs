@@ -288,6 +288,7 @@ impl Plan {
                     values: Vec::new(),
                     noise: noise_column.is_none().then(Vec::new),
                     weight: 1.0,
+                    negated: false,
                     after_change: Some(Vec::new()),
                     likelihood: Some(Likelihood {
                         distribution: noise_kind(m.distribution),

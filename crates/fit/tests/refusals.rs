@@ -8,8 +8,8 @@
 
 use sbmlsim_abi::{Output, SimulationRequest};
 use sbmlsim_fit::{
-    Correlation, Curve, Definition, FAILED_RESIDUAL, FitError, Parameter, Prior, PriorKind,
-    Problem, Scale,
+    Correlation, Curve, Definition, FAILED_RESIDUAL, FitError, JacobianChoice, Likelihood,
+    NoiseKind, Parameter, Prior, PriorKind, Problem, Scale, Settings,
 };
 
 #[path = "support/fixture.rs"]
@@ -37,6 +37,7 @@ fn curve() -> Curve {
         values: vec![1.0, 0.6, 0.4],
         noise: None,
         weight: 1.0,
+        negated: false,
         after_change: None,
         likelihood: None,
         reduction: None,
@@ -379,6 +380,7 @@ fn a_curve_which_does_not_fit_its_condition_is_refused() {
             "has the weight 0, which is not positive and finite",
             Curve {
                 weight: 0.0,
+                negated: false,
                 ..curve()
             },
         ),
@@ -430,6 +432,7 @@ fn the_residuals_of_a_curve_are_weighted_by_its_noise() {
             curves: vec![Curve {
                 noise: Some(vec![0.5, 0.25, 2.0]),
                 weight: 3.0,
+                negated: false,
                 ..curve()
             }],
             ..definition()
@@ -481,21 +484,85 @@ fn a_condition_whose_integration_fails_has_the_residuals_of_a_failure() {
     );
 }
 
-#[test]
-fn a_condition_which_does_not_integrate_at_the_start_is_refused() {
-    // one step of the integrator reaches no output time at all
+/// The fit of the decay of 60 steps of the integrator at most, which reach the end of the
+/// condition at k = 0.5 and not at k = 2, starting at `start`.
+fn tight(start: f64, jacobian: JacobianChoice) -> Definition {
     let mut request = request();
-    request.settings.maximum_num_steps = 1;
-
-    let refusal = refusal(Definition {
+    request.settings.maximum_num_steps = 60;
+    Definition {
+        jacobian,
+        parameters: vec![Parameter {
+            start,
+            ..parameter()
+        }],
         conditions: vec![request.into()],
         ..definition()
-    });
+    }
+}
 
-    assert!(
-        refusal.starts_with("the condition 0 cannot be simulated at the start of the fit:"),
-        "{refusal}"
-    );
+#[test]
+fn a_condition_which_does_not_integrate_at_the_start_fails_its_evaluation_there() {
+    // sbmlsim did not simulate the start values of the parameters before a fit: a start which
+    // does not integrate is a point of the search the fit may not take, and the curves are
+    // read off the table of every evaluation, as off the one at the start of a fit which
+    // integrates there
+    for jacobian in [
+        JacobianChoice::DifferenceQuotient,
+        JacobianChoice::Sensitivities,
+    ] {
+        let failing = Problem::new(tight(2.0, jacobian), model(), 2).unwrap();
+        let resolved = Problem::new(tight(0.5, jacobian), model(), 2).unwrap();
+
+        assert_eq!(
+            failing.residuals(&failing.start()).unwrap(),
+            vec![FAILED_RESIDUAL; 3]
+        );
+        for x in [[0.5], [0.3], [1.0]] {
+            assert_eq!(
+                failing.residuals(&x).unwrap(),
+                resolved.residuals(&x).unwrap(),
+                "{jacobian:?} at {x:?}"
+            );
+            assert_eq!(
+                failing.jacobian(&x).unwrap(),
+                resolved.jacobian(&x).unwrap(),
+                "{jacobian:?} at {x:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_fit_which_starts_where_a_condition_does_not_integrate_goes_on() {
+    let failing = Problem::new(tight(2.0, JacobianChoice::DifferenceQuotient), model(), 2).unwrap();
+
+    let resolved =
+        Problem::new(tight(0.5, JacobianChoice::DifferenceQuotient), model(), 2).unwrap();
+
+    // a run of another start fits as the one of a fit which starts where it integrates
+    let fit = failing.optimize_from(&Settings::default(), &[0.4]).unwrap();
+    let want = resolved
+        .optimize_from(&Settings::default(), &[0.4])
+        .unwrap();
+
+    assert!(fit.cost < FAILED_RESIDUAL, "{fit:?}");
+    assert_eq!(fit.values, want.values);
+    assert_eq!(fit.cost, want.cost);
+}
+
+#[test]
+fn a_curve_of_a_condition_which_does_not_integrate_at_the_start_is_checked_at_an_evaluation() {
+    // the column a curve reads is known from the table of its condition only, so the curve of
+    // a condition without a table at the start is refused where an evaluation reads it
+    let mut definition = tight(2.0, JacobianChoice::DifferenceQuotient);
+    definition.curves[0].column = "z".to_string();
+    let failing = Problem::new(definition.clone(), model(), 2).unwrap();
+    definition.parameters[0].start = 0.5;
+
+    let err = failing.residuals(&[0.5]).unwrap_err().to_string();
+
+    assert!(err.contains("the curve 0 reads the column 'z'"), "{err}");
+    assert!(refusal(definition).starts_with("the curve 0 reads the column 'z'"));
 }
 
 #[test]
@@ -623,4 +690,56 @@ fn a_curve_to_its_baseline_of_a_likelihood_is_refused() {
         ..definition()
     });
     assert!(message.contains("a baseline and a likelihood"), "{message}");
+}
+
+#[test]
+fn a_negated_curve_has_the_residuals_and_the_jacobian_of_the_other_sign() {
+    // sbmlsim's normalized residual of data of a negative mean, `(f - y) / mean * sqrt(w)`, is
+    // the curve of the noise `|mean| / sqrt(w)` negated; a measurement of an infinite noise
+    // carries no information and has the residual `0.0`, never `-0.0`
+    for jacobian in [
+        JacobianChoice::DifferenceQuotient,
+        JacobianChoice::Sensitivities,
+    ] {
+        let of = |negated: bool| {
+            let mut definition = Definition {
+                jacobian,
+                ..definition()
+            };
+            definition.curves[0].noise = Some(vec![f64::INFINITY, 0.5, 0.25]);
+            definition.curves[0].negated = negated;
+            Problem::new(definition, model(), 2).unwrap()
+        };
+        let (plain, negated) = (of(false), of(true));
+        for x in [[0.3], [0.5], [2.0]] {
+            let residuals = plain.residuals(&x).unwrap();
+            let negative = negated.residuals(&x).unwrap();
+            assert_eq!(negative[0].to_bits(), 0.0f64.to_bits(), "{negative:?}");
+            assert_eq!(residuals[0].to_bits(), 0.0f64.to_bits(), "{residuals:?}");
+            for (r, n) in residuals.iter().zip(&negative) {
+                assert_eq!(*n, -r, "{jacobian:?} at {x:?}");
+            }
+            let rows = plain.jacobian(&x).unwrap();
+            for (d, n) in rows.iter().zip(&negated.jacobian(&x).unwrap()) {
+                assert_eq!(*n, -d, "{jacobian:?} at {x:?}");
+            }
+            assert_eq!(plain.cost(&x).unwrap(), negated.cost(&x).unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_negated_curve_of_a_likelihood_is_refused() {
+    let mut definition = definition();
+    definition.curves[0].negated = true;
+    definition.curves[0].noise = Some(vec![0.1; 3]);
+    definition.curves[0].likelihood = Some(Likelihood {
+        distribution: NoiseKind::Normal,
+        noise_column: None,
+    });
+
+    assert!(
+        refusal(definition).contains("negates its residuals and carries a likelihood"),
+        "the refusal"
+    );
 }

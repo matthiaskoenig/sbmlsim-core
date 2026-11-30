@@ -281,6 +281,34 @@ test("a fit of a document from the starts of a seed is the one of scipy", async 
   );
 });
 
+test("a start which does not integrate is a point the fit of a page does not take", async () => {
+  // the page tells a failed integration at the start values of the fit: the fit is resolved
+  // against the tables of its evaluations, and its runs are the runs of a fit whose start
+  // integrates (`a_start_which_does_not_integrate_is_a_point_the_fit_does_not_take` of
+  // `crates/fit/tests/asking.rs` holds the same natively)
+  const fixture = record("toy_decay");
+  const given = models(fixture);
+  const options = { compiler: await compiler() };
+  const built = build(fixture.problem.problem, given, { ...options, fit: { seed: 1, size: 2 } });
+  const fitModel = compileFitModel(fixture.problem.problem, given, options);
+  const runtime = await loaderRuntime();
+  const instance = await runtime.instantiate(fitModel.wasm, fitModel.description);
+  const simulate = async (simulations) => simulations.map(({ request: r }) => instance.simulate(r));
+  let opening = true;
+  const failingStart = async (simulations) => {
+    if (!opening) return simulate(simulations);
+    opening = false;
+    return simulations.map(() => ({ error: "the start of the test does not integrate", kind: "integration" }));
+  };
+  const failed = await fit(built.cost.request, { ...options, simulate: failingStart });
+  const plain = await fit(built.cost.request, { ...options, simulate });
+  const timeless = (run) => ({ ...run, seconds: 0 });
+  assert.equal(opening, false);
+  assert.deepEqual(failed.runs.map(timeless), plain.runs.map(timeless));
+  assert.equal(failed.cost, plain.cost);
+  assert.ok(Number.isFinite(failed.cost));
+});
+
 /** sbmlsim's `tests.fit.test_scalar_mappings:peak_below_20_litre`, the `Custom` `peak`. */
 function peakBelow20Litre(time, values) {
   if (values.V[0] > 20) throw new Error("ValueError: the volume is too large");

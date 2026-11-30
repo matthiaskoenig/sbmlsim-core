@@ -95,6 +95,7 @@ fn definition(start: f64) -> Definition {
             values,
             noise: None,
             weight: 1.0,
+            negated: false,
             after_change: None,
             likelihood: None,
             reduction: None,

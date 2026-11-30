@@ -78,6 +78,7 @@ pub fn definition(request: &FitRequest) -> Result<Definition, FitError> {
             values: curve.values.clone(),
             noise: curve.noise.clone(),
             weight: curve.weight,
+            negated: curve.negated,
             after_change: curve.after_change.clone(),
             likelihood: curve.likelihood.as_ref().map(|likelihood| Likelihood {
                 distribution: likelihood.distribution,

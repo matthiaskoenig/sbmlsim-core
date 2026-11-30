@@ -342,6 +342,7 @@ fn at_the_change(value: f64, after: Option<Vec<bool>>) -> Problem {
         values: vec![value],
         noise: None,
         weight: 1.0,
+        negated: false,
         after_change: after,
         likelihood: None,
         reduction: None,
@@ -406,6 +407,7 @@ fn a_curve_of_more_flags_than_times_is_refused() {
         values: vec![1.0],
         noise: None,
         weight: 1.0,
+        negated: false,
         after_change: Some(vec![true, false]),
         likelihood: None,
         reduction: None,
@@ -442,6 +444,7 @@ fn the_jacobian_of_a_measurement_after_a_change_is_the_one_of_the_row_it_reads()
             values: vec![value],
             noise: None,
             weight: 1.0,
+            negated: false,
             after_change: flags,
             likelihood: None,
             reduction: None,
@@ -655,10 +658,11 @@ fn both_rows_of_a_measurement_of_an_infinite_standard_deviation_of_a_likelihood_
 }
 
 #[test]
-fn the_residual_of_a_measurement_of_an_infinite_standard_deviation_keeps_its_sign() {
-    // Python gives `residual * sqrt(0.0)`, the engine `(simulated - measured) / inf`: both
-    // are -0.0 for a simulation below its measurement and +0.0 for one above it
-    for (shift, below) in [(1.0, true), (-1.0, false)] {
+fn the_residual_of_a_measurement_of_an_infinite_standard_deviation_is_zero() {
+    // a measurement which carries no information has the residual `0.0` whether its simulation
+    // is below or above it (python's `residual * sqrt(0.0)` was `-0.0` below it), so a table of
+    // the residuals shows no `-0.0`
+    for shift in [1.0, -1.0] {
         let mut definition = definition(K, Scale::Lin);
         let points = definition.curves[0].values.len();
         // the data is the model, so the shift alone sets the sign of the difference
@@ -673,8 +677,7 @@ fn the_residual_of_a_measurement_of_an_infinite_standard_deviation_keeps_its_sig
         let residuals = problem.residuals(&problem.start()).unwrap();
         let residual = residuals[points - 1];
 
-        assert_eq!(residual, 0.0);
-        assert_eq!(residual.is_sign_negative(), below, "{residual:?}");
+        assert_eq!(residual.to_bits(), 0.0f64.to_bits(), "{residual:?}");
         let jacobian = problem.jacobian(&problem.start()).unwrap();
         assert_eq!(jacobian[points - 1], 0.0);
     }

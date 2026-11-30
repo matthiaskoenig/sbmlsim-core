@@ -881,6 +881,8 @@ impl DocumentProblem {
             };
             curve.values = vec![0.0; n];
             curve.noise = Some(vec![1.0; n]);
+            // the values of the curve are the predictions, whatever the sign of its residuals
+            curve.negated = false;
             if let Some(after) = &mut curve.after_change {
                 after.resize(n, false);
             }

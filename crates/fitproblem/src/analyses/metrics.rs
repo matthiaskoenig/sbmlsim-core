@@ -204,7 +204,10 @@ pub fn fit_metrics(
             .map(|i| data.count.as_ref().map_or(f64::NAN, |c| c[i]))
             .collect();
         let ipred = &evaluated.predictions[k];
-        let iwres: Vec<f64> = evaluated.weighted[k].iter().map(|r| -r).collect();
+        // sbmlsim's `-residuals_weighted`, the residual with the sign of `data - prediction`;
+        // `0.0 - r` and not `-r`, so the residual `0.0` of a point which carries no
+        // information is `0.0` and not `-0.0`
+        let iwres: Vec<f64> = evaluated.weighted[k].iter().map(|r| 0.0 - r).collect();
         let dv_mean = numpy_mean(n, |i| dv[i]);
         let x_unit = mapping
             .x

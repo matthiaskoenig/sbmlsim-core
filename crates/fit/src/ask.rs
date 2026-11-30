@@ -956,7 +956,8 @@ impl Asking {
     /// # Errors
     ///
     /// Results which are not one per simulation of the last ask, a failure at the start which
-    /// does not resolve the definition and a start which is not one of the parameters.
+    /// is no failed integration or does not resolve the definition, and a start which is not
+    /// one of the parameters.
     pub fn tell(
         &mut self,
         results: Vec<Result<SimulationResult, EngineError>>,
@@ -976,12 +977,20 @@ impl Asking {
             };
             let mut tables = Vec::with_capacity(results.len());
             for (simulation, result) in asked.iter().zip(results) {
-                tables.push(result.map_err(|err| FitError::Condition {
-                    at: simulation.condition,
-                    message: format!("cannot be simulated at the start of the fit: {err}"),
-                })?);
+                tables.push(match result {
+                    Ok(table) => Some(table),
+                    // a start which does not integrate is a point of the search the fit may
+                    // not take, see `Opening::resolve_at`
+                    Err(EngineError::Integration { .. }) => None,
+                    Err(err) => {
+                        return Err(FitError::Condition {
+                            at: simulation.condition,
+                            message: format!("cannot be simulated at the start of the fit: {err}"),
+                        });
+                    }
+                });
             }
-            let problem = opening.resolve(&tables)?;
+            let problem = opening.resolve_at(&tables)?;
             self.points = problem.start_points(&self.starts)?;
             // the optimizer is refused before its first run asks for a simulation
             crate::optimize::check(&self.settings, &problem)?;
