@@ -475,9 +475,10 @@ pub(crate) enum SegmentOutput<'a> {
     Steps,
 }
 
-/// Whether `t` is too close to `t0` for CVODE to integrate from `t0` to it (the test of
-/// `cvHin`: a distance below two units of rounding of the larger magnitude); the state at `t`
-/// is then the state at `t0`.
+/// Whether `t` is too close to `t0` for CVODE to integrate from `t0` to it: the test of `cvHin`
+/// (`CV_TOO_CLOSE`, a distance below two units of rounding of the larger magnitude), or a
+/// distance below [`MIN_DISTANCE`] whatever the magnitude, which that relative test lets through
+/// near the time 0 although CVODE fails on it; the state at `t` is then the state at `t0`.
 pub(crate) fn too_close(t0: f64, t: f64) -> bool {
     let distance = (t - t0).abs();
     t == t0 || distance < 2.0 * f64::EPSILON * t0.abs().max(t.abs()) || distance < MIN_DISTANCE
@@ -1026,6 +1027,11 @@ impl Outputs<'_> {
 ///   segment (a change or the end) are left out: an event there is in the chain at that end,
 ///   whose rows are the state after it, as sbmlsim reads the end. A change too close to the
 ///   end to integrate to has its rows at its time, and the end a row of its own.
+///   The resolution is the one of the request, [`END_RTOL`] times the magnitude of its `start`
+///   and `end`: a caller which splits a simulation into requests of their own (sbmlsim's fold
+///   of a change, a request which ends early) gets the resolution of each request, not the one
+///   of the whole simulation, which differs for an event within about 1e-9 of the end of such a
+///   request only.
 ///
 /// The changes: one at the start is applied after the events at the start and its events
 /// execute with it ([`Probe::Change`]), before the output of the start; every other one is a

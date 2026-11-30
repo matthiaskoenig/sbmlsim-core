@@ -243,3 +243,68 @@ fn a_segment_near_0_is_integrated_from_the_shortest_distance_cvode_integrates() 
         }
     }
 }
+
+#[test]
+fn the_last_row_of_the_steps_is_at_the_end_after_a_root_just_before_it() {
+    // a root CVODE locates one or two units in the last place before the end is at the end: the
+    // rows of the end, the state before and after its event, carry the time of the end
+    for end in [2.5, 1e6, -3.0] {
+        for n in [1, 2] {
+            let te = ulps(end, -n);
+            let model = late(te);
+            let result = run(&model, &request(end - 2.5, end, Output::IntegratorSteps));
+            let (time, y) = (column(&result, "time"), column(&result, "Y"));
+            assert_eq!(*time.last().unwrap(), end, "{end} {n}: {time:?}");
+            assert_eq!(*y.last().unwrap(), 1.0, "{end} {n}");
+            assert!(time.windows(2).all(|w| w[0] <= w[1]), "{time:?}");
+        }
+    }
+}
+
+#[test]
+fn an_event_within_the_resolution_before_a_change_is_in_the_chain_at_it() {
+    // the chain at a change in the middle of a simulation, from 0, from a negative start and at
+    // an offset of the times, where the resolution is 1e-9 of the magnitude of the times (1e-3
+    // from 1e6): the steps have no row of the event before the change, the row before the
+    // change is the state after the event
+    for (start, change_at, end) in [
+        (0.0f64, 1.5, 2.5f64),
+        (-4.0, -1.0, 0.5),
+        (1e6, 1e6 + 1.5, 1e6 + 2.5),
+    ] {
+        let resolution = 1e-9 * f64::max(start.abs().max(end.abs()), end - start);
+        let te = change_at - 0.5 * resolution;
+        let mut model = late(te);
+        model.states[0].1 = start;
+        let mut req = request(start, end, Output::IntegratorSteps);
+        req.changes = vec![change(change_at, &[("k", 2.0)])];
+        let result = run(&model, &req);
+        let (time, y) = (column(&result, "time"), column(&result, "Y"));
+        let near: Vec<usize> = (0..time.len())
+            .filter(|i| time[*i] > change_at - resolution && time[*i] <= change_at)
+            .collect();
+        let rows: Vec<f64> = near.iter().map(|i| time[*i]).collect();
+        assert_eq!(rows, [change_at, change_at], "{start}: {time:?}");
+        assert!(near.iter().all(|i| y[*i] == 1.0), "{start}: {y:?}");
+        assert_eq!(*time.last().unwrap(), end);
+    }
+}
+
+#[test]
+fn the_rows_left_out_of_the_chain_leave_out_their_local_errors() {
+    // the local errors are one row per row of the result also where rows of the chain at the
+    // end were left out
+    let model = late(2.5 - 1e-9);
+    let mut req = request(0.0, 2.5, Output::IntegratorSteps);
+    req.local_errors = true;
+    let result = run(&model, &req);
+    let errors = result.local_errors.as_ref().expect("local errors");
+    let n = errors.states.len();
+    assert_eq!(errors.errors.len(), result.n_rows * n);
+    assert_eq!(errors.weights.len(), result.n_rows * n);
+    let time = column(&result, "time");
+    assert!(
+        time.iter().all(|t| *t <= 2.5 - 2.5e-9 || *t == 2.5),
+        "{time:?}"
+    );
+}
