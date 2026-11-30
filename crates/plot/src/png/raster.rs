@@ -49,8 +49,12 @@ pub(super) fn render_rgb(
         ready: Some(&mut ready),
         threads,
         white: true,
+        failure: None,
     };
     drawer.group(tree.root(), transform, &mut pixmap.as_mut());
+    if let Some(e) = drawer.failure {
+        return Err(e);
+    }
     let mut rgb = vec![0u8; width as usize * height as usize * 3];
     // every pixel is opaque, drawn over white, so its premultiplied colour is its colour
     let rows = STRIP_ROWS * width as usize;
@@ -132,6 +136,9 @@ struct Drawer<'r> {
     threads: usize,
     /// Whether the pixmap is still all white, nothing drawn onto it.
     white: bool,
+    /// The first failure of a composite in strips (a strip whose thread panicked), which fails
+    /// the image instead of leaving a layer out of a strip.
+    failure: Option<RenderError>,
 }
 
 impl Drawer<'_> {
@@ -181,8 +188,10 @@ impl Drawer<'_> {
                 Some(ready) => ready.next().flatten(),
                 None => render_layer(group, inner, self.max_bbox),
             };
-            if let Some((layer, ibbox)) = layer {
-                composite_in_strips(group, &layer, ibbox, pixmap, self.threads);
+            if let Some((layer, ibbox)) = layer
+                && let Err(e) = composite_in_strips(group, &layer, ibbox, pixmap, self.threads)
+            {
+                self.failure.get_or_insert(e);
             }
         } else {
             resvg_node(node, transform, pixmap);
@@ -399,6 +408,7 @@ fn render_layer(
         ready: None,
         threads: 1,
         white: false,
+        failure: None,
     };
     inside.group(group, transform, &mut layer.as_mut());
     if let Some(clip) = group.clip_path() {
@@ -445,19 +455,21 @@ const STRIP_ROWS: usize = 128;
 /// up by the first row of the strip: the rectangle of a layer lies on whole pixels and the layer
 /// is drawn at an integer offset, so every pixel takes the same pixel of the layer and the same
 /// coverage, and the strips give the pixels of [`composite`] bit for bit (as tiny-skia itself
-/// draws a pixmap wider or taller than 8191 pixels in tiles).
+/// draws a pixmap wider or taller than 8191 pixels in tiles). A strip whose thread panics fails
+/// the composite.
 fn composite_in_strips(
     group: &usvg::Group,
     layer: &tiny_skia::Pixmap,
     ibbox: tiny_skia::IntRect,
     pixmap: &mut tiny_skia::PixmapMut,
     threads: usize,
-) {
+) -> Result<(), RenderError> {
     let (width, height) = (pixmap.width(), pixmap.height() as i64);
     let top = i64::from(ibbox.top()).clamp(0, height) as usize;
     let bottom = (i64::from(ibbox.top()) + i64::from(ibbox.height())).clamp(0, height) as usize;
     if threads <= 1 || bottom - top <= STRIP_ROWS {
-        return composite(group, layer, ibbox, pixmap);
+        composite(group, layer, ibbox, pixmap);
+        return Ok(());
     }
     let row = width as usize * 4;
     let strips: Vec<(usize, &mut [u8])> = pixmap.data_mut()[top * row..bottom * row]
@@ -465,10 +477,13 @@ fn composite_in_strips(
         .enumerate()
         .map(|(k, rows)| (top + k * STRIP_ROWS, rows))
         .collect();
-    // a strip cannot fail: its rows are whole rows of the pixmap
-    let _ = in_threads(
+    in_threads(
         strips,
         |(first, rows)| {
+            #[cfg(test)]
+            if tests::PANIC_IN_STRIP.load(std::sync::atomic::Ordering::SeqCst) {
+                panic!("a strip panics, as the test asks");
+            }
             let n = (rows.len() / row) as u32;
             if let Some(mut strip) = tiny_skia::PixmapMut::from_bytes(rows, width, n)
                 && let Some(moved) = tiny_skia::IntRect::from_xywh(
@@ -483,7 +498,8 @@ fn composite_in_strips(
             Ok(())
         },
         threads,
-    );
+    )
+    .map(|_| ())
 }
 
 /// The blend mode of tiny-skia of a group (resvg's `convert_blend_mode`).
@@ -565,5 +581,30 @@ fn clear_paths(
             usvg::Node::Group(g) => clear_paths(g, transform.pre_concat(g.transform()), pixmap),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Makes every strip of a composite panic, for the test of its failure.
+    pub(crate) static PANIC_IN_STRIP: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn a_strip_which_panics_fails_the_image() {
+        // a plot clipped to its panel, a layer of 400 rows composited in four strips
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="400">
+            <defs><clipPath id="c"><rect x="10" y="10" width="180" height="380"/></clipPath></defs>
+            <g clip-path="url(#c)"><path d="M0 0L200 400" stroke="#000000" stroke-width="3"/></g>
+            </svg>"##;
+        let tree = super::super::parse_svg(svg, 72.0).unwrap();
+        assert!(render_rgb(&tree, 1.0, (200, 400), 2).is_ok());
+        PANIC_IN_STRIP.store(true, Ordering::SeqCst);
+        let failed = render_rgb(&tree, 1.0, (200, 400), 2);
+        PANIC_IN_STRIP.store(false, Ordering::SeqCst);
+        let e = failed.expect_err("a strip panicked");
+        assert!(e.message.contains("panicked"), "{e}");
     }
 }
