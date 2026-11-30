@@ -582,6 +582,40 @@ fn before_events_holds_for_the_steps_of_the_integrator() {
     assert!(before.iter().all(|x| *x == 0.0), "{before:?}");
 }
 
+#[test]
+fn before_events_holds_for_an_event_of_the_time_of_the_end_in_the_steps() {
+    // sbmlsim-core#216: the trigger `time >= 5` is true at the end 5 exactly, where CVODE stops,
+    // and the steps executed its event although the caller asked for the state before the
+    // events of the end (sbmlsim folds a change at 5 with that state, so the change read the
+    // state after the event and the event did not fire after the change); as the output of
+    // times, for both initial values of the trigger
+    for initial_value in [false, true] {
+        let mut event = TestEvent::new("at_five", |t, _, _| t >= 5.0, vec![|t, _, _| t - 5.0]);
+        event.initial_value = initial_value;
+        event.assignments = vec![(X, |_, _, p| p[0] + 10.0)];
+        let model = ramp(vec![event]);
+        for output in [Output::IntegratorSteps, Output::Times(vec![0.0, 2.5, 5.0])] {
+            let last = |before_events: bool| {
+                let mut req = request(0.0, 5.0, output.clone(), 1);
+                req.selections = vec!["time".into(), "y".into(), "x".into()];
+                req.before_events = before_events;
+                let result = run(&model, &req);
+                let x = column(&result, "x");
+                assert!(x[..x.len() - 1].iter().all(|x| *x == 0.0), "{x:?}");
+                (
+                    *column(&result, "time").last().unwrap(),
+                    *x.last().unwrap(),
+                    *column(&result, "y").last().unwrap(),
+                )
+            };
+            let (time, x, y) = last(true);
+            assert_eq!((time, x), (5.0, 0.0), "{output:?} {initial_value}");
+            assert!((y - 5.0).abs() < 1e-7, "{y}");
+            assert_eq!(last(false).1, 10.0, "{output:?} {initial_value}");
+        }
+    }
+}
+
 /// `x' = k (target - x)`, which relaxes to `target`, with the event
 /// `x >= 3: target = target + 10`, which executes once on the way there.
 fn relaxation() -> EventModel {

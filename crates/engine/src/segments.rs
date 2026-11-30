@@ -225,6 +225,11 @@ pub(crate) struct Recorder<'a> {
     pub sensitivities: Option<Sensitivities>,
     /// The local error estimates of the integrator at the rows, for a run which asked for them.
     pub local_errors: Option<LocalErrors>,
+    /// The rows after this time are the tail which [`Recorder::drop_tail`] leaves out (`NaN`
+    /// when no tail is watched, [`Recorder::watch_tail`]).
+    tail_after: f64,
+    /// The number of rows at the end of the result after `tail_after`.
+    tail: usize,
 }
 
 /// The [`EngineError::Request`] of a result which does not fit into the memory of the engine.
@@ -276,6 +281,8 @@ impl<'a> Recorder<'a> {
             cap,
             sensitivities: None,
             local_errors: None,
+            tail_after: f64::NAN,
+            tail: 0,
         })
     }
 
@@ -306,6 +313,8 @@ impl<'a> Recorder<'a> {
             cap,
             sensitivities: None,
             local_errors: None,
+            tail_after: f64::NAN,
+            tail: 0,
         })
     }
 
@@ -384,7 +393,43 @@ impl<'a> Recorder<'a> {
             local_errors.row()?;
         }
         self.n_rows += 1;
+        // the times of the rows do not decrease, so the rows after a time are the last ones
+        if t > self.tail_after {
+            self.tail += 1;
+        } else {
+            self.tail = 0;
+        }
         Ok(())
+    }
+
+    /// Watches the rows after the time `after` from now on, the tail which
+    /// [`Recorder::drop_tail`] leaves out.
+    pub fn watch_tail(&mut self, after: f64) {
+        self.tail_after = after;
+        self.tail = 0;
+    }
+
+    /// Leaves out the rows after the time of [`Recorder::watch_tail`] which were recorded since
+    /// that call, and stops watching.
+    pub fn drop_tail(&mut self) {
+        let k = std::mem::take(&mut self.tail);
+        self.tail_after = f64::NAN;
+        if k == 0 {
+            return;
+        }
+        let rows = self.n_rows - k;
+        let columns = self.columns.len();
+        self.values.truncate(self.prefix + rows * columns);
+        if let Some(sensitivities) = &mut self.sensitivities {
+            let n = sensitivities.len();
+            sensitivities.values.truncate(rows * columns * n);
+        }
+        if let Some(local_errors) = &mut self.local_errors {
+            let n = local_errors.states.len();
+            local_errors.error_rows.truncate(rows * n);
+            local_errors.weight_rows.truncate(rows * n);
+        }
+        self.n_rows = rows;
     }
 
     /// Reads the local error estimates of the last step of the integrator for the rows after
@@ -434,8 +479,19 @@ pub(crate) enum SegmentOutput<'a> {
 /// `cvHin`: a distance below two units of rounding of the larger magnitude); the state at `t`
 /// is then the state at `t0`.
 pub(crate) fn too_close(t0: f64, t: f64) -> bool {
-    t == t0 || (t - t0).abs() < 2.0 * f64::EPSILON * t0.abs().max(t.abs())
+    let distance = (t - t0).abs();
+    t == t0 || distance < 2.0 * f64::EPSILON * t0.abs().max(t.abs()) || distance < MIN_DISTANCE
 }
+
+/// The shortest distance CVODE integrates, whatever the magnitude of the times: near the time
+/// 0 its rounding of the time, the machine epsilon times the magnitude, does not refuse a tiny
+/// distance (`cvHin`), and the product of the distance and the first step, at least
+/// `HLB_FACTOR` (100) roundings of the distance, underflows to 0, which CVODE reads as a stop
+/// behind the current time (`tstop = 4.9e-324 is behind current t = 0`, sbmlsim-core#217; a
+/// distance of 1e-162 from 0 fails alike). From this distance on that product is a normal
+/// number (`distance² · ε ≥ f64::MIN_POSITIVE`).
+pub(crate) const MIN_DISTANCE: f64 = 1e-145;
+const _: () = assert!(MIN_DISTANCE * MIN_DISTANCE * f64::EPSILON >= f64::MIN_POSITIVE);
 
 /// Integrates a model without events from `t0` with the state `y0` to `end`, with the changes
 /// at their times, and records its output.
@@ -826,14 +882,20 @@ impl Outputs<'_> {
         let m = self.m;
         let at_end = t >= self.end || too_close(t, self.end);
         if self.steps {
-            let after = if at_end {
-                // the events of the end are not executed when the caller asked for the state
-                // before them, and the row of the end is the one before them
+            if at_end {
+                // the rows within the resolution of the time before the end are the chain at
+                // the end
+                recorder.drop_tail();
+                // the events of the end are not executed at all when the caller asked for the
+                // state before them, also a trigger which is true at the end itself (a trigger
+                // of the time, sbmlsim-core#216): the row of the end is the state before them
                 if self.before_events {
-                    None
-                } else {
-                    Some(Probe::End)
+                    recorder.row(t, &y[..m], p)?;
+                    return Ok(false);
                 }
+            }
+            let after = if at_end {
+                Some(Probe::End)
             } else if kind == StopKind::Step {
                 None
             } else {
@@ -896,7 +958,12 @@ impl Outputs<'_> {
     ) -> Result<(), EngineError> {
         let m = self.m;
         let model = events.model();
-        let at_end = t >= self.end || too_close(t, self.end);
+        // in the steps of the integrator a change too close to the end to integrate to is not
+        // at the end: its rows are at its time, and the end, where the state is the one after
+        // it, has a row of its own (sbmlsim-core#217)
+        let at_end = t >= self.end || (!self.steps && too_close(t, self.end));
+        // the rows within the resolution of the time before the change are the chain at it
+        recorder.drop_tail();
         while self.next < self.times.len() && self.times[self.next] < t {
             recorder.row(self.times[self.next], &y[..m], p)?;
             self.next += 1;
@@ -955,6 +1022,10 @@ impl Outputs<'_> {
 ///   and two rows at the time of every other stop at which events execute, the state before and
 ///   after them (the end included), or else at a discontinuity before the end, the state there
 ///   twice (libroadrunner's two rows of a root, before and after the new start of CVODE).
+///   For a model with events the rows within the resolution of the time before the end of a
+///   segment (a change or the end) are left out: an event there is in the chain at that end,
+///   whose rows are the state after it, as sbmlsim reads the end. A change too close to the
+///   end to integrate to has its rows at its time, and the end a row of its own.
 ///
 /// The changes: one at the start is applied after the events at the start and its events
 /// execute with it ([`Probe::Change`]), before the output of the start; every other one is a
@@ -1047,6 +1118,20 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
     let mut stop = end;
     let mut advance = Advance::new(t);
     let resolution = END_RTOL * time_scale(start, end);
+    // the steps of the integrator of a model with events leave out the rows within the
+    // resolution of the time before the end of a segment, the change or the end: an event
+    // there is in the chain at that end (sbmlsim's `_steps`, sbmlsim-core#218), whose rows have
+    // the state after it
+    let chains = steps && events.n_events() > 0;
+    let watch = |recorder: &mut Recorder<'_>, k: usize| {
+        if chains {
+            recorder.watch_tail(changes.time(k).unwrap_or(end) - resolution);
+        }
+    };
+    watch(recorder, k);
+    // a change ends the simulation when it is at the end, in the steps of the integrator only
+    // at the end itself (`Outputs::change`)
+    let ends = |t: f64| t >= end || (!steps && too_close(t, end));
     let mut guard = RootGuard::new(t, settings, !steps, cvode.steps(), resolution);
     loop {
         // an output of times ends at its last time, as without events
@@ -1065,9 +1150,10 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
                 k += 1;
                 started = false;
                 guard.interval(cvode.steps());
-                if t >= end || too_close(t, end) {
+                if ends(t) {
                     return Ok(());
                 }
+                watch(recorder, k);
                 continue;
             }
             let next = out.next;
@@ -1131,9 +1217,10 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
             k += 1;
             started = false;
             guard.interval(cvode.steps());
-            if t >= end || too_close(t, end) {
+            if ends(t) {
                 return Ok(());
             }
+            watch(recorder, k);
             continue;
         }
         let next = out.next;
@@ -1167,6 +1254,12 @@ mod tests {
     use super::*;
     use crate::model::Decay;
     use crate::solver::{Config, Jacobian, Linear, Method};
+
+    #[test]
+    fn a_distance_below_the_shortest_one_is_too_close() {
+        assert!(too_close(0.0, 5e-324) && too_close(0.0, 1e-150) && !too_close(0.0, 1e-145));
+        assert!(too_close(1.0, 1.0f64.next_up()) && !too_close(1.0, 1.0 + 1e-15));
+    }
 
     #[test]
     fn a_step_which_leaves_the_time_is_no_stall() {

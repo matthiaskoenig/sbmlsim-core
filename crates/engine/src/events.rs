@@ -392,6 +392,11 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
         self.executions_at = f64::NAN;
     }
 
+    /// The number of events of the model.
+    pub fn n_events(&self) -> usize {
+        self.info.len()
+    }
+
     /// The model of the events.
     pub fn model(&self) -> &'a dyn ModelFns {
         self.model
