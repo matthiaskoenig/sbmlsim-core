@@ -103,6 +103,7 @@ pub(crate) fn raw_layer(
             element: Some(index),
             marker: None,
             raw: Some(raw),
+            median: false,
         },
     );
     Ok(())
@@ -380,6 +381,7 @@ fn curve_layers(
         element: Some(index),
         marker: None,
         raw: None,
+        median: false,
     };
     if let Some(stroke) = Stroke::of_line(style, color)
         && let Some(l) = path_layer(&line_runs(&xu, &yu, span), &stroke, false)?
@@ -433,6 +435,7 @@ fn curve_layers(
                     element: Some(index),
                     marker: Some(glyph),
                     raw: None,
+                    median: false,
                 },
             );
         }
@@ -469,6 +472,7 @@ pub(crate) fn build(
             element: None,
             marker: None,
             raw: None,
+            median: false,
         }],
     };
     for (index, e) in elements.iter().enumerate() {
@@ -481,6 +485,7 @@ pub(crate) fn build(
             element: Some(index),
             marker: None,
             raw: None,
+            median: false,
         };
         match &e.kind {
             _ if super::annot::raw_marks(e) => {
@@ -520,6 +525,7 @@ pub(crate) fn build(
                 low,
                 high,
                 median,
+                median_z,
             } => {
                 let xu: Vec<f64> = x.iter().map(|v| xa.u(*v)).collect();
                 let lo: Vec<f64> = low.iter().map(|v| ya.u(*v)).collect();
@@ -534,7 +540,9 @@ pub(crate) fn build(
                 {
                     let mu: Vec<f64> = m.iter().map(|v| ya.u(*v)).collect();
                     if let Some(l) = path_layer(&line_runs(&xu, &mu, span), &stroke, false)? {
-                        layers.push(l, info());
+                        // a median at its own `z` is a group of its own (since 0.51.0)
+                        let median = median_z.is_some();
+                        layers.push(l, LayerInfo { median, ..info() });
                     }
                 }
             }
@@ -911,6 +919,7 @@ pub(crate) fn extent(e: &Element, out: &mut Extent, ends: Option<(XEnds, bool)>)
             low,
             high,
             median,
+            ..
         } => {
             xs.extend_from_slice(x);
             ys.extend_from_slice(low);
@@ -1112,6 +1121,7 @@ fn cut_extent(e: &Element, out: &mut Extent, ends: XEnds, log_y: bool) -> bool {
             low,
             high,
             median,
+            ..
         } => {
             out.xs.extend(inside(x, x));
             out.ys.extend(ends.values(x, &[low, high], log_y));

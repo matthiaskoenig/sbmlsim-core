@@ -511,22 +511,66 @@ fn element_tags(plot: &Plot, here: YAxisRef) -> Vec<ElementTag> {
         .collect()
 }
 
+/// The part of an element a group of the drawing holds (since 0.51.0): the element, or the
+/// median of a band drawn at its own `z`, which is a group of the band of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Part {
+    /// The element (all of it, but the median of a band drawn at its own `z`).
+    Element,
+    /// The median of a band drawn at its own `z`.
+    Median,
+}
+
+/// A group of the drawing, in the order of [`draw_order`]: an element by its position in the plot and the part of it.
+pub(crate) type Slot = (usize, Part);
+
+/// The `median_z` of a band with a median, the `z` its median is drawn at when it is not drawn
+/// with the area (since 0.51.0); `None` for a band without a median, which draws none.
+fn median_z(e: &Element) -> Option<f64> {
+    match &e.kind {
+        crate::spec::ElementKind::Band {
+            median: Some(_),
+            median_z,
+            ..
+        } => *median_z,
+        _ => None,
+    }
+}
+
+/// The groups of the elements of a plot in their order: every element, and after a band whose
+/// median is drawn at its own `z` that median (since 0.51.0).
+fn slots(plot: &Plot, axis: Option<YAxisRef>) -> impl Iterator<Item = Slot> + '_ {
+    plot.elements
+        .iter()
+        .enumerate()
+        .filter(move |(_, e)| axis.is_none_or(|a| e.axis == a))
+        .flat_map(|(i, e)| {
+            std::iter::once((i, Part::Element)).chain(median_z(e).map(|_| (i, Part::Median)))
+        })
+}
+
 /// The elements of a plot in the order they are drawn (since 0.34.0): by their `z` (0 by
 /// default, -1 for an image, which goes under the other elements as matplotlib's image of
 /// `zorder` 0), those of the left and the right y axis together, on a tie the elements of the
-/// left axis before those of the right one, each in their order.
-pub(crate) fn draw_order(plot: &Plot) -> Vec<usize> {
-    let key = |e: &Element| {
-        e.z.unwrap_or(match e.kind {
-            crate::spec::ElementKind::Image { .. } => -1.0,
-            _ => 0.0,
-        })
+/// left axis before those of the right one, each in their order. The median of a band with a
+/// `median_z` is drawn at that `z` as an element of its own, on a tie in the order of the spec,
+/// after its own band (since 0.51.0).
+pub(crate) fn draw_order(plot: &Plot) -> Vec<Slot> {
+    let key = |(i, part): Slot| {
+        let e = &plot.elements[i];
+        match part {
+            Part::Median => median_z(e).unwrap_or(0.0),
+            Part::Element => e.z.unwrap_or(match e.kind {
+                crate::spec::ElementKind::Image { .. } => -1.0,
+                _ => 0.0,
+            }),
+        }
     };
-    let mut order: Vec<usize> = (0..plot.elements.len()).collect();
+    let mut order: Vec<Slot> = slots(plot, None).collect();
     order.sort_by(|a, b| {
-        let (ea, eb) = (&plot.elements[*a], &plot.elements[*b]);
-        key(ea)
-            .total_cmp(&key(eb))
+        let (ea, eb) = (&plot.elements[a.0], &plot.elements[b.0]);
+        key(*a)
+            .total_cmp(&key(*b))
             .then((ea.axis == YAxisRef::Y2).cmp(&(eb.axis == YAxisRef::Y2)))
             .then(a.cmp(b))
     });
@@ -535,10 +579,8 @@ pub(crate) fn draw_order(plot: &Plot) -> Vec<usize> {
 
 /// Whether the elements of a plot are drawn in another order than the one of the charts, the
 /// elements of the left axis and then those of the right one, each in their order.
-fn reordered(plot: &Plot, order: &[usize]) -> bool {
-    let charts = (0..plot.elements.len())
-        .filter(|i| plot.elements[*i].axis == YAxisRef::Y)
-        .chain((0..plot.elements.len()).filter(|i| plot.elements[*i].axis == YAxisRef::Y2));
+fn reordered(plot: &Plot, order: &[Slot]) -> bool {
+    let charts = slots(plot, Some(YAxisRef::Y)).chain(slots(plot, Some(YAxisRef::Y2)));
     !charts.eq(order.iter().copied())
 }
 
@@ -665,7 +707,7 @@ pub(crate) fn render_plot(
     }
     if capture {
         // the groups of both charts in the plot group of the primary one, in their order
-        let rank = |i: usize| order.iter().position(|o| *o == i).unwrap_or(usize::MAX);
+        let rank = |i: Slot| order.iter().position(|o| *o == i).unwrap_or(usize::MAX);
         groups.sort_by_key(|(i, _)| rank(*i));
         let all: String = groups.into_iter().map(|(_, g)| g).collect();
         match body.find(GROUPS_SLOT) {
@@ -772,7 +814,7 @@ fn overlay(
     panel: Rect,
     prefix: &str,
     (body, defs, capture): (&mut String, &mut String, bool),
-) -> Vec<(usize, String)> {
+) -> Vec<(Slot, String)> {
     let fonts = &figure.fonts;
     let hooks = PlotHooks {
         capture,

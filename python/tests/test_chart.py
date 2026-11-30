@@ -1269,6 +1269,68 @@ def test_edges_medians_and_drawing_order() -> None:
         Chart().plot().curve([0], [1], z=math.nan)
 
 
+def test_the_median_of_a_band_at_its_own_z() -> None:
+    """`median_z` draws a band's median among the lines, the band one element."""
+    chart = Chart(width=400, height=300, thinning=None)
+    plot = chart.plot(legend=False)
+    x = [0.0, 1.0, 2.0, 3.0]
+    plot.band(
+        x,
+        [1, 2, 2, 1],
+        [3, 4, 4, 3],
+        median=[2, 3, 3, 2],
+        z=-0.5,
+        median_z=0,
+        id="low",
+    )
+    plot.band(
+        x, [2, 2.5, 2.5, 2], [5, 6, 6, 5], median=[3.5, 4, 4, 3.5], z=-0.5, id="high"
+    )
+    plot.band(x, [0, 0, 0, 0], [1, 1, 1, 1], median=[0.5] * 4, z=-0.5, median_z=0)
+    plot.curve(x, [1, 1.5, 1.5, 1], id="line")
+    low, high, plain, line = chart.spec()["plots"][0]["elements"]
+    assert "median_z" not in high and "median_z" not in line
+    assert low["median_z"] == 0.0 and isinstance(low["median_z"], float)
+    assert plain["median_z"] == 0.0
+    svg = chart.svg()
+    groups = [
+        (g.get("data-element"), "sbmlsim-median" in g.get("class", "").split())
+        for g in ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}g")
+        if g.get("data-element") is not None
+    ]
+    # the areas at -0.5, then the medians and the line at 0, in the order they were added
+    assert groups == [
+        ("low", False),
+        ("high", False),
+        ("e2", False),
+        ("low", True),
+        ("e2", True),
+        ("line", False),
+    ]
+    # the median of the low band lies in the area of the high one, which is drawn after the
+    # area of the low band; the median drawn over it picks its own band, on its stroke too
+    spec = chart.to_json()
+    geometry = sbmlsim_core.figure_geometry(spec)
+    rect = geometry["plots"][0]["rect"]
+    scale_x, scale_y = geometry["plots"][0]["x"], geometry["plots"][0]["y"]
+    px = (
+        rect["x"]
+        + (1 - scale_x["low"]) / (scale_x["high"] - scale_x["low"]) * rect["width"]
+    )
+    py = rect["y"] + rect["height"] * (
+        1 - (3 - scale_y["low"]) / (scale_y["high"] - scale_y["low"])
+    )
+    hit = sbmlsim_core.pick(spec, px, py + 0.5, 5.0)
+    assert hit is not None
+    assert (hit["element"], hit["index"]) == ("low", 1)
+    assert hit["values"] == {"x": 1.0, "low": 2.0, "high": 4.0, "median": 3.0}
+    # off the stroke of the median the area of the high band, drawn after the low one
+    hit = sbmlsim_core.pick(spec, px, py + 3.0, 5.0)
+    assert hit is not None and hit["element"] == "high"
+    with pytest.raises(ValueError, match="finite"):
+        Chart().plot().band([0], [0], [1], median=[0.5], median_z=math.inf)
+
+
 def test_legend_fonts_frames_and_legends_above_and_under_columns() -> None:
     """The fonts and frames of legends, legends of the figure on top and by column."""
     chart = Chart(

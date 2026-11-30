@@ -23,6 +23,7 @@ use charton::core::semantic::{AxisKind, Element as ChartonElement, Group, Role};
 use charton::error::ChartonError;
 use charton::prelude::SingleColor;
 
+use crate::render::{Part, Slot};
 use crate::spec::{FillStyle, FontWeight, Marker, MarkerType};
 use crate::text::{LINE_HEIGHT, Script, line_count, lines, runs};
 
@@ -349,6 +350,9 @@ pub(crate) struct LayerInfo {
     /// a text of its own layout, an arrow, the labels of contour lines, marks in the fractions
     /// of the panel; Charton's primitives of the layer are dropped.
     pub raw: Option<RawSvg>,
+    /// Whether the layer is the median of a band drawn at its own `z` (since 0.51.0), which
+    /// the writer writes in a group of its own, the [`Part::Median`] of the element.
+    pub median: bool,
 }
 
 /// The `href` of a `<use>` of the piece `k` of the marker pieces of a [`RawSvg`], which the
@@ -515,8 +519,8 @@ pub(crate) struct PlotWriter<'a> {
     stack: Vec<Frame>,
     clips: usize,
     gradients: usize,
-    /// The element whose group is open.
-    open_element: Option<usize>,
+    /// The element (and the part of it) whose group is open.
+    open_element: Option<Slot>,
     /// The next element whose group is not written yet.
     next_element: usize,
     /// The axis whose group is open.
@@ -535,8 +539,9 @@ pub(crate) struct PlotWriter<'a> {
     unclipped: Vec<(usize, String)>,
     /// Where the group of the open element starts in `body`, when the groups are kept apart.
     group_start: usize,
-    /// The groups of the elements by element, when they are kept apart (since 0.34.0).
-    pub groups: Vec<(usize, String)>,
+    /// The groups of the elements by element and part, when they are kept apart (since
+    /// 0.34.0).
+    pub groups: Vec<(Slot, String)>,
 }
 
 impl<'a> PlotWriter<'a> {
@@ -564,12 +569,12 @@ impl<'a> PlotWriter<'a> {
         }
     }
 
-    /// Closes the group of the element `index`, kept apart when the groups are.
-    fn close_element_group(&mut self, index: usize) {
+    /// Closes the group of the element (and part) `slot`, kept apart when the groups are.
+    fn close_element_group(&mut self, slot: Slot) {
         self.body.push_str("</g>");
         if self.hooks.capture {
             let group = self.body.split_off(self.group_start.min(self.body.len()));
-            self.groups.push((index, group));
+            self.groups.push((slot, group));
         }
     }
 
@@ -632,12 +637,16 @@ impl<'a> PlotWriter<'a> {
         self.stack.last().is_some_and(|f| f.suppress)
     }
 
-    /// Opens the group of an element.
-    fn open_element_group(&mut self, index: usize) {
+    /// Opens the group of an element, or of the median of a band drawn at its own `z`, whose
+    /// group has the class `sbmlsim-median` besides those of the band (since 0.51.0).
+    fn open_element_group(&mut self, (index, part): Slot) {
         self.group_start = self.body.len();
         let tag = &self.hooks.elements[index];
         self.body.push_str("<g class=\"sbmlsim-element sbmlsim-");
         self.body.push_str(tag.kind);
+        if part == Part::Median {
+            self.body.push_str(" sbmlsim-median");
+        }
         self.body.push_str("\" data-element=\"");
         escape(&mut self.body, &tag.id);
         self.body.push('"');
@@ -661,8 +670,9 @@ impl<'a> PlotWriter<'a> {
         }
         while self.next_element < until.min(self.hooks.elements.len()) {
             if self.hooks.elements[self.next_element].here {
-                self.open_element_group(self.next_element);
-                self.close_element_group(self.next_element);
+                let slot = (self.next_element, Part::Element);
+                self.open_element_group(slot);
+                self.close_element_group(slot);
             }
             self.next_element += 1;
         }
@@ -1582,10 +1592,17 @@ impl RenderBackend for PlotWriter<'_> {
                 let info = g.layer.and_then(|i| self.hooks.layers.get(i));
                 match info.and_then(|l| l.element.map(|e| (e, l))) {
                     Some((e, info)) => {
-                        if self.open_element != Some(e) {
-                            self.catch_up(e);
-                            self.open_element_group(e);
-                            self.open_element = Some(e);
+                        let part = if info.median {
+                            Part::Median
+                        } else {
+                            Part::Element
+                        };
+                        if self.open_element != Some((e, part)) {
+                            // the median of a band follows the group of the band, empty
+                            // when the band has no area to draw
+                            self.catch_up(if info.median { e + 1 } else { e });
+                            self.open_element_group((e, part));
+                            self.open_element = Some((e, part));
                             self.next_element = e + 1;
                         }
                         self.marker = info.marker.clone();

@@ -103,6 +103,41 @@ fn pick_nearest_of_two() {
 }
 
 #[test]
+fn pick_ties_in_the_order_of_the_drawing() {
+    // two areas over each other: the pointer inside both is at distance 0 of each, and the
+    // one drawn last wins, by its `z` (since 0.51.0; the one last in the spec before)
+    let areas = |za: &str, zb: &str| {
+        format!(
+            r#"{{"id": "a", "kind": "area", "x": [0, 1, 2], "from": [0, 0, 0],
+                "to": [2, 2, 2] {za}}},
+               {{"id": "b", "kind": "area", "x": [0, 1, 2], "from": [1, 1, 1],
+                "to": [3, 3, 3] {zb}}}"#
+        )
+    };
+    for (za, zb, expected) in [
+        ("", "", "b"),
+        (r#", "z": 1"#, "", "a"),
+        ("", r#", "z": -1"#, "a"),
+        (r#", "z": 1"#, r#", "z": 1"#, "b"),
+    ] {
+        let f = figure(LIN, LIN, "", &areas(za, zb));
+        let g = geometry(&f);
+        let (px, py) = pixel(&g, 1.0, 1.5, false);
+        let p = pick(&f, px, py, 5.0).unwrap();
+        assert_eq!(p.element, expected, "{za} {zb}");
+    }
+    // the elements of the left axis are drawn before those of the right one on a tie
+    let both = r#"{"id": "r", "axis": "y2", "kind": "area", "x": [0, 1, 2],
+            "from": [0, 0, 0], "to": [3, 3, 3]},
+        {"id": "l", "kind": "area", "x": [0, 1, 2], "from": [0, 0, 0], "to": [3, 3, 3]}"#;
+    let f = figure(LIN, LIN, r#", "y2": {"label": "u"}"#, both);
+    let g = geometry(&f);
+    let (px, py) = pixel(&g, 1.0, 1.5, false);
+    let p = pick(&f, px, py, 5.0).unwrap();
+    assert_eq!(p.element, "r");
+}
+
+#[test]
 fn pick_heatmap_cell() {
     let hm = r#"{"id": "h", "label": "cells", "kind": "heatmap",
         "rows": ["r0", "r1"], "columns": ["c0", "c1", "c2"],

@@ -435,6 +435,8 @@ def the_chart_builder(values: list[float], path: Path) -> None:
     plot: ChartPlot = chart.plot(0, 1, x=ChartAxis(label="time", unit="hr"))
     element: str = plot.curve(values, values, label="A", marker="circle")
     band: str = plot.band(values, values, values)
+    # the median of a band drawn at its own z, the area beneath the lines (since 0.51.0)
+    median: str = plot.band(values, values, values, median=values, z=-0.5, median_z=0)
     # errors of two sides: a tuple `(low, high)` or a mapping of `low` and `high`
     two_sided: Errors = (values, values)
     sides: str = plot.curve(values, values, yerr=two_sided, error_cap=3.0)
@@ -457,7 +459,7 @@ def the_chart_builder(values: list[float], path: Path) -> None:
     chart.save(1)  # ty: ignore[invalid-argument-type]
     short_unit(1)  # ty: ignore[invalid-argument-type]
     print(element, band, spec, text, svg, png, saved, label, short, color, alpha)
-    print(locs, markers, sides, tupled, mapped, bars)
+    print(locs, markers, sides, tupled, mapped, bars, median)
 
 
 def equation_exports(source: Path) -> None:

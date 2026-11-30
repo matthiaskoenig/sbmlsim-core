@@ -300,6 +300,7 @@ fn info(index: usize) -> LayerInfo {
         element: Some(index),
         marker: None,
         raw: None,
+        median: false,
     }
 }
 
@@ -426,6 +427,7 @@ pub(crate) fn box_layers(
                 element: Some(index),
                 marker: Some(glyph),
                 raw: None,
+                median: false,
             },
         );
     }

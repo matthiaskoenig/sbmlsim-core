@@ -300,6 +300,43 @@ test("readout of bars, boxes and heatmap cells", () => {
   figure.dispose();
 });
 
+test("readout of the median of a band drawn at its own z", () => {
+  // two bands, the median of the low dose at 4 h inside the area of the high dose (`v051`)
+  const spec = JSON.parse(readFileSync(path.join(SPECS, "v051.json"), "utf8"));
+  const { window, container } = page();
+  const figure = attachFigure(container, plot, spec);
+  const own = spec.plots[1];
+  const low = own.elements.find((e) => e.id === "own_z_low_dose");
+  const { rect, x: sx, y: sy } = plot.geometry(spec).plots[1];
+  const i = low.x.indexOf(4);
+  const at = {
+    clientX: rect.x + ((low.x[i] - sx.low) / (sx.high - sx.low)) * rect.width,
+    // on the stroke of the median, beside the centre of its line
+    clientY: rect.y + rect.height - ((low.median[i] - sy.low) / (sy.high - sy.low)) * rect.height + 0.8,
+  };
+  // the read-out of the median is its band, its label with the median and the edges
+  fire(window, svgOf(container), "pointermove", at);
+  const tip = tooltip(container);
+  assert.equal(tip.hidden, false);
+  assert.equal(tip.querySelector(".sbmlsim-tooltip-label").textContent, "10 mg");
+  assert.match(tip.textContent, /^10 mgtime: 4 hmedian: [0-9.]+ mg\/llow: [0-9.]+ mg\/lhigh: [0-9.]+ mg\/l$/);
+  // a click selects the band: the groups of its area and of its median
+  fire(window, svgOf(container), "click", at);
+  assert.equal(figure.selected(), "low_dose");
+  const groups = [...container.querySelectorAll('[data-element="own_z_low_dose"]')];
+  assert.equal(groups.length, 2);
+  assert.ok(groups[1].classList.contains("sbmlsim-median"));
+  for (const group of groups) assert.ok(group.classList.contains("sbmlsim-selected"));
+  fire(window, svgOf(container), "click", at);
+  assert.equal(figure.selected(), null);
+  // its legend entry hides both, and the read-out goes to the area of the high dose
+  fire(window, entry(container, "low_dose"), "click");
+  for (const group of groups) assert.ok(group.classList.contains("sbmlsim-hidden"));
+  fire(window, svgOf(container), "pointermove", at);
+  assert.equal(tip.querySelector(".sbmlsim-tooltip-label").textContent, "16 mg");
+  figure.dispose();
+});
+
 test("update_keeps_state", () => {
   const { window, container } = page();
   const figure = attachFigure(container, plot, SPEC);
