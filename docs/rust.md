@@ -206,6 +206,17 @@ for k in 0..1440 {
 
 A stepper is `Send` (since 0.47.0), not `Sync`: `new` takes a model which is `Send` (`Box<dyn ModelFns + Send>`, which the `CModel` of the C target is), and the stepper owns its integrator memory, so the steppers of one model are advanced on several threads (the tasks of a pool of threads), each by one thread at a time and moved between them. They share nothing but the functions of the library and the description, which they only read, so their states are those of the same steppers advanced on one thread to the bit.
 
+`set_state(y, t)` (since 0.49.0) sets the state and its time without integrating, so `set_state(y, t)` and an advance from `state()` at `time()` is the advance from `y` at `t`, to the bit; `time()` is the time of the state, 0 after `new`, then the end of the last advance or the time of `set_state`. `readout(&selections)` resolves selections of the model once (the ones of a request: `S` the amount of a species, `[S]` its concentration, a reaction its rate, a parameter, a compartment, and `time`) and `values(&readout)` reads them at the time and the state of the stepper, as the row of a simulation at that time and state reads them; a readout holds for every stepper of its model. `copy(model)` copies a stepper by its state onto a new instance of its model: the stepper of the settings and the changes it was created with, with its state, time, parameters (those `set_parameters` set and the events assigned included) and the state of its events (the values of the triggers, the pending executions, the generator of the order of ties), which advances from there with the bits of its source.
+
+```rust
+let readout = stepper.readout(&["time", "[S]", "R"])?;
+let values: Vec<f64> = stepper.values(&readout)?;
+let mut copy = stepper.copy(Box::new(model.clone()))?;
+copy.set_state(&y, 10.0)?;
+```
+
+The python and the JavaScript hosts bind the stepper (since 0.49.0, [Python](python.md#a-stepper), [JavaScript](javascript.md#a-stepper)): `sbmlsim_host::NativeStepper` is the stepper of a loaded model in the native engine (`LoadedModel::stepper(settings, changes)` of an `Arc<LoadedModel>`, its model in a store of its own, `Send`), and the exports `engine_stepper_*` of `engine.wasm` are the steppers of an instance of the JavaScript host. A chain of advances of the test models gives the same bits natively and in `wasm32-wasip1` (`crates/engine/tests/stepper_bits.rs`), where the `pow` of the C library and of wasi-libc agree on the steps it takes; the native engine of a wheel and `engine.wasm` agree within the tolerances of the integration and not to the bit in general ([The engine of the wheel](python.md#the-engine-of-the-wheel)).
+
 `memory_bytes` estimates the memory of an instance: for the cell model of `testdata/models` (7 states) 18.9 kB after the first advance, within 1% of the resident memory of 10000 steppers, most of it the objects of SUNDIALS (each of its vectors carries its own table of operations, 0.6 kB for 56 bytes of values). An advance of that model at the tolerances 1e-10 and 1e-12 takes 7.7 µs for 1 min (16.5 steps), 13.6 µs for 10 min and 30.5 µs for 60 min on one core, and a stepper 7 µs to create (`cargo test --release -p sbmlsim-engine --test stepper -- --ignored --nocapture`).
 
 ## The QFunction target

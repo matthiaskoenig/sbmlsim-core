@@ -57,6 +57,7 @@
   },
   "files": [
     "loader.mjs",
+    "stepper.mjs",
     "compile.mjs",
     "petab.mjs",
     "stats.mjs",

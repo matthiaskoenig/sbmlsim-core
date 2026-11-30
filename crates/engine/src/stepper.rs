@@ -22,7 +22,16 @@
 //! which follow the caller's values interval by interval, or any other settable parameter. The
 //! next advance integrates with them, its integrator started again as after a change of the
 //! state.
+//!
+//! The values of the model are read between two advances by selection ([`Stepper::readout`],
+//! [`Stepper::values`]): the selections of a simulation (`S` the amount of a species, `[S]` its
+//! concentration, a reaction its rate, a parameter, a compartment, `time`), at the time and the
+//! state of the stepper, as the row of a simulation at that time reads them. A stepper is
+//! copied by its state ([`Stepper::copy`]): the copy is a new instance of the same model with
+//! the state, the parameters and the state of the events of its source, which advances from
+//! there with the bits of the source.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use sbmlsim_abi::{DEFAULT_SEED, IntegratorSettings, ModelDescription};
@@ -46,6 +55,30 @@ pub struct StepStats {
     /// and of the convergence of its nonlinear solver, after each of which it tries the step
     /// again with a smaller size.
     pub rejected: u64,
+}
+
+/// Selections of a model resolved once ([`Stepper::readout`]), which [`Stepper::values`] reads
+/// at the state of a stepper; it holds for every stepper of the model it was resolved on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Readout {
+    /// The id of the model the selections were resolved on.
+    model: String,
+    /// Per selection, its index in the selections of the description, `None` for the time.
+    columns: Vec<Option<usize>>,
+    /// One byte per selection of the description: the ones the model evaluates.
+    mask: Vec<u8>,
+}
+
+impl Readout {
+    /// The number of values a read gives, one per selection.
+    pub fn len(&self) -> usize {
+        self.columns.len()
+    }
+
+    /// Whether the readout reads nothing.
+    pub fn is_empty(&self) -> bool {
+        self.columns.is_empty()
+    }
 }
 
 /// The integrator of a stepper, of the family of its model.
@@ -81,6 +114,8 @@ struct Projections {
 pub struct Stepper {
     model: Box<dyn ModelFns + Send>,
     desc: Arc<ModelDescription>,
+    /// The settings and the changes the stepper was created with, which a copy is created with.
+    given: Arc<(IntegratorSettings, Vec<(String, f64)>)>,
     /// The settings of the integration, as a simulation applies them ([`configure`]).
     settings: IntegratorSettings,
     solver: Solver,
@@ -125,6 +160,18 @@ impl Stepper {
         changes: &[(String, f64)],
     ) -> Result<Stepper, EngineError> {
         let desc: Arc<ModelDescription> = desc.into();
+        let given = Arc::new((settings.clone(), changes.to_vec()));
+        Stepper::create(model, desc, settings, changes, given)
+    }
+
+    /// [`Stepper::new`] with the settings and the changes a copy keeps (`given`).
+    fn create(
+        model: Box<dyn ModelFns + Send>,
+        desc: Arc<ModelDescription>,
+        settings: IntegratorSettings,
+        changes: &[(String, f64)],
+        given: Arc<(IntegratorSettings, Vec<(String, f64)>)>,
+    ) -> Result<Stepper, EngineError> {
         check_description(&desc)?;
         check_sizes(&*model, &desc)?;
         if desc.n_delays > 0 {
@@ -165,6 +212,7 @@ impl Stepper {
         work.extend_from_slice(&scratch.y);
         Ok(Stepper {
             model,
+            given,
             settings,
             solver,
             p: scratch.p,
@@ -192,6 +240,185 @@ impl Stepper {
     /// advance, in the order of the states of the description.
     pub fn state(&self) -> &[f64] {
         &self.y
+    }
+
+    /// The time of the state: the start of the initialization after [`Stepper::new`]
+    /// ([`INIT_TIME`]), then the end of the last advance or the time of [`Stepper::set_state`].
+    pub fn time(&self) -> f64 {
+        self.t
+    }
+
+    /// Sets the state and its time, which [`Stepper::state`] and [`Stepper::values`] read and
+    /// which an advance from them integrates from: `set_state(y, t)` and an advance from
+    /// [`Stepper::state`] at [`Stepper::time`] is the advance from `y` at `t`, to the bit.
+    /// Nothing is integrated and no event executes; an event whose trigger the state makes
+    /// true executes at the start of the next advance, as after a change of the state.
+    ///
+    /// A state of the wrong length or with a value which is not finite and a time which is not
+    /// finite are refused ([`EngineError::Request`]) and change nothing.
+    pub fn set_state(&mut self, y: &[f64], t: f64) -> Result<(), EngineError> {
+        if self.failed {
+            return Err(EngineError::Internal(
+                "the stepper failed before and takes no state".into(),
+            ));
+        }
+        self.check_state(y)?;
+        if !t.is_finite() {
+            return Err(request(format!(
+                "the state of model {} at the time {t}, which is not finite",
+                self.desc.id
+            )));
+        }
+        self.y.copy_from_slice(y);
+        self.t = t;
+        Ok(())
+    }
+
+    /// Resolves selections of the model for [`Stepper::values`]: the ids of the selections of
+    /// the description (`S` the amount of a species, `[S]` its concentration, a reaction its
+    /// rate, a parameter, a compartment) and `time`, the time of the stepper (unless the model
+    /// has an entity of that id, whose value it then is, as in a simulation). An id which is
+    /// none of them is refused ([`EngineError::Request`]).
+    pub fn readout(&self, selections: &[impl AsRef<str>]) -> Result<Readout, EngineError> {
+        let desc = &self.desc;
+        let index: BTreeMap<&str, usize> = desc
+            .selections
+            .iter()
+            .rev()
+            .map(|selection| (selection.id.as_str(), selection.index as usize))
+            .collect();
+        let n_selections = desc
+            .selections
+            .iter()
+            .map(|selection| selection.index as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut mask = vec![0; n_selections];
+        let columns = selections
+            .iter()
+            .map(|id| {
+                let id = id.as_ref();
+                match index.get(id) {
+                    Some(&at) => {
+                        mask[at] = 1;
+                        Ok(Some(at))
+                    }
+                    None if id == "time" => Ok(None),
+                    None => Err(request(format!("model {} has no selection {id}", desc.id))),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Readout {
+            model: desc.id.clone(),
+            columns,
+            mask,
+        })
+    }
+
+    /// The values of the selections of `readout` at the time and the state of the stepper, in
+    /// the order of the readout: those of the row of a simulation at that time and state. A
+    /// readout of another model is refused ([`EngineError::Request`]); a failure of the model
+    /// leaves the stepper failed, as a failed advance does.
+    pub fn values(&mut self, readout: &Readout) -> Result<Vec<f64>, EngineError> {
+        if self.failed {
+            return Err(EngineError::Internal(
+                "the stepper failed before and is not read again".into(),
+            ));
+        }
+        let n_selections = self
+            .desc
+            .selections
+            .iter()
+            .map(|selection| selection.index as usize + 1)
+            .max()
+            .unwrap_or(0);
+        if readout.model != self.desc.id || readout.mask.len() != n_selections {
+            return Err(request(format!(
+                "a readout of model {} for a stepper of model {}",
+                readout.model, self.desc.id
+            )));
+        }
+        let mut out = Vec::with_capacity(readout.columns.len());
+        if readout.columns.iter().all(Option::is_none) {
+            out.resize(readout.columns.len(), self.t);
+            return Ok(out);
+        }
+        self.selections.clear();
+        self.selections.resize(n_selections, 0.0);
+        let mut read = || {
+            self.model.selections(
+                self.t,
+                &self.y,
+                &self.p,
+                &readout.mask,
+                &mut self.selections,
+            );
+            Ok(())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut read))
+            .unwrap_or_else(|error| Err(EngineError::Internal(crate::panic_message(&*error))));
+        #[cfg(target_arch = "wasm32")]
+        let outcome = read();
+        let outcome = self.model.check_error().and(outcome);
+        if let Err(error) = outcome {
+            self.failed = true;
+            return Err(error);
+        }
+        out.extend(readout.columns.iter().map(|column| match column {
+            Some(at) => self.selections[*at],
+            None => self.t,
+        }));
+        Ok(out)
+    }
+
+    /// A copy of the stepper on `model`, a new instance of its model: the stepper of the
+    /// settings and the changes this one was created with, with the state, the time, the
+    /// parameters (those [`Stepper::set_parameters`] set and the events assigned included) and
+    /// the state of the events of this one (the values of the triggers, the pending executions
+    /// and the generator of the order of ties), so the copy advances with the bits of this one.
+    /// The two share nothing after it but the description.
+    ///
+    /// A model whose sizes are not the ones of the description is refused
+    /// ([`EngineError::Request`]), and so is a stepper which failed ([`EngineError::Internal`]).
+    pub fn copy(&self, model: Box<dyn ModelFns + Send>) -> Result<Stepper, EngineError> {
+        if self.failed {
+            return Err(EngineError::Internal(
+                "the stepper failed before and is not copied".into(),
+            ));
+        }
+        let (settings, changes) = &*self.given;
+        let mut copy = Stepper::create(
+            model,
+            Arc::clone(&self.desc),
+            settings.clone(),
+            changes,
+            Arc::clone(&self.given),
+        )?;
+        copy.p.clone_from(&self.p);
+        copy.y.clone_from(&self.y);
+        copy.t = self.t;
+        copy.events = self.events.clone();
+        Ok(copy)
+    }
+
+    /// The checks of a state given to the stepper: its length and finite values.
+    fn check_state(&self, y: &[f64]) -> Result<(), EngineError> {
+        let n = self.desc.states.len();
+        if y.len() != n {
+            return Err(request(format!(
+                "a state of {} values for model {} of {n} states",
+                y.len(),
+                self.desc.id
+            )));
+        }
+        if let Some(k) = y.iter().position(|value| !value.is_finite()) {
+            return Err(request(format!(
+                "the state {} of model {} is {}",
+                self.desc.states[k].id, self.desc.id, y[k]
+            )));
+        }
+        Ok(())
     }
 
     /// The parameters, in the order of the parameters of the description, without the
@@ -282,20 +509,7 @@ impl Stepper {
                 "the stepper failed before and is not advanced again".into(),
             ));
         }
-        let n = self.desc.states.len();
-        if y.len() != n {
-            return Err(request(format!(
-                "a state of {} values for model {} of {n} states",
-                y.len(),
-                self.desc.id
-            )));
-        }
-        if let Some(k) = y.iter().position(|value| !value.is_finite()) {
-            return Err(request(format!(
-                "the state {} of model {} is {}",
-                self.desc.states[k].id, self.desc.id, y[k]
-            )));
-        }
+        self.check_state(y)?;
         if !t0.is_finite() || !t1.is_finite() || t1 < t0 || !(t1 - t0).is_finite() {
             return Err(request(format!(
                 "an advance from {t0} to {t1}: the interval is not finite or is negative"
@@ -317,7 +531,8 @@ impl Stepper {
     /// An estimate of the memory of this instance in bytes: the stepper and its vectors, the
     /// integrator memory with the objects of SUNDIALS (complete after the first advance, see
     /// [`Integrator::memory_bytes`]), and the model object. The description, which the
-    /// steppers of one model can share, and the code of the model are not counted. For the cell
+    /// steppers of one model can share, the settings and the changes it was created with, which
+    /// a stepper shares with its copies, and the code of the model are not counted. For the cell
     /// model of the tests (7 states) it is within 1% of the resident memory of 10000 steppers.
     pub fn memory_bytes(&self) -> usize {
         let f = std::mem::size_of::<f64>();

@@ -143,8 +143,9 @@ impl BeforeEvent {
 }
 
 /// Reusable event storage. [`Events::with_scratch`] resets the logical state before use;
-/// [`Events::resume`] continues the one the integration before left in it.
-#[derive(Default)]
+/// [`Events::resume`] continues the one the integration before left in it; a clone carries that
+/// state, which is how a stepper is copied.
+#[derive(Default, Clone)]
 pub(crate) struct Scratch {
     armed: Vec<bool>,
     probed_until: Vec<f64>,

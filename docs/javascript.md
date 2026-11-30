@@ -355,8 +355,9 @@ An instance is one model in one engine, for one thread:
 | `instance.stats()` | the statistics of the integrator of the last simulation, by the names of `STATS_NAMES`: the first `STATS_COUNTS` are counts, the ones after them the times and steps of the state of the solver |
 | `instance.wasiCalls()` | the calls of the engine into WASI; the engine calls none while it loads or simulates |
 | `instance.memoryBytes()` | the size of the memory of the instance |
+| `instance.stepper({ settings, changes })` | a stepper of the model in the memory of the instance, advanced one interval at a time ([A stepper](#a-stepper)) |
 
-An error of the engine is an `EngineError` with `kind` (`load`, `request`, `unsupported`, `integration` with `flag` and `time`, or `internal`); an instance which trapped (`internal`) is not used again. The engine gets WASI preview1 stubs: `fd_write` writes to the console, `proc_exit` throws a `WasiExit`, the environment is empty and the clock and the random bytes throw. The module also exports `toCsv` and `formatNumber` (the CSV of the command line), `MODEL_CONTRACT`, `ENGINE_OUTPUT_FORMAT`, `MAX_MEMORY_PAGES` (2 GiB) and `STATS_NAMES`.
+An error of the engine is an `EngineError` with `kind` (`load`, `request`, `unsupported`, `integration` with `flag` and `time`, or `internal`); an instance which trapped (`internal`) is not used again. The engine gets WASI preview1 stubs: `fd_write` writes to the console, `proc_exit` throws a `WasiExit`, the environment is empty and the clock and the random bytes throw. The module also exports `toCsv` and `formatNumber` (the CSV of the command line), `MODEL_CONTRACT`, `ENGINE_OUTPUT_FORMAT`, `MAX_MEMORY_PAGES` (2 GiB), `STATS_NAMES`, `Stepper` and `MAX_STEPPERS`.
 
 In Node, `js/simulate.mjs` writes the CSV of `sbmlsim-core simulate` byte for byte, with `engine.wasm` and `mathlib.wasm` of `$SBMLSIM_CORE_RUNTIME`, else of `js/runtime`:
 
@@ -1130,6 +1131,25 @@ The components, their attributes and `registerEndpoint` are documented with [sbm
 ### A panel app of one file
 
 The inline build (`js/inline.mjs`, built with esbuild by `node js/build.mjs` into `python/sbmlsim_core/web/sbmlsim-core.js`, committed and checked by the tests) is the host as one classic script with the global `sbmlsimCore`: `createInlineEndpoint({ bundle, files, engine, mathlib, workers })` answers the routes of a bundle held in memory (the bundle as an object, its compiled models as bytes by their path in the bundle, the runtime as bytes), and its pool starts its workers as classic workers from a `blob:` URL of the worker the script embeds (`WORKER_SOURCE`). A page which embeds the script, the runtime, the bundle and its models needs neither a server nor the network and opens from `file://` too. The python package ships the build with the runtime (see [Python](python.md#a-page-of-one-file)); sbmlsim writes the app of a model as such a page.
+
+## A stepper
+
+`instance.stepper({ settings, changes })` (since 0.49.0) is a model of an instance advanced from a given state one interval at a time, with the members of the stepper of python in camelCase ([Python](python.md#a-stepper) has the semantics, [Rust](rust.md#a-stepper) the events across intervals): `settings` are the settings of the integrator of `simulation/1`, every field left out at its default, and `changes` the pre-initialization values of a request (an object, a `Map` or pairs of id and value).
+
+```javascript
+const stepper = instance.stepper({
+  settings: { relative_tolerance: 1e-8, absolute_tolerance: { scalar: 1e-22 } },
+  changes: { Vext: 0.3, "[glc_ext]": 5 },
+});
+const { state, time, steps, rejected } = stepper.advance(6); // from the state and the time of the stepper
+const values = stepper.values(["time", "[glc_ext]", "GLC2PYR"]); // a Float64Array
+stepper.advance(12, { state: edited, t0: 6 }); // or setState(edited, 6), then advance(12)
+stepper.setParameters({ temperature: 277.15 });
+const copy = stepper.copy(); // a copy by its state in the same instance
+stepper.close(); // releases it in the instance; a closed stepper throws
+```
+
+`stepper.state` and `stepper.parameters` are new `Float64Array`s in the order of `stepper.stateIds` and `stepper.parameterIds`, and `stepper.time` is the time of the state. The steppers of an instance live in its memory, at most `MAX_STEPPERS` (65536) at once, and run on its thread one call at a time; a refused call is an `EngineError` of the kind `request` and changes nothing, a trap of the engine marks the instance as a simulation does. They give the bits of `engine.wasm` in every JavaScript host, which agree with the native engine of the python wheel within the tolerances of the integration, not to the bit ([The engine of the wheel](python.md#the-engine-of-the-wheel)). Steppers require the exports `engine_stepper_*` of `engine.wasm` (documented in `crates/engine/src/exports/stepper.rs`); an older engine throws an error named `UnsupportedError` with the kind `unsupported`.
 
 ## Prepared simulations
 

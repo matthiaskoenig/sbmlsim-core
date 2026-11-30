@@ -201,6 +201,75 @@ fn native_instance(
     execution: &crate::Execution,
     identity: &Arc<()>,
 ) -> anyhow::Result<NativeInstance> {
+    let NativeModel { model, store } = native_model(
+        wasmtime_engine,
+        mathlib_module,
+        module,
+        desc,
+        max_memory,
+        execution,
+    )?;
+    // an instance of `engine.wasm` is bounded by the memory of its guest, which bounds its
+    // result with it; the native engine allocates its result in the memory of the host, so the
+    // limit of the instance is given to it as the values a result may hold
+    let engine = sbmlsim_engine::Engine::new(model, desc.clone())
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .with_max_output_values(max_memory / size_of::<f64>());
+    Ok(NativeInstance {
+        engine,
+        inner: store.0,
+        identity: identity.clone(),
+        prepared: BTreeMap::new(),
+        execution: execution.clone(),
+    })
+}
+
+/// The functions of a model in a store of their own, behind [`ModelFns`], and the handle of
+/// that store, which its owner keeps to set the deadline of its calls.
+pub(crate) struct NativeModel {
+    pub model: Box<dyn ModelFns + Send>,
+    pub store: StoreHandle,
+}
+
+/// The store of a [`NativeModel`], which its model shares.
+pub(crate) struct StoreHandle(Rc<RefCell<Inner>>);
+
+impl StoreHandle {
+    /// Sets the deadline of the calls into the model which follow, see [`crate::Execution`].
+    pub fn begin(&self, execution: &crate::Execution) {
+        execution.begin(&mut self.0.borrow_mut().store);
+    }
+}
+
+impl crate::LoadedModel {
+    /// The functions of this model in a store of their own, see [`native_model`].
+    pub(crate) fn native_model(&self) -> anyhow::Result<NativeModel> {
+        native_model(
+            self.wasmtime_engine(),
+            self.mathlib(),
+            self.model_module(),
+            self.description(),
+            self.max_memory(),
+            self.execution(),
+        )
+    }
+}
+
+/// Instantiates `model_wasm` and `mathlib.wasm` in a store of their own (without the call hook
+/// and the limiter of the instances of `engine.wasm`), the functions of the model behind
+/// [`ModelFns`].
+///
+/// The model and the handle of the store share the store (an `Rc`): their owner keeps both and
+/// moves them together, which is what makes the model `Send` (see the safety comment of
+/// `WasmModel`).
+fn native_model(
+    wasmtime_engine: &wasmtime::Engine,
+    mathlib_module: &wasmtime::Module,
+    module: &wasmtime::Module,
+    desc: &ModelDescription,
+    max_memory: usize,
+    execution: &crate::Execution,
+) -> anyhow::Result<NativeModel> {
     let mut store = Store::new(
         wasmtime_engine,
         MemoryLimit {
@@ -288,7 +357,7 @@ fn native_instance(
     // Small parameter copies can cost less than residency tracking. Specialize the
     // bridge so their callback path contains no cache checks or cache writes. Delay
     // wrappers do not promise stable parameter buffers, so retain their direct copies.
-    let model: Box<dyn ModelFns> = if desc.n_delays == 0 && layout.out - layout.p >= 4096 {
+    let model: Box<dyn ModelFns + Send> = if desc.n_delays == 0 && layout.out - layout.p >= 4096 {
         Box::new(WasmModel::<true>::new(
             inner.clone(),
             functions,
@@ -303,18 +372,9 @@ fn native_instance(
             desc.events.len(),
         ))
     };
-    // an instance of `engine.wasm` is bounded by the memory of its guest, which bounds its
-    // result with it; the native engine allocates its result in the memory of the host, so the
-    // limit of the instance is given to it as the values a result may hold
-    let engine = sbmlsim_engine::Engine::new(model, desc.clone())
-        .map_err(|e| anyhow::anyhow!("{e}"))?
-        .with_max_output_values(max_memory / size_of::<f64>());
-    Ok(NativeInstance {
-        engine,
-        inner,
-        identity: identity.clone(),
-        prepared: BTreeMap::new(),
-        execution: execution.clone(),
+    Ok(NativeModel {
+        model,
+        store: StoreHandle(inner),
     })
 }
 
@@ -442,6 +502,14 @@ struct WasmModel<const CACHE_PARAMETERS: bool> {
     events: usize,
     error: RefCell<Option<String>>,
 }
+
+// SAFETY: a model shares its store (the `Rc` of `inner`) with the one `StoreHandle` which
+// `native_model` makes with it and hands out together with it, as one `NativeModel`, and nothing
+// clones the `Rc` afterwards. Its owner (`NativeInstance`, `NativeStepper`) keeps both and moves
+// them together, so every handle of the count moves to the other thread at once and no two
+// threads touch the count or the `RefCell`s at once. What the `Rc` holds is a wasmtime `Store`,
+// which is `Send`. `Sync` is not implied: the model is used by one thread at a time.
+unsafe impl<const CACHE_PARAMETERS: bool> Send for WasmModel<CACHE_PARAMETERS> {}
 
 /// An offset as the `i32` of a pointer of wasm.
 fn ptr(at: usize) -> i32 {

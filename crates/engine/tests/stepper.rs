@@ -708,3 +708,224 @@ fn steppers_on_threads_match_one_thread() {
         );
     }
 }
+
+/// The selections of the cell model which a stepper reads: every selection of its description,
+/// and the time.
+fn readout_names(description: &ModelDescription) -> Vec<String> {
+    std::iter::once("time".to_string())
+        .chain(description.selections.iter().map(|s| s.id.clone()))
+        .collect()
+}
+
+/// One simulation of the WebAssembly model with the given selections at `times`, one row per
+/// time with the time first.
+fn simulate_selections(
+    compiled: &CompiledModel,
+    preinit: Vec<(String, f64)>,
+    times: &[f64],
+    selections: &[String],
+) -> Vec<Vec<f64>> {
+    let req = SimulationRequest {
+        sensitivities: vec![],
+        local_errors: false,
+        contract: SIMULATION_CONTRACT.to_string(),
+        start: times[0],
+        end: *times.last().unwrap(),
+        output: Output::Times(times.to_vec()),
+        preinit,
+        changes: vec![],
+        steady_state: None,
+        steady_state_after: None,
+        before_events: false,
+        selections: selections.to_vec(),
+        settings: settings(),
+        seed: 1,
+    };
+    let mut instance = runtime()
+        .instantiate(&compiled.wasm, &compiled.description)
+        .unwrap();
+    let result = instance.simulate(&req).unwrap();
+    result
+        .values
+        .chunks(result.columns.len())
+        .map(<[f64]>::to_vec)
+        .collect()
+}
+
+#[test]
+fn values_are_the_selections_of_a_simulation() {
+    let sbml = cell_model();
+    let (model, description) = native(&sbml);
+    let compiled = wasm(&sbml);
+    let names = readout_names(&description);
+    let times: Vec<f64> = (0..=12).map(|k| 10.0 * f64::from(k)).collect();
+    let preinit = cell_parameter_sets().remove(3);
+    let expected = simulate_selections(&compiled, preinit.clone(), &times, &names);
+    let mut stepper =
+        Stepper::new(Box::new(model), description.clone(), settings(), &preinit).unwrap();
+    let readout = stepper.readout(&names).unwrap();
+    assert_eq!(readout.len(), names.len());
+    assert_eq!(stepper.time(), 0.0);
+    for (k, pair) in times.windows(2).enumerate() {
+        let values = stepper.values(&readout).unwrap();
+        assert_eq!(values[0], stepper.time());
+        check(&values, &expected[k], &|| {
+            format!("the selections at {}", pair[0])
+        });
+        let y = stepper.state().to_vec();
+        stepper.advance(&y, pair[0], pair[1]).unwrap();
+        assert_eq!(stepper.time(), pair[1]);
+    }
+    let values = stepper.values(&readout).unwrap();
+    check(&values, expected.last().unwrap(), &|| {
+        "the selections at the end".into()
+    });
+}
+
+#[test]
+fn a_readout_of_an_unknown_selection_is_refused() {
+    let (model, description) = native(&cell_model());
+    let mut stepper = Stepper::new(
+        Box::new(model.clone()),
+        description.clone(),
+        settings(),
+        &[],
+    )
+    .unwrap();
+    match stepper.readout(&["time", "no such selection"]) {
+        Err(EngineError::Request(message)) => {
+            assert!(message.contains("no such selection"), "{message}")
+        }
+        other => panic!("{other:?}"),
+    }
+    // a readout of another model is refused, and the stepper stays usable
+    let decay = sbmlsim_engine::model::Decay { k: 0.5 };
+    let other = Stepper::new(Box::new(decay), decay.description(), settings(), &[]).unwrap();
+    let foreign = other.readout(&["y"]).unwrap();
+    assert!(matches!(
+        stepper.values(&foreign),
+        Err(EngineError::Request(_))
+    ));
+    let names = readout_names(&description);
+    let readout = stepper.readout(&names).unwrap();
+    assert_eq!(stepper.values(&readout).unwrap().len(), names.len());
+}
+
+#[test]
+fn set_state_is_an_advance_from_that_state() {
+    let (model, description) = native(&cell_model());
+    let preinit = cell_parameter_sets().remove(5);
+    let new = || {
+        Stepper::new(
+            Box::new(model.clone()),
+            description.clone(),
+            settings(),
+            &preinit,
+        )
+        .unwrap()
+    };
+    let (mut a, mut b) = (new(), new());
+    for stepper in [&mut a, &mut b] {
+        let y = stepper.state().to_vec();
+        stepper.advance(&y, 0.0, 30.0).unwrap();
+    }
+    let mut changed = a.state().to_vec();
+    changed[0] *= 0.5;
+    a.set_state(&changed, 40.0).unwrap();
+    assert_eq!(a.state(), &changed[..]);
+    assert_eq!(a.time(), 40.0);
+    let y = a.state().to_vec();
+    a.advance(&y, a.time(), 70.0).unwrap();
+    b.advance(&changed, 40.0, 70.0).unwrap();
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+    assert_eq!(bits(a.state()), bits(b.state()));
+    assert_eq!(bits(a.parameters()), bits(b.parameters()));
+
+    // a state of the wrong length, a value or a time which is not finite are refused and
+    // change nothing
+    let before = a.state().to_vec();
+    let mut nan = before.clone();
+    nan[1] = f64::NAN;
+    for (y, t) in [
+        (&before[1..], 1.0),
+        (&nan[..], 1.0),
+        (&before[..], f64::INFINITY),
+    ] {
+        assert!(matches!(a.set_state(y, t), Err(EngineError::Request(_))));
+    }
+    assert_eq!(a.state(), &before[..]);
+    assert_eq!(a.time(), 70.0);
+}
+
+/// The bits of a vector.
+fn bits(values: &[f64]) -> Vec<u64> {
+    values.iter().map(|x| x.to_bits()).collect()
+}
+
+#[test]
+fn a_copy_advances_with_the_bits_of_its_source() {
+    let (model, description) = native(&cell_model());
+    let description = std::sync::Arc::new(description);
+    let preinit = cell_parameter_sets().remove(7);
+    let mut source = Stepper::new(
+        Box::new(model.clone()),
+        std::sync::Arc::clone(&description),
+        settings(),
+        &preinit,
+    )
+    .unwrap();
+    advance_series(&mut source, 0.0, 1.0, 20);
+    // a parameter set between two advances is part of what a copy carries
+    let k = description
+        .parameters
+        .iter()
+        .position(|p| p.settable)
+        .unwrap();
+    let value = source.parameters()[k] * 1.5;
+    source.set_parameters(&[(k as u32, value)]).unwrap();
+    let mut copy = source.copy(Box::new(model.clone())).unwrap();
+    assert_eq!(bits(copy.state()), bits(source.state()));
+    assert_eq!(bits(copy.parameters()), bits(source.parameters()));
+    assert_eq!(copy.time(), source.time());
+    let from_source = advance_series(&mut source, 20.0, 1.0, 20);
+    let from_copy = advance_series(&mut copy, 20.0, 1.0, 20);
+    for (k, (a, b)) in from_source.iter().zip(&from_copy).enumerate() {
+        assert_eq!(bits(a), bits(b), "interval {k}");
+    }
+}
+
+#[test]
+fn a_copy_carries_the_state_of_the_events() {
+    // `y >= 2`, initial value false: true from the end of the second advance on, so a copy
+    // whose triggers started from their initial values would fire it again
+    let model = counter(vec![count(
+        |_, y, _| y[0] >= 2.0,
+        |_, y, _| y[0] - 2.0,
+        false,
+    )]);
+    let mut source = stepper_of(&model);
+    advance_over(&mut source, &[0.0, 1.0, 2.5]);
+    assert_eq!(source.state()[1], 1.0);
+    let mut copy = source.copy(Box::new(model.clone())).unwrap();
+    let times = [2.5, 3.0, 4.0];
+    let (a, b) = (
+        advance_over(&mut source, &times),
+        advance_over(&mut copy, &times),
+    );
+    for (state, other) in a.iter().zip(&b) {
+        assert_eq!(bits(state), bits(other));
+        assert_eq!(state[1], 1.0);
+    }
+}
+
+#[test]
+fn a_failed_stepper_is_not_copied() {
+    let model = sbmlsim_engine::model::NanRhs;
+    let mut stepper = Stepper::new(Box::new(model), model.description(), settings(), &[]).unwrap();
+    let y = stepper.state().to_vec();
+    assert!(stepper.advance(&y, 0.0, 3.0).is_err());
+    assert!(matches!(
+        stepper.copy(Box::new(model)),
+        Err(EngineError::Internal(_))
+    ));
+}

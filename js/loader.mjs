@@ -36,6 +36,10 @@
 // finite as the string "NaN", "inf" or "-inf" (JSON has no such numbers), which `JSON.parse`
 // keeps as a string and `JSON.stringify` writes back, and the engine reads.
 
+import { createStepper } from "./stepper.mjs";
+
+export { MAX_STEPPERS, Stepper } from "./stepper.mjs";
+
 /** The contract of a model description this loader loads. */
 export const MODEL_CONTRACT = "model/2";
 
@@ -436,6 +440,7 @@ export async function createRuntime({
         throw error;
       }
       const instance = new Instance(engineInstance.exports, memory, wasi.calls);
+      instance.description = desc;
       if (engineInstance.exports._initialize) {
         instance.guard(() => engineInstance.exports._initialize());
       }
@@ -523,6 +528,61 @@ class Instance {
     if (code === 0 && output.table) return output.table;
     if (code === 1 && output.error) throw output.error;
     throw new EngineError("internal", `engine_simulate returned ${code} with the output ${JSON.stringify(output.header)}`);
+  }
+
+  /**
+   * A stepper of the model (since 0.49.0): an instance of its own in the memory of this one,
+   * advanced from a given state one interval at a time, see `stepper.mjs`. `settings` are the
+   * settings of the integrator of `simulation/1`, every field left out at its default, `changes`
+   * the pre-initialization values of a request (an object, a `Map` or pairs of id and value).
+   */
+  stepper(options = {}) {
+    if (this.trapped) throw new EngineError("internal", "the instance trapped before and is not used again");
+    return createStepper(this, options);
+  }
+
+  /** Writes doubles into the input buffer of the engine and gives their address (aligned to 8). */
+  writeDoubles(values) {
+    const ptr = this.inputBuffer(values.length * 8);
+    const view = new DataView(this.memory.buffer, ptr, values.length * 8);
+    for (let i = 0; i < values.length; i += 1) view.setFloat64(i * 8, values[i], true);
+    return ptr;
+  }
+
+  /**
+   * The header and the values of the output of a call which answers a header with values behind
+   * it (the calls of a stepper), the values a new `Float64Array`; throws the error of an output of
+   * an error.
+   */
+  valuesOutput(code, name) {
+    const ptr = this.exports.engine_output_ptr() >>> 0;
+    const len = this.exports.engine_output_len() >>> 0;
+    const buffer = this.memory.buffer;
+    if (len < 4 || ptr + len > buffer.byteLength) {
+      throw new EngineError("internal", "the output of the engine is outside of the memory");
+    }
+    const view = new DataView(buffer, ptr, len);
+    const headerLength = view.getUint32(0, true);
+    if (4 + headerLength > len) {
+      throw new EngineError("internal", "the header of the output of the engine is cut off");
+    }
+    if (code !== 0) {
+      const { error } = this.output();
+      throw error ?? new EngineError("internal", `${name} returned ${code} without an error`);
+    }
+    const header = JSON.parse(this.decoder.decode(new Uint8Array(buffer, ptr + 4, headerLength)));
+    const start = (4 + headerLength + 7) & ~7;
+    if ((len - start) % 8 !== 0 || start > len) {
+      throw new EngineError("internal", `the output of ${name} holds no whole doubles`);
+    }
+    const n = (len - start) / 8;
+    let values;
+    if (LITTLE_ENDIAN) values = new Float64Array(buffer, ptr + start, n).slice();
+    else {
+      values = new Float64Array(n);
+      for (let i = 0; i < n; i += 1) values[i] = view.getFloat64(start + 8 * i, true);
+    }
+    return { header, values };
   }
 
   /** Prepares fixed request structure once; varying IDs define the raw value order. */

@@ -125,6 +125,26 @@ impl LoadedModel {
         Ok(Instance::new(instance))
     }
 
+    /// A stepper of the model: an instance of its own, initialized as a simulation initializes
+    /// the model, which is advanced from a given state one interval at a time
+    /// (`Stepper.advance`) and read between two advances (`Stepper.values`), see `Stepper`.
+    ///
+    /// `settings` are the settings of the integrator of `simulation/1` (a dict, every field left
+    /// out at its default, the defaults without it), `changes` the pre-initialization values of
+    /// a request (a dict or pairs of id and value, in their order: `S` the amount of a species,
+    /// `[S]` its concentration, any other id the value of its entity). Raises `ValueError` for
+    /// settings or changes which are none and `RequestError` for an id which is no entity of the
+    /// model and for settings the engine refuses. A model with delays is refused.
+    #[pyo3(signature = (settings=None, changes=None))]
+    fn stepper(
+        &self,
+        py: Python<'_>,
+        settings: Option<Bound<'_, PyAny>>,
+        changes: Option<Bound<'_, PyAny>>,
+    ) -> PyResult<crate::stepper::Stepper> {
+        crate::stepper::Stepper::create(py, &self.model, settings.as_ref(), changes.as_ref())
+    }
+
     /// Validates a reusable request and ordered numeric input IDs.
     #[pyo3(signature = (request, *, varying=None))]
     fn prepare(
