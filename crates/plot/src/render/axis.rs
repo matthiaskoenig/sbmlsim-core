@@ -252,10 +252,11 @@ pub(crate) fn resolve(
             if axis.frame.is_none() {
                 (low, high) = stick(values, sticky, log, (axis.min, axis.max), (low, high));
             }
-            // a log axis has the ticks of matplotlib's `LogLocator` (since 0.33.0)
+            // a log axis has decades, a ladder of round values or round linear values (since
+            // 0.50.0, matplotlib's `LogLocator` from 0.33.0)
             let logged = log.then(|| {
                 let request = (length / room.log).floor().clamp(2.0, 9.0) as usize;
-                log_locator(low, high, request, request.max(count))
+                log_locator(low, high, request, count)
             });
             let ticks = match &logged {
                 Some(l) => l.labelled.iter().map(|(v, _)| *v).collect(),
@@ -266,9 +267,10 @@ pub(crate) fn resolve(
             let ticks = axis.ticks.clone().unwrap_or(ticks);
             let (labels, multiplier) = match (&axis.tick_labels, &logged) {
                 (Some(l), _) => (l.clone(), None),
-                (None, Some(l)) if !given => {
-                    (l.labelled.iter().map(|(_, t)| t.clone()).collect(), None)
-                }
+                (None, Some(l)) if !given => (
+                    l.labelled.iter().map(|(_, t)| t.clone()).collect(),
+                    l.multiplier.clone(),
+                ),
                 (None, _) => axis_labels(&ticks, log, true),
             };
             let marks = logged.map(|l| {
@@ -550,30 +552,159 @@ fn linear_ticks(low: f64, high: f64, count: usize) -> Vec<f64> {
     ticks
 }
 
-/// The ticks of a log axis as matplotlib's `LogLocator` and `LogFormatterSciNotation` give
-/// them (since 0.33.0; the ladders 1-2-5 and 1-3 before).
+/// The ticks of a log axis (since 0.50.0; matplotlib's `LogLocator` and
+/// `LogFormatterSciNotation` from 0.33.0, the ladders 1-2-5 and 1-3 before).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LogTicks {
-    /// The major ticks, decades, those just outside of the limits included.
+    /// The major ticks: the decades, those just outside of the limits included, or the values
+    /// of a ladder.
     pub majors: Vec<f64>,
     /// The minor ticks.
     pub minors: Vec<f64>,
-    /// The ticks with a label inside the limits, in order: the decades and the minor ticks
-    /// matplotlib labels.
+    /// The ticks with a label inside the limits, in order.
     pub labelled: Vec<(f64, String)>,
+    /// The multiplier of the labels of a span too short for a ladder, `×10^{n}` (see
+    /// [`axis_labels`]).
+    pub multiplier: Option<String>,
 }
 
-/// The ticks of a log axis from `low` to `high` with `request` ticks asked for (matplotlib
-/// 3.11's `LogLocator.tick_values` with `numticks` of the tick space of the axis, the major
-/// ones every `stride` decades, the minor ones 2 to 9 of every decade when the major ones are
-/// every decade and there are fewer than ten of them; `linear` ticks of a linear axis are the
-/// minor ones when at most one tick falls into the limits, as matplotlib's fallback to
-/// `AutoLocator`). The labels follow `LogFormatterSciNotation.set_locs`: the decades alone when
-/// the limits span more than one decade tick, the minor ticks of 2, 3, 4 and 6 too when they
-/// span more than 0.4 decades, all of them below; a decade is `10^{n}`, another tick `c×10^{n}`.
-pub(crate) fn log_locator(low: f64, high: f64, request: usize, linear: usize) -> LogTicks {
+/// The ticks of a log axis from `low` to `high`, with `request` decades asked for and at most
+/// `most` labels of a ladder (since 0.50.0).
+///
+/// - Three decades or more inside the limits: a major tick at every decade, every `stride`
+///   decades when more than `request` ask for it (matplotlib 3.11's `LogLocator.tick_values`
+///   with `numticks` of the tick space of the axis), and minor ticks at 2 to 9 of every decade
+///   when the major ones are every decade and fewer than ten; the decades alone are labelled.
+/// - Fewer: the values 1, 2 and 5 of every decade inside the limits when three to `most` of them
+///   lie inside, else, when more lie inside, 1 and 3 of every decade (the decades when even
+///   these are too many), and when fewer, 1, 2, 3 and 5 (two values of 1, 2 and 5 when even
+///   these are too few); the values of the ladder are the major ticks and labelled, the other
+///   integers of their decades the minor ticks.
+/// - A span too short for a ladder (less than about a factor of 2.5): the ticks of a linear
+///   axis of `most` ticks, round values labelled as on a linear axis.
+///
+/// A label is the value as written on a linear axis: plain, a decade `0.01` or `100`, unless a
+/// labelled tick reaches 1e5 or lies below 1e-3, when every label is written with its power of
+/// ten (`10^{n}`, `2×10^{n}`). A tick is never a limit of the data unless the limit is a round
+/// value of the rules above.
+pub(crate) fn log_locator(low: f64, high: f64, request: usize, most: usize) -> LogTicks {
+    let within = |v: &f64| *v >= low * (1.0 - 1e-9) && *v <= high * (1.0 + 1e-9);
     let (efmin, efmax) = (log10(low), log10(high));
-    let (emin, emax) = (efmin.ceil() as i64, efmax.floor() as i64);
+    // the decades inside the limits, within a relative 1e-9 of an end
+    let (emin, emax) = ((efmin - 1e-9).ceil() as i64, (efmax + 1e-9).floor() as i64);
+    let n_avail = emax - emin + 1;
+    let most = most.max(3);
+    let decades = || matplotlib_decades(efmin, efmax, emin, emax, request);
+    let ladder = |coefficients: &[f64]| -> Vec<f64> {
+        let mut values = Vec::new();
+        for e in (emin - 1)..=(emax + 1) {
+            for c in coefficients {
+                let v = scaled(*c, e);
+                if within(&v) {
+                    values.push(v);
+                }
+            }
+        }
+        values
+    };
+    let integers = |majors: &[f64]| -> Vec<f64> {
+        let mut minors = Vec::new();
+        for e in (emin - 1)..=(emax + 1) {
+            for c in 2..10 {
+                let v = scaled(f64::from(c), e);
+                if within(&v) && !majors.iter().any(|m| (m / v - 1.0).abs() < 1e-9) {
+                    minors.push(v);
+                }
+            }
+        }
+        minors
+    };
+    let labelled = |values: &[f64]| -> (Vec<(f64, String)>, Option<String>) {
+        let shown: Vec<f64> = values.iter().copied().filter(within).collect();
+        let (labels, multiplier) = axis_labels(&shown, true, true);
+        (shown.into_iter().zip(labels).collect(), multiplier)
+    };
+    if n_avail >= 3 {
+        let (majors, minors) = decades();
+        let (labelled, multiplier) = labelled(&majors);
+        return LogTicks {
+            majors,
+            minors,
+            labelled,
+            multiplier,
+        };
+    }
+    let fits = |v: &Vec<f64>| (3..=most).contains(&v.len());
+    let fine = ladder(&[1.0, 2.0, 5.0]);
+    let chosen = if fits(&fine) {
+        Some(fine)
+    } else if fine.len() > most {
+        let coarse = ladder(&[1.0, 3.0]);
+        (fits(&coarse) || n_avail < 2).then_some(coarse)
+    } else {
+        let finer = ladder(&[1.0, 2.0, 3.0, 5.0]);
+        if fits(&finer) {
+            Some(finer)
+        } else {
+            (fine.len() == 2).then_some(fine)
+        }
+    };
+    match chosen {
+        Some(majors) => {
+            let minors = integers(&majors);
+            let (labelled, multiplier) = labelled(&majors);
+            LogTicks {
+                majors,
+                minors,
+                labelled,
+                multiplier,
+            }
+        }
+        None if n_avail >= 2 => {
+            let (majors, minors) = decades();
+            let (labelled, multiplier) = labelled(&majors);
+            LogTicks {
+                majors,
+                minors,
+                labelled,
+                multiplier,
+            }
+        }
+        None => {
+            // too short for a ladder: the round values of a linear axis
+            let majors = linear_ticks(low, high, most);
+            let shown: Vec<f64> = majors.iter().copied().filter(within).collect();
+            let (labels, multiplier) = axis_labels(&shown, false, true);
+            LogTicks {
+                labelled: shown.into_iter().zip(labels).collect(),
+                majors,
+                minors: Vec::new(),
+                multiplier,
+            }
+        }
+    }
+}
+
+/// `c × 10^e` as the double nearest to it: a division by `10^-e` for a negative `e`, so `3e-1`
+/// is `0.3` and not `0.30000000000000004`.
+fn scaled(c: f64, e: i64) -> f64 {
+    if e >= 0 {
+        c * pow10(e as f64)
+    } else {
+        c / pow10(-e as f64)
+    }
+}
+
+/// The decades of matplotlib 3.11's `LogLocator.tick_values` with `request` ticks asked for, and
+/// its minor ticks at 2 to 9 of every decade when the major ones are every decade and fewer than
+/// ten (see [`log_locator`]).
+fn matplotlib_decades(
+    efmin: f64,
+    efmax: f64,
+    emin: i64,
+    emax: i64,
+    request: usize,
+) -> (Vec<f64>, Vec<f64>) {
     let n_avail = emax - emin + 1;
     let mut n_request = request.max(2) as i64;
     let mut stride = n_avail.max(0) / (n_request + 1) + 1;
@@ -616,54 +747,7 @@ pub(crate) fn log_locator(low: f64, high: f64, request: usize, linear: usize) ->
             }
         }
     }
-    let within = |v: &f64| *v >= low * (1.0 - 1e-9) && *v <= high * (1.0 + 1e-9);
-    let in_view =
-        majors.iter().filter(|v| within(v)).count() + minors.iter().filter(|v| within(v)).count();
-    if !minors.is_empty() && stride == 1 && in_view <= 1 {
-        minors = linear_ticks(low, high, linear);
-    }
-    // the labels: which coefficients of a decade are labelled
-    // matplotlib's `math.log(v, 10)`, a quotient of natural logarithms: log 0.1 is a bit
-    // above -1 there, which decides the labels of an axis from 0.1
-    let (lmin, lmax) = (
-        libm::log(low) / libm::log(10.0),
-        libm::log(high) / libm::log(10.0),
-    );
-    let numticks = lmax.floor() as i64 - libm::nextafter(lmin, f64::NEG_INFINITY).floor() as i64;
-    let numdec = lmax - lmin;
-    let sublabels: &[i64] = if numticks > 1 {
-        &[1]
-    } else if numdec > 0.4 {
-        &[1, 2, 3, 4, 6, 10]
-    } else {
-        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    };
-    let mut labelled: Vec<(f64, String)> = Vec::new();
-    for v in majors.iter().chain(&minors).copied().filter(within) {
-        let fx = log10(v);
-        let exponent = fx.floor();
-        let coeff = pow10(fx - exponent);
-        let near = coeff.round();
-        let decade = (fx - fx.round()).abs() < 1e-9;
-        if decade {
-            labelled.push((v, power(fx.round() as i64)));
-        } else if sublabels.contains(&(near as i64)) {
-            let c = if (coeff - near).abs() < 1e-9 {
-                near
-            } else {
-                coeff
-            };
-            let text = format_number(c, 6, false);
-            labelled.push((v, format!("{text}\u{d7}{}", power(exponent as i64))));
-        }
-    }
-    labelled.sort_by(|a, b| a.0.total_cmp(&b.0));
-    labelled.dedup_by(|a, b| (a.0 / b.0 - 1.0).abs() < 1e-9);
-    LogTicks {
-        majors,
-        minors,
-        labelled,
-    }
+    (majors, minors)
 }
 
 /// Whether the labels of the ticks of a log axis are written with powers of ten: a tick of
@@ -785,19 +869,10 @@ fn order_of_magnitude(ticks: &[f64]) -> Option<i64> {
     (oom >= 6 || oom <= -5).then_some(oom)
 }
 
-/// Whether a value is a power of ten, within a relative 1e-9.
-fn is_decade(v: f64) -> bool {
-    v > 0.0 && {
-        let e = log10(v);
-        (e - e.round()).abs() < 1e-9
-    }
-}
-
 /// The labels of the ticks of an axis and their multiplier (since 0.31.0).
 ///
-/// - A log axis whose ticks are decades writes them `10^{n}`, as matplotlib's
-///   `LogFormatterSciNotation`; one of other ticks (the ladders 1-2-5 and 1-3) whose ticks
-///   reach 1e5 or below 1e-3 writes them `m×10^{n}` and its decades `10^{n}`, else plain.
+/// - A log axis whose ticks reach 1e5 or lie below 1e-3 writes them `m×10^{n}` and its decades
+///   `10^{n}`, else plain, its decades too (`0.01`, `100`; since 0.50.0, `10^{n}` before).
 /// - A linear axis whose largest tick is at least 1e6 or below 1e-4 writes the ticks divided by
 ///   the power of ten of that tick, and with `multiplier` that power as the multiplier
 ///   `×10^{n}` of the axis, else every label with it (`m×10^{n}`), as matplotlib's
@@ -812,13 +887,6 @@ pub(crate) fn axis_labels(
 ) -> (Vec<String>, Option<String>) {
     let decimals = tick_decimals(ticks);
     if log {
-        if !ticks.is_empty() && ticks.iter().all(|v| is_decade(*v)) {
-            let labels = ticks
-                .iter()
-                .map(|v| power(log10(*v).round() as i64))
-                .collect();
-            return (labels, None);
-        }
         if exponential_ticks(ticks) || decimals > PLAIN_DECIMALS {
             return (grown(ticks, 0, true), None);
         }
@@ -864,7 +932,8 @@ mod tests {
     fn labels() {
         assert_eq!(tick_labels(&[0.0, 0.5, 1.0]), ["0", "0.5", "1"]);
         assert_eq!(format_number(-0.0001, 2, false), "0");
-        // the decades of a log axis as powers of ten, the others plain or with their power
+        // the ticks of a log axis plain, decades too, unless one reaches 1e5 or lies below
+        // 1e-3: then every one with its power of ten
         let (l, m) = axis_labels(&[1e-4, 1e-3, 1e-2, 1e-1], true, true);
         assert_eq!(
             l,
@@ -877,8 +946,8 @@ mod tests {
         );
         assert_eq!(m, None);
         assert_eq!(
-            axis_labels(&[0.001, 1.0], true, true).0,
-            ["10^{\u{2212}3}", "10^{0}"]
+            axis_labels(&[0.001, 0.01, 0.1, 1.0, 10.0, 100.0], true, true).0,
+            ["0.001", "0.01", "0.1", "1", "10", "100"]
         );
         assert_eq!(
             axis_labels(&[0.5, 1.0, 2.0, 5.0], true, true).0,
@@ -974,5 +1043,61 @@ mod tests {
         let t = log_locator(1e-3, 1e3, 4, 4);
         let majors: Vec<f64> = t.labelled.iter().map(|(v, _)| *v).collect();
         assert_eq!(majors, [1e-3, 1e-1, 1e1, 1e3]);
+    }
+
+    /// The values and labels of the labelled ticks of a log axis.
+    fn log_labels(low: f64, high: f64, most: usize) -> (Vec<f64>, Vec<String>) {
+        let t = log_locator(low, high, 9, most);
+        t.labelled.into_iter().unzip()
+    }
+
+    #[test]
+    fn log_ticks_at_round_values() {
+        // several decades: the decades, plain
+        let (v, l) = log_labels(0.004, 300.0, 8);
+        assert_eq!(v, [0.01, 0.1, 1.0, 10.0, 100.0]);
+        assert_eq!(l, ["0.01", "0.1", "1", "10", "100"]);
+        // about one decade: 1-2-5 within it, its other integers the minor ticks
+        let (v, l) = log_labels(3.0, 40.0, 8);
+        assert_eq!(v, [5.0, 10.0, 20.0]);
+        assert_eq!(l, ["5", "10", "20"]);
+        let t = log_locator(3.0, 40.0, 9, 8);
+        assert_eq!(t.minors, [3.0, 4.0, 6.0, 7.0, 8.0, 9.0, 30.0, 40.0]);
+        let (v, _) = log_labels(0.8, 15.0, 8);
+        assert_eq!(v, [1.0, 2.0, 5.0, 10.0]);
+        // less than a decade: 1-2-3-5 when 1-2-5 has fewer than three values inside
+        let (v, l) = log_labels(1.5, 9.5, 8);
+        assert_eq!(v, [2.0, 3.0, 5.0]);
+        assert_eq!(l, ["2", "3", "5"]);
+        let (v, l) = log_labels(0.15, 0.9, 8);
+        assert_eq!(v, [0.2, 0.3, 0.5]);
+        assert_eq!(l, ["0.2", "0.3", "0.5"]);
+        // a short axis and more values of 1-2-5 than room: 1-3, else the decades
+        let (v, l) = log_labels(0.5, 60.0, 4);
+        assert_eq!(v, [1.0, 3.0, 10.0, 30.0]);
+        assert_eq!(l, ["1", "3", "10", "30"]);
+        let (v, _) = log_labels(0.11, 95.0, 3);
+        assert_eq!(v, [1.0, 10.0]);
+        // a span too short for a ladder: round values of a linear axis, no mantissas
+        let (v, l) = log_labels(114.0, 117.0, 6);
+        assert!(v.len() >= 3, "{v:?}");
+        assert!(l.iter().all(|l| !l.contains('\u{d7}')), "{l:?}");
+        assert_eq!(l[0], "114");
+        let (_, l) = log_labels(0.00592, 0.00608, 6);
+        assert!(l.iter().all(|l| !l.contains('\u{d7}')), "{l:?}");
+        assert!(l.contains(&"0.006".to_string()), "{l:?}");
+        // small values: a ladder with powers of ten
+        let (_, l) = log_labels(1.5e-4, 9.5e-4, 8);
+        assert_eq!(
+            l,
+            [
+                "2\u{d7}10^{\u{2212}4}",
+                "3\u{d7}10^{\u{2212}4}",
+                "5\u{d7}10^{\u{2212}4}"
+            ]
+        );
+        // a tick at a limit only where the limit is a round value
+        let (v, _) = log_labels(17.3, 25.7, 6);
+        assert!(v.iter().all(|t| *t != 17.3 && *t != 25.7), "{v:?}");
     }
 }

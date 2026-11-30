@@ -393,9 +393,10 @@ fn legends_of_plots_and_of_the_figure() {
 }
 
 #[test]
-fn log_axes_of_matplotlib() {
-    // a span of less than a decade labels the minor ticks of 2, 3, 4 and 6 (0.4 decades and
-    // more), each with its power of ten, and draws the others unlabelled and shorter
+fn log_axes_of_round_values() {
+    // a span of less than a decade labels 1-2-3-5 of its decade when 1-2-5 has fewer than three
+    // values inside, plainly (since 0.50.0; matplotlib's 2, 3, 4 and 6 with their powers of
+    // ten before), and draws the other integers unlabelled and shorter
     let f = spec(&figure(
         r#"{"scale": "log", "min": 0.15, "max": 0.9}"#,
         "{}",
@@ -413,7 +414,7 @@ fn log_axes_of_matplotlib() {
         .filter(|n| n.has_tag_name("text"))
         .map(text)
         .collect();
-    assert_eq!(labels, ["2×10−1", "3×10−1", "4×10−1", "6×10−1"]);
+    assert_eq!(labels, ["0.2", "0.3", "0.5"]);
     let marks: Vec<&str> = x
         .descendants()
         .filter(|n| {
@@ -425,8 +426,12 @@ fn log_axes_of_matplotlib() {
         })
         .filter_map(|n| n.attribute("stroke-width"))
         .collect();
-    assert_eq!(marks, ["0.75"], "the minor ticks of one path");
-    // two decades: the decades alone are labelled
+    assert_eq!(
+        marks,
+        ["1", "0.75"],
+        "the major ticks of the ladder and the minor ticks, a path each"
+    );
+    // three decades: the decades alone are labelled, plainly (since 0.50.0)
     let f = spec(&figure(
         r#"{"scale": "log", "min": 0.05, "max": 20}"#,
         "{}",
@@ -444,7 +449,46 @@ fn log_axes_of_matplotlib() {
         .filter(|n| n.has_tag_name("text"))
         .map(text)
         .collect();
-    assert_eq!(labels, ["10−1", "100", "101"]);
+    assert_eq!(labels, ["0.1", "1", "10"]);
+}
+
+#[test]
+fn a_reversed_axis_keeps_its_superscripts_and_colours() {
+    // Charton draws the labels of a reversed axis from its other end: each label keeps its
+    // power of ten as a superscript and its colour (since 0.50.0; they were plain text, `10−3`,
+    // before)
+    let f = spec(&figure(
+        r##"{"scale": "log", "reverse": true, "ticks": [1e-6, 1e-5, 1e-4, 1e-3],
+            "tick_label_color": ["#ff0000", "#00ff00", "#0000ff", "#000000"]}"##,
+        "{}",
+        r#""legend": false,"#,
+        r#"{"id": "c", "kind": "curve", "x": [1e-6, 1e-4, 1e-3], "y": [0, 1, 2]}"#,
+    ));
+    let svg = render_svg(&f);
+    let doc = Document::parse(&svg).unwrap();
+    let x = doc
+        .descendants()
+        .find(|n| n.attribute("data-axis") == Some("x"))
+        .unwrap();
+    let labels: Vec<(String, Option<&str>, bool)> = x
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .map(|n| {
+            let raised = n.descendants().any(|t| t.has_tag_name("tspan"));
+            (text(n), n.attribute("fill"), raised)
+        })
+        .collect();
+    let mut sorted = labels.clone();
+    sorted.sort();
+    assert_eq!(
+        sorted,
+        [
+            ("10−3".to_string(), Some("#000000"), true),
+            ("10−4".to_string(), Some("#0000ff"), true),
+            ("10−5".to_string(), Some("#00ff00"), true),
+            ("10−6".to_string(), Some("#ff0000"), true),
+        ]
+    );
 }
 
 #[test]

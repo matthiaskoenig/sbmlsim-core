@@ -27,6 +27,16 @@ pub(crate) struct Ink {
     lines: Vec<Vec<(f64, f64)>>,
     /// The boxes of rectangles and texts: left, top, right, bottom.
     boxes: Vec<(f64, f64, f64, f64)>,
+    /// What matplotlib's badness does not see, which [`Ink::covers`] does (since 0.50.0): the
+    /// lines of the error bars.
+    whiskers: Vec<Vec<(f64, f64)>>,
+    /// The filled areas: bands, areas, violins, polygons and the bodies of boxes, closed rings.
+    rings: Vec<Vec<(f64, f64)>>,
+    /// The boxes of the colours of heatmaps, contours and images.
+    fields: Vec<(f64, f64, f64, f64)>,
+    /// The reach of a mark beyond its vertices in pixels: half the widest line, marker or
+    /// cap of the plot.
+    reach: f64,
 }
 
 impl Ink {
@@ -48,8 +58,40 @@ impl Ink {
                 _ => &prep.ya,
             };
             ink.element(&e.kind, fonts, (&prep.xa, ya), (width, height));
+            ink.reach = ink.reach.max(reach(e));
         }
         ink
+    }
+
+    /// Whether a frame covers data (since 0.50.0): a vertex of a line, of a marker or of a
+    /// patch, a segment of a line or of an error bar, a box of a bar or a text, a filled area
+    /// or the colours of a heatmap, a contour or an image under the frame grown by the reach of
+    /// the marks, so a frame which covers nothing leaves every mark whole.
+    pub(crate) fn covers(&self, r: &Rect) -> bool {
+        let g = Rect {
+            x: r.x - self.reach,
+            y: r.y - self.reach,
+            width: r.width + 2.0 * self.reach,
+            height: r.height + 2.0 * self.reach,
+        };
+        let (x0, y0, x1, y1) = (g.x, g.y, g.right(), g.bottom());
+        let ok = |p: &(f64, f64)| p.0.is_finite() && p.1.is_finite();
+        let inside = |p: &(f64, f64)| x0 <= p.0 && p.0 <= x1 && y0 <= p.1 && p.1 <= y1;
+        let line = |l: &Vec<(f64, f64)>| {
+            l.iter().any(|p| ok(p) && inside(p))
+                || l.windows(2)
+                    .any(|w| ok(&w[0]) && ok(&w[1]) && segment_meets(w[0], w[1], &g))
+        };
+        let boxed = |b: &(f64, f64, f64, f64)| !(b.2 < x0 || b.0 > x1 || b.3 < y0 || b.1 > y1);
+        let centre = (g.x + g.width / 2.0, g.y + g.height / 2.0);
+        self.lines.iter().any(line)
+            || self.whiskers.iter().any(line)
+            || self
+                .rings
+                .iter()
+                .any(|ring| line(ring) || contains(ring, centre))
+            || self.boxes.iter().any(boxed)
+            || self.fields.iter().any(boxed)
     }
 
     /// The badness of a frame, as matplotlib's: the vertices inside it, the boxes overlapping
@@ -100,6 +142,18 @@ impl Ink {
             } => {
                 self.lines
                     .push(x.iter().zip(y).map(|(a, b)| at(*a, *b)).collect());
+                for (err, along_x) in [(xerr, true), (yerr, false)] {
+                    let Some(err) = err else { continue };
+                    for (i, (a, b)) in x.iter().zip(y).enumerate() {
+                        let (el, eh) = err.at(i);
+                        let ends = if along_x {
+                            [at(a - el, *b), at(a + eh, *b)]
+                        } else {
+                            [at(*a, b - el), at(*a, b + eh)]
+                        };
+                        self.whiskers.push(ends.to_vec());
+                    }
+                }
                 // the caps of the error bars are lines of markers at the ends
                 if *error_cap > 0.0 {
                     for (err, along_x) in [(xerr, true), (yerr, false)] {
@@ -129,12 +183,16 @@ impl Ink {
                 median,
             } => {
                 self.lines.push(between(x, low, high, &at));
+                self.rings.push(between(x, low, high, &at));
                 if let Some(m) = median {
                     self.lines
                         .push(x.iter().zip(m).map(|(a, b)| at(*a, *b)).collect());
                 }
             }
-            ElementKind::Area { x, from, to } => self.lines.push(between(x, from, to, &at)),
+            ElementKind::Area { x, from, to } => {
+                self.lines.push(between(x, from, to, &at));
+                self.rings.push(between(x, from, to, &at));
+            }
             ElementKind::Bar {
                 x,
                 height,
@@ -182,8 +240,9 @@ impl Ink {
                     let (cl, cr) = (xa.u(p - bw / 4.0), xa.u(p + bw / 4.0));
                     let (q1, q3) = box_body(ya, s.q1, s.q3);
                     let [lw, med, hw] = [s.low_whisker, s.median, s.high_whisker].map(|v| ya.u(v));
-                    self.lines
-                        .push(vec![pu(l, q1), pu(r, q1), pu(r, q3), pu(l, q3), pu(l, q1)]);
+                    let body = vec![pu(l, q1), pu(r, q1), pu(r, q3), pu(l, q3), pu(l, q1)];
+                    self.rings.push(body.clone());
+                    self.lines.push(body);
                     self.lines.push(vec![pu(c, q1), pu(c, lw)]);
                     self.lines.push(vec![pu(c, q3), pu(c, hw)]);
                     self.lines.push(vec![pu(cl, lw), pu(cr, lw)]);
@@ -217,6 +276,7 @@ impl Ink {
                             .rev()
                             .map(|(v, dd)| side(-1.0, *v, *dd)),
                     );
+                    self.rings.push(ring.clone());
                     self.lines.push(ring);
                 }
             }
@@ -236,6 +296,7 @@ impl Ink {
                     if let Some(first) = l.first().copied() {
                         l.push(first);
                     }
+                    self.rings.push(l.clone());
                     self.lines.push(l);
                 }
             }
@@ -276,10 +337,31 @@ impl Ink {
                 let (bx, by, bw, bh) = rich::place(p, block, &look, 0.0).bounds;
                 self.boxes.push((bx, by, bx + bw, by + bh));
             }
-            ElementKind::Text { .. }
-            | ElementKind::Heatmap { .. }
-            | ElementKind::Contour { .. }
-            | ElementKind::Image { .. } => {}
+            // the colours of a field, which matplotlib's badness does not see
+            ElementKind::Heatmap { .. } => self.fields.push((0.0, 0.0, w, h)),
+            ElementKind::Contour { x, y, .. } => {
+                let span = |v: &[f64]| {
+                    v.iter()
+                        .filter(|v| v.is_finite())
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                            (a.min(*v), b.max(*v))
+                        })
+                };
+                let ((xl, xh), (yl, yh)) = (span(x), span(y));
+                self.field(at(xl, yl), at(xh, yh));
+            }
+            ElementKind::Image { extent, .. } => {
+                self.field(at(extent[0], extent[2]), at(extent[1], extent[3]));
+            }
+            ElementKind::Text { .. } => {}
+        }
+    }
+
+    /// Adds the box of the colours of a field between two corners, in any order.
+    fn field(&mut self, a: (f64, f64), b: (f64, f64)) {
+        if [a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite()) {
+            self.fields
+                .push((a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)));
         }
     }
 
@@ -290,6 +372,43 @@ impl Ink {
                 .push((a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)));
         }
     }
+}
+
+/// How far the marks of an element reach beyond their vertices in pixels: half its line, its
+/// marker with its edge, and the lines and caps of its error bars.
+fn reach(e: &crate::spec::Element) -> f64 {
+    let style = &e.style;
+    let line = style.line.as_ref().map_or(0.0, |l| l.width / 2.0);
+    let marker = if style.marker.kind == crate::spec::MarkerType::None {
+        0.0
+    } else {
+        (style.marker.size + style.marker.edge_width) / 2.0
+    };
+    let errors = match &e.kind {
+        ElementKind::Curve {
+            error_cap,
+            error_width,
+            ..
+        } => (error_cap / 2.0).max(error_width.unwrap_or(1.0) / 2.0),
+        _ => 0.0,
+    };
+    line.max(marker).max(errors)
+}
+
+/// Whether a closed ring contains a point (the even-odd rule); vertices which are not finite
+/// break nothing and count nothing.
+fn contains(ring: &[(f64, f64)], (px, py): (f64, f64)) -> bool {
+    let mut inside = false;
+    for w in ring.windows(2) {
+        let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+        if !(x1.is_finite() && y1.is_finite() && x2.is_finite() && y2.is_finite()) {
+            continue;
+        }
+        if (y1 > py) != (y2 > py) && px < x1 + (py - y1) * (x2 - x1) / (y2 - y1) {
+            inside = !inside;
+        }
+    }
+    inside
 }
 
 /// The closed path between two series over x, along `upper` and back along `lower`, as
@@ -344,10 +463,55 @@ mod tests {
             ],
             // a box overlapping the frame and one touching its edge
             boxes: vec![(8.0, 8.0, 12.0, 12.0), (10.0, 0.0, 12.0, 4.0)],
+            ..Ink::default()
         };
         // 2 vertices, 1 box and 2 lines
         assert_eq!(ink.badness(&rect(0.0, 0.0, 10.0, 10.0)), 5);
         assert_eq!(ink.badness(&rect(50.0, 50.0, 5.0, 5.0)), 0);
+    }
+
+    #[test]
+    fn a_frame_covers_what_badness_misses() {
+        let r = rect(0.0, 0.0, 10.0, 10.0);
+        // a marker beside the frame within its reach, an error bar through it and a band
+        // around it
+        let marker = Ink {
+            lines: vec![vec![(11.0, 5.0)]],
+            reach: 3.0,
+            ..Ink::default()
+        };
+        assert_eq!(marker.badness(&r), 0);
+        assert!(marker.covers(&r));
+        assert!(
+            !Ink {
+                reach: 0.5,
+                ..marker
+            }
+            .covers(&r)
+        );
+        let whisker = Ink {
+            whiskers: vec![vec![(5.0, -20.0), (5.0, 30.0)]],
+            ..Ink::default()
+        };
+        assert!(whisker.covers(&r));
+        let band = Ink {
+            rings: vec![vec![
+                (-50.0, -50.0),
+                (50.0, -50.0),
+                (50.0, 50.0),
+                (-50.0, 50.0),
+                (-50.0, -50.0),
+            ]],
+            ..Ink::default()
+        };
+        assert_eq!(band.badness(&r), 0);
+        assert!(band.covers(&r));
+        assert!(!band.covers(&rect(60.0, 60.0, 10.0, 10.0)));
+        let field = Ink {
+            fields: vec![(0.0, 0.0, 100.0, 100.0)],
+            ..Ink::default()
+        };
+        assert!(field.covers(&r));
     }
 
     #[test]

@@ -1361,9 +1361,23 @@ impl RenderBackend for PlotWriter<'_> {
             .stack
             .last()
             .map_or((false, false), |f| (f.tick_label, f.title));
+        // the tick the label belongs to: the next one in the order of the ticks, or, on a
+        // reversed axis, whose labels Charton draws the other way round, the one of the label
+        // (since 0.50.0; the label lost its superscripts and its colour before)
+        let tick = (tick_label).then(|| self.axis_hooks()).flatten().map(|a| {
+            let k = self.tick_labels;
+            match a.labels.get(k) {
+                Some((given, _)) if *given == c.text => k,
+                _ => a
+                    .labels
+                    .iter()
+                    .position(|(given, _)| *given == c.text)
+                    .unwrap_or(k),
+            }
+        });
         if tick_label && let Some(a) = self.axis_hooks() {
             // the colour of the label (since 0.33.0)
-            if let Some(Some(color)) = a.label_colors.get(self.tick_labels) {
+            if let Some(Some(color)) = tick.and_then(|k| a.label_colors.get(k)) {
                 c.color = SingleColor::new(color.as_str());
             }
             // the size and the weight of the tick labels of the axis
@@ -1436,7 +1450,7 @@ impl RenderBackend for PlotWriter<'_> {
             // the label Charton was given the widest line of (since 0.31.0): its lines stacked
             // down from the bottom axis and centred on a tick of the left axis, with its
             // superscripts
-            let k = self.tick_labels;
+            let k = tick.unwrap_or(self.tick_labels);
             self.tick_labels += 1;
             let full = self
                 .axis_hooks()
