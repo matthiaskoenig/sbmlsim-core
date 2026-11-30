@@ -29,14 +29,16 @@ import urllib.request
 from pathlib import Path
 
 # the release of the npm package the demo runs, raised with a release
-NPM_VERSION = "0.48.0"
+NPM_VERSION = "0.49.0"
 REGISTRY = "https://registry.npmjs.org/sbmlsim-core"
 
 # what is taken out of the package, by its path in the tarball
 VENDORED: dict[str, str] = {
+    "package/calls.mjs": "calls.mjs",
     "package/compile.mjs": "compile.mjs",
     "package/loader.mjs": "loader.mjs",
     "package/petab.mjs": "petab.mjs",
+    "package/stepper.mjs": "stepper.mjs",
     "package/runtime/compiler.wasm": "compiler.wasm",
     "package/runtime/engine.wasm": "engine.wasm",
     "package/runtime/mathlib.wasm": "mathlib.wasm",
