@@ -39,15 +39,27 @@ pub(crate) fn render_png<'py>(
     py: Python<'py>,
     spec: &str,
     dpi: f64,
-    threads: Option<usize>,
+    threads: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
-    if threads == Some(0) {
-        return Err(PyValueError::new_err("threads must be at least 1"));
-    }
+    // a number below 1, negative ones of any size included, is a ValueError and not an
+    // OverflowError; a number beyond i64 above 1 is as many threads as the work has
+    let threads = match threads {
+        None => None,
+        Some(n) => Some(match n.extract::<i64>() {
+            Ok(v) => v,
+            Err(_) if n.lt(1)? => i64::MIN,
+            Err(_) => i64::MAX,
+        }),
+    };
+    let threads = match threads {
+        None => 0,
+        Some(n) if n >= 1 => usize::try_from(n).unwrap_or(usize::MAX),
+        Some(_) => return Err(PyValueError::new_err("threads must be at least 1")),
+    };
     let png = py
         .detach(|| {
             parse(spec)
-                .map(|figure| sbmlsim_plot::render_png_threads(&figure, dpi, threads.unwrap_or(0)))
+                .map(|figure| sbmlsim_plot::render_png_threads(&figure, dpi, threads))
                 .map_err(spec_error)
         })?
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
