@@ -209,6 +209,12 @@ fn a_band_without_a_median_or_an_area_keeps_its_group() {
             ("c", "sbmlsim-element sbmlsim-curve")
         ]
     );
+    // and the bytes of the band without the field
+    let band = r#"{"id": "b", "kind": "band", "x": [0, 1, 2], "low": [0, 1, 1], "high": [1, 2, 3]"#;
+    assert_eq!(
+        render_svg(&figure(&format!(r#"{band}, "median_z": 1}}"#))),
+        render_svg(&figure(&format!("{band}}}")))
+    );
     // no area (every edge a gap): the empty group of the band, then its median over the curve
     let no_area = kinds(&figure(
         r#"{"id": "b", "kind": "band", "x": [0, 1, 2], "low": [null, null, null],
@@ -325,4 +331,108 @@ fn a_pick_on_a_median_at_its_own_z_is_its_band() {
     let (qx, qy) = (ax + 0.3 * (bx - ax), ay + 0.3 * (by - ay));
     let p = pick(&f, qx, qy, 5.0).unwrap();
     assert_eq!((p.element.as_str(), p.index), ("own_z_low_dose", i));
+}
+
+/// A figure of one plot of 400 x 300 with these extra plot fields and elements.
+fn one_plot(extra: &str, elements: &str) -> Figure {
+    spec(&format!(
+        r#"{{"contract": "figure/1", "width": 400, "height": 300,
+            "grid": {{"rows": 1, "columns": 1}},
+            "plots": [{{"id": "p", "row": 0, "column": 0,
+                "x": {{"min": 0, "max": 4}}, "y": {{"min": 0, "max": 4}} {extra},
+                "elements": [{elements}]}}]}}"#
+    ))
+}
+
+/// The pixel of a value of the plot of [`one_plot`], on the left or right y axis.
+fn at(g: &Geometry, x: f64, y: f64, right: bool) -> (f64, f64) {
+    let p = &g.plots[0];
+    let ys = if right { p.y2.as_ref().unwrap() } else { &p.y };
+    let share = |s: &sbmlsim_plot::Scale, v: f64| (v - s.low) / (s.high - s.low);
+    (
+        p.rect.x + share(&p.x, x) * p.rect.width,
+        p.rect.y + p.rect.height - share(ys, y) * p.rect.height,
+    )
+}
+
+#[test]
+fn a_band_of_the_right_axis_draws_and_picks_its_median_at_its_own_z() {
+    // the band of the right axis: its area under the area and the curve of the left axis, its
+    // median over them (the overlay chart of the right axis writes both groups)
+    let f = one_plot(
+        r#", "y2": {"min": 0, "max": 40}"#,
+        r#"{"id": "b", "axis": "y2", "kind": "band", "x": [0, 1, 2, 3, 4],
+            "low": [5, 10, 10, 10, 5], "high": [15, 30, 30, 30, 15],
+            "median": [10, 20, 20, 20, 10], "z": -0.5, "median_z": 1},
+           {"id": "a", "kind": "area", "x": [0, 1, 2, 3, 4], "from": [1, 1, 1, 1, 1],
+            "to": [3, 3, 3, 3, 3]},
+           {"id": "c", "kind": "curve", "x": [0, 4], "y": [0.5, 0.5]}"#,
+    );
+    let svg = render_svg(&f);
+    let doc = Document::parse(&svg).unwrap();
+    let drawn: Vec<(String, bool)> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("g") && n.attribute("data-element").is_some())
+        .map(|n| {
+            (
+                n.attribute("data-element").unwrap().to_string(),
+                n.attribute("class").unwrap().contains("sbmlsim-median"),
+            )
+        })
+        .collect();
+    let expected: Vec<(String, bool)> = [("b", false), ("a", false), ("c", false), ("b", true)]
+        .iter()
+        .map(|(id, m)| (id.to_string(), *m))
+        .collect();
+    assert_eq!(drawn, expected);
+    // the median at 2 lies in the area of the left axis, which is drawn over the area of the
+    // band: on the stroke of the median the band, beside it the area
+    let g = geometry(&f);
+    let (px, py) = at(&g, 2.0, 20.0, true);
+    let p = pick(&f, px, py + 0.8, 5.0).expect("a pick");
+    assert_eq!((p.element.as_str(), p.index), ("b", 2));
+    assert_eq!(p.values["median"], 20.0);
+    assert_eq!(pick(&f, px, py + 3.0, 5.0).unwrap().element, "a");
+}
+
+#[test]
+fn a_median_at_its_own_z_breaks_at_a_gap_as_drawn() {
+    // the median has a gap at 2; the area `a` over the band is drawn after the area of the band
+    let f = one_plot(
+        "",
+        r#"{"id": "b", "kind": "band", "x": [0, 1, 2, 3, 4], "low": [0, 1, 1, 1, 0],
+            "high": [2, 3, 3, 3, 2], "median": [1, 2, null, 2, 1], "z": -0.5, "median_z": 1},
+           {"id": "a", "kind": "area", "x": [0, 1, 2, 3, 4], "from": [1.5, 1.5, 1.5, 1.5, 1.5],
+            "to": [2.5, 2.5, 2.5, 2.5, 2.5]}"#,
+    );
+    // the median is drawn in two runs, none across the gap
+    let svg = render_svg(&f);
+    let doc = Document::parse(&svg).unwrap();
+    let median = doc
+        .descendants()
+        .find(|n| {
+            n.attribute("data-element") == Some("b")
+                && n.attribute("class").unwrap().contains("sbmlsim-median")
+        })
+        .unwrap();
+    let runs: usize = median
+        .descendants()
+        .filter_map(|n| n.attribute("d"))
+        .map(|d| d.matches('M').count())
+        .sum();
+    assert_eq!(runs, 2);
+    let g = geometry(&f);
+    // in the gap the area over the band, as where no median is drawn
+    let (px, py) = at(&g, 2.0, 2.0, false);
+    assert_eq!(pick(&f, px, py, 5.0).unwrap().element, "a");
+    // between the columns, where a line across the gap would be, nothing
+    let (px, py) = at(&g, 1.5, 2.0, false);
+    assert_eq!(pick(&f, px, py, 5.0), None);
+    // on the runs of the median the band, at the nearer end of a segment
+    let (px, py) = at(&g, 1.0, 2.0, false);
+    let p = pick(&f, px, py, 5.0).unwrap();
+    assert_eq!((p.element.as_str(), p.index), ("b", 1));
+    let (px, py) = at(&g, 3.25, 1.75, false);
+    let p = pick(&f, px, py, 5.0).unwrap();
+    assert_eq!((p.element.as_str(), p.index), ("b", 3));
 }

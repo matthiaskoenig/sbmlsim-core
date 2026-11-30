@@ -13,13 +13,13 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{self, LegendOwner, Plan, Rect};
+use crate::render::Part;
 use crate::render::axis::ResolvedAxis;
 use crate::render::heatmap::cell_span;
 use crate::render::stats_marks::{BAR_WIDTH, VIOLIN_WIDTH, base_of, box_body, spacing};
 use crate::spec::{
     AxisScale, ElementKind, Errors, Figure, LineType, Orientation, YAxisRef, heatmap_size,
 };
-use crate::svg::Part;
 
 /// A figure laid out once: the plan the geometry and the pick read.
 pub struct FigurePlan(Plan);
@@ -214,12 +214,16 @@ pub fn pick(figure: &Figure, x: f64, y: f64, radius: f64) -> Option<Pick> {
 ///
 /// The hit area of a point is its pixel for a curve, a text and a heatmap cell (the cell), the
 /// segments of the line of a curve which draws one (a segment picks its nearer end), the
-/// vertical segment between the edges at its x for a band and an area, and for a band whose
-/// median is drawn at its own `z` also the stroke of the median line, at that `z`, which picks
-/// the band (since 0.51.0), the rectangle of a bar,
+/// vertical segment between the edges at its x for a band and an area, the rectangle of a bar,
 /// of a histogram bin and, for a violin, the bounding rectangle of its density (its widest
 /// width over its range of values), the rectangle of a box together with its whisker line, and
 /// the line of a rule. A point in a rectangle has distance 0.
+///
+/// The median of a band drawn at its own `z` is also hit on its stroke at that `z` and picks
+/// the band (since 0.51.0): a pointer within half the width of its line is at distance 0, so
+/// the median wins over the area of another element drawn beneath it. The line of a curve is
+/// measured from its centre, as before, so where a curve is drawn over such a median a pointer
+/// on the stroke of the median but beside the centre of the curve picks the median.
 pub fn pick_in(figure: &Figure, plan: &FigurePlan, x: f64, y: f64, radius: f64) -> Option<Pick> {
     let boxes = &plan.0.layout.plots;
     if !(x.is_finite() && y.is_finite() && radius >= 0.0)

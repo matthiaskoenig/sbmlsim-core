@@ -23,6 +23,7 @@ use charton::core::semantic::{AxisKind, Element as ChartonElement, Group, Role};
 use charton::error::ChartonError;
 use charton::prelude::SingleColor;
 
+use crate::render::{Part, Slot};
 use crate::spec::{FillStyle, FontWeight, Marker, MarkerType};
 use crate::text::{LINE_HEIGHT, Script, line_count, lines, runs};
 
@@ -374,19 +375,6 @@ pub(crate) struct RawSvg {
     /// by [`raw_piece_href`] (since 0.37.0).
     pub pieces: Vec<String>,
 }
-
-/// The part of an element a group of the writer holds (since 0.51.0): the element, or the
-/// median of a band drawn at its own `z`, which is a group of the band of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Part {
-    /// The element (all of it, but the median of a band drawn at its own `z`).
-    Element,
-    /// The median of a band drawn at its own `z`.
-    Median,
-}
-
-/// A group of the writer: an element by its position in the plot and the part of it.
-pub(crate) type Slot = (usize, Part);
 
 /// The tag of an element group.
 #[derive(Debug, Clone)]

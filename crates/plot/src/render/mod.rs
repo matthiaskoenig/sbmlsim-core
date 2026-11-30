@@ -29,8 +29,7 @@ use crate::layout::{self, LegendOwner, PAD, Rect};
 use crate::spec::{AxisScale, ColorBarPlacement, Element, Figure, Fonts, Plot, YAxisRef};
 use crate::svg::{
     self, AxisHooks, ElementTag, FONT_FAMILY, GROUPS_SLOT, GridLines, ID_PLACEHOLDER,
-    MULTIPLIER_GAP, PanelProbe, Part, PlotHooks, PlotWriter, Slot, Stack, escape, text_lines,
-    theme,
+    MULTIPLIER_GAP, PanelProbe, PlotHooks, PlotWriter, Stack, escape, text_lines, theme,
 };
 use crate::text::{extra_lines, label_extent, label_height, label_width, widest_line};
 use axis::{ResolvedAxis, TickRoom, axis_title};
@@ -512,11 +511,28 @@ fn element_tags(plot: &Plot, here: YAxisRef) -> Vec<ElementTag> {
         .collect()
 }
 
-/// The `median_z` of a band, the `z` its median is drawn at when it is not drawn with the area
-/// (since 0.51.0).
+/// The part of an element a group of the drawing holds (since 0.51.0): the element, or the
+/// median of a band drawn at its own `z`, which is a group of the band of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Part {
+    /// The element (all of it, but the median of a band drawn at its own `z`).
+    Element,
+    /// The median of a band drawn at its own `z`.
+    Median,
+}
+
+/// A group of the drawing, in the order of [`draw_order`]: an element by its position in the plot and the part of it.
+pub(crate) type Slot = (usize, Part);
+
+/// The `median_z` of a band with a median, the `z` its median is drawn at when it is not drawn
+/// with the area (since 0.51.0); `None` for a band without a median, which draws none.
 fn median_z(e: &Element) -> Option<f64> {
-    match e.kind {
-        crate::spec::ElementKind::Band { median_z, .. } => median_z,
+    match &e.kind {
+        crate::spec::ElementKind::Band {
+            median: Some(_),
+            median_z,
+            ..
+        } => *median_z,
         _ => None,
     }
 }
