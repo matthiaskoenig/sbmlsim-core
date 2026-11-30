@@ -6,11 +6,20 @@
 //! operators Inter has not, such as the dot operator U+22C5 of a unit, which a text of Inter
 //! takes from it as its fallback, after Inter), and nothing else, so the image does not depend
 //! on the fonts of the machine; every generic family but `monospace` resolves to Inter.
+//!
+//! Since 0.50.0 the image is drawn in bands and encoded in pieces on the threads of the machine
+//! (`raster`, `encode`), both of a fixed number of rows, so the PNG does not depend on the
+//! number of threads: a figure of 10500 x 4500 pixels (300 dpi) took about 1.3 s on one thread
+//! and takes about a tenth of it on twenty (`cargo run --release --features png --example
+//! png_timing -- SPEC.json`, the time of each stage).
 
 use crate::error::RenderError;
 use crate::interact::FigurePlan;
 use crate::spec::Figure;
-use resvg::{tiny_skia, usvg};
+use resvg::usvg;
+
+mod encode;
+mod raster;
 use std::sync::{Arc, OnceLock};
 
 const REGULAR: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
@@ -53,8 +62,27 @@ fn error(message: impl Into<String>) -> RenderError {
     }
 }
 
+/// The time of each stage of the PNG of a figure (see [`png_stages`]).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PngTimings {
+    /// Parsing the SVG into the tree of usvg, its text shaped into paths.
+    pub parse: std::time::Duration,
+    /// Rendering the tree into the pixmap.
+    pub render: std::time::Duration,
+    /// Encoding the pixmap as a PNG.
+    pub encode: std::time::Duration,
+}
+
 /// Rasterizes the SVG of a figure at `dpi` (72 is one pixel per unit of the figure).
 pub(crate) fn rasterize(svg: &str, dpi: f64) -> Result<Vec<u8>, RenderError> {
+    png_stages(svg, dpi).map(|(png, _)| png)
+}
+
+/// [`rasterize`] with the time of each of its stages, which the benchmark of the PNG reads
+/// (`cargo run --release --features png --example png_timing`).
+#[doc(hidden)]
+pub fn png_stages(svg: &str, dpi: f64) -> Result<(Vec<u8>, PngTimings), RenderError> {
     if !(dpi.is_finite() && dpi > 0.0) {
         return Err(error(format!("dpi must be a positive number, got {dpi}")));
     }
@@ -71,7 +99,10 @@ pub(crate) fn rasterize(svg: &str, dpi: f64) -> Result<Vec<u8>, RenderError> {
         },
         ..usvg::Options::default()
     };
+    let mut timings = PngTimings::default();
+    let start = std::time::Instant::now();
     let tree = usvg::Tree::from_str(svg, &options).map_err(|e| error(e.to_string()))?;
+    timings.parse = start.elapsed();
     let scale = (dpi / 72.0) as f32;
     let size = tree.size();
     let width = (f64::from(size.width()) * dpi / 72.0).round();
@@ -88,15 +119,61 @@ pub(crate) fn rasterize(svg: &str, dpi: f64) -> Result<Vec<u8>, RenderError> {
             MAX_PIXELS as u64
         )));
     }
-    let mut pixmap = tiny_skia::Pixmap::new(width as u32, height as u32)
-        .ok_or_else(|| error("no pixmap of that size"))?;
-    pixmap.fill(tiny_skia::Color::WHITE);
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(scale, scale),
-        &mut pixmap.as_mut(),
-    );
-    pixmap.encode_png().map_err(|e| error(e.to_string()))
+    let (width, height) = (width as u32, height as u32);
+    let start = std::time::Instant::now();
+    let rows = raster::render_rows(&tree, scale, width, height)?;
+    timings.render = start.elapsed();
+    let start = std::time::Instant::now();
+    let png = encode::encode(width, height, &rows)?;
+    timings.encode = start.elapsed();
+    Ok((png, timings))
+}
+
+/// The results of a function of every job, in the order of the jobs, computed on the threads of
+/// the machine, each taking the next job when it is done with one.
+pub(crate) fn in_threads<T: Send, R: Send>(
+    jobs: Vec<T>,
+    f: impl Fn(T) -> Result<R, RenderError> + Sync,
+) -> Result<Vec<R>, RenderError> {
+    let n = jobs.len();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |t| t.get())
+        .min(n);
+    if threads <= 1 {
+        return jobs.into_iter().map(f).collect();
+    }
+    let queue = std::sync::Mutex::new(jobs.into_iter().enumerate().collect::<Vec<_>>());
+    let results: Vec<std::sync::Mutex<Option<R>>> =
+        (0..n).map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| -> Result<(), RenderError> {
+                    loop {
+                        let next = queue.lock().map_or(None, |mut q| q.pop());
+                        let Some((k, job)) = next else { return Ok(()) };
+                        let r = f(job)?;
+                        if let Ok(mut slot) = results[k].lock() {
+                            *slot = Some(r);
+                        }
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().try_for_each(|w| {
+            w.join()
+                .unwrap_or_else(|_| Err(error("a thread of the PNG panicked")))
+        })
+    })?;
+    results
+        .into_iter()
+        .map(|slot| {
+            slot.into_inner()
+                .ok()
+                .flatten()
+                .ok_or_else(|| error("a piece of the PNG is missing"))
+        })
+        .collect()
 }
 
 /// The PNG of a figure at `dpi`, of `width * dpi / 72` by `height * dpi / 72` pixels on white,

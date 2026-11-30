@@ -26,6 +26,9 @@ pub use interact::{
 };
 #[cfg(feature = "png")]
 pub use png::{MAX_PIXELS, render_png};
+#[cfg(feature = "png")]
+#[doc(hidden)]
+pub use png::{PngTimings, png_stages};
 pub use render::render_svg;
 pub use spec::*;
 pub use text::{MONO_ADVANCE, text_width, text_width_family, text_width_weighted};

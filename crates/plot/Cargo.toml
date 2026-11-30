@@ -15,7 +15,7 @@ name = "sbmlsim_plot"
 [features]
 # the PNG of a figure, rasterized from its SVG with the bundled font, and the PNG of an image
 # element from its pixels (since 0.34.0); native only, never wasm
-png = ["dep:resvg", "dep:png"]
+png = ["dep:resvg", "dep:png", "dep:flate2"]
 
 [dependencies]
 serde.workspace = true
@@ -30,6 +30,12 @@ libm = "0.2"
 resvg = { version = "0.50", default-features = false, features = ["text", "raster-images"], optional = true }
 # the encoder of the PNG of an image element from its pixels (`encode_png`, since 0.34.0)
 png = { version = "0.18", optional = true }
+# the deflate of the PNG of a figure in pieces on the threads of the machine (since 0.50.0)
+flate2 = { version = "1.1", optional = true, default-features = false, features = ["zlib-rs"] }
 
 [dev-dependencies]
 roxmltree.workspace = true
+
+[[example]]
+name = "png_timing"
+required-features = ["png"]

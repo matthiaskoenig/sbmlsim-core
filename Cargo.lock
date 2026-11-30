@@ -2826,6 +2826,7 @@ name = "sbmlsim-plot"
 version = "0.49.1"
 dependencies = [
  "charton",
+ "flate2",
  "libm",
  "png",
  "resvg",
