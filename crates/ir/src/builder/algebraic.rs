@@ -1,6 +1,7 @@
 //! Structural matching of algebraic rules to unknowns, before choosing storage for species.
 
 use super::*;
+use sbmlsim_structural::match_rows;
 use std::collections::{HashSet, VecDeque};
 
 /// Resolve the *SBML symbols* in a formula, before amount/concentration conversion introduces
@@ -220,45 +221,4 @@ impl<'m> Builder<'m> {
         })?;
         Ok(matched.into_iter().map(|i| deps.ids[i]).collect())
     }
-}
-
-/// Augment one rule at a time. A path may reassign earlier rules to different variables.
-/// An iterative search keeps the stack bounded for large coupled systems.
-fn match_rows(rows: &[Vec<usize>], priority: &[(bool, bool, bool)]) -> Result<Vec<usize>, usize> {
-    let variables = priority.len();
-    let mut owners = vec![None; variables];
-    let mut matched = vec![None; rows.len()];
-    let mut visited = vec![None; variables];
-    let mut parent = vec![0; variables];
-    for start in 0..rows.len() {
-        let mut queue = VecDeque::from([start]);
-        let mut best = None;
-        // Every augmenting path adds exactly its free endpoint to the set of unknowns.
-        // Choosing the preferred reachable endpoint preserves previous choices collectively,
-        // even when achieving it requires reassigning several equations.
-        while let Some(row) = queue.pop_front() {
-            for &v in &rows[row] {
-                if visited[v] == Some(start) {
-                    continue;
-                }
-                visited[v] = Some(start);
-                parent[v] = row;
-                match owners[v] {
-                    Some(previous) => queue.push_back(previous),
-                    None if best.is_none_or(|b| priority[v] < priority[b]) => best = Some(v),
-                    None => {}
-                }
-            }
-        }
-        let mut free = best.ok_or(start)?;
-        loop {
-            let row = parent[free];
-            owners[free] = Some(row);
-            match matched[row].replace(free) {
-                Some(previous) => free = previous,
-                None => break,
-            }
-        }
-    }
-    Ok(matched.into_iter().map(Option::unwrap).collect())
 }

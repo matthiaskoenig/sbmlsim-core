@@ -1,4 +1,5 @@
 //! Pure Rust equation analysis and linked LaTeX for the existing report contract.
+mod algebraic;
 mod ast;
 pub mod code;
 mod expansion;
@@ -29,6 +30,7 @@ type SymbolMap = HashMap<String, String>;
 enum Role {
     Constant,
     Assigned,
+    Algebraic,
     State,
 }
 #[derive(Clone)]
@@ -81,6 +83,8 @@ struct Analysis<'a> {
     taken: HashSet<String>,
     quantities: IndexMap<String, Quantity>,
     rates: IndexMap<String, Ast>,
+    algebraic: Vec<(usize, String, Ast)>,
+    algebraic_unknowns: HashSet<String>,
     assignments: IndexMap<String, Ast>,
     initial: IndexMap<String, Ast>,
     reactions: Vec<Reaction>,
@@ -136,6 +140,8 @@ impl<'a> Analysis<'a> {
             taken,
             quantities: IndexMap::new(),
             rates: IndexMap::new(),
+            algebraic: vec![],
+            algebraic_unknowns: HashSet::new(),
             assignments: IndexMap::new(),
             initial: IndexMap::new(),
             reactions: vec![],
@@ -180,6 +186,8 @@ impl<'a> Analysis<'a> {
             Role::State
         } else if self.assignments.contains_key(sid) {
             Role::Assigned
+        } else if self.algebraic_unknowns.contains(sid) {
+            Role::Algebraic
         } else {
             Role::Constant
         }
@@ -199,14 +207,19 @@ impl<'a> Analysis<'a> {
     fn read(&mut self) -> Result<(), String> {
         for (i, r) in self.model.rules.iter().enumerate() {
             if r.kind == RuleKind::Algebraic {
-                self.unsupported(
-                    "algebraic rule",
-                    r.element
-                        .id
-                        .as_deref()
-                        .or(r.element.meta_id.as_deref())
-                        .unwrap_or(&format!("rule{i}")),
-                );
+                let label = r
+                    .element
+                    .id
+                    .clone()
+                    .or_else(|| r.element.meta_id.clone())
+                    .unwrap_or_else(|| format!("rule{i}"));
+                self.unsupported("algebraic rule", &label);
+                if let Some(math) = &r.math {
+                    let math = self.math(&label, math);
+                    self.algebraic.push((i, label, math));
+                } else {
+                    self.unsupported("algebraic rule without math", &label);
+                }
                 continue;
             }
             let sid = r.variable.clone().unwrap_or_default();
@@ -310,6 +323,12 @@ impl<'a> Analysis<'a> {
             .flat_map(|r| r.reactants.iter().chain(&r.products))
             .map(|s| s.species.clone())
             .collect();
+        algebraic::unknowns(self, &reacting);
+        for sid in &self.algebraic_unknowns {
+            if let Some(q) = self.quantities.get_mut(sid) {
+                q.role = Role::Algebraic;
+            }
+        }
         self.continuity(&reacting);
         for s in &self.model.species {
             let sid = id(&s.element);
@@ -323,6 +342,8 @@ impl<'a> Analysis<'a> {
             let boundary = s.boundary_condition.unwrap_or(false);
             let role = if self.rates.contains_key(&sid) || self.assignments.contains_key(&sid) {
                 self.role(&sid)
+            } else if self.algebraic_unknowns.contains(&sid) {
+                Role::Algebraic
             } else if (reacting.contains(&sid) && !constant && !boundary)
                 || (!amount && self.continuous.contains(&s.compartment))
             {
@@ -351,7 +372,10 @@ impl<'a> Analysis<'a> {
             let q = self.quantity(id(&p.element), p.constant.unwrap_or(true), p.value);
             self.quantities.insert(q.sid.clone(), q);
         }
-        for q in locals.into_iter().chain(refs) {
+        for mut q in locals.into_iter().chain(refs) {
+            if self.algebraic_unknowns.contains(&q.sid) {
+                q.role = Role::Algebraic;
+            }
             self.quantities.insert(q.sid.clone(), q);
         }
         self.build_odes(&reacting)?;
@@ -359,7 +383,12 @@ impl<'a> Analysis<'a> {
     }
     fn continuity(&mut self, reacting: &HashSet<String>) {
         let mut edges: HashMap<String, Vec<String>> = HashMap::new();
-        let mut seeds: Vec<_> = self.rates.keys().cloned().collect();
+        let mut seeds: Vec<_> = self
+            .rates
+            .keys()
+            .chain(&self.algebraic_unknowns)
+            .cloned()
+            .collect();
         for (sid, math) in self
             .assignments
             .iter()
@@ -433,6 +462,7 @@ impl<'a> Analysis<'a> {
             .keys()
             .chain(self.assignments.keys())
             .chain(self.initial.keys())
+            .chain(self.algebraic_unknowns.iter())
             .cloned()
             .chain(
                 self.model
@@ -635,7 +665,9 @@ impl<'a> Analysis<'a> {
         }
         let result = if let Some(rhs) = self.rhs.get(sid).cloned() {
             Some(self.resolve(&rhs, element, &mut BTreeSet::new())?)
-        } else if self.size_rates.values().any(|s| s == sid) {
+        } else if self.algebraic_unknowns.contains(sid)
+            || self.size_rates.values().any(|s| s == sid)
+        {
             None
         } else if let Some(math) = self
             .assignments
@@ -793,6 +825,10 @@ impl Analysis<'_> {
                 origin: "assignment_rule",
             });
         }
+        for i in 0..self.algebraic.len() {
+            let (_, label, math) = self.algebraic[i].clone();
+            self.algebraic[i].2 = self.resolve(&math, &label, &mut BTreeSet::new())?;
+        }
         let events = self.analyze_events()?;
         let mut initial = Vec::new();
         for q in self.quantities.values().cloned().collect::<Vec<_>>() {
@@ -868,7 +904,7 @@ impl Analysis<'_> {
                 } else {
                     let math = self.total_rate(&cid, &cid, &mut BTreeSet::new())?;
                     let math = math.filter(|a| !names(a).contains(&self.size_rates[&cid]));
-                    if math.is_none() {
+                    if math.is_none() && !self.algebraic_unknowns.contains(&cid) {
                         self.unsupported("rate of an assigned size", &cid);
                     }
                     math
@@ -1086,7 +1122,9 @@ impl Analysis<'_> {
     fn shows_ode(&self, ode: &Ode, prepared: &PreparedSystem) -> bool {
         !ode.size_rate.as_ref().is_some_and(|rate| {
             self.size_rates.iter().any(|(cid, sid)| {
-                sid == rate && prepared.size_maths.get(cid).is_some_and(Option::is_none)
+                sid == rate
+                    && !self.algebraic_unknowns.contains(cid)
+                    && prepared.size_maths.get(cid).is_some_and(Option::is_none)
             })
         })
     }
@@ -1159,6 +1197,28 @@ impl Analysis<'_> {
             let lhs = dialect.derivative(&plain[&ode.sid], &symbols[&ode.sid]);
             ode_rows.push(equation(self.pks.get(&ode.sid), &lhs, lines, ode.origin));
         }
+        let algebraic = self
+            .algebraic
+            .iter()
+            .map(|(position, label, math)| {
+                let pk = self
+                    .links
+                    .rules
+                    .get(position)
+                    .or_else(|| {
+                        self.links
+                            .metadata
+                            .get(&("AlgebraicRule".into(), label.clone()))
+                    })
+                    .or_else(|| self.pks.get(label));
+                Ok(equation(
+                    pk,
+                    "0",
+                    dialect.lines(math, &symbols)?,
+                    "algebraic_rule",
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let reactions = self
             .reactions
             .iter()
@@ -1264,7 +1324,10 @@ impl Analysis<'_> {
                 json!({"kind":kind,"element":by_meta.or(by_id)})
             })
             .collect::<Vec<_>>();
-        let mut result = json!({"odes":ode_rows,"reactions":reactions,"assignments":assignments,"functions":functions,"initial":initial,"events":events,"unsupported":unsupported});
+        let (export_warnings, unsupported): (Vec<_>, Vec<_>) = unsupported
+            .into_iter()
+            .partition(|item| matches!(item["kind"].as_str(), Some("algebraic rule" | "delay")));
+        let mut result = json!({"algebraic":algebraic,"exportWarnings":export_warnings,"odes":ode_rows,"reactions":reactions,"assignments":assignments,"functions":functions,"initial":initial,"events":events,"unsupported":unsupported});
         if include_expansion && !self.reactions.is_empty() {
             result["expansionPlan"] =
                 expansion::plan(self, prepared, &symbols).map_or(Value::Null, Value::String);
@@ -1400,6 +1463,8 @@ pub struct Links {
     pub symbols: HashMap<String, String>,
     /// The opaque link of a local parameter, keyed by reaction identifier and source position.
     pub locals: HashMap<(String, usize), String>,
+    /// Source rule positions, only when the caller has not reordered or flattened the model.
+    pub rules: HashMap<usize, String>,
     /// Links by SBML element kind and meta identifier (empty kind means any supported kind).
     pub metadata: HashMap<(String, String), String>,
 }

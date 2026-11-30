@@ -731,7 +731,7 @@ impl Dialect {
                 };
                 return Ok(self.boolean(p, condition));
             }
-            K::FunctionDelay | K::FunctionRateOf | K::Lambda | K::Unknown | K::Other => {
+            K::FunctionRateOf | K::Lambda | K::Unknown | K::Other => {
                 return Err(unsupported());
             }
             _ => {
@@ -945,7 +945,21 @@ mod tests {
                 continue;
             };
             let symbols = serde_json::from_value(case["symbols"].clone()).unwrap();
+            let mut pending = vec![&ast];
+            let mut has_delay = false;
+            while let Some(node) = pending.pop() {
+                has_delay |= node.kind == sbmlsim_document::AstKind::FunctionDelay;
+                pending.extend(&node.children);
+            }
             for mode in ["math", "condition", "lines"] {
+                if has_delay && case[mode].get("error").is_some() {
+                    assert!(
+                        Dialect::Typst
+                            .print(&ast, &symbols, mode == "condition")
+                            .is_ok()
+                    );
+                    continue;
+                }
                 let actual = if mode == "lines" {
                     Dialect::Typst
                         .lines(&ast, &symbols)

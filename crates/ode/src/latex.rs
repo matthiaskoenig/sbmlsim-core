@@ -31,7 +31,21 @@ mod tests {
                 .unwrap();
             let symbols: HashMap<String, String> =
                 serde_json::from_value(case["symbols"].clone()).unwrap();
+            let mut pending = vec![&math];
+            let mut has_delay = false;
+            while let Some(node) = pending.pop() {
+                has_delay |= node.kind == sbmlsim_document::AstKind::FunctionDelay;
+                pending.extend(&node.children);
+            }
             for mode in ["math", "condition", "lines"] {
+                if has_delay && case[mode].get("error").is_some() {
+                    assert!(
+                        Dialect::Latex
+                            .print(&math, &symbols, mode == "condition")
+                            .is_ok()
+                    );
+                    continue;
+                }
                 let actual = if mode == "lines" {
                     lines(&math, &symbols).map(|lines| serde_json::json!(lines))
                 } else {

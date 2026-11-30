@@ -120,6 +120,14 @@ The states change in time with {{ "the rates of the reactions and the rate rules
 The concentration of a species in a compartment whose size changes is diluted by the rate of the size (SBML Level 3 Version 2, section 3.4.6), the amount it holds is kept.
 {% endif %}
 {% endif %}
+{% if algebraic %}
+
+{{ section }} Algebraic rules
+
+The algebraic rules constrain the system at every time:
+
+{{ equations(algebraic) -}}
+{% endif %}
 {% if events %}
 
 {{ section }} Events
