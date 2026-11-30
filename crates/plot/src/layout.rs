@@ -709,11 +709,14 @@ pub(crate) fn plan(figure: &Figure) -> Plan {
         if plot.inset.is_none() && !(inside && fits(&panels[i], size)) {
             return None;
         }
+        let panel = (panels[i].width, panels[i].height);
         match plot.legend_loc.unwrap_or(figure.legend.loc) {
-            LegendLoc::Best => {
-                let panel = (panels[i].width, panels[i].height);
+            // the legend of an inset stays in its panel at the location of the least data
+            LegendLoc::Best if plot.inset.is_some() => {
                 Some(best_loc(figure, i, &prepared[i], panel, size))
             }
+            // a legend at `best` goes inside only where it covers no data (since 0.50.0)
+            LegendLoc::Best => clear_loc(figure, i, &prepared[i], panel, size),
             loc => Some(loc),
         }
     };
@@ -1498,16 +1501,56 @@ fn best_loc_avoiding(
             .map(|inset| inset_panel(inset, origin)),
     );
     insets.extend_from_slice(taken);
-    let mut best = (LegendLoc::UpperRight, (f64::INFINITY, usize::MAX));
-    for loc in LegendLoc::CANDIDATES {
-        let r = loc_rect(origin, size, loc);
-        let covered: f64 = insets.iter().map(|i| overlap(&r, i)).sum();
-        let badness = ink.badness(&r);
-        if (covered, badness) < best.1 {
-            best = (loc, (covered, badness));
-        }
-    }
-    best.0
+    ranked(&ink, &insets, origin, size)[0].0
+}
+
+/// The locations of a legend of `size` in a panel `origin`, the best first: the least area of
+/// the rectangles `insets` covered, then the least badness of the data, then in the order of
+/// [`LegendLoc::CANDIDATES`]; each with the area of the insets it covers.
+fn ranked(ink: &Ink, insets: &[Rect], origin: Rect, size: (f64, f64)) -> Vec<(LegendLoc, f64)> {
+    let mut ranked: Vec<(LegendLoc, (f64, usize))> = LegendLoc::CANDIDATES
+        .iter()
+        .map(|loc| {
+            let r = loc_rect(origin, size, *loc);
+            let covered: f64 = insets.iter().map(|i| overlap(&r, i)).sum();
+            (*loc, (covered, ink.badness(&r)))
+        })
+        .collect();
+    // a stable sort keeps the order of the candidates on a tie
+    ranked.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    ranked.into_iter().map(|(loc, (c, _))| (loc, c)).collect()
+}
+
+/// The location of a legend of `size` at `best` in the panel of the plot at `i` which covers no
+/// data and no inset (since 0.50.0): the best of [`ranked`] whose frame [`Ink::covers`] nothing,
+/// `None` when every location covers something, so the legend goes outside.
+fn clear_loc(
+    figure: &Figure,
+    i: usize,
+    prep: &Prepared,
+    panel: (f64, f64),
+    size: (f64, f64),
+) -> Option<LegendLoc> {
+    let plot = &figure.plots[i];
+    let ink = Ink::of_plot(plot, prep, &figure.fonts, panel);
+    let origin = Rect {
+        width: panel.0,
+        height: panel.1,
+        ..Rect::default()
+    };
+    let mut insets = inset_rects(plot, prep, &figure.fonts, origin);
+    insets.extend(
+        figure
+            .plots
+            .iter()
+            .filter_map(|q| q.inset.as_ref())
+            .filter(|inset| inset.plot == plot.id)
+            .map(|inset| inset_panel(inset, origin)),
+    );
+    ranked(&ink, &insets, origin, size)
+        .into_iter()
+        .find(|(loc, covered)| *covered == 0.0 && !ink.covers(&loc_rect(origin, size, *loc)))
+        .map(|(loc, _)| loc)
 }
 
 /// The rectangles of the inset colour bars of a plot, with their ticks and labels, in its

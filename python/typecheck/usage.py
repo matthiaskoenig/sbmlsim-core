@@ -391,6 +391,7 @@ def the_figures(values: list[float]) -> None:
     svg: str = sbmlsim_core.render_svg(spec)
     png: bytes = sbmlsim_core.render_png(spec, 72.0)
     default_png: bytes = sbmlsim_core.render_png(spec)
+    one_thread: bytes = sbmlsim_core.render_png(spec, 72.0, threads=1)
     geometry: dict[str, Any] = sbmlsim_core.figure_geometry(spec)
     hit: dict[str, Any] | None = sbmlsim_core.pick(spec, 1.0, 2.0, radius=4.0)
     colors: list[str] = sbmlsim_core.color_scale(
@@ -413,7 +414,19 @@ def the_figures(values: list[float]) -> None:
     width: float = sbmlsim_core.text_width("Smith2001", 13.0, bold=True)
     mono: float = sbmlsim_core.text_width("AUC", 12.0, family="monospace")
     sbmlsim_core.text_width("x")  # ty: ignore[missing-argument]
-    print(contract, svg, png, default_png, geometry, hit, colors, names, width, mono)
+    print(
+        contract,
+        svg,
+        png,
+        default_png,
+        one_thread,
+        geometry,
+        hit,
+        colors,
+        names,
+        width,
+        mono,
+    )
 
 
 def the_chart_builder(values: list[float], path: Path) -> None:

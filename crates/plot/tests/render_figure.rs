@@ -382,12 +382,12 @@ fn list(values: impl IntoIterator<Item = f64>) -> String {
 }
 
 #[test]
-fn legend_counts_the_badness_of_a_band() {
+fn legend_avoids_the_interior_of_a_band() {
     // a band fills the right half of the panel from its bottom to its top, its edges on the
     // edges of the panel; a line crosses the upper left corner. matplotlib's `best` counts the
-    // vertices and the segments of the outline of the band, not its interior (since 0.33.0;
-    // the lower left corner before): the upper right corner over the band is free of both, as
-    // matplotlib places it
+    // vertices and the segments of the outline of the band, not its interior, and takes the
+    // upper right corner over the band (0.33.0 to 0.49.0); a legend covers no data since
+    // 0.50.0: the lower left corner is free of both
     let x = list((0..=20).map(|i| 5.0 + f64::from(i) * 0.25));
     let band = format!(
         r#"{{"id": "band", "kind": "band", "label": "range", "x": {x}, "low": {}, "high": {}}}"#,
@@ -413,18 +413,19 @@ fn legend_counts_the_badness_of_a_band() {
     let p = panel(&doc, "p");
     let frame = legends(&doc)[0].frame;
     assert!(p.holds(&frame), "{frame:?} not in {p:?}");
-    // the upper right corner
-    assert!(frame.x > p.x + p.width / 2.0, "{frame:?} in {p:?}");
-    assert!(frame.bottom() < p.y + p.height / 2.0, "{frame:?} in {p:?}");
+    // the lower left corner
+    assert!(frame.right() < p.x + p.width / 2.0, "{frame:?} in {p:?}");
+    assert!(frame.y > p.y + p.height / 2.0, "{frame:?} in {p:?}");
 }
 
 #[test]
-fn legend_counts_the_badness_of_dense_curves() {
+fn legend_avoids_dense_curves_and_error_bars() {
     // the shape of the HCTZ panels: curves rise from the lower left and fill the upper right,
     // data points of the highest one with error bars reach up into the upper left corner.
-    // matplotlib's `best` counts the vertices of the curves (97 each) and not the error bars
-    // (since 0.33.0; the lower right corner before): the upper left corner of six data points
-    // has the least, as matplotlib places it
+    // matplotlib's `best` counts the vertices of the curves (97 each) and not the error bars:
+    // the upper left corner of six data points has the least, where 0.33.0 to 0.49.0 put it
+    // over the error bars; a legend covers no data since 0.50.0: the lower right corner under
+    // the curves is free
     let t: Vec<f64> = (0..=96).map(|i| f64::from(i) * 0.25).collect();
     let mut elements = Vec::new();
     for (k, a) in [8.0f64, 9.0, 10.0].into_iter().enumerate() {
@@ -464,15 +465,16 @@ fn legend_counts_the_badness_of_dense_curves() {
     let p = panel(&doc, "p");
     let frame = legends(&doc)[0].frame;
     assert!(p.holds(&frame), "{frame:?} not in {p:?}");
-    // the upper left corner
-    assert!(frame.right() < p.x + p.width / 2.0, "{frame:?} in {p:?}");
-    assert!(frame.bottom() < p.y + p.height / 2.0, "{frame:?} in {p:?}");
+    // the lower right corner
+    assert!(frame.x > p.x + p.width / 2.0, "{frame:?} in {p:?}");
+    assert!(frame.y > p.y + p.height / 2.0, "{frame:?} in {p:?}");
 }
 
 #[test]
-fn crowded_panel_keeps_legend_inside() {
-    // lines every tenth of the height cross every location; the legend stays inside at the
-    // location of the least data, as matplotlib's `best` does (before 0.30.0 it went outside)
+fn crowded_panel_puts_legend_outside() {
+    // lines every tenth of the height cross every location: the legend goes right of the
+    // panel, as before 0.30.0 and since 0.50.0 (0.30.0 to 0.49.0 kept it inside at the
+    // location of the least data, as matplotlib's `best` does)
     let mut elements: Vec<String> = (0..=10)
         .map(|k| {
             let v = f64::from(k);
@@ -491,8 +493,143 @@ fn crowded_panel_keeps_legend_inside() {
     let doc = Document::parse(&svg).unwrap();
     let p = panel(&doc, "p");
     let frame = legends(&doc)[0].frame;
+    assert!(frame.x >= p.x + p.width, "{frame:?} in {p:?}");
+    assert!(figure_size(&doc).0 >= 500.0);
+}
+
+/// The vertices of the marks of the curves of a plot in the figure: the points of their paths
+/// and the places of their markers, as the checker of pkdb_models reads them from an SVG.
+fn mark_points(doc: &Document, id: &str) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    for e in plot_node(doc, id)
+        .descendants()
+        .filter(|n| has_class(*n, "sbmlsim-curve"))
+    {
+        for n in e.descendants() {
+            let (dx, dy) = offset(n);
+            if n.has_tag_name("path")
+                && let Some(d) = n.attribute("d")
+            {
+                let numbers: Vec<f64> = d
+                    .split(|c: char| c.is_ascii_alphabetic() || c == ' ' || c == ',')
+                    .filter_map(|t| t.parse().ok())
+                    .collect();
+                out.extend(
+                    numbers
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|[x, y]| (x + dx, y + dy)),
+                );
+            } else if n.has_tag_name("use") {
+                out.push((number(n, "x") + dx, number(n, "y") + dy));
+            }
+        }
+    }
+    out
+}
+
+/// A figure of a row of two plots and a row legend, the right plot, which holds a legend
+/// inside, of the curves `right`.
+fn row_of_two(right: &[String]) -> String {
+    let left = [curve(
+        "a",
+        r#""label": "dose 1","#,
+        "[0, 1, 2]",
+        "[0, 2, 1]",
+    )];
+    figure(
+        800.0,
+        400.0,
+        r#""legend": {"scope": "row", "position": "inside"},"#,
+        1,
+        2,
+        &[plot("l", 0, 0, "", &left), plot("r", 0, 1, "", right)],
+    )
+}
+
+#[test]
+fn row_legend_inside_where_a_corner_is_free() {
+    // a falling line and its markers leave the upper right corner free: the row legend goes
+    // there and covers no mark (with the reach of its markers)
+    let x = list((0..=20).map(f64::from));
+    let y = list((0..=20).map(|i| 20.0 - f64::from(i) * f64::from(i) / 20.0));
+    let right = [curve(
+        "b",
+        r#""label": "dose 2", "style": {"marker": {"type": "circle", "size": 6}},"#,
+        &x,
+        &y,
+    )];
+    let svg = render(&row_of_two(&right));
+    let doc = Document::parse(&svg).unwrap();
+    let p = panel(&doc, "r");
+    let found = legends(&doc);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let frame = found[0].frame;
     assert!(p.holds(&frame), "{frame:?} not in {p:?}");
-    assert_eq!(figure_size(&doc).0, 500.0);
+    let grown = Rect {
+        x: frame.x - 3.5,
+        y: frame.y - 3.5,
+        width: frame.width + 7.0,
+        height: frame.height + 7.0,
+    };
+    for (x, y) in mark_points(&doc, "r") {
+        let hit = grown.x <= x && x <= grown.right() && grown.y <= y && y <= grown.bottom();
+        assert!(!hit, "a mark at ({x}, {y}) under {frame:?}");
+    }
+}
+
+#[test]
+fn legend_of_a_scatter_stays_inside() {
+    // markers alone, none in the upper left corner, the path from the fourth point to the
+    // fifth through that corner: the segments between the markers are no data, so the free
+    // corner holds the legend (0.50.0 before the fix put it at the center left)
+    let xs = "[1, 9.5, 9.5, 0.2, 4, 5]";
+    let ys = "[0.5, 9.5, 0.5, 8, 10.3, 5]";
+    let style = r#""label": "study A", "style": {"line": {"type": "none"}, "marker": {"type": "circle", "size": 6}},"#;
+    let svg = render(&figure(
+        400.0,
+        300.0,
+        r#""legend": {"position": "inside"},"#,
+        1,
+        1,
+        &[plot("p", 0, 0, "", &[curve("s", style, xs, ys)])],
+    ));
+    let doc = Document::parse(&svg).unwrap();
+    let p = panel(&doc, "p");
+    let frame = legends(&doc)[0].frame;
+    assert!(p.holds(&frame), "{frame:?} not in {p:?}");
+    assert!(frame.right() < p.x + p.width / 2.0, "{frame:?} in {p:?}");
+    assert!(frame.y < p.y + 10.0, "{frame:?} in {p:?}");
+    let grown = Rect {
+        x: frame.x - 3.5,
+        y: frame.y - 3.5,
+        width: frame.width + 7.0,
+        height: frame.height + 7.0,
+    };
+    for (x, y) in mark_points(&doc, "p") {
+        let hit = grown.x <= x && x <= grown.right() && grown.y <= y && y <= grown.bottom();
+        assert!(!hit, "a marker at ({x}, {y}) under {frame:?}");
+    }
+}
+
+#[test]
+fn row_legend_outside_where_every_corner_has_data() {
+    // lines every tenth of the height and a vertical one cross every location of the right
+    // plot: the row legend goes right of the row and covers nothing of it
+    let mut right: Vec<String> = (0..=10)
+        .map(|k| {
+            let v = f64::from(k);
+            curve(&format!("h{k}"), "", "[0, 10]", &format!("[{v}, {v}]"))
+        })
+        .collect();
+    right.push(curve("b", r#""label": "dose 2","#, "[0, 10]", "[0, 10]"));
+    let svg = render(&row_of_two(&right));
+    let doc = Document::parse(&svg).unwrap();
+    let p = panel(&doc, "r");
+    let frame = legends(&doc)[0].frame;
+    assert!(frame.x >= p.right(), "{frame:?} over {p:?}");
+    assert!(!frame.overlaps(&panel(&doc, "l")), "{frame:?}");
 }
 
 #[test]

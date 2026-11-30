@@ -75,6 +75,22 @@ def test_render_png_size() -> None:
     assert struct.unpack(">II", default[16:24]) == (1200, 800)
 
 
+def test_render_png_threads() -> None:
+    # the same PNG on any number of threads (since 0.50.0); the variable
+    # SBMLSIM_CORE_PNG_THREADS, which bounds them without a number, is tested in
+    # the crate (png_threads_follow_the_variable), the bytes not telling it
+    spec = json.dumps(CURVE)
+    one = sbmlsim_core.render_png(spec, 144.0, threads=1)
+    assert sbmlsim_core.render_png(spec, 144.0, threads=3) == one
+    for wrong in (0, -1, -(2**70)):
+        with pytest.raises(ValueError, match="threads must be at least 1"):
+            sbmlsim_core.render_png(spec, 144.0, threads=wrong)
+    # an int and nothing else: no bool, no float, no text
+    for wrong in (2.5, True, "2"):
+        with pytest.raises(TypeError, match="threads must be an int"):
+            sbmlsim_core.render_png(spec, 144.0, threads=wrong)  # ty: ignore[invalid-argument-type]
+
+
 def test_render_png_error() -> None:
     with pytest.raises(ValueError):
         sbmlsim_core.render_png("{}")

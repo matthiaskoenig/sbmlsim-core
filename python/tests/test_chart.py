@@ -147,6 +147,8 @@ def test_svg_and_png() -> None:
     assert root.tag.endswith("svg")
     assert chart._repr_svg_() == chart.svg()
     assert chart.png().startswith(PNG_SIGNATURE)
+    # the same PNG on any number of threads (since 0.50.0)
+    assert chart.png(threads=1) == chart.png(threads=4)
     assert len(chart.png(dpi=72.0)) < len(chart.png(dpi=288.0))
 
 

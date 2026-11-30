@@ -258,6 +258,7 @@ fn axis_layout(
             multiplier,
             label_colors,
             marks: resolved.mark_shares(),
+            reversed: resolved.reverse,
         },
         depth: labels_depth + title_room,
     }

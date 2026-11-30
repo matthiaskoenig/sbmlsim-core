@@ -946,6 +946,16 @@ fn golden_every_kind() {
     assert_golden("every_kind", &render(&spec_text("every_kind")));
 }
 
+/// The figures the PNG is compared with resvg on (`tests/png.rs`): translucent curves, bands,
+/// areas, a heatmap and an image, error bars, half filled markers and texts, and thick curves
+/// and texts over a tall figure.
+#[test]
+fn golden_png_fixtures() {
+    for name in ["png_parity", "png_seams"] {
+        assert_golden(name, &render(&spec_text(name)));
+    }
+}
+
 #[test]
 fn hollow_marker() {
     let json = figure(
