@@ -130,14 +130,14 @@ The curves:
 | `values` | the measurements, one per time |
 | `noise` | the noise of every measurement, which its residual is divided by; 1 for every one of them when it is absent. It is the standard deviation of the measurement for a curve without a `likelihood` and for the `normal` and `log-normal` kinds, and the scale of its distribution for the `laplace` and `log-laplace` kinds, whose standard deviation is `sqrt(2)` times it. A curve of a concentration and one of a volume are weighted against each other by the deviation of their measurements, and the threshold of an identifiability analysis is a rise of the cost which only means something when the residuals are scaled this way. A positive infinity is a measurement which carries no information (a caller whose weight of a point is 0 gives `reference / sqrt(0)`): its residual is `0.0` and its row of the jacobian is zeros, so the residuals and the jacobian keep the alignment of the problem. Zero, a negative value and `NaN` are refused |
 | `likelihood` | which likelihood the curve is, below; absent is the weighted least squares of `noise`. A curve with one has **two** residuals per measurement |
-| `weight` | a weight of the whole curve, 1 by default; a residual is multiplied by its square root, so a weight of 4 counts the curve four times |
+| `weight` | a weight of the whole curve, 1 by default; a residual is multiplied by it, so a weight of 2 counts the curve four times in the cost. sbmlsim gives every curve the weight 1 and its weight `w` of a measurement (the one of the mapping times the one of the point) as the noise `1 / sqrt(w)`, so its residual is multiplied by `sqrt(w)` |
 | `negated` | whether the residuals of the curve are negated, `(measured - simulated) / noise`; false by default. sbmlsim's normalized residual divides by the mean of the data, `(simulated - measured) / mean * sqrt(w)`: the data of a negative mean (a change from a baseline) has the positive noise `|mean| / sqrt(w)` and a negated curve, so its residuals and the rows of its jacobian are sbmlsim's by sign. A curve of a likelihood is never negated |
 | `reduction` | a value of the whole column the measurements are compared with instead of the column at their rows, below; absent for a curve of rows |
 | `dimension` | the points of a dimension of a scan the curve interpolates over, each a condition, see [the points of a scan](#the-points-of-a-scan); absent for a curve of its `condition` |
 | `after_change` | whether a measurement reads the state after a change of its condition rather than the one before it, one flag per time in their order; every measurement reads the state before a change when it is absent. The output of a condition has two rows of the time of a change after its start, the state before the change and the state after it, and a measurement reads the first of them unless its flag says otherwise. A chain of a change and the events it fired has more than two rows of that time, of which a true flag reads the last, the state after the whole chain. This is the `after` of the measurements of PEtab, which a problem read without an extension of its own uses |
 
 The cost of a point of the search space is half the sum of the squares of its residuals, and a
-residual is `(simulated - measured) / noise * sqrt(weight)`. A condition whose integration
+residual is `(simulated - measured) / noise * weight`. A condition whose integration
 fails scores every residual of its curves at 1e3 instead, which is finite and large, so an
 optimizer walks away from a region it cannot integrate instead of ending the fit. The same holds
 at the start values of the parameters, which the fit simulates once to resolve its curves
@@ -246,7 +246,7 @@ offset = 100 + (log ? max(-2 value, 0) : 0)
 scale  = sqrt(max(2 term + offset, 0))
 ```
 
-both multiplied by the square root of the weight of the curve. Half the sum of the squares of
+both multiplied by the weight of the curve. Half the sum of the squares of
 the two rows is the negative log-likelihood of the measurement **plus `0.5 * offset`**, which
 the host subtracts: the engine never does, because the offset of a measurement of a log kind
 depends on that measurement's own value. The constant 100 keeps the term under the root
