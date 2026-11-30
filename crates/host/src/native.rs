@@ -239,19 +239,15 @@ impl StoreHandle {
     pub fn begin(&self, execution: &crate::Execution) {
         execution.begin(&mut self.0.borrow_mut().store);
     }
-}
 
-impl crate::LoadedModel {
-    /// The functions of this model in a store of their own, see [`native_model`].
-    pub(crate) fn native_model(&self) -> anyhow::Result<NativeModel> {
-        native_model(
-            self.wasmtime_engine(),
-            self.mathlib(),
-            self.model_module(),
-            self.description(),
-            self.max_memory(),
-            self.execution(),
-        )
+    /// The bytes of the linear memories of the store: the one the model shares with the
+    /// engine and the one of mathlib.
+    pub fn memory_bytes(&self) -> usize {
+        let inner = self.0.borrow();
+        inner.memory.data_size(&inner.store)
+            + inner
+                .mathlib_memory
+                .map_or(0, |memory| memory.data_size(&inner.store))
     }
 }
 
@@ -262,7 +258,7 @@ impl crate::LoadedModel {
 /// The model and the handle of the store share the store (an `Rc`): their owner keeps both and
 /// moves them together, which is what makes the model `Send` (see the safety comment of
 /// `WasmModel`).
-fn native_model(
+pub(crate) fn native_model(
     wasmtime_engine: &wasmtime::Engine,
     mathlib_module: &wasmtime::Module,
     module: &wasmtime::Module,
@@ -289,6 +285,7 @@ fn native_model(
     let mut linker = linker_without_wasi(wasmtime_engine);
     linker.define(&store, "env", "memory", memory)?;
     let math = linker.instantiate(&mut store, mathlib_module)?;
+    let mathlib_memory = math.get_memory(&mut store, "memory");
     linker.instance(&mut store, "math", math)?;
     let instance = linker
         .instantiate(&mut store, module)
@@ -349,6 +346,7 @@ fn native_model(
     let inner = Rc::new(RefCell::new(Inner {
         store,
         memory,
+        mathlib_memory,
         parameter_scopes: Vec::new(),
         parameters: None,
         #[cfg(test)]
@@ -459,6 +457,8 @@ impl Layout {
 struct Inner {
     store: Store<MemoryLimit>,
     memory: Memory,
+    /// The memory of mathlib, its stack and data.
+    mathlib_memory: Option<Memory>,
     /// Host buffers are identified only while the corresponding solver scope is live.
     parameter_scopes: Vec<(usize, usize)>,
     parameters: Option<(usize, usize)>,

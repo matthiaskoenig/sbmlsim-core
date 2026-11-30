@@ -211,6 +211,9 @@ pub struct Runtime {
     max_memory: usize,
     execution: Execution,
     cache: Option<wasmtime::Cache>,
+    /// The engine of the steppers of the models, made at the first stepper.
+    #[cfg(feature = "native")]
+    steppers: Arc<stepper::StepperEngine>,
 }
 
 impl Runtime {
@@ -274,6 +277,12 @@ impl Runtime {
             );
         }
         Ok(Runtime {
+            #[cfg(feature = "native")]
+            steppers: Arc::new(stepper::StepperEngine::new(
+                mathlib_wasm,
+                cache.clone(),
+                execution.clone(),
+            )),
             cache,
             execution,
             engine,
@@ -360,6 +369,8 @@ impl Runtime {
             memory_type: self.memory_type.clone(),
             max_memory: self.max_memory,
             desc: Arc::new(desc.clone()),
+            #[cfg(feature = "native")]
+            steppers: stepper::ModelOfSteppers::new(&self.steppers, model_wasm),
         })
     }
 
@@ -426,6 +437,9 @@ pub struct LoadedModel {
     /// The description, which the steppers of the model share.
     desc: Arc<ModelDescription>,
     execution: Execution,
+    /// The model compiled for the engine of the steppers, at the first stepper.
+    #[cfg(feature = "native")]
+    steppers: stepper::ModelOfSteppers,
 }
 
 impl LoadedModel {

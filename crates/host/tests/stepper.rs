@@ -104,9 +104,11 @@ fn a_chain_of_advances_is_the_simulation() {
             stepper.advance(&y, stepper.time(), t).unwrap();
         }
         let values = stepper.values(&readout).unwrap();
+        // within 3000 times the tolerances of the integration: the chain is within 783 times of
+        // the simulation at the worst, the rate PEX
         for (j, (a, b)) in values.iter().zip(row).enumerate() {
             assert!(
-                (a - b).abs() <= 1e-6 * b.abs() + 1e-9,
+                (a - b).abs() <= 3000.0 * (1e-12 * b.abs() + 1e-14),
                 "{} at {t}: stepper {a}, simulation {b}",
                 names[j]
             );
@@ -155,4 +157,59 @@ fn steppers_on_threads_match_one_thread() {
 fn a_stepper_is_send() {
     fn assert_send<T: Send>() {}
     assert_send::<NativeStepper>();
+}
+
+/// The address space, the resident memory (kB) and the memory maps of the process.
+#[cfg(target_os = "linux")]
+fn process_memory() -> (u64, u64, usize) {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let field = |name: &str| -> u64 {
+        let line = status.lines().find(|l| l.starts_with(name)).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    };
+    let maps = std::fs::read_to_string("/proc/self/maps")
+        .unwrap()
+        .lines()
+        .count();
+    (field("VmSize:"), field("VmRSS:"), maps)
+}
+
+/// Tens of thousands of steppers of one model fit into a process: a store of a stepper reserves
+/// the size of its linear memories and no more (wasmtime's default reserves 4 GiB and a guard
+/// per memory, and a process reached its address space at about 16000 steppers) and takes no
+/// memory map of its own (the default limit of linux is 65530 maps).
+#[test]
+fn twenty_thousand_steppers_fit_into_a_process() {
+    const STEPPERS: usize = 20_000;
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/decay-model");
+    let wasm = std::fs::read(format!("{dir}/model.wasm")).unwrap();
+    let description =
+        serde_json::from_str(&std::fs::read_to_string(format!("{dir}/model.json")).unwrap())
+            .unwrap();
+    let model = Arc::new(runtime().load(&wasm, &description).unwrap());
+    let settings = IntegratorSettings::default();
+    #[cfg(target_os = "linux")]
+    let before = process_memory();
+    let mut steppers: Vec<NativeStepper> = (0..STEPPERS)
+        .map(|_| model.stepper(settings.clone(), &[]).unwrap())
+        .collect();
+    for stepper in &mut steppers {
+        let y = stepper.state().to_vec();
+        stepper.advance(&y, 0.0, 1.0).unwrap();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let after = process_memory();
+        let per = |a: u64, b: u64| (b - a) as f64 / STEPPERS as f64;
+        let (address_space, resident) = (per(before.0, after.0), per(before.1, after.1));
+        let maps = (after.2 - before.2) as f64 / STEPPERS as f64;
+        println!(
+            "per stepper: {address_space:.0} kB of address space, {resident:.1} kB resident, {maps:.3} maps"
+        );
+        // the linear memories of mathlib and the model, about 1.2 MB, and the stepper
+        assert!(address_space < 2048.0, "{address_space} kB per stepper");
+        assert!(maps < 0.5, "{maps} maps per stepper");
+    }
+    let bytes = steppers[0].memory_bytes();
+    assert!((1_000_000..2_000_000).contains(&bytes), "{bytes}");
 }
