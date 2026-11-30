@@ -7,7 +7,14 @@ use sbmlsim_ode::{Links, OdeSystem, RenderOptions};
 struct LinkInput {
     symbols: std::collections::HashMap<String, String>,
     locals: Vec<LocalLink>,
+    rules: Vec<RuleLink>,
     metadata: Vec<MetaLink>,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuleLink {
+    index: usize,
+    link: String,
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +38,11 @@ impl From<LinkInput> for Links {
                 .locals
                 .into_iter()
                 .map(|v| ((v.reaction, v.index), v.link))
+                .collect(),
+            rules: input
+                .rules
+                .into_iter()
+                .map(|v| (v.index, v.link))
                 .collect(),
             metadata: input
                 .metadata
