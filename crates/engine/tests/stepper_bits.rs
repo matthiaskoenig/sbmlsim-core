@@ -3,7 +3,8 @@
 //! and, in the continuous integration, in wasm (`cargo test -p sbmlsim-engine --target
 //! wasm32-wasip1`). The models are the Robertson problem, stiff, whose steps the step size
 //! control of CVODE chooses through `pow` of the C library, and a model of an event, set
-//! parameters, a set state and a copy between the advances.
+//! parameters, a set state and a copy between the advances. The hashes are checked in wasm and
+//! natively where the C library is glibc; the `pow` of another C library may choose other steps.
 
 use sbmlsim_abi::{IntegratorSettings, Tolerance};
 use sbmlsim_engine::Stepper;
@@ -109,6 +110,10 @@ fn a_chain_of_advances_gives_the_same_bits_everywhere() {
     assert!(copy.state()[1] > 4.0, "{:?}", copy.state());
     let events_hash = hash(&values);
 
+    // the bits of the native tests where the C library is glibc, whose `pow` the step size
+    // control of CVODE takes, as wasi-libc's in wasm32-wasip1; another C library may choose
+    // other steps
+    #[cfg(any(target_arch = "wasm32", target_env = "gnu"))]
     assert_eq!(
         [robertson_hash, events_hash],
         [0xe9dd_333d_eb1c_dd79, 0xc0cf_0a34_5834_7b3c],

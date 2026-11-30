@@ -90,7 +90,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub use solver::KLU_THRESHOLD;
-pub use stepper::{Readout, StepStats, Stepper};
+pub use stepper::{ELASTICITY_STEP, Readout, StepStats, Stepper};
 
 /// The most `f64` values a result may hold (rows times columns, 512 MiB).
 ///

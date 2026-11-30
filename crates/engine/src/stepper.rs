@@ -31,7 +31,6 @@
 //! the state, the parameters and the state of the events of its source, which advances from
 //! there with the bits of the source.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use sbmlsim_abi::{DEFAULT_SEED, IntegratorSettings, ModelDescription};
@@ -41,6 +40,10 @@ use crate::events::{self, Events};
 use crate::model::ModelFns;
 use crate::segments::{self, Recorder, SegmentOutput};
 use crate::solver::{ConstraintWorkspace, Constraints, Difference, Integrator, Problem};
+mod readout;
+
+pub use readout::{ELASTICITY_STEP, Readout};
+
 use crate::{
     EngineError, EventLimits, INIT_TIME, Scratch, check_description, check_settings, check_sizes,
     configure, initial, initial_values, jacobian_of, n_integrated, request, resolve_preinit,
@@ -55,30 +58,6 @@ pub struct StepStats {
     /// and of the convergence of its nonlinear solver, after each of which it tries the step
     /// again with a smaller size.
     pub rejected: u64,
-}
-
-/// Selections of a model resolved once ([`Stepper::readout`]), which [`Stepper::values`] reads
-/// at the state of a stepper; it holds for every stepper of the model it was resolved on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Readout {
-    /// The id of the model the selections were resolved on.
-    model: String,
-    /// Per selection, its index in the selections of the description, `None` for the time.
-    columns: Vec<Option<usize>>,
-    /// One byte per selection of the description: the ones the model evaluates.
-    mask: Vec<u8>,
-}
-
-impl Readout {
-    /// The number of values a read gives, one per selection.
-    pub fn len(&self) -> usize {
-        self.columns.len()
-    }
-
-    /// Whether the readout reads nothing.
-    pub fn is_empty(&self) -> bool {
-        self.columns.is_empty()
-    }
 }
 
 /// The integrator of a stepper, of the family of its model.
@@ -276,100 +255,121 @@ impl Stepper {
 
     /// Resolves selections of the model for [`Stepper::values`]: the ids of the selections of
     /// the description (`S` the amount of a species, `[S]` its concentration, a reaction its
-    /// rate, a parameter, a compartment) and `time`, the time of the stepper (unless the model
-    /// has an entity of that id, whose value it then is, as in a simulation). An id which is
-    /// none of them is refused ([`EngineError::Request`]).
+    /// rate, a parameter, a compartment), `time`, the time of the stepper (unless the model has
+    /// an entity of that id, whose value it then is, as in a simulation), the rate of change of
+    /// a state `X'` and the elasticity `uec(R, S)`, see [`readout`] of this module. An id which
+    /// is none of them is refused ([`EngineError::Request`]), a rate or an elasticity of a
+    /// model of algebraic rules as well ([`EngineError::Unsupported`]).
     pub fn readout(&self, selections: &[impl AsRef<str>]) -> Result<Readout, EngineError> {
-        let desc = &self.desc;
-        let index: BTreeMap<&str, usize> = desc
-            .selections
-            .iter()
-            .rev()
-            .map(|selection| (selection.id.as_str(), selection.index as usize))
-            .collect();
-        let n_selections = desc
-            .selections
-            .iter()
-            .map(|selection| selection.index as usize + 1)
-            .max()
-            .unwrap_or(0);
-        let mut mask = vec![0; n_selections];
-        let columns = selections
-            .iter()
-            .map(|id| {
-                let id = id.as_ref();
-                match index.get(id) {
-                    Some(&at) => {
-                        mask[at] = 1;
-                        Ok(Some(at))
-                    }
-                    None if id == "time" => Ok(None),
-                    None => Err(request(format!("model {} has no selection {id}", desc.id))),
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Readout {
-            model: desc.id.clone(),
-            columns,
-            mask,
-        })
+        readout::resolve(&self.desc, selections)
     }
 
     /// The values of the selections of `readout` at the time and the state of the stepper, in
     /// the order of the readout: those of the row of a simulation at that time and state. A
-    /// readout of another model is refused ([`EngineError::Request`]); a failure of the model
-    /// leaves the stepper failed, as a failed advance does.
+    /// read changes nothing of the stepper. A readout of another model is refused
+    /// ([`EngineError::Request`]); a failure of the model leaves the stepper failed, as a
+    /// failed advance does.
     pub fn values(&mut self, readout: &Readout) -> Result<Vec<f64>, EngineError> {
         if self.failed {
             return Err(EngineError::Internal(
                 "the stepper failed before and is not read again".into(),
             ));
         }
-        let n_selections = self
-            .desc
-            .selections
-            .iter()
-            .map(|selection| selection.index as usize + 1)
-            .max()
-            .unwrap_or(0);
-        if readout.model != self.desc.id || readout.mask.len() != n_selections {
-            return Err(request(format!(
-                "a readout of model {} for a stepper of model {}",
-                readout.model, self.desc.id
-            )));
-        }
-        let mut out = Vec::with_capacity(readout.columns.len());
-        if readout.columns.iter().all(Option::is_none) {
-            out.resize(readout.columns.len(), self.t);
-            return Ok(out);
-        }
-        self.selections.clear();
-        self.selections.resize(n_selections, 0.0);
         let mut read = || {
-            self.model.selections(
-                self.t,
-                &self.y,
-                &self.p,
-                &readout.mask,
+            readout::read(
+                &*self.model,
+                &self.desc,
+                readout,
+                (self.t, &self.y, &self.p),
                 &mut self.selections,
-            );
-            Ok(())
+            )
         };
         #[cfg(not(target_arch = "wasm32"))]
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut read))
             .unwrap_or_else(|error| Err(EngineError::Internal(crate::panic_message(&*error))));
         #[cfg(target_arch = "wasm32")]
         let outcome = read();
-        let outcome = self.model.check_error().and(outcome);
-        if let Err(error) = outcome {
-            self.failed = true;
-            return Err(error);
+        match (self.model.check_error(), outcome) {
+            (Ok(()), Ok(values)) => Ok(values),
+            (Ok(()), Err(error @ EngineError::Request(_))) => Err(error),
+            (Err(error), _) | (Ok(()), Err(error)) => {
+                self.failed = true;
+                Err(error)
+            }
         }
-        out.extend(readout.columns.iter().map(|column| match column {
-            Some(at) => self.selections[*at],
-            None => self.t,
-        }));
-        Ok(out)
+    }
+
+    /// Sets values by selection, one after the other in their order, as libroadrunner's
+    /// `setValue` sets them: `S` the amount of a species, `[S]` its concentration, converted
+    /// into what the species stores with the size its compartment has at that point (the sizes
+    /// of the rules evaluated with the values set before it), any other id the value of its
+    /// entity (a parameter, a compartment or a state of a rate rule). A compartment which is
+    /// set keeps the amounts of its species. The values which depend on them (the constants and
+    /// the targets of the assignment rules) are computed again after the last one, as by
+    /// [`Stepper::set_parameters`]; the initial assignments do not run again. Nothing is
+    /// integrated, and the next advance starts its integrator again from the state.
+    ///
+    /// An unknown id, an entity a rule determines, an id given twice and a value which is not
+    /// finite are refused ([`EngineError::Request`]) and change nothing. A failure of the model
+    /// after that leaves the stepper failed, as a failed advance does.
+    pub fn set_values(&mut self, values: &[(String, f64)]) -> Result<(), EngineError> {
+        if self.failed {
+            return Err(EngineError::Internal(
+                "the stepper failed before and takes no values".into(),
+            ));
+        }
+        let metadata = changes::Metadata::new(&self.desc);
+        let targets = changes::resolve_values(&metadata, values, "of the stepper")?;
+        let n_parameters = self.desc.parameters.len();
+        let (mut y, mut p) = (self.y.clone(), self.p.clone());
+        let t = self.t;
+        let model = &*self.model;
+        let mut set = || {
+            for &(target, value) in &targets {
+                let stored = match target.compartment() {
+                    Some(compartment) => {
+                        // the size of the compartment at this point, its rule evaluated with
+                        // the values set before
+                        let (mut y_now, mut p_now) = (y.clone(), p.clone());
+                        model.assign(t, &mut y_now, &mut p_now);
+                        let size = if compartment < n_parameters {
+                            p_now[compartment]
+                        } else {
+                            y_now[compartment - n_parameters]
+                        };
+                        target.stored(value, size)
+                    }
+                    None => value,
+                };
+                let at = target.index();
+                if at < n_parameters {
+                    p[at] = stored;
+                } else {
+                    y[at - n_parameters] = stored;
+                }
+            }
+            model.assign(t, &mut y, &mut p);
+            Ok(())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut set))
+            .unwrap_or_else(|error| Err(EngineError::Internal(crate::panic_message(&*error))));
+        #[cfg(target_arch = "wasm32")]
+        let outcome = set();
+        let outcome = model.check_error().and(outcome);
+        if outcome.is_err() {
+            self.failed = true;
+            return outcome;
+        }
+        if let Some(k) = y.iter().position(|value| !value.is_finite()) {
+            return Err(request(format!(
+                "the values set give the state {} of model {} the value {}",
+                self.desc.states[k].id, self.desc.id, y[k]
+            )));
+        }
+        self.y = y;
+        self.p = p;
+        Ok(())
     }
 
     /// A copy of the stepper on `model`, a new instance of its model: the stepper of the
