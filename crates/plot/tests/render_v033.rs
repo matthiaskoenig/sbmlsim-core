@@ -492,6 +492,48 @@ fn a_reversed_axis_keeps_its_superscripts_and_colours() {
 }
 
 #[test]
+fn equal_labels_of_a_reversed_axis_keep_their_colours() {
+    // equal labels on a reversed axis: each keeps the colour of its own tick
+    let f = spec(&figure(
+        r##"{"reverse": true, "min": 0, "max": 5, "ticks": [1, 2, 3, 4],
+            "tick_labels": ["a", "a", "b", "a"],
+            "tick_label_color": ["#ff0000", "#00ff00", "#0000ff", "#000000"]}"##,
+        "{}",
+        r#""legend": false,"#,
+        r#"{"id": "c", "kind": "curve", "x": [1, 4], "y": [0, 1]}"#,
+    ));
+    let svg = render_svg(&f);
+    let doc = Document::parse(&svg).unwrap();
+    let x = doc
+        .descendants()
+        .find(|n| n.attribute("data-axis") == Some("x"))
+        .unwrap();
+    let mut labels: Vec<(f64, String, String)> = x
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .map(|n| {
+            let at: f64 = n.attribute("x").unwrap().parse().unwrap();
+            (at, text(n), n.attribute("fill").unwrap().to_string())
+        })
+        .collect();
+    // the reversed axis puts the tick 1 at the right
+    labels.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let found: Vec<(&str, &str)> = labels
+        .iter()
+        .map(|(_, t, c)| (t.as_str(), c.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("a", "#ff0000"),
+            ("a", "#00ff00"),
+            ("b", "#0000ff"),
+            ("a", "#000000")
+        ]
+    );
+}
+
+#[test]
 fn colour_bars_of_0_32() {
     let svg = render_svg(&spec(&spec_text("v033_legend")));
     let doc = Document::parse(&svg).unwrap();

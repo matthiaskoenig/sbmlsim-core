@@ -429,6 +429,9 @@ pub(crate) struct AxisHooks {
     /// The tick marks the writer draws instead of Charton's (since 0.33.0): shares along the
     /// axis, each with whether it is major, the minor ones shorter and thinner (a log axis).
     pub marks: Option<Vec<(f64, bool)>>,
+    /// Whether the axis is reversed, whose tick labels Charton draws from the last tick to the
+    /// first (since 0.50.0).
+    pub reversed: bool,
 }
 
 /// The length of a minor tick mark in pixels: matplotlib's 2 points of a major one of 3.5.
@@ -1361,18 +1364,19 @@ impl RenderBackend for PlotWriter<'_> {
             .stack
             .last()
             .map_or((false, false), |f| (f.tick_label, f.title));
-        // the tick the label belongs to: the next one in the order of the ticks, or, on a
-        // reversed axis, whose labels Charton draws the other way round, the one of the label
-        // (since 0.50.0; the label lost its superscripts and its colour before)
+        // the tick the label belongs to: the next one in the order of the ticks, from the last
+        // on a reversed axis, whose labels Charton draws the other way round, else the first of
+        // its text (since 0.50.0; the labels of a reversed axis lost their superscripts and
+        // their colours before)
         let tick = (tick_label).then(|| self.axis_hooks()).flatten().map(|a| {
-            let k = self.tick_labels;
+            let n = a.labels.len();
+            let k = match a.reversed {
+                true if self.tick_labels < n => n - 1 - self.tick_labels,
+                _ => self.tick_labels,
+            };
             match a.labels.get(k) {
-                Some((given, _)) if *given == c.text => k,
-                _ => a
-                    .labels
-                    .iter()
-                    .position(|(given, _)| *given == c.text)
-                    .unwrap_or(k),
+                Some((g, _)) if *g == c.text => k,
+                _ => a.labels.iter().position(|(g, _)| *g == c.text).unwrap_or(k),
             }
         });
         if tick_label && let Some(a) = self.axis_hooks() {
