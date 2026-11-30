@@ -18,7 +18,10 @@ use crate::render::Prepared;
 use crate::render::axis::ResolvedAxis;
 use crate::render::rich::{self, TextLook};
 use crate::render::stats_marks::{BAR_WIDTH, VIOLIN_WIDTH, box_body, box_width, spacing, tops};
-use crate::spec::{Coordinates, ElementKind, Fonts, Orientation, Plot, VerticalAnchor, YAxisRef};
+use crate::spec::{
+    ArrowHead, Coordinates, ElementKind, Fonts, LineType, Orientation, Plot, VerticalAnchor,
+    YAxisRef,
+};
 
 /// The data of a panel in its pixels, from its upper left corner.
 #[derive(Debug, Default)]
@@ -32,8 +35,11 @@ pub(crate) struct Ink {
     whiskers: Vec<Vec<(f64, f64)>>,
     /// The filled areas: bands, areas, violins, polygons and the bodies of boxes, closed rings.
     rings: Vec<Vec<(f64, f64)>>,
-    /// The boxes of the colours of heatmaps, contours and images.
+    /// The boxes of the colours of heatmaps, contours and images and of the heads of arrows.
     fields: Vec<(f64, f64, f64, f64)>,
+    /// The positions in `lines` of the curves without a line, whose markers alone are drawn:
+    /// their vertices are data, the segments between them are not.
+    undrawn: Vec<usize>,
     /// The reach of a mark beyond its vertices in pixels: half the widest line, marker or
     /// cap of the plot.
     reach: f64,
@@ -57,7 +63,15 @@ impl Ink {
                 (YAxisRef::Y2, Some(a)) => a,
                 _ => &prep.ya,
             };
+            let first = ink.lines.len();
             ink.element(&e.kind, fonts, (&prep.xa, ya), (width, height));
+            let lineless = e
+                .style
+                .line
+                .is_some_and(|l| l.kind == LineType::None || l.width <= 0.0);
+            if matches!(e.kind, ElementKind::Curve { .. }) && lineless {
+                ink.undrawn.push(first);
+            }
             ink.reach = ink.reach.max(reach(e));
         }
         ink
@@ -84,8 +98,14 @@ impl Ink {
         };
         let boxed = |b: &(f64, f64, f64, f64)| !(b.2 < x0 || b.0 > x1 || b.3 < y0 || b.1 > y1);
         let centre = (g.x + g.width / 2.0, g.y + g.height / 2.0);
-        self.lines.iter().any(line)
-            || self.whiskers.iter().any(line)
+        let vertex = |l: &Vec<(f64, f64)>| l.iter().any(|p| ok(p) && inside(p));
+        self.lines.iter().enumerate().any(|(k, l)| {
+            if self.undrawn.contains(&k) {
+                vertex(l)
+            } else {
+                line(l)
+            }
+        }) || self.whiskers.iter().any(line)
             || self
                 .rings
                 .iter()
@@ -95,7 +115,7 @@ impl Ink {
     }
 
     /// The badness of a frame, as matplotlib's: the vertices inside it, the boxes overlapping
-    /// it and the lines meeting it.
+    /// it and the lines meeting it, but for the undrawn segments of a curve of markers alone.
     pub(crate) fn badness(&self, r: &Rect) -> usize {
         let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
         let inside = |p: &(f64, f64)| x0 < p.0 && p.0 < x1 && y0 < p.1 && p.1 < y1;
@@ -110,12 +130,16 @@ impl Ink {
             .filter(|b| !(b.2 <= x0 || b.0 >= x1 || b.3 <= y0 || b.1 >= y1))
             .count();
         let ok = |p: &(f64, f64)| p.0.is_finite() && p.1.is_finite();
+        // the segments of a curve without a line are not drawn and count nothing (since 0.50.0;
+        // matplotlib counts the path of a `Line2D` whatever its line style)
         let crossed = self
             .lines
             .iter()
-            .filter(|l| {
-                l.windows(2)
-                    .any(|w| ok(&w[0]) && ok(&w[1]) && segment_meets(w[0], w[1], r))
+            .enumerate()
+            .filter(|(k, l)| {
+                !self.undrawn.contains(k)
+                    && l.windows(2)
+                        .any(|w| ok(&w[0]) && ok(&w[1]) && segment_meets(w[0], w[1], r))
             })
             .count();
         vertices + boxes + crossed
@@ -183,7 +207,7 @@ impl Ink {
                 median,
             } => {
                 self.lines.push(between(x, low, high, &at));
-                self.rings.push(between(x, low, high, &at));
+                self.rings.extend(filled(x, low, high, &at));
                 if let Some(m) = median {
                     self.lines
                         .push(x.iter().zip(m).map(|(a, b)| at(*a, *b)).collect());
@@ -191,7 +215,7 @@ impl Ink {
             }
             ElementKind::Area { x, from, to } => {
                 self.lines.push(between(x, from, to, &at));
-                self.rings.push(between(x, from, to, &at));
+                self.rings.extend(filled(x, from, to, &at));
             }
             ElementKind::Bar {
                 x,
@@ -305,8 +329,47 @@ impl Ink {
                 y,
                 x_from,
                 y_from,
+                head,
+                head_length,
+                head_width,
+                body,
                 ..
-            } => self.lines.push(vec![at(*x_from, *y_from), at(*x, *y)]),
+            } => {
+                let (tail, tip) = (at(*x_from, *y_from), at(*x, *y));
+                self.lines.push(vec![tail, tip]);
+                // what matplotlib's badness does not see: the head and the body
+                let (length, width) = match body {
+                    Some(w) => (
+                        head_length.unwrap_or(3.0 * w),
+                        head_width.unwrap_or(3.0 * w),
+                    ),
+                    None if *head == ArrowHead::None => (0.0, 0.0),
+                    None => (
+                        head_length.unwrap_or(0.4 * fonts.tick),
+                        head_width.unwrap_or(0.4 * fonts.tick),
+                    ),
+                };
+                let r = length.max(width / 2.0);
+                if r > 0.0 {
+                    self.field((tip.0 - r, tip.1 - r), (tip.0 + r, tip.1 + r));
+                }
+                if let Some(w) = body {
+                    let (dx, dy) = (tip.0 - tail.0, tip.1 - tail.1);
+                    let l = dx.hypot(dy);
+                    if l > 0.0 && l.is_finite() {
+                        let (nx, ny) = (-dy / l * w / 2.0, dx / l * w / 2.0);
+                        let corner = |p: (f64, f64), s: f64| (p.0 + s * nx, p.1 + s * ny);
+                        let ring = vec![
+                            corner(tail, 1.0),
+                            corner(tip, 1.0),
+                            corner(tip, -1.0),
+                            corner(tail, -1.0),
+                            corner(tail, 1.0),
+                        ];
+                        self.rings.push(ring);
+                    }
+                }
+            }
             ElementKind::Text {
                 x: Some(x),
                 y: Some(y),
@@ -393,6 +456,41 @@ fn reach(e: &crate::spec::Element) -> f64 {
         _ => 0.0,
     };
     line.max(marker).max(errors)
+}
+
+/// The filled areas between two series over x as closed rings, one per run of points where x
+/// and both series are shown, as the area is drawn: a gap, a value the axes cannot show, ends a
+/// ring.
+fn filled(
+    x: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    at: &impl Fn(f64, f64) -> (f64, f64),
+) -> Vec<Vec<(f64, f64)>> {
+    // the points of a run on the upper and on the lower series
+    type Run = Vec<((f64, f64), (f64, f64))>;
+    let ok = |p: (f64, f64)| p.0.is_finite() && p.1.is_finite();
+    let mut rings = Vec::new();
+    let mut run: Run = Vec::new();
+    let mut close = |run: &mut Run| {
+        if run.len() >= 2 {
+            let mut ring: Vec<(f64, f64)> = run.iter().map(|(u, _)| *u).collect();
+            ring.extend(run.iter().rev().map(|(_, l)| *l));
+            ring.push(ring[0]);
+            rings.push(ring);
+        }
+        run.clear();
+    };
+    for ((a, l), u) in x.iter().zip(lower).zip(upper) {
+        let (pu, pl) = (at(*a, *u), at(*a, *l));
+        if ok(pu) && ok(pl) {
+            run.push((pu, pl));
+        } else {
+            close(&mut run);
+        }
+    }
+    close(&mut run);
+    rings
 }
 
 /// Whether a closed ring contains a point (the even-odd rule); vertices which are not finite
@@ -512,6 +610,43 @@ mod tests {
             ..Ink::default()
         };
         assert!(field.covers(&r));
+    }
+
+    #[test]
+    fn the_segments_of_an_undrawn_line_are_no_data() {
+        // markers at two corners and the segment between them through the frame
+        let r = rect(40.0, 40.0, 20.0, 20.0);
+        let drawn = Ink {
+            lines: vec![vec![(0.0, 0.0), (100.0, 100.0)]],
+            ..Ink::default()
+        };
+        assert!(drawn.covers(&r));
+        let markers = Ink {
+            undrawn: vec![0],
+            ..drawn
+        };
+        assert!(!markers.covers(&r));
+        assert!(markers.covers(&rect(90.0, 90.0, 20.0, 20.0)));
+    }
+
+    #[test]
+    fn a_band_with_a_gap_is_two_areas() {
+        let at = |x: f64, y: f64| (x * 10.0, 100.0 - y * 10.0);
+        let rings = filled(
+            &[0.0, 1.0, 2.0, 3.0, 4.0],
+            &[0.0, 0.0, f64::NAN, 0.0, 0.0],
+            &[5.0, 5.0, 5.0, 5.0, 5.0],
+            &at,
+        );
+        assert_eq!(rings.len(), 2);
+        let ink = Ink {
+            rings,
+            ..Ink::default()
+        };
+        // inside the first area, inside the second, and in the gap between them
+        assert!(ink.covers(&rect(2.0, 70.0, 2.0, 2.0)));
+        assert!(ink.covers(&rect(32.0, 70.0, 2.0, 2.0)));
+        assert!(!ink.covers(&rect(15.0, 70.0, 10.0, 2.0)));
     }
 
     #[test]

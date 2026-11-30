@@ -580,6 +580,40 @@ fn row_legend_inside_where_a_corner_is_free() {
 }
 
 #[test]
+fn legend_of_a_scatter_stays_inside() {
+    // markers alone, none in the upper left corner, the path from the fourth point to the
+    // fifth through that corner: the segments between the markers are no data, so the free
+    // corner holds the legend (0.50.0 before the fix put it at the center left)
+    let xs = "[1, 9.5, 9.5, 0.2, 4, 5]";
+    let ys = "[0.5, 9.5, 0.5, 8, 10.3, 5]";
+    let style = r#""label": "study A", "style": {"line": {"type": "none"}, "marker": {"type": "circle", "size": 6}},"#;
+    let svg = render(&figure(
+        400.0,
+        300.0,
+        r#""legend": {"position": "inside"},"#,
+        1,
+        1,
+        &[plot("p", 0, 0, "", &[curve("s", style, xs, ys)])],
+    ));
+    let doc = Document::parse(&svg).unwrap();
+    let p = panel(&doc, "p");
+    let frame = legends(&doc)[0].frame;
+    assert!(p.holds(&frame), "{frame:?} not in {p:?}");
+    assert!(frame.right() < p.x + p.width / 2.0, "{frame:?} in {p:?}");
+    assert!(frame.y < p.y + 10.0, "{frame:?} in {p:?}");
+    let grown = Rect {
+        x: frame.x - 3.5,
+        y: frame.y - 3.5,
+        width: frame.width + 7.0,
+        height: frame.height + 7.0,
+    };
+    for (x, y) in mark_points(&doc, "p") {
+        let hit = grown.x <= x && x <= grown.right() && grown.y <= y && y <= grown.bottom();
+        assert!(!hit, "a marker at ({x}, {y}) under {frame:?}");
+    }
+}
+
+#[test]
 fn row_legend_outside_where_every_corner_has_data() {
     // lines every tenth of the height and a vertical one cross every location of the right
     // plot: the row legend goes right of the row and covers nothing of it
