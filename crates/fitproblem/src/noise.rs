@@ -2,8 +2,8 @@
 //! `_noise_column` and `_likelihood_of`.
 //!
 //! A curve of least squares divides the residual of a measurement by `1 / sqrt(w)` of its
-//! weight `w = curve * points[i]` (with the mean of the data of a normalized residual in it; a
-//! weight of zero is an infinite noise). A curve of a likelihood divides it by the scale of its
+//! weight `w = curve * points[i]` (with the magnitude of the mean of the data of a normalized
+//! residual in it; a weight of zero is an infinite noise). A curve of a likelihood divides it by the scale of its
 //! noise model where the fit does not move that scale (`fixed_noise`, at the nominal values);
 //! a normal or log-normal noise of such a scale is a plain curve, a Laplace kind carries its
 //! distribution, and a scale which follows the parameters or the simulation is a column of
@@ -222,6 +222,11 @@ pub(crate) fn noise_of(document: &FitProblem, k: usize) -> Result<Vec<f64>, FitP
     if reference == 0.0 || !reference.is_finite() {
         return Ok(vec![f64::INFINITY; mapping.weights.points.len()]);
     }
+    // the residual of sbmlsim, `(f - y) / mean * sqrt(w)`, is the one of the standard deviation
+    // of the magnitude of the mean up to its sign, which its square does not see: the data of a
+    // change from a baseline has a negative mean, and a point of the weight zero the standard
+    // deviation `inf` and the residual zero
+    let reference = reference.abs();
     Ok(mapping
         .weights
         .points
