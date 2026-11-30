@@ -391,6 +391,37 @@ fn events_in_a_cycle_stop_at_the_limit() {
 }
 
 #[test]
+fn events_in_a_cycle_which_a_change_triggers_are_refused() {
+    // sbmlsim-core#221: the executor of roadrunner of sbmlsim 0.59 stopped such a cycle after
+    // 100 executions of one event, warned and went on in the state the cap left (which of the
+    // two assignments came last, a count of 200), while roadrunner itself refused the same cycle
+    // when the integration triggered it (`MAX_EVENT_CASCADE`): the engine refuses both, with
+    // the flag of the limit at the time of the change
+    let mut up = TestEvent::new("up", |_, _, p| p[1] > 0.5 && p[0] < 0.5, vec![]);
+    up.initial_value = false;
+    up.assignments = vec![(X, |_, _, _| 1.0)];
+    let mut down = TestEvent::new("down", |_, _, p| p[1] > 0.5 && p[0] > 0.5, vec![]);
+    down.initial_value = false;
+    down.assignments = vec![(X, |_, _, _| 0.0)];
+    let model = ramp(vec![up, down]);
+    for output in [Output::Times(vec![0.0, 5.0, 10.0]), Output::IntegratorSteps] {
+        let mut req = request(0.0, 10.0, output, 1);
+        req.changes = vec![sbmlsim_abi::Change {
+            time: 5.0,
+            values: vec![("n".to_string(), 1.0)],
+            increments: vec![],
+            forms: vec![],
+        }];
+        match simulate(&model, &model.description(), &req) {
+            Err(EngineError::Integration { flag, time, .. }) => {
+                assert_eq!((flag, time), (EVENT_LIMIT_FLAG, 5.0));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
 fn a_description_of_other_sizes_is_refused() {
     let model = ramp(vec![after_one()]);
     let mut desc = model.description();
@@ -580,6 +611,40 @@ fn before_events_holds_for_the_steps_of_the_integrator() {
     // with the flag the event does not execute, so no row of the steps is 10
     let before = steps(true);
     assert!(before.iter().all(|x| *x == 0.0), "{before:?}");
+}
+
+#[test]
+fn before_events_holds_for_an_event_of_the_time_of_the_end_in_the_steps() {
+    // sbmlsim-core#216: the trigger `time >= 5` is true at the end 5 exactly, where CVODE stops,
+    // and the steps executed its event although the caller asked for the state before the
+    // events of the end (sbmlsim folds a change at 5 with that state, so the change read the
+    // state after the event and the event did not fire after the change); as the output of
+    // times, for both initial values of the trigger
+    for initial_value in [false, true] {
+        let mut event = TestEvent::new("at_five", |t, _, _| t >= 5.0, vec![|t, _, _| t - 5.0]);
+        event.initial_value = initial_value;
+        event.assignments = vec![(X, |_, _, p| p[0] + 10.0)];
+        let model = ramp(vec![event]);
+        for output in [Output::IntegratorSteps, Output::Times(vec![0.0, 2.5, 5.0])] {
+            let last = |before_events: bool| {
+                let mut req = request(0.0, 5.0, output.clone(), 1);
+                req.selections = vec!["time".into(), "y".into(), "x".into()];
+                req.before_events = before_events;
+                let result = run(&model, &req);
+                let x = column(&result, "x");
+                assert!(x[..x.len() - 1].iter().all(|x| *x == 0.0), "{x:?}");
+                (
+                    *column(&result, "time").last().unwrap(),
+                    *x.last().unwrap(),
+                    *column(&result, "y").last().unwrap(),
+                )
+            };
+            let (time, x, y) = last(true);
+            assert_eq!((time, x), (5.0, 0.0), "{output:?} {initial_value}");
+            assert!((y - 5.0).abs() < 1e-7, "{y}");
+            assert_eq!(last(false).1, 10.0, "{output:?} {initial_value}");
+        }
+    }
 }
 
 /// `x' = k (target - x)`, which relaxes to `target`, with the event
