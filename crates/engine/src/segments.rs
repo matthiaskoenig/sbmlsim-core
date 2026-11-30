@@ -962,7 +962,8 @@ impl Outputs<'_> {
         // in the steps of the integrator a change too close to the end to integrate to is not
         // at the end: its rows are at its time, and the end, where the state is the one after
         // it, has a row of its own (sbmlsim-core#217)
-        let at_end = t >= self.end || (!self.steps && too_close(t, self.end));
+        let near_end = too_close(t, self.end);
+        let at_end = t >= self.end || (!self.steps && near_end);
         // the rows within the resolution of the time before the change are the chain at it
         recorder.drop_tail();
         while self.next < self.times.len() && self.times[self.next] < t {
@@ -991,7 +992,11 @@ impl Outputs<'_> {
         }
         if self.steps {
             recorder.row(t, &y[..m], p)?;
-            if events.execute_at(t, &mut y[..m], p, Probe::After)? {
+            // right after a change too close to the end is the end: a caller which asked for
+            // the state before the events of the end gets it without them, as with an output
+            // of times, which takes such a change as the end
+            let probe = !(near_end && self.before_events);
+            if probe && events.execute_at(t, &mut y[..m], p, Probe::After)? {
                 recorder.row(t, &y[..m], p)?;
             }
         } else {

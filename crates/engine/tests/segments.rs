@@ -308,3 +308,48 @@ fn the_rows_left_out_of_the_chain_leave_out_their_local_errors() {
         "{time:?}"
     );
 }
+
+#[test]
+fn before_events_after_a_change_too_close_to_the_end_executes_no_event_of_the_end() {
+    // a change one or two units in the last place before the end is at the end for the events
+    // of the end: with `before_events` the state at the end is the one before them in both
+    // outputs (the steps executed the events right after such a change, the times did not)
+    let model = dose();
+    let strict = {
+        let mut event = TestEvent::new("dose", |t, _, p| t > p[0], vec![|t, _, p| t - p[0]]);
+        event.assignments = model.events[0].assignments.clone();
+        EventModel {
+            events: vec![event],
+            ..dose()
+        }
+    };
+    for end in [2.0, 0.0] {
+        for n in [1, 2] {
+            let c = ulps(end, -n);
+            for (model, te) in [(&model, end), (&strict, c)] {
+                let mut last = Vec::new();
+                for output in outputs(vec![end - 2.0, end - 1.0, end]) {
+                    let mut req = request(end - 2.0, end, output.clone());
+                    req.before_events = true;
+                    req.preinit = vec![("te".to_string(), te)];
+                    req.changes = vec![change(c, &[("A", 0.0)])];
+                    let result = run(model, &req);
+                    let (time, a, y) = (
+                        column(&result, "time"),
+                        column(&result, "A"),
+                        column(&result, "Y"),
+                    );
+                    let case = format!("end {end} ulps {n} te {te} {output:?}: {time:?}");
+                    assert_eq!(*time.last().unwrap(), end, "{case}");
+                    assert_eq!(
+                        (*a.last().unwrap(), *y.last().unwrap()),
+                        (0.0, 0.0),
+                        "{case}"
+                    );
+                    last.push(*a.last().unwrap());
+                }
+                assert_eq!(last[0], last[1]);
+            }
+        }
+    }
+}
