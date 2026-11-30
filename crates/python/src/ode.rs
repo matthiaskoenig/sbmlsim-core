@@ -39,11 +39,7 @@ impl From<LinkInput> for Links {
                 .into_iter()
                 .map(|v| ((v.reaction, v.index), v.link))
                 .collect(),
-            rules: input
-                .rules
-                .into_iter()
-                .map(|v| (v.index, v.link))
-                .collect(),
+            rules: input.rules.into_iter().map(|v| (v.index, v.link)).collect(),
             metadata: input
                 .metadata
                 .into_iter()
