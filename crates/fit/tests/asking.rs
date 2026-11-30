@@ -261,3 +261,37 @@ fn a_stopped_fit_of_an_optimizer_which_runs_again_from_its_start_keeps_its_steps
         fit.iterations
     );
 }
+
+#[test]
+fn a_start_which_does_not_integrate_is_a_point_the_fit_does_not_take() {
+    // the host tells a failed integration at the start of the fit: the fit is resolved against
+    // the tables of its evaluations, and a run from another start is the one of the batch
+    let from = vec![0.5_f64.log10(), 1.5_f64.log10()];
+    let settings = Settings::default();
+    let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
+    // the start of a run is on the linear scale, the point of an optimizer on its own
+    let mut asking = Asking::open(opening, settings.clone(), vec![vec![0.5, 1.5]]);
+    let Ask::Simulate(start) = asking.ask().unwrap() else {
+        panic!("the start is asked for first");
+    };
+    let failed = start
+        .iter()
+        .map(|_| {
+            Err(EngineError::Integration {
+                flag: -3,
+                message: "failed".to_string(),
+                time: 0.0,
+            })
+        })
+        .collect();
+    asking.tell(failed).unwrap();
+
+    let (fit, _) = drive(asking);
+
+    let batch = Problem::new(pair(1.0, 2.0, Scale::Log10), model(), 1)
+        .unwrap()
+        .optimize_from(&settings, &from)
+        .unwrap();
+    assert_same(&batch, &fit);
+    assert!((fit.values[0] - K).abs() < 1e-6, "{:?}", fit.values);
+}
