@@ -14,8 +14,8 @@
 //! 65530, at 6 maps per store). A store of a stepper takes one map per linear memory, the size of
 //! the memory: about 1.2 MB of address space for the memories of mathlib and the model, of
 //! which the pages touched are resident. The code of a stepper checks the bounds of its
-//! accesses instead, which the measurement of `crates/host/tests/stepper.rs` (`--ignored`) puts
-//! within the noise of an advance.
+//! accesses instead, which costs about 5 % of an advance (measured on the cell model of
+//! `testdata/models` and the droplet ischemia-reperfusion model of `testdata/stepper`).
 
 use std::sync::{Arc, OnceLock};
 

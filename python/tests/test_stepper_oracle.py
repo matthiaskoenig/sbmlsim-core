@@ -20,8 +20,11 @@ readout over the chain:
   worst, `o2_ext'`): a rate is the right hand side, which amplifies the difference of the states
   by the exchange between the fluid and the cell (elasticities up to 1400 l/min);
 - an elasticity `uec(R, S)`: against the central difference of roadrunner with a relative step
-  of 1e-6 (`elasticities_reference`), `|core - reference| <= 200 (rtol peak + atol)` (51 times at
-  the worst); roadrunner's own `uec` is a difference quotient whose step is large where a
+  of 1e-6 (`elasticities_reference`), `|core - reference| <= 200 (rtol peak + atol) + 4 eps |R| / h`,
+  the second term the rounding of the difference quotient of the engine with its step `h` (the
+  difference of two values of the rate `R`, which matters where the elasticity is 0 and a
+  concentration is near 0: `uec(VLDLS, vldl_ext)` is 1e-10 of noise at 0 mM, where the reference
+  is exactly 0); roadrunner's own `uec` is a difference quotient whose step is large where a
   concentration is near 0, 0.8 % off the reference at the hypoxia of the chain.
 
 The one selection outside of the rules is the concentration of the boundary species `acoa` in
@@ -42,6 +45,9 @@ import numpy
 import sbmlsim_core
 
 RECORD = Path(__file__).resolve().parents[2] / "testdata/stepper"
+
+# the relative step of an elasticity of the engine, the cube root of the machine epsilon
+ELASTICITY_STEP = 6.055454452393343e-06
 
 # the factors of the tolerances of the integrator within which the chains agree, see the module
 FACTOR = 200.0
@@ -117,7 +123,9 @@ def test_the_chain_is_the_one_of_roadrunner() -> None:
         if isinstance(state["kind"], dict)
     }
     sizes = sorted(set(compartment.values()))
-    readouts = chain(stepper(), names + rates + elasticities + sizes)
+    pairs = [name[len("uec(") : -1].split(", ") for name in elasticities]
+    of = [rate for rate, _ in pairs] + [f"[{species}]" for _, species in pairs]
+    readouts = chain(stepper(), names + rates + elasticities + sizes + of)
     n, m = len(names), len(rates)
     found = readouts[:, :n]
     expected = numpy.array(record()["values"])
@@ -125,18 +133,29 @@ def test_the_chain_is_the_one_of_roadrunner() -> None:
     kept = [j for j, name in enumerate(names) if name != "[acoa]"]
     within(found[:, kept], expected[:, kept], FACTOR)
     within(readouts[:, n : n + m], numpy.array(record()["rates"]), RATE_FACTOR)
-    within(
-        readouts[:, n + m : n + m + len(elasticities)],
-        numpy.array(record()["elasticities_reference"]),
-        FACTOR,
-    )
+    # the elasticities, with the rounding of the difference quotient of the engine
+    e, k = len(elasticities), n + m + len(elasticities) + len(sizes)
+    found_e = readouts[:, n + m : n + m + e]
+    reference = numpy.array(record()["elasticities_reference"])
+    integrator = record()["integrator"]
+    rtol, atol = integrator["relative_tolerance"], integrator["absolute_tolerance"]
+    sized = dict(zip(sizes, readouts[:, n + m + e : k].T, strict=True))
+    for j, (_, species) in enumerate(pairs):
+        rate, c = readouts[:, k + j], readouts[:, k + e + j]
+        h = ELASTICITY_STEP * numpy.maximum(
+            numpy.abs(c), atol / sized[compartment[species]] / rtol
+        )
+        rounding = 4 * numpy.finfo(float).eps * numpy.abs(rate) / h
+        peak = numpy.abs(reference[:, j]).max()
+        bound = FACTOR * (rtol * peak + atol) + rounding
+        assert numpy.all(numpy.abs(found_e[:, j] - reference[:, j]) <= bound), species
     # the selections of states row by row, with the absolute tolerance roadrunner applies
     integrator = record()["integrator"]
     rtol, tolerances = (
         integrator["relative_tolerance"],
         integrator["absolute_tolerances"],
     )
-    size = dict(zip(sizes, readouts[:, n + m + len(elasticities) :].T, strict=True))
+    size = sized
     for j, name in enumerate(names):
         state = name.strip("[]")
         if name == "[acoa]" or state not in tolerances:

@@ -281,6 +281,7 @@ impl Stepper {
                 &self.desc,
                 readout,
                 (self.t, &self.y, &self.p),
+                &self.settings,
                 &mut self.selections,
             )
         };
@@ -304,7 +305,8 @@ impl Stepper {
     /// into what the species stores with the size its compartment has at that point (the sizes
     /// of the rules evaluated with the values set before it), any other id the value of its
     /// entity (a parameter, a compartment or a state of a rate rule). A compartment which is
-    /// set keeps the amounts of its species. The values which depend on them (the constants and
+    /// set keeps the amounts of the species which store their amount (a species which stores
+    /// its concentration keeps it). The values which depend on them (the constants and
     /// the targets of the assignment rules) are computed again after the last one, as by
     /// [`Stepper::set_parameters`]; the initial assignments do not run again. Nothing is
     /// integrated, and the next advance starts its integrator again from the state.

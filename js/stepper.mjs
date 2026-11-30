@@ -199,7 +199,8 @@ export class Stepper {
    * Sets values by selection (an object, a `Map` or pairs), one after the other in their order:
    * `S` the amount of a species, `[S]` its concentration (converted with the size of its
    * compartment at that point), any other id the value of its entity; a compartment keeps the
-   * amounts of its species. Each value a finite number.
+   * amounts of the species which store their amount (a species which stores its concentration
+   * keeps it). Each value a finite number.
    */
   setValues(values) {
     const instance = this._instance();

@@ -195,7 +195,8 @@ test("the chain of the cell model of a tissue is the one of roadrunner", async (
   // selection within 200 (rtol peak + atol), but the concentration of `acoa`, which the changes of
   // the engine keep where roadrunner keeps its amount, and the selection of a state row by row
   // within 15000 (rtol |y| + atol_eff), a rate of change within 2e5 (rtol peak + atol), an
-  // elasticity within 200 (rtol peak + atol) of the central difference of roadrunner
+  // elasticity within 200 (rtol peak + atol) + 4 eps |R| / h of the central difference of
+  // roadrunner, the second term the rounding of the difference quotient of the engine
   const record = JSON.parse(readFileSync(path.join(ORACLE, "droplets_iri_liver_onestep.json"), "utf8"));
   const compiler = await createCompiler({ compiler: compilerWasm() });
   const model = compiler.compile(readFileSync(path.join(ORACLE, record.model), "utf8"));
@@ -210,7 +211,9 @@ test("the chain of the cell model of a tissue is the one of roadrunner", async (
   );
   const sizes = [...new Set(Object.values(compartment))].sort();
   const names = record.selections;
-  const others = [...record.rate_selections, ...record.elasticity_selections, ...sizes];
+  const pairs = record.elasticity_selections.map((name) => name.slice(4, -1).split(", "));
+  const of = [...pairs.map(([rate]) => rate), ...pairs.map(([, species]) => `[${species}]`)];
+  const others = [...record.rate_selections, ...record.elasticity_selections, ...sizes, ...of];
   const rows = [];
   const extra = [];
   const read = () => {
@@ -236,7 +239,17 @@ test("the chain of the cell model of a tissue is the one of roadrunner", async (
   const m = record.rate_selections.length;
   const e = record.elasticity_selections.length;
   within(columns(extra, 0, m), record.rates, 2e5, record.rate_selections);
-  within(columns(extra, m, m + e), record.elasticities_reference, 200, record.elasticity_selections);
+  const k = m + e + sizes.length;
+  pairs.forEach(([, species], j) => {
+    const peak = Math.max(...record.elasticities_reference.map((row) => Math.abs(row[j])));
+    extra.forEach((row, r) => {
+      const size = row[m + e + sizes.indexOf(compartment[species])];
+      const h = 6.055454452393343e-6 * Math.max(Math.abs(row[k + e + j]), atol / size / rtol);
+      const rounding = (4 * Number.EPSILON * Math.abs(row[k + j])) / h;
+      const difference = Math.abs(row[m + j] - record.elasticities_reference[r][j]);
+      assert.ok(difference <= 200 * (rtol * peak + atol) + rounding, `${record.elasticity_selections[j]} at ${r}`);
+    });
+  });
   names.forEach((name, j) => {
     const state = name.replace(/^\[|\]$/g, "");
     const tolerance = record.integrator.absolute_tolerances[state];

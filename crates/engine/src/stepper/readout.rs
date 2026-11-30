@@ -17,17 +17,21 @@
 //!   compartment of `S` at their values: a central difference of the selection `R` with the
 //!   state of `S` moved by `+h` and `-h` in concentration (by `h` times the size of its
 //!   compartment for a species which stores its amount), `h` = [`ELASTICITY_STEP`] times the
-//!   concentration. At a concentration of 0, `h` is [`ELASTICITY_STEP`] in the unit of the
-//!   concentration and the difference is the one-sided one of second order,
-//!   `(-3 R(0) + 4 R(h) - R(2h)) / 2h`, so no concentration is negative. `S` must
-//!   be a state.
+//!   larger of the magnitude of the concentration and of `atol / rtol`, the magnitude below
+//!   which the integrator controls the error of the state absolutely (`atol` the absolute
+//!   tolerance of the state in concentration, divided by the size of the compartment for a
+//!   species which stores its amount, `rtol` the relative tolerance), so the step does not
+//!   depend on the unit of the concentration near 0. A concentration of at least 0 below that
+//!   step (0 included) takes the one-sided difference of second order,
+//!   `(-3 R(c) + 4 R(c + h) - R(c + 2h)) / 2h`,
+//!   so no concentration is negative. `S` must be a state.
 //!
 //! The rates and the elasticities need the right hand side of an ODE: a model of algebraic rules
 //! refuses them (`unsupported`).
 
 use std::collections::BTreeMap;
 
-use sbmlsim_abi::{EntityKind, ModelDescription};
+use sbmlsim_abi::{EntityKind, IntegratorSettings, ModelDescription, Tolerance};
 
 use crate::model::ModelFns;
 use crate::{EngineError, request};
@@ -241,12 +245,13 @@ fn species_state<'a>(
 }
 
 /// Reads a readout at the time `t`, the state `y` and the parameters `p`, see the module
-/// documentation. `selections` is the scratch of the selections of the model.
+/// documentation; the tolerances of `settings` floor the step of an elasticity. `selections` is the scratch of the selections of the model.
 pub(crate) fn read(
     model: &dyn ModelFns,
     desc: &ModelDescription,
     readout: &Readout,
     (t, y, p): (f64, &[f64], &[f64]),
+    settings: &IntegratorSettings,
     selections: &mut Vec<f64>,
 ) -> Result<Vec<f64>, EngineError> {
     let n_selections = n_selections(desc);
@@ -285,21 +290,30 @@ pub(crate) fn read(
             Column::Constant => 0.0,
             Column::Elasticity(e) => {
                 let c = selections[e.concentration];
-                let h = if c == 0.0 {
-                    ELASTICITY_STEP
-                } else {
-                    ELASTICITY_STEP * c.abs()
-                };
                 // the state moves by h in concentration
                 let size = e
                     .compartment
                     .map_or(1.0, |compartment| selections[compartment]);
+                let atol = match &settings.absolute_tolerance {
+                    Tolerance::Scalar(atol) => *atol,
+                    Tolerance::PerState(atol) => atol.get(e.state).copied().unwrap_or(0.0),
+                };
+                let atol = if size != 0.0 { atol / size.abs() } else { atol };
+                let small = if settings.relative_tolerance > 0.0 {
+                    atol / settings.relative_tolerance
+                } else {
+                    atol
+                };
+                let h = ELASTICITY_STEP * c.abs().max(small);
+                // a concentration of 0 with an absolute tolerance of 0: the relative step in
+                // the unit of the concentration
+                let h = if h > 0.0 { h } else { ELASTICITY_STEP };
                 let mut shifted = y.to_vec();
                 let mut value_at = |steps: f64, moved: &mut Vec<f64>| {
                     shifted[e.state] = y[e.state] + steps * h * size;
                     at(&shifted, e.of, moved)
                 };
-                if c != 0.0 {
+                if c < 0.0 || c - h >= 0.0 {
                     let (up, down) = (value_at(1.0, &mut moved), value_at(-1.0, &mut moved));
                     (up - down) / (2.0 * h)
                 } else {

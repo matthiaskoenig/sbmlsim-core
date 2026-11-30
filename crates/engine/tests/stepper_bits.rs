@@ -119,4 +119,6 @@ fn a_chain_of_advances_gives_the_same_bits_everywhere() {
         [0xe9dd_333d_eb1c_dd79, 0xc0cf_0a34_5834_7b3c],
         "{robertson_hash:#018x} {events_hash:#018x}"
     );
+    #[cfg(not(any(target_arch = "wasm32", target_env = "gnu")))]
+    let _ = (robertson_hash, events_hash);
 }

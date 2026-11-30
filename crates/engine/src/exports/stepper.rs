@@ -35,9 +35,11 @@
 //! every call after it but `engine_stepper_release`.
 //!
 //! A new stepper and a copy reserve the memory a stepper of the model needs with room to spare
-//! ([`headroom`]), which the stepper holds until its first advance, where its integrator
-//! allocates its vectors into it: a memory of the instance which cannot hold it is the error
-//! `request`, and the steppers made before keep their memory. (An instance whose memory runs out
+//! before anything of it is allocated: the memory its creation allocates ([`creation`]), which
+//! is given back right before the stepper is made, so its allocations take it, and the memory
+//! of its integrator ([`headroom`]), which the stepper holds until its first advance, where the
+//! integrator allocates its vectors into it. A memory of the instance which cannot hold both is
+//! the error `request`, and the steppers made before keep their memory. (An instance whose memory runs out
 //! later, e.g. in a readout or in an advance of a larger estimate, traps, as a simulation which
 //! runs out of it does.)
 
@@ -264,6 +266,28 @@ fn headroom(description: &ModelDescription) -> usize {
     bytes + bytes / 2
 }
 
+/// The bytes the creation of a stepper of a model allocates, with room to spare: the lookup of
+/// its entities by id (an entry with the id per parameter and state), its parameters, constants
+/// and state, the settings and the changes it keeps (`changes` of them), the state of its events
+/// and its slot, and that again.
+fn creation(description: &ModelDescription, changes: usize) -> usize {
+    let entities = description.parameters.len() + description.states.len();
+    let ids: usize = description
+        .parameters
+        .iter()
+        .chain(&description.states)
+        .map(|entity| entity.id.len())
+        .sum();
+    let values = entities + description.n_constants as usize;
+    let bytes = 16 * 1024
+        + ids
+        + 160 * entities
+        + 8 * (4 * values + 2 * description.states.len())
+        + 96 * changes
+        + 64 * description.events.len();
+    2 * bytes
+}
+
 /// The memory a new stepper holds until its first advance: `bytes` of the memory of the instance,
 /// which grows the memory, or the error `request` where it cannot grow by them.
 fn reserve(bytes: usize) -> Result<Vec<u8>, EngineError> {
@@ -306,7 +330,10 @@ pub unsafe extern "C" fn engine_stepper_new(ptr: i32, len: i32) -> i32 {
         let model = ImportedModel {
             events: description.events.len(),
         };
+        let creating = reserve(creation(&description, given.changes.len()))?;
         let reserved = reserve(headroom(&description))?;
+        // the allocations of the creation take the memory reserved for them
+        drop(creating);
         let stepper = Stepper::new(Box::new(model), description, settings, &given.changes)?;
         let (time, state) = (stepper.time(), stepper.state().to_vec());
         let id = insert(stepper, reserved, 0)?;
@@ -492,7 +519,12 @@ pub extern "C" fn engine_stepper_copy(id: i32) -> i32 {
         let model = ImportedModel {
             events: slot.stepper.description().events.len(),
         };
-        let reserved = reserve(headroom(slot.stepper.description()))?;
+        let description = slot.stepper.description();
+        // a copy is made with the changes of its source, of at most the parameters and states
+        let changes = description.parameters.len() + description.states.len();
+        let creating = reserve(creation(description, changes))?;
+        let reserved = reserve(headroom(description))?;
+        drop(creating);
         let copy = slot.stepper.copy(Box::new(model))?;
         let (time, state) = (copy.time(), copy.state().to_vec());
         let id = insert(copy, reserved, 1)?;

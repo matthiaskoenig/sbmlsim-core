@@ -1158,3 +1158,39 @@ fn a_copy_of_a_model_of_algebraic_rules_has_the_bits_of_its_source() {
         Err(EngineError::Unsupported(_))
     ));
 }
+
+#[test]
+fn an_elasticity_at_a_tiny_concentration_takes_a_step_of_the_tolerances() {
+    let (model, description) = native(&cell_model());
+    let mut stepper = Stepper::new(
+        Box::new(model.clone()),
+        description.clone(),
+        settings(),
+        &cell_parameter_sets()[4],
+    )
+    .unwrap();
+    let y = stepper.state().to_vec();
+    stepper.advance(&y, 0.0, 30.0).unwrap();
+    // the slope of SIM where S_ext is far below its Michaelis constant, from a forward difference
+    // of 1e-9 (its truncation 1e-9 / Km of the slope)
+    let rate_at = |stepper: &Stepper, c: f64| {
+        let mut copy = stepper.copy(Box::new(model.clone())).unwrap();
+        copy.set_values(&[("[S_ext]".into(), c)]).unwrap();
+        copy.values(&copy.readout(&["SIM"]).unwrap()).unwrap()[0]
+    };
+    // the tolerances of the tests are 1e-14 for the amount of S_ext, in a compartment of 1.5, and
+    // 1e-12 relative: a step of 6.06e-6 times 6.7e-3 = 4e-8 in concentration, above 0, 1e-16,
+    // 1e-12 and 1e-9 (the one-sided difference) and below 1e-4 (the central one)
+    for c in [0.0, 1e-16, 1e-12, 1e-9, 1e-4] {
+        let expected = (rate_at(&stepper, c + 1e-9) - rate_at(&stepper, c)) / 1e-9;
+        let mut at = stepper.copy(Box::new(model.clone())).unwrap();
+        at.set_values(&[("[S_ext]".into(), c)]).unwrap();
+        let elasticity = at
+            .values(&at.readout(&["uec(SIM, S_ext)"]).unwrap())
+            .unwrap()[0];
+        assert!(
+            (elasticity - expected).abs() <= 1e-6 * expected.abs(),
+            "at {c}: {elasticity} against {expected}"
+        );
+    }
+}
