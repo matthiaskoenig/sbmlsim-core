@@ -78,6 +78,7 @@ fn curve() -> Curve {
         values: interpolated(K),
         noise: None,
         weight: 1.0,
+        negated: false,
         after_change: None,
         likelihood: None,
         reduction: None,
@@ -329,6 +330,7 @@ fn pinned(pin: f64, jacobian: JacobianChoice) -> Definition {
         values: values.clone(),
         noise: None,
         weight: 1.0,
+        negated: false,
         after_change: None,
         likelihood: None,
         reduction: None,
@@ -535,5 +537,25 @@ fn a_curve_over_a_dimension_reads_a_point_which_does_not_integrate_at_the_start(
             failing.jacobian(&[x]).unwrap(),
             resolved.jacobian(&[x]).unwrap()
         );
+    }
+}
+
+#[test]
+fn a_negated_curve_over_a_dimension_has_the_residuals_of_the_other_sign() {
+    let of = |negated: bool| {
+        let mut definition = definition(K, JacobianChoice::Sensitivities);
+        definition.curves[0].negated = negated;
+        problem(definition)
+    };
+    let (plain, negated) = (of(false), of(true));
+    for x in [f64::log10(0.5), -0.3] {
+        let residuals = plain.residuals(&[x]).unwrap();
+        for (r, n) in residuals.iter().zip(&negated.residuals(&[x]).unwrap()) {
+            assert_eq!(*n, -r);
+        }
+        let rows = plain.jacobian(&[x]).unwrap();
+        for (d, n) in rows.iter().zip(&negated.jacobian(&[x]).unwrap()) {
+            assert_eq!(*n, -d);
+        }
     }
 }

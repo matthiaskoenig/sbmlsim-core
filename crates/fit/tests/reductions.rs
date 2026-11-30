@@ -66,6 +66,7 @@ fn curve(reduction: Reduction, times: Vec<f64>, values: Vec<f64>) -> Curve {
         noise: Some(vec![0.1; values.len()]),
         values,
         weight: 1.0,
+        negated: false,
         after_change: None,
         likelihood: None,
         reduction: Some(reduction),

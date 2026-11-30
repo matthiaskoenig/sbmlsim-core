@@ -445,13 +445,21 @@ pub struct CurveRequest {
     /// Laplace kinds, whose standard deviation is `sqrt(2)` times it.
     /// Every value is positive; a positive infinity is allowed and means the point carries
     /// no information: it stays in the residual vector and contributes nothing (its
-    /// residuals are `+-0.0` and its rows of the jacobian are zeros, both rows of a curve
+    /// residuals are `0.0` and its rows of the jacobian are zeros, both rows of a curve
     /// of a likelihood). Zero, a negative value and `NaN` are refused.
     #[serde(default, with = "numbers::optional")]
     pub noise: Option<Vec<f64>>,
     /// The weight of the curve, which multiplies its residuals; one when it is absent.
     #[serde(default = "one", with = "numbers::one")]
     pub weight: f64,
+    /// Whether the residuals of the curve are negated, `(value - simulated) / noise *
+    /// weight`; false when it is absent. sbmlsim's normalized residual divides the
+    /// difference by the mean of the data, `(simulated - value) / mean * sqrt(w)`: for data
+    /// of a negative mean, e.g. a change from a baseline, its noise is the positive
+    /// `|mean| / sqrt(w)` and the curve negated, so its residuals and the rows of its
+    /// jacobian are sbmlsim's by sign and value. Only a curve of least squares is negated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub negated: bool,
     /// Whether a measurement reads the state after a change of its condition rather than
     /// the one before it, one flag per time in their order.
     ///

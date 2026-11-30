@@ -13,7 +13,7 @@ use crate::FitProblemError;
 use crate::build::Resolved;
 use crate::kept::{KeptCurve, KeptGroup};
 use crate::names::{group_observable, log_observable};
-use crate::noise::{baseline, is_log, likelihood_of, noise_column, noise_of};
+use crate::noise::{baseline, is_log, likelihood_of, negated, noise_column, noise_of};
 use crate::parts::Part;
 use crate::plans::at_change;
 
@@ -115,6 +115,7 @@ pub(crate) fn curve_of(
         values,
         noise,
         weight: 1.0,
+        negated: negated(document, k),
         after_change: after,
         likelihood: likelihood_of(document, k, part),
         reduction: None,
@@ -161,6 +162,7 @@ pub(crate) fn reduced_curve(
         values: part.at.iter().map(|&i| mapping.data.y[i]).collect(),
         noise,
         weight: 1.0,
+        negated: negated(document, k),
         after_change: None,
         likelihood: likelihood_of(document, k, part),
         reduction: Some(part_reduction(&curve.reduction, &part.at)),
@@ -258,6 +260,7 @@ pub(crate) fn dimension_curve<'k>(
         values: part.at.iter().map(|&i| mapping.data.y[i]).collect(),
         noise: Some(part.at.iter().map(|&i| noise[i]).collect()),
         weight: 1.0,
+        negated: negated(document, k),
         after_change: None,
         likelihood: likelihood_of(document, k, part),
         reduction: same.then(|| first.reduction.clone()),

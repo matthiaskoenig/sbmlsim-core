@@ -8,8 +8,8 @@
 
 use sbmlsim_abi::{Output, SimulationRequest};
 use sbmlsim_fit::{
-    Correlation, Curve, Definition, FAILED_RESIDUAL, FitError, JacobianChoice, Parameter, Prior,
-    PriorKind, Problem, Scale, Settings,
+    Correlation, Curve, Definition, FAILED_RESIDUAL, FitError, JacobianChoice, Likelihood,
+    NoiseKind, Parameter, Prior, PriorKind, Problem, Scale, Settings,
 };
 
 #[path = "support/fixture.rs"]
@@ -37,6 +37,7 @@ fn curve() -> Curve {
         values: vec![1.0, 0.6, 0.4],
         noise: None,
         weight: 1.0,
+        negated: false,
         after_change: None,
         likelihood: None,
         reduction: None,
@@ -379,6 +380,7 @@ fn a_curve_which_does_not_fit_its_condition_is_refused() {
             "has the weight 0, which is not positive and finite",
             Curve {
                 weight: 0.0,
+                negated: false,
                 ..curve()
             },
         ),
@@ -430,6 +432,7 @@ fn the_residuals_of_a_curve_are_weighted_by_its_noise() {
             curves: vec![Curve {
                 noise: Some(vec![0.5, 0.25, 2.0]),
                 weight: 3.0,
+                negated: false,
                 ..curve()
             }],
             ..definition()
@@ -687,4 +690,56 @@ fn a_curve_to_its_baseline_of_a_likelihood_is_refused() {
         ..definition()
     });
     assert!(message.contains("a baseline and a likelihood"), "{message}");
+}
+
+#[test]
+fn a_negated_curve_has_the_residuals_and_the_jacobian_of_the_other_sign() {
+    // sbmlsim's normalized residual of data of a negative mean, `(f - y) / mean * sqrt(w)`, is
+    // the curve of the noise `|mean| / sqrt(w)` negated; a measurement of an infinite noise
+    // carries no information and has the residual `0.0`, never `-0.0`
+    for jacobian in [
+        JacobianChoice::DifferenceQuotient,
+        JacobianChoice::Sensitivities,
+    ] {
+        let of = |negated: bool| {
+            let mut definition = Definition {
+                jacobian,
+                ..definition()
+            };
+            definition.curves[0].noise = Some(vec![f64::INFINITY, 0.5, 0.25]);
+            definition.curves[0].negated = negated;
+            Problem::new(definition, model(), 2).unwrap()
+        };
+        let (plain, negated) = (of(false), of(true));
+        for x in [[0.3], [0.5], [2.0]] {
+            let residuals = plain.residuals(&x).unwrap();
+            let negative = negated.residuals(&x).unwrap();
+            assert_eq!(negative[0].to_bits(), 0.0f64.to_bits(), "{negative:?}");
+            assert_eq!(residuals[0].to_bits(), 0.0f64.to_bits(), "{residuals:?}");
+            for (r, n) in residuals.iter().zip(&negative) {
+                assert_eq!(*n, -r, "{jacobian:?} at {x:?}");
+            }
+            let rows = plain.jacobian(&x).unwrap();
+            for (d, n) in rows.iter().zip(&negated.jacobian(&x).unwrap()) {
+                assert_eq!(*n, -d, "{jacobian:?} at {x:?}");
+            }
+            assert_eq!(plain.cost(&x).unwrap(), negated.cost(&x).unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_negated_curve_of_a_likelihood_is_refused() {
+    let mut definition = definition();
+    definition.curves[0].negated = true;
+    definition.curves[0].noise = Some(vec![0.1; 3]);
+    definition.curves[0].likelihood = Some(Likelihood {
+        distribution: NoiseKind::Normal,
+        noise_column: None,
+    });
+
+    assert!(
+        refusal(definition).contains("negates its residuals and carries a likelihood"),
+        "the refusal"
+    );
 }

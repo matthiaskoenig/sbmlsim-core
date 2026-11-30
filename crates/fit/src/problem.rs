@@ -828,11 +828,14 @@ pub struct Curve {
     /// for every point when it is absent. It is the scale of the noise of a curve whose
     /// [`Likelihood::distribution`] is a Laplace kind, whose standard deviation is `sqrt(2)`
     /// times it. A positive infinity is a measurement which carries no information: its
-    /// residuals are `+-0.0` and its rows of the jacobian are zeros, the one row of a curve
+    /// residuals are `0.0` and its rows of the jacobian are zeros, the one row of a curve
     /// without a likelihood and both rows of a curve with one.
     pub noise: Option<Vec<f64>>,
     /// The weight of the curve, which multiplies its residuals.
     pub weight: f64,
+    /// Whether the residuals of the curve are negated, see
+    /// [`crate::CurveRequest::negated`]; a curve of a likelihood carries none.
+    pub negated: bool,
     /// Whether a measurement reads the state after a change rather than the one before it,
     /// one flag per time; every measurement reads the state before a change when it is
     /// absent. See [`crate::CurveRequest::after_change`].
@@ -1328,7 +1331,9 @@ impl Resolved {
                 .iter()
                 .zip(self.values.iter())
                 .zip(self.noise.iter())
-                .map(|((prediction, value), noise)| (prediction - value) / noise * self.weight)
+                .map(|((prediction, value), noise)| {
+                    least_squares(prediction - value, *noise, self.weight)
+                })
                 .collect();
         };
         let rows: Vec<Option<Rows>> = predictions
@@ -1823,13 +1828,11 @@ impl Point {
                     .zip(curve.values.iter())
                     .zip(curve.noise.iter())
                 {
-                    // the difference is divided by the standard deviation and not
-                    // multiplied by its reciprocal, which rounds once more: the
-                    // residual is the one of the caller bitwise, e.g. `0.9 / 2.5`
-                    // is `0.36` where `0.9 * (1.0 / 2.5)` is `0.36000000000000004`
-                    let residual =
-                        (table.values[row * read.columns + curve.column] - value) / noise;
-                    out.push(residual * curve.weight);
+                    out.push(least_squares(
+                        table.values[row * read.columns + curve.column] - value,
+                        *noise,
+                        curve.weight,
+                    ));
                 }
                 continue;
             }
@@ -1840,7 +1843,7 @@ impl Point {
                     .zip(curve.values.iter())
                     .zip(curve.noise.iter())
                 {
-                    out.push((prediction - value) / noise * curve.weight);
+                    out.push(least_squares(prediction - value, *noise, curve.weight));
                 }
                 continue;
             };
@@ -2228,7 +2231,7 @@ impl Interpolated {
             .enumerate()
         {
             let Some(kind) = self.likelihood else {
-                rows[at] = (prediction - value) / noise * self.weight;
+                rows[at] = least_squares(prediction - value, *noise, self.weight);
                 continue;
             };
             match measurement_rows(kind, *noise, *value, *prediction) {
@@ -4280,7 +4283,7 @@ fn resolve_dimension(
             .noise
             .clone()
             .unwrap_or_else(|| vec![1.0; curve.values.len()]),
-        weight: curve.weight,
+        weight: signed_weight(curve),
         likelihood: curve
             .likelihood
             .as_ref()
@@ -4702,6 +4705,26 @@ fn check_correlation(
     Ok(())
 }
 
+/// The weight of a curve which multiplies its residuals: negative for a curve whose residuals
+/// are negated ([`Curve::negated`]), which the jacobian follows as well.
+fn signed_weight(curve: &Curve) -> f64 {
+    if curve.negated {
+        -curve.weight
+    } else {
+        curve.weight
+    }
+}
+
+/// The residual of least squares of a measurement, `difference / noise * weight`: the
+/// difference is divided by the standard deviation and not multiplied by its reciprocal, which
+/// rounds once more, so the residual is the one of the caller bitwise (`0.9 / 2.5` is `0.36`
+/// where `0.9 * (1.0 / 2.5)` is `0.36000000000000004`). A residual of zero is `0.0` and never
+/// `-0.0`, e.g. the one of a measurement of an infinite standard deviation, which carries no
+/// information, or of a negated curve where the prediction is the measurement.
+fn least_squares(difference: f64, noise: f64, weight: f64) -> f64 {
+    difference / noise * weight + 0.0
+}
+
 /// The column of a name in the table of a condition, `Err` with the columns of the table where
 /// it has none; the column `0` of a condition without a table, see [`resolve`].
 fn column_in(table: Option<&SimulationResult>, name: &str) -> Result<usize, Vec<String>> {
@@ -4749,6 +4772,13 @@ fn resolve(
             "has the weight {}, which is not positive and finite",
             curve.weight
         )));
+    }
+    if curve.negated && curve.likelihood.is_some() {
+        return Err(fault(
+            "negates its residuals and carries a likelihood: only the residuals of least \
+             squares are negated"
+                .to_string(),
+        ));
     }
     let column = column_in(table, &curve.column).map_err(|columns| {
         fault(format!(
@@ -4884,7 +4914,7 @@ fn resolve(
             rows: Vec::new(),
             values: curve.values.clone(),
             noise,
-            weight: curve.weight,
+            weight: signed_weight(curve),
             likelihood,
             reduction: Some(reduction.clone()),
             grid: curve.times.clone(),
@@ -4928,7 +4958,7 @@ fn resolve(
         rows,
         values: curve.values.clone(),
         noise,
-        weight: curve.weight,
+        weight: signed_weight(curve),
         likelihood,
         reduction: None,
         grid: Vec::new(),

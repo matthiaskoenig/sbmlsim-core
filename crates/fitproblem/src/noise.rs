@@ -3,11 +3,12 @@
 //!
 //! A curve of least squares divides the residual of a measurement by `1 / sqrt(w)` of its
 //! weight `w = curve * points[i]` (with the magnitude of the mean of the data of a normalized
-//! residual in it; a weight of zero is an infinite noise). A curve of a likelihood divides it by the scale of its
-//! noise model where the fit does not move that scale (`fixed_noise`, at the nominal values);
-//! a normal or log-normal noise of such a scale is a plain curve, a Laplace kind carries its
-//! distribution, and a scale which follows the parameters or the simulation is a column of
-//! the model of the fit (`noise_column`) and no number of the curve.
+//! residual in it, whose curve is negated for a negative mean; a weight of zero is an infinite
+//! noise). A curve of a likelihood divides it by the scale of its noise model where the fit
+//! does not move that scale (`fixed_noise`, at the nominal values); a normal or log-normal
+//! noise of such a scale is a plain curve, a Laplace kind carries its distribution, and a
+//! scale which follows the parameters or the simulation is a column of the model of the fit
+//! (`noise_column`) and no number of the curve.
 
 use sbmlsim_fit::{LikelihoodRequest, NoiseKind};
 use sbmlsim_scan::CompiledFormula;
@@ -223,8 +224,8 @@ pub(crate) fn noise_of(document: &FitProblem, k: usize) -> Result<Vec<f64>, FitP
         return Ok(vec![f64::INFINITY; mapping.weights.points.len()]);
     }
     // the residual of sbmlsim, `(f - y) / mean * sqrt(w)`, is the one of the standard deviation
-    // of the magnitude of the mean up to its sign, which its square does not see: the data of a
-    // change from a baseline has a negative mean, and a point of the weight zero the standard
+    // of the magnitude of the mean, whose curve is negated for a negative mean (`negated`), e.g.
+    // of the data of a change from a baseline; a point of the weight zero has the standard
     // deviation `inf` and the residual zero
     let reference = reference.abs();
     Ok(mapping
@@ -233,6 +234,24 @@ pub(crate) fn noise_of(document: &FitProblem, k: usize) -> Result<Vec<f64>, FitP
         .iter()
         .map(|w| reference / libm::sqrt(mapping.weights.curve * w))
         .collect())
+}
+
+/// Whether the curves of a mapping are negated ([`sbmlsim_fit::CurveRequest::negated`]): the
+/// normalized residuals of least squares of data of a negative mean, which sbmlsim divides by
+/// the mean, `(f - y) / mean * sqrt(w)`, whose noise is the magnitude of the mean
+/// ([`noise_of`]), so the residuals and the rows of the jacobian are sbmlsim's by sign.
+pub(crate) fn negated(document: &FitProblem, k: usize) -> bool {
+    if likelihood(document)
+        || !matches!(
+            document.settings.residual,
+            Residual::Normalized | Residual::NormalizedToBaseline
+        )
+    {
+        return false;
+    }
+    let y = &document.mappings[k].data.y;
+    let mean = sbmlsim_stats::numpy::numpy_mean(y.len(), |i| y[i]);
+    mean.is_finite() && mean < 0.0
 }
 
 /// The id of the helper of the observable a noise formula reads, by the key of its mapping and
