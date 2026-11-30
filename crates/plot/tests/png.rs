@@ -50,6 +50,50 @@ fn png_child() {
     println!("DIGEST {}", h.finish());
 }
 
+/// The threads a PNG is drawn on, printed by the child of the next test in its environment.
+#[test]
+fn png_threads_child() {
+    println!("THREADS {}", sbmlsim_plot::png_thread_count(0));
+}
+
+/// The output of the child test `name` in an environment.
+fn child(name: &str, marker: &str, env: &[(&str, &str)]) -> String {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    text.lines()
+        .find_map(|l| {
+            l.find(marker)
+                .map(|i| l[i + marker.len()..].trim().to_string())
+        })
+        .unwrap_or_else(|| panic!("no {marker}: {text}"))
+}
+
+#[test]
+fn png_threads_follow_the_variable() {
+    let variable = sbmlsim_plot::PNG_THREADS_VARIABLE;
+    assert_eq!(
+        child("png_threads_child", "THREADS", &[(variable, "3")]),
+        "3"
+    );
+    // a value which is no positive number bounds nothing: every CPU of the process
+    let cpus = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .to_string();
+    assert_eq!(
+        child("png_threads_child", "THREADS", &[(variable, "abc")]),
+        cpus
+    );
+    assert_eq!(
+        child("png_threads_child", "THREADS", &[(variable, "0")]),
+        cpus
+    );
+    assert_eq!(sbmlsim_plot::png_thread_count(2), 2);
+}
+
 fn digest(env: &[(&str, &str)]) -> String {
     let out = Command::new(std::env::current_exe().unwrap())
         .args(["png_child", "--exact", "--nocapture", "--test-threads=1"])

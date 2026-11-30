@@ -67,16 +67,28 @@ fn error(message: impl Into<String>) -> RenderError {
 pub const PNG_THREADS_VARIABLE: &str = "SBMLSIM_CORE_PNG_THREADS";
 
 /// The threads a PNG is drawn and encoded on: `threads` when it is positive, else the positive
-/// number of [`PNG_THREADS_VARIABLE`], else every CPU the process may use.
-fn png_threads(threads: usize) -> usize {
+/// number of [`PNG_THREADS_VARIABLE`], else every CPU the process may use. Which the tests of
+/// the crate read (`png_thread_count`); no part of the API of the crate.
+#[doc(hidden)]
+pub fn png_thread_count(threads: usize) -> usize {
+    resolve_threads(
+        threads,
+        std::env::var(PNG_THREADS_VARIABLE).ok().as_deref(),
+        std::thread::available_parallelism().map_or(1, |n| n.get()),
+    )
+}
+
+/// [`png_thread_count`] of the value of the variable and the CPUs of the process: the given
+/// threads, else a positive number of the variable, else the CPUs; a variable which is no
+/// positive number is no bound.
+fn resolve_threads(threads: usize, variable: Option<&str>, cpus: usize) -> usize {
     if threads > 0 {
         return threads;
     }
-    std::env::var(PNG_THREADS_VARIABLE)
-        .ok()
+    variable
         .and_then(|v| v.trim().parse::<usize>().ok())
         .filter(|n| *n > 0)
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+        .unwrap_or(cpus)
 }
 
 /// The time of each stage of the PNG of a figure, which the benchmark of the PNG reads; no part
@@ -139,7 +151,7 @@ fn parse_svg(svg: &str, dpi: f64) -> Result<usvg::Tree, RenderError> {
 }
 
 /// Rasterizes the SVG of a figure at `dpi` (72 is one pixel per unit of the figure) on at most
-/// `threads` threads (0: see [`png_threads`]).
+/// `threads` threads (0: see [`png_thread_count`]).
 pub(crate) fn rasterize(svg: &str, dpi: f64, threads: usize) -> Result<Vec<u8>, RenderError> {
     png_stages(svg, dpi, threads).map(|(png, _)| png)
 }
@@ -153,7 +165,7 @@ pub fn png_stages(
     dpi: f64,
     threads: usize,
 ) -> Result<(Vec<u8>, PngTimings), RenderError> {
-    let threads = png_threads(threads);
+    let threads = png_thread_count(threads);
     let mut timings = PngTimings::default();
     let start = std::time::Instant::now();
     let tree = parse_svg(svg, dpi)?;
@@ -286,6 +298,18 @@ impl FigurePlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_threads_of_a_png() {
+        // given threads win, then a positive number of the variable, then the CPUs
+        assert_eq!(resolve_threads(3, Some("5"), 8), 3);
+        assert_eq!(resolve_threads(0, Some("5"), 8), 5);
+        assert_eq!(resolve_threads(0, Some(" 2 "), 8), 2);
+        assert_eq!(resolve_threads(0, None, 8), 8);
+        for ignored in ["0", "-1", "abc", ""] {
+            assert_eq!(resolve_threads(0, Some(ignored), 8), 8, "{ignored:?}");
+        }
+    }
 
     #[test]
     fn the_database_holds_the_bundled_fonts_only() {
