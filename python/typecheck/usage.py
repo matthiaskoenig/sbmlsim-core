@@ -177,6 +177,8 @@ def the_stepper(model: LoadedModel) -> None:
     stepper.set_state(stepper.state, 25.0)
     stepper.set_state([1.0, 2.0])
     stepper.set_parameters({"k": 1.5})
+    stepper.set_values({"[S]": 2.0, "k": 1.0})
+    stepper.set_values([("S", 1.0)])
     values: numpy.typing.NDArray[numpy.float64] = stepper.values(["time", "[S]"])
     ids: list[str] = stepper.state_ids + stepper.parameter_ids
     copy: sbmlsim_core.Stepper = stepper.copy()

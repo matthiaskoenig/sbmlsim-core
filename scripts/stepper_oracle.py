@@ -30,15 +30,25 @@ reset to the state it was loaded in (`resetToOrigin`) and given the changes of t
 `oneStep(k * dt, dt, reset=(k == 0))`, the integrator reset in the first step only, and the
 selections read with `getValue` at the start and after every step.
 
-The selections are the readouts of the example which the engine of sbmlsim-core has (the time,
-the simulation time of the rate rule, the concentrations, the rates of the reactions, the volumes
-and the parameters); the rates of change of the species (`glc_ext'`) and the unscaled elasticities
-(`uec(GLCIM, glc_ext)`) of roadrunner are no selections of the engine and are not recorded
-(`not_recorded` of the record).
+The readouts are the ones of the example: the selections (the time, the simulation time of the
+rate rule, the concentrations, the rates of the reactions, the volumes and the parameters), the
+rates of change of the species (`glc_ext'`, `rates`) and the unscaled elasticities of the rates of
+the exchange in the concentrations of the fluid phase (`uec(GLCIM, glc_ext)`, `elasticities`),
+read after the selections, in this order, as the example reads them. The reads of the rates and
+of the elasticities change nothing of the chain: the selections are those of a chain which reads
+the selections alone, to the bit.
+
+roadrunner's `uec` is a difference quotient whose step is large where a concentration is near 0
+(0.8 % off the derivative at the hypoxia of the chain: 1388.9 l/min against the 1400 l/min of the
+kinetic law at an oxygen of 3e-13 mM). The record therefore carries a second estimate of every
+elasticity (`elasticities_reference`): the central difference of `getValue` of the rate with the
+concentration set to `c (1 +- 1e-6)` (`c +- 1e-18` at `c` = 0) on a copy of the state of the
+chain (`saveStateS`, `loadStateS`), which leaves the chain itself as it is.
 
 It writes the model (`<stem>.xml`, the file as it is) and the record (`<stem>_onestep.json`):
-the version of roadrunner, the settings of its integrator, the changes, the times of the chain,
-the selections and their values, one row per time.
+the version of roadrunner, the settings of its integrator with the absolute tolerance roadrunner
+applies to every state (`absolute_tolerances`, by the id of the state), the changes, the times of
+the chain, the readouts and their values, one row per time.
 """
 
 from __future__ import annotations
@@ -142,11 +152,51 @@ SELECTIONS: list[str] = [
     "protein_ldsyn",
 ]
 
-# the readouts of the example which are no selections of the engine
-NOT_RECORDED: dict[str, str] = {
-    "rates of change": "the rate of change of a species (`glc_ext'`) of roadrunner",
-    "elasticities": "the unscaled elasticity of a rate (`uec(GLCIM, glc_ext)`) of roadrunner",
-}
+# the rates of change of the species of the example, in amount per time
+RATES: list[str] = [
+    f"{sid}'"
+    for sid in [
+        "glc_ext",
+        "o2_ext",
+        "lac_ext",
+        "alt_ext",
+        "ast_ext",
+        "ffa_ext",
+        "vldl_ext",
+        "ins_ext",
+        "glc",
+        "o2",
+        "lac",
+        "pyr",
+        "atp",
+        "adp",
+        "nadh",
+        "nad",
+        "ros",
+        "alt",
+        "ast",
+        "acoa",
+        "dg",
+        "ffa",
+        "tg",
+        "tg1",
+        "tg2",
+        "tg3",
+        "tg4",
+    ]
+]
+
+# the unscaled elasticities of the example: the rates of the exchange in the concentrations of
+# the fluid phase
+ELASTICITIES: list[str] = [
+    "uec(GLCIM, glc_ext)",
+    "uec(O2IM, o2_ext)",
+    "uec(LACEX, lac_ext)",
+    "uec(ALTR, alt_ext)",
+    "uec(ASTR, ast_ext)",
+    "uec(FFAIM, ffa_ext)",
+    "uec(VLDLS, vldl_ext)",
+]
 
 
 def chain(path: Path, relative: float, absolute: float) -> dict:
@@ -158,13 +208,38 @@ def chain(path: Path, relative: float, absolute: float) -> dict:
     for key, value in CHANGES:
         r.setValue(key, value)
     dt = TEND / STEPS
-    rows = [[r.getValue(key) for key in SELECTIONS]]
+    rows, rates, elasticities, references = [], [], [], []
+
+    def reference(state: str, name: str) -> float:
+        """The central difference of the elasticity `name` on a copy of the state."""
+        rate, species = name[len("uec(") : -1].split(", ")
+        copy = roadrunner.RoadRunner()
+        copy.loadStateS(state)
+        c = copy.getValue(f"[{species}]")
+        h = 1e-6 * abs(c) if c != 0 else 1e-18
+        copy.setValue(f"[{species}]", c + h)
+        up = copy.getValue(rate)
+        copy.setValue(f"[{species}]", c - h)
+        down = copy.getValue(rate)
+        return (up - down) / (2 * h)
+
+    def read() -> None:
+        rows.append([r.getValue(key) for key in SELECTIONS])
+        rates.append([r.getValue(key) for key in RATES])
+        elasticities.append([r.getValue(key) for key in ELASTICITIES])
+        state = r.saveStateS()
+        references.append([reference(state, key) for key in ELASTICITIES])
+
+    read()
     times = [0.0]
     for k in range(STEPS):
         r.oneStep(k * dt, dt, reset=(k == 0))
         times.append((k + 1) * dt)
-        rows.append([r.getValue(key) for key in SELECTIONS])
+        read()
     integrator = r.integrator
+    # the absolute tolerance of every state as roadrunner scales it, by the id of the state
+    tolerances = [float(atol) for atol in integrator.getAbsoluteToleranceVector()]
+    states = [r.model.getStateVectorId(k) for k in range(len(tolerances))]
     return {
         "roadrunner": roadrunner.__version__,
         "integrator": {
@@ -173,6 +248,7 @@ def chain(path: Path, relative: float, absolute: float) -> dict:
             "absolute_tolerance": integrator.getValue("absolute_tolerance"),
             "maximum_num_steps": integrator.getValue("maximum_num_steps"),
             "stiff": integrator.getValue("stiff"),
+            "absolute_tolerances": dict(zip(states, tolerances, strict=True)),
         },
         "changes": [[key, value] for key, value in CHANGES],
         "tend": TEND,
@@ -180,8 +256,12 @@ def chain(path: Path, relative: float, absolute: float) -> dict:
         "reset": "the integrator is reset in the first step only",
         "times": times,
         "selections": SELECTIONS,
-        "not_recorded": NOT_RECORDED,
         "values": rows,
+        "rate_selections": RATES,
+        "rates": rates,
+        "elasticity_selections": ELASTICITIES,
+        "elasticities": elasticities,
+        "elasticities_reference": references,
     }
 
 

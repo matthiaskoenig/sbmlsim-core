@@ -6,14 +6,29 @@ advanced by roadrunner in 100 steps of 6 min with its readouts between the steps
 advances the same model over the same steps with the same tolerances and reads the same
 selections.
 
-The rule of the agreement: every selection is within 1000 times the tolerances of the
-integrator of roadrunner's, `|core - roadrunner| <= 1000 (rtol peak + atol)`, with `peak` the
-largest magnitude of the selection over the chain (68 times at the largest, the rate GLC2PYR,
-when the record was made). The one selection outside of it is the concentration of the boundary
-species `acoa` in the compartment `Vli_nofat`, which the changes resize: roadrunner's `setValue`
-of a compartment keeps the amounts of its species, the changes of the engine are the
-pre-initialization of PEtab v2, which keeps their concentrations, so the two differ by the ratio
-of the sizes over the whole chain.
+The rules of the agreement, each three times the worst measured when the record was made,
+with `rtol` and `atol` the tolerances of the integrator and `peak` the largest magnitude of a
+readout over the chain:
+
+- a selection: `|core - roadrunner| <= 200 (rtol peak + atol)` (68 times at the worst, the
+  rate GLC2PYR), and for the selection of a state, row by row,
+  `|core - roadrunner| <= 15000 (rtol |roadrunner| + atol_eff)` with `atol_eff` the absolute
+  tolerance roadrunner applies to the state (divided by the size of its compartment for a
+  concentration), so a selection small against its peak is checked as well (5086 times at the
+  worst, the necrosis where it sets in, at 138 min);
+- a rate of change `X'`: `|core - roadrunner| <= 2e5 (rtol peak + atol)` (54441 times at the
+  worst, `o2_ext'`): a rate is the right hand side, which amplifies the difference of the states
+  by the exchange between the fluid and the cell (elasticities up to 1400 l/min);
+- an elasticity `uec(R, S)`: against the central difference of roadrunner with a relative step
+  of 1e-6 (`elasticities_reference`), `|core - reference| <= 200 (rtol peak + atol)` (51 times at
+  the worst); roadrunner's own `uec` is a difference quotient whose step is large where a
+  concentration is near 0, 0.8 % off the reference at the hypoxia of the chain.
+
+The one selection outside of the rules is the concentration of the boundary species `acoa` in
+the compartment `Vli_nofat`, which the changes resize: roadrunner's `setValue` of a compartment
+keeps the amounts of its species, the changes of the engine are the pre-initialization of
+PEtab v2, which keeps their concentrations, so the two differ by the ratio of the sizes over the
+whole chain.
 """
 
 import json
@@ -28,8 +43,10 @@ import sbmlsim_core
 
 RECORD = Path(__file__).resolve().parents[2] / "testdata/stepper"
 
-# the factor of the tolerances of the integrator within which the chains agree
-FACTOR = 1000.0
+# the factors of the tolerances of the integrator within which the chains agree, see the module
+FACTOR = 200.0
+ROW_FACTOR = 15000.0
+RATE_FACTOR = 2e5
 
 
 @cache
@@ -60,9 +77,12 @@ def stepper(changes: dict[str, float] | None = None) -> sbmlsim_core.Stepper:
     return model().stepper(settings, given)
 
 
-def chain(stepper: sbmlsim_core.Stepper) -> numpy.ndarray:
-    """The selections of the record at its times, one row per time."""
-    names = record()["selections"]
+def chain(
+    stepper: sbmlsim_core.Stepper, names: list[str] | None = None
+) -> numpy.ndarray:
+    """The readouts `names` (the selections of the record without them) at the times of the
+    record, one row per time."""
+    names = names or record()["selections"]
     rows = [stepper.values(names)]
     for t in record()["times"][1:]:
         stepper.advance(t)
@@ -78,20 +98,54 @@ def fnv1a(values: numpy.ndarray) -> int:
     return state
 
 
-def test_the_chain_is_the_one_of_roadrunner() -> None:
-    names = record()["selections"]
-    expected = numpy.array(record()["values"])
-    found = chain(stepper())
-    assert found.shape == expected.shape == (record()["steps"] + 1, len(names))
+def within(found: numpy.ndarray, expected: numpy.ndarray, factor: float) -> None:
+    """Every column of `found` is within `factor (rtol peak + atol)` of `expected`."""
     integrator = record()["integrator"]
     rtol, atol = integrator["relative_tolerance"], integrator["absolute_tolerance"]
-    peak = numpy.abs(expected).max(axis=0)
-    bound = FACTOR * (rtol * peak + atol)
+    bound = factor * (rtol * numpy.abs(expected).max(axis=0) + atol)
+    worst = numpy.abs(found - expected).max(axis=0)
+    assert numpy.all(worst <= bound), (worst / bound).max()
+
+
+def test_the_chain_is_the_one_of_roadrunner() -> None:
+    names = record()["selections"]
+    rates, elasticities = record()["rate_selections"], record()["elasticity_selections"]
+    description = model().description
+    compartment = {
+        state["id"]: state["kind"]["species"]["compartment"]
+        for state in description["states"]
+        if isinstance(state["kind"], dict)
+    }
+    sizes = sorted(set(compartment.values()))
+    readouts = chain(stepper(), names + rates + elasticities + sizes)
+    n, m = len(names), len(rates)
+    found = readouts[:, :n]
+    expected = numpy.array(record()["values"])
+    assert found.shape == expected.shape == (record()["steps"] + 1, len(names))
+    kept = [j for j, name in enumerate(names) if name != "[acoa]"]
+    within(found[:, kept], expected[:, kept], FACTOR)
+    within(readouts[:, n : n + m], numpy.array(record()["rates"]), RATE_FACTOR)
+    within(
+        readouts[:, n + m : n + m + len(elasticities)],
+        numpy.array(record()["elasticities_reference"]),
+        FACTOR,
+    )
+    # the selections of states row by row, with the absolute tolerance roadrunner applies
+    integrator = record()["integrator"]
+    rtol, tolerances = (
+        integrator["relative_tolerance"],
+        integrator["absolute_tolerances"],
+    )
+    size = dict(zip(sizes, readouts[:, n + m + len(elasticities) :].T, strict=True))
     for j, name in enumerate(names):
-        if name == "[acoa]":
+        state = name.strip("[]")
+        if name == "[acoa]" or state not in tolerances:
             continue
-        worst = numpy.abs(found[:, j] - expected[:, j]).max()
-        assert worst <= bound[j], f"{name}: {worst} above {bound[j]}"
+        atol = tolerances[state]
+        if name.startswith("["):
+            atol = atol / size[compartment[state]]
+        bound = ROW_FACTOR * (rtol * numpy.abs(expected[:, j]) + atol)
+        assert numpy.all(numpy.abs(found[:, j] - expected[:, j]) <= bound), name
     # the necrosis of the ischemia reaches the whole cell within the chain
     assert found[-1, names.index("necrosis")] > 0.99
     # the concentration of acoa: kept by the engine, its amount kept by roadrunner

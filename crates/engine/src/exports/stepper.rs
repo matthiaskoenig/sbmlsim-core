@@ -16,6 +16,9 @@
 //! - `engine_stepper_set_parameters(id, ptr, n) -> i32`: sets `n` parameters from `n` pairs of
 //!   `f64` at `ptr`, the index of a parameter (an integer) and its value; 0 with the header
 //!   `{"time": t}`, 1 with an error.
+//! - `engine_stepper_set_values(id, ptr, len) -> i32`: sets values by selection from the JSON
+//!   `[[id, value], ...]`, one after the other ([`Stepper::set_values`]); 0 with the header
+//!   `{"time": t}` and the state, 1 with an error.
 //! - `engine_stepper_readout(id, ptr, len) -> i32`: resolves the JSON array of the ids of
 //!   selections, which the stepper keeps for `engine_stepper_values`; 0 with the header
 //!   `{"n": k}`, 1 with an error.
@@ -30,6 +33,13 @@
 //! ones of a simulation, an id which is no stepper and every input the engine refuses of the
 //! kind `request`. A stepper which failed (`integration`, or a failure of the model) refuses
 //! every call after it but `engine_stepper_release`.
+//!
+//! A new stepper and a copy reserve the memory a stepper of the model needs with room to spare
+//! ([`headroom`]), which the stepper holds until its first advance, where its integrator
+//! allocates its vectors into it: a memory of the instance which cannot hold it is the error
+//! `request`, and the steppers made before keep their memory. (An instance whose memory runs out
+//! later, e.g. in a readout or in an advance of a larger estimate, traps, as a simulation which
+//! runs out of it does.)
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -46,10 +56,11 @@ use crate::{EngineError, Readout, Stepper};
 /// The longest JSON input of a stepper, its settings and changes or a readout.
 const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
 
-/// A stepper and the readout it keeps.
+/// A stepper, the readout it keeps and the memory it holds until its first advance.
 struct Slot {
     stepper: Stepper,
     readout: Option<Readout>,
+    reserved: Vec<u8>,
 }
 
 /// The steppers of the instance and the description they share.
@@ -161,7 +172,7 @@ fn with_slot(
 
 /// Adds a stepper to the table and gives its id; `held` steppers are out of the table while the
 /// call runs ([`with_slot`]) and count towards the limit.
-fn insert(stepper: Stepper, held: usize) -> Result<u32, EngineError> {
+fn insert(stepper: Stepper, reserved: Vec<u8>, held: usize) -> Result<u32, EngineError> {
     STEPPERS.with_borrow_mut(|steppers| {
         if steppers.slots.len() + held >= MAX_STEPPERS {
             return Err(request(format!(
@@ -178,6 +189,7 @@ fn insert(stepper: Stepper, held: usize) -> Result<u32, EngineError> {
             Slot {
                 stepper,
                 readout: None,
+                reserved,
             },
         );
         Ok(id)
@@ -235,6 +247,35 @@ fn settings_of(
         .map_err(|error| request(format!("the settings of a stepper are invalid: {error}")))
 }
 
+/// The bytes a stepper of a model needs, with room to spare: its vectors and the objects of
+/// SUNDIALS (about 20 vectors of the states, each with a table of operations of 640 bytes), its
+/// Jacobian twice (dense up to [`crate::KLU_THRESHOLD`] states, KLU above with its factors) and
+/// the stepper itself, and half of that again. For the cell model of the tests (7 states) it is
+/// 35 kB, against the 19 kB of an advanced stepper.
+fn headroom(description: &ModelDescription) -> usize {
+    let n = description.states.len() + 1;
+    let entries = description.jacobian.pattern().row_idx.len() + n;
+    let matrix = if n <= crate::KLU_THRESHOLD {
+        n * n
+    } else {
+        8 * entries
+    };
+    let bytes = 20 * (8 * n + 640) + 2 * 8 * matrix + 8 * 1024;
+    bytes + bytes / 2
+}
+
+/// The memory a new stepper holds until its first advance: `bytes` of the memory of the instance,
+/// which grows the memory, or the error `request` where it cannot grow by them.
+fn reserve(bytes: usize) -> Result<Vec<u8>, EngineError> {
+    let mut reserved: Vec<u8> = Vec::new();
+    reserved.try_reserve_exact(bytes).map_err(|_| {
+        request(format!(
+            "the memory of the instance does not hold another stepper ({bytes} bytes)"
+        ))
+    })?;
+    Ok(reserved)
+}
+
 /// Creates a stepper of the loaded model.
 ///
 /// # Safety
@@ -265,9 +306,10 @@ pub unsafe extern "C" fn engine_stepper_new(ptr: i32, len: i32) -> i32 {
         let model = ImportedModel {
             events: description.events.len(),
         };
+        let reserved = reserve(headroom(&description))?;
         let stepper = Stepper::new(Box::new(model), description, settings, &given.changes)?;
         let (time, state) = (stepper.time(), stepper.state().to_vec());
-        let id = insert(stepper, 0)?;
+        let id = insert(stepper, reserved, 0)?;
         Ok(values_output(&CreatedHeader { stepper: id, time }, &state))
     })();
     answer(created)
@@ -289,6 +331,9 @@ pub unsafe extern "C" fn engine_stepper_advance(
     install_panic_hook();
     let result = unsafe { doubles(ptr, n) }.and_then(|y| {
         with_slot(id, |slot| {
+            // the integrator allocates its vectors at the first advance, into the memory the
+            // stepper held for them
+            slot.reserved = Vec::new();
             let stats = slot.stepper.advance(y, t0, t1)?;
             let header = AdvanceHeader {
                 steps: stats.steps,
@@ -378,6 +423,27 @@ pub unsafe extern "C" fn engine_stepper_set_parameters(id: i32, ptr: i32, n: i32
     answer(result)
 }
 
+/// Sets values of a stepper by selection.
+///
+/// # Safety
+///
+/// As [`input`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_stepper_set_values(id: i32, ptr: i32, len: i32) -> i32 {
+    install_panic_hook();
+    let result = unsafe { json_input::<Vec<(String, f64)>>(ptr, len, "the values of a stepper") }
+        .and_then(|values| {
+            with_slot(id, |slot| {
+                slot.stepper.set_values(&values)?;
+                let header = TimeHeader {
+                    time: slot.stepper.time(),
+                };
+                Ok(values_output(&header, slot.stepper.state()))
+            })
+        });
+    answer(result)
+}
+
 /// Resolves the selections a stepper reads.
 ///
 /// # Safety
@@ -426,9 +492,10 @@ pub extern "C" fn engine_stepper_copy(id: i32) -> i32 {
         let model = ImportedModel {
             events: slot.stepper.description().events.len(),
         };
+        let reserved = reserve(headroom(slot.stepper.description()))?;
         let copy = slot.stepper.copy(Box::new(model))?;
         let (time, state) = (copy.time(), copy.state().to_vec());
-        let id = insert(copy, 1)?;
+        let id = insert(copy, reserved, 1)?;
         Ok(values_output(&CreatedHeader { stepper: id, time }, &state))
     });
     answer(result)

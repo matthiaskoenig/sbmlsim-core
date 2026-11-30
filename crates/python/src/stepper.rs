@@ -222,8 +222,10 @@ impl Stepper {
         self.ids.parameters.clone()
     }
 
-    /// An estimate of the memory of the stepper in bytes, its integrator included; the
-    /// description, which the steppers of a model share, and the store of its model are not
+    /// An estimate of the memory of the stepper in bytes: the stepper with its integrator and
+    /// the linear memories of the store of its model (the one of the model and the one of
+    /// mathlib, about 1.2 MB, mapped at their size, of which the pages touched are resident).
+    /// The description and the code of the model, which the steppers of a model share, are not
     /// counted.
     #[getter]
     fn memory_bytes(&self, py: Python<'_>) -> PyResult<usize> {
@@ -309,12 +311,30 @@ impl Stepper {
         self.with(py, |held| held.stepper.set_parameters(&indexed))
     }
 
+    /// Sets values by selection (a mapping of id to value, or pairs), one after the other in
+    /// their order, as libroadrunner's `setValue` sets them: `S` the amount of a species, `[S]`
+    /// its concentration, converted with the size its compartment has at that point, any other
+    /// id the value of its entity (a parameter, a compartment, a state of a rate rule). A
+    /// compartment which is set keeps the amounts of its species. The values which depend on
+    /// them are computed again after the last one, the initial assignments are not. Raises
+    /// `RequestError` for an unknown id, an entity a rule determines, an id given twice and a
+    /// value which is not finite, which change nothing.
+    fn set_values(&self, py: Python<'_>, values: &Bound<'_, PyAny>) -> PyResult<()> {
+        let pairs = pairs_of(values, "values")?;
+        self.with(py, |held| held.stepper.set_values(&pairs))
+    }
+
     /// The values of `selections` at the time and the state of the stepper, as a new array of
     /// float64 in their order: the selections of a simulation (`S` the amount of a species, `[S]`
     /// its concentration, a reaction its rate, a parameter, a compartment, `time`), as the row
-    /// of a simulation at that time and state reads them. The selections are resolved once and
-    /// kept for the reads of the same selections after it. Raises `RequestError` for an id which
-    /// is no selection of the model.
+    /// of a simulation at that time and state reads them, the rate of change `X'` of a state
+    /// (the amount per time of a species, as libroadrunner's `X'`) and the unscaled elasticity
+    /// `uec(R, S)` = d R / d [S] of a selection (a reaction rate) in the concentration of a
+    /// species which is a state (a central difference of the relative step 6.06e-6, the cube
+    /// root of the machine epsilon). The selections are resolved
+    /// once and kept for the reads of the same selections after it. Raises `RequestError` for an
+    /// id which is no selection of the model and `UnsupportedError` for a rate or an
+    /// elasticity of a model of algebraic rules.
     fn values<'py>(
         &self,
         py: Python<'py>,

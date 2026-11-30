@@ -11,6 +11,7 @@
     "parameters": "parameters",
     "set_parameters": "setParameters",
     "set_state": "setState",
+    "set_values": "setValues",
     "state": "state",
     "state_ids": "stateIds",
     "time": "time",

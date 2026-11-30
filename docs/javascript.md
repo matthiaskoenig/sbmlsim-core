@@ -1142,14 +1142,15 @@ const stepper = instance.stepper({
   changes: { Vext: 0.3, "[glc_ext]": 5 },
 });
 const { state, time, steps, rejected } = stepper.advance(6); // from the state and the time of the stepper
-const values = stepper.values(["time", "[glc_ext]", "GLC2PYR"]); // a Float64Array
+const values = stepper.values(["time", "[glc_ext]", "GLC2PYR", "glc_ext'", "uec(GLCIM, glc_ext)"]); // a Float64Array
+stepper.setValues({ "[glc_ext]": 4.5 }); // by selection, one after the other
 stepper.advance(12, { state: edited, t0: 6 }); // or setState(edited, 6), then advance(12)
 stepper.setParameters({ temperature: 277.15 });
 const copy = stepper.copy(); // a copy by its state in the same instance
 stepper.close(); // releases it in the instance; a closed stepper throws
 ```
 
-`stepper.state` and `stepper.parameters` are new `Float64Array`s in the order of `stepper.stateIds` and `stepper.parameterIds`, and `stepper.time` is the time of the state. The steppers of an instance live in its memory, at most `MAX_STEPPERS` (65536) at once, and run on its thread one call at a time; a refused call is an `EngineError` of the kind `request` and changes nothing, a trap of the engine marks the instance as a simulation does. They give the bits of `engine.wasm` in every JavaScript host, which agree with the native engine of the python wheel within the tolerances of the integration, not to the bit ([The engine of the wheel](python.md#the-engine-of-the-wheel)). Steppers require the exports `engine_stepper_*` of `engine.wasm` (documented in `crates/engine/src/exports/stepper.rs`); an older engine throws an error named `UnsupportedError` with the kind `unsupported`.
+`stepper.state` and `stepper.parameters` are new `Float64Array`s in the order of `stepper.stateIds` and `stepper.parameterIds`, and `stepper.time` is the time of the state. The readouts are the ones of python, the rates of change `X'` and the elasticities `uec(R, S)` included, and `setValues` sets by selection one after the other as `set_values` does. The steppers of an instance live in its memory, at most `MAX_STEPPERS` (65536) at once, and run on its thread one call at a time; a refused call is an `EngineError` of the kind `request` and changes nothing, a trap of the engine marks the instance as a simulation does. A new stepper and a copy hold the memory their integrator allocates at the first advance, with room to spare, so an instance whose memory cannot hold another stepper refuses it (`request`) and the steppers made before go on. They give the bits of `engine.wasm` in every JavaScript host, which agree with the native engine of the python wheel within the tolerances of the integration, not to the bit ([The engine of the wheel](python.md#the-engine-of-the-wheel)). Steppers require the exports `engine_stepper_*` of `engine.wasm` (documented in `crates/engine/src/exports/stepper.rs`); an older engine throws an error named `UnsupportedError` with the kind `unsupported`.
 
 ## Prepared simulations
 

@@ -58,8 +58,10 @@ def simulate(times: list[float], names: list[str]) -> numpy.ndarray:
 
 
 def close(a: numpy.ndarray, b: numpy.ndarray) -> bool:
-    """Whether `a` is `b` within the tolerance of the tests of the engine."""
-    return bool(numpy.all(numpy.abs(a - b) <= 1e-6 * numpy.abs(b) + 1e-9))
+    """Whether `a` is `b` within 3000 times the tolerances of the integration (rtol 1e-12,
+    atol 1e-14): the chain of the test is within 914 times of the simulation at the worst,
+    the rate PEX."""
+    return bool(numpy.all(numpy.abs(a - b) <= 3000 * (1e-12 * numpy.abs(b) + 1e-14)))
 
 
 def series(stepper: sbmlsim_core.Stepper, dt: float, n: int) -> list[numpy.ndarray]:
@@ -130,6 +132,53 @@ def test_set_parameters_by_id() -> None:
         a.set_parameters({"no such parameter": 1.0})
     with pytest.raises(sbmlsim_core.RequestError, match="NaN"):
         a.set_parameters({"position": float("nan")})
+
+
+def test_rates_of_change_and_elasticities_are_readouts() -> None:
+    stepper = cell().stepper(SETTINGS, CHANGES)
+    stepper.advance(30.0)
+    rates = stepper.values(["S_ext'", "S'", "position'"])
+    assert rates[0] < 0 and rates[1] != 0 and rates[2] == 0.0
+    elasticity = stepper.values(["uec(SIM, S_ext)"])[0]
+    # the independent difference: the concentration set by selection on two copies
+    c = stepper.values(["[S_ext]"])[0]
+    h = 1e-4 * c
+
+    def rate(value: float) -> float:
+        copy = stepper.copy()
+        copy.set_values({"[S_ext]": value})
+        return float(copy.values(["SIM"])[0])
+
+    expected = (rate(c + h) - rate(c - h)) / (2 * h)
+    assert abs(elasticity - expected) <= 1e-6 * abs(expected)
+    with pytest.raises(sbmlsim_core.RequestError):
+        stepper.values(["no such state'"])
+    with pytest.raises(sbmlsim_core.RequestError):
+        stepper.values(["uec(SIM, no such species)"])
+
+
+def test_set_values_by_selection() -> None:
+    stepper = cell().stepper(SETTINGS, CHANGES)
+    stepper.advance(20.0)
+    stepper.set_values({"[S_ext]": 3.0})
+    assert stepper.values(["[S_ext]"])[0] == pytest.approx(3.0, rel=1e-15)
+    # a compartment keeps the amounts of its species, a concentration after it is one in the
+    # new size, one after the other
+    amount = stepper.values(["S_ext"])[0]
+    stepper.set_values([("Vext", 3.0), ("[P_ext]", 1.0)])
+    values = stepper.values(["Vext", "S_ext", "P_ext"])
+    assert values[0] == 3.0 and values[1] == amount
+    assert values[2] == pytest.approx(3.0, rel=1e-15)
+    # a parameter by selection is the one of set_parameters, to the bit
+    a, b = stepper.copy(), stepper.copy()
+    a.set_values({PARAMETER: 2.5})
+    b.set_parameters({PARAMETER: 2.5})
+    assert a.advance(40.0).state.tobytes() == b.advance(40.0).state.tobytes()
+    state = stepper.state
+    for values in ({"protein": 1.0}, {"no such id": 1.0}, {"S": float("nan")}):
+        with pytest.raises(sbmlsim_core.RequestError):
+            stepper.set_values(values)
+    assert stepper.state.tobytes() == state.tobytes()
 
 
 def test_a_copy_advances_with_the_bits_of_its_source() -> None:

@@ -555,34 +555,12 @@ class Instance {
    * an error.
    */
   valuesOutput(code, name) {
-    const ptr = this.exports.engine_output_ptr() >>> 0;
-    const len = this.exports.engine_output_len() >>> 0;
-    const buffer = this.memory.buffer;
-    if (len < 4 || ptr + len > buffer.byteLength) {
-      throw new EngineError("internal", "the output of the engine is outside of the memory");
-    }
-    const view = new DataView(buffer, ptr, len);
-    const headerLength = view.getUint32(0, true);
-    if (4 + headerLength > len) {
-      throw new EngineError("internal", "the header of the output of the engine is cut off");
-    }
-    if (code !== 0) {
-      const { error } = this.output();
-      throw error ?? new EngineError("internal", `${name} returned ${code} without an error`);
-    }
-    const header = JSON.parse(this.decoder.decode(new Uint8Array(buffer, ptr + 4, headerLength)));
-    const start = (4 + headerLength + 7) & ~7;
-    if ((len - start) % 8 !== 0 || start > len) {
-      throw new EngineError("internal", `the output of ${name} holds no whole doubles`);
-    }
-    const n = (len - start) / 8;
-    let values;
-    if (LITTLE_ENDIAN) values = new Float64Array(buffer, ptr + start, n).slice();
-    else {
-      values = new Float64Array(n);
-      for (let i = 0; i < n; i += 1) values[i] = view.getFloat64(start + 8 * i, true);
-    }
-    return { header, values };
+    const { header, error, read } = this.readOutput();
+    if (code !== 0) throw error ?? new EngineError("internal", `${name} returned ${code} without an error`);
+    if (error) throw error;
+    const n = read.available / 8;
+    if (!Number.isInteger(n)) throw new EngineError("internal", `the output of ${name} holds no whole doubles`);
+    return { header, values: read.doubles(n) };
   }
 
   /** Prepares fixed request structure once; varying IDs define the raw value order. */
@@ -678,6 +656,28 @@ class Instance {
 
   /** The output of the last call: `{ header, table }` or `{ header, error }`. */
   output() {
+    const { header, error, read } = this.readOutput();
+    if (error) return { header, error };
+    if (header.prepared !== undefined) return { header };
+    const { columns, n_rows: nRows } = header;
+    const n = nRows * columns.length;
+    if (8 * n !== read.available) {
+      throw new EngineError(
+        "internal",
+        `the output of the engine does not hold ${nRows} rows of ${columns.length} columns`,
+      );
+    }
+    return { header, table: { columns, nRows, values: read.doubles(n) } };
+  }
+
+  /**
+   * The output of the last call, read once for every caller (`output`, `valuesOutput`): its
+   * header, the `EngineError` of a header of an error, and `read`, the bytes after the header
+   * (`available`) and `doubles(n)`, the first `n` values behind the header as a new
+   * `Float64Array` (the output is aligned to 8, so they are a view of the memory, copied once,
+   * since the memory is reused by the next call; the bits are kept, NaN payloads too).
+   */
+  readOutput() {
     const ptr = this.exports.engine_output_ptr() >>> 0;
     const len = this.exports.engine_output_len() >>> 0;
     const buffer = this.memory.buffer;
@@ -690,35 +690,27 @@ class Instance {
       throw new EngineError("internal", "the header of the output of the engine is cut off");
     }
     const header = JSON.parse(this.decoder.decode(new Uint8Array(buffer, ptr + 4, headerLength)));
+    let error = null;
     if (header.error) {
       const { kind, message, flag, time } = header.error;
       const known = ["load", "request", "unsupported", "integration"];
-      const error = known.includes(kind)
+      error = known.includes(kind)
         ? new EngineError(kind, message, { flag, time })
         : new EngineError("internal", kind === "panic" ? `engine.wasm panicked: ${message}` : `an error of the unknown kind ${kind}: ${message}`);
       error.detail = message;
       error.engineKind = kind;
-      return { header, error };
     }
-    if (header.prepared !== undefined) return { header };
-    const { columns, n_rows: nRows } = header;
-    const start = (4 + headerLength + 7) & ~7;
-    const n = nRows * columns.length;
-    if (start + 8 * n !== len) {
-      throw new EngineError(
-        "internal",
-        `the output of the engine does not hold ${nRows} rows of ${columns.length} columns`,
-      );
-    }
-    let values;
-    if (LITTLE_ENDIAN) {
-      // the output is aligned to 8, so the values are a Float64Array over the memory
-      values = new Float64Array(buffer, ptr + start, n).slice();
-    } else {
-      values = new Float64Array(n);
-      for (let i = 0; i < n; i += 1) values[i] = view.getFloat64(start + 8 * i, true);
-    }
-    return { header, table: { columns, nRows, values } };
+    const start = Math.min((4 + headerLength + 7) & ~7, len);
+    const read = {
+      available: len - start,
+      doubles(n) {
+        if (LITTLE_ENDIAN) return new Float64Array(buffer, ptr + start, n).slice();
+        const values = new Float64Array(n);
+        for (let i = 0; i < n; i += 1) values[i] = view.getFloat64(start + 8 * i, true);
+        return values;
+      },
+    };
+    return { header, error, read };
   }
 }
 

@@ -7,7 +7,8 @@
 //                                                             // changes {id: value} or pairs
 //   const { state, time, steps, rejected } = stepper.advance(t1, { state, t0 });
 //   stepper.setState(state, time); stepper.setParameters({ k: 2 });
-//   const values = stepper.values(["time", "[S]", "R"]);     // a Float64Array
+//   stepper.setValues({ "[S]": 2, Vext: 0.3 });              // by selection, in their order
+//   const values = stepper.values(["time", "[S]", "R", "S'", "uec(R, S)"]); // a Float64Array
 //   const copy = stepper.copy();                             // a copy by its state
 //   stepper.close();                                         // releases it in its instance
 //
@@ -31,6 +32,7 @@ export const STEPPER_EXPORTS = [
   "engine_stepper_state",
   "engine_stepper_parameters",
   "engine_stepper_set_parameters",
+  "engine_stepper_set_values",
   "engine_stepper_readout",
   "engine_stepper_values",
   "engine_stepper_copy",
@@ -194,8 +196,35 @@ export class Stepper {
   }
 
   /**
+   * Sets values by selection (an object, a `Map` or pairs), one after the other in their order:
+   * `S` the amount of a species, `[S]` its concentration (converted with the size of its
+   * compartment at that point), any other id the value of its entity; a compartment keeps the
+   * amounts of its species. Each value a finite number.
+   */
+  setValues(values) {
+    const instance = this._instance();
+    const pairs = pairsOf(values, "the values");
+    for (const [id, value] of pairs) {
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw new TypeError(`the value of ${id} is ${value}, no finite number`);
+      }
+    }
+    const code = instance.guard(() => {
+      const bytes = instance.encoder.encode(JSON.stringify(pairs));
+      const ptr = instance.inputBuffer(bytes.length);
+      new Uint8Array(instance.memory.buffer, ptr, bytes.length).set(bytes);
+      return instance.exports.engine_stepper_set_values(this._id, ptr, bytes.length);
+    });
+    const { header, values: state } = instance.valuesOutput(code, "engine_stepper_set_values");
+    this._state = state;
+    this._time = header.time;
+  }
+
+  /**
    * The values of the selections at the time and the state of the stepper, a `Float64Array` in
-   * their order; the selections are resolved once and kept for the reads of the same ones.
+   * their order: the selections of a simulation, the rates of change `X'` and the elasticities
+   * `uec(R, S)` (see `Readout` of the engine); the selections are resolved once and kept for the
+   * reads of the same ones.
    */
   values(selections) {
     const instance = this._instance();

@@ -485,8 +485,17 @@ class Stepper:
     ) -> None:
         """Sets parameters by their id for the advances after it."""
 
+    def set_values(
+        self, values: Mapping[str, float] | Sequence[tuple[str, float]]
+    ) -> None:
+        """Sets values by selection (`S`, `[S]`, an entity), one after the other."""
+
     def values(self, selections: Sequence[str]) -> numpy.typing.NDArray[numpy.float64]:
-        """The values of the selections at the time and the state of the stepper."""
+        """The values of the selections at the time and the state of the stepper.
+
+        The selections of a simulation, the rates of change `X'` and the elasticities
+        `uec(R, S)`.
+        """
 
     def copy(self) -> Stepper:
         """A copy by its state, which advances with the bits of this one."""
