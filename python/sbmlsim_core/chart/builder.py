@@ -1036,6 +1036,7 @@ class ChartPlot:
         opacity: float = 1.0,
         axis: Literal["y", "y2"] = "y",
         z: float | None = None,
+        median_z: float | None = None,
     ) -> str:
         """Add a band between two curves with an optional median line.
 
@@ -1058,6 +1059,13 @@ class ChartPlot:
             z: the drawing order (matplotlib's `zorder`): the elements of a
                 plot are drawn by increasing `z`, those of both y axes
                 together; `None` for 0, in the order they were added.
+            median_z: the drawing order of the median line (since 0.51.0):
+                the median is drawn at this `z` among the elements while the
+                area keeps `z`, e.g. the areas of all bands beneath every line
+                (`z=-0.5`) and the medians with the lines (`median_z=0`);
+                `None` draws the median with the area. The band stays one
+                element: one legend entry, and a pick on its median is the
+                band.
 
         Returns:
             The id of the element.
@@ -1069,6 +1077,8 @@ class ChartPlot:
         }
         if median is not None:
             data["median"] = _column(self._on(axis, median))
+        if median_z is not None:
+            data["median_z"] = _finite(median_z, "median_z of a band")
         style = _Style(
             color=color,
             opacity=opacity,

@@ -873,7 +873,7 @@ const COMMON_KEYS: [&str; 8] = [
 fn kind_fields(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "curve" => &["x", "y", "xerr", "yerr", "error_cap", "error_width"],
-        "band" => &["x", "low", "high", "median"],
+        "band" => &["x", "low", "high", "median", "median_z"],
         "area" => &["x", "from", "to"],
         "bar" => &[
             "x",
@@ -1239,6 +1239,13 @@ pub enum ElementKind {
             with = "nums::opt_vec"
         )]
         median: Option<Vec<f64>>,
+        /// The drawing order of the median line (since 0.51.0): the median is drawn at this
+        /// `z` among the elements of the plot (by the rules of [`Element::z`]) while the area
+        /// keeps the `z` of the element, e.g. the areas of every band beneath every line and
+        /// the medians above them; absent, the median is drawn with the area. The band stays
+        /// one element: one legend entry, and a pick on its median is the band.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        median_z: Option<f64>,
     },
     /// A filled area between two curves.
     Area {
@@ -2604,11 +2611,15 @@ fn check_kind(p: &str, kind: &ElementKind) -> Result<(), SpecError> {
             low,
             high,
             median,
+            median_z,
         } => {
             same_len(p, "low", low.len(), "x", x.len())?;
             same_len(p, "high", high.len(), "x", x.len())?;
             if let Some(m) = median {
                 same_len(p, "median", m.len(), "x", x.len())?;
+            }
+            if median_z.is_some_and(|z| !z.is_finite()) {
+                return err(format!("{p}.median_z"), "must be a finite number");
             }
         }
         Area { x, from, to } => {

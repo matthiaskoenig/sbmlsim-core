@@ -189,6 +189,7 @@ pub(crate) fn heatmap_layers(
         element: Some(index),
         marker: None,
         raw: None,
+        median: false,
     };
     // the cells of every colour, in the order of the colours
     let mut by_color: BTreeMap<&str, Vec<Vec<(f64, f64)>>> = BTreeMap::new();

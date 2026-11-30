@@ -324,6 +324,46 @@ chart
 
 ![Output figure](images/chart/chart-05.svg)
 
+Since 0.51.0 the median of a band takes a drawing order of its own, `median_z`: the area of a band keeps its `z` and its median line is drawn at `median_z` among the elements of the plot, so the areas of overlapping bands go beneath every line while each median stays visible over the areas of the others. The band stays one element: one legend entry with the swatch of before, one group which its entry toggles, and a pointer on the median reads out the band (its label, `x`, the median and the edges), also where it lies over the area of another band. Without `median_z` the median is drawn with its area as before:
+
+```python
+import numpy as np
+
+from sbmlsim_core.chart import Chart, ChartAxis
+
+time = np.linspace(0, 12, 49)
+chart = Chart(width=440, height=300)
+plot = chart.plot(
+    x=ChartAxis(label="time", unit="h"), y=ChartAxis(label="concentration", unit="mg/l")
+)
+for dose, cv, color in ((10, 0.45, "tab:blue"), (16, 0.35, "tab:orange")):
+    median = dose * 1.2 / 0.85 * (np.exp(-0.35 * time) - np.exp(-1.2 * time))
+    spread = np.exp(1.645 * cv)
+    plot.band(
+        time,
+        median / spread,
+        median * spread,
+        median=median,
+        color=color,
+        fill_opacity=0.3,
+        label=f"{dose} mg",
+        z=-0.5,  # the areas beneath every line
+        median_z=0,  # the medians over the areas, with the lines
+    )
+plot.curve(
+    [0.5, 1, 2, 3, 4, 6, 8, 10, 12],
+    [4.8, 8.1, 7.8, 5.6, 4.4, 2.4, 1.0, 0.6, 0.3],
+    marker="circle",
+    line="dashed",
+    width=1.5,
+    marker_edge="white",
+    color="tab:green",
+    label="13 mg data",
+)
+```
+
+![Output figure](images/chart/chart-06.svg)
+
 A chart shows itself in a notebook, where its SVG is the last expression of a cell. The SVG is the default format of the package, the PNG takes a `dpi` (the resolution is stored in the PNG), and the JSON is the spec of the contract `figure/1`, `chart.spec()` as a dictionary, which `sbmlsim_core.render_svg` and the renderer of the JavaScript host draw again. A value which is not finite is a gap in a curve, `null` in the JSON.
 
 

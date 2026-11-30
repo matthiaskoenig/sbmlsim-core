@@ -205,6 +205,7 @@ impl Ink {
                 low,
                 high,
                 median,
+                ..
             } => {
                 self.lines.push(between(x, low, high, &at));
                 self.rings.extend(filled(x, low, high, &at));

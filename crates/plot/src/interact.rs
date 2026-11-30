@@ -19,6 +19,7 @@ use crate::render::stats_marks::{BAR_WIDTH, VIOLIN_WIDTH, base_of, box_body, spa
 use crate::spec::{
     AxisScale, ElementKind, Errors, Figure, LineType, Orientation, YAxisRef, heatmap_size,
 };
+use crate::svg::Part;
 
 /// A figure laid out once: the plan the geometry and the pick read.
 pub struct FigurePlan(Plan);
@@ -207,12 +208,15 @@ pub fn pick(figure: &Figure, x: f64, y: f64, radius: f64) -> Option<Pick> {
 /// `plan` must be the plan of the same figure (`FigurePlan::new(figure)`); a plan of another
 /// figure (other plot ids) gives `None`. The points of every plot whose panel (grown by
 /// `radius`) holds the pixel are measured; a point is picked only where it is drawn, inside the
-/// panel. The nearest wins, the element drawn last on a tie. A hidden element is the caller's
+/// panel. The nearest wins, the element drawn last on a tie (in the order of the `z` of the
+/// elements since 0.51.0, in the order of the spec before). A hidden element is the caller's
 /// filter, not the crate's.
 ///
 /// The hit area of a point is its pixel for a curve, a text and a heatmap cell (the cell), the
 /// segments of the line of a curve which draws one (a segment picks its nearer end), the
-/// vertical segment between the edges at its x for a band and an area, the rectangle of a bar,
+/// vertical segment between the edges at its x for a band and an area, and for a band whose
+/// median is drawn at its own `z` also the stroke of the median line, at that `z`, which picks
+/// the band (since 0.51.0), the rectangle of a bar,
 /// of a histogram bin and, for a violin, the bounding rectangle of its density (its widest
 /// width over its range of values), the rectangle of a box together with its whisker line, and
 /// the line of a rule. A point in a rectangle has distance 0.
@@ -249,7 +253,10 @@ pub fn pick_in(figure: &Figure, plan: &FigurePlan, x: f64, y: f64, radius: f64) 
             ya: &prep.ya,
             y2a: prep.y2a.as_ref(),
         };
-        for (ei, e) in plot.elements.iter().enumerate() {
+        // in the order the elements are drawn, so the one drawn last wins a tie (since 0.51.0;
+        // in the order of the spec before, which is the same without `z` and a right axis)
+        for (ei, part) in crate::render::draw_order(plot) {
+            let e = &plot.elements[ei];
             let ya = match e.axis {
                 YAxisRef::Y => Some(map.ya),
                 YAxisRef::Y2 => map.y2a,
@@ -263,7 +270,12 @@ pub fn pick_in(figure: &Figure, plan: &FigurePlan, x: f64, y: f64, radius: f64) 
             best.element = ei;
             let line = e.style.line_or_default();
             let lined = line.kind != LineType::None && line.width > 0.0;
-            measure(&e.kind, lined, &Map { ya, ..map }, &mut best);
+            let m = Map { ya, ..map };
+            match part {
+                Part::Element => measure(&e.kind, lined, &m, &mut best),
+                Part::Median if lined => band_median(&e.kind, line.width / 2.0, &m, &mut best),
+                Part::Median => {}
+            }
         }
     }
     let hit = best.hit?;
@@ -377,11 +389,6 @@ fn values(pairs: &[(&str, f64)]) -> BTreeMap<String, f64> {
         .collect()
 }
 
-/// The distance of a pixel to the segment `a`-`b`.
-fn to_segment(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
-    segment_foot(at, a, b).0
-}
-
 /// The distance of a pixel to a segment and the point of the segment nearest to it.
 fn segment_foot((px, py): (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f64, f64)) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -400,14 +407,19 @@ fn segment_foot((px, py): (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, (f6
 /// is measured where it is drawn (its nearest point inside the panel) and picks its nearer end,
 /// an end inside the panel before one outside, so a pointer on the line between two sparse
 /// points picks the curve.
+///
+/// A segment is measured from the centre of the line, or with `reach` (since 0.51.0) from the
+/// edge of a stroke reaching that far to each side of it, a pointer on the stroke at distance 0.
 fn curve_segments(
     x: &[f64],
     y: &[f64],
+    reach: f64,
     m: &Map,
     best: &mut Best,
     build: impl Fn(usize) -> (BTreeMap<String, f64>, Option<String>),
 ) {
     let at = best.at;
+    let limit = best.limit + reach;
     let pixel = |i: usize| {
         let p = (m.px(m.xa.u(x[i])), m.py(m.ya.u(y[i])));
         (p.0.is_finite() && p.1.is_finite()).then_some(p)
@@ -416,10 +428,11 @@ fn curve_segments(
         let (Some(a), Some(b)) = (pixel(i - 1), pixel(i)) else {
             continue;
         };
-        if at.0 < a.0.min(b.0) - best.limit || at.0 > a.0.max(b.0) + best.limit {
+        if at.0 < a.0.min(b.0) - limit || at.0 > a.0.max(b.0) + limit {
             continue;
         }
         let (distance, foot) = segment_foot(at, a, b);
+        let distance = (distance - reach).max(0.0);
         if distance > best.limit || !m.inside(foot.0, foot.1) {
             continue;
         }
@@ -429,7 +442,10 @@ fn curve_segments(
     }
 }
 
-/// The distance of a pixel to a rectangle given by two opposite corners, 0 inside.
+/// The distance of a pixel to a rectangle given by two opposite corners, 0 inside; also of a
+/// vertical segment (a rectangle of no width, the column of a band, an area or a whisker), whose
+/// distance is exact, so a pointer on the columns of several elements at one x ties (since
+/// 0.51.0; measured to the foot of the segment before, which could differ in the last bits).
 fn to_rect((px, py): (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     let dx = (a.0.min(b.0) - px).max(0.0).max(px - a.0.max(b.0));
     let dy = (a.1.min(b.1) - py).max(0.0).max(py - a.1.max(b.1));
@@ -494,7 +510,7 @@ fn measure(kind: &ElementKind, lined: bool, m: &Map, best: &mut Best) {
                 });
             }
             if lined {
-                curve_segments(x, y, m, best, |i| {
+                curve_segments(x, y, 0.0, m, best, |i| {
                     let mut v = values(&[("x", x[i]), ("y", y[i])]);
                     v.extend(finite(errors("xerr", xerr, i)));
                     v.extend(finite(errors("yerr", yerr, i)));
@@ -507,6 +523,7 @@ fn measure(kind: &ElementKind, lined: bool, m: &Map, best: &mut Best) {
             low,
             high,
             median,
+            ..
         } => {
             for (i, ((xv, lo), hi)) in x.iter().zip(low).zip(high).enumerate() {
                 let px = m.px(m.xa.u(*xv));
@@ -516,7 +533,7 @@ fn measure(kind: &ElementKind, lined: bool, m: &Map, best: &mut Best) {
                 let (Some(a), Some(b)) = (m.point(*xv, *lo), m.point(*xv, *hi)) else {
                     continue;
                 };
-                best.offer(to_segment(at, a, b), i, || {
+                best.offer(to_rect(at, a, b), i, || {
                     let v = values(&[
                         ("x", *xv),
                         ("low", *lo),
@@ -536,7 +553,7 @@ fn measure(kind: &ElementKind, lined: bool, m: &Map, best: &mut Best) {
                 let (Some(a), Some(b)) = (m.point(*xv, *f), m.point(*xv, *t)) else {
                     continue;
                 };
-                best.offer(to_segment(at, a, b), i, || {
+                best.offer(to_rect(at, a, b), i, || {
                     let v = values(&[
                         ("x", *xv),
                         ("from", *f),
@@ -613,7 +630,7 @@ fn measure(kind: &ElementKind, lined: bool, m: &Map, best: &mut Best) {
                 };
                 // the whisker line belongs to the box
                 let whisker = match (m.point(*p, b.low_whisker), m.point(*p, b.high_whisker)) {
-                    (Some(lo), Some(hi)) => to_segment(at, lo, hi),
+                    (Some(lo), Some(hi)) => to_rect(at, lo, hi),
                     _ => f64::INFINITY,
                 };
                 best.offer(r.min(whisker), i, || {
@@ -750,6 +767,32 @@ fn measure(kind: &ElementKind, lined: bool, m: &Map, best: &mut Best) {
         }
         ElementKind::Polygon { .. } => {}
     }
+}
+
+/// Offers the median line of a band drawn at its own `z` (since 0.51.0) as the segments of a
+/// stroke reaching `reach` to each side of the line, so a pointer on the median drawn over the
+/// area of another element picks the band of the median; each answers as the band does at the
+/// nearer end, with `x`, `low`, `high` and `median`.
+fn band_median(kind: &ElementKind, reach: f64, m: &Map, best: &mut Best) {
+    let ElementKind::Band {
+        x,
+        low,
+        high,
+        median: Some(median),
+        ..
+    } = kind
+    else {
+        return;
+    };
+    curve_segments(x, median, reach, m, best, |i| {
+        let v = values(&[
+            ("x", x[i]),
+            ("low", low[i]),
+            ("high", high[i]),
+            ("median", median[i]),
+        ]);
+        (v, None)
+    });
 }
 
 /// Whether a pixel coordinate is within `limit` of the pointer's (false for NaN).
