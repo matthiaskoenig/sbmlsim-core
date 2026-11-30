@@ -29,3 +29,4 @@ import "./fitproblem.test.mjs";
 import "./fit.test.mjs";
 import "./kernel.test.mjs";
 import "./buffers.test.mjs";
+import "./stepper.test.mjs";

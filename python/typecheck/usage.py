@@ -163,6 +163,33 @@ def hierarchy() -> None:
     print(base)
 
 
+def the_stepper(model: LoadedModel) -> None:
+    """A model advanced one interval at a time, read between two advances."""
+    stepper: sbmlsim_core.Stepper = model.stepper(
+        {"relative_tolerance": 1e-8}, {"[S]": 2.0, "k": 0.5}
+    )
+    stepper = model.stepper(changes=[("k", 0.5)])
+    advanced: sbmlsim_core.AdvanceResult = stepper.advance(10.0)
+    state: numpy.typing.NDArray[numpy.float64] = advanced.state
+    steps: int = advanced.steps + advanced.rejected
+    end: float = advanced.time
+    stepper.advance(20.0, state=state, t0=end)
+    stepper.set_state(stepper.state, 25.0)
+    stepper.set_state([1.0, 2.0])
+    stepper.set_parameters({"k": 1.5})
+    stepper.set_values({"[S]": 2.0, "k": 1.0})
+    stepper.set_values([("S", 1.0)])
+    values: numpy.typing.NDArray[numpy.float64] = stepper.values(["time", "[S]"])
+    ids: list[str] = stepper.state_ids + stepper.parameter_ids
+    copy: sbmlsim_core.Stepper = stepper.copy()
+    size: int = copy.memory_bytes
+    time: float = copy.time
+    print(steps, values, ids, size, time, copy.parameters)
+    stepper.advance(t1=1.0, state=None, t0=None)
+    stepper.advance(1.0, [1.0])  # ty: ignore[too-many-positional-arguments]
+    stepper.set_parameters(1.0)  # ty: ignore[invalid-argument-type]
+
+
 def refused(model: LoadedModel, request: dict[str, Any], sbml: str) -> None:
     """What the stub must refuse."""
     model.simulate_many([request], 4)  # ty: ignore[too-many-positional-arguments]

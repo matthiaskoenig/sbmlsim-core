@@ -32,6 +32,10 @@ pub(crate) struct Execution {
     // Keeping the clock alive also keeps the epoch-enabled engine interruptible when the
     // Runtime or LoadedModel that created an instance has already been dropped.
     _clock: Arc<Clock>,
+    /// The engines whose epochs the clock advances: the one of the runtime, and the one of its
+    /// steppers once it is made (`Execution::register`, of the feature `native`).
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    engines: Arc<Mutex<Vec<Engine>>>,
     pub timeout: Option<Duration>,
 }
 
@@ -39,7 +43,8 @@ impl Execution {
     pub fn new(engine: &Engine) -> std::io::Result<Self> {
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let stopped = stop.clone();
-        let engine = engine.clone();
+        let engines = Arc::new(Mutex::new(vec![engine.clone()]));
+        let ticked = engines.clone();
         let thread = std::thread::Builder::new()
             .name("sbmlsim-epochs".into())
             .spawn(move || {
@@ -53,7 +58,12 @@ impl Execution {
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     done = guard;
                     if elapsed.timed_out() {
-                        engine.increment_epoch();
+                        let engines = ticked
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        for engine in engines.iter() {
+                            engine.increment_epoch();
+                        }
                     }
                 }
             })?;
@@ -62,8 +72,18 @@ impl Execution {
                 stop,
                 thread: Some(thread),
             }),
+            engines,
             timeout: Some(DEFAULT_EXECUTION_TIMEOUT),
         })
+    }
+
+    /// Advances the epochs of `engine` as well, so the deadlines of its stores hold.
+    #[cfg(feature = "native")]
+    pub fn register(&self, engine: &Engine) {
+        self.engines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(engine.clone());
     }
 
     pub fn begin<T>(&self, store: &mut Store<T>) {

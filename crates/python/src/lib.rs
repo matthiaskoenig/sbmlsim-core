@@ -84,6 +84,7 @@ mod scan;
 mod sensitivity;
 mod simulate;
 mod stats;
+mod stepper;
 mod thin;
 mod uncertainty;
 mod units;
@@ -165,6 +166,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<simulate::BatchExecutor>()?;
     m.add_class::<simulate::PreparedSimulation>()?;
     m.add_class::<Instance>()?;
+    m.add_class::<stepper::Stepper>()?;
+    m.add_class::<stepper::AdvanceResult>()?;
     m.add_class::<PointError>()?;
     m.add_class::<SimulationOutput>()?;
     m.add_class::<OutputSensitivities>()?;

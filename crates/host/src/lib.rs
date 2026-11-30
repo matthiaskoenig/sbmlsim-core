@@ -42,6 +42,8 @@ mod cache;
 mod execution;
 #[cfg(feature = "native")]
 mod native;
+#[cfg(feature = "native")]
+mod stepper;
 mod wasi;
 
 pub use cache::ModuleCache;
@@ -49,6 +51,10 @@ pub use execution::DEFAULT_EXECUTION_TIMEOUT;
 use execution::Execution;
 #[cfg(feature = "native")]
 pub use native::NativeInstance;
+#[cfg(feature = "native")]
+pub use sbmlsim_engine::{Readout, StepStats};
+#[cfg(feature = "native")]
+pub use stepper::NativeStepper;
 
 /// `engine.wasm` of this build (`sbmlsim-engine` for `wasm32-wasip1`).
 pub static ENGINE_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/engine.wasm"));
@@ -205,6 +211,9 @@ pub struct Runtime {
     max_memory: usize,
     execution: Execution,
     cache: Option<wasmtime::Cache>,
+    /// The engine of the steppers of the models, made at the first stepper.
+    #[cfg(feature = "native")]
+    steppers: Arc<stepper::StepperEngine>,
 }
 
 impl Runtime {
@@ -268,6 +277,12 @@ impl Runtime {
             );
         }
         Ok(Runtime {
+            #[cfg(feature = "native")]
+            steppers: Arc::new(stepper::StepperEngine::new(
+                mathlib_wasm,
+                cache.clone(),
+                execution.clone(),
+            )),
             cache,
             execution,
             engine,
@@ -353,7 +368,9 @@ impl Runtime {
             model_module,
             memory_type: self.memory_type.clone(),
             max_memory: self.max_memory,
-            desc: desc.clone(),
+            desc: Arc::new(desc.clone()),
+            #[cfg(feature = "native")]
+            steppers: stepper::ModelOfSteppers::new(&self.steppers, model_wasm),
         })
     }
 
@@ -417,13 +434,23 @@ pub struct LoadedModel {
     model_module: Module,
     memory_type: MemoryType,
     max_memory: usize,
-    desc: ModelDescription,
+    /// The description, which the steppers of the model share.
+    desc: Arc<ModelDescription>,
     execution: Execution,
+    /// The model compiled for the engine of the steppers, at the first stepper.
+    #[cfg(feature = "native")]
+    steppers: stepper::ModelOfSteppers,
 }
 
 impl LoadedModel {
     /// The description the model was loaded with.
     pub fn description(&self) -> &ModelDescription {
+        &self.desc
+    }
+
+    /// The description as the steppers of the model share it, for [`LoadedModel::stepper`].
+    #[cfg(feature = "native")]
+    pub(crate) fn shared_description(&self) -> &Arc<ModelDescription> {
         &self.desc
     }
 
@@ -468,7 +495,7 @@ impl LoadedModel {
     /// Instantiates the model in a new engine, which holds the description; gives the error of
     /// `engine_load` for a description the engine refuses.
     pub fn instantiate(&self) -> anyhow::Result<Instance> {
-        let desc = &self.desc;
+        let desc: &ModelDescription = &self.desc;
         let model_module = &self.model_module;
         let Linked {
             mut store,
@@ -557,7 +584,7 @@ impl LoadedModel {
     /// before evaluating selections, without executing events. It refuses a model whose
     /// `model_sizes` differ from the description.
     pub fn initial_selections(&self) -> anyhow::Result<Vec<f64>> {
-        let desc = &self.desc;
+        let desc: &ModelDescription = &self.desc;
         if desc.n_algebraic > 0 || desc.n_delays > 0 {
             // the engine of the simulations, so the initial values of a model are the ones
             // its simulations start from; `engine.wasm` without the native engine

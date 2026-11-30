@@ -410,6 +410,96 @@ class Instance:
         The counts as integers, the times and steps of its state as floats.
         """
 
+class AdvanceResult:
+    """What an advance of a `Stepper` answers (since 0.49.0)."""
+
+    @property
+    def state(self) -> numpy.typing.NDArray[numpy.float64]:
+        """The state at the end of the advance, in the order of `Stepper.state_ids`."""
+
+    @property
+    def time(self) -> float:
+        """The end of the advance, the time of its state."""
+
+    @property
+    def steps(self) -> int:
+        """The steps the integrator took."""
+
+    @property
+    def rejected(self) -> int:
+        """The attempts of a step the integrator rejected."""
+
+class Stepper:
+    """A model advanced from a given state one interval at a time (since 0.49.0).
+
+    Made by `LoadedModel.stepper`: an instance of its own, which advances without the GIL,
+    so steppers advance on several threads with the bits of one thread.
+    """
+
+    @property
+    def state(self) -> numpy.typing.NDArray[numpy.float64]:
+        """The state, a new array in the order of `state_ids`."""
+
+    @property
+    def state_ids(self) -> list[str]:
+        """The selection of every value of the state.
+
+        `[S]` of a species which stores its concentration, else the id.
+        """
+
+    @property
+    def time(self) -> float:
+        """The time of the state."""
+
+    @property
+    def parameters(self) -> numpy.typing.NDArray[numpy.float64]:
+        """The parameters, a new array in the order of `parameter_ids`."""
+
+    @property
+    def parameter_ids(self) -> list[str]:
+        """The ids of the parameters of the model."""
+
+    @property
+    def memory_bytes(self) -> int:
+        """An estimate of the memory of the stepper in bytes."""
+
+    def advance(
+        self,
+        t1: float,
+        *,
+        state: numpy.typing.ArrayLike | None = None,
+        t0: float | None = None,
+    ) -> AdvanceResult:
+        """Integrates from `state` at `t0` to `t1`.
+
+        The state and the time of the stepper without them.
+        """
+
+    def set_state(
+        self, state: numpy.typing.ArrayLike, time: float | None = None
+    ) -> None:
+        """Sets the state and its time, the time of the stepper without one."""
+
+    def set_parameters(
+        self, values: Mapping[str, float] | Sequence[tuple[str, float]]
+    ) -> None:
+        """Sets parameters by their id for the advances after it."""
+
+    def set_values(
+        self, values: Mapping[str, float] | Sequence[tuple[str, float]]
+    ) -> None:
+        """Sets values by selection (`S`, `[S]`, an entity), one after the other."""
+
+    def values(self, selections: Sequence[str]) -> numpy.typing.NDArray[numpy.float64]:
+        """The values of the selections at the time and the state of the stepper.
+
+        The selections of a simulation, the rates of change `X'` and the elasticities
+        `uec(R, S)`.
+        """
+
+    def copy(self) -> Stepper:
+        """A copy by its state, which advances with the bits of this one."""
+
 class LoadedModel:
     """A model compiled for an engine, which makes the instances that simulate it."""
 
@@ -422,6 +512,13 @@ class LoadedModel:
 
     def instance(self) -> Instance:
         """A new instance of the model."""
+
+    def stepper(
+        self,
+        settings: Mapping[str, Any] | None = None,
+        changes: Mapping[str, float] | Sequence[tuple[str, float]] | None = None,
+    ) -> Stepper:
+        """A stepper of the model, initialized with `changes` (since 0.49.0)."""
 
     def prepare(
         self, request: dict[str, Any], *, varying: Sequence[str] = ...

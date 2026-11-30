@@ -1,0 +1,32 @@
+{
+  "_comment": "The members of the stepper of python (`sbmlsim_core.Stepper`, made by `LoadedModel.stepper`, whose advances answer an `AdvanceResult`) and their counterparts of `js/loader.mjs` (`Stepper`, made by `instance.stepper`), `null` where JavaScript has none, with the reason in `absent`, and the members of JavaScript which python has none of in `javascript`, with the reason; a name means the same in both. `python/tests/test_stepper.py` holds the keys to the public members of python, `js/test/stepper.test.mjs` the values and the keys of `javascript` to the public members of JavaScript.",
+  "loaded_model": {
+    "stepper": "stepper"
+  },
+  "stepper": {
+    "advance": "advance",
+    "copy": "copy",
+    "memory_bytes": null,
+    "parameter_ids": "parameterIds",
+    "parameters": "parameters",
+    "set_parameters": "setParameters",
+    "set_state": "setState",
+    "set_values": "setValues",
+    "state": "state",
+    "state_ids": "stateIds",
+    "time": "time",
+    "values": "values"
+  },
+  "advance_result": {
+    "rejected": "rejected",
+    "state": "state",
+    "steps": "steps",
+    "time": "time"
+  },
+  "absent": {
+    "memory_bytes": "the steppers of a page live in the memory of their instance, which `instance.memoryBytes()` measures"
+  },
+  "javascript": {
+    "close": "a stepper of a page holds memory of its instance until it is released; python releases a stepper with the object"
+  }
+}

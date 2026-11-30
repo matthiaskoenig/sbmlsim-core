@@ -1,0 +1,3463 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" xmlns:comp="http://www.sbml.org/sbml/level3/version1/comp/version1" level="3" version="2" comp:required="true">
+  <notes>
+    <body xmlns="http://www.w3.org/1999/xhtml">
+      <p>Created with <a href="https://github.com/matthiaskoenig/sbmlutils">https://github.com/matthiaskoenig/sbmlutils</a>.
+<a href="https://doi.org/10.5281/zenodo.5525390">
+        <img src="https://zenodo.org/badge/DOI/10.5281/zenodo.5525390.svg" alt="DOI"/></a></p>
+      </body>
+    </notes>
+  <model metaid="meta_droplets_iri_liver" id="droplets_iri_liver" name="Model for hepatic ischemia reperfusion injury (IRI)" substanceUnits="mmole" timeUnits="min" volumeUnits="litre" areaUnits="m2" lengthUnits="metre" extentUnits="mmole">
+    <notes>
+      <body xmlns="http://www.w3.org/1999/xhtml">
+        <p>Phenomenological model for hepatic metabolism of relevant for IRI in
+<a href="http://sbml.org">SBML</a> format.</p>
+        <p>The model consists of of a single liver compartment with simplified glycolysis and oxidative phosphorylation.</p>
+        <p>
+          <strong>version:</strong> 6</p>
+          <h2>Changelog</h2>
+          <p>
+            <strong>version 6</strong>
+          </p>
+          <ul>
+            <li>necrosis is smooth and irreversible: a state with a rate, the dead fraction of
+the cells in [0, 1], which a trigger on the ATP threshold drives (a transient
+trigger leaves a stable value between 0 and 1)</li>
+            <li>the activation of the glycolysis by falling ATP is bounded at ATP 0</li>
+            <li>the production of ROS has a continuous ramp at its oxygen threshold</li>
+          </ul>
+          <p>
+            <strong>version 5</strong>
+          </p>
+          <ul>
+            <li>replaced switches and piecewise functions with hill type sigmoidal kinetics for
+improved numerical stability</li>
+            <li>ROS detoxification added</li>
+          </ul>
+          <p>
+            <strong>version 4</strong>
+          </p>
+          <ul>
+            <li>fixed dimensions of membrane compartments</li>
+            <li>added tsim for following models</li>
+          </ul>
+          <p>
+            <strong>version 3</strong>
+          </p>
+          <ul>
+            <li>annotation of model</li>
+            <li>updated Ahrenius equation (~0.2 * rates at 4C° compared to 37°C)</li>
+            <li>scaling factor to speedup/slowdown rates</li>
+            <li>transport of ALT &amp; AST via perfusion</li>
+          </ul>
+          <p>
+            <strong>version 2</strong>
+          </p>
+          <ul>
+            <li>inhibition of LDH by NADH (negative feeback of energy status on the amount of pyruvate going to lactate.</li>
+          </ul>
+          <p>
+            <strong>version 1</strong>
+          </p>
+          <ul>
+            <li>initial model</li>
+          </ul>
+          <p>The content of this model has been carefully created in a manual research effort.</p>
+          <h2>Terms of use</h2>
+          <p>Copyright © 2026 <a href="https://livermetabolism.com" title="Matthias König" target="_blank">Matthias König</a>.</p>
+          <a rel="license" href="https://creativecommons.org/licenses/by-sa/4.0/">
+            <img alt="Creative Commons License" style="border-width:0" src="https://mirrors.creativecommons.org/presskit/buttons/88x31/png/by-sa.png"/>
+          </a>
+          <br/>This work is licensed under a <a rel="license" href="https://creativecommons.org/licenses/by-sa/4.0/">Creative Commons Attribution-ShareAlike 4.0 International License</a>.
+<p>Redistribution and use of any part of this model, with or without modification, are permitted provided
+that the following conditions are met:</p>
+          <ul>
+            <li>Redistributions of this SBML file must retain the above copyright notice, this list of conditions and the following disclaimer.</li>
+            <li>Redistributions in a different form must reproduce the above copyright notice, this list of conditions
+and the following disclaimer in the documentation and/or other materials provided
+with the distribution.</li>
+          </ul>
+          <p>This model is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.</p></body>
+        </notes>
+    <annotation>
+      <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+        <rdf:Description rdf:about="#meta_droplets_iri_liver">
+          <dcterms:creator>
+            <rdf:Bag>
+              <rdf:li rdf:parseType="Resource">
+                <vCard4:hasName rdf:parseType="Resource">
+                  <vCard4:family-name>König</vCard4:family-name>
+                  <vCard4:given-name>Matthias</vCard4:given-name>
+                </vCard4:hasName>
+                <vCard4:hasEmail>matthias.koenig@uni-luebeck.de</vCard4:hasEmail>
+                <vCard4:organization-name>University of Lübeck, Lübeck, Germany; University Hospital Schleswig-Holstein, Campus Lübeck, First Department of Medicine, Lübeck, Germany; Humboldt-Universität zu Berlin, Faculty of Life Sciences, Department of Biology, Institute of Theoretical Biology, Berlin, Germany</vCard4:organization-name>
+              </rdf:li>
+            </rdf:Bag>
+          </dcterms:creator>
+          <dcterms:created rdf:parseType="Resource">
+            <dcterms:W3CDTF>2026-11-10T23:55:49Z</dcterms:W3CDTF>
+          </dcterms:created>
+          <dcterms:modified rdf:parseType="Resource">
+            <dcterms:W3CDTF>2026-11-10T23:55:49Z</dcterms:W3CDTF>
+          </dcterms:modified>
+        </rdf:Description>
+      </rdf:RDF>
+    </annotation>
+    <listOfUnitDefinitions>
+      <unitDefinition id="K" name="kelvin">
+        <listOfUnits>
+          <unit kind="kelvin" exponent="1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="g_per_mole" name="g/mole">
+        <listOfUnits>
+          <unit kind="gram" exponent="1" scale="0" multiplier="1"/>
+          <unit kind="mole" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="joule_per_mole_kelvin" name="(kg*m^2/s^2)/mole/kelvin">
+        <listOfUnits>
+          <unit kind="gram" exponent="1" scale="0" multiplier="1000"/>
+          <unit kind="metre" exponent="2" scale="0" multiplier="1"/>
+          <unit kind="second" exponent="-2" scale="0" multiplier="1"/>
+          <unit kind="mole" exponent="-1" scale="0" multiplier="1"/>
+          <unit kind="kelvin" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="l_per_min" name="l/min">
+        <listOfUnits>
+          <unit kind="litre" exponent="1" scale="0" multiplier="1"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="60"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="l_per_mmole" name="l/mmole">
+        <listOfUnits>
+          <unit kind="litre" exponent="1" scale="0" multiplier="1"/>
+          <unit kind="mole" exponent="-1" scale="0" multiplier="0.001"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="l_per_mmole_min" name="l/mmole/min">
+        <listOfUnits>
+          <unit kind="litre" exponent="1" scale="0" multiplier="1"/>
+          <unit kind="mole" exponent="-1" scale="0" multiplier="0.001"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="60"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="m2" name="meter^2">
+        <listOfUnits>
+          <unit kind="metre" exponent="2" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mM" name="mmole/liter">
+        <listOfUnits>
+          <unit kind="mole" exponent="1" scale="0" multiplier="0.001"/>
+          <unit kind="litre" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mg" name="mg">
+        <listOfUnits>
+          <unit kind="gram" exponent="1" scale="0" multiplier="0.001"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mg_per_s_l" name="mg/s/l">
+        <listOfUnits>
+          <unit kind="gram" exponent="1" scale="0" multiplier="0.001"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="1"/>
+          <unit kind="litre" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="min" name="min">
+        <listOfUnits>
+          <unit kind="second" exponent="1" scale="0" multiplier="60"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="min_per_hr" name="min/hour">
+        <listOfUnits>
+          <unit kind="second" exponent="1" scale="0" multiplier="60"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="3600"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="ml" name="ml">
+        <listOfUnits>
+          <unit kind="litre" exponent="1" scale="0" multiplier="0.001"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mmole" name="mmole">
+        <listOfUnits>
+          <unit kind="mole" exponent="1" scale="0" multiplier="0.001"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mmole_per_min" name="mmole/min">
+        <listOfUnits>
+          <unit kind="mole" exponent="1" scale="0" multiplier="0.001"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="60"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mmole_per_min_l" name="mmole/min/l">
+        <listOfUnits>
+          <unit kind="mole" exponent="1" scale="0" multiplier="0.001"/>
+          <unit kind="second" exponent="-1" scale="0" multiplier="60"/>
+          <unit kind="litre" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="mumole" name="µmole">
+        <listOfUnits>
+          <unit kind="mole" exponent="1" scale="0" multiplier="1e-06"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="per_min" name="1/min">
+        <listOfUnits>
+          <unit kind="second" exponent="-1" scale="0" multiplier="60"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="per_min_l" name="1/min/l">
+        <listOfUnits>
+          <unit kind="second" exponent="-1" scale="0" multiplier="60"/>
+          <unit kind="litre" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="per_mmole" name="1/mmole">
+        <listOfUnits>
+          <unit kind="mole" exponent="-1" scale="0" multiplier="0.001"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="um" name="µm">
+        <listOfUnits>
+          <unit kind="metre" exponent="1" scale="0" multiplier="1e-06"/>
+        </listOfUnits>
+      </unitDefinition>
+      <unitDefinition id="um3_per_l" name="µm^3/l">
+        <listOfUnits>
+          <unit kind="metre" exponent="3" scale="0" multiplier="1e-06"/>
+          <unit kind="litre" exponent="-1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+    </listOfUnitDefinitions>
+    <listOfCompartments>
+      <compartment metaid="meta_Vext" sboTerm="SBO:0000290" id="Vext" name="plasma" size="0.1" units="litre" constant="true">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_Vext">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C13356"/>
+                  <rdf:li rdf:resource="https://identifiers.org/BTO:0000131"/>
+                  <rdf:li rdf:resource="https://identifiers.org/UBERON:0001969"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </compartment>
+      <compartment metaid="meta_Vli" sboTerm="SBO:0000290" id="Vli" name="liver" size="1.5" units="litre" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_Vli">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/FMA:7197"/>
+                  <rdf:li rdf:resource="https://identifiers.org/BTO:0000759"/>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C12392"/>
+                  <rdf:li rdf:resource="https://identifiers.org/UBERON:0002107"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </compartment>
+      <compartment metaid="meta_Vli_nofat" sboTerm="SBO:0000290" id="Vli_nofat" name="liver volume no fat" size="1.5" units="litre" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>The cell without its fat, the settable volume of the model. All
+species of the cell are in this volume, the fat does not dilute them.</p>
+          </body>
+        </notes>
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_Vli_nofat">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/FMA:7197"/>
+                  <rdf:li rdf:resource="https://identifiers.org/BTO:0000759"/>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C12392"/>
+                  <rdf:li rdf:resource="https://identifiers.org/UBERON:0002107"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </compartment>
+      <compartment metaid="meta_Vli_fat" sboTerm="SBO:0000290" id="Vli_fat" name="liver fat volume" units="litre" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_Vli_fat">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/FMA:7197"/>
+                  <rdf:li rdf:resource="https://identifiers.org/BTO:0000759"/>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C12392"/>
+                  <rdf:li rdf:resource="https://identifiers.org/UBERON:0002107"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </compartment>
+      <compartment metaid="meta_Vmem" sboTerm="SBO:0000290" id="Vmem" name="plasma membrane" spatialDimensions="2" size="1" units="m2" constant="true">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_Vmem">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C13735"/>
+                  <rdf:li rdf:resource="https://identifiers.org/FMA:63841"/>
+                  <rdf:li rdf:resource="https://identifiers.org/GO:0005886"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </compartment>
+    </listOfCompartments>
+    <listOfSpecies>
+      <species metaid="meta_ins_ext" sboTerm="SBO:0000247" id="ins_ext" name="insulin" compartment="Vext" initialConcentration="5e-07" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>insulin</p>
+          </body>
+        </notes>
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_ins_ext">
+              <bqbiol:isVersionOf>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:5931"/>
+                </rdf:Bag>
+              </bqbiol:isVersionOf>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_ffa_ext" sboTerm="SBO:0000247" id="ffa_ext" name="FFA (plasma)" compartment="Vext" initialConcentration="1" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>free fatty acids</p>
+          </body>
+        </notes>
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_ffa_ext">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:35366"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_ffa" sboTerm="SBO:0000247" id="ffa" name="FFA" compartment="Vli_nofat" initialConcentration="1" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>handled as palmitic acid (C16)</p>
+          </body>
+        </notes>
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_ffa">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:35366"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_acoa" sboTerm="SBO:0000247" id="acoa" name="acetyl-CoA" compartment="Vli_nofat" initialConcentration="0.1" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="true" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_acoa">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:15351"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_vldl_ext" sboTerm="SBO:0000247" id="vldl_ext" name="VLDL (plasma)" compartment="Vext" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_vldl_ext">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:39027"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_dg" sboTerm="SBO:0000247" id="dg" name="DG" compartment="Vli_nofat" initialConcentration="0.8" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_dg">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:18035"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_tg" sboTerm="SBO:0000247" id="tg" name="TG" compartment="Vli_nofat" initialConcentration="0.8" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_tg">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:17855"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_protein_dgat2" sboTerm="SBO:0000245" id="protein_dgat2" name="protein (enzyme)" compartment="Vli_nofat" initialAmount="1" substanceUnits="dimensionless" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false" conversionFactor="cf_dimensionless">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Enzyme that catalyzes the reactions of S -&gt; P + T (e.g. cytochrome P450).</p>
+          </body>
+        </notes>
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_protein_dgat2">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C17021"/>
+                  <rdf:li rdf:resource="https://identifiers.org/FMA:67257"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_protein_ldsyn" sboTerm="SBO:0000245" id="protein_ldsyn" name="protein LD synthesis" compartment="Vli_nofat" initialAmount="1" substanceUnits="dimensionless" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false" conversionFactor="cf_dimensionless">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Enzyme catalyzing fat synthesis on LD</p>
+          </body>
+        </notes>
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_protein_ldsyn">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C17021"/>
+                  <rdf:li rdf:resource="https://identifiers.org/FMA:67257"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_tg1" sboTerm="SBO:0000247" id="tg1" name="TG in droplet class 1" compartment="Vli_nofat" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_tg1">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:17855"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_tg2" sboTerm="SBO:0000247" id="tg2" name="TG in droplet class 2" compartment="Vli_nofat" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_tg2">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:17855"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_tg3" sboTerm="SBO:0000247" id="tg3" name="TG in droplet class 3" compartment="Vli_nofat" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_tg3">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:17855"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_tg4" sboTerm="SBO:0000247" id="tg4" name="TG in droplet class 4" compartment="Vli_nofat" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_tg4">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:17855"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_tgd" sboTerm="SBO:0000247" id="tgd" name="TG in all droplet classes" compartment="Vli_nofat" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_tgd">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:17855"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_glc_ext" sboTerm="SBO:0000247" id="glc_ext" name="D-glucose (plasma)" compartment="Vext" initialConcentration="5" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_glc_ext">
+              <bqbiol:isVersionOf>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:17634"/>
+                </rdf:Bag>
+              </bqbiol:isVersionOf>
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:4167"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:5793"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:WQZGKKKJIJFFOK-GASJEMHNSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_glc" sboTerm="SBO:0000247" id="glc" name="D-glucose (liver)" compartment="Vli_nofat" initialConcentration="5" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_glc">
+              <bqbiol:isVersionOf>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:17634"/>
+                </rdf:Bag>
+              </bqbiol:isVersionOf>
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:4167"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:5793"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:WQZGKKKJIJFFOK-GASJEMHNSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_o2_ext" sboTerm="SBO:0000247" id="o2_ext" name="dioxygen (plasma)" compartment="Vext" initialConcentration="1.2" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_o2_ext">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:15379"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:977"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:MYMOFIZGZYHOMD-UHFFFAOYSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_o2" sboTerm="SBO:0000247" id="o2" name="dioxygen (liver)" compartment="Vli_nofat" initialConcentration="1.2" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_o2">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:15379"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:977"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:MYMOFIZGZYHOMD-UHFFFAOYSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_lac_ext" sboTerm="SBO:0000247" id="lac_ext" name="D-lactate (plasma)" compartment="Vext" initialConcentration="1" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_lac_ext">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:16004"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:61503"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:JVTAAEKCZFNVCJ-UWTATZPHSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_lac" sboTerm="SBO:0000247" id="lac" name="D-lactate (liver)" compartment="Vli_nofat" initialConcentration="1" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_lac">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:16004"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:61503"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:JVTAAEKCZFNVCJ-UWTATZPHSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_alt_ext" sboTerm="SBO:0000247" id="alt_ext" name="ALT" compartment="Vext" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_alt_ext">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C25293"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_ast_ext" sboTerm="SBO:0000247" id="ast_ext" name="AST" compartment="Vext" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_ast_ext">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C25202"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_pyr" sboTerm="SBO:0000247" id="pyr" name="D-pyruvate (liver)" compartment="Vli_nofat" initialConcentration="0.8" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_pyr">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:15361"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:107735"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:LCTONWCANYUPML-UHFFFAOYSA-M"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_atp" sboTerm="SBO:0000247" id="atp" name="ATP (liver)" compartment="Vli_nofat" initialConcentration="3" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_atp">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:15422"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:5957"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:ZKHQWZAMYRWXGA-KQYNXXCUSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_adp" sboTerm="SBO:0000247" id="adp" name="ADP" compartment="Vli_nofat" initialConcentration="1" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_adp">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:16761"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:6022"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:XTWYTFMLZFPYCI-KQYNXXCUSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_nadh" sboTerm="SBO:0000247" id="nadh" name="NADH" compartment="Vli_nofat" initialConcentration="3.9" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_nadh">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:16908"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:439153"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:BOPGDPNILDQYTO-NNYOXOHSSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_nad" sboTerm="SBO:0000247" id="nad" name="NAD" compartment="Vli_nofat" initialConcentration="0.1" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_nad">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:44215"/>
+                  <rdf:li rdf:resource="https://identifiers.org/pubchem.compound:5892"/>
+                  <rdf:li rdf:resource="https://identifiers.org/inchikey:BAWFJGJZGIEFAR-NNYOXOHSSA-N"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_ros" sboTerm="SBO:0000247" id="ros" name="reactive oxygen species (ROS)" compartment="Vli_nofat" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_ros">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/CHEBI:26523"/>
+                  <rdf:li rdf:resource="https://identifiers.org/omit:0017748"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_alt" sboTerm="SBO:0000247" id="alt" name="ALT (liver)" compartment="Vli_nofat" initialConcentration="1" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_alt">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C25293"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+      <species metaid="meta_ast" sboTerm="SBO:0000247" id="ast" name="AST (liver)" compartment="Vli_nofat" initialConcentration="0.7" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false">
+        <annotation>
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:vCard="http://www.w3.org/2001/vcard-rdf/3.0#" xmlns:vCard4="http://www.w3.org/2006/vcard/ns#" xmlns:bqbiol="http://biomodels.net/biology-qualifiers/" xmlns:bqmodel="http://biomodels.net/model-qualifiers/">
+            <rdf:Description rdf:about="#meta_ast">
+              <bqbiol:is>
+                <rdf:Bag>
+                  <rdf:li rdf:resource="https://identifiers.org/ncit:C25202"/>
+                </rdf:Bag>
+              </bqbiol:is>
+            </rdf:Description>
+          </rdf:RDF>
+        </annotation>
+      </species>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter sboTerm="SBO:0000002" id="ltx" name="lipotoxicity" value="0" units="dimensionless" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Damage of the cell by DG and FFA, in units of the threshold of
+the necrosis.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="ltx_threshold" name="lipotoxicity threshold of the necrosis" value="1" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000153" id="LTX_k" name="rate of the lipotoxicity by DG and by FFA" value="0.0004" units="per_min" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>With <code>LTX_kr</code> the steady state of <code>ltx</code> is below the threshold
+in the healthy state and the steatosis. Plasma FFA above about 1.8 mM
+kills the cell at any insulin, also at 60 pM; <code>ltx</code> is 0.87 at 1.5 mM
+and 60 pM.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000027" id="LTX_Km" name="Km of DG and FFA of the lipotoxicity" value="10" units="mM" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Above the concentrations of DG and FFA, so that the damage
+follows them almost linearly.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000153" id="LTX_kr" name="rate of the repair of the lipotoxicity" value="5e-05" units="per_min" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>The damage is repaired over days to weeks.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="cf_dimensionless" name="conversion factor for dimensionless species" value="1" units="per_mmole" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="tsim" name="simulation time" value="0" units="min" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>debug parameter to track time in model coupling</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000363" id="TGSYN_Ka_ins" name="TGSYN_Ka_ins" value="6.5e-07" units="mM" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Activation of storage via insulin, set so that the default
+insulin of 500 pM is the calibrated state (<code>f_insulin</code> 0.43).</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000190" id="n_ins" name="n_ins" value="1" units="dimensionless" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Hill coefficient of the regulation via insulin, 1 keeps the
+liver fat graded in insulin.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="f_insulin" name="f_insulin" units="dimensionless" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Activation via insulin, a Hill function in [0, 1] (0.5 at
+TGSYN_Ka_ins). The esterification and the droplet storage are activated;
+the rates inhibited by insulin use f_ins_inhibition; the DNL has its own
+<code>f_dnl_insulin</code>.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000363" id="DNL_Ka_ins" name="DNL_Ka_ins" value="1.35e-06" units="mM" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Activation of the DNL via insulin, its own response.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000190" id="DNL_n_ins" name="DNL_n_ins" value="3" units="dimensionless" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Hill coefficient of the activation of the DNL via insulin.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="f_dnl_insulin" name="f_dnl_insulin" units="dimensionless" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Activation of the DNL via insulin, a Hill function in [0, 1],
+steeper than <code>f_insulin</code>, so that the share of the DNL rises with the
+hyperinsulinemia of a fatty liver. Calibrated for plasma FFA of 0.3 to
+1 mM and insulin of 375 to 1000 pM: at a higher insulin the DNL exceeds
+the demand of the cell, the net FFA import reverses and FFA leaves the
+cell (at 0.3 mM FFA from 1269 pM, at 0.5 mM from 1649 pM).</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="f_tg_store" name="fraction of the TG pool which secretion and degradation access" value="1" units="dimensionless" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>1 with droplet classes, where the droplets are the store and
+<code>tg</code> the pool which the secretion and degradation act on. Below 1 in the
+model without droplets, whose only TG pool contains the store. The value
+is tuned to the healthy and the steatosis scenario; away from them
+<code>fat_liver</code> dies where the droplet model survives, see fat_liver.md.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="f_ir" name="insulin resistance [0 (sensitive), 1 (resistant)]" value="0" units="dimensionless" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Selective hepatic insulin resistance: the fraction of the
+suppression by insulin which is lost by the lipolysis, the VLDL secretion
+and the beta-oxidation; the activation via insulin (DNL, esterification,
+droplet storage) is not changed. Alone it lowers the liver fat, a result
+of the model; mice with the insulin receptor knocked out in the liver
+develop no steatosis (Haas 2009, PMID 19421055). The steatosis of the
+model is driven by the hyperinsulinemia and the plasma FFA.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="f_ins_inhibition" name="f_ins_inhibition" units="dimensionless" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Factor of the rates inhibited by insulin, in [0, 1]: 1 without
+insulin or with full insulin resistance.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="tg_vbar" name="molar volume of TG" value="0.000973" units="l_per_mmole" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>885.4 g/mol at a density of 0.91 g/ml</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="temperature" name="temperature [K]" value="310.15" units="K" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Used for temperature dependence of reaction rates via
+the Arrhenius equation</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="temperature_ref" name="reference temperature (37°C) [K]" value="310.15" units="K" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="R" name="gas constant [J/mol/K]" value="8.314" units="joule_per_mole_kelvin" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="f_Ea" name="factor activation energy Ea" value="12" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="f_scale" name="factor for speedup/slowdown of system" value="2" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="necrosis_k" name="rate of the necrosis" value="1" units="per_min" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="necrosis_w" name="relative width of the ramp of the necrosis trigger" value="0.05" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="necrosis" name="necrosis, dead fraction of the cells [0, 1]" value="0" units="dimensionless" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Dead fraction of the cells at a point, irreversible: 1 for a trigger
+which lasts, a stable value between 0 and 1 after a transient one. The
+trigger is 0 below its threshold, so that a living cell accumulates no
+necrosis.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000186" id="TGDSYN_Vmax" name="rate of the TG transfer into droplets" value="0.00075" units="per_min" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="TGDDEG_Vmax" name="Vmax of the TG release from droplets" value="0.0103" units="mmole_per_min_l" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="TGDDEG_Km" name="Km of the TG release from droplets" value="95" units="mM" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Above the TG of the droplets: a release closer to zero order
+steepens the response of the fat to plasma FFA, see the README.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000186" id="TGLIP_Vmax" name="rate of the lipolysis of the smallest droplets" value="1.3e-05" units="per_min" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>First order in the TG of a class, scaled by the surface per
+TG of the class.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000153" id="LIPOPH_k" name="rate of the lipophagy of the large droplets" value="2.1e-05" units="per_min" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="tg_max" name="capacity of TG in all droplets" value="500" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="cf_um3_per_l" name="conversion factor of a volume in l to µm^3" value="1e+15" units="um3_per_l" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="r1" name="radius of droplet class 1" value="0.5" units="um" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="r2" name="radius of droplet class 2" value="2" units="um" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="r3" name="radius of droplet class 3" value="5" units="um" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="r4" name="radius of droplet class 4" value="12.5" units="um" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="f1" name="factor of the TG transfer into droplet class 1" value="1" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="f12" name="factor of the droplet fusion 1 to 2" value="0.05" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="f2" name="factor of the TG transfer into droplet class 2" value="1" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="f23" name="factor of the droplet fusion 2 to 3" value="0.2" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="f3" name="factor of the TG transfer into droplet class 3" value="1" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="f34" name="factor of the droplet fusion 3 to 4" value="0.5" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="f4" name="factor of the TG transfer into droplet class 4" value="1" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="necrosis_atp_threshold" name="E50 ATP threshold for necrosis to occur [mM]" value="0.1" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="PROTEINR_k" name="Vmax protein release" value="0.2" units="per_min" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="BOX_Km_o2" name="Km oxygen of BOX" value="0.05" units="mM" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>The oxygen of the respiratory chain, the value of
+OXPHOS_Km_o2.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="f_o2" name="oxygen factor of the beta-oxidation" units="dimensionless" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Factor of the beta-oxidation in [0, 1], 1 with enough oxygen,
+0 in ischemia.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000027" id="BOX_Km_adp" name="Km ADP of BOX" value="0.05" units="mM" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>The ADP of the respiratory chain, the value of
+OXPHOS_Km_adp.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="f_adp" name="ADP factor of the beta-oxidation" units="dimensionless" constant="false">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Factor of the beta-oxidation in [0, 1], 1 with enough ADP, 0
+without ADP. It gates the whole flux, gating only BOXATP would burn
+FFA without ATP.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="BOXATP_f" name="factor of the ATP of the beta-oxidation" value="0.001" units="dimensionless" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>BOX yields only this fraction, 0.1%, of its 106 ATP and 23 O2:
+a constant which fits the phenomenological ATP scale of the
+ischemia-reperfusion model. Unscaled, the ATP of BOX at 0.5 mM FFA
+and 500 pM insulin is 28 times the ATP of OXPHOS (85 times the
+flux of OXPHOS). The ATP of the coupling over iri is 1.04 at 60 pM
+and 1.03 at 500 pM insulin; the test of 10% passes up to 0.0026 and
+does not determine the value.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="f_temperature" name="temperature dependence of reaction rates" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="f_fat" name="fat fraction of volume" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="tg1_max" name="free capacity of droplet class 1" units="mM" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="tg2_max" name="free capacity of droplet class 2" units="mM" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="tg3_max" name="free capacity of droplet class 3" units="mM" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="tg4_max" name="free capacity of droplet class 4" units="mM" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="tg1_f" name="TG fraction in droplet class 1" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="tg2_f" name="TG fraction in droplet class 2" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="tg3_f" name="TG fraction in droplet class 3" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="tg4_f" name="TG fraction in droplet class 4" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="tgd_f" name="TG fraction in all droplet classes" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="n1" name="number of droplets of class 1" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="n2" name="number of droplets of class 2" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="n3" name="number of droplets of class 3" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="n4" name="number of droplets of class 4" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000002" id="necrosis_trigger" name="trigger of the necrosis of the cell" units="dimensionless" constant="false"/>
+      <parameter sboTerm="SBO:0000153" id="INSCL_k" name="rate insulin clearance" value="0.0059" units="per_min" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>With <code>f_temperature</code> of 2 at 37 degrees and the default
+volumes the half-life of insulin is 3.9 min, the initial
+mono-exponential half-life of endogenous insulin in normal men
+(3.9 +/- 0.3 min, Matthews 1985, PMID 2863015).</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000186" id="FFAIM_Vmax" name="Vmax FFA import" value="0.46" units="mmole_per_min_l" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>FFA import is the source of most fatty acids; the value is
+set with the scans of the steady states.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000027" id="FFAIM_Km_ffa" name="Km FFA import" value="0.3" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="DNL_Vmax" name="Vmax DNL" value="0.074" units="mmole_per_min_l" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>In the steatosis scenario the FFA import is 2.2 times the
+DNL: of the TG of the liver in NAFLD 59.0 +/- 9.9% came from
+plasma NEFA and 26.1 +/- 6.7% from DNL (Donnelly 2005, PMID
+15864352). The share of the DNL rises with the insulin from 9%
+to 31%, the DNL flux from 11 to 64 µmol/min at 1.5 l; the share
+in the VLDL-TG palmitate of humans is 10.1% with low and 23.2%
+with high liver fat, 0.78 and 2.57 µmol/min of VLDL-TG made from
+the DNL (Lambert 2014, PMID 24316260), see the TODO.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000186" id="BOX_Vmax" name="Vmax BOX" value="0.05" units="mmole_per_min_l" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>A fate of the fatty acids of the liver at the steady state:
+62% of the disposal (BOX and 3 VLDLS) in the healthy state, 50% in
+the steatosis scenario; after an 18 h fast about 70% are oxidized
+(Hodson 2019, PMID 30457067). Its ATP is scaled by BOXATP_f in
+the coupled model.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000027" id="BOX_Km" name="Km FFA of BOX" value="0.3" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="BOX_ki" name="maximal inhibition of BOX via insulin" value="0.4" units="dimensionless" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Fraction of BOX which full insulin inhibits, lost with
+<code>f_ir</code>; insulin shifts the fate of the fatty acids from the oxidation
+to the esterification (Hodson 2019, PMID 30457067). Whether the
+hepatic oxidation is raised in NAFLD is disputed, see the README.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000186" id="DGSYN_Vmax" name="Vmax DG synthesis" value="0.03" units="per_min" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="TGSYN_Vmax" name="Vmax TG synthesis" value="0.15" units="l_per_mmole_min" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="TGSYN_tg_max" name="TG capacity of TG synthesis" value="500" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="VLDLS_Vmax" name="Vmax VLDL secretion" value="0.0165" units="mmole_per_min_l" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>The secretion rises with the liver fat, 15 µmol/min in the
+healthy state and 34 µmol/min in the steatosis scenario at the
+1.5 l of the model, as secretion of 11.4 and 24.3 µmol/min with
+normal and high liver fat (Fabbrini 2008, PMID 18242210).</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000027" id="VLDLS_Km" name="Km TG of the VLDL secretion" value="6" units="mM" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Saturates above 10% liver fat, softer than the plateau of
+Fabbrini 2008 (PMID 18242210): a lower Km with a recalibrated Vmax
+steepens the response of the fat to insulin, see the README.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="VLDLS_ki" name="maximal inhibition of the VLDL secretion via insulin" value="0.3" units="dimensionless" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Fraction of the secretion which full insulin inhibits, lost
+with <code>f_ir</code>. Acute hyperinsulinemia lowered the VLDL-TG production
+by 66% in lean subjects (Lewis 1993, PMID 8495807), partly independent
+of the plasma FFA (Lewis 1995, PMID 7814610).</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000153" id="VLDLCL_k" name="rate of the VLDL clearance" value="0.0058" units="per_min" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>VLDL-TG half-life of about 1 h with <code>f_temperature</code> of 2
+at 37 degrees: the fractional turnover of VLDL-TG in ten healthy
+women after isocaloric feeding is 0.61 +/- 0.08 pools/h, a
+half-life of ln(2)/0.61 = 1.1 h (Bellou 2013, PMID 23533676).</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000186" id="TGDEG_Vmax" name="rate of the TG degradation" value="8e-05" units="per_min" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="GLCIM_Vmax" name="Vmax S import" value="100" units="mmole_per_min_l" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="GLCIM_Km_glc" name="Km S import" value="0.1" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="O2IM_Vmax" name="Vmax O2 import" value="100" units="mmole_per_min_l" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="O2IM_Km_o2" name="Km o2 import" value="0.1" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="LACEX_Vmax" name="Vmax lactate export" value="100" units="mmole_per_min_l" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="LACEX_Km_lac" name="Km lac import" value="0.5" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="GLC2PYR_Vmax" name="Vmax glycolysis" value="0.2" units="mmole_per_min_l" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="GLC2PYR_Km_glc" name="Km glc glycolysis" value="0.5" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="GLC2PYR_Km_adp" name="Km adp glycolysis" value="0.01" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000261" id="GLC2PYR_Ki_atp" name="Ki atp glycolysis" value="1.5" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000191" id="GLC2PYR_n_atp" name="n atp glycolysis" value="4" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="GLC2PYR_atp_min" name="ATP of the bounded activation of the glycolysis" value="0.1" units="mM" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Bounds the activation of the glycolysis by falling ATP at ATP 0, where
+it would diverge; well above this concentration the activation does
+not depend on it. The value keeps the time course up to the necrosis
+(ATP threshold 0.1 mM) within 1e-3 and makes the integration through
+the necrosis robust at the default tolerances (0.05 mM fails at 2% and
+0.075 mM at 0.1% of a scan of duration of the ischemia and
+temperature).</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000186" id="LDH_Vmax" name="Vmax lactate dehydrogenase" value="1" units="mmole_per_min_l" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="LDH_Km_pyr" name="Km pyr lactate dehydrogenase" value="1" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="LDH_Km_lac" name="Km lac lactate dehydrogenase" value="1" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000363" id="LDH_Ka_nadh" name="Ka nadh lactate dehydrogenase" value="0.1" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000281" id="LDH_Keq" name="Keq lactate dehydrogenase" value="1.5" units="dimensionless" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="ATPU_Vmax" name="Vmax ATP usage" value="0.1" units="mmole_per_min_l" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="ATPU_Km_atp" name="Km atp atp usage" value="0.01" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="TCA_Vmax" name="Vmax TCA cycle" value="0.01" units="mmole_per_min_l" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="TCA_Km_pyr" name="Km pyr TCA cycle" value="0.1" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="TCA_Km_nad" name="Km nad oxidative phosphorylation" value="0.01" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="OXPHOS_Vmax" name="Vmax oxidative phosphorylation" value="0.03" units="mmole_per_min_l" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="OXPHOS_Km_nadh" name="Km nadh oxidative phosphorylation" value="0.05" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="OXPHOS_Km_o2" name="Km o2 oxidative phosphorylation" value="0.05" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000027" id="OXPHOS_Km_adp" name="Km adp oxidative phosphorylation" value="0.05" units="mM" constant="true"/>
+      <parameter sboTerm="SBO:0000186" id="ROSP_Vmax" name="Vmax factor oxidative phosphorylation" value="0.005" units="mmole_per_min_l" constant="true"/>
+      <parameter sboTerm="SBO:0000002" id="ros_o2_threshold" name="O2 threshold for ROS production [mM]" value="0.1" units="mM" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>At low oxygen concentrations ROS production can occur, because oxygen is missing as
+terminal electron acceptor in the electron transport chain.
+Under conditions of high electron load in electron transport chain (large amounts of NADH)
+and missing oxygen ROS can be created.</p>
+          </body>
+        </notes>
+      </parameter>
+      <parameter sboTerm="SBO:0000002" id="ros_o2_w" name="relative width of the ramp of the O2 threshold for ROS" value="0.001" units="dimensionless" constant="true">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>The ramp replaces the hard threshold of the ROS production, which CVODE
+could not integrate through. At its onset the ROS differs by at most
+0.1% of its peak from the hard threshold; only ROSD reads the ROS, so no
+other species changes.</p>
+          </body>
+        </notes>
+      </parameter>
+    </listOfParameters>
+    <listOfRules>
+      <assignmentRule variable="f_insulin">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <apply>
+              <power/>
+              <ci> ins_ext </ci>
+              <ci> n_ins </ci>
+            </apply>
+            <apply>
+              <plus/>
+              <apply>
+                <power/>
+                <ci> ins_ext </ci>
+                <ci> n_ins </ci>
+              </apply>
+              <apply>
+                <power/>
+                <ci> TGSYN_Ka_ins </ci>
+                <ci> n_ins </ci>
+              </apply>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule variable="f_dnl_insulin">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <apply>
+              <power/>
+              <ci> ins_ext </ci>
+              <ci> DNL_n_ins </ci>
+            </apply>
+            <apply>
+              <plus/>
+              <apply>
+                <power/>
+                <ci> ins_ext </ci>
+                <ci> DNL_n_ins </ci>
+              </apply>
+              <apply>
+                <power/>
+                <ci> DNL_Ka_ins </ci>
+                <ci> DNL_n_ins </ci>
+              </apply>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule variable="f_ins_inhibition">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <minus/>
+            <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+            <apply>
+              <times/>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <ci> f_ir </ci>
+              </apply>
+              <ci> f_insulin </ci>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule variable="f_o2">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> o2 </ci>
+            <apply>
+              <plus/>
+              <ci> o2 </ci>
+              <ci> BOX_Km_o2 </ci>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule variable="f_adp">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> adp </ci>
+            <apply>
+              <plus/>
+              <ci> adp </ci>
+              <ci> BOX_Km_adp </ci>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="temperature dependence of reaction rates" variable="f_temperature">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <apply>
+              <times/>
+              <ci> f_scale </ci>
+              <apply>
+                <exp/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <minus/>
+                    <apply>
+                      <times/>
+                      <ci> f_Ea </ci>
+                      <ci> R </ci>
+                      <ci> temperature_ref </ci>
+                    </apply>
+                  </apply>
+                  <apply>
+                    <times/>
+                    <ci> R </ci>
+                    <ci> temperature </ci>
+                  </apply>
+                </apply>
+              </apply>
+            </apply>
+            <apply>
+              <exp/>
+              <apply>
+                <divide/>
+                <apply>
+                  <minus/>
+                  <apply>
+                    <times/>
+                    <ci> f_Ea </ci>
+                    <ci> R </ci>
+                    <ci> temperature_ref </ci>
+                  </apply>
+                </apply>
+                <apply>
+                  <times/>
+                  <ci> R </ci>
+                  <ci> temperature_ref </ci>
+                </apply>
+              </apply>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="liver fat volume" variable="Vli_fat">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <times/>
+            <ci> tg_vbar </ci>
+            <apply>
+              <plus/>
+              <ci> tg </ci>
+              <ci> tgd </ci>
+            </apply>
+            <ci> Vli_nofat </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="liver volume based on liver and fat phase" variable="Vli">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <plus/>
+            <ci> Vli_nofat </ci>
+            <ci> Vli_fat </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="fat fraction of volume" variable="f_fat">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> Vli_fat </ci>
+            <apply>
+              <plus/>
+              <ci> Vli_fat </ci>
+              <ci> Vli_nofat </ci>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="free capacity of droplet class 1" variable="tg1_max">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <minus/>
+            <ci> tg_max </ci>
+            <apply>
+              <plus/>
+              <ci> tg2 </ci>
+              <ci> tg3 </ci>
+              <ci> tg4 </ci>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="free capacity of droplet class 2" variable="tg2_max">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <minus/>
+            <ci> tg_max </ci>
+            <apply>
+              <plus/>
+              <ci> tg1 </ci>
+              <ci> tg3 </ci>
+              <ci> tg4 </ci>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="free capacity of droplet class 3" variable="tg3_max">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <minus/>
+            <ci> tg_max </ci>
+            <apply>
+              <plus/>
+              <ci> tg1 </ci>
+              <ci> tg2 </ci>
+              <ci> tg4 </ci>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="free capacity of droplet class 4" variable="tg4_max">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <minus/>
+            <ci> tg_max </ci>
+            <apply>
+              <plus/>
+              <ci> tg1 </ci>
+              <ci> tg2 </ci>
+              <ci> tg3 </ci>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="TG in all droplet fractions" variable="tgd">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <plus/>
+            <ci> tg1 </ci>
+            <ci> tg2 </ci>
+            <ci> tg3 </ci>
+            <ci> tg4 </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="TG fraction in droplet class 1" variable="tg1_f">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> tg1 </ci>
+            <ci> tg_max </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="TG fraction in droplet class 2" variable="tg2_f">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> tg2 </ci>
+            <ci> tg_max </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="TG fraction in droplet class 3" variable="tg3_f">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> tg3 </ci>
+            <ci> tg_max </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="TG fraction in droplet class 4" variable="tg4_f">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> tg4 </ci>
+            <ci> tg_max </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="TG fraction in all droplet classes" variable="tgd_f">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <divide/>
+            <ci> tgd </ci>
+            <ci> tg_max </ci>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="number of droplets of class 1" variable="n1">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>The volume of the TG of the class divided by the volume of one
+droplet with the radius of the class.</p>
+          </body>
+        </notes>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <divide/>
+            <apply>
+              <times/>
+              <cn sbml:units="dimensionless" type="integer"> 3 </cn>
+              <ci> tg_vbar </ci>
+              <ci> tg1 </ci>
+              <ci> Vli_nofat </ci>
+              <ci> cf_um3_per_l </ci>
+            </apply>
+            <apply>
+              <times/>
+              <cn sbml:units="dimensionless" type="integer"> 4 </cn>
+              <pi/>
+              <apply>
+                <power/>
+                <ci> r1 </ci>
+                <cn type="integer"> 3 </cn>
+              </apply>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="number of droplets of class 2" variable="n2">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>The volume of the TG of the class divided by the volume of one
+droplet with the radius of the class.</p>
+          </body>
+        </notes>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <divide/>
+            <apply>
+              <times/>
+              <cn sbml:units="dimensionless" type="integer"> 3 </cn>
+              <ci> tg_vbar </ci>
+              <ci> tg2 </ci>
+              <ci> Vli_nofat </ci>
+              <ci> cf_um3_per_l </ci>
+            </apply>
+            <apply>
+              <times/>
+              <cn sbml:units="dimensionless" type="integer"> 4 </cn>
+              <pi/>
+              <apply>
+                <power/>
+                <ci> r2 </ci>
+                <cn type="integer"> 3 </cn>
+              </apply>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="number of droplets of class 3" variable="n3">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>The volume of the TG of the class divided by the volume of one
+droplet with the radius of the class.</p>
+          </body>
+        </notes>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <divide/>
+            <apply>
+              <times/>
+              <cn sbml:units="dimensionless" type="integer"> 3 </cn>
+              <ci> tg_vbar </ci>
+              <ci> tg3 </ci>
+              <ci> Vli_nofat </ci>
+              <ci> cf_um3_per_l </ci>
+            </apply>
+            <apply>
+              <times/>
+              <cn sbml:units="dimensionless" type="integer"> 4 </cn>
+              <pi/>
+              <apply>
+                <power/>
+                <ci> r3 </ci>
+                <cn type="integer"> 3 </cn>
+              </apply>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="number of droplets of class 4" variable="n4">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>The volume of the TG of the class divided by the volume of one
+droplet with the radius of the class.</p>
+          </body>
+        </notes>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <divide/>
+            <apply>
+              <times/>
+              <cn sbml:units="dimensionless" type="integer"> 3 </cn>
+              <ci> tg_vbar </ci>
+              <ci> tg4 </ci>
+              <ci> Vli_nofat </ci>
+              <ci> cf_um3_per_l </ci>
+            </apply>
+            <apply>
+              <times/>
+              <cn sbml:units="dimensionless" type="integer"> 4 </cn>
+              <pi/>
+              <apply>
+                <power/>
+                <ci> r4 </ci>
+                <cn type="integer"> 3 </cn>
+              </apply>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <assignmentRule name="trigger of the necrosis of the cell" variable="necrosis_trigger">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <minus/>
+            <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+            <apply>
+              <times/>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <piecewise>
+                  <piece>
+                    <cn sbml:units="dimensionless" type="integer"> 0 </cn>
+                    <apply>
+                      <leq/>
+                      <ci> ltx </ci>
+                      <ci> ltx_threshold </ci>
+                    </apply>
+                  </piece>
+                  <piece>
+                    <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                    <apply>
+                      <geq/>
+                      <ci> ltx </ci>
+                      <apply>
+                        <times/>
+                        <ci> ltx_threshold </ci>
+                        <apply>
+                          <plus/>
+                          <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                          <ci> necrosis_w </ci>
+                        </apply>
+                      </apply>
+                    </apply>
+                  </piece>
+                  <otherwise>
+                    <apply>
+                      <times/>
+                      <apply>
+                        <power/>
+                        <apply>
+                          <divide/>
+                          <apply>
+                            <minus/>
+                            <ci> ltx </ci>
+                            <ci> ltx_threshold </ci>
+                          </apply>
+                          <apply>
+                            <times/>
+                            <ci> necrosis_w </ci>
+                            <ci> ltx_threshold </ci>
+                          </apply>
+                        </apply>
+                        <cn sbml:units="dimensionless" type="integer"> 2 </cn>
+                      </apply>
+                      <apply>
+                        <minus/>
+                        <cn sbml:units="dimensionless" type="integer"> 3 </cn>
+                        <apply>
+                          <times/>
+                          <cn sbml:units="dimensionless" type="integer"> 2 </cn>
+                          <apply>
+                            <divide/>
+                            <apply>
+                              <minus/>
+                              <ci> ltx </ci>
+                              <ci> ltx_threshold </ci>
+                            </apply>
+                            <apply>
+                              <times/>
+                              <ci> necrosis_w </ci>
+                              <ci> ltx_threshold </ci>
+                            </apply>
+                          </apply>
+                        </apply>
+                      </apply>
+                    </apply>
+                  </otherwise>
+                </piecewise>
+              </apply>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <piecewise>
+                  <piece>
+                    <cn sbml:units="dimensionless" type="integer"> 0 </cn>
+                    <apply>
+                      <geq/>
+                      <ci> atp </ci>
+                      <ci> necrosis_atp_threshold </ci>
+                    </apply>
+                  </piece>
+                  <piece>
+                    <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                    <apply>
+                      <leq/>
+                      <ci> atp </ci>
+                      <apply>
+                        <times/>
+                        <ci> necrosis_atp_threshold </ci>
+                        <apply>
+                          <minus/>
+                          <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                          <ci> necrosis_w </ci>
+                        </apply>
+                      </apply>
+                    </apply>
+                  </piece>
+                  <otherwise>
+                    <apply>
+                      <times/>
+                      <apply>
+                        <power/>
+                        <apply>
+                          <divide/>
+                          <apply>
+                            <minus/>
+                            <ci> necrosis_atp_threshold </ci>
+                            <ci> atp </ci>
+                          </apply>
+                          <apply>
+                            <times/>
+                            <ci> necrosis_w </ci>
+                            <ci> necrosis_atp_threshold </ci>
+                          </apply>
+                        </apply>
+                        <cn sbml:units="dimensionless" type="integer"> 2 </cn>
+                      </apply>
+                      <apply>
+                        <minus/>
+                        <cn sbml:units="dimensionless" type="integer"> 3 </cn>
+                        <apply>
+                          <times/>
+                          <cn sbml:units="dimensionless" type="integer"> 2 </cn>
+                          <apply>
+                            <divide/>
+                            <apply>
+                              <minus/>
+                              <ci> necrosis_atp_threshold </ci>
+                              <ci> atp </ci>
+                            </apply>
+                            <apply>
+                              <times/>
+                              <ci> necrosis_w </ci>
+                              <ci> necrosis_atp_threshold </ci>
+                            </apply>
+                          </apply>
+                        </apply>
+                      </apply>
+                    </apply>
+                  </otherwise>
+                </piecewise>
+              </apply>
+            </apply>
+          </apply>
+        </math>
+      </assignmentRule>
+      <rateRule name="tsim rate rule" variable="tsim">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>debug rule to track time in model coupling</p>
+          </body>
+        </notes>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <cn sbml:units="dimensionless"> 1 </cn>
+        </math>
+      </rateRule>
+      <rateRule name="rate of the lipotoxicity" variable="ltx">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Saturable input from DG and FFA and a first order repair. The rate is 0
+after the necrosis, so that the cell stays dead.</p>
+          </body>
+        </notes>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <times/>
+            <ci> f_temperature </ci>
+            <apply>
+              <minus/>
+              <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+              <ci> necrosis </ci>
+            </apply>
+            <apply>
+              <minus/>
+              <apply>
+                <plus/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> LTX_k </ci>
+                    <ci> dg </ci>
+                  </apply>
+                  <apply>
+                    <plus/>
+                    <ci> dg </ci>
+                    <ci> LTX_Km </ci>
+                  </apply>
+                </apply>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> LTX_k </ci>
+                    <ci> ffa </ci>
+                  </apply>
+                  <apply>
+                    <plus/>
+                    <ci> ffa </ci>
+                    <ci> LTX_Km </ci>
+                  </apply>
+                </apply>
+              </apply>
+              <apply>
+                <times/>
+                <ci> LTX_kr </ci>
+                <ci> ltx </ci>
+              </apply>
+            </apply>
+          </apply>
+        </math>
+      </rateRule>
+      <rateRule name="rate of the necrosis" variable="necrosis">
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+          <apply>
+            <times/>
+            <ci> necrosis_k </ci>
+            <apply>
+              <minus/>
+              <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+              <ci> necrosis </ci>
+            </apply>
+            <ci> necrosis_trigger </ci>
+          </apply>
+        </math>
+      </rateRule>
+    </listOfRules>
+    <listOfReactions>
+      <reaction sboTerm="SBO:0000655" id="INSCL" name="INSCL" reversible="false" compartment="Vmem">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>insulin clearance by the liver, normally around 50%.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="ins_ext" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <ci> necrosis </ci>
+              </apply>
+              <ci> Vli_nofat </ci>
+              <ci> INSCL_k </ci>
+              <ci> ins_ext </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="FFAIM" name="FFA import (FFAIM)" reversible="true" compartment="Vmem">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>reversible FFA import;
+catalyzed via CD36 and FAT</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="ffa_ext" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="ffa" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> f_temperature </ci>
+                    <apply>
+                      <minus/>
+                      <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                      <ci> necrosis </ci>
+                    </apply>
+                    <ci> Vli_nofat </ci>
+                    <ci> FFAIM_Vmax </ci>
+                  </apply>
+                  <ci> FFAIM_Km_ffa </ci>
+                </apply>
+                <apply>
+                  <minus/>
+                  <ci> ffa_ext </ci>
+                  <ci> ffa </ci>
+                </apply>
+              </apply>
+              <apply>
+                <plus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <apply>
+                  <divide/>
+                  <ci> ffa_ext </ci>
+                  <ci> FFAIM_Km_ffa </ci>
+                </apply>
+                <apply>
+                  <divide/>
+                  <ci> ffa </ci>
+                  <ci> FFAIM_Km_ffa </ci>
+                </apply>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="DNL" name="De novo liponeogenesis (DNL)" reversible="false" compartment="Vmem">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>DNL from acetyl-Coa and malonyl-CoA (glucose);
+activated via insulin;
+catalyzed via ACC1 and FAS</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="acoa" stoichiometry="8" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="ffa" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <ci> necrosis </ci>
+              </apply>
+              <ci> f_dnl_insulin </ci>
+              <ci> Vli_nofat </ci>
+              <ci> DNL_Vmax </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="BOX" name="Beta oxidation FFA (BOX)" reversible="false" compartment="Vmem">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Beta oxidation, saturable in the FFA, inhibited via insulin
+(at most by BOX_ki, lost with <code>f_ir</code>) and scaled by the factors of oxygen
+and ADP; catalyzed via AOX</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="ffa" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="acoa" stoichiometry="8" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <apply>
+                <divide/>
+                <apply>
+                  <times/>
+                  <ci> f_temperature </ci>
+                  <apply>
+                    <minus/>
+                    <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                    <ci> necrosis </ci>
+                  </apply>
+                  <ci> Vli_nofat </ci>
+                  <ci> BOX_Vmax </ci>
+                  <ci> ffa </ci>
+                </apply>
+                <apply>
+                  <plus/>
+                  <ci> ffa </ci>
+                  <ci> BOX_Km </ci>
+                </apply>
+              </apply>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <apply>
+                  <times/>
+                  <ci> BOX_ki </ci>
+                  <apply>
+                    <minus/>
+                    <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                    <ci> f_ins_inhibition </ci>
+                  </apply>
+                </apply>
+              </apply>
+              <ci> f_o2 </ci>
+              <ci> f_adp </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="DGSYN" name="DG synthesis (DGSYN)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>De novo DG synthesis.
+activated via insulin.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="ffa" stoichiometry="2" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="dg" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <ci> necrosis </ci>
+              </apply>
+              <ci> Vli_nofat </ci>
+              <ci> DGSYN_Vmax </ci>
+              <ci> ffa </ci>
+              <ci> f_insulin </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="TGSYN" name="TG synthesis (TGSYN)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>De novo TG synthesis.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="dg" stoichiometry="1" constant="true"/>
+          <speciesReference species="ffa" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="tg" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+          <modifierSpeciesReference species="protein_dgat2"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <ci> necrosis </ci>
+              </apply>
+              <ci> Vli_nofat </ci>
+              <ci> protein_dgat2 </ci>
+              <ci> TGSYN_Vmax </ci>
+              <ci> ffa </ci>
+              <ci> dg </ci>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <apply>
+                  <divide/>
+                  <ci> tg </ci>
+                  <ci> TGSYN_tg_max </ci>
+                </apply>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="VLDLS" name="VLDL secretion (VLDLS)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>VLDL synthesis and secretion, saturable in the TG of the pool
+and suppressed by insulin (at most by VLDLS_ki).</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="vldl_ext" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <apply>
+                <divide/>
+                <apply>
+                  <times/>
+                  <ci> f_temperature </ci>
+                  <apply>
+                    <minus/>
+                    <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                    <ci> necrosis </ci>
+                  </apply>
+                  <ci> Vli_nofat </ci>
+                  <ci> VLDLS_Vmax </ci>
+                  <ci> f_tg_store </ci>
+                  <ci> tg </ci>
+                </apply>
+                <apply>
+                  <plus/>
+                  <apply>
+                    <times/>
+                    <ci> f_tg_store </ci>
+                    <ci> tg </ci>
+                  </apply>
+                  <ci> VLDLS_Km </ci>
+                </apply>
+              </apply>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <apply>
+                  <times/>
+                  <ci> VLDLS_ki </ci>
+                  <apply>
+                    <minus/>
+                    <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                    <ci> f_ins_inhibition </ci>
+                  </apply>
+                </apply>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="VLDLCL" name="VLDL clearance (VLDLCL)" reversible="false" compartment="Vext">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Clearance of VLDL from the plasma by extrahepatic tissues, which
+needs no live cell of the liver.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="vldl_ext" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <ci> Vext </ci>
+              <ci> VLDLCL_k </ci>
+              <ci> vldl_ext </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="TGDEG" name="TG degradation (TGDEG)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>TG degradation.
+inhibited via insulin</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="ffa" stoichiometry="3" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <ci> necrosis </ci>
+              </apply>
+              <ci> Vli_nofat </ci>
+              <ci> TGDEG_Vmax </ci>
+              <ci> f_ins_inhibition </ci>
+              <ci> f_tg_store </ci>
+              <ci> tg </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="TGDSYN_v1" name="TG v1" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>de novo synthesis.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="tg1" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+          <modifierSpeciesReference species="protein_ldsyn"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <ci> necrosis </ci>
+              </apply>
+              <ci> f_insulin </ci>
+              <ci> protein_ldsyn </ci>
+              <ci> Vli_nofat </ci>
+              <ci> f1 </ci>
+              <ci> TGDSYN_Vmax </ci>
+              <ci> tg </ci>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <apply>
+                  <divide/>
+                  <ci> tg1 </ci>
+                  <ci> tg1_max </ci>
+                </apply>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="TGDDEG1" name="TG degradation 1 (TGDEG1)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>TG degradation.
+inhibited via insulin</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg1" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="tg" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <ci> f_temperature </ci>
+                <apply>
+                  <minus/>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <ci> necrosis </ci>
+                </apply>
+                <ci> Vli_nofat </ci>
+                <ci> TGDDEG_Vmax </ci>
+                <ci> f_ins_inhibition </ci>
+                <ci> tg1 </ci>
+              </apply>
+              <apply>
+                <plus/>
+                <ci> tg1 </ci>
+                <ci> TGDDEG_Km </ci>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="TGDSYN_v12" name="TG v12" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>droplet fusion, proportional to the surface per TG.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg1" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="tg2" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+          <modifierSpeciesReference species="protein_ldsyn"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <ci> f_temperature </ci>
+                <apply>
+                  <minus/>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <ci> necrosis </ci>
+                </apply>
+                <ci> f_insulin </ci>
+                <ci> protein_ldsyn </ci>
+                <ci> Vli_nofat </ci>
+                <ci> f12 </ci>
+                <ci> TGDSYN_Vmax </ci>
+                <ci> tg1 </ci>
+                <ci> r1 </ci>
+              </apply>
+              <ci> r1 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="TGDDEG21" name="TG v21" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>TG degradation, proportional to the surface per TG of
+the class which loses the TG;
+inhibited via insulin</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg2" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="tg1" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> f_temperature </ci>
+                    <apply>
+                      <minus/>
+                      <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                      <ci> necrosis </ci>
+                    </apply>
+                    <ci> Vli_nofat </ci>
+                    <ci> TGDDEG_Vmax </ci>
+                    <ci> f_ins_inhibition </ci>
+                    <ci> tg2 </ci>
+                  </apply>
+                  <apply>
+                    <plus/>
+                    <ci> tg2 </ci>
+                    <ci> TGDDEG_Km </ci>
+                  </apply>
+                </apply>
+                <ci> r1 </ci>
+              </apply>
+              <ci> r2 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="TGLIP1" name="Lipolysis of droplet class 1 (TGLIP1)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Lipolysis of the TG of the droplets on their surface, so
+proportional to the surface per TG (Wallstab 2017); inhibited via
+insulin.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg1" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="ffa" stoichiometry="3" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <ci> f_temperature </ci>
+                <apply>
+                  <minus/>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <ci> necrosis </ci>
+                </apply>
+                <ci> Vli_nofat </ci>
+                <ci> TGLIP_Vmax </ci>
+                <ci> f_ins_inhibition </ci>
+                <ci> tg1 </ci>
+                <ci> r1 </ci>
+              </apply>
+              <ci> r1 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="TGDSYN_v23" name="TG v23" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>droplet fusion, proportional to the surface per TG.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg2" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="tg3" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+          <modifierSpeciesReference species="protein_ldsyn"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <ci> f_temperature </ci>
+                <apply>
+                  <minus/>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <ci> necrosis </ci>
+                </apply>
+                <ci> f_insulin </ci>
+                <ci> protein_ldsyn </ci>
+                <ci> Vli_nofat </ci>
+                <ci> f23 </ci>
+                <ci> TGDSYN_Vmax </ci>
+                <ci> tg2 </ci>
+                <ci> r1 </ci>
+              </apply>
+              <ci> r2 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="TGDDEG32" name="TG v32" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>TG degradation, proportional to the surface per TG of
+the class which loses the TG;
+inhibited via insulin</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg3" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="tg2" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> f_temperature </ci>
+                    <apply>
+                      <minus/>
+                      <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                      <ci> necrosis </ci>
+                    </apply>
+                    <ci> Vli_nofat </ci>
+                    <ci> TGDDEG_Vmax </ci>
+                    <ci> f_ins_inhibition </ci>
+                    <ci> tg3 </ci>
+                  </apply>
+                  <apply>
+                    <plus/>
+                    <ci> tg3 </ci>
+                    <ci> TGDDEG_Km </ci>
+                  </apply>
+                </apply>
+                <ci> r1 </ci>
+              </apply>
+              <ci> r3 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="TGLIP2" name="Lipolysis of droplet class 2 (TGLIP2)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Lipolysis of the TG of the droplets on their surface, so
+proportional to the surface per TG (Wallstab 2017); inhibited via
+insulin.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg2" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="ffa" stoichiometry="3" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <ci> f_temperature </ci>
+                <apply>
+                  <minus/>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <ci> necrosis </ci>
+                </apply>
+                <ci> Vli_nofat </ci>
+                <ci> TGLIP_Vmax </ci>
+                <ci> f_ins_inhibition </ci>
+                <ci> tg2 </ci>
+                <ci> r1 </ci>
+              </apply>
+              <ci> r2 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="TGDSYN_v34" name="TG v34" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>droplet fusion, proportional to the surface per TG.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg3" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="tg4" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+          <modifierSpeciesReference species="protein_ldsyn"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <ci> f_temperature </ci>
+                <apply>
+                  <minus/>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <ci> necrosis </ci>
+                </apply>
+                <ci> f_insulin </ci>
+                <ci> protein_ldsyn </ci>
+                <ci> Vli_nofat </ci>
+                <ci> f34 </ci>
+                <ci> TGDSYN_Vmax </ci>
+                <ci> tg3 </ci>
+                <ci> r1 </ci>
+              </apply>
+              <ci> r3 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="TGDDEG43" name="TG v43" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>TG degradation, proportional to the surface per TG of
+the class which loses the TG;
+inhibited via insulin</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg4" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="tg3" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> f_temperature </ci>
+                    <apply>
+                      <minus/>
+                      <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                      <ci> necrosis </ci>
+                    </apply>
+                    <ci> Vli_nofat </ci>
+                    <ci> TGDDEG_Vmax </ci>
+                    <ci> f_ins_inhibition </ci>
+                    <ci> tg4 </ci>
+                  </apply>
+                  <apply>
+                    <plus/>
+                    <ci> tg4 </ci>
+                    <ci> TGDDEG_Km </ci>
+                  </apply>
+                </apply>
+                <ci> r1 </ci>
+              </apply>
+              <ci> r4 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="TGLIP3" name="Lipolysis of droplet class 3 (TGLIP3)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Lipolysis of the TG of the droplets on their surface, so
+proportional to the surface per TG (Wallstab 2017); inhibited via
+insulin.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg3" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="ffa" stoichiometry="3" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <ci> f_temperature </ci>
+                <apply>
+                  <minus/>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <ci> necrosis </ci>
+                </apply>
+                <ci> Vli_nofat </ci>
+                <ci> TGLIP_Vmax </ci>
+                <ci> f_ins_inhibition </ci>
+                <ci> tg3 </ci>
+                <ci> r1 </ci>
+              </apply>
+              <ci> r3 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="LIPOPH3" name="Lipophagy of droplet class 3 (LIPOPH3)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Lipophagy of the large droplets, inhibited via insulin.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg3" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="ffa" stoichiometry="3" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <ci> necrosis </ci>
+              </apply>
+              <ci> Vli_nofat </ci>
+              <ci> LIPOPH_k </ci>
+              <ci> f_ins_inhibition </ci>
+              <ci> tg3 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="TGLIP4" name="Lipolysis of droplet class 4 (TGLIP4)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Lipolysis of the TG of the droplets on their surface, so
+proportional to the surface per TG (Wallstab 2017); inhibited via
+insulin.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg4" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="ffa" stoichiometry="3" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <ci> f_temperature </ci>
+                <apply>
+                  <minus/>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <ci> necrosis </ci>
+                </apply>
+                <ci> Vli_nofat </ci>
+                <ci> TGLIP_Vmax </ci>
+                <ci> f_ins_inhibition </ci>
+                <ci> tg4 </ci>
+                <ci> r1 </ci>
+              </apply>
+              <ci> r4 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="LIPOPH4" name="Lipophagy of droplet class 4 (LIPOPH4)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Lipophagy of the large droplets, inhibited via insulin.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="tg4" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="ffa" stoichiometry="3" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <apply>
+                <minus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <ci> necrosis </ci>
+              </apply>
+              <ci> Vli_nofat </ci>
+              <ci> LIPOPH_k </ci>
+              <ci> f_ins_inhibition </ci>
+              <ci> tg4 </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="GLCIM" name="glucose import (GLCIM)" reversible="true" compartment="Vmem">
+        <listOfReactants>
+          <speciesReference species="glc_ext" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="glc" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> f_temperature </ci>
+                    <apply>
+                      <minus/>
+                      <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                      <ci> necrosis </ci>
+                    </apply>
+                    <ci> Vli_nofat </ci>
+                    <ci> GLCIM_Vmax </ci>
+                  </apply>
+                  <ci> GLCIM_Km_glc </ci>
+                </apply>
+                <apply>
+                  <minus/>
+                  <ci> glc_ext </ci>
+                  <ci> glc </ci>
+                </apply>
+              </apply>
+              <apply>
+                <plus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <apply>
+                  <divide/>
+                  <ci> glc_ext </ci>
+                  <ci> GLCIM_Km_glc </ci>
+                </apply>
+                <apply>
+                  <divide/>
+                  <ci> glc </ci>
+                  <ci> GLCIM_Km_glc </ci>
+                </apply>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="O2IM" name="oxygen import (O2IM)" reversible="true" compartment="Vmem">
+        <listOfReactants>
+          <speciesReference species="o2_ext" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="o2" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> f_temperature </ci>
+                    <apply>
+                      <minus/>
+                      <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                      <ci> necrosis </ci>
+                    </apply>
+                    <ci> Vli_nofat </ci>
+                    <ci> O2IM_Vmax </ci>
+                  </apply>
+                  <ci> O2IM_Km_o2 </ci>
+                </apply>
+                <apply>
+                  <minus/>
+                  <ci> o2_ext </ci>
+                  <ci> o2 </ci>
+                </apply>
+              </apply>
+              <apply>
+                <plus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <apply>
+                  <divide/>
+                  <ci> o2_ext </ci>
+                  <ci> O2IM_Km_o2 </ci>
+                </apply>
+                <apply>
+                  <divide/>
+                  <ci> o2 </ci>
+                  <ci> O2IM_Km_o2 </ci>
+                </apply>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000655" id="LACEX" name="lactate export (LACEX)" reversible="true" compartment="Vmem">
+        <listOfReactants>
+          <speciesReference species="lac" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="lac_ext" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> f_temperature </ci>
+                    <apply>
+                      <minus/>
+                      <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                      <ci> necrosis </ci>
+                    </apply>
+                    <ci> Vli_nofat </ci>
+                    <ci> LACEX_Vmax </ci>
+                  </apply>
+                  <ci> LACEX_Km_lac </ci>
+                </apply>
+                <apply>
+                  <minus/>
+                  <ci> lac </ci>
+                  <ci> lac_ext </ci>
+                </apply>
+              </apply>
+              <apply>
+                <plus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <apply>
+                  <divide/>
+                  <ci> lac_ext </ci>
+                  <ci> LACEX_Km_lac </ci>
+                </apply>
+                <apply>
+                  <divide/>
+                  <ci> lac </ci>
+                  <ci> LACEX_Km_lac </ci>
+                </apply>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="GLC2PYR" name="glycolysis" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Activation of glycolysis due to falling ATP levels in the cell.
+This is highly nonlinear to compensate for the much larger ATP
+contribution of the oxidative phosphorylation.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="glc" stoichiometry="1" constant="true"/>
+          <speciesReference species="adp" stoichiometry="2" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="pyr" stoichiometry="1" constant="true"/>
+          <speciesReference species="atp" stoichiometry="2" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="atp"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <apply>
+                      <divide/>
+                      <apply>
+                        <times/>
+                        <ci> f_temperature </ci>
+                        <apply>
+                          <minus/>
+                          <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                          <ci> necrosis </ci>
+                        </apply>
+                        <ci> Vli_nofat </ci>
+                        <apply>
+                          <power/>
+                          <ci> GLC2PYR_Ki_atp </ci>
+                          <ci> GLC2PYR_n_atp </ci>
+                        </apply>
+                      </apply>
+                      <apply>
+                        <plus/>
+                        <apply>
+                          <power/>
+                          <ci> atp </ci>
+                          <ci> GLC2PYR_n_atp </ci>
+                        </apply>
+                        <apply>
+                          <power/>
+                          <ci> GLC2PYR_atp_min </ci>
+                          <ci> GLC2PYR_n_atp </ci>
+                        </apply>
+                      </apply>
+                    </apply>
+                    <ci> GLC2PYR_Vmax </ci>
+                    <ci> glc </ci>
+                  </apply>
+                  <apply>
+                    <plus/>
+                    <ci> glc </ci>
+                    <ci> GLC2PYR_Km_glc </ci>
+                  </apply>
+                </apply>
+                <ci> adp </ci>
+              </apply>
+              <apply>
+                <plus/>
+                <ci> adp </ci>
+                <ci> GLC2PYR_Km_adp </ci>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="LDH" name="lactate dehydrogenase (LDH)" reversible="false" compartment="Vli_nofat">
+        <listOfReactants>
+          <speciesReference species="pyr" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="lac" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="nadh"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> f_temperature </ci>
+                    <apply>
+                      <minus/>
+                      <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                      <ci> necrosis </ci>
+                    </apply>
+                    <ci> Vli_nofat </ci>
+                    <ci> LDH_Vmax </ci>
+                  </apply>
+                  <ci> LDH_Km_pyr </ci>
+                </apply>
+                <apply>
+                  <plus/>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <apply>
+                    <divide/>
+                    <ci> nadh </ci>
+                    <ci> LDH_Ka_nadh </ci>
+                  </apply>
+                </apply>
+                <apply>
+                  <minus/>
+                  <ci> pyr </ci>
+                  <apply>
+                    <divide/>
+                    <ci> lac </ci>
+                    <ci> LDH_Keq </ci>
+                  </apply>
+                </apply>
+              </apply>
+              <apply>
+                <plus/>
+                <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                <apply>
+                  <divide/>
+                  <ci> pyr </ci>
+                  <ci> LDH_Km_pyr </ci>
+                </apply>
+                <apply>
+                  <divide/>
+                  <ci> lac </ci>
+                  <ci> LDH_Km_lac </ci>
+                </apply>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="ATPU" name="ATP usage (ATPU)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>All reactions beside ATPU are shut down via necrosis. ATPU has no factor
+(1 - necrosis) on purpose: this ensures that all ATP is converted to ADP, so
+that ATP drains to 0 after the necrosis.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="atp" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="adp" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <ci> f_temperature </ci>
+                <ci> Vli_nofat </ci>
+                <ci> ATPU_Vmax </ci>
+                <ci> atp </ci>
+              </apply>
+              <apply>
+                <plus/>
+                <ci> ATPU_Km_atp </ci>
+                <ci> atp </ci>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="TCA" name="tca cycle (TCA)" reversible="false" compartment="Vli_nofat">
+        <listOfReactants>
+          <speciesReference species="pyr" stoichiometry="1" constant="true"/>
+          <speciesReference species="nad" stoichiometry="6" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="nadh" stoichiometry="6" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <ci> f_temperature </ci>
+                    <apply>
+                      <minus/>
+                      <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                      <ci> necrosis </ci>
+                    </apply>
+                    <ci> Vli_nofat </ci>
+                    <ci> TCA_Vmax </ci>
+                    <ci> pyr </ci>
+                  </apply>
+                  <apply>
+                    <plus/>
+                    <ci> pyr </ci>
+                    <ci> TCA_Km_pyr </ci>
+                  </apply>
+                </apply>
+                <ci> nad </ci>
+              </apply>
+              <apply>
+                <plus/>
+                <ci> nad </ci>
+                <ci> TCA_Km_nad </ci>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="OXPHOS" name="oxidative phosphorylation (OXPHOS)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>Around 10 protons pumped for NADH. ~3 protons per pump in ATPsynthase.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="nadh" stoichiometry="1" constant="true"/>
+          <speciesReference species="o2" stoichiometry="0.5" constant="true"/>
+          <speciesReference species="adp" stoichiometry="3" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="nad" stoichiometry="1" constant="true"/>
+          <speciesReference species="atp" stoichiometry="3" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <apply>
+                  <divide/>
+                  <apply>
+                    <times/>
+                    <apply>
+                      <divide/>
+                      <apply>
+                        <times/>
+                        <ci> f_temperature </ci>
+                        <apply>
+                          <minus/>
+                          <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                          <ci> necrosis </ci>
+                        </apply>
+                        <ci> Vli_nofat </ci>
+                        <ci> OXPHOS_Vmax </ci>
+                        <ci> nadh </ci>
+                      </apply>
+                      <apply>
+                        <plus/>
+                        <ci> nadh </ci>
+                        <ci> OXPHOS_Km_nadh </ci>
+                      </apply>
+                    </apply>
+                    <ci> o2 </ci>
+                  </apply>
+                  <apply>
+                    <plus/>
+                    <ci> o2 </ci>
+                    <ci> OXPHOS_Km_o2 </ci>
+                  </apply>
+                </apply>
+                <ci> adp </ci>
+              </apply>
+              <apply>
+                <plus/>
+                <ci> adp </ci>
+                <ci> OXPHOS_Km_adp </ci>
+              </apply>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="ROSP" name="reactive oxygen production (ROSP)" reversible="false" compartment="Vli_nofat">
+        <listOfProducts>
+          <speciesReference species="ros" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="nadh"/>
+          <modifierSpeciesReference species="o2"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <times/>
+              <apply>
+                <divide/>
+                <apply>
+                  <times/>
+                  <ci> f_temperature </ci>
+                  <apply>
+                    <minus/>
+                    <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                    <ci> necrosis </ci>
+                  </apply>
+                  <ci> Vli_nofat </ci>
+                  <ci> ROSP_Vmax </ci>
+                  <ci> nadh </ci>
+                </apply>
+                <apply>
+                  <plus/>
+                  <ci> nadh </ci>
+                  <ci> OXPHOS_Km_nadh </ci>
+                </apply>
+              </apply>
+              <piecewise>
+                <piece>
+                  <cn sbml:units="dimensionless" type="integer"> 0 </cn>
+                  <apply>
+                    <geq/>
+                    <ci> o2 </ci>
+                    <ci> ros_o2_threshold </ci>
+                  </apply>
+                </piece>
+                <piece>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <apply>
+                    <leq/>
+                    <ci> o2 </ci>
+                    <apply>
+                      <times/>
+                      <ci> ros_o2_threshold </ci>
+                      <apply>
+                        <minus/>
+                        <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                        <ci> ros_o2_w </ci>
+                      </apply>
+                    </apply>
+                  </apply>
+                </piece>
+                <otherwise>
+                  <apply>
+                    <times/>
+                    <apply>
+                      <power/>
+                      <apply>
+                        <divide/>
+                        <apply>
+                          <minus/>
+                          <ci> ros_o2_threshold </ci>
+                          <ci> o2 </ci>
+                        </apply>
+                        <apply>
+                          <times/>
+                          <ci> ros_o2_w </ci>
+                          <ci> ros_o2_threshold </ci>
+                        </apply>
+                      </apply>
+                      <cn sbml:units="dimensionless" type="integer"> 2 </cn>
+                    </apply>
+                    <apply>
+                      <minus/>
+                      <cn sbml:units="dimensionless" type="integer"> 3 </cn>
+                      <apply>
+                        <times/>
+                        <cn sbml:units="dimensionless" type="integer"> 2 </cn>
+                        <apply>
+                          <divide/>
+                          <apply>
+                            <minus/>
+                            <ci> ros_o2_threshold </ci>
+                            <ci> o2 </ci>
+                          </apply>
+                          <apply>
+                            <times/>
+                            <ci> ros_o2_w </ci>
+                            <ci> ros_o2_threshold </ci>
+                          </apply>
+                        </apply>
+                      </apply>
+                    </apply>
+                  </apply>
+                </otherwise>
+              </piecewise>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="ROSD" name="reactive oxygen detoxification (ROSD)" reversible="false" compartment="Vli_nofat">
+        <listOfReactants>
+          <speciesReference species="ros" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:sbml="http://www.sbml.org/sbml/level3/version2/core">
+            <apply>
+              <divide/>
+              <apply>
+                <times/>
+                <ci> f_temperature </ci>
+                <apply>
+                  <minus/>
+                  <cn sbml:units="dimensionless" type="integer"> 1 </cn>
+                  <ci> necrosis </ci>
+                </apply>
+                <ci> Vli_nofat </ci>
+                <ci> ROSP_Vmax </ci>
+                <ci> ros </ci>
+              </apply>
+              <ci> ros_o2_threshold </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="ALTR" name="ALT release (ALTR)" reversible="false" compartment="Vli_nofat">
+        <listOfReactants>
+          <speciesReference species="alt" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="alt_ext" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <ci> necrosis </ci>
+              <ci> Vli_nofat </ci>
+              <ci> PROTEINR_k </ci>
+              <ci> alt </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="ASTR" name="AST release (ASTR)" reversible="false" compartment="Vli_nofat">
+        <listOfReactants>
+          <speciesReference species="ast" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="ast_ext" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <apply>
+              <times/>
+              <ci> f_temperature </ci>
+              <ci> necrosis </ci>
+              <ci> Vli_nofat </ci>
+              <ci> PROTEINR_k </ci>
+              <ci> ast </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction sboTerm="SBO:0000176" id="BOXATP" name="ATP of the beta-oxidation (BOXATP)" reversible="false" compartment="Vli_nofat">
+        <notes>
+          <body xmlns="http://www.w3.org/1999/xhtml">
+            <p>One turnover of BOXATP is one palmitate at the scale BOXATP_f
+(BOXATP = BOXATP_f * BOX), oxidized by the respiratory chain to 106 ATP with 23 O2; f_temperature, f_o2, f_adp, FFA,
+insulin and the necrosis enter by the rate of BOX.</p>
+          </body>
+        </notes>
+        <listOfReactants>
+          <speciesReference species="o2" stoichiometry="23" constant="true"/>
+          <speciesReference species="adp" stoichiometry="106" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="atp" stoichiometry="106" constant="true"/>
+        </listOfProducts>
+        <listOfModifiers>
+          <modifierSpeciesReference species="ffa"/>
+          <modifierSpeciesReference species="ins_ext"/>
+        </listOfModifiers>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <apply>
+              <times/>
+              <ci> BOXATP_f </ci>
+              <ci> BOX </ci>
+            </apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+    </listOfReactions>
+    <comp:listOfPorts>
+      <comp:port metaid="Vext_port" sboTerm="SBO:0000599" comp:idRef="Vext" comp:id="Vext_port" comp:name="Port of Vext"/>
+      <comp:port metaid="Vli_port" sboTerm="SBO:0000599" comp:idRef="Vli" comp:id="Vli_port" comp:name="Port of Vli"/>
+      <comp:port metaid="Vli_nofat_port" sboTerm="SBO:0000599" comp:idRef="Vli_nofat" comp:id="Vli_nofat_port" comp:name="Port of Vli_nofat"/>
+      <comp:port metaid="Vli_fat_port" sboTerm="SBO:0000599" comp:idRef="Vli_fat" comp:id="Vli_fat_port" comp:name="Port of Vli_fat"/>
+      <comp:port metaid="ins_ext_port" sboTerm="SBO:0000599" comp:idRef="ins_ext" comp:id="ins_ext_port" comp:name="Port of ins_ext"/>
+      <comp:port metaid="glc_ext_port" sboTerm="SBO:0000599" comp:idRef="glc_ext" comp:id="glc_ext_port" comp:name="Port of glc_ext"/>
+      <comp:port metaid="o2_ext_port" sboTerm="SBO:0000599" comp:idRef="o2_ext" comp:id="o2_ext_port" comp:name="Port of o2_ext"/>
+      <comp:port metaid="lac_ext_port" sboTerm="SBO:0000599" comp:idRef="lac_ext" comp:id="lac_ext_port" comp:name="Port of lac_ext"/>
+    </comp:listOfPorts>
+  </model>
+</sbml>

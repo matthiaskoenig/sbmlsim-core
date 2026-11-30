@@ -65,6 +65,10 @@ required-features = ["native"]
 name = "sensitivity_jac_p"
 required-features = ["native"]
 
+[[test]]
+name = "stepper"
+required-features = ["native"]
+
 [[example]]
 name = "ode_performance"
 required-features = ["native"]

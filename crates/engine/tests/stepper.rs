@@ -708,3 +708,489 @@ fn steppers_on_threads_match_one_thread() {
         );
     }
 }
+
+/// The selections of the cell model which a stepper reads: every selection of its description,
+/// and the time.
+fn readout_names(description: &ModelDescription) -> Vec<String> {
+    std::iter::once("time".to_string())
+        .chain(description.selections.iter().map(|s| s.id.clone()))
+        .collect()
+}
+
+/// One simulation of the WebAssembly model with the given selections at `times`, one row per
+/// time with the time first.
+fn simulate_selections(
+    compiled: &CompiledModel,
+    preinit: Vec<(String, f64)>,
+    times: &[f64],
+    selections: &[String],
+) -> Vec<Vec<f64>> {
+    let req = SimulationRequest {
+        sensitivities: vec![],
+        local_errors: false,
+        contract: SIMULATION_CONTRACT.to_string(),
+        start: times[0],
+        end: *times.last().unwrap(),
+        output: Output::Times(times.to_vec()),
+        preinit,
+        changes: vec![],
+        steady_state: None,
+        steady_state_after: None,
+        before_events: false,
+        selections: selections.to_vec(),
+        settings: settings(),
+        seed: 1,
+    };
+    let mut instance = runtime()
+        .instantiate(&compiled.wasm, &compiled.description)
+        .unwrap();
+    let result = instance.simulate(&req).unwrap();
+    result
+        .values
+        .chunks(result.columns.len())
+        .map(<[f64]>::to_vec)
+        .collect()
+}
+
+#[test]
+fn values_are_the_selections_of_a_simulation() {
+    let sbml = cell_model();
+    let (model, description) = native(&sbml);
+    let compiled = wasm(&sbml);
+    let names = readout_names(&description);
+    let times: Vec<f64> = (0..=12).map(|k| 10.0 * f64::from(k)).collect();
+    let preinit = cell_parameter_sets().remove(3);
+    let expected = simulate_selections(&compiled, preinit.clone(), &times, &names);
+    let mut stepper =
+        Stepper::new(Box::new(model), description.clone(), settings(), &preinit).unwrap();
+    let readout = stepper.readout(&names).unwrap();
+    assert_eq!(readout.len(), names.len());
+    assert_eq!(stepper.time(), 0.0);
+    for (k, pair) in times.windows(2).enumerate() {
+        let values = stepper.values(&readout).unwrap();
+        assert_eq!(values[0], stepper.time());
+        check(&values, &expected[k], &|| {
+            format!("the selections at {}", pair[0])
+        });
+        let y = stepper.state().to_vec();
+        stepper.advance(&y, pair[0], pair[1]).unwrap();
+        assert_eq!(stepper.time(), pair[1]);
+    }
+    let values = stepper.values(&readout).unwrap();
+    check(&values, expected.last().unwrap(), &|| {
+        "the selections at the end".into()
+    });
+}
+
+#[test]
+fn a_readout_of_an_unknown_selection_is_refused() {
+    let (model, description) = native(&cell_model());
+    let mut stepper = Stepper::new(
+        Box::new(model.clone()),
+        description.clone(),
+        settings(),
+        &[],
+    )
+    .unwrap();
+    match stepper.readout(&["time", "no such selection"]) {
+        Err(EngineError::Request(message)) => {
+            assert!(message.contains("no such selection"), "{message}")
+        }
+        other => panic!("{other:?}"),
+    }
+    // a readout of another model is refused, and the stepper stays usable
+    let decay = sbmlsim_engine::model::Decay { k: 0.5 };
+    let other = Stepper::new(Box::new(decay), decay.description(), settings(), &[]).unwrap();
+    let foreign = other.readout(&["y"]).unwrap();
+    assert!(matches!(
+        stepper.values(&foreign),
+        Err(EngineError::Request(_))
+    ));
+    let names = readout_names(&description);
+    let readout = stepper.readout(&names).unwrap();
+    assert_eq!(stepper.values(&readout).unwrap().len(), names.len());
+}
+
+#[test]
+fn set_state_is_an_advance_from_that_state() {
+    let (model, description) = native(&cell_model());
+    let preinit = cell_parameter_sets().remove(5);
+    let new = || {
+        Stepper::new(
+            Box::new(model.clone()),
+            description.clone(),
+            settings(),
+            &preinit,
+        )
+        .unwrap()
+    };
+    let (mut a, mut b) = (new(), new());
+    for stepper in [&mut a, &mut b] {
+        let y = stepper.state().to_vec();
+        stepper.advance(&y, 0.0, 30.0).unwrap();
+    }
+    let mut changed = a.state().to_vec();
+    changed[0] *= 0.5;
+    a.set_state(&changed, 40.0).unwrap();
+    assert_eq!(a.state(), &changed[..]);
+    assert_eq!(a.time(), 40.0);
+    let y = a.state().to_vec();
+    a.advance(&y, a.time(), 70.0).unwrap();
+    b.advance(&changed, 40.0, 70.0).unwrap();
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+    assert_eq!(bits(a.state()), bits(b.state()));
+    assert_eq!(bits(a.parameters()), bits(b.parameters()));
+
+    // a state of the wrong length, a value or a time which is not finite are refused and
+    // change nothing
+    let before = a.state().to_vec();
+    let mut nan = before.clone();
+    nan[1] = f64::NAN;
+    for (y, t) in [
+        (&before[1..], 1.0),
+        (&nan[..], 1.0),
+        (&before[..], f64::INFINITY),
+    ] {
+        assert!(matches!(a.set_state(y, t), Err(EngineError::Request(_))));
+    }
+    assert_eq!(a.state(), &before[..]);
+    assert_eq!(a.time(), 70.0);
+}
+
+/// The bits of a vector.
+fn bits(values: &[f64]) -> Vec<u64> {
+    values.iter().map(|x| x.to_bits()).collect()
+}
+
+#[test]
+fn a_copy_advances_with_the_bits_of_its_source() {
+    let (model, description) = native(&cell_model());
+    let description = std::sync::Arc::new(description);
+    let preinit = cell_parameter_sets().remove(7);
+    let mut source = Stepper::new(
+        Box::new(model.clone()),
+        std::sync::Arc::clone(&description),
+        settings(),
+        &preinit,
+    )
+    .unwrap();
+    advance_series(&mut source, 0.0, 1.0, 20);
+    // a parameter set between two advances is part of what a copy carries
+    let k = description
+        .parameters
+        .iter()
+        .position(|p| p.settable)
+        .unwrap();
+    let value = source.parameters()[k] * 1.5;
+    source.set_parameters(&[(k as u32, value)]).unwrap();
+    let mut copy = source.copy(Box::new(model.clone())).unwrap();
+    assert_eq!(bits(copy.state()), bits(source.state()));
+    assert_eq!(bits(copy.parameters()), bits(source.parameters()));
+    assert_eq!(copy.time(), source.time());
+    let from_source = advance_series(&mut source, 20.0, 1.0, 20);
+    let from_copy = advance_series(&mut copy, 20.0, 1.0, 20);
+    for (k, (a, b)) in from_source.iter().zip(&from_copy).enumerate() {
+        assert_eq!(bits(a), bits(b), "interval {k}");
+    }
+}
+
+#[test]
+fn a_copy_carries_the_state_of_the_events() {
+    // `y >= 2`, initial value false: true from the end of the second advance on, so a copy
+    // whose triggers started from their initial values would fire it again
+    let model = counter(vec![count(
+        |_, y, _| y[0] >= 2.0,
+        |_, y, _| y[0] - 2.0,
+        false,
+    )]);
+    let mut source = stepper_of(&model);
+    advance_over(&mut source, &[0.0, 1.0, 2.5]);
+    assert_eq!(source.state()[1], 1.0);
+    let mut copy = source.copy(Box::new(model.clone())).unwrap();
+    let times = [2.5, 3.0, 4.0];
+    let (a, b) = (
+        advance_over(&mut source, &times),
+        advance_over(&mut copy, &times),
+    );
+    for (state, other) in a.iter().zip(&b) {
+        assert_eq!(bits(state), bits(other));
+        assert_eq!(state[1], 1.0);
+    }
+}
+
+#[test]
+fn a_failed_stepper_is_not_copied() {
+    let model = sbmlsim_engine::model::NanRhs;
+    let mut stepper = Stepper::new(Box::new(model), model.description(), settings(), &[]).unwrap();
+    let y = stepper.state().to_vec();
+    assert!(stepper.advance(&y, 0.0, 3.0).is_err());
+    assert!(matches!(
+        stepper.copy(Box::new(model)),
+        Err(EngineError::Internal(_))
+    ));
+}
+
+#[test]
+fn a_rate_of_change_is_the_right_hand_side() {
+    let decay = sbmlsim_engine::model::Decay { k: 0.5 };
+    let mut stepper = Stepper::new(Box::new(decay), decay.description(), settings(), &[]).unwrap();
+    let y = stepper.state().to_vec();
+    stepper.advance(&y, 0.0, 1.5).unwrap();
+    let readout = stepper.readout(&["y'", "y", "k'"]).unwrap();
+    let values = stepper.values(&readout).unwrap();
+    assert_eq!(values[0], -0.5 * values[1]);
+    // a parameter is no state and does not change between two events
+    assert_eq!(values[2], 0.0);
+
+    // the rate of a species of the cell model against the difference quotient of two short
+    // advances, extrapolated (Richardson) to an error of the second order in the step
+    let (model, description) = native(&cell_model());
+    let mut stepper = Stepper::new(
+        Box::new(model.clone()),
+        description.clone(),
+        settings(),
+        &cell_parameter_sets()[2],
+    )
+    .unwrap();
+    let y = stepper.state().to_vec();
+    stepper.advance(&y, 0.0, 30.0).unwrap();
+    let ids = ["S_ext", "S", "P", "T"];
+    let names: Vec<String> = ids.iter().map(|id| format!("{id}'")).collect();
+    let rates = stepper.values(&stepper.readout(&names).unwrap()).unwrap();
+    let state_of = |stepper: &mut Stepper, dt: f64| {
+        let mut copy = stepper.copy(Box::new(model.clone())).unwrap();
+        let y = copy.state().to_vec();
+        copy.advance(&y, 30.0, 30.0 + dt).unwrap();
+        copy.state().to_vec()
+    };
+    let (y0, y1, y2) = (
+        stepper.state().to_vec(),
+        state_of(&mut stepper, 1e-3),
+        state_of(&mut stepper, 2e-3),
+    );
+    for (id, rate) in ids.iter().zip(&rates) {
+        let k = description.states.iter().position(|s| s.id == *id).unwrap();
+        let (d1, d2) = ((y1[k] - y0[k]) / 1e-3, (y2[k] - y0[k]) / 2e-3);
+        let extrapolated = 2.0 * d1 - d2;
+        assert!(
+            (rate - extrapolated).abs() <= 1e-5 * rate.abs() + 1e-9,
+            "{id}': {rate} against {extrapolated}"
+        );
+    }
+}
+
+#[test]
+fn an_elasticity_is_the_derivative_of_a_rate_in_a_concentration() {
+    let (model, description) = native(&cell_model());
+    let mut stepper = Stepper::new(
+        Box::new(model.clone()),
+        description.clone(),
+        settings(),
+        &cell_parameter_sets()[4],
+    )
+    .unwrap();
+    let y = stepper.state().to_vec();
+    stepper.advance(&y, 0.0, 30.0).unwrap();
+    let pairs = [
+        ("SIM", "S_ext"),
+        ("SIM", "S"),
+        ("S2PT", "S"),
+        ("TDETOX", "T"),
+    ];
+    let names: Vec<String> = pairs
+        .iter()
+        .map(|(r, s)| format!("uec({r}, {s})"))
+        .collect();
+    let before = (stepper.state().to_vec(), stepper.parameters().to_vec());
+    let elasticities = stepper.values(&stepper.readout(&names).unwrap()).unwrap();
+    // a read changes nothing
+    assert_eq!(stepper.state(), &before.0[..]);
+    assert_eq!(stepper.parameters(), &before.1[..]);
+    for ((r, s), elasticity) in pairs.iter().zip(&elasticities) {
+        // the independent difference: the concentration set by selection, a step of 1e-4
+        let concentration = format!("[{s}]");
+        let c = stepper
+            .values(&stepper.readout(&[concentration.as_str()]).unwrap())
+            .unwrap()[0];
+        let h = 1e-4 * c;
+        let rate_at = |c: f64| {
+            let mut copy = stepper.copy(Box::new(model.clone())).unwrap();
+            copy.set_values(&[(concentration.clone(), c)]).unwrap();
+            copy.values(&copy.readout(&[*r]).unwrap()).unwrap()[0]
+        };
+        let expected = (rate_at(c + h) - rate_at(c - h)) / (2.0 * h);
+        assert!(
+            (elasticity - expected).abs() <= 1e-6 * expected.abs(),
+            "uec({r}, {s}): {elasticity} against {expected}"
+        );
+        assert!(expected.abs() > 0.0, "uec({r}, {s})");
+    }
+    // a concentration of 0 takes the one-sided difference, which stays at concentrations of
+    // at least 0
+    let mut empty = stepper.copy(Box::new(model.clone())).unwrap();
+    empty.set_values(&[("[S_ext]".into(), 0.0)]).unwrap();
+    let at_zero = empty
+        .values(&empty.readout(&["uec(SIM, S_ext)"]).unwrap())
+        .unwrap()[0];
+    assert!(at_zero.is_finite() && at_zero > 0.0, "{at_zero}");
+
+    // what is no rate and no elasticity is refused
+    for name in [
+        "nothing'",
+        "uec(SIM, nothing)",
+        "uec(nothing, S)",
+        "uec(SIM, tsim)",
+        "protein'",
+    ] {
+        assert!(
+            matches!(stepper.readout(&[name]), Err(EngineError::Request(_))),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn set_values_sets_by_selection_one_after_the_other() {
+    let (model, description) = native(&cell_model());
+    let mut stepper = Stepper::new(
+        Box::new(model.clone()),
+        description.clone(),
+        settings(),
+        &cell_parameter_sets()[1],
+    )
+    .unwrap();
+    let y = stepper.state().to_vec();
+    stepper.advance(&y, 0.0, 20.0).unwrap();
+    let read = |stepper: &mut Stepper, names: &[&str]| {
+        let readout = stepper.readout(names).unwrap();
+        stepper.values(&readout).unwrap()
+    };
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-15 * b.abs();
+
+    // a concentration converted with the size of its compartment
+    stepper
+        .set_values(&[("[S_ext]".into(), 3.0), ("P_ext".into(), 0.25)])
+        .unwrap();
+    let values = read(&mut stepper, &["[S_ext]", "P_ext"]);
+    assert!(close(values[0], 3.0) && values[1] == 0.25, "{values:?}");
+    // a compartment keeps the amounts of its species, the concentration set after it is one in
+    // the new size
+    let amount = read(&mut stepper, &["S_ext"])[0];
+    stepper
+        .set_values(&[("Vext".into(), 3.0), ("[P_ext]".into(), 1.0)])
+        .unwrap();
+    let values = read(&mut stepper, &["Vext", "S_ext", "[S_ext]", "P_ext"]);
+    assert_eq!(values[..2], [3.0, amount]);
+    assert!(
+        close(values[2], amount / 3.0) && close(values[3], 3.0),
+        "{values:?}"
+    );
+
+    // a parameter set by selection is the one of set_parameters, to the bit
+    let k = description
+        .parameters
+        .iter()
+        .position(|p| p.id == "SIM_Km_S")
+        .unwrap();
+    let mut a = stepper.copy(Box::new(model.clone())).unwrap();
+    let mut b = stepper.copy(Box::new(model.clone())).unwrap();
+    a.set_values(&[("SIM_Km_S".into(), 2.5)]).unwrap();
+    b.set_parameters(&[(k as u32, 2.5)]).unwrap();
+    assert_eq!(bits(a.parameters()), bits(b.parameters()));
+    for stepper in [&mut a, &mut b] {
+        let y = stepper.state().to_vec();
+        stepper.advance(&y, 20.0, 40.0).unwrap();
+    }
+    assert_eq!(bits(a.state()), bits(b.state()));
+
+    // refusals change nothing
+    let (state, parameters) = (stepper.state().to_vec(), stepper.parameters().to_vec());
+    for values in [
+        vec![("nothing".to_string(), 1.0)],
+        vec![("protein".to_string(), 1.0)],
+        vec![("S".to_string(), f64::NAN)],
+        vec![("S".to_string(), 1.0), ("[S]".to_string(), 2.0)],
+    ] {
+        assert!(
+            matches!(stepper.set_values(&values), Err(EngineError::Request(_))),
+            "{values:?}"
+        );
+    }
+    assert_eq!(bits(stepper.state()), bits(&state));
+    assert_eq!(bits(stepper.parameters()), bits(&parameters));
+}
+
+/// `x' = z - x` with the algebraic rule `0 = z - 0.5 x^2` (IDA), and a parameter `k` the rate
+/// reads.
+fn dae_model() -> String {
+    let math = r#"xmlns="http://www.w3.org/1998/Math/MathML""#;
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="dae"><listOfParameters><parameter id="x" value="1" constant="false"/><parameter id="z" value="0.5" constant="false"/><parameter id="k" value="0.5" constant="true"/></listOfParameters><listOfRules><rateRule variable="x"><math {math}><apply><minus/><ci>z</ci><ci>x</ci></apply></math></rateRule><algebraicRule><math {math}><apply><minus/><ci>z</ci><apply><times/><ci>k</ci><ci>x</ci><ci>x</ci></apply></apply></math></algebraicRule></listOfRules></model></sbml>"#
+    )
+}
+
+#[test]
+fn a_copy_of_a_model_of_algebraic_rules_has_the_bits_of_its_source() {
+    let (model, description) = native(&dae_model());
+    assert_eq!(description.n_algebraic, 1);
+    let description = std::sync::Arc::new(description);
+    let mut source = Stepper::new(
+        Box::new(model.clone()),
+        std::sync::Arc::clone(&description),
+        settings(),
+        &[],
+    )
+    .unwrap();
+    advance_series(&mut source, 0.0, 0.5, 10);
+    let mut copy = source.copy(Box::new(model.clone())).unwrap();
+    let from_source = advance_series(&mut source, 5.0, 0.5, 10);
+    let from_copy = advance_series(&mut copy, 5.0, 0.5, 10);
+    for (k, (a, b)) in from_source.iter().zip(&from_copy).enumerate() {
+        assert_eq!(bits(a), bits(b), "interval {k}");
+    }
+    // x' = z - x = 0.5 x^2 - x decays from 1 towards 0
+    let x = description.states.iter().position(|s| s.id == "x").unwrap();
+    let last = from_source.last().unwrap();
+    assert!(last[x] > 0.0 && last[x] < 0.1, "{last:?}");
+    // the rates and the elasticities of a model of algebraic rules are refused
+    assert!(matches!(
+        source.readout(&["x'"]),
+        Err(EngineError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn an_elasticity_at_a_tiny_concentration_takes_a_step_of_the_tolerances() {
+    let (model, description) = native(&cell_model());
+    let mut stepper = Stepper::new(
+        Box::new(model.clone()),
+        description.clone(),
+        settings(),
+        &cell_parameter_sets()[4],
+    )
+    .unwrap();
+    let y = stepper.state().to_vec();
+    stepper.advance(&y, 0.0, 30.0).unwrap();
+    // the slope of SIM where S_ext is far below its Michaelis constant, from a forward difference
+    // of 1e-9 (its truncation 1e-9 / Km of the slope)
+    let rate_at = |stepper: &Stepper, c: f64| {
+        let mut copy = stepper.copy(Box::new(model.clone())).unwrap();
+        copy.set_values(&[("[S_ext]".into(), c)]).unwrap();
+        copy.values(&copy.readout(&["SIM"]).unwrap()).unwrap()[0]
+    };
+    // the tolerances of the tests are 1e-14 for the amount of S_ext, in a compartment of 1.5, and
+    // 1e-12 relative: a step of 6.06e-6 times 6.7e-3 = 4e-8 in concentration, above 0, 1e-16,
+    // 1e-12 and 1e-9 (the one-sided difference) and below 1e-4 (the central one)
+    for c in [0.0, 1e-16, 1e-12, 1e-9, 1e-4] {
+        let expected = (rate_at(&stepper, c + 1e-9) - rate_at(&stepper, c)) / 1e-9;
+        let mut at = stepper.copy(Box::new(model.clone())).unwrap();
+        at.set_values(&[("[S_ext]".into(), c)]).unwrap();
+        let elasticity = at
+            .values(&at.readout(&["uec(SIM, S_ext)"]).unwrap())
+            .unwrap()[0];
+        assert!(
+            (elasticity - expected).abs() <= 1e-6 * expected.abs(),
+            "at {c}: {elasticity} against {expected}"
+        );
+    }
+}

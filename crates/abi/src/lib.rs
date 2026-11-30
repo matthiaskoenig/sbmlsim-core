@@ -261,6 +261,11 @@ pub const EVENT_SIZES: &str = "model_event_sizes";
 /// Maximum live prepared plans retained by one engine instance.
 pub const MAX_PREPARED_REQUESTS: usize = 32;
 
+/// The most steppers an instance of `engine.wasm` holds at once: about 19 kB each for a cell
+/// model of 7 states, so the limit is far below the memory of an instance for a small model and
+/// the memory of the instance, 2 GiB, the bound of a large one.
+pub const MAX_STEPPERS: usize = 65536;
+
 /// A contract version which is not the expected one.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("contract mismatch: found {found}, expected {expected}")]

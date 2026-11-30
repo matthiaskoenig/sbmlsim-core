@@ -32,6 +32,8 @@
 //!   and error formats match `engine_simulate`; no JSON request is parsed.
 //! - `engine_release_prepared(id)`: releases a plan; repeated release is harmless. Loading
 //!   a model releases all plans, and IDs are never reused within an instance.
+//! - `engine_stepper_new`, `engine_stepper_advance` and the other functions of the steppers of
+//!   the loaded model, documented in [`stepper`]; loading a model releases every stepper.
 //! - `engine_output_ptr() -> ptr` and `engine_output_len() -> len`: the output of the last call,
 //!   valid until the next load, preparation or simulation.
 //! - `engine_stats_ptr() -> ptr`: the counters of the last ordinary or prepared simulation
@@ -70,6 +72,8 @@ use sbmlsim_abi::{
 use serde::{Deserialize, Serialize};
 
 use crate::{Engine, EngineError, ModelFns, PreparedRequest, Recorded};
+
+mod stepper;
 
 /// The functions of the contract `model/2`, imported from the module `model`; the names are the
 /// export names of `sbmlsim_abi` (`DEFAULTS`, `INIT`, ...). Every pointer is an offset into the
@@ -504,6 +508,7 @@ pub unsafe extern "C" fn engine_load(desc_ptr: i32, desc_len: i32) -> i32 {
         Ok(engine) => (Some(engine), OutputBuffer::default(), 0),
         Err(message) => (None, error_output("load", &message), 1),
     };
+    stepper::release_all();
     STATE.with_borrow_mut(|state| {
         state.engine = engine;
         state.prepared.clear();
