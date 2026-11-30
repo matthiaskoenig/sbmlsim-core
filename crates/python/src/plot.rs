@@ -1,7 +1,7 @@
 //! The figures (`sbmlsim-plot`): their SVG and PNG, their geometry, the pick of a point and the
 //! colour scales, on the JSON text of a `figure/1` spec.
 
-use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use sbmlsim_plot::{
     ColorScale, ColorScaleName, ColorStop, Figure, FontFamily, FontWeight, SpecError, check_stops,
@@ -31,7 +31,8 @@ pub(crate) fn render_svg(py: Python<'_>, spec: &str) -> PyResult<String> {
 /// encoded on at most `threads` threads (since 0.50.0): every CPU of the process without, or
 /// the number of the variable `SBMLSIM_CORE_PNG_THREADS`; the PNG is the same on any number.
 ///
-/// Raises `ValueError` for an invalid spec or a number of threads below 1 and `RuntimeError`
+/// Raises `ValueError` for an invalid spec or a number of threads below 1, `TypeError` for
+/// threads which are no int (a bool, a float), and `RuntimeError`
 /// for a figure which cannot be rasterized, e.g. an image of more than 64 Mpx.
 #[pyfunction]
 #[pyo3(signature = (spec, dpi=144.0, threads=None))]
@@ -41,15 +42,26 @@ pub(crate) fn render_png<'py>(
     dpi: f64,
     threads: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
-    // a number below 1, negative ones of any size included, is a ValueError and not an
-    // OverflowError; a number beyond i64 above 1 is as many threads as the work has
+    // an int and nothing else (no bool, no float, no str) is a number of threads, a TypeError
+    // otherwise; one below 1, negative ones of any size included, is a ValueError and not an
+    // OverflowError; one beyond i64 is as many threads as the work has
     let threads = match threads {
         None => None,
-        Some(n) => Some(match n.extract::<i64>() {
-            Ok(v) => v,
-            Err(_) if n.lt(1)? => i64::MIN,
-            Err(_) => i64::MAX,
-        }),
+        Some(n) => {
+            let int = n.is_instance_of::<pyo3::types::PyInt>()
+                && !n.is_instance_of::<pyo3::types::PyBool>();
+            if !int {
+                return Err(PyTypeError::new_err(format!(
+                    "threads must be an int or None, got {}",
+                    n.get_type().name()?
+                )));
+            }
+            Some(match n.extract::<i64>() {
+                Ok(v) => v,
+                Err(_) if n.lt(1)? => i64::MIN,
+                Err(_) => i64::MAX,
+            })
+        }
     };
     let threads = match threads {
         None => 0,

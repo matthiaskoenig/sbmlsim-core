@@ -875,8 +875,9 @@ def render_png(spec: str, dpi: float = 144.0, threads: int | None = None) -> byt
     process without, or the number of the variable `SBMLSIM_CORE_PNG_THREADS`; the PNG is the
     same on any number.
 
-    Raises `ValueError` for an invalid spec or fewer than one thread and `RuntimeError` for a
-    figure which cannot be rasterized, e.g. an image of more than 64 Mpx.
+    Raises `ValueError` for an invalid spec or fewer than one thread, `TypeError` for threads
+    which are no int (a bool, a float), and `RuntimeError` for a figure which cannot be
+    rasterized, e.g. an image of more than 64 Mpx.
     """
 
 def figure_geometry(spec: str) -> dict[str, Any]:

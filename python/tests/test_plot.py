@@ -85,6 +85,10 @@ def test_render_png_threads() -> None:
     for wrong in (0, -1, -(2**70)):
         with pytest.raises(ValueError, match="threads must be at least 1"):
             sbmlsim_core.render_png(spec, 144.0, threads=wrong)
+    # an int and nothing else: no bool, no float, no text
+    for wrong in (2.5, True, "2"):
+        with pytest.raises(TypeError, match="threads must be an int"):
+            sbmlsim_core.render_png(spec, 144.0, threads=wrong)  # ty: ignore[invalid-argument-type]
 
 
 def test_render_png_error() -> None:

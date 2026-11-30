@@ -3004,6 +3004,7 @@ class Chart:
         Raises:
             ValueError: for a spec the renderer refuses, with its path, and for
                 fewer than one thread.
+            TypeError: for threads which are no int (a bool, a float).
         """
         if dpi is None:
             dpi = DEFAULT_DPI if self.dpi is None else self.dpi
