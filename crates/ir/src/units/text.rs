@@ -171,7 +171,14 @@ fn unit_to_str(u: &Unit) -> String {
     } else {
         let kilogram = KINDS.get(u.kind) == Some(&"kilogram");
         let name = if scale == 0 {
-            symbol.to_string()
+            // the factor of a dimensionless unit multiplies `dimensionless`, e.g.
+            // `0.0174532925199433*dimensionless` of a degree, and not nothing, which no parser
+            // of units reads
+            if symbol.is_empty() {
+                "dimensionless".to_string()
+            } else {
+                symbol.to_string()
+            }
         } else if let (Some(p), false, false) = (prefix(scale), kilogram, symbol.is_empty()) {
             format!("{p}{symbol}")
         } else if let (true, Some(p)) = (kilogram, prefix(scale + 3)) {
@@ -323,6 +330,35 @@ mod tests {
         assert_eq!(udef_to_str(&vec![u("metre", 0.5, 0, 1.0)]), "m^0.5");
         assert_eq!(udef_to_str(&vec![u("dimensionless", 1.0, 0, 1.0)]), "");
         assert_eq!(quotient("mmol", "litre"), "mmol/litre");
+    }
+
+    #[test]
+    fn a_dimensionless_unit_with_a_factor_multiplies_dimensionless() {
+        // the strings of sbmlsim's `Units.udef_to_str`, which pint and the registry read
+        assert_eq!(
+            udef_to_str(&vec![u("dimensionless", 1.0, 0, 2.0)]),
+            "(2.0*dimensionless)"
+        );
+        assert_eq!(
+            udef_to_str(&vec![u(
+                "dimensionless",
+                1.0,
+                0,
+                std::f64::consts::PI / 180.0
+            )]),
+            "(0.017453292519943295*dimensionless)"
+        );
+        assert_eq!(
+            udef_to_str(&vec![u("dimensionless", 2.0, 0, 2.0)]),
+            "(2.0*dimensionless)^2"
+        );
+        assert_eq!(
+            udef_to_str(&vec![
+                u("dimensionless", 1.0, 0, 0.5),
+                u("second", -1.0, 0, 1.0)
+            ]),
+            "(0.5*dimensionless)/s"
+        );
         assert_eq!(quotient("mmol * s", "l"), "(mmol * s)/l");
         assert!(is_pint_unit("mmol^0.5/l^0.5") && is_pint_unit("1/min"));
         assert!(!is_pint_unit("(2.5*s)") && !is_pint_unit("10^-3*kg"));
