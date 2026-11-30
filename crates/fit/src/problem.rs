@@ -828,8 +828,10 @@ pub struct Curve {
     /// for every point when it is absent. It is the scale of the noise of a curve whose
     /// [`Likelihood::distribution`] is a Laplace kind, whose standard deviation is `sqrt(2)`
     /// times it. A positive infinity is a measurement which carries no information: its
-    /// residuals are `0.0` and its rows of the jacobian are zeros, the one row of a curve
-    /// without a likelihood and both rows of a curve with one.
+    /// residuals are zero and its rows of the jacobian are zeros, the one row of a curve
+    /// without a likelihood and both rows of a curve with one. The residual of least squares
+    /// is `0.0`; the data row of a likelihood is a zero of the sign of the difference, `-0.0`
+    /// where the prediction is below the measurement.
     pub noise: Option<Vec<f64>>,
     /// The weight of the curve, which multiplies its residuals.
     pub weight: f64,
