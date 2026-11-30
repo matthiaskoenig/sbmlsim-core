@@ -5,7 +5,7 @@ pub mod code;
 mod expansion;
 pub use expansion::{ExpandedRow, ExpansionRequest, ExpansionSection, expand_equations};
 mod flatten;
-pub use flatten::flatten;
+pub use flatten::{flatten, flatten_model};
 mod context;
 mod derivative;
 mod documents;
