@@ -25,10 +25,10 @@ pub use interact::{
     geometry_of, pick, pick_in,
 };
 #[cfg(feature = "png")]
-pub use png::{MAX_PIXELS, render_png};
+pub use png::{MAX_PIXELS, PNG_THREADS_VARIABLE, render_png, render_png_threads};
 #[cfg(feature = "png")]
 #[doc(hidden)]
-pub use png::{PngTimings, png_stages};
+pub use png::{PngTimings, png_stages, resvg_pixels};
 pub use render::render_svg;
 pub use spec::*;
 pub use text::{MONO_ADVANCE, text_width, text_width_family, text_width_weighted};

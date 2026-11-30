@@ -3,7 +3,7 @@
 
 mod support;
 
-use sbmlsim_plot::{FigurePlan, parse, render_png};
+use sbmlsim_plot::{FigurePlan, parse, render_png, render_png_threads, render_svg, resvg_pixels};
 use std::process::Command;
 use support::spec_text;
 
@@ -91,6 +91,54 @@ fn png_time() {
     if !cfg!(debug_assertions) && std::env::var("SBMLSIM_CORE_BENCH").as_deref() == Ok("1") {
         assert!(ms < 100.0, "{ms} ms");
     }
+}
+
+/// The pixels of a PNG as RGB.
+fn rgb(png: &[u8]) -> Vec<u8> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(png));
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgb);
+    pixels
+}
+
+/// The PNG of every fixture is resvg's image bit for bit and the same bytes on any number of
+/// threads (since 0.50.0): its layers drawn side by side and composited in strips.
+#[test]
+fn png_is_resvg_on_any_threads() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/specs");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| {
+            let p = e.unwrap().path();
+            (p.extension()? == "json").then(|| p.file_stem().unwrap().to_string_lossy().into())
+        })
+        .collect();
+    names.sort();
+    assert!(names.len() >= 21, "{names:?}");
+    for name in names {
+        let f = figure(&name);
+        let one = render_png_threads(&f, 60.0, 1).unwrap();
+        let many = render_png_threads(&f, 60.0, 5).unwrap();
+        assert!(one == many, "{name}: the PNG depends on the threads");
+        let (_, _, reference) = resvg_pixels(&render_svg(&f), 60.0).unwrap();
+        let pixels = rgb(&one);
+        let differ = pixels
+            .chunks(3)
+            .zip(reference.chunks(3))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(differ, 0, "{name}: pixels differ from resvg");
+    }
+    // the parity figure at its resolution of a figure, its layers in many strips
+    let f = figure("png_parity");
+    let png = render_png_threads(&f, 150.0, 7).unwrap();
+    let (_, _, reference) = resvg_pixels(&render_svg(&f), 150.0).unwrap();
+    assert!(
+        rgb(&png) == reference,
+        "png_parity at 150 dpi differs from resvg"
+    );
 }
 
 /// The PNG of an image element (since 0.34.0): its pixels drawn over its extent, the left one

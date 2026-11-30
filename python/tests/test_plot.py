@@ -75,6 +75,17 @@ def test_render_png_size() -> None:
     assert struct.unpack(">II", default[16:24]) == (1200, 800)
 
 
+def test_render_png_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the same PNG on any number of threads, given or from the environment (since 0.50.0)
+    spec = json.dumps(CURVE)
+    one = sbmlsim_core.render_png(spec, 144.0, threads=1)
+    assert sbmlsim_core.render_png(spec, 144.0, threads=3) == one
+    monkeypatch.setenv("SBMLSIM_CORE_PNG_THREADS", "2")
+    assert sbmlsim_core.render_png(spec, 144.0) == one
+    with pytest.raises(ValueError, match="threads"):
+        sbmlsim_core.render_png(spec, 144.0, threads=0)
+
+
 def test_render_png_error() -> None:
     with pytest.raises(ValueError):
         sbmlsim_core.render_png("{}")

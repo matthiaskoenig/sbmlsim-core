@@ -16,7 +16,7 @@
 use crate::error::RenderError;
 use crate::interact::FigurePlan;
 use crate::spec::Figure;
-use resvg::usvg;
+use resvg::{tiny_skia, usvg};
 
 mod encode;
 mod raster;
@@ -62,31 +62,39 @@ fn error(message: impl Into<String>) -> RenderError {
     }
 }
 
-/// The time of each stage of the PNG of a figure (see [`png_stages`]).
+/// The variable of the environment which bounds the threads of a PNG when the caller gives
+/// none, e.g. for a host which draws the figures of a pool of processes (since 0.50.0).
+pub const PNG_THREADS_VARIABLE: &str = "SBMLSIM_CORE_PNG_THREADS";
+
+/// The threads a PNG is drawn and encoded on: `threads` when it is positive, else the positive
+/// number of [`PNG_THREADS_VARIABLE`], else every CPU the process may use.
+fn png_threads(threads: usize) -> usize {
+    if threads > 0 {
+        return threads;
+    }
+    std::env::var(PNG_THREADS_VARIABLE)
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+}
+
+/// The time of each stage of the PNG of a figure, which the benchmark of the PNG reads; no part
+/// of the API of the crate.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PngTimings {
     /// Parsing the SVG into the tree of usvg, its text shaped into paths.
     pub parse: std::time::Duration,
-    /// Rendering the tree into the pixmap.
+    /// Drawing the tree into the pixels.
     pub render: std::time::Duration,
-    /// Encoding the pixmap as a PNG.
+    /// Encoding the pixels as a PNG.
     pub encode: std::time::Duration,
 }
 
-/// Rasterizes the SVG of a figure at `dpi` (72 is one pixel per unit of the figure).
-pub(crate) fn rasterize(svg: &str, dpi: f64) -> Result<Vec<u8>, RenderError> {
-    png_stages(svg, dpi).map(|(png, _)| png)
-}
-
-/// [`rasterize`] with the time of each of its stages, which the benchmark of the PNG reads
-/// (`cargo run --release --features png --example png_timing`).
-#[doc(hidden)]
-pub fn png_stages(svg: &str, dpi: f64) -> Result<(Vec<u8>, PngTimings), RenderError> {
-    if !(dpi.is_finite() && dpi > 0.0) {
-        return Err(error(format!("dpi must be a positive number, got {dpi}")));
-    }
-    let options = usvg::Options {
+/// The options of usvg: the bundled fonts, and the PNG of a data URI as the only image.
+fn options() -> usvg::Options<'static> {
+    usvg::Options {
         fontdb: fonts(),
         font_family: "Inter".to_string(),
         // the images of image elements (since 0.34.0): a PNG of a data URI, nothing else, and
@@ -98,12 +106,12 @@ pub fn png_stages(svg: &str, dpi: f64) -> Result<(Vec<u8>, PngTimings), RenderEr
             resolve_string: Box::new(|_, _| None),
         },
         ..usvg::Options::default()
-    };
-    let mut timings = PngTimings::default();
-    let start = std::time::Instant::now();
-    let tree = usvg::Tree::from_str(svg, &options).map_err(|e| error(e.to_string()))?;
-    timings.parse = start.elapsed();
-    let scale = (dpi / 72.0) as f32;
+    }
+}
+
+/// The size in pixels of the image of a tree at `dpi`, refused when empty or above
+/// [`MAX_PIXELS`].
+fn image_size(tree: &usvg::Tree, dpi: f64) -> Result<(u32, u32), RenderError> {
     let size = tree.size();
     let width = (f64::from(size.width()) * dpi / 72.0).round();
     let height = (f64::from(size.height()) * dpi / 72.0).round();
@@ -119,33 +127,90 @@ pub fn png_stages(svg: &str, dpi: f64) -> Result<(Vec<u8>, PngTimings), RenderEr
             MAX_PIXELS as u64
         )));
     }
-    let (width, height) = (width as u32, height as u32);
+    Ok((width as u32, height as u32))
+}
+
+/// Parses the SVG of a figure for its PNG at `dpi`.
+fn parse_svg(svg: &str, dpi: f64) -> Result<usvg::Tree, RenderError> {
+    if !(dpi.is_finite() && dpi > 0.0) {
+        return Err(error(format!("dpi must be a positive number, got {dpi}")));
+    }
+    usvg::Tree::from_str(svg, &options()).map_err(|e| error(e.to_string()))
+}
+
+/// Rasterizes the SVG of a figure at `dpi` (72 is one pixel per unit of the figure) on at most
+/// `threads` threads (0: see [`png_threads`]).
+pub(crate) fn rasterize(svg: &str, dpi: f64, threads: usize) -> Result<Vec<u8>, RenderError> {
+    png_stages(svg, dpi, threads).map(|(png, _)| png)
+}
+
+/// [`rasterize`] with the time of each of its stages, which the benchmark of the PNG reads
+/// (`cargo run --release --features png --example png_timing`); no part of the API of the
+/// crate.
+#[doc(hidden)]
+pub fn png_stages(
+    svg: &str,
+    dpi: f64,
+    threads: usize,
+) -> Result<(Vec<u8>, PngTimings), RenderError> {
+    let threads = png_threads(threads);
+    let mut timings = PngTimings::default();
     let start = std::time::Instant::now();
-    let rows = raster::render_rows(&tree, scale, width, height)?;
+    let tree = parse_svg(svg, dpi)?;
+    timings.parse = start.elapsed();
+    let size = image_size(&tree, dpi)?;
+    let start = std::time::Instant::now();
+    let rgb = raster::render_rgb(&tree, (dpi / 72.0) as f32, size, threads)?;
     timings.render = start.elapsed();
     let start = std::time::Instant::now();
-    let png = encode::encode(width, height, &rows)?;
+    let png = encode::encode(size.0, size.1, &rgb, threads)?;
     timings.encode = start.elapsed();
     Ok((png, timings))
 }
 
-/// The results of a function of every job, in the order of the jobs, computed on the threads of
-/// the machine, each taking the next job when it is done with one.
+/// The opaque RGB pixels of the SVG of a figure at `dpi` as resvg itself draws them on one
+/// thread (`resvg::render`), which the tests and the benchmark compare the pixels of the PNG
+/// with; no part of the API of the crate.
+#[doc(hidden)]
+pub fn resvg_pixels(svg: &str, dpi: f64) -> Result<(u32, u32, Vec<u8>), RenderError> {
+    let tree = parse_svg(svg, dpi)?;
+    let (width, height) = image_size(&tree, dpi)?;
+    let mut pixmap =
+        tiny_skia::Pixmap::new(width, height).ok_or_else(|| error("no pixmap of that size"))?;
+    pixmap.fill(tiny_skia::Color::WHITE);
+    let scale = (dpi / 72.0) as f32;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    let rgb = pixmap
+        .data()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    Ok((width, height, rgb))
+}
+
+/// The results of a function of every job, in the order of the jobs, computed on at most
+/// `threads` threads, each taking the next job when it is done with one. A job which fails or
+/// panics fails the whole, every thread joined first.
 pub(crate) fn in_threads<T: Send, R: Send>(
     jobs: Vec<T>,
     f: impl Fn(T) -> Result<R, RenderError> + Sync,
+    threads: usize,
 ) -> Result<Vec<R>, RenderError> {
     let n = jobs.len();
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |t| t.get())
-        .min(n);
+    let threads = threads.max(1).min(n);
     if threads <= 1 {
         return jobs.into_iter().map(f).collect();
     }
-    let queue = std::sync::Mutex::new(jobs.into_iter().enumerate().collect::<Vec<_>>());
+    let queue = std::sync::Mutex::new(jobs.into_iter().enumerate().rev().collect::<Vec<_>>());
     let results: Vec<std::sync::Mutex<Option<R>>> =
         (0..n).map(|_| std::sync::Mutex::new(None)).collect();
-    std::thread::scope(|s| {
+    let outcomes: Vec<Result<(), RenderError>> = std::thread::scope(|s| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
                 s.spawn(|| -> Result<(), RenderError> {
@@ -160,11 +225,16 @@ pub(crate) fn in_threads<T: Send, R: Send>(
                 })
             })
             .collect();
-        workers.into_iter().try_for_each(|w| {
-            w.join()
-                .unwrap_or_else(|_| Err(error("a thread of the PNG panicked")))
-        })
-    })?;
+        // every thread is joined, so a second panic is an error too and not a panic of the scope
+        workers
+            .into_iter()
+            .map(|w| {
+                w.join()
+                    .unwrap_or_else(|_| Err(error("a thread of the PNG panicked")))
+            })
+            .collect()
+    });
+    outcomes.into_iter().collect::<Result<(), RenderError>>()?;
     results
         .into_iter()
         .map(|slot| {
@@ -179,15 +249,37 @@ pub(crate) fn in_threads<T: Send, R: Send>(
 /// The PNG of a figure at `dpi`, of `width * dpi / 72` by `height * dpi / 72` pixels on white,
 /// where `width` and `height` are the drawn size of the figure ([`crate::Geometry`]), which
 /// legends outside a plot make larger than the size of the spec. An image of more than
-/// [`MAX_PIXELS`] pixels is refused.
+/// [`MAX_PIXELS`] pixels is refused. The PNG is drawn and encoded on every CPU of the process,
+/// or on the threads [`PNG_THREADS_VARIABLE`] gives; [`render_png_threads`] takes a number.
 pub fn render_png(figure: &Figure, dpi: f64) -> Result<Vec<u8>, RenderError> {
-    FigurePlan::new(figure).render_png(figure, dpi)
+    render_png_threads(figure, dpi, 0)
+}
+
+/// [`render_png`] on at most `threads` threads, 0 for the default of [`render_png`] (since
+/// 0.50.0). The PNG is the same whatever the number of threads.
+pub fn render_png_threads(
+    figure: &Figure,
+    dpi: f64,
+    threads: usize,
+) -> Result<Vec<u8>, RenderError> {
+    FigurePlan::new(figure).render_png_threads(figure, dpi, threads)
 }
 
 impl FigurePlan {
     /// The PNG of the figure drawn on this plan, see [`render_png`].
     pub fn render_png(&self, figure: &Figure, dpi: f64) -> Result<Vec<u8>, RenderError> {
-        rasterize(&self.render_svg(figure), dpi)
+        self.render_png_threads(figure, dpi, 0)
+    }
+
+    /// The PNG of the figure drawn on this plan on at most `threads` threads, see
+    /// [`render_png_threads`].
+    pub fn render_png_threads(
+        &self,
+        figure: &Figure,
+        dpi: f64,
+        threads: usize,
+    ) -> Result<Vec<u8>, RenderError> {
+        rasterize(&self.render_svg(figure), dpi, threads)
     }
 }
 

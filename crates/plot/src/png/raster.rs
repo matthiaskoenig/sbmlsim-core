@@ -1,107 +1,237 @@
-//! The pixels of the tree of usvg of a figure: resvg's rendering of a node, with its layers cut
-//! to the pixmap, in bands of the image on the threads of the machine (since 0.50.0).
+//! The pixels of the tree of usvg of a figure, as resvg draws them, with the layers of the
+//! figure drawn on the threads of the machine (since 0.50.0).
 //!
-//! resvg draws an isolated group (a clip path, an opacity) on a layer of the size of the group,
-//! whatever the size of the pixmap, so a band of the image would cost about the whole image. The
-//! groups are drawn here: a layer is cut to the pixmap, a clip path of one axis-aligned rectangle,
-//! which clips the marks of every plot, weights the pixels of the layer by their share of the
-//! rectangle instead of a mask, and the layer is drawn onto the pixmap without the pattern
-//! pipeline of tiny-skia. The paths are drawn as resvg draws them (its `path.rs`), with a colour
-//! or a gradient; a path of a pattern, an image and a group of a mask, a filter or a blend mode
-//! are drawn by resvg.
+//! resvg draws an isolated group (a clip path, an opacity) on a layer of its own and composites
+//! the layer onto the pixmap; a plot clips its marks so, and the marks of the plots are most of
+//! the work of a figure of many plots. The tree is drawn here with resvg's own steps (its
+//! `render.rs`, `clip.rs`, `path.rs` and `image.rs`): the layers of the groups which no other
+//! layer holds are drawn first, side by side on the threads of the machine, each into its own
+//! pixmap exactly as resvg draws it, and then everything is drawn onto the pixmap in the order
+//! of the tree, a layer composited in strips of rows on the threads, which gives the pixels of
+//! one composite (see [`composite_in_strips`]). Nothing depends on when or where it was drawn,
+//! so the image is resvg's image bit for bit, whatever the number of threads; the tests compare
+//! every fixture with `resvg::render`. The background of a figure, opaque white over the white
+//! pixmap, is not drawn, which changes no pixel. A path of a pattern, an image other than a PNG
+//! and a group of a mask, a filter or a clip path of clipped groups, which a figure never has,
+//! are drawn by resvg's `render_node`, moved by the corner of the node, which a rounding of a
+//! float may move by a fraction of a pixel.
 
 use super::{error, in_threads};
 use crate::error::RenderError;
 use resvg::{tiny_skia, usvg};
 
-/// The rows of a band of the image (see [`render_rows`]).
-const BAND_ROWS: u32 = 256;
+/// A layer of an isolated group: its pixels and where they go.
+type Layer = (tiny_skia::Pixmap, tiny_skia::IntRect);
 
-/// The opaque RGB pixels of the tree at `scale` on white, `width * height * 3` bytes.
-///
-/// The image is drawn in bands of [`BAND_ROWS`] rows, which the threads of the machine take one
-/// after the other; a band is the image translated up by its first row on a pixmap of its rows,
-/// and its layers (an isolated group: a clip path, an opacity) are cut to its rows, so a band
-/// costs about its share of the image. The bands do not depend on the number of threads, so
-/// the image is the same on every machine.
-pub(super) fn render_rows(
+/// The opaque RGB pixels of the tree at `scale` on white, `width * height * 3` bytes, the
+/// layers of the figure drawn on at most `threads` threads (see the module).
+pub(super) fn render_rgb(
     tree: &usvg::Tree,
     scale: f32,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
+    threads: usize,
 ) -> Result<Vec<u8>, RenderError> {
-    let row_bytes = width as usize * 3;
-    let mut rgb = vec![0u8; row_bytes * height as usize];
-    let bands: Vec<(u32, &mut [u8])> = rgb
-        .chunks_mut(row_bytes * BAND_ROWS as usize)
-        .enumerate()
-        .map(|(k, out)| (k as u32 * BAND_ROWS, out))
-        .collect();
-    let render_band = |first: u32, out: &mut [u8]| -> Result<(), RenderError> {
-        let rows = (out.len() / row_bytes) as u32;
-        let mut pixmap =
-            tiny_skia::Pixmap::new(width, rows).ok_or_else(|| error("no pixmap of that size"))?;
-        pixmap.fill(tiny_skia::Color::WHITE);
-        let transform =
-            tiny_skia::Transform::from_scale(scale, scale).post_translate(0.0, -(first as f32));
-        draw_group(tree.root(), transform, &mut pixmap.as_mut());
-        // every pixel is opaque, drawn over white, so its premultiplied colour is its colour
-        for (to, from) in out
-            .as_chunks_mut::<3>()
-            .0
-            .iter_mut()
-            .zip(pixmap.data().as_chunks::<4>().0)
-        {
-            to.copy_from_slice(&from[..3]);
-        }
-        Ok(())
+    let transform = tiny_skia::Transform::from_scale(scale, scale);
+    let max_bbox = max_bbox(width, height);
+    let mut jobs = Vec::new();
+    collect(tree.root(), transform, &mut jobs);
+    let layers = in_threads(
+        jobs,
+        |(group, ts)| Ok(render_layer(group, ts, max_bbox)),
+        threads,
+    )?;
+    let mut pixmap =
+        tiny_skia::Pixmap::new(width, height).ok_or_else(|| error("no pixmap of that size"))?;
+    pixmap.fill(tiny_skia::Color::WHITE);
+    let mut ready = layers.into_iter();
+    let mut drawer = Drawer {
+        max_bbox,
+        ready: Some(&mut ready),
+        threads,
+        white: true,
     };
-    in_threads(bands, |(first, out)| render_band(first, out))?;
+    drawer.group(tree.root(), transform, &mut pixmap.as_mut());
+    let mut rgb = vec![0u8; width as usize * height as usize * 3];
+    // every pixel is opaque, drawn over white, so its premultiplied colour is its colour
+    let rows = STRIP_ROWS * width as usize;
+    let pieces: Vec<(&mut [u8], &[u8])> = rgb
+        .chunks_mut(rows * 3)
+        .zip(pixmap.data().chunks(rows * 4))
+        .collect();
+    in_threads(
+        pieces,
+        |(to, from)| {
+            for (t, f) in to
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(from.as_chunks::<4>().0)
+            {
+                t.copy_from_slice(&f[..3]);
+            }
+            Ok(())
+        },
+        threads,
+    )?;
     Ok(rgb)
 }
 
-/// Draws the children of a group, `transform` the transform of the group (of its parent with
-/// its own).
-fn draw_group(
-    group: &usvg::Group,
+/// Whether a path is only filled, in opaque white.
+fn opaque_white_fill(path: &usvg::Path) -> bool {
+    path.stroke().is_none()
+        && path.fill().is_some_and(|f| {
+            f.opacity() == usvg::Opacity::ONE
+                && matches!(f.paint(), usvg::Paint::Color(c) if (c.red, c.green, c.blue) == (255, 255, 255))
+        })
+}
+
+/// resvg's bound of a layer: four times the canvas around it (its `max_filter_bbox`).
+fn max_bbox(width: u32, height: u32) -> tiny_skia::IntRect {
+    tiny_skia::IntRect::from_xywh(
+        i32::try_from(width).unwrap_or(i32::MAX).saturating_mul(-2),
+        i32::try_from(height).unwrap_or(i32::MAX).saturating_mul(-2),
+        width.saturating_mul(5),
+        height.saturating_mul(5),
+    )
+    .unwrap_or_else(|| {
+        tiny_skia::IntRect::from_ltrb(i32::MIN / 2, i32::MIN / 2, i32::MAX / 2, i32::MAX / 2)
+            .expect("a rectangle")
+    })
+}
+
+/// The groups drawn on a layer of their own which no other layer holds, in the order of the
+/// tree, each with its transform (of its parent with its own), as [`Drawer::node`] reaches them.
+fn collect<'a>(
+    group: &'a usvg::Group,
     transform: tiny_skia::Transform,
-    pixmap: &mut tiny_skia::PixmapMut,
+    out: &mut Vec<(&'a usvg::Group, tiny_skia::Transform)>,
 ) {
     for node in group.children() {
-        draw_node(node, transform, pixmap);
+        let inner = match node {
+            usvg::Node::Group(g) => g,
+            usvg::Node::Text(t) => t.flattened(),
+            usvg::Node::Path(_) | usvg::Node::Image(_) => continue,
+        };
+        let ts = transform.pre_concat(inner.transform());
+        if !inner.should_isolate() {
+            collect(inner, ts, out);
+        } else if layered(inner) {
+            out.push((inner, ts));
+        }
     }
 }
 
-/// Draws a node as resvg does (its `render_node`), `transform` the transform of its parent.
-fn draw_node(
-    node: &usvg::Node,
-    transform: tiny_skia::Transform,
-    pixmap: &mut tiny_skia::PixmapMut,
-) {
-    match node {
-        usvg::Node::Group(group) => draw_grouped(node, group, transform, pixmap),
-        usvg::Node::Text(text) => draw_grouped(node, text.flattened(), transform, pixmap),
-        usvg::Node::Path(path) => draw_path(node, path, transform, pixmap),
-        usvg::Node::Image(_) => resvg_node(node, transform, pixmap),
+/// Draws the nodes of a tree: the layers of [`collect`] taken from `ready` in their order,
+/// every other one drawn where it is.
+struct Drawer<'r> {
+    /// resvg's bound of a layer (see [`max_bbox`]).
+    max_bbox: tiny_skia::IntRect,
+    /// The layers drawn before, of the pixmap of the figure; `None` inside a layer.
+    ready: Option<&'r mut dyn Iterator<Item = Option<Layer>>>,
+    /// The threads a layer is composited onto the pixmap of the figure on.
+    threads: usize,
+    /// Whether the pixmap is still all white, nothing drawn onto it.
+    white: bool,
+}
+
+impl Drawer<'_> {
+    /// Draws the children of a group, `transform` the transform of the group.
+    fn group(
+        &mut self,
+        group: &usvg::Group,
+        transform: tiny_skia::Transform,
+        pixmap: &mut tiny_skia::PixmapMut,
+    ) {
+        for node in group.children() {
+            self.node(node, transform, pixmap);
+        }
+    }
+
+    /// Draws a node as resvg does (its `render_node`), `transform` the transform of its parent.
+    fn node(
+        &mut self,
+        node: &usvg::Node,
+        transform: tiny_skia::Transform,
+        pixmap: &mut tiny_skia::PixmapMut,
+    ) {
+        let group = match node {
+            usvg::Node::Group(g) => g,
+            usvg::Node::Text(t) => t.flattened(),
+            usvg::Node::Path(path) => {
+                // the background of the figure, opaque white over the white pixmap, changes no
+                // pixel: a white source over a white pixel is white at every coverage
+                if !(self.white && opaque_white_fill(path)) {
+                    self.white = false;
+                    draw_path(node, path, transform, pixmap);
+                }
+                return;
+            }
+            usvg::Node::Image(image) => {
+                self.white = false;
+                return draw_image(node, image, transform, pixmap);
+            }
+        };
+        self.white = false;
+        // resvg's `render_group`
+        let inner = transform.pre_concat(group.transform());
+        if !group.should_isolate() {
+            self.group(group, inner, pixmap);
+        } else if layered(group) {
+            let layer = match self.ready.as_mut() {
+                Some(ready) => ready.next().flatten(),
+                None => render_layer(group, inner, self.max_bbox),
+            };
+            if let Some((layer, ibbox)) = layer {
+                composite_in_strips(group, &layer, ibbox, pixmap, self.threads);
+            }
+        } else {
+            resvg_node(node, transform, pixmap);
+        }
     }
 }
 
-/// Draws a group of a node (resvg's `render_group`): its children, or, isolated, its layer cut
-/// to the pixmap, or by resvg.
-fn draw_grouped(
+/// Draws an image as resvg does (its `image::render_raster`): a PNG, the only image a figure
+/// holds, over the rectangle of its pixels; another image is drawn by resvg.
+fn draw_image(
     node: &usvg::Node,
-    group: &usvg::Group,
+    image: &usvg::Image,
     transform: tiny_skia::Transform,
     pixmap: &mut tiny_skia::PixmapMut,
 ) {
-    let inner = transform.pre_concat(group.transform());
-    if !group.should_isolate() {
-        draw_group(group, inner, pixmap);
-    } else if layered(group) {
-        draw_layer(group, inner, pixmap);
-    } else {
-        resvg_node(node, transform, pixmap);
+    if !image.is_visible() {
+        return;
     }
+    let usvg::ImageKind::PNG(data) = image.kind() else {
+        return resvg_node(node, transform, pixmap);
+    };
+    let Ok(raster) = tiny_skia::Pixmap::decode_png(data) else {
+        return;
+    };
+    let Some(rect) = tiny_skia::Size::from_wh(raster.width() as f32, raster.height() as f32)
+        .and_then(|s| s.to_rect(0.0, 0.0))
+    else {
+        return;
+    };
+    let quality = match image.rendering_mode() {
+        usvg::ImageRendering::OptimizeQuality | usvg::ImageRendering::HighQuality => {
+            tiny_skia::FilterQuality::Bicubic
+        }
+        usvg::ImageRendering::OptimizeSpeed
+        | usvg::ImageRendering::CrispEdges
+        | usvg::ImageRendering::Pixelated => tiny_skia::FilterQuality::Nearest,
+        usvg::ImageRendering::Smooth => tiny_skia::FilterQuality::Bilinear,
+    };
+    let paint = tiny_skia::Paint {
+        shader: tiny_skia::Pattern::new(
+            raster.as_ref(),
+            tiny_skia::SpreadMode::Pad,
+            quality,
+            1.0,
+            tiny_skia::Transform::default(),
+        ),
+        ..tiny_skia::Paint::default()
+    };
+    pixmap.fill_rect(rect, &paint, transform, None);
 }
 
 /// A node drawn by resvg, which draws a node at the corner of its bounding box: the transform is
@@ -217,199 +347,201 @@ fn draw_path(
     }
 }
 
-/// Whether an isolated group is drawn on a layer of its own: a group of an opacity and a clip
-/// path of paths, which the renderer writes, and no mask, filter or blend mode.
+/// Whether an isolated group is drawn on a layer here: no mask and no filter, and a clip path,
+/// if any, of paths and texts in plain groups, the clip paths a figure has.
 fn layered(group: &usvg::Group) -> bool {
     fn plain_clip(g: &usvg::Group) -> bool {
         g.children().iter().all(|n| match n {
             usvg::Node::Path(_) => true,
-            usvg::Node::Group(g) => !g.should_isolate() && plain_clip(g),
+            usvg::Node::Group(g) => g.clip_path().is_none() && plain_clip(g),
             usvg::Node::Text(t) => plain_clip(t.flattened()),
-            usvg::Node::Image(_) => false,
+            usvg::Node::Image(_) => true,
         })
     }
-    group.mask().is_none()
-        && group.filters().is_empty()
-        && group.blend_mode() == usvg::BlendMode::Normal
-        && group
-            .clip_path()
-            .is_none_or(|c| c.clip_path().is_none() && plain_clip(c.root()))
+    fn plain(c: &usvg::ClipPath) -> bool {
+        plain_clip(c.root()) && c.clip_path().is_none_or(plain)
+    }
+    group.mask().is_none() && group.filters().is_empty() && group.clip_path().is_none_or(plain)
 }
 
-/// Draws an isolated group on a layer (resvg's `render_group`): its layer bounding box rounded
-/// out by 2 pixels and cut to the pixmap, its children drawn onto it, its clip path applied as a
-/// mask and the layer drawn onto the pixmap at its opacity.
-fn draw_layer(
+/// The layer of an isolated group as resvg's `render_layer` draws it: its layer bounding box
+/// under `transform` (of its parent with its own) rounded out by 2 pixels, bounded by
+/// `max_bbox`, its children drawn onto it and its clip path applied.
+fn render_layer(
+    group: &usvg::Group,
+    transform: tiny_skia::Transform,
+    max_bbox: tiny_skia::IntRect,
+) -> Option<Layer> {
+    let bbox = group.layer_bounding_box()?.transform(transform)?;
+    let ibbox = tiny_skia::IntRect::from_xywh(
+        (bbox.x().floor() as i32).checked_sub(2)?,
+        (bbox.y().floor() as i32).checked_sub(2)?,
+        (bbox.width().ceil() as u32).checked_add(4)?,
+        (bbox.height().ceil() as u32).checked_add(4)?,
+    )?;
+    let ibbox = tiny_skia::IntRect::from_ltrb(
+        ibbox.left().max(max_bbox.left()),
+        ibbox.top().max(max_bbox.top()),
+        ibbox.right().min(max_bbox.right()),
+        ibbox.bottom().min(max_bbox.bottom()),
+    )?;
+    let shift = {
+        let (mut dx, mut dy) = (bbox.x(), bbox.y());
+        // the subpixel position of the layer, as resvg computes it
+        dx -= bbox.x() - ibbox.x() as f32;
+        dy -= bbox.y() - ibbox.y() as f32;
+        tiny_skia::Transform::from_translate(-dx, -dy)
+    };
+    let transform = shift.pre_concat(transform);
+    let mut layer = tiny_skia::Pixmap::new(ibbox.width(), ibbox.height())?;
+    let mut inside = Drawer {
+        max_bbox,
+        ready: None,
+        threads: 1,
+        white: false,
+    };
+    inside.group(group, transform, &mut layer.as_mut());
+    if let Some(clip) = group.clip_path() {
+        apply_clip(clip, transform, &mut layer);
+    }
+    Some((layer, ibbox))
+}
+
+/// Draws a layer onto the pixmap at its opacity and blend mode, as resvg's `render_group` does.
+fn composite(
+    group: &usvg::Group,
+    layer: &tiny_skia::Pixmap,
+    ibbox: tiny_skia::IntRect,
+    pixmap: &mut tiny_skia::PixmapMut,
+) {
+    let paint = tiny_skia::Paint {
+        shader: tiny_skia::Pattern::new(
+            layer.as_ref(),
+            tiny_skia::SpreadMode::Pad,
+            tiny_skia::FilterQuality::Bilinear,
+            group.opacity().get(),
+            tiny_skia::Transform::from_translate(ibbox.x() as f32, ibbox.y() as f32),
+        ),
+        blend_mode: blend_mode(group.blend_mode()),
+        anti_alias: true,
+        ..tiny_skia::Paint::default()
+    };
+    let path = tiny_skia::PathBuilder::from_rect(ibbox.to_rect());
+    pixmap.fill_path(
+        &path,
+        &paint,
+        tiny_skia::FillRule::Winding,
+        tiny_skia::Transform::identity(),
+        None,
+    );
+}
+
+/// The rows of a strip of the pixmap a layer is composited onto on its own.
+const STRIP_ROWS: usize = 128;
+
+/// [`composite`] in strips of [`STRIP_ROWS`] rows of the pixmap on at most `threads` threads.
+///
+/// The layer is drawn onto each strip as onto the pixmap, its position and its rectangle moved
+/// up by the first row of the strip: the rectangle of a layer lies on whole pixels and the layer
+/// is drawn at an integer offset, so every pixel takes the same pixel of the layer and the same
+/// coverage, and the strips give the pixels of [`composite`] bit for bit (as tiny-skia itself
+/// draws a pixmap wider or taller than 8191 pixels in tiles).
+fn composite_in_strips(
+    group: &usvg::Group,
+    layer: &tiny_skia::Pixmap,
+    ibbox: tiny_skia::IntRect,
+    pixmap: &mut tiny_skia::PixmapMut,
+    threads: usize,
+) {
+    let (width, height) = (pixmap.width(), pixmap.height() as i64);
+    let top = i64::from(ibbox.top()).clamp(0, height) as usize;
+    let bottom = (i64::from(ibbox.top()) + i64::from(ibbox.height())).clamp(0, height) as usize;
+    if threads <= 1 || bottom - top <= STRIP_ROWS {
+        return composite(group, layer, ibbox, pixmap);
+    }
+    let row = width as usize * 4;
+    let strips: Vec<(usize, &mut [u8])> = pixmap.data_mut()[top * row..bottom * row]
+        .chunks_mut(STRIP_ROWS * row)
+        .enumerate()
+        .map(|(k, rows)| (top + k * STRIP_ROWS, rows))
+        .collect();
+    // a strip cannot fail: its rows are whole rows of the pixmap
+    let _ = in_threads(
+        strips,
+        |(first, rows)| {
+            let n = (rows.len() / row) as u32;
+            if let Some(mut strip) = tiny_skia::PixmapMut::from_bytes(rows, width, n)
+                && let Some(moved) = tiny_skia::IntRect::from_xywh(
+                    ibbox.x(),
+                    ibbox.y() - first as i32,
+                    ibbox.width(),
+                    ibbox.height(),
+                )
+            {
+                composite(group, layer, moved, &mut strip);
+            }
+            Ok(())
+        },
+        threads,
+    );
+}
+
+/// The blend mode of tiny-skia of a group (resvg's `convert_blend_mode`).
+fn blend_mode(mode: usvg::BlendMode) -> tiny_skia::BlendMode {
+    use tiny_skia::BlendMode as T;
+    use usvg::BlendMode as U;
+    match mode {
+        U::Normal => T::SourceOver,
+        U::Multiply => T::Multiply,
+        U::Screen => T::Screen,
+        U::Overlay => T::Overlay,
+        U::Darken => T::Darken,
+        U::Lighten => T::Lighten,
+        U::ColorDodge => T::ColorDodge,
+        U::ColorBurn => T::ColorBurn,
+        U::HardLight => T::HardLight,
+        U::SoftLight => T::SoftLight,
+        U::Difference => T::Difference,
+        U::Exclusion => T::Exclusion,
+        U::Hue => T::Hue,
+        U::Saturation => T::Saturation,
+        U::Color => T::Color,
+        U::Luminosity => T::Luminosity,
+        U::PlusLighter => T::Plus,
+    }
+}
+
+/// Applies a clip path to a layer as resvg's `clip::apply` does: its paths cleared out of a
+/// black pixmap, whose alpha, inverted, masks the layer, and the clip path of the clip path.
+fn apply_clip(
+    clip: &usvg::ClipPath,
+    transform: tiny_skia::Transform,
+    layer: &mut tiny_skia::Pixmap,
+) {
+    let Some(mut black) = tiny_skia::Pixmap::new(layer.width(), layer.height()) else {
+        return;
+    };
+    black.fill(tiny_skia::Color::BLACK);
+    clear_paths(
+        clip.root(),
+        transform.pre_concat(clip.transform()),
+        &mut black.as_mut(),
+    );
+    if let Some(inner) = clip.clip_path() {
+        apply_clip(inner, transform, layer);
+    }
+    let mut mask = tiny_skia::Mask::from_pixmap(black.as_ref(), tiny_skia::MaskType::Alpha);
+    mask.invert();
+    layer.apply_mask(&mask);
+}
+
+/// Clears the fills of the paths of a clip path out of a pixmap (resvg's `clip::draw_children`
+/// with the blend mode `Clear`, which draws no colour, so the paint is the default one).
+fn clear_paths(
     group: &usvg::Group,
     transform: tiny_skia::Transform,
     pixmap: &mut tiny_skia::PixmapMut,
 ) {
-    let Some(bbox) = group
-        .layer_bounding_box()
-        .and_then(|b| b.transform(transform))
-    else {
-        return;
-    };
-    let (w, h) = (pixmap.width() as i64, pixmap.height() as i64);
-    let left = (bbox.x().floor() as i64 - 2).max(0);
-    let top = (bbox.y().floor() as i64 - 2).max(0);
-    let right = (bbox.right().ceil() as i64 + 2).min(w);
-    let bottom = (bbox.bottom().ceil() as i64 + 2).min(h);
-    if right <= left || bottom <= top {
-        return;
-    }
-    let (lw, lh) = ((right - left) as u32, (bottom - top) as u32);
-    let Some(mut layer) = tiny_skia::Pixmap::new(lw, lh) else {
-        return;
-    };
-    let shifted = transform.post_translate(-(left as f32), -(top as f32));
-    draw_group(group, shifted, &mut layer.as_mut());
-    let mut window = None;
-    if let Some(clip) = group.clip_path() {
-        let at = shifted.pre_concat(clip.transform());
-        window = rect_clip(clip, at);
-        if window.is_none() {
-            let mut mask = tiny_skia::Mask::new(lw, lh).expect("the size of the layer");
-            fill_clip(clip.root(), at, &mut mask);
-            layer.apply_mask(&mask);
-        }
-    }
-    composite(
-        pixmap,
-        &layer,
-        (left as usize, top as usize),
-        group.opacity().get(),
-        window,
-    );
-}
-
-/// The rectangle of a clip path of one axis-aligned rectangle under an axis-aligned transform,
-/// in pixels, with whether its edges are anti-aliased; `None` for every other clip path. A plot
-/// clips its marks so.
-fn rect_clip(clip: &usvg::ClipPath, transform: tiny_skia::Transform) -> Option<Window> {
-    if clip.clip_path().is_some() || transform.kx != 0.0 || transform.ky != 0.0 {
-        return None;
-    }
-    let [usvg::Node::Path(path)] = clip.root().children() else {
-        return None;
-    };
-    if !path.is_visible() || path.fill().is_none() {
-        return None;
-    }
-    let data = path.data();
-    let b = data.bounds();
-    let corner = |p: &tiny_skia::Point| {
-        (p.x == b.left() || p.x == b.right()) && (p.y == b.top() || p.y == b.bottom())
-    };
-    let straight = data.segments().all(|v| {
-        matches!(
-            v,
-            tiny_skia::PathSegment::MoveTo(_)
-                | tiny_skia::PathSegment::LineTo(_)
-                | tiny_skia::PathSegment::Close
-        )
-    });
-    if !straight || !data.points().iter().all(corner) || data.points().len() < 4 {
-        return None;
-    }
-    let r = b.transform(transform)?;
-    Some(Window {
-        left: r.left(),
-        top: r.top(),
-        right: r.right(),
-        bottom: r.bottom(),
-        anti_alias: path.rendering_mode().use_shape_antialiasing(),
-    })
-}
-
-/// A rectangle of pixels which clips a layer, its edges fractional.
-#[derive(Clone, Copy)]
-struct Window {
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
-    anti_alias: bool,
-}
-
-impl Window {
-    /// The share of the pixels `[i, i + 1)` inside `[low, high)`: the overlap with
-    /// anti-aliasing, else whether the centre of the pixel is inside.
-    fn share(low: f32, high: f32, i: usize, anti_alias: bool) -> f32 {
-        let (a, b) = (i as f32, i as f32 + 1.0);
-        if anti_alias {
-            (b.min(high) - a.max(low)).clamp(0.0, 1.0)
-        } else if a + 0.5 >= low && a + 0.5 < high {
-            1.0
-        } else {
-            0.0
-        }
-    }
-}
-
-/// A product of two bytes divided by 255, rounded to the nearest integer.
-#[inline(always)]
-fn div255(x: u32) -> u32 {
-    (x + 128 + ((x + 128) >> 8)) >> 8
-}
-
-/// Draws a layer of premultiplied pixels onto the pixmap at `at` (source over), each pixel
-/// weighted by the opacity and by its share of the window.
-fn composite(
-    pixmap: &mut tiny_skia::PixmapMut,
-    layer: &tiny_skia::Pixmap,
-    at: (usize, usize),
-    opacity: f32,
-    window: Option<Window>,
-) {
-    let width = pixmap.width() as usize;
-    let (lw, lh) = (layer.width() as usize, layer.height() as usize);
-    let src = layer.data();
-    let dst = pixmap.data_mut();
-    for y in 0..lh {
-        let wy = window.map_or(1.0, |w| Window::share(w.top, w.bottom, y, w.anti_alias));
-        if wy == 0.0 {
-            continue;
-        }
-        let row = &src[y * lw * 4..(y + 1) * lw * 4];
-        let out = &mut dst[((at.1 + y) * width + at.0) * 4..((at.1 + y) * width + at.0 + lw) * 4];
-        for (x, (s, d)) in row
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(out.as_chunks_mut::<4>().0)
-            .enumerate()
-        {
-            let sa = s[3];
-            if sa == 0 {
-                continue;
-            }
-            let weight = opacity
-                * wy
-                * window.map_or(1.0, |w| Window::share(w.left, w.right, x, w.anti_alias));
-            if weight >= 1.0 {
-                if sa == 255 {
-                    d.copy_from_slice(s);
-                } else {
-                    let keep = 255 - u32::from(sa);
-                    for k in 0..4 {
-                        d[k] = (u32::from(s[k]) + div255(u32::from(d[k]) * keep)) as u8;
-                    }
-                }
-            } else if weight > 0.0 {
-                let w = (weight * 255.0 + 0.5) as u32;
-                let keep = 255 - div255(u32::from(sa) * w);
-                for k in 0..4 {
-                    d[k] = (div255(u32::from(s[k]) * w) + div255(u32::from(d[k]) * keep)).min(255)
-                        as u8;
-                }
-            }
-        }
-    }
-}
-
-/// Fills the paths of a clip path into a mask (resvg's `clip::apply` of a clip path of paths).
-fn fill_clip(group: &usvg::Group, transform: tiny_skia::Transform, mask: &mut tiny_skia::Mask) {
     for node in group.children() {
         match node {
             usvg::Node::Path(path) if path.is_visible() => {
@@ -422,11 +554,15 @@ fn fill_clip(group: &usvg::Group, transform: tiny_skia::Transform, mask: &mut ti
                     usvg::FillRule::NonZero => tiny_skia::FillRule::Winding,
                     usvg::FillRule::EvenOdd => tiny_skia::FillRule::EvenOdd,
                 };
-                let anti_alias = path.rendering_mode().use_shape_antialiasing();
-                mask.fill_path(path.data(), rule, anti_alias, transform);
+                let paint = tiny_skia::Paint {
+                    anti_alias: path.rendering_mode().use_shape_antialiasing(),
+                    blend_mode: tiny_skia::BlendMode::Clear,
+                    ..tiny_skia::Paint::default()
+                };
+                pixmap.fill_path(path.data(), &paint, rule, transform, None);
             }
-            usvg::Node::Group(g) => fill_clip(g, transform.pre_concat(g.transform()), mask),
-            usvg::Node::Text(t) => fill_clip(t.flattened(), transform, mask),
+            usvg::Node::Text(t) => clear_paths(t.flattened(), transform, pixmap),
+            usvg::Node::Group(g) => clear_paths(g, transform.pre_concat(g.transform()), pixmap),
             _ => {}
         }
     }

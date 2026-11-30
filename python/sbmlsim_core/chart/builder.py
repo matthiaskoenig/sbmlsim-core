@@ -2986,24 +2986,33 @@ class Chart:
         """
         return render_svg(self.to_json())
 
-    def png(self, dpi: float | None = None) -> bytes:
+    def png(self, dpi: float | None = None, threads: int | None = None) -> bytes:
         """Draw the chart as PNG.
 
         Args:
             dpi: the resolution, 72 is one pixel per pixel of the chart; the
                 `dpi` of the chart without, else `DEFAULT_DPI`.
+            threads: the threads the PNG is drawn and encoded on, at least 1;
+                without, the number of the variable `SBMLSIM_CORE_PNG_THREADS`,
+                else every CPU of the process. A host which draws its figures
+                in a pool of processes gives 1. The PNG is the same on any
+                number.
 
         Returns:
             The bytes of the PNG.
 
         Raises:
-            ValueError: for a spec the renderer refuses, with its path.
+            ValueError: for a spec the renderer refuses, with its path, and for
+                fewer than one thread.
         """
         if dpi is None:
             dpi = DEFAULT_DPI if self.dpi is None else self.dpi
-        return _with_resolution(render_png(self.to_json(), dpi=float(dpi)), dpi)
+        png = render_png(self.to_json(), dpi=float(dpi), threads=threads)
+        return _with_resolution(png, dpi)
 
-    def save(self, path: Path | str, dpi: float | None = None) -> Path:
+    def save(
+        self, path: Path | str, dpi: float | None = None, threads: int | None = None
+    ) -> Path:
         """Save the chart as SVG, PNG or JSON by the suffix of the path.
 
         The file is written atomically.
@@ -3011,6 +3020,7 @@ class Chart:
         Args:
             path: the file, its suffix `.svg`, `.png` or `.json`.
             dpi: the resolution of a PNG, see `png`.
+            threads: the threads of a PNG, see `png`.
 
         Returns:
             The path of the file.
@@ -3023,7 +3033,7 @@ class Chart:
         if suffix == ".svg":
             write_text_atomic(path, self.svg())
         elif suffix == ".png":
-            write_bytes_atomic(path, self.png(dpi))
+            write_bytes_atomic(path, self.png(dpi, threads))
         elif suffix == ".json":
             write_text_atomic(path, json.dumps(self.spec(), allow_nan=False, indent=2))
         else:

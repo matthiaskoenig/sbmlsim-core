@@ -20,29 +20,38 @@ const PIECE_ROWS: usize = 256;
 /// default level 6 at three quarters of its time.
 const LEVEL: u32 = 5;
 
-/// The PNG of opaque RGB pixels, `width * height * 3` bytes.
-pub(super) fn encode(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, RenderError> {
+/// The PNG of opaque RGB pixels, `width * height * 3` bytes, on at most `threads` threads.
+pub(super) fn encode(
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+    threads: usize,
+) -> Result<Vec<u8>, RenderError> {
     let row = width as usize * 3;
     let rows = height as usize;
     let pieces: Vec<usize> = (0..rows).step_by(PIECE_ROWS).collect();
-    let deflated = in_threads(pieces, |first| {
-        let last = (first + PIECE_ROWS).min(rows);
-        let mut filtered = Vec::with_capacity((last - first) * (row + 1));
-        for r in first..last {
-            let current = &rgb[r * row..(r + 1) * row];
-            if r == 0 {
-                // the row above the first is zeros, Up is no filter
-                filtered.push(0);
-                filtered.extend_from_slice(current);
-            } else {
-                let above = &rgb[(r - 1) * row..r * row];
-                filtered.push(2);
-                filtered.extend(current.iter().zip(above).map(|(x, b)| x.wrapping_sub(*b)));
+    let deflated = in_threads(
+        pieces,
+        |first| {
+            let last = (first + PIECE_ROWS).min(rows);
+            let mut filtered = Vec::with_capacity((last - first) * (row + 1));
+            for r in first..last {
+                let current = &rgb[r * row..(r + 1) * row];
+                if r == 0 {
+                    // the row above the first is zeros, Up is no filter
+                    filtered.push(0);
+                    filtered.extend_from_slice(current);
+                } else {
+                    let above = &rgb[(r - 1) * row..r * row];
+                    filtered.push(2);
+                    filtered.extend(current.iter().zip(above).map(|(x, b)| x.wrapping_sub(*b)));
+                }
             }
-        }
-        let stream = deflate(&filtered, last == rows)?;
-        Ok((stream, adler32(&filtered), filtered.len()))
-    })?;
+            let stream = deflate(&filtered, last == rows)?;
+            Ok((stream, adler32(&filtered), filtered.len()))
+        },
+        threads,
+    )?;
     let mut adler = 1u32;
     // the zlib header of a deflate of a window of 32 KiB at the default level
     let mut zlib = vec![0x78, 0x9c];
@@ -153,7 +162,12 @@ mod tests {
                 }
             })
             .collect();
-        let png = encode(w, h, &rgb).unwrap();
+        let png = encode(w, h, &rgb, 4).unwrap();
+        assert_eq!(
+            png,
+            encode(w, h, &rgb, 1).unwrap(),
+            "the same bytes on any threads"
+        );
         let decoder = png::Decoder::new(std::io::Cursor::new(png));
         let mut reader = decoder.read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];

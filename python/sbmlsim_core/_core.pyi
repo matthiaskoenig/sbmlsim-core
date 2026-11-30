@@ -868,11 +868,15 @@ def render_svg(spec: str) -> str:
     Raises `ValueError` with the path and message of an invalid spec.
     """
 
-def render_png(spec: str, dpi: float = 144.0) -> bytes:
+def render_png(spec: str, dpi: float = 144.0, threads: int | None = None) -> bytes:
     """The PNG of a figure at `dpi`, of its drawn size (`figure_geometry`) times `dpi / 72`.
 
-    Raises `ValueError` for an invalid spec and `RuntimeError` for a figure which cannot be
-    rasterized, e.g. an image of more than 64 Mpx.
+    It is drawn and encoded on at most `threads` threads (since 0.50.0): every CPU of the
+    process without, or the number of the variable `SBMLSIM_CORE_PNG_THREADS`; the PNG is the
+    same on any number.
+
+    Raises `ValueError` for an invalid spec or fewer than one thread and `RuntimeError` for a
+    figure which cannot be rasterized, e.g. an image of more than 64 Mpx.
     """
 
 def figure_geometry(spec: str) -> dict[str, Any]:

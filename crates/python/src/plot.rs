@@ -27,21 +27,27 @@ pub(crate) fn render_svg(py: Python<'_>, spec: &str) -> PyResult<String> {
         .map_err(spec_error)
 }
 
-/// The PNG of a figure at `dpi`, of the drawn size of the figure times `dpi / 72`.
+/// The PNG of a figure at `dpi`, of the drawn size of the figure times `dpi / 72`, drawn and
+/// encoded on at most `threads` threads (since 0.50.0): every CPU of the process without, or
+/// the number of the variable `SBMLSIM_CORE_PNG_THREADS`; the PNG is the same on any number.
 ///
-/// Raises `ValueError` for an invalid spec and `RuntimeError` for a figure which cannot be
-/// rasterized, e.g. an image of more than 64 Mpx.
+/// Raises `ValueError` for an invalid spec or a number of threads below 1 and `RuntimeError`
+/// for a figure which cannot be rasterized, e.g. an image of more than 64 Mpx.
 #[pyfunction]
-#[pyo3(signature = (spec, dpi=144.0))]
+#[pyo3(signature = (spec, dpi=144.0, threads=None))]
 pub(crate) fn render_png<'py>(
     py: Python<'py>,
     spec: &str,
     dpi: f64,
+    threads: Option<usize>,
 ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+    if threads == Some(0) {
+        return Err(PyValueError::new_err("threads must be at least 1"));
+    }
     let png = py
         .detach(|| {
             parse(spec)
-                .map(|figure| sbmlsim_plot::render_png(&figure, dpi))
+                .map(|figure| sbmlsim_plot::render_png_threads(&figure, dpi, threads.unwrap_or(0)))
                 .map_err(spec_error)
         })?
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
