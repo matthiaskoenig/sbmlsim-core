@@ -2842,6 +2842,7 @@ dependencies = [
 name = "sbmlsim-plot-wasm"
 version = "0.51.1"
 dependencies = [
+ "roxmltree 0.20.0",
  "sbmlsim-plot",
  "serde",
  "serde_json",

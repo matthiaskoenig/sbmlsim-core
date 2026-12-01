@@ -2086,6 +2086,135 @@ class ChartPlot:
             z=z,
         )
 
+    def polygons(
+        self,
+        rings: Sequence[Sequence[Values]],
+        values: Values,
+        *,
+        ids: Sequence[str],
+        scale: ColorMap = "viridis",
+        low: float | None = None,
+        high: float | None = None,
+        center: float | None = None,
+        log: bool = False,
+        gamma: float | None = None,
+        start: float = 0.0,
+        end: float = 1.0,
+        missing: str | None = None,
+        stroke: str | None = None,
+        stroke_width: float = 0.0,
+        pickable: bool = False,
+        label: str | None = None,
+        legend: str | None = None,
+        id: str | None = None,
+        opacity: float = 1.0,
+        axis: Literal["y", "y2"] = "y",
+        z: float | None = None,
+    ) -> str:
+        """Add polygons coloured by a value each through a colour scale.
+
+        Polygon `k` has the rings `rings[k]`, the id `ids[k]` and the value
+        `values[k]`, and is filled with the colour of its value on the scale,
+        the colour a colour bar of the same scale (`colorbar`) shows for it,
+        e.g. the zones of a lobule coloured by a readout. A value which is not
+        finite, or not positive on a log scale, is a polygon without a value,
+        drawn in `missing`. The rings of a polygon are filled by the even-odd
+        rule, so a ring inside another one is a hole. A page recolours the
+        polygons of a drawn figure without a new layout
+        (`figure.update` of the JavaScript host), and a click on a polygon of
+        a `pickable` element names its id there.
+
+        Args:
+            rings: the rings of every polygon, each ring of at least 3 points:
+                a sequence of `(x, y)` points, an array of the shape `(n, 2)`
+                or a quantity of that shape, in the values of the axes.
+            values: the value of every polygon, numbers or a quantity.
+            ids: the id of every polygon, unique.
+            scale: the color map, a name or stops, see `heatmap`.
+            low: the value of the lower end of the scale, the smallest finite
+                value (positive on a log scale) by default.
+            high: the value of the upper end of the scale, the largest finite
+                value by default; it may equal `low`, a readout of one value,
+                whose polygons take the middle colour of the part of the map.
+            center: the value at the middle of a diverging scale.
+            log: whether the scale is logarithmic.
+            gamma: the exponent of a power scale, matplotlib's `PowerNorm`.
+            start: the part of the color map `low` takes, from 0 to 1.
+            end: the part of the color map `high` takes, above `start`.
+            missing: the colour of a polygon without a value, a name of
+                matplotlib or hex; `None` for the light grey of a heat map cell
+                without a value.
+            stroke: the colour of the outlines; `None` outlines every polygon
+                in its own fill, which closes the seams between neighbours.
+            stroke_width: the width of the outlines in pixels, 0 for none.
+            pickable: whether a page picks a polygon by a click or a key.
+            label: the label in the legend.
+            legend: the legend group.
+            id: the id, `e<n>` by default.
+            opacity: the opacity.
+            axis: the y axis, `y` or `y2`.
+            z: the drawing order (matplotlib's `zorder`), see `polygon`.
+
+        Returns:
+            The id of the element.
+
+        Raises:
+            ValueError: for a number of ids or values which is not the number
+                of polygons, and for a colour which is none.
+        """
+        polygons: list[list[list[list[float | None]]]] = []
+        for k, polygon in enumerate(rings):
+            converted = []
+            for i, ring in enumerate(polygon):
+                xs, ys = _columns(ring, f"rings[{k}][{i}]")
+                converted.append(
+                    [
+                        [px, py]
+                        for px, py in zip(
+                            _numbers(self._on("x", xs)),
+                            _numbers(self._on(axis, ys)),
+                            strict=True,
+                        )
+                    ]
+                )
+            polygons.append(converted)
+        numbers = _numbers(_magnitude(values))
+        names = [str(i) for i in ids]
+        for what, n in [("ids", len(names)), ("values", len(numbers))]:
+            if n != len(polygons):
+                raise ValueError(
+                    f"The polygons have {n} {what} for {len(polygons)} polygons."
+                )
+        color_scale = _color_scale(scale, low, high, center, log, [numbers], gamma)
+        if start != 0.0:
+            color_scale["start"] = float(start)
+        if end != 1.0:
+            color_scale["end"] = float(end)
+        data: dict[str, Any] = {
+            "rings": polygons,
+            "polygon_ids": names,
+            "values": numbers,
+            "scale": color_scale,
+        }
+        if missing is not None:
+            data["missing"] = _hex(missing, "missing")
+        if stroke is not None:
+            data["stroke"] = _hex(stroke, "stroke")
+        if stroke_width:
+            data["stroke_width"] = _finite(stroke_width, "stroke width")
+        if pickable:
+            data["pickable"] = True
+        return self._add(
+            "polygons",
+            data,
+            _Style(opacity=opacity),
+            label=label,
+            legend=legend,
+            id=id,
+            axis=axis,
+            z=z,
+        )
+
     def image(
         self,
         image: Any,

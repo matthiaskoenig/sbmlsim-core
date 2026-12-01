@@ -932,6 +932,16 @@ fn kind_fields(kind: &str) -> Option<&'static [&'static str]> {
             "baseline",
         ],
         "polygon" => &["paths"],
+        "polygons" => &[
+            "rings",
+            "polygon_ids",
+            "values",
+            "scale",
+            "missing",
+            "stroke",
+            "stroke_width",
+            "pickable",
+        ],
         "image" => &["png", "extent", "origin", "interpolation"],
         _ => return None,
     })
@@ -1539,6 +1549,42 @@ pub enum ElementKind {
         /// The outlines.
         paths: Vec<Vec<[f64; 2]>>,
     },
+    /// Polygons coloured by a value each through a colour scale (since 0.52.0), e.g. the
+    /// zones of a lobule coloured by a readout: polygon `k` has the rings `rings[k]`, the id
+    /// `polygon_ids[k]` and the value `values[k]`, and is filled with the colour of its value
+    /// on `scale` (the colour a colour bar of the same scale shows for it), or with `missing`
+    /// for a value which is a gap, not finite or not positive on a log scale. The rings of a
+    /// polygon are one path filled by the even-odd rule, so a ring inside another one is a
+    /// hole. The colours come from the values alone, so a page recolours the polygons of a
+    /// drawn figure without a new layout.
+    Polygons {
+        /// The rings of every polygon, each of at least 3 `[x, y]` points in the values of
+        /// the axes.
+        rings: Vec<Vec<Vec<[f64; 2]>>>,
+        /// The id of every polygon, unique within the element: what a pick names.
+        polygon_ids: Vec<String>,
+        /// The value of every polygon; a gap (`null`) is drawn in `missing`.
+        #[serde(with = "nums::vec")]
+        values: Vec<f64>,
+        /// The colour scale of the values.
+        scale: ColorScale,
+        /// The colour `#rrggbb` of a polygon without a value, [`NO_VALUE_COLOR`] by default.
+        ///
+        /// [`NO_VALUE_COLOR`]: crate::NO_VALUE_COLOR
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        missing: Option<String>,
+        /// The colour `#rrggbb` of the outlines; absent, every polygon is outlined in its own
+        /// fill, which closes the seams between neighbouring polygons.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stroke: Option<String>,
+        /// The width of the outlines in pixels, 0 (none) by default.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        stroke_width: f64,
+        /// Whether a page picks a polygon by a click or a key (`js/figure.mjs`): its polygons
+        /// are focusable buttons which name their id; false by default.
+        #[serde(default, skip_serializing_if = "is_false")]
+        pickable: bool,
+    },
     /// A raster image over a rectangle of the values of the axes (since 0.34.0), matplotlib's
     /// `imshow(image, extent=(x0, x1, y0, y1), origin=...)`, e.g. the scan of a figure of a
     /// study under its digitized data: the PNG embedded in the SVG as a `data:` URI, stretched
@@ -1790,6 +1836,44 @@ pub struct ColorScale {
     /// `low..high` take the part `start..end` of the map.
     #[serde(default = "one_f", skip_serializing_if = "is_one")]
     pub end: f64,
+}
+
+/// The values of the polygons of a `polygons` element on its scale (since 0.52.0): what a page
+/// asks the colours of (`colors` of `plot.wasm`) to recolour the polygons of a drawn figure in
+/// place, the colours the renderer fills them with ([`crate::polygon_colors`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolygonValues {
+    /// The colour scale of the values.
+    pub scale: ColorScale,
+    /// The values; a gap (`null`) has no colour.
+    #[serde(with = "nums::vec")]
+    pub values: Vec<f64>,
+    /// The colour of a value without one, [`NO_VALUE_COLOR`](crate::NO_VALUE_COLOR) by
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
+}
+
+impl PolygonValues {
+    /// Checks the scale and the colour, as the fields of a `polygons` element are checked.
+    ///
+    /// # Errors
+    ///
+    /// The error of the first field which is wrong, with its path.
+    pub fn validate(&self) -> Result<(), SpecError> {
+        check_scale("scale", &self.scale)?;
+        check_color("missing".to_string(), &self.missing)
+    }
+
+    /// The colours `#rrggbb` of the values, one per value.
+    pub fn colors(&self) -> Vec<String> {
+        crate::polygon_colors(
+            &self.scale,
+            &self.values,
+            self.missing.as_deref().unwrap_or(crate::NO_VALUE_COLOR),
+        )
+    }
 }
 
 /// A color bar.
@@ -2247,8 +2331,10 @@ fn check_scale(path: &str, s: &ColorScale) -> Result<(), SpecError> {
         }
         (Some(_), None) => {}
     }
-    if !(s.low < s.high) {
-        return err(format!("{path}.high"), "must be above low");
+    // a scale of one value (since 0.52.0) draws every value in its middle colour, e.g. a
+    // readout which is the same in every zone
+    if !(s.low < s.high || (s.low == s.high && s.low.is_finite())) {
+        return err(format!("{path}.high"), "must not be below low");
     }
     if s.log && s.low <= 0.0 {
         return err(format!("{path}.low"), "must be positive on a log scale");
@@ -2801,6 +2887,50 @@ fn check_kind(p: &str, kind: &ElementKind) -> Result<(), SpecError> {
                         format!("{} points, a ring needs at least 3", ring.len()),
                     );
                 }
+            }
+        }
+        Polygons {
+            rings,
+            polygon_ids,
+            values,
+            scale,
+            missing,
+            stroke,
+            stroke_width,
+            ..
+        } => {
+            same_len(p, "polygon_ids", polygon_ids.len(), "rings", rings.len())?;
+            same_len(p, "values", values.len(), "rings", rings.len())?;
+            for (k, polygon) in rings.iter().enumerate() {
+                if polygon.is_empty() {
+                    return err(format!("{p}.rings[{k}]"), "a polygon needs a ring");
+                }
+                for (i, ring) in polygon.iter().enumerate() {
+                    if ring.len() < 3 {
+                        return err(
+                            format!("{p}.rings[{k}][{i}]"),
+                            format!("{} points, a ring needs at least 3", ring.len()),
+                        );
+                    }
+                }
+            }
+            let mut seen = std::collections::HashSet::new();
+            for (k, id) in polygon_ids.iter().enumerate() {
+                if !seen.insert(id.as_str()) {
+                    return err(
+                        format!("{p}.polygon_ids[{k}]"),
+                        format!("duplicate polygon id `{id}` in the element"),
+                    );
+                }
+            }
+            check_scale(&format!("{p}.scale"), scale)?;
+            check_color(format!("{p}.missing"), missing)?;
+            check_color(format!("{p}.stroke"), stroke)?;
+            if !(*stroke_width >= 0.0 && stroke_width.is_finite()) {
+                return err(
+                    format!("{p}.stroke_width"),
+                    "must be a number of pixels, not negative",
+                );
             }
         }
         Text {

@@ -54,7 +54,14 @@
 //!    prepared,
 //! 8. `release(handle)` frees the figure; a handle which is not prepared is ignored.
 //!
-//! `render`, `geometry` and `pick` give 1 for a spec they read and 0 for one they refuse,
+//! A figure whose polygons are coloured by value (the element `polygons`, since 0.52.0) is
+//! recoloured in place, without its spec being drawn again:
+//!
+//! 9. `colors(pointer, len, out)` writes the JSON array of the colours `#rrggbb` of the values
+//!    of the request of the buffer, the JSON of a [`sbmlsim_plot::PolygonValues`] (`scale`,
+//!    `values`, `missing`), the colours the renderer fills the polygons with.
+//!
+//! `render`, `geometry`, `pick` and `colors` give 1 for a spec they read and 0 for one they refuse,
 //! whose message (`path: what is wrong`, as the python package raises it) is the result.
 //!
 //! ```
@@ -122,6 +129,17 @@ pub fn pick_point(spec: &str, x: f64, y: f64, radius: f64) -> Result<String, Str
 /// # Panics
 ///
 /// Panics for a length above `isize::MAX`, which no spec reaches.
+/// The colours of the values of a `polygons` element, given as the JSON text of a
+/// [`sbmlsim_plot::PolygonValues`], as a JSON array of `#rrggbb`.
+///
+/// # Errors
+///
+/// Gives the message of a request which is not read.
+pub fn polygon_colors(request: &str) -> Result<String, String> {
+    let colors = sbmlsim_plot::polygon_colors_json(request).map_err(message_of)?;
+    json_of(&colors)
+}
+
 fn layout(len: usize) -> Layout {
     Layout::from_size_align(len, 1).expect("a layout of bytes")
 }
@@ -258,6 +276,18 @@ pub unsafe extern "C" fn pick(
             out,
         )
     }
+}
+
+/// Gives the JSON array of the colours of the values of the request of the buffer (see
+/// [`polygon_colors`]), as [`render`] gives its SVG.
+///
+/// # Safety
+///
+/// The buffers satisfy the requirements of [`render`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn colors(pointer: *const u8, len: usize, out: *mut usize) -> u32 {
+    // SAFETY: the caller gives the buffers documented on `render`
+    unsafe { answer(spec_of(pointer, len).and_then(polygon_colors), out) }
 }
 
 /// A figure which is prepared: its spec read and its layout planned.

@@ -267,6 +267,31 @@ pub fn color_scale(scale: &ColorScale, values: &[f64]) -> Vec<String> {
     values.iter().map(|v| color_of(scale, *v)).collect()
 }
 
+/// Whether a value has a colour on a scale: it is finite, and positive on a log scale.
+pub(crate) fn has_color(scale: &ColorScale, v: f64) -> bool {
+    v.is_finite() && (!scale.log || v > 0.0)
+}
+
+/// The fills `#rrggbb` of the polygons of a `polygons` element (since 0.52.0), one per value:
+/// the colour of the value on the scale, as [`color_scale`] gives it, or `missing` for a value
+/// without one (a gap, a value which is not finite, a value which is not positive on a log
+/// scale), so a polygon is never drawn black or transparent for want of a value.
+///
+/// The renderer fills the polygons with these colours, and a page recolours a drawn figure
+/// with them (`colors` of `plot.wasm`), so both colour a value alike.
+pub fn polygon_colors(scale: &ColorScale, values: &[f64], missing: &str) -> Vec<String> {
+    values
+        .iter()
+        .map(|v| {
+            if has_color(scale, *v) {
+                color_of(scale, *v)
+            } else {
+                missing.to_string()
+            }
+        })
+        .collect()
+}
+
 /// Whether a dark text reads on a colour `#rrggbb`: the luminance of the colour (Rec. 709
 /// weights of the encoded channels, as the heatmaps of sbmlsim) above 0.45.
 pub(crate) fn dark_text_on(color: &str) -> bool {

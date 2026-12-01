@@ -16,6 +16,7 @@ pub(crate) mod cut;
 pub(crate) mod heatmap;
 pub(crate) mod legend;
 pub(crate) mod marks;
+pub(crate) mod polygons;
 pub(crate) mod rich;
 pub(crate) mod right_axis;
 pub(crate) mod stats_marks;
@@ -911,6 +912,7 @@ fn kind_name(e: &Element) -> &'static str {
         Text { .. } => "text",
         Rule { .. } => "rule",
         Polygon { .. } => "polygon",
+        Polygons { .. } => "polygons",
         Arrow { .. } => "arrow",
         Contour { .. } => "contour",
         Image { .. } => "image",

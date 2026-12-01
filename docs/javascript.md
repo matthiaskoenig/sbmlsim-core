@@ -45,7 +45,7 @@ canvas.onpointermove = (e) => show(figure.pick(e.offsetX, e.offsetY));
 figure.dispose();
 ```
 
-A refused spec raises a `PlotError`. The contract, the classes of the SVG and the measured times are on the page [Figures](plot.md).
+`plot.colors({scale, values, missing})` (since 0.52.0) gives the colours `#rrggbb` the renderer fills the polygons of a `polygons` element with, one per value, `missing` for a value without one. A refused spec raises a `PlotError`. The contract, the classes of the SVG and the measured times are on the page [Figures](plot.md).
 
 `figure.mjs` draws a spec into a container (replacing an SVG already there, e.g. the static figure of a report) and makes it interactive with the DOM alone, also from `file://`:
 
@@ -57,9 +57,15 @@ figure.hidden();   // the hidden legend groups
 figure.selected(); // the selected legend group or null
 figure.update(next); // draws another spec, keeping the hidden and selected groups by their id
 figure.dispose();  // the static figure again, without listeners
+
+container.addEventListener("sbmlsim-pick", (event) => {
+  const { element, polygon, index } = event.detail; // a polygon of a pickable `polygons` element
+});
 ```
 
 A legend entry is a toggle button (a click, Enter or Space; `aria-pressed` says whether its group is shown) which hides every element of its group, and Shift+Enter on it selects its group. A click on a data point or on the line of a curve selects its group and dims the others, a click on it again or Escape (with the focus or the pointer last in the figure) clears the selection, and a tooltip (`role="status"`) reads out the point under the pointer with the units of the axes, once per animation frame, never a point of a hidden group and the selected group first; it is announced (`aria-live="polite"`) when a click shows it and not while the pointer moves; `format(value, unit)` replaces the default text of a value, 4 significant digits and the unit. The state is the classes `sbmlsim-hidden`, `sbmlsim-selected` and `sbmlsim-dimmed` on the `[data-element]` groups of the SVG, styled by a stylesheet the module injects once per document (`#sbmlsim-figure-style`). The inline build has it as `sbmlsimCore.attachFigure`.
+
+A map of polygons coloured by value (the element `polygons`, since 0.52.0) is redrawn without a new layout: `update(next)` of a spec which differs from the drawn one only in the `values` or the `scale` of its `polygons` elements sets the fills of their paths to the colours of `plot.colors`, the colours of the renderer, and keeps the SVG, its layout and its state; any other change, e.g. a colour bar of a new scale, draws the spec again. Measured in headless Chrome on a laptop, a recolouring of the 20 bands of a lobule takes 0.2 ms and of 1000 hexagons 4 ms (median 3.7 ms), against 55 ms and 154 ms for drawing the spec again, so a map in play mode redraws at the 60 frames per second of the display with 20 polygons and at about 50 with 1000. The polygons of a `pickable` element are buttons in their order (`tabindex="0"`, `role="button"`, `aria-label` their id): a click on one, or Enter or Space on the focused one, dispatches the `CustomEvent` `sbmlsim-pick` on the container (it bubbles) with `{element, polygon, index}`, the id of the element, the id of the polygon and its position, and the tooltip reads out its id and its value.
 
 ### Interactive figures
 
@@ -88,7 +94,7 @@ In Python `sbmlsim_core.web.figure_script()` is the script of a report, written 
 |---|---|
 | `hidden()` | the hidden legend groups |
 | `selected()` | the selected legend group or `null` |
-| `update(spec)` | draws another spec, keeping the hidden and selected groups by their id; a refused spec raises a `PlotError` and leaves the figure as it was |
+| `update(spec)` | draws another spec, keeping the hidden and selected groups by their id; a refused spec raises a `PlotError` and leaves the figure as it was; a spec which differs only in the `values` or the `scale` of `polygons` elements recolours their polygons in place (since 0.52.0) |
 | `dispose()` | restores the static figure and removes the listeners |
 
 Its options are `readout`, `select` and `toggle` (each true: the tooltip, the selection by a click and the legend toggles) and `format(value, unit)`. The classes, the attributes and the keyboard are the contract of [Figures](plot.md#semantic-classes-of-the-svg).

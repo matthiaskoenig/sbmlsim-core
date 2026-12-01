@@ -364,6 +364,51 @@ plot.curve(
 
 ![Output figure](images/chart/chart-06.svg)
 
+Since 0.52.0 polygons are coloured by a value each through a colour scale, `plot.polygons(rings, values, ids=...)`, e.g. the zones of a lobule coloured by a readout: polygon `k` has the rings `rings[k]` (a ring inside another one is a hole), the id `ids[k]` and the value `values[k]`, and is filled with the colour a colour bar of the same scale shows for its value. A value which is not finite is a polygon without a value, drawn in `missing` (a light grey by default), never black or transparent. A readout which is the same everywhere, e.g. at the start of a simulation, is a scale of one value (`low` equal to `high`): every polygon takes the middle colour of the part of the map and the colour bar one tick at its middle. The colours come from the values alone, so a page recolours a drawn map without a new layout, and a click on a polygon of a `pickable` element names its id there (see [JavaScript](javascript.md#draw-a-figure)):
+
+```python
+import numpy as np
+
+from sbmlsim_core.chart import Chart, ChartAxis
+
+
+def hexagon(x, y):
+    """The corners of a hexagon of the circumradius 1 around (x, y)."""
+    angles = np.pi / 3 * np.arange(6) + np.pi / 6
+    return np.column_stack([x + np.cos(angles), y + np.sin(angles)])
+
+
+centres = [
+    (column * np.sqrt(3) + row % 2 * np.sqrt(3) / 2, 1.5 * row)
+    for row in range(3)
+    for column in range(4)
+]
+rings = [[hexagon(x, y)] for x, y in centres]
+ids = [f"cell {k + 1}" for k in range(len(rings))]
+atp = np.linspace(0.6, 2.8, len(rings))
+atp[6] = np.nan  # a cell without a value
+
+chart = Chart(width=640, height=280, columns=2)
+bare = dict(label_visible=False, ticks_visible=False, line_visible=False)
+for column, (title, values) in enumerate(
+    [("ATP", atp), ("ATP at the start", np.full(len(rings), 2.5))]
+):
+    plot = chart.plot(
+        title=title,
+        column=column,
+        x=ChartAxis(min=-1.2, max=6.7, **bare),
+        y=ChartAxis(min=-1.2, max=4.2, **bare),
+        aspect="equal",
+    )
+    low, high = np.nanmin(values), np.nanmax(values)
+    plot.polygons(
+        rings, values, ids=ids, low=low, high=high, stroke="white", stroke_width=1
+    )
+    plot.colorbar("viridis", low, high, label="ATP [mM]")
+```
+
+![Output figure](images/chart/chart-07.svg)
+
 A chart shows itself in a notebook, where its SVG is the last expression of a cell. The SVG is the default format of the package, the PNG takes a `dpi` (the resolution is stored in the PNG), and the JSON is the spec of the contract `figure/1`, `chart.spec()` as a dictionary, which `sbmlsim_core.render_svg` and the renderer of the JavaScript host draw again. A value which is not finite is a gap in a curve, `null` in the JSON.
 
 

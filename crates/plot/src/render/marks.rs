@@ -765,6 +765,29 @@ pub(crate) fn build(
             ElementKind::Polygon { paths } => {
                 stats_marks::polygon_layers(&mut layers, index, paths, style, color, (xa, ya))?;
             }
+            ElementKind::Polygons {
+                rings,
+                polygon_ids,
+                values,
+                scale,
+                missing,
+                stroke,
+                stroke_width,
+                ..
+            } => {
+                let px = Pixels::new((xa, ya), panel);
+                let data = super::polygons::Polygons {
+                    rings,
+                    ids: polygon_ids,
+                    values,
+                    scale,
+                    missing: missing.as_deref(),
+                    stroke: stroke.as_deref(),
+                    stroke_width: *stroke_width,
+                };
+                let raw = super::polygons::polygons_svg(&data, style, &px);
+                raw_layer(&mut layers, index, raw, (xa, ya))?;
+            }
             ElementKind::Heatmap {
                 rows,
                 columns,
@@ -1071,6 +1094,12 @@ pub(crate) fn extent(e: &Element, out: &mut Extent, ends: Option<(XEnds, bool)>)
                 ys.push(*y);
             }
         }
+        ElementKind::Polygons { rings, .. } => {
+            for [x, y] in rings.iter().flatten().flatten() {
+                xs.push(*x);
+                ys.push(*y);
+            }
+        }
     }
 }
 
@@ -1196,6 +1225,14 @@ fn cut_extent(e: &Element, out: &mut Extent, ends: XEnds, log_y: bool) -> bool {
                 }
             }
         }
+        ElementKind::Polygons { rings, .. } => {
+            for [x, y] in rings.iter().flatten().flatten() {
+                if ends.holds(*x) {
+                    out.xs.push(*x);
+                    out.ys.push(*y);
+                }
+            }
+        }
         // a rule spans its axis (a horizontal one has no x, a vertical one no y); a horizontal
         // bar, a box, a violin, a histogram and a heatmap take their extent as without the
         // ends, the panel cuts what is beyond them
@@ -1205,8 +1242,8 @@ fn cut_extent(e: &Element, out: &mut Extent, ends: XEnds, log_y: bool) -> bool {
 }
 
 /// Whether an element without a colour of its own takes the next colour of the cycle; a rule,
-/// a text and an arrow are drawn in the text colour instead, and an image has its own colours
-/// (since 0.34.0).
+/// a text and an arrow are drawn in the text colour instead, and an image (since 0.34.0) and
+/// polygons coloured by value (since 0.52.0) have their own colours.
 pub(crate) fn cycled(e: &Element) -> bool {
     !matches!(
         e.kind,
@@ -1214,6 +1251,7 @@ pub(crate) fn cycled(e: &Element) -> bool {
             | ElementKind::Text { .. }
             | ElementKind::Arrow { .. }
             | ElementKind::Image { .. }
+            | ElementKind::Polygons { .. }
     )
 }
 

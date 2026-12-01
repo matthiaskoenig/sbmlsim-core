@@ -11,7 +11,7 @@ use std::slice;
 
 use sbmlsim_plot::{Geometry, Pick, parse};
 use sbmlsim_plot_wasm::{
-    allocate, deallocate, geometry, geometry_prepared, pick, pick_prepared, prepare,
+    allocate, colors, deallocate, geometry, geometry_prepared, pick, pick_prepared, prepare,
     prepared_count, release, render, render_prepared,
 };
 
@@ -297,4 +297,53 @@ fn prepare_refuses_and_release_frees() {
     release(second);
     release(third);
     assert_eq!(prepared_count(), before);
+}
+
+/// The colours of the values of a `polygons` element (since 0.52.0) are the fills the renderer
+/// draws: a page recolours a drawn figure with them. A gap is `missing`, a scale of one value
+/// its middle colour, and a request which is wrong is refused with the path of its field.
+#[test]
+fn colors_are_the_fills_of_the_renderer() {
+    let (_, spec) = fixtures()
+        .into_iter()
+        .find(|(name, _)| name == "v052")
+        .expect("the fixture v052");
+    let figure: serde_json::Value = serde_json::from_str(&spec).unwrap();
+    let element = &figure["plots"][0]["elements"][0];
+    let request = serde_json::json!({
+        "scale": element["scale"],
+        "values": element["values"],
+        "missing": element["missing"],
+    });
+    // SAFETY: `call` gives the buffers the interface documents
+    let (status, json) = call(&request.to_string(), |p, n, out| unsafe {
+        colors(p, n, out)
+    });
+    assert_eq!(status, 1, "{json}");
+    let answered: Vec<String> = serde_json::from_str(&json).unwrap();
+    let svg = sbmlsim_plot::render_svg(&parse(&spec).unwrap());
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawn: Vec<&str> = doc
+        .descendants()
+        .filter(|n| n.attribute("data-index").is_some())
+        .take(answered.len())
+        .map(|n| n.attribute("fill").unwrap())
+        .collect();
+    assert_eq!(answered, drawn);
+    assert!(answered.contains(&"#f0f0f0".to_string()), "the gap");
+
+    let refused =
+        serde_json::json!({"scale": {"name": "viridis", "low": 2, "high": 1}, "values": [1]});
+    // SAFETY: as above
+    let (status, message) = call(&refused.to_string(), |p, n, out| unsafe {
+        colors(p, n, out)
+    });
+    assert_eq!(status, 0);
+    assert!(message.starts_with("scale.high: "), "{message}");
+    // SAFETY: as above
+    let (status, message) = call(r#"{"values": [1]}"#, |p, n, out| unsafe {
+        colors(p, n, out)
+    });
+    assert_eq!(status, 0);
+    assert!(message.contains("scale"), "{message}");
 }

@@ -417,7 +417,7 @@ pub(crate) fn raw_marks(e: &Element) -> bool {
 }
 
 /// Writes the `d` of the runs of finite pixels of a line.
-fn runs_d(out: &mut String, points: &[(f64, f64)], close: bool) {
+pub(crate) fn runs_d(out: &mut String, points: &[(f64, f64)], close: bool) {
     let mut open = false;
     for p in points {
         if !(p.0.is_finite() && p.1.is_finite()) {

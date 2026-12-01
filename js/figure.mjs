@@ -23,6 +23,13 @@
 // - The read-out is a tooltip (`role="status"`) in the container with the point the pointer is
 //   near: its label, its values with the units of the axes. A hidden group is never read out
 //   and the selected group is preferred over a nearer point of another one.
+// - The polygons of a `polygons` element which is `pickable` are buttons in their order: a click
+//   on one, or Enter or Space on the focused one, dispatches `sbmlsim-pick` on the container,
+//   `{detail: {element, polygon, index}}` with the id of the element, the id of the polygon and
+//   its position.
+// - `update(next)` of a spec which differs from the drawn one only in the `values` or the
+//   `scale` of its `polygons` elements recolours their polygons in place, with the colours of
+//   the renderer (`plot.colors`), without a new layout; any other change draws the spec again.
 //
 // The renderer picks the nearest point of every element (`PreparedFigure.pick`); the filters of
 // the read-out pick, per plot, on a figure of the elements they keep in that plot, whose axes are
@@ -49,6 +56,10 @@ const STYLE = [
   '.sbmlsim-legend-entry[aria-pressed="false"]{opacity:.4}',
   ".sbmlsim-legend-entry[role=button]:focus{outline:none}",
   ".sbmlsim-legend-entry[role=button]:focus-visible{outline:2px solid #0969da;outline-offset:1px}",
+  "[data-polygon][role=button]{cursor:pointer}",
+  "[data-polygon][role=button]:focus{outline:none}",
+  // the outline of the box of a polygon would frame its neighbours too: its own edge is drawn
+  "[data-polygon][role=button]:focus-visible{stroke:#0969da;stroke-width:2.5px;stroke-linejoin:round}",
   `.${TOOLTIP}{position:absolute;z-index:10;pointer-events:none;max-width:24em;padding:4px 8px;` +
     "background:#ffffff;color:#1b1f24;border:1px solid #d0d7de;border-radius:4px;" +
     "box-shadow:0 1px 4px rgba(27,31,36,.15);" +
@@ -58,6 +69,62 @@ const STYLE = [
   `.${TOOLTIP}-label{font-weight:600}`,
   `.${TOOLTIP}-name{color:#57606a}`,
 ].join("\n");
+
+/** The event a pick of a polygon dispatches on the container. */
+export const PICK_EVENT = "sbmlsim-pick";
+
+/** The fields of a `polygons` element `update` recolours in place. */
+const RECOLOURED = new Set(["values", "scale"]);
+
+/** Whether two values of a spec are the same JSON: objects key by key, arrays item by item. */
+function sameJson(a, b) {
+  if (a === b) return true;
+  if (typeof a === "number" && typeof b === "number") return Number.isNaN(a) && Number.isNaN(b);
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
+}
+
+/** Whether two objects are the same JSON but for the keys `skip` holds. */
+function sameBut(a, b, skip) {
+  const keys = (object) => Object.keys(object).filter((key) => !skip.has(key));
+  const ka = keys(a);
+  if (ka.length !== keys(b).length) return false;
+  return ka.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
+}
+
+/**
+ * The `polygons` elements of `next` whose `values` or `scale` differ from those of `current`,
+ * when that is all which differs between the two specs; `null` when anything else differs, so
+ * the spec is drawn again.
+ */
+function recolouredElements(current, next) {
+  const plots = new Set(["plots"]);
+  const elements = new Set(["elements"]);
+  if (!Array.isArray(current?.plots) || !Array.isArray(next?.plots)) return null;
+  if (!sameBut(current, next, plots) || current.plots.length !== next.plots.length) return null;
+  const changed = [];
+  for (let p = 0; p < next.plots.length; p += 1) {
+    const [a, b] = [current.plots[p], next.plots[p]];
+    if (!sameBut(a, b, elements)) return null;
+    const [ea, eb] = [a.elements ?? [], b.elements ?? []];
+    if (ea.length !== eb.length) return null;
+    for (let e = 0; e < eb.length; e += 1) {
+      const [x, y] = [ea[e], eb[e]];
+      if (x === y) continue;
+      if (x?.kind === "polygons" && y?.kind === "polygons") {
+        // values of another length are refused by the renderer, which a new drawing reports
+        if (!sameBut(x, y, RECOLOURED) || y.values?.length !== y.rings?.length) return null;
+        if (!sameJson(x.values, y.values) || !sameJson(x.scale, y.scale)) changed.push(y);
+      } else if (!sameJson(x, y)) {
+        return null;
+      }
+    }
+  }
+  return changed;
+}
 
 /** The pixels between the pointer and the tooltip. */
 const OFFSET = 12;
@@ -278,6 +345,14 @@ function readoutLines(hit, plot, element, format) {
         lines.push([label, format(values.value)]);
       }
       break;
+    case "polygons": {
+      // the value of the spec drawn now, which a recolouring updates
+      const value = element.values?.[hit.index];
+      const bar = plot.colorbar ?? plot.colorbars?.[0];
+      const label = bar?.label ? oneLine(bar.label) : "value";
+      lines.push([label, typeof value === "number" && Number.isFinite(value) ? format(value) : "no value"]);
+      break;
+    }
     case "rule": {
       const axis = element.orientation === "vertical" ? xAxis : yAxis;
       lines.push([name(axis, "value"), format(values.value, axis.unit)]);
@@ -340,14 +415,55 @@ export class FigureHandle {
 
   /**
    * Draws a new spec into the container, keeping the hidden and the selected groups by their
-   * legend id (a group the new spec lacks is dropped).
+   * legend id (a group the new spec lacks is dropped). A spec which differs from the drawn one
+   * only in the `values` or the `scale` of `polygons` elements recolours their polygons in
+   * place, without a new layout, as a map does in play mode.
    *
    * @param {object|string} spec a `figure/1` spec
    * @throws {PlotError} for a spec which is refused, which leaves the figure as it was
    */
   update(spec) {
     if (this.#disposed) throw new Error("the figure is disposed");
-    this.#render(spec);
+    const parsed = typeof spec === "string" ? JSON.parse(spec) : spec;
+    if (this.#recolour(parsed)) return;
+    this.#render(parsed);
+  }
+
+  /**
+   * Recolours the polygons of `next` in place when it differs from the drawn spec only in the
+   * `values` or the `scale` of `polygons` elements; false when it differs otherwise, or the
+   * renderer refuses a new scale (the spec is then drawn again, which reports it).
+   */
+  #recolour(next) {
+    if (!this.#svg || !this.#spec) return false;
+    const changed = recolouredElements(this.#spec, next);
+    if (changed === null) return false;
+    let fills;
+    try {
+      fills = changed.map((element) =>
+        this.#plot.colors({ scale: element.scale, values: element.values, ...(element.missing ? { missing: element.missing } : {}) }),
+      );
+    } catch {
+      return false;
+    }
+    const groups = new Map();
+    for (const node of this.#svg.querySelectorAll(".sbmlsim-polygons[data-element]")) {
+      groups.set(node.getAttribute("data-element"), node);
+    }
+    changed.forEach((element, k) => {
+      const own = !element.stroke && (element.stroke_width ?? 0) > 0;
+      for (const path of groups.get(element.id)?.querySelectorAll("[data-index]") ?? []) {
+        const fill = fills[k][Number(path.getAttribute("data-index"))];
+        if (fill === undefined) continue;
+        path.setAttribute("fill", fill);
+        if (own) path.setAttribute("stroke", fill);
+      }
+    });
+    this.#spec = next;
+    for (const plot of next.plots ?? []) {
+      for (const element of plot.elements ?? []) this.#elements.set(element.id, { plot, element });
+    }
+    return true;
   }
 
   /**
@@ -388,6 +504,7 @@ export class FigureHandle {
     for (const entry of this.#entries()) {
       for (const name of ["tabindex", "role", "aria-pressed"]) entry.removeAttribute(name);
     }
+    this.#pickable(false);
     if (this.#options.toggle && this.#svg) {
       if (this.#role === null) this.#svg.removeAttribute("role");
       else this.#svg.setAttribute("role", this.#role);
@@ -444,9 +561,54 @@ export class FigureHandle {
         entry.setAttribute("role", "button");
       }
     }
+    this.#pickable(true);
     this.#apply();
     this.#hideTooltip();
     this.#prefetch();
+  }
+
+  /**
+   * The polygons of the pickable `polygons` elements of the drawn figure: `[path, element]`
+   * pairs, in the order of the elements and of their polygons.
+   */
+  #polygons() {
+    if (!this.#svg) return [];
+    const out = [];
+    for (const node of this.#svg.querySelectorAll(".sbmlsim-polygons[data-element]")) {
+      const element = this.#elements.get(node.getAttribute("data-element"))?.element;
+      if (element?.kind !== "polygons" || !element.pickable) continue;
+      for (const path of node.querySelectorAll("[data-polygon]")) out.push([path, element]);
+    }
+    return out;
+  }
+
+  /** Makes the polygons of the pickable elements buttons (`on`), or plain paths again. */
+  #pickable(on) {
+    for (const [path] of this.#polygons()) {
+      if (on) {
+        path.setAttribute("tabindex", "0");
+        path.setAttribute("role", "button");
+        path.setAttribute("aria-label", path.getAttribute("data-polygon"));
+      } else {
+        for (const name of ["tabindex", "role", "aria-label"]) path.removeAttribute(name);
+      }
+    }
+  }
+
+  /** The polygon of a pickable element an event is on, `null` when it is on none. */
+  #polygonOf(event) {
+    const path = event.target?.closest?.("[data-polygon]");
+    if (!path || !this.#svg?.contains(path)) return null;
+    const id = path.closest("[data-element]")?.getAttribute("data-element");
+    const element = this.#elements.get(id)?.element;
+    if (element?.kind !== "polygons" || !element.pickable) return null;
+    return { element: id, polygon: path.getAttribute("data-polygon"), index: Number(path.getAttribute("data-index")) };
+  }
+
+  /** Dispatches the pick of a polygon on the container. */
+  #pickPolygon(detail) {
+    const Event = this.#document.defaultView?.CustomEvent ?? globalThis.CustomEvent;
+    this.#container.dispatchEvent(new Event(PICK_EVENT, { detail, bubbles: true }));
   }
 
   /** The legend entries of the drawn figure. */
@@ -480,8 +642,9 @@ export class FigureHandle {
   /** Wires the events of the container and the Escape of the document. */
   #listen() {
     const { toggle, select, readout } = this.#options;
-    if (toggle || select) this.#on(this.#container, "click", (event) => this.#click(event));
-    if (toggle) this.#on(this.#container, "keydown", (event) => this.#key(event));
+    // the polygons of a pickable element are picked whatever the options are
+    this.#on(this.#container, "click", (event) => this.#click(event));
+    this.#on(this.#container, "keydown", (event) => this.#key(event));
     if (select) this.#on(this.#document, "keydown", (event) => this.#escape(event));
     if (readout || select) {
       this.#on(this.#container, "pointermove", (event) => this.#move(event));
@@ -500,6 +663,8 @@ export class FigureHandle {
    * of the SVG) selects its group, and the read-out of the point is announced.
    */
   #click(event) {
+    const polygon = this.#polygonOf(event);
+    if (polygon) this.#pickPolygon(polygon);
     const entry = this.#entryOf(event);
     if (entry) {
       if (this.#options.toggle) this.#toggle(entry.getAttribute("data-legend"));
@@ -527,7 +692,13 @@ export class FigureHandle {
    */
   #key(event) {
     if (event.key !== "Enter" && event.key !== " " && event.key !== "Spacebar") return;
-    const entry = this.#entryOf(event);
+    const polygon = this.#polygonOf(event);
+    if (polygon) {
+      event.preventDefault();
+      this.#pickPolygon(polygon);
+      return;
+    }
+    const entry = this.#options.toggle ? this.#entryOf(event) : null;
     if (!entry) return;
     event.preventDefault();
     const group = entry.getAttribute("data-legend");

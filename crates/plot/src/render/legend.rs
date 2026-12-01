@@ -638,6 +638,11 @@ fn swatch(kind: &ElementKind, style: &Style, color: &str, fonts: &Fonts) -> Stri
             filled(&mut out, (&fill, opacity), edge.as_ref(), fonts);
         }
         ElementKind::Heatmap { .. } => filled(&mut out, (color, style.opacity), None, fonts),
+        // the colour of the middle of the scale, as a polygon of the middle value is drawn
+        ElementKind::Polygons { scale, .. } => {
+            let middle = crate::colors::color_at(scale, 0.5 * (scale.start + scale.end));
+            filled(&mut out, (&middle, style.opacity), None, fonts);
+        }
         ElementKind::Rule { .. } => {
             if let Some(s) = Stroke::of_line(style, color) {
                 line(&mut out, &s);
