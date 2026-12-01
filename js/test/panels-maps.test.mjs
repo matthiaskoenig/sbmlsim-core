@@ -124,7 +124,7 @@ test("a live figure answers every bound element of the steps of its simulations 
   const answer = bundle.answers[""].figures.flow_figure;
   const { status, body } = await run("figures", "flow_figure", { values: { o2_in: 0.3 } });
   assert.equal(status, 200);
-  assert.equal(body.contract, "livefigure/1");
+  assert.equal(body.contract, "livefigure/2");
   assert.deepEqual(body.status, { ok: true, simulations: 3, failed: [] });
   assert.deepEqual(Object.keys(body.elements).sort(), answer.declaration.bindings.map((one) => one.element).sort());
   for (const binding of answer.declaration.bindings) {

@@ -11,7 +11,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 
-import { createPanelEndpoint } from "../panels.mjs";
+import { createPanelEndpoint, lastRowAt } from "../panels.mjs";
 import { equilibriumBundle, fileFetch, nodeWorker, runtimeUrls } from "./helpers.mjs";
 
 const BASE = "local:equilibrium";
@@ -190,4 +190,45 @@ test("a bundle of panelbundle/2 is refused", async () => {
   const { status, body } = await run("panels/equilibrium/simulate", { values: {} }, old);
   assert.equal(status, 500);
   assert.match(body.detail, /of the contract panelbundle\/2, not panelbundle\/3/);
+});
+
+test("a curve of points answers what the service answers", async () => {
+  const body = await sameFigure("figures/renal/simulate", { values: {} });
+  assert.equal(body.contract, "livefigure/2");
+  for (const element of Object.values(body.elements)) {
+    assert.equal(element.simulation, null);
+    assert.equal(element.x.length, 4);
+    assert.equal(element.y.length, 4);
+  }
+});
+
+test("a point reads the last row of its time", () => {
+  // a change at 120 is two rows of the time 120, the state before it and the one after it
+  assert.equal(lastRowAt([0, 60, 120, 120, 180], 120), 3);
+  assert.equal(lastRowAt([0, 60, 120, 180], 120), 2);
+  assert.equal(lastRowAt([0, 60, 120, 180], 100), -1);
+});
+
+test("a point without a row of its time is null", async () => {
+  const data = structuredClone(bundle);
+  for (const binding of data.answers[""].figures.renal.declaration.bindings) binding.at = 333;
+  const fake = createPanelEndpoint({
+    bundle: pathToFileURL(file),
+    fetch: async (url) => (String(url).endsWith("bundle.json") ? new Response(JSON.stringify(data)) : fileFetch(url)),
+    pool: {
+      hasModel: () => true,
+      addModel: async () => {},
+      simulate: async () => ({ columns: ["time", "U", "[C]", "[X]", "f_renal"], nRows: 2, values: [0, 1, 2, 3, 4, 720, 1, 2, 3, 4] }),
+    },
+  });
+  const { status, body } = await run("figures/renal/simulate", { values: {} }, fake);
+  assert.equal(status, 200);
+  assert.deepStrictEqual(body.elements.e0.x, [null, null, null, null]);
+  assert.deepStrictEqual(body.elements.e0.y, [null, null, null, null]);
+});
+
+test("a steps grid is refused before the bounds of the values, as the service checks", async () => {
+  const { status, body } = await run("panels/equilibrium/simulate", { values: { f_renal: 99 }, grid: { f_renal: 2 } });
+  assert.equal(status, 422);
+  assert.match(body.detail, /outputs the steps of the integrator/);
 });

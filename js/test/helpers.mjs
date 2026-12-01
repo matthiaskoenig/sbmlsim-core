@@ -209,8 +209,8 @@ let lobuleBundlePath = null;
 /**
  * The bundle of the map panel and the live figure of the toy lobule of sbmlsim
  * (`fixtures/lobule-bundle`, written by `scripts/panel_fixture.py` of sbmlsim from
- * `examples.panels.lobule:PROJECT`, with the answers of the service in `service-answers.json`), copied into a temporary directory with its model compiled by the command line;
- * gives the path of its `bundle.json`.
+ * `examples.panels.lobule:PROJECT`, with the answers of the service in `service-answers.json`),
+ * copied into a temporary directory with its model compiled by the command line; gives the path of its `bundle.json`.
  */
 export function lobuleBundle() {
   if (lobuleBundlePath) return lobuleBundlePath;
