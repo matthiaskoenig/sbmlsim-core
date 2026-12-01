@@ -51,8 +51,8 @@ function withDosing(bundle) {
   );
   const run = structuredClone(amount.run);
   run.x = Array.from({ length: 7 }, (_, i) => i * 5);
-  run.knobs.pulse = { target: "A", factor: 1, parameter: null, unit: null };
-  run.knobs.every = { target: null, factor: null, parameter: null, unit: "min" };
+  run.knobs.pulse = { target: "A", factor: 1, offset: 0, parameter: null, unit: null };
+  run.knobs.every = { target: null, factor: null, offset: null, parameter: null, unit: "min" };
   run.dosing = [
     { target: "A", dose: "pulse", interval: "every", interval_factor: 1, duration: null, duration_factor: null },
   ];

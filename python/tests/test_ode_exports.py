@@ -99,6 +99,17 @@ def test_generation_does_not_import_legacy_generator() -> None:
     assert "sbmlode" not in sys.modules
 
 
+@pytest.mark.parametrize(
+    "name", ["FORMATS", "Format", "render", "write", "render_template"]
+)
+def test_the_spellings_of_the_former_export_namespace_are_gone(name: str) -> None:
+    """The module has `ODE_FORMATS`, `OdeFormat` and the methods of `OdeSystem` only."""
+    from sbmlsim_core import ode
+
+    with pytest.raises(AttributeError):
+        getattr(ode, name)
+
+
 def _comp(model: str, external: str = "") -> bytes:
     return (
         '<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" '

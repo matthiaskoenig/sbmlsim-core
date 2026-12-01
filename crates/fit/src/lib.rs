@@ -96,10 +96,10 @@ pub use problem::{
 };
 pub use reduction::{
     FormulaArgument, FormulaReduction, HostReduction, Interpolation, MIN_PADDED_LENGTH, PK_STEP,
-    PkReduction, REDUCTIONS, Reduction,
+    PkReduction, Reduction,
 };
 pub use request::{
-    ConditionRequest, CorrelationRequest, CurveRequest, DerivedRequest, DimensionRequest, FIELDS,
+    ConditionRequest, CorrelationRequest, CurveRequest, DerivedRequest, DimensionRequest,
     FIT_CONTRACT, FitRequest, Identifiability, LikelihoodRequest, ParameterRequest, PinnedRequest,
     PriorRequest, TermRequest,
 };

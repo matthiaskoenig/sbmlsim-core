@@ -631,14 +631,19 @@ function changesOf(run, state) {
 
 /**
  * The value a knob sets its target to, in the unit of the target: its value times its `factor`
- * plus its `offset`, which is 0 (or absent, a bundle of sbmlsim before 0.60.1) but for a knob of a
- * temperature in a unit with an offset, e.g. a knob in °C of a temperature the model holds in
- * kelvin (37 °C is 310.15); a knob of a temperature the model holds as the reading on the Celsius
- * scale (`delta_degC`) has the offset 0, as sbmlsim converts it. A knob without an offset sets its
- * value times its factor alone, so its value is the one of a bundle without the field, to the bit.
+ * plus its `offset`, which is 0 but for a knob of a temperature in a unit with an offset, e.g. a
+ * knob in °C of a temperature the model holds in kelvin (37 °C is 310.15); a knob of a temperature
+ * the model holds as the reading on the Celsius scale (`delta_degC`) has the offset 0, as sbmlsim
+ * converts it. A knob of the offset 0 sets its value times its factor alone, to the bit. Every
+ * knob of a target of a bundle carries its offset; a knob without one, of a bundle of sbmlsim
+ * before 0.60.1, is refused: export the bundle again.
  */
-export function knobValue(spec, value) {
-  const offset = spec.offset ?? 0;
+export function knobValue(spec, value, id = "") {
+  const offset = spec.offset;
+  if (typeof offset !== "number") {
+    const knob = id === "" ? "the knob" : `the knob ${id}`;
+    throw new Error(`${knob} has no offset, a bundle of sbmlsim before 0.60.1: export the bundle again`);
+  }
   return offset === 0 ? value * spec.factor : value * spec.factor + offset;
 }
 
@@ -652,7 +657,7 @@ function preinitOf(run, knobs, state, id) {
   for (const knob of knobs) {
     const spec = run.knobs?.[knob.id];
     if (!spec) throw new Error(`the run of ${id} has no knob ${knob.id}`);
-    if (spec.target !== null && spec.target !== undefined) preinit.set(spec.target, knobValue(spec, state[knob.id]));
+    if (spec.target !== null && spec.target !== undefined) preinit.set(spec.target, knobValue(spec, state[knob.id], knob.id));
     if (spec.parameter !== null && spec.parameter !== undefined) preinit.set(spec.parameter, state[knob.id]);
   }
   return [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));

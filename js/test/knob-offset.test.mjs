@@ -1,7 +1,8 @@
-// A knob of a temperature in a unit with an offset (`run.knobs[id].offset` of a bundle of
-// sbmlsim 0.60.1): the value it sets its target to is its value times its factor plus its offset,
-// as the service of sbmlsim converts it (37 °C on a temperature in kelvin is 310.15), and a knob
-// without an offset sets its value times its factor alone, as a bundle without the field does.
+// A knob of a temperature in a unit with an offset (`run.knobs[id].offset` of a bundle): the value
+// it sets its target to is its value times its factor plus its offset, as the service of sbmlsim
+// converts it (37 °C on a temperature in kelvin is 310.15), a knob of the offset 0 sets its value
+// times its factor alone, and a knob without the field, of a bundle of sbmlsim before 0.60.1, is
+// refused.
 //
 // The panel `amount` of the bundle of the tests is run with the recipe of its knob `dose` given
 // an offset; the requests the endpoint sends to the pool are recorded.
@@ -69,10 +70,14 @@ test("the value of a knob is its value times its factor plus its offset", () => 
   assert.equal(knobValue({ factor: 1, offset: 0 }, 37), 37);
   // 98.6 °F on the reading on the Celsius scale, as sbmlsim computes it
   assert.equal(knobValue({ factor: 5 / 9, offset: -160 / 9 }, 98.6), 98.6 * (5 / 9) + -160 / 9);
-  // a bundle before the offset, and a knob without one: the value times the factor, to the bit
-  assert.equal(knobValue({ factor: 0.1 }, 3), 3 * 0.1);
+  // a knob of the offset 0: the value times the factor, to the bit
   assert.equal(knobValue({ factor: 0.1, offset: 0 }, 3), 3 * 0.1);
   assert.ok(Object.is(knobValue({ factor: 1, offset: 0 }, -0), -0));
+});
+
+test("a knob without an offset, of a bundle of sbmlsim before 0.60.1, is refused", () => {
+  assert.throws(() => knobValue({ factor: 0.1 }, 3), /no offset.*export the bundle again/);
+  assert.throws(() => knobValue({ factor: 0.1, offset: null }, 3), /no offset/);
 });
 
 test("a request sets the target of a knob with an offset", async () => {

@@ -28,36 +28,6 @@ fn is_auto(choice: &JacobianChoice) -> bool {
 /// The contract of a fit: the version of the schema of a request and of its answer.
 pub const FIT_CONTRACT: &str = "fit/1";
 
-/// The additive fields of `fit/1` this build reads (since 0.35.0) which a release before
-/// them would not refuse, or would refuse with an error a host cannot tell from another: a
-/// host reads them before it sends such a field, as it reads [`crate::REDUCTIONS`] before it
-/// sends a reduction.
-///
-/// - `"curve.dimension"`: a curve over the points of a dimension of a scan, which
-///   interpolates between their conditions ([`CurveRequest::dimension`]);
-/// - `"condition.pinned"`: a parameter whose target a condition holds at a value of its own
-///   ([`ConditionRequest::pinned`]);
-/// - `"curve.baseline"`: a curve whose residuals subtract the first prediction of the curve
-///   from every one, the residuals to a baseline of sbmlsim ([`CurveRequest::baseline`]);
-/// - `"derived.expression"`: a derived value of a condition which is no linear form of the
-///   parameters, an expression of them ([`DerivedRequest::expression`]);
-/// - `"loss"`: the loss of the residuals of a least squares fit, which a release before
-///   would not apply, fitting the residuals as they are ([`FitRequest::loss`]);
-/// - `"condition.derive"`: the targets of a condition whose values a function of the host
-///   derives from the parameters at every evaluation ([`ConditionRequest::derive`]);
-/// - `"reduction.skip"`: the rows a reduction to one value skips, of a curve
-///   ([`CurveRequest::skip`]) and of an argument of a formula
-///   ([`crate::FormulaArgument::skip`]).
-pub const FIELDS: &[&str] = &[
-    "curve.dimension",
-    "condition.pinned",
-    "curve.baseline",
-    "derived.expression",
-    "loss",
-    "condition.derive",
-    "reduction.skip",
-];
-
 /// The weight of a curve which does not give one.
 fn one() -> f64 {
     1.0
@@ -113,11 +83,8 @@ pub struct FitRequest {
     /// `loss_function` (`"soft_l1"`, `"cauchy"`, `"arctan"`): every residual of a curve is
     /// `sign(r) * sqrt(rho(r^2))` of the residual `r` before the loss, with the `rho` of scipy,
     /// so the cost of the fit is `0.5 * sum(rho(r^2))`, the residuals and the jacobian a fit
-    /// answers are the ones through the loss, and the rows of the priors have none (since
-    /// 0.48.0, which [`FIELDS`] names as `"loss"`: the `FitRequest` of a release before denies
-    /// no unknown field, so it would fit the residuals without the loss, and a host sends the
-    /// field only to a build which names `"loss"` in [`FIELDS`]). None, or `"linear"`, is the
-    /// residuals as they are. The robust loss of the
+    /// answers are the ones through the loss, and the rows of the priors have none. None, or
+    /// `"linear"`, is the residuals as they are. The robust loss of the
     /// optimizer, scipy's `loss` with its `f_scale`, is [`Settings::loss`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loss: Option<String>,
@@ -345,10 +312,7 @@ pub struct ConditionRequest {
     /// jacobian of the curves of the condition is zero. A derived value of the condition
     /// reads the value of the parameter and not the pin.
     ///
-    /// Absent, which is every request written before the field existed, there are none. A
-    /// release before 0.35.0 does not deny the field and would set the parameter over the value
-    /// of the condition, so a host sends it only to a build which names `"condition.pinned"`
-    /// in [`crate::FIELDS`].
+    /// Absent, there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned: Option<Vec<PinnedRequest>>,
     /// The targets of the condition whose values a function of the host derives from the
@@ -361,10 +325,7 @@ pub struct ConditionRequest {
     /// condition. The values are the host's, so the jacobian of such a fit is the one of the
     /// finite differences and a request of the sensitivities is refused.
     ///
-    /// Absent, which is every request written before the field existed, there are none. A
-    /// release before 0.48.0 does not deny the field and would simulate the condition without
-    /// them, so a host sends it only to a build which names `"condition.derive"` in
-    /// [`crate::FIELDS`].
+    /// Absent, there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derive: Option<Vec<String>>,
 }
@@ -403,9 +364,7 @@ pub struct DerivedRequest {
     /// written at the values the optimizer is at and added to the linear form; the value is the
     /// expression alone when the linear form has no term and the constant zero.
     ///
-    /// Absent, there is none. A release before the field does not deny it and would set the
-    /// linear form alone, so a host sends it only to a build which names
-    /// `"derived.expression"` in [`crate::FIELDS`].
+    /// Absent, there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expression: Option<crate::Expression>,
 }
@@ -519,10 +478,7 @@ pub struct CurveRequest {
     /// dimension names no `condition` and carries no `noise_column`, which is a value of one
     /// condition.
     ///
-    /// Absent, which is every request written before the field existed, the curve reads its
-    /// `condition`. A release before 0.35.0 requires the `condition` of a curve and refuses
-    /// such a request; a host sends it to a build which names `"curve.dimension"` in
-    /// [`crate::FIELDS`].
+    /// Absent, the curve reads its `condition`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dimension: Option<DimensionRequest>,
     /// Whether the residuals of the curve are the ones to its baseline: the prediction of the
@@ -533,10 +489,7 @@ pub struct CurveRequest {
     /// A curve of a likelihood, whose noise model is the one of the measurement and not of a
     /// difference, and a curve over a dimension carry none.
     ///
-    /// `false`, which is what an absent field is, is every request written before the field
-    /// existed; a release before it does not deny the field and would compare the column
-    /// itself, so a host sends it only to a build which names `"curve.baseline"` in
-    /// [`crate::FIELDS`].
+    /// `false`, which is what an absent field is, compares the column itself.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub baseline: bool,
     /// The times of the simulation of the condition (without the `time_shift` of the
@@ -550,9 +503,7 @@ pub struct CurveRequest {
     /// curve of no reduction, of a `PK` analysis of the doses of a column, of a formula (whose
     /// arguments carry their own) or of the host is refused with one.
     ///
-    /// Empty, which is what an absent field is, the reduction reads every row. A release
-    /// before it does not deny the field and would reduce every row, so a host sends it only
-    /// to a build which names `"reduction.skip"` in [`crate::FIELDS`].
+    /// Empty, which is what an absent field is, the reduction reads every row.
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "numbers::many")]
     pub skip: Vec<f64>,
 }
