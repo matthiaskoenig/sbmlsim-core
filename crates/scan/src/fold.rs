@@ -87,6 +87,8 @@ pub(crate) struct Fold {
     /// discontinuities of its math starts with: the one the segment before it reported at its
     /// end. A segment from the start of the plan starts with the state at the start of the
     /// simulation ([`RootGuardState::fresh`]), as the request of the plan from its start does.
+    /// The planner sends the field to an engine of its own release, which reads it; a host
+    /// whose output drops the state ends the chain ([`Fold::take`]).
     guard: Option<RootGuardState>,
 }
 
