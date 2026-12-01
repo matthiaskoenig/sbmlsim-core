@@ -15,33 +15,10 @@ Since 0.30.0: the sequential and the diverging colour maps of matplotlib in lowe
 """
 FIGURE_CONTRACT: str
 FIT_CONTRACT: str
-FIT_FIELDS: list[str]
-"""The additive fields of `fit/1` this build reads which an older release would not refuse.
-
-Since 0.35.0: `curve.dimension`, a curve over the points of a dimension of a scan which
-interpolates between their conditions, and `condition.pinned`, a parameter whose target
-a condition holds at a value of its own. Since 0.48.0: `curve.baseline`, a curve whose
-residuals subtract its first prediction, `derived.expression`, a derived value of a
-condition which is an expression of the parameters, `loss`, the loss of the residuals of
-a least squares fit, which a release before would not apply (its request denies no unknown
-field, so it would fit the residuals without the loss), `condition.derive`, the targets of
-a condition a function of the host derives, and `reduction.skip`, the rows a reduction to
-one value skips. A release before 0.35.0 has no such constant, so a host reads it before
-it sends such a field.
-"""
 FIT_CONVERGED: list[str]
 """The statuses of a run of a fit which converged, scipy's `success`."""
 FIT_FAILED_RUN: str
 """The status of a run of a fit which failed with an error of its own, its `message` the error."""
-FIT_REDUCTIONS: list[str]
-"""The kinds of the `reduction` of a curve of `fit/1` this build fits.
-
-Since 0.32.0: `max`, `min`, `mean`, `at` and `pk`; since 0.48.0 `formula`, a formula of
-columns and of reductions of columns, and `host`, a value of a function of the host
-(sbmlsim's `Custom`), which the host answers at every evaluation (`observe` of a
-problem). A release before 0.32.0 neither has this constant nor denies the field, so a
-host reads the constant before it sends a reduction.
-"""
 MODEL_CONTRACT: str
 PLAN_CONTRACT: str
 FITPROBLEM_CONTRACT: str

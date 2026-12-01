@@ -913,11 +913,6 @@ pub struct PkReduction {
     pub dose_column: Option<String>,
 }
 
-/// The kinds of a [`Reduction`] this build fits, which a host reads to know whether it may
-/// send a curve of a reduction: a release before the field does not deny it, see
-/// [`crate::CurveRequest::reduction`].
-pub const REDUCTIONS: &[&str] = &["max", "min", "mean", "at", "pk", "formula", "host"];
-
 /// The shortest length of the padded sample of a [`Reduction::Pk`], `MIN_PADDED_LENGTH` of
 /// `sbmlsim.simulator.pk`.
 pub const MIN_PADDED_LENGTH: usize = sbmlsim_timecourse::MIN_PADDED_LENGTH;

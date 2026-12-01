@@ -127,7 +127,7 @@ export class EngineError extends Error {
   }
 }
 
-/** An older runtime without the optional prepared-request capability. */
+/** An engine without a capability a call needs, e.g. prepared requests or steppers. */
 export class UnsupportedError extends EngineError {
   constructor(message) {
     super("unsupported", message);

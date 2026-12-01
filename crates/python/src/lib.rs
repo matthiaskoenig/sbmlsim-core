@@ -111,8 +111,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("MODEL_CONTRACT", MODEL_CONTRACT)?;
     m.add("SIMULATION_CONTRACT", SIMULATION_CONTRACT)?;
     m.add("FIT_CONTRACT", sbmlsim_fit::FIT_CONTRACT)?;
-    m.add("FIT_REDUCTIONS", sbmlsim_fit::REDUCTIONS.to_vec())?;
-    m.add("FIT_FIELDS", sbmlsim_fit::FIELDS.to_vec())?;
     m.add("FIT_CONVERGED", sbmlsim_fit::CONVERGED.to_vec())?;
     m.add("FIT_FAILED_RUN", sbmlsim_fit::FAILED_RUN)?;
     m.add("FIGURE_CONTRACT", sbmlsim_plot::FIGURE_CONTRACT)?;

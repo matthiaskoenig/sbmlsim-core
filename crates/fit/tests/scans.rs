@@ -11,8 +11,8 @@
 
 use sbmlsim_abi::SimulationRequest;
 use sbmlsim_fit::{
-    Condition, Curve, Definition, Dimension, FIELDS, FIT_CONTRACT, FitRequest, JacobianChoice,
-    Parameter, Pinned, Problem, Reduction, Scale, Settings, problem_of,
+    Condition, Curve, Definition, Dimension, FIT_CONTRACT, FitRequest, JacobianChoice, Parameter,
+    Pinned, Problem, Reduction, Scale, Settings, problem_of,
 };
 use serde_json::{Value, json};
 
@@ -461,18 +461,6 @@ fn a_request_carries_a_curve_over_a_dimension_and_a_pin() {
         .map(|(x, value)| interp(*x, &values) - value)
         .collect();
     assert_eq!(residuals, want);
-    assert_eq!(
-        FIELDS,
-        [
-            "curve.dimension",
-            "condition.pinned",
-            "curve.baseline",
-            "derived.expression",
-            "loss",
-            "condition.derive",
-            "reduction.skip"
-        ]
-    );
 }
 
 #[test]

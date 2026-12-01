@@ -535,15 +535,6 @@ def test_a_curve_of_a_reduction_is_fitted_on_the_steps_of_the_integrator(decay):
     they come, and the batch of the analysis carries `NaN` as a float of python, which
     `pkpdutils.nca.engine.batch_dict` writes for a dose without a duration.
     """
-    assert set(sbmlsim_core.FIT_REDUCTIONS) == {
-        "max",
-        "min",
-        "mean",
-        "at",
-        "pk",
-        "formula",
-        "host",
-    }
     k = 0.3
     batch = {
         "contract": "batch/1",
@@ -611,15 +602,6 @@ def test_a_curve_over_a_dimension_is_the_interpolation_of_numpy(decay):
     A measurement between two points is compared with `numpy.interp` of what the curve reads
     in their conditions, and the last point pins `k` at a value of its own.
     """
-    assert set(sbmlsim_core.FIT_FIELDS) == {
-        "curve.dimension",
-        "condition.pinned",
-        "curve.baseline",
-        "derived.expression",
-        "loss",
-        "condition.derive",
-        "reduction.skip",
-    }
     points = [1.0, 2.0, 4.0]
     x = [1.5, 2.0, 3.0, 4.0]
     pin = 0.2
@@ -662,3 +644,9 @@ def test_a_curve_over_a_dimension_is_the_interpolation_of_numpy(decay):
         for y, k in zip(points, [0.5, 0.5, pin], strict=True)
     ]
     numpy.testing.assert_array_equal(residuals, numpy.interp(x, points, at_five))
+
+
+@pytest.mark.parametrize("name", ["FIT_FIELDS", "FIT_REDUCTIONS"])
+def test_the_lists_of_the_fields_of_older_releases_are_gone(name):
+    """A host runs the current release, so it asks no build what it reads."""
+    assert not hasattr(sbmlsim_core, name)

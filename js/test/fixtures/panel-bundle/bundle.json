@@ -257,18 +257,21 @@
               "dose": {
                 "target": "dose",
                 "factor": 1000.0,
+                "offset": 0.0,
                 "parameter": null,
                 "unit": "g"
               },
               "renal": {
                 "target": null,
                 "factor": null,
+                "offset": null,
                 "parameter": "panel_knob__renal",
                 "unit": "ml/min"
               },
               "speed": {
                 "target": "kbase",
                 "factor": 1.0,
+                "offset": 0.0,
                 "parameter": "panel_knob__speed",
                 "unit": "1/min"
               }
@@ -446,18 +449,21 @@
               "dose": {
                 "target": "dose",
                 "factor": 1000.0,
+                "offset": 0.0,
                 "parameter": null,
                 "unit": "g"
               },
               "renal": {
                 "target": null,
                 "factor": null,
+                "offset": null,
                 "parameter": "panel_knob__renal",
                 "unit": "ml/min"
               },
               "speed": {
                 "target": "kbase",
                 "factor": 1.0,
+                "offset": 0.0,
                 "parameter": "panel_knob__speed",
                 "unit": "1/min"
               }
@@ -712,18 +718,21 @@
               "dose": {
                 "target": "dose",
                 "factor": 1000.0,
+                "offset": 0.0,
                 "parameter": null,
                 "unit": "g"
               },
               "renal": {
                 "target": null,
                 "factor": null,
+                "offset": null,
                 "parameter": "panel_knob__renal",
                 "unit": "ml/min"
               },
               "speed": {
                 "target": "kbase",
                 "factor": 1.0,
+                "offset": 0.0,
                 "parameter": "panel_knob__speed",
                 "unit": "1/min"
               }
@@ -872,18 +881,21 @@
               "dose": {
                 "target": "dose",
                 "factor": 1000.0,
+                "offset": 0.0,
                 "parameter": null,
                 "unit": "g"
               },
               "renal": {
                 "target": null,
                 "factor": null,
+                "offset": null,
                 "parameter": "panel_knob__renal",
                 "unit": "ml/min"
               },
               "speed": {
                 "target": "kbase",
                 "factor": 1.0,
+                "offset": 0.0,
                 "parameter": "panel_knob__speed",
                 "unit": "1/min"
               }

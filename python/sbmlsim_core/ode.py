@@ -205,27 +205,3 @@ class OdeSystem:
 def render_ode(source: Path | str | bytes, fmt: str, **options: object) -> str:
     """Read an SBML source and render its equations through Rust."""
     return OdeSystem.from_sbml(source).render(fmt, **options)
-
-
-# Compatibility spellings for callers migrating a former export namespace.
-FORMATS = ODE_FORMATS
-Format = OdeFormat
-
-
-def render(system: OdeSystem, fmt: str, **options: object) -> str:
-    """Render a shared equation source."""
-    return system.render(fmt, **options)
-
-
-def write(
-    system: OdeSystem, path: Path | str, fmt: str | None = None, **options: object
-) -> Path:
-    """Write a shared equation source to a file."""
-    return system.write(path, fmt, **options)
-
-
-def render_template(
-    system: OdeSystem, template: Path | str, fmt: str = "python", **options: object
-) -> str:
-    """Render a custom source template with the shared Rust generator."""
-    return system.render_template(template, fmt, **options)
