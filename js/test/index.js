@@ -1,5 +1,6 @@
 // `node --test js/test` runs this module (the index of the directory), which imports every test
-// file of the loader; `node --test "js/test/*.test.mjs"` runs them in processes of their own.
+// file but `ode.test.mjs`, which the job `test-host` of `ci.yml` runs on its own; `node --test
+// "js/test/*.test.mjs"` runs them in processes of their own.
 import "./loader.test.mjs";
 import "./compile.test.mjs";
 import "./workers.test.mjs";
@@ -30,3 +31,9 @@ import "./fit.test.mjs";
 import "./kernel.test.mjs";
 import "./buffers.test.mjs";
 import "./stepper.test.mjs";
+import "./chain.test.mjs";
+import "./knob-offset.test.mjs";
+import "./panels-protocols.test.mjs";
+import "./panels-maps.test.mjs";
+import "./panels-equilibrium.test.mjs";
+import "./petab-fit.test.mjs";
