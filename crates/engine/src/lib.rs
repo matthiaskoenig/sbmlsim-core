@@ -190,7 +190,10 @@ pub struct PreparedRequest {
 impl PreparedRequest {
     /// Whether the request carries the state of the guard against roots which chatter, whose
     /// state at the end its result reports.
-    #[cfg_attr(not(feature = "exports"), allow(dead_code))]
+    #[cfg_attr(
+        not(all(target_arch = "wasm32", feature = "exports")),
+        allow(dead_code)
+    )]
     pub(crate) fn carries_root_guard(&self) -> bool {
         self.plan.req.root_guard.is_some()
     }
