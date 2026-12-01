@@ -99,6 +99,17 @@ This model is distributed in the hope that it will be useful, but WITHOUT ANY WA
   table.hline(stroke: 0.8pt),
 )
 
+== Initial values and assignment rules
+
+The model starts with these values at $t = 0$.
+
+$ c_("_A") &= 0 \
+  c_("_B") &= 0 \
+  c_("_C") &= 0 \
+  e_("_A") &= 0 \
+  e_("_B") &= 0 \
+  e_("_C") &= 0 $
+
 == Reactions
 
 #table(

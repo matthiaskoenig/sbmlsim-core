@@ -136,7 +136,20 @@ To the extent possible under law, all copyright and related or neighbouring righ
 | $\mathrm{ps}_{0}$ | `ps_0` | tps\_repr | $0.0005$ | ✓ |
 | $\mathrm{a0}_{\mathrm{tr}}$ | `a0_tr` | a0\_tr |  |  |
 
-### Initial assignments and assignment rules
+### Initial values and assignment rules
+
+The model starts with these values at $t = 0$.
+
+$$
+\begin{aligned}
+\mathrm{PX} &= 0 \\[1ex]
+\mathrm{PY} &= 0 \\[1ex]
+\mathrm{PZ} &= 0 \\[1ex]
+X &= 0 \\[1ex]
+Y &= 20 \\[1ex]
+Z &= 0
+\end{aligned}
+$$
 
 The assignment rules hold at every time $t$:
 

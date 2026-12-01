@@ -173,7 +173,16 @@ To the extent possible under law, all copyright and related or neighbouring righ
   table.hline(stroke: 0.8pt),
 )
 
-= Initial assignments and assignment rules
+= Initial values and assignment rules
+
+The model starts with these values at $t = 0$.
+
+$ upright("PX") &= 0 \
+  upright("PY") &= 0 \
+  upright("PZ") &= 0 \
+  X &= 0 \
+  Y &= 20 \
+  Z &= 0 $
 
 The assignment rules hold at every time $t$:
 

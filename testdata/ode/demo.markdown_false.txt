@@ -65,6 +65,21 @@ This model is distributed in the hope that it will be useful, but WITHOUT ANY WA
 | $\mathrm{Vmax}_{\mathrm{v4}}$ | `Vmax_v4` |  | $0.5$ | mol/s | ✓ |
 | $\mathrm{Keq}_{\mathrm{v4}}$ | `Keq_v4` |  | $2$ | \- | ✓ |
 
+### Initial values and assignment rules
+
+The model starts with these values at $t = 0$.
+
+$$
+\begin{aligned}
+c_{\mathrm{\_A}} &= 0 \\[1ex]
+c_{\mathrm{\_B}} &= 0 \\[1ex]
+c_{\mathrm{\_C}} &= 0 \\[1ex]
+e_{\mathrm{\_A}} &= 0 \\[1ex]
+e_{\mathrm{\_B}} &= 0 \\[1ex]
+e_{\mathrm{\_C}} &= 0
+\end{aligned}
+$$
+
 ### Reactions
 
 | Rate | Id | Name | Equation |

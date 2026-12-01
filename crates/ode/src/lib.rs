@@ -40,6 +40,8 @@ struct Quantity {
     role: Role,
     constant: bool,
     value: Option<f64>,
+    // The value was supplied by the model before applying export fallbacks.
+    value_declared: bool,
     species: bool,
     compartment: Option<String>,
     amount: bool,
@@ -199,6 +201,7 @@ impl<'a> Analysis<'a> {
             sid,
             constant,
             value,
+            value_declared: value.is_some(),
             species: false,
             compartment: None,
             amount: false,
@@ -296,24 +299,21 @@ impl<'a> Analysis<'a> {
             self.reactions.push(Reaction { sid: rid, rate });
             for reference in input.reactants.iter().chain(&input.products) {
                 if reference.element.id.is_some() {
-                    refs.push(self.quantity(
+                    let mut q = self.quantity(
                         id(&reference.element),
                         reference.constant.unwrap_or(false),
-                        Some(if reference.stoichiometry_set {
-                            reference.stoichiometry
-                        } else {
-                            1.0
-                        }),
-                    ));
+                        reference
+                            .stoichiometry_set
+                            .then_some(reference.stoichiometry),
+                    );
+                    q.value.get_or_insert(1.0);
+                    refs.push(q);
                 }
             }
         }
         for c in &self.model.compartments {
-            let q = self.quantity(
-                id(&c.element),
-                c.constant.unwrap_or(true),
-                Some(c.size.unwrap_or(1.0)),
-            );
+            let mut q = self.quantity(id(&c.element), c.constant.unwrap_or(true), c.size);
+            q.value.get_or_insert(1.0);
             self.quantities.insert(q.sid.clone(), q);
         }
         let reacting: HashSet<_> = self
@@ -362,6 +362,7 @@ impl<'a> Analysis<'a> {
                 role,
                 constant,
                 value,
+                value_declared: value.is_some(),
                 species: true,
                 compartment: (!s.compartment.is_empty()).then(|| s.compartment.clone()),
                 amount,
@@ -1259,7 +1260,8 @@ impl Analysis<'_> {
             .iter()
             .filter(|a| {
                 a.origin == "initial_assignment"
-                    || (a.origin == "initial_value" && value(&a.math).is_none())
+                    || (a.origin == "initial_value"
+                        && (value(&a.math).is_none() || self.quantities[&a.sid].value_declared))
             })
             .map(|a| {
                 Ok(equation(

@@ -63,11 +63,15 @@ Model `events_model`, SBML Level 3 Version 2, written by sbmlode 0.3.3.
 
 $ upright("mm")(S, upright("km")) &= (S)/(upright("km") + S) $
 
-= Initial assignments and assignment rules
+= Initial values and assignment rules
 
-The initial assignments set the values at $t = 0$:
+The model starts with these values at $t = 0$.
 
-$ S &= S_(0) $
+$ V &= 2 \
+  S &= S_(0) \
+  P &= 0 \
+  A &= 5 \
+  B &= 1 $
 
 The assignment rules hold at every time $t$:
 
