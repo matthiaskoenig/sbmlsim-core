@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="equilibrium" name="a drug on a marker in steady state" substanceUnits="mmole" timeUnits="min" volumeUnits="litre" extentUnits="mmole">
+    <listOfUnitDefinitions>
+      <unitDefinition id="mmole"><listOfUnits><unit kind="mole" exponent="1" scale="-3" multiplier="1"/></listOfUnits></unitDefinition>
+      <unitDefinition id="min"><listOfUnits><unit kind="second" exponent="1" scale="0" multiplier="60"/></listOfUnits></unitDefinition>
+      <unitDefinition id="per_min"><listOfUnits><unit kind="second" exponent="-1" scale="0" multiplier="60"/></listOfUnits></unitDefinition>
+      <unitDefinition id="mM"><listOfUnits><unit kind="mole" exponent="1" scale="-3" multiplier="1"/><unit kind="litre" exponent="-1" scale="0" multiplier="1"/></listOfUnits></unitDefinition>
+      <unitDefinition id="mM_per_min"><listOfUnits><unit kind="mole" exponent="1" scale="-3" multiplier="1"/><unit kind="litre" exponent="-1" scale="0" multiplier="1"/><unit kind="second" exponent="-1" scale="0" multiplier="60"/></listOfUnits></unitDefinition>
+    </listOfUnitDefinitions>
+    <listOfCompartments>
+      <compartment id="V" name="plasma" spatialDimensions="3" size="1" units="litre" constant="true"/>
+    </listOfCompartments>
+    <listOfSpecies>
+      <species id="X" name="marker" compartment="V" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+      <species id="A_gut" name="dose in the gut" compartment="V" initialAmount="0" substanceUnits="mmole" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+      <species id="C" name="drug" compartment="V" initialConcentration="0" substanceUnits="mmole" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+      <species id="U" name="drug in the urine" compartment="V" initialAmount="0" substanceUnits="mmole" hasOnlySubstanceUnits="true" boundaryCondition="false" constant="false"/>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="k_syn" name="production of the marker" value="0.5" units="mM_per_min" constant="true"/>
+      <parameter id="k_el" name="elimination" value="0.25" units="per_min" constant="true"/>
+      <parameter id="f_renal" name="renal function" value="1" units="dimensionless" constant="true"/>
+      <parameter id="ka" name="absorption" value="0.02" units="per_min" constant="true"/>
+      <parameter id="Emax" name="largest inhibition" value="0.8" units="dimensionless" constant="true"/>
+      <parameter id="EC50" name="half inhibition" value="1" units="mM" constant="true"/>
+      <parameter id="E" name="inhibition" value="0" units="dimensionless" constant="false"/>
+    </listOfParameters>
+    <listOfRules>
+      <assignmentRule variable="E"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><divide/><apply><times/><ci>Emax</ci><ci>C</ci></apply><apply><plus/><ci>EC50</ci><ci>C</ci></apply></apply></math></assignmentRule>
+    </listOfRules>
+    <listOfReactions>
+      <reaction id="production" reversible="false">
+        <listOfProducts><speciesReference species="X" stoichiometry="1" constant="true"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>V</ci><ci>k_syn</ci><apply><minus/><cn type="integer">1</cn><ci>E</ci></apply></apply></math></kineticLaw>
+      </reaction>
+      <reaction id="elimination" reversible="false">
+        <listOfReactants><speciesReference species="X" stoichiometry="1" constant="true"/></listOfReactants>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>V</ci><ci>k_el</ci><ci>f_renal</ci><ci>X</ci></apply></math></kineticLaw>
+      </reaction>
+      <reaction id="absorption" reversible="false">
+        <listOfReactants><speciesReference species="A_gut" stoichiometry="1" constant="true"/></listOfReactants>
+        <listOfProducts><speciesReference species="C" stoichiometry="1" constant="true"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>ka</ci><ci>A_gut</ci></apply></math></kineticLaw>
+      </reaction>
+      <reaction id="excretion" reversible="false">
+        <listOfReactants><speciesReference species="C" stoichiometry="1" constant="true"/></listOfReactants>
+        <listOfProducts><speciesReference species="U" stoichiometry="1" constant="true"/></listOfProducts>
+        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>V</ci><ci>k_el</ci><ci>f_renal</ci><ci>C</ci></apply></math></kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>

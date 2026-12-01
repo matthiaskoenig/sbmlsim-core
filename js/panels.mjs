@@ -1,6 +1,6 @@
 // The routes of the panel service of sbmlsim (`python -m sbmlsim.serve`) answered inside a page:
 // `createPanelEndpoint` gives a function with the signature of `fetch` which answers the
-// requests of the panels of one model from a bundle (`panelbundle/2`, written by
+// requests of the panels of one model from a bundle (`panelbundle/3`, written by
 // `python -m sbmlsim.serve --export`) and runs their simulations on a pool of workers
 // (`pool.mjs`), so a panel app is a static page without a server.
 //
@@ -55,15 +55,27 @@
 // changes after the start, its `times`, or the steps of the integrator for `steps`), a time of a
 // change after the start as two rows, the state before the change and after it, which `x` of the
 // recipe lists twice; `x` is `null` for the steps of the integrator, whose times are the ones of
-// the integration, times the `x_factor` of the recipe (1 without), the factor from the time of
-// the model to the unit of `x`. The times of the changes of every state are the rows of every
-// state: a run of a state without a change at such a time outputs it once and that row is its two
-// rows. A curve is its selection times its `factor`, and a curve of a `conversion` (since 0.58.0)
+// the integration plus the `x_shift` of the recipe (since 0.59.0, the time shift of the simulation
+// in the time unit of the model, no addition for 0), times the `x_factor` of the recipe (1
+// without), the factor from the time of the model to the unit of `x`: `(t + x_shift) * x_factor`,
+// the order of the service; an `x` of the recipe is written with the shift. A panel or a map panel
+// of the steps of the integrator runs one point, a grid is a 422, as the service answers it. The
+// times of the changes of every state are the rows of every state: a run of a state without a
+// change at such a time outputs it once and that row is its two rows. A curve is its selection times its `factor`, and a curve of a `conversion` (since 0.58.0)
 // that times the `factor` of the conversion plus its `offset` (`curveValue`), e.g. a living
 // fraction as the percent of dead cells.
 //
-// The bundle is of the contract `panelbundle/2` since 0.58.0, which an endpoint of before refuses
-// as one of another contract: the curves of the runs of a live figure are its selections in the
+// A recipe carries `steady_state` (since 0.59.0): `null`, or `{absolute_tolerance,
+// relative_tolerance, max_time}` of the steady state every request of the run starts from, which
+// the request carries with no pre-initialization of its own (`{preinit: [], ...steady_state}`), so
+// the model is equilibrated at the pre-initialization of the request, the condition its knobs set
+// included, and a knob of the condition equilibrates again; a condition without a steady state is a
+// point which did not integrate.
+//
+// The bundle is of the contract `panelbundle/3` since 0.59.0 (a run carries `steady_state` and
+// `x_shift`, both always), which an endpoint of before refuses as one of another contract, and an
+// endpoint refuses a bundle of `panelbundle/2`, whose runs it would run without their steady state
+// and shift. Since `panelbundle/2` (0.58.0) the curves of the runs of a live figure are its selections in the
 // units of the model, and `bindings` of a figure carry per bound element the formulas of its `x`
 // (`null` for the time of the run), its `y` and its `yerr` (`null` for none), each
 // `{tree, factor, unit}`: the tree of the formula over the selections and the knobs, which a page
@@ -95,9 +107,9 @@
 // is why the sample of a recipe is written in the order of a latin hypercube: a prefix of it is
 // a sample of its own, so the band settles as a page asks for more draws instead of jumping.
 //
-// The runs are shared: the points of one model, end and pre-initialization are one run, so the
-// panels of a page which show one state (each its own curves, all selections of the model are
-// simulated) cost one scan. A run in flight is joined, a finished one is kept in a cache bounded
+// The runs are shared: the points of one model, end, steady state and pre-initialization are one
+// run, so the panels of a page which show one state (each its own curves, all selections of the
+// model are simulated) cost one scan. A run in flight is joined, a finished one is kept in a cache bounded
 // by bytes (`MAX_RUN_BYTES`, the least recently used evicted first). A request whose `signal`
 // aborts is rejected with its reason, as `fetch` is; a run is dropped when every request which
 // waits for it aborted.
@@ -123,7 +135,7 @@ export const CORE_VERSION = "0.58.0";
 export const ENGINE = `sbmlsim-core ${CORE_VERSION}`;
 
 /** The contract of a bundle this endpoint reads. */
-export const BUNDLE_CONTRACT = "panelbundle/2";
+export const BUNDLE_CONTRACT = "panelbundle/3";
 
 /** The contract of the declaration and of the simulation of a panel. */
 export const PANEL_CONTRACT = "panel/1";
@@ -649,6 +661,51 @@ function outputOf(run) {
 }
 
 /**
+ * The steady state of the requests of a run (since 0.59.0): `null` for a run from the state of the
+ * model, else the `steady_state` of its recipe (`absolute_tolerance`, `relative_tolerance`,
+ * `max_time`) without a pre-initialization of its own, so the model is equilibrated in the
+ * pre-initialization of the request, the condition of its knobs included.
+ */
+function steadyStateOf(run) {
+  const steadyState = run.steady_state;
+  if (steadyState === null) return null;
+  if (typeof steadyState !== "object" || Array.isArray(steadyState)) {
+    throw new Error(`a run has the steady state ${JSON.stringify(steadyState)}, not null or an object`);
+  }
+  return { preinit: [], ...steadyState };
+}
+
+/**
+ * The x of rows of a result of the steps of the integrator: the time of a row plus the `x_shift`
+ * of the run, in the time unit of the model, then times its `x_factor` into the unit of `x`, the
+ * order of the service (the executor adds the shift, the delivery converts); no addition for no
+ * shift, as the executor adds none.
+ */
+function stepTimes(run, result, rows) {
+  const shift = run.x_shift;
+  if (typeof shift !== "number") throw new Error(`a run has the shift ${JSON.stringify(shift)}, not a number`);
+  const factor = run.x_factor ?? 1;
+  const width = result.columns.length;
+  return rows.map((r) => {
+    const time = result.values[r * width];
+    return (shift === 0 ? time : time + shift) * factor;
+  });
+}
+
+/**
+ * Refuses a grid of a run of the steps of the integrator, whose points have times of their own and
+ * share no x, with the 422 of the service.
+ */
+function checkStepsGrid(id, run, grid) {
+  const knobs = Object.keys(grid).sort();
+  if (knobs.length === 0 || (run.output ?? "grid") !== "steps") return;
+  throw new HttpError(
+    422,
+    `The panel '${id}' outputs the steps of the integrator, whose times differ by the point, so it runs one point and no grid over ${pyList(knobs)}.`,
+  );
+}
+
+/**
  * A constant of a form of a recipe at a state of its knobs: a number as it is, or the tree of the
  * arithmetic of numbers and knobs (`["knob", id]`, `["+", a, b]`, `["-", a, b]`, `["*", a, b]`,
  * `["/", a, b]`, `["neg", a]`) computed at the values of the knobs, each the number it carries in
@@ -1134,6 +1191,7 @@ export function createPanelEndpoint(options) {
     const knobs = declaration.axes ?? [];
     checkKnobs(panel, knobs, values, grid);
     const run = answer.run;
+    checkStepsGrid(panel, run, grid);
     const asked = resolveDraws(panel, run.uncertainty, draws);
     const info = await abortable(modelOf(bundleData, pool, run.model), signal);
 
@@ -1163,7 +1221,7 @@ export function createPanelEndpoint(options) {
         output: outputOf(run),
         preinit,
         changes,
-        steady_state: null,
+        steady_state: steadyStateOf(run),
         selections: info.selections,
         settings: info.settings,
       }));
@@ -1216,9 +1274,13 @@ export function createPanelEndpoint(options) {
       return { curves: out, failed: failedAt };
     };
 
-    const runKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), points]);
+    const runKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, points]);
     const results = await runs.get(runKey, runner(points), signal);
     const { curves, failed } = rowsOf(results);
+    // the x of the steps of the integrator is the one of its run, a panel of them runs one point
+    // (`checkStepsGrid`), and none for a run which did not integrate
+    const integrated = results.find((result) => result !== null);
+    const x = run.x ?? (integrated === undefined ? [] : stepTimes(run, integrated, rowsOfRun(run, integrated)));
 
     /**
      * The uncertainty of the answer: the band of every curve for every point of the grid, and
@@ -1243,7 +1305,7 @@ export function createPanelEndpoint(options) {
           });
         }
       }
-      const drawKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), drawPoints]);
+      const drawKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, drawPoints]);
       const drawResults = await runs.get(drawKey, runner(drawPoints), signal);
       const drawn = rowsOf(drawResults);
       const level = run.uncertainty.level ?? 0.9;
@@ -1295,7 +1357,7 @@ export function createPanelEndpoint(options) {
     return {
       contract: PANEL_CONTRACT,
       spec_hash: specHash,
-      x: run.x,
+      x,
       dims: axes,
       curves,
       units: run.units,
@@ -1325,7 +1387,7 @@ export function createPanelEndpoint(options) {
     const info = await abortable(modelOf(bundleData, pool, run.model), signal);
     const state = stateOf(knobs, values);
     const point = { preinit: preinitOf(run, knobs, state, id), changes: changesOf(run, state) };
-    const key = JSON.stringify([run.model, run.start ?? 0, run.end, run.points, outputOf(run), [point]]);
+    const key = JSON.stringify([run.model, run.start ?? 0, run.end, run.points, outputOf(run), run.steady_state, [point]]);
     const [result] = await runs.get(
       key,
       (runSignal) =>
@@ -1339,7 +1401,7 @@ export function createPanelEndpoint(options) {
               output: outputOf(run),
               preinit: point.preinit,
               changes: point.changes,
-              steady_state: null,
+              steady_state: steadyStateOf(run),
               selections: info.selections,
               settings: info.settings,
             },
@@ -1375,8 +1437,7 @@ export function createPanelEndpoint(options) {
     if (run.x !== null && run.x !== undefined && rows.length !== run.x.length) {
       throw new Error(`the run of ${id} has ${rows.length} rows, its x ${run.x.length}`);
     }
-    const factor = run.x_factor ?? 1;
-    const x = run.x ?? rows.map((r) => result.values[r * width] * factor);
+    const x = run.x ?? stepTimes(run, result, rows);
     for (const curve of ids) {
       const spec = run.curves?.[curve];
       if (!spec) throw new Error(`the run of ${id} has no curve ${curve}`);
@@ -1413,6 +1474,7 @@ export function createPanelEndpoint(options) {
     const knobs = answer.declaration.axes ?? [];
     checkKnobs(id, knobs, values, grid);
     const run = answer.run;
+    checkStepsGrid(id, run, grid);
     const axes = knobs
       .filter((knob) => knob.id in grid)
       .map((knob) => ({

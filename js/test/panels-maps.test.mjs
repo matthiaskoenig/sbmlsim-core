@@ -217,13 +217,14 @@ test("a map panel runs a grid of its knobs, a live figure one state", async () =
 });
 
 test("a grid of values of a panel and of a map panel answers what the service answers", async () => {
-  // the answers of `POST .../simulate` of sbmlsim 0.62 to these requests, on the model of the
-  // bundle (`fixtures/lobule-bundle/service-grids.json`, recorded with `fastapi.testclient` from
-  // `examples.panels.lobule:PROJECT`): the service runs the engine of the python bindings and the
-  // page `engine.wasm` in its workers, which take the same path on this model, so the curves are
-  // compared by their bits
-  const recorded = JSON.parse(readFileSync(path.join(path.dirname(lobuleBundle()), "service-grids.json"), "utf8"));
-  for (const [route, served] of Object.entries(recorded)) {
+  // the answers of `POST .../simulate` of sbmlsim to these requests, on the model of the bundle
+  // (`fixtures/lobule-bundle/service-answers.json`, recorded with `fastapi.testclient` from
+  // `examples.panels.lobule:PROJECT` by `scripts/panel_fixture.py` of sbmlsim): the service runs
+  // the engine of the python bindings and the page `engine.wasm` in its workers, which take the
+  // same path on this model, so the curves are compared by their bits
+  const recorded = JSON.parse(readFileSync(path.join(path.dirname(lobuleBundle()), "service-answers.json"), "utf8"));
+  for (const served of Object.values(recorded)) {
+    const route = served.route;
     const [kind, id] = route.split("/");
     const { status, body } = await run(kind, id, served.request);
     assert.equal(status, 200, route);
