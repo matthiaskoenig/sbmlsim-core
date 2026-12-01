@@ -389,6 +389,10 @@ pub(crate) fn colorbar_layout(bar: &ColorBar, fonts: &Fonts, along: f64) -> Colo
         _ => None,
     };
     let ticks: Vec<(f64, String)> = match bar.ticks.as_ref().or(band_ticks.as_ref()) {
+        // a scale of one value (since 0.52.0) is one colour with one tick at its middle
+        None if s.low == s.high => {
+            vec![(0.5, axis::value_label(s.low))]
+        }
         Some(values) => {
             let labels = match &bar.tick_labels {
                 Some(l) => l.clone(),
@@ -571,9 +575,12 @@ fn value_at(s: &ColorScale, t: f64) -> f64 {
     }
 }
 
-/// The share of the bar of a colour scale at a value.
+/// The share of the bar of a colour scale at a value; the middle of the bar of a scale of one
+/// value (since 0.52.0).
 fn share_of_bar(s: &ColorScale, v: f64) -> f64 {
-    if s.log {
+    if s.low == s.high {
+        0.5
+    } else if s.log {
         let (a, b) = (libm::log10(s.low), libm::log10(s.high));
         (libm::log10(v) - a) / (b - a)
     } else {

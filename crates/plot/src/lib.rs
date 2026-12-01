@@ -15,7 +15,7 @@ mod spec;
 mod svg;
 mod text;
 
-pub use colors::{COLOR_SCALES, NO_VALUE_COLOR, check_stops, color_scale};
+pub use colors::{COLOR_SCALES, NO_VALUE_COLOR, check_stops, color_scale, polygon_colors};
 pub use error::{RenderError, SpecError};
 pub use image::MAX_IMAGE_PIXELS;
 #[cfg(feature = "png")]
@@ -58,6 +58,22 @@ pub fn parse(json: &str) -> Result<Figure, SpecError> {
     })?;
     spec::validate(&figure)?;
     Ok(figure)
+}
+
+/// The colours of the values of the polygons of a `polygons` element (since 0.52.0), given as
+/// the JSON text of [`PolygonValues`]: one `#rrggbb` per value, the colour the renderer fills
+/// its polygon with, so a page recolours a drawn figure without drawing it again.
+///
+/// # Errors
+///
+/// The error of a request which is no JSON of [`PolygonValues`] or whose scale or colour is
+/// wrong, with the path of the field.
+pub fn polygon_colors_json(json: &str) -> Result<Vec<String>, SpecError> {
+    let mut de = serde_json::Deserializer::from_str(json);
+    let request: PolygonValues = serde_path_to_error::deserialize(&mut de)
+        .map_err(|e| SpecError::from_serde(e.path().to_string(), e.inner().to_string()))?;
+    request.validate()?;
+    Ok(request.colors())
 }
 
 /// The token `NaN`, `Infinity` or `-Infinity` at the position of a syntax error, which

@@ -315,6 +315,16 @@ impl Ink {
                     self.lines.push(vec![(x, 0.0), (x, h)]);
                 }
             },
+            ElementKind::Polygons { rings, .. } => {
+                for ring in rings.iter().flatten() {
+                    let mut l: Vec<(f64, f64)> = ring.iter().map(|[x, y]| at(*x, *y)).collect();
+                    if let Some(first) = l.first().copied() {
+                        l.push(first);
+                    }
+                    self.rings.push(l.clone());
+                    self.lines.push(l);
+                }
+            }
             ElementKind::Polygon { paths } => {
                 for ring in paths {
                     let mut l: Vec<(f64, f64)> = ring.iter().map(|[x, y]| at(*x, *y)).collect();

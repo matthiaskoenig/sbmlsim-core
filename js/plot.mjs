@@ -7,6 +7,7 @@
 //   const svg = plot.render(spec);                  // synchronous
 //   const { width, height, plots, legend_entries } = plot.geometry(spec);
 //   const hit = plot.pick(spec, x, y);              // `null` when no point is near
+//   const fills = plot.colors({ scale, values, missing });  // the fills of the polygons of values
 //
 //   // a figure which is asked many times (a pointer moving over it) is prepared once: its spec is
 //   // parsed and its layout planned once, and the handle answers without either
@@ -14,8 +15,8 @@
 //   figure.pick(x, y); figure.geometry(); figure.svg(); figure.dispose();
 //
 // `plot.wasm` is the module of `crates/plot-wasm`, built for `wasm32-wasip1`, whose interface is
-// the C ABI of `allocate`, `render`, `geometry`, `pick`, `deallocate` and the handles of
-// `prepare`, `render_prepared`, `geometry_prepared`, `pick_prepared` and `release` (see the
+// the C ABI of `allocate`, `render`, `geometry`, `pick`, `colors`, `deallocate` and the handles
+// of `prepare`, `render_prepared`, `geometry_prepared`, `pick_prepared` and `release` (see the
 // documentation of that crate). Every call writes the spec into the memory of the module, calls the function,
 // reads the result and frees every buffer, so nothing outlives a call but the instance.
 //
@@ -38,6 +39,7 @@ const PLOT_EXPORTS = [
   "render",
   "geometry",
   "pick",
+  "colors",
   "prepare",
   "render_prepared",
   "geometry_prepared",
@@ -331,6 +333,20 @@ export class Plot {
    */
   pick(spec, x, y, radius = 8) {
     return JSON.parse(this.#call(spec, (p, n, out) => this.#exports.pick(p, n, x, y, radius, out)));
+  }
+
+  /**
+   * The colours `#rrggbb` the renderer fills the polygons of a `polygons` element with, one per
+   * value: the colour of the value on the scale, `missing` for a value without one (`null`, not
+   * finite, not positive on a log scale). A page recolours a drawn figure with them.
+   *
+   * @param {{scale: object, values: Array<number|null>, missing?: string}} request the
+   *   `scale`, the `values` and the `missing` colour of the element
+   * @returns {string[]} the colours
+   * @throws {PlotError} with `path: what is wrong` for a request which is refused
+   */
+  colors(request) {
+    return JSON.parse(this.#call(request, (p, n, out) => this.#exports.colors(p, n, out)));
   }
 
   /**

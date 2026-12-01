@@ -686,3 +686,267 @@ test("shift_enter_selects_a_group", () => {
   assert.ok(elementOf(container, "b").classList.contains("sbmlsim-selected"));
   figure.dispose();
 });
+
+/** A map of three pickable squares on viridis from 0 to 2, the second without a value. */
+function mapSpec({ values = [0, null, 2], scale = { name: "viridis", low: 0, high: 2 }, pickable = true } = {}) {
+  const square = (x) => [[[x, 0], [x + 1, 0], [x + 1, 1], [x, 1]]];
+  return {
+    contract: "figure/1",
+    width: 400,
+    height: 300,
+    grid: { rows: 1, columns: 1 },
+    plots: [
+      {
+        id: "p",
+        row: 0,
+        column: 0,
+        x: { min: 0, max: 6 },
+        y: { min: 0, max: 2 },
+        elements: [
+          {
+            id: "map",
+            kind: "polygons",
+            rings: [square(0), square(2), square(4)],
+            polygon_ids: ["z1", "z2", "z3"],
+            values,
+            scale,
+            missing: "#f0f0f0",
+            stroke_width: 0.6,
+            pickable,
+          },
+        ],
+        colorbars: [{ scale: { name: "viridis", low: 0, high: 2 }, label: "ATP" }],
+      },
+    ],
+  };
+}
+
+/** The polygon paths of the element `map`, by position. */
+function polygonPaths(container) {
+  return [...container.querySelectorAll('[data-element="map"] [data-polygon]')];
+}
+
+test("update recolours polygons without a new layout", () => {
+  const { container } = page();
+  const { plot: counted, counts } = counting(plot);
+  counted.colors = (request) => {
+    counts.colors = (counts.colors ?? 0) + 1;
+    return plot.colors(request);
+  };
+  const figure = attachFigure(container, counted, mapSpec());
+  const before = polygonPaths(container);
+  const svg = svgOf(container);
+  assert.deepEqual(
+    before.map((path) => path.getAttribute("fill")),
+    plot.colors({ scale: { name: "viridis", low: 0, high: 2 }, values: [0, null, 2], missing: "#f0f0f0" }),
+  );
+  const d = before.map((path) => path.getAttribute("d"));
+  const prepared = counts.prepare;
+
+  // new values: the same paths, new fills, outlines in their own fill, nothing laid out again
+  figure.update(mapSpec({ values: [2, 1, null] }));
+  const after = polygonPaths(container);
+  assert.equal(svgOf(container), svg, "the same SVG");
+  assert.deepEqual(after, before, "the same path elements");
+  assert.deepEqual(
+    after.map((path) => path.getAttribute("d")),
+    d,
+  );
+  const fills = plot.colors({ scale: { name: "viridis", low: 0, high: 2 }, values: [2, 1, null], missing: "#f0f0f0" });
+  assert.deepEqual(
+    after.map((path) => path.getAttribute("fill")),
+    fills,
+  );
+  assert.deepEqual(
+    after.map((path) => path.getAttribute("stroke")),
+    fills,
+  );
+  assert.equal(fills[2], "#f0f0f0", "a value which is no value is drawn missing");
+  assert.equal(counts.prepare, prepared, "no figure prepared");
+  assert.equal(counts.colors, 1);
+  // the fills are the ones of the spec drawn anew
+  const drawn = parseFreshSvg(plot.render(mapSpec({ values: [2, 1, null] })));
+  assert.deepEqual(fills, drawn);
+
+  // a new scale of the polygons alone, a constant readout: the middle colour, no division by 0
+  figure.update(mapSpec({ values: [1, 1, 1], scale: { name: "viridis", low: 1, high: 1 } }));
+  const middle = plot.colors({ scale: { name: "viridis", low: 0, high: 2 }, values: [1] })[0];
+  assert.deepEqual(
+    polygonPaths(container).map((path) => path.getAttribute("fill")),
+    [middle, middle, middle],
+  );
+  assert.equal(counts.prepare, prepared);
+
+  // values of another length are drawn again, which refuses them and leaves the figure as it was
+  assert.throws(() => figure.update(mapSpec({ values: [1, 2] })), /values/);
+  assert.equal(svgOf(container), svg);
+
+  // any other change draws the spec again
+  const titled = mapSpec({ values: [1, 1, 1], scale: { name: "viridis", low: 1, high: 1 } });
+  titled.plots[0].title = "ATP";
+  const beforeTitle = counts.prepare;
+  figure.update(titled);
+  assert.equal(counts.prepare, beforeTitle + 1);
+  assert.notEqual(svgOf(container), svg);
+  figure.dispose();
+});
+
+/** The fills of the polygon paths of an SVG text. */
+function parseFreshSvg(text) {
+  const { container } = page();
+  container.innerHTML = text;
+  return polygonPaths(container).map((path) => path.getAttribute("fill"));
+}
+
+test("a click on a polygon picks its id", () => {
+  const { window, container } = page();
+  const figure = attachFigure(container, plot, mapSpec());
+  const picks = [];
+  container.addEventListener("sbmlsim-pick", (event) => picks.push(event.detail));
+  const paths = polygonPaths(container);
+  fire(window, paths[1], "click");
+  fire(window, paths[2], "click");
+  assert.deepEqual(picks, [
+    { element: "map", polygon: "z2", index: 1 },
+    { element: "map", polygon: "z3", index: 2 },
+  ]);
+  // the read-out names the polygon and its value, also after a recolouring
+  figure.update(mapSpec({ values: [0, 1.5, 2] }));
+  const { rect, x: sx, y: sy } = plot.geometry(mapSpec()).plots[0];
+  const at = { clientX: rect.x + ((2.5 - sx.low) / (sx.high - sx.low)) * rect.width, clientY: rect.y + rect.height - ((0.5 - sy.low) / (sy.high - sy.low)) * rect.height };
+  fire(window, svgOf(container), "pointermove", at);
+  const tooltip = container.querySelector(".sbmlsim-tooltip");
+  assert.equal(tooltip.hidden, false);
+  assert.match(tooltip.textContent, /z2/);
+  assert.match(tooltip.textContent, /ATP: 1\.5/);
+
+  // a polygon of an element which is not pickable is no button and picks nothing
+  const other = page();
+  const plain = attachFigure(other.container, plot, mapSpec({ pickable: false }));
+  const seen = [];
+  other.container.addEventListener("sbmlsim-pick", (event) => seen.push(event.detail));
+  const path = polygonPaths(other.container)[0];
+  fire(other.window, path, "click");
+  assert.deepEqual(seen, []);
+  assert.equal(path.getAttribute("tabindex"), null);
+  plain.dispose();
+  figure.dispose();
+});
+
+test("Enter on a focused polygon picks it", () => {
+  const { window, container } = page();
+  const figure = attachFigure(container, plot, mapSpec());
+  const paths = polygonPaths(container);
+  // focusable buttons in their order, named by their ids
+  assert.deepEqual(
+    paths.map((path) => [path.getAttribute("tabindex"), path.getAttribute("role"), path.getAttribute("aria-label")]),
+    [
+      ["0", "button", "z1"],
+      ["0", "button", "z2"],
+      ["0", "button", "z3"],
+    ],
+  );
+  const picks = [];
+  container.addEventListener("sbmlsim-pick", (event) => picks.push(event.detail.polygon));
+  const enter = dispatch(window, paths[2], "keydown", { key: "Enter" });
+  assert.equal(enter.defaultPrevented, true);
+  dispatch(window, paths[0], "keydown", { key: " " });
+  dispatch(window, paths[1], "keydown", { key: "a" });
+  assert.deepEqual(picks, ["z3", "z1"]);
+  // a recolouring keeps them buttons, a dispose makes them plain paths
+  figure.update(mapSpec({ values: [1, 1, 1] }));
+  assert.equal(polygonPaths(container)[1].getAttribute("role"), "button");
+  figure.dispose();
+  assert.equal(polygonPaths(container)[1].getAttribute("tabindex"), null);
+  dispatch(window, paths[1], "keydown", { key: "Enter" });
+  assert.deepEqual(picks, ["z3", "z1"]);
+});
+
+test("an update of a spec changed in place recolours or redraws it", () => {
+  const { container } = page();
+  const spec = mapSpec();
+  const figure = attachFigure(container, plot, spec);
+  const fillsOf = () => polygonPaths(container).map((path) => path.getAttribute("fill"));
+  const colours = (values) => plot.colors({ scale: { name: "viridis", low: 0, high: 2 }, values, missing: "#f0f0f0" });
+  const svg = svgOf(container);
+
+  // the same object with its values changed in place
+  spec.plots[0].elements[0].values[0] = 2;
+  figure.update(spec);
+  assert.deepEqual(fillsOf(), colours([2, null, 2]));
+  assert.equal(svgOf(container), svg, "recoloured, not drawn again");
+
+  // a shallow copy sharing the arrays, its values changed in place
+  spec.plots[0].elements[0].values[1] = 1;
+  figure.update({ ...spec });
+  assert.deepEqual(fillsOf(), colours([2, 1, 2]));
+
+  // a change in place the figure was not updated with changes nothing it shows, and the same
+  // spec again is no change at all
+  spec.plots[0].elements[0].values[2] = 0;
+  assert.deepEqual(fillsOf(), colours([2, 1, 2]));
+  figure.update(spec);
+  assert.deepEqual(fillsOf(), colours([2, 1, 0]));
+  figure.update(spec);
+  assert.equal(svgOf(container), svg);
+
+  // a change in place of something else than the colours draws the spec again
+  spec.plots[0].elements[0].rings[0][0][1][0] = 1.5;
+  figure.update(spec);
+  assert.notEqual(svgOf(container), svg);
+  figure.dispose();
+
+  // a curve changed in place is drawn again, as before polygons were recoloured
+  const other = page();
+  const curves = structuredClone(SPEC);
+  const handle = attachFigure(other.container, plot, curves);
+  const before = elementOf(other.container, "c").querySelector("path").getAttribute("d");
+  curves.plots[0].elements[3].y = [9, 9, 9];
+  handle.update(curves);
+  assert.notEqual(elementOf(other.container, "c").querySelector("path").getAttribute("d"), before);
+  curves.plots[0].elements[3].y[0] = 1;
+  const moved = elementOf(other.container, "c").querySelector("path").getAttribute("d");
+  handle.update({ ...curves });
+  assert.notEqual(elementOf(other.container, "c").querySelector("path").getAttribute("d"), moved);
+  handle.dispose();
+});
+
+test("a click on a pickable polygon selects and dims nothing", () => {
+  const { window, container } = page();
+  const spec = mapSpec();
+  spec.plots[0].elements[0].label = "ATP";
+  spec.plots[0].elements.push({ id: "line", kind: "curve", label: "line", x: [0, 6], y: [1.5, 1.5] });
+  const figure = attachFigure(container, plot, spec);
+  const picks = [];
+  container.addEventListener("sbmlsim-pick", (event) => picks.push(event.detail.polygon));
+  fire(window, polygonPaths(container)[0], "click");
+  assert.deepEqual(picks, ["z1"]);
+  assert.equal(figure.selected(), null);
+  assert.equal(container.querySelectorAll(".sbmlsim-dimmed").length, 0);
+  assert.equal(container.querySelectorAll(".sbmlsim-selected").length, 0);
+  figure.dispose();
+});
+
+test("an open read-out shows the value of a recolouring", () => {
+  const { window, container } = page();
+  const figure = attachFigure(container, plot, mapSpec({ values: [0, 0.5, 2] }));
+  const { rect, x: sx, y: sy } = plot.geometry(mapSpec()).plots[0];
+  const at = {
+    clientX: rect.x + ((2.5 - sx.low) / (sx.high - sx.low)) * rect.width,
+    clientY: rect.y + rect.height - ((0.5 - sy.low) / (sy.high - sy.low)) * rect.height,
+  };
+  fire(window, svgOf(container), "pointermove", at);
+  const tooltip = container.querySelector(".sbmlsim-tooltip");
+  assert.match(tooltip.textContent, /ATP: 0\.5/);
+  // play mode with a still pointer: every frame refreshes the read-out
+  figure.update(mapSpec({ values: [0, 1.25, 2] }));
+  assert.equal(tooltip.hidden, false);
+  assert.match(tooltip.textContent, /ATP: 1\.25/);
+  figure.update(mapSpec({ values: [0, null, 2] }));
+  assert.match(tooltip.textContent, /ATP: no value/);
+  // a hidden read-out stays hidden
+  dispatch(window, container, "pointerleave");
+  figure.update(mapSpec({ values: [0, 1, 2] }));
+  assert.equal(tooltip.hidden, true);
+  figure.dispose();
+});

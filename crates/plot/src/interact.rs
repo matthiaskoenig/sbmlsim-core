@@ -142,16 +142,18 @@ pub struct Pick {
     /// The legend group of the element.
     pub legend: Option<String>,
     /// The position of the point in the data of the element (the cell of a heatmap in row
-    /// order).
+    /// order, the polygon of a `polygons` element).
     pub index: usize,
     /// The data at the point: `x`, `y`, `xerr`, `yerr` of a curve, `x`, `low`, `high` (and
     /// `median`) of a band, `x`, `from`, `to` of an area, `x`, `height`, `err` of a bar, `x`
     /// and the five numbers of a box, `x` of a violin, `low`, `high`, `count` of a histogram
     /// bin, `value` of a heatmap cell (with `x_low`, `x_high` along `x_edges` and `y_low`,
-    /// `y_high` along `y_edges`, since 0.30.0), `x`, `y` of a text, `value` of a rule.
+    /// `y_high` along `y_edges`, since 0.30.0), `x`, `y` of a text, `value` of a rule, `value`
+    /// of a polygon of a `polygons` element (none for a polygon without a value, since 0.52.0).
     pub values: BTreeMap<String, f64>,
     /// The label of the element; `row / column` for a heatmap cell, the name it has along an
-    /// axis of names alone for a heatmap with edges, none without names (since 0.30.0).
+    /// axis of names alone for a heatmap with edges, none without names (since 0.30.0); the id
+    /// of the polygon of a `polygons` element (since 0.52.0), whose position is `index`.
     pub label: Option<String>,
 }
 
@@ -770,6 +772,56 @@ fn measure(kind: &ElementKind, lined: bool, m: &Map, best: &mut Best) {
             }
         }
         ElementKind::Polygon { .. } => {}
+        ElementKind::Polygons {
+            rings,
+            polygon_ids,
+            values: data,
+            ..
+        } => {
+            for (k, polygon) in rings.iter().enumerate() {
+                let Some(d) = polygon_distance(polygon, m, at) else {
+                    continue;
+                };
+                best.offer(d, k, || {
+                    (values(&[("value", data[k])]), Some(polygon_ids[k].clone()))
+                });
+            }
+        }
+    }
+}
+
+/// The distance in pixels of a pixel to a polygon of a `polygons` element (since 0.52.0): 0
+/// inside it (inside the panel and inside its rings by the even-odd rule it is filled by),
+/// else the distance to its nearest edge drawn in the panel; `None` without a ring the axes
+/// can show.
+fn polygon_distance(polygon: &[Vec<[f64; 2]>], m: &Map, at: (f64, f64)) -> Option<f64> {
+    let mut inside = false;
+    let mut nearest: Option<f64> = None;
+    for ring in polygon {
+        let pixels: Vec<(f64, f64)> = ring
+            .iter()
+            .map(|[x, y]| (m.px(m.xa.u(*x)), m.py(m.ya.u(*y))))
+            .collect();
+        if !pixels.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
+            continue;
+        }
+        for (i, b) in pixels.iter().enumerate() {
+            let a = pixels[(i + pixels.len() - 1) % pixels.len()];
+            // the crossing of a ray to the right of the pixel with the edge from a to b
+            if (a.1 > at.1) != (b.1 > at.1) && at.0 < a.0 + (at.1 - a.1) * (b.0 - a.0) / (b.1 - a.1)
+            {
+                inside = !inside;
+            }
+            let (distance, foot) = segment_foot(at, a, *b);
+            if m.inside(foot.0, foot.1) && nearest.is_none_or(|n| distance < n) {
+                nearest = Some(distance);
+            }
+        }
+    }
+    if inside && m.inside(at.0, at.1) {
+        Some(0.0)
+    } else {
+        nearest
     }
 }
 

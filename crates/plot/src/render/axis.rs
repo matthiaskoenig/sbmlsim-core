@@ -822,6 +822,22 @@ pub(crate) fn format_number(value: f64, digits: i32, scientific: bool) -> String
     if text == "-0" { "0".into() } else { text }
 }
 
+/// The label of one value alone, the tick of a colour bar of a scale of one value (since
+/// 0.52.0): to 4 significant digits without trailing zeros, plain from 1e-4 to below 1e6 and
+/// `m×10^{n}` beyond, as the labels of an axis (`2.5`, `0.0125`, `2.5×10^{6}`), where the
+/// decimals of a tick would come from the step to its neighbours, which it has none of.
+pub(crate) fn value_label(value: f64) -> String {
+    let magnitude = value.abs();
+    if !value.is_finite() || value == 0.0 {
+        return "0".into();
+    }
+    if !(1e-4..1e6).contains(&magnitude) {
+        return format_number(value, 3, true);
+    }
+    let digits = (3 - log10(magnitude).floor() as i32).clamp(0, MOST_DIGITS);
+    format_number(value, digits, false)
+}
+
 /// A decimal without its trailing zeros and without a trailing point.
 fn trim_zeros(s: &str) -> &str {
     if s.contains('.') {
@@ -927,6 +943,18 @@ pub(crate) fn tick_labels(ticks: &[f64]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn value_labels() {
+        assert_eq!(value_label(2.5), "2.5");
+        assert_eq!(value_label(5.0), "5");
+        assert_eq!(value_label(0.0125), "0.0125");
+        assert_eq!(value_label(1234.567), "1235");
+        assert_eq!(value_label(-0.333333), "-0.3333");
+        assert_eq!(value_label(2.5e6), "2.5\u{d7}10^{6}");
+        assert_eq!(value_label(1e-5), "10^{\u{2212}5}");
+        assert_eq!(value_label(0.0), "0");
+    }
 
     #[test]
     fn labels() {

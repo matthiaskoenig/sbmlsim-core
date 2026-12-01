@@ -385,6 +385,84 @@ def test_polygon_of_two_points_refused() -> None:
         chart.svg()
 
 
+def _squares(n: int) -> list[list[np.ndarray]]:
+    """The rings of `n` unit squares side by side, a polygon of one ring each."""
+    return [
+        [np.array([[2 * k, 0], [2 * k + 1, 0], [2 * k + 1, 1], [2 * k, 1]])]
+        for k in range(n)
+    ]
+
+
+def test_polygons_are_coloured_by_value() -> None:
+    """Polygons take the colours of their values on the scale, a gap `missing`."""
+    chart = Chart()
+    plot = chart.plot()
+    element = plot.polygons(
+        _squares(3),
+        [0.0, float("nan"), 2.0],
+        ids=["z1", "z2", "z3"],
+        missing="lightgrey",
+        stroke_width=0.6,
+        pickable=True,
+    )
+    plot.colorbar("viridis", 0.0, 2.0, label="ATP")
+    written = chart.spec()["plots"][0]["elements"][0]
+    assert written["id"] == element
+    assert written["kind"] == "polygons"
+    assert written["polygon_ids"] == ["z1", "z2", "z3"]
+    assert written["values"] == [0.0, None, 2.0]
+    assert written["scale"] == {
+        "name": "viridis",
+        "low": 0.0,
+        "high": 2.0,
+        "log": False,
+    }
+    assert written["missing"] == "#d3d3d3"
+    assert written["stroke_width"] == 0.6
+    assert written["pickable"] is True
+    assert written["rings"][0] == [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]]
+
+    root = ET.fromstring(chart.svg())
+    paths = [
+        node
+        for node in root.iter("{http://www.w3.org/2000/svg}path")
+        if node.get("data-polygon") is not None
+    ]
+    fills = [path.get("fill") for path in paths]
+    expected = sbmlsim_core.color_scale("viridis", 0.0, 2.0, [0.0, 2.0])
+    assert fills == [expected[0], "#d3d3d3", expected[1]]
+    assert [path.get("data-polygon") for path in paths] == ["z1", "z2", "z3"]
+
+
+def test_polygons_of_one_value_take_the_middle_colour() -> None:
+    """A readout which is the same everywhere is a scale of one value, no error."""
+    chart = Chart()
+    plot = chart.plot()
+    plot.polygons(_squares(2), [3.0, 3.0], ids=["a", "b"], end=0.8)
+    plot.colorbar("viridis", 3.0, 3.0, end=0.8)
+    scale = chart.spec()["plots"][0]["elements"][0]["scale"]
+    assert (scale["low"], scale["high"], scale["end"]) == (3.0, 3.0, 0.8)
+    middle = sbmlsim_core.color_scale("viridis", 0.0, 1.0, [0.4])[0]
+    root = ET.fromstring(chart.svg())
+    fills = {
+        node.get("fill")
+        for node in root.iter("{http://www.w3.org/2000/svg}path")
+        if node.get("data-polygon") is not None
+    }
+    assert fills == {middle}
+
+
+def test_polygons_need_an_id_and_a_value_per_polygon() -> None:
+    """The ids and the values are one per polygon, the colours are colours."""
+    plot = Chart().plot()
+    with pytest.raises(ValueError, match="1 ids for 2 polygons"):
+        plot.polygons(_squares(2), [1.0, 2.0], ids=["a"])
+    with pytest.raises(ValueError, match="3 values for 2 polygons"):
+        plot.polygons(_squares(2), [1.0, 2.0, 3.0], ids=["a", "b"])
+    with pytest.raises(ValueError, match="stroke color"):
+        plot.polygons(_squares(1), [1.0], ids=["a"], stroke="none")
+
+
 def test_categories() -> None:
     """Names on a category axis are the indices of their categories."""
     chart = Chart()
