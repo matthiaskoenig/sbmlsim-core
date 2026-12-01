@@ -1169,3 +1169,21 @@ fn a_parameter_scale_which_is_no_scale_of_sbmlsim_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_document_with_variable_step_size_is_refused() {
+    // removed in 0.59.0: nothing read it, the output of a simulation is the one of its plan
+    let case = Case::read("toy_decay");
+    let mut text = serde_json::to_value(case.document()).unwrap();
+    assert!(text["settings"].get("variable_step_size").is_none());
+    for value in [true, false] {
+        text["settings"]["variable_step_size"] = serde_json::json!(value);
+        let refusal = serde_json::from_value::<sbmlsim_fitproblem::FitProblem>(text.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("unknown field `variable_step_size`"),
+            "{refusal}"
+        );
+    }
+}

@@ -113,7 +113,9 @@ pub enum Objective {
     Posterior,
 }
 
-/// The settings of a problem, `FitSettings.to_dict()`.
+/// The settings of a problem, `FitSettings.to_dict()`. Since 0.59.0 without
+/// `variable_step_size`, which nothing read (the output of a simulation is the one of its plan)
+/// and which is refused as an unknown field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -128,8 +130,6 @@ pub struct Settings {
     pub weighting_curves: Vec<String>,
     /// The weighting of the points, `NO_WEIGHTING`, `ERROR_WEIGHTING`.
     pub weighting_points: String,
-    /// Whether the integrator takes variable steps.
-    pub variable_step_size: bool,
     /// The relative tolerance of the integrator.
     pub relative_tolerance: f64,
     /// The absolute tolerance, `AbsoluteTolerance.to_dict()`.
