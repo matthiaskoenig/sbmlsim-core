@@ -431,7 +431,7 @@ pub(crate) fn colorbar_layout(bar: &ColorBar, fonts: &Fonts, along: f64) -> Colo
                 .into_iter()
                 .map(|(u, l)| {
                     let t = match s.gamma {
-                        Some(_) => share_of_bar(s, u),
+                        Some(_) => share_of_bar(s, r.value_of(u)),
                         None => r.share(u),
                     };
                     (t, l)

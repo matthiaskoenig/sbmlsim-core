@@ -646,8 +646,13 @@ class PetabProblem:
         absolute_tolerance: float | None = None,
         data_at_change: str | None = None,
         extension: str = "read",
+        runtime: Runtime | None = None,
     ) -> PetabProblem:
-        """Reads a problem from its YAML file, with the files it names next to it."""
+        """Reads a problem from its YAML file, with the files it names next to it.
+
+        `runtime` is the runtime its models are loaded into (since 0.54.1), whose deadline and
+        memory bound apply to its simulations; a runtime of the default deadline without.
+        """
 
     @staticmethod
     def from_files(
@@ -658,6 +663,7 @@ class PetabProblem:
         absolute_tolerance: float | None = None,
         data_at_change: str | None = None,
         extension: str = "read",
+        runtime: Runtime | None = None,
     ) -> PetabProblem:
         """Reads a problem from the contents of its files, by their names."""
 

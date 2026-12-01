@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 
 import pytest
-from sbmlsim_core import UnsupportedError, petab
+from sbmlsim_core import Runtime, UnsupportedError, petab
 
 MODEL = """<?xml version="1.0" encoding="UTF-8"?>
 <sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
@@ -53,6 +53,54 @@ def files(k: float = 0.3) -> dict[str, bytes]:
             b"k\t0.01\t10\t0.5\ttrue\n"
         ),
     }
+
+
+OSCILLATOR = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="oscillator">
+    <listOfParameters>
+      <parameter id="x" value="1" constant="false"/>
+      <parameter id="v" value="0" constant="false"/>
+      <parameter id="w" value="1" constant="true"/>
+    </listOfParameters>
+    <listOfRules>
+      <rateRule variable="x"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <ci>v</ci></math></rateRule>
+      <rateRule variable="v"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><times/><apply><minus/><ci>w</ci></apply><ci>w</ci><ci>x</ci></apply>
+      </math></rateRule>
+    </listOfRules>
+  </model>
+</sbml>"""
+
+
+def oscillator_files() -> dict[str, bytes]:
+    """A harmonic oscillator measured every 10 time units up to 20000: about 4 s to evaluate at
+    the tolerances of `slow_problem`, far beyond the deadline of the tests, which stop it."""
+    measurements = "observableId\ttime\tmeasurement\n" + "".join(
+        f"obs_x\t{10.0 * k}\t0.5\n" for k in range(1, 2001)
+    )
+    return {
+        "problem.yaml": YAML.replace("decay", "oscillator").encode(),
+        "model.xml": OSCILLATOR.encode(),
+        "observables.tsv": b"observableId\tobservableFormula\tnoiseFormula\nobs_x\tx\t0.1\n",
+        "measurements.tsv": measurements.encode(),
+        "parameters.tsv": (
+            b"parameterId\tlowerBound\tupperBound\tnominalValue\testimate\n"
+            b"w\t0.1\t10\t1\ttrue\n"
+        ),
+    }
+
+
+def slow_problem(runtime: Runtime | None) -> petab.Problem:
+    """The problem of `oscillator_files` on a runtime, at tight tolerances."""
+    return petab.Problem.from_files(
+        oscillator_files(),
+        "problem.yaml",
+        relative_tolerance=1e-12,
+        absolute_tolerance=1e-14,
+        runtime=runtime,
+    )
 
 
 def test_a_problem_is_evaluated_at_its_nominal_values() -> None:
@@ -159,3 +207,31 @@ def test_a_prior_whose_density_is_not_bounded_is_refused_in_a_fit() -> None:
     assert math.isfinite(problem.evaluate()["log_prior"])
     with pytest.raises(UnsupportedError, match="not bounded"):
         problem.fit()
+
+
+def test_the_models_of_a_problem_run_on_the_runtime_it_is_given(tmp_path: Path) -> None:
+    """The deadline of the given runtime interrupts a simulation of the problem (#229)."""
+    # a deadline of 1 ms (two ticks of 10 ms of the clock of the runtime) interrupts the
+    # simulation of seconds, which fails with the trap of the engine
+    evaluation = slow_problem(Runtime(timeout_ms=1)).evaluate()
+    ((experiment, message),) = evaluation["failures"]
+    assert experiment == 0
+    assert "interrupt" in message
+    assert math.isnan(evaluation["llh"])
+    # so does a problem read from its directory
+    for name, content in oscillator_files().items():
+        (tmp_path / name).write_bytes(content)
+    from_directory = petab.Problem.from_yaml(
+        tmp_path / "problem.yaml",
+        relative_tolerance=1e-12,
+        absolute_tolerance=1e-14,
+        runtime=Runtime(timeout_ms=1),
+    )
+    assert "interrupt" in from_directory.evaluate()["failures"][0][1]
+    # a runtime without a deadline evaluates a problem as the default runtime of the bindings
+    unbounded = petab.Problem.from_files(
+        files(), "problem.yaml", runtime=Runtime(timeout_ms=0)
+    )
+    evaluation = unbounded.evaluate()
+    assert evaluation["failures"] == []
+    assert evaluation["llh"] == petab.Problem.from_files(files(), "problem.yaml").llh()
