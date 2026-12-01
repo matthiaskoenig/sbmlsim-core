@@ -58,11 +58,15 @@ Model \texttt{events\_model}, SBML Level 3 Version 2, written by sbmlode 0.3.3.
   \mathrm{mm}\mathopen{}\left(S, \mathrm{km}\right) &= \frac{S}{\mathrm{km} + S}
 \end{align*}
 
-\subsection{Initial assignments and assignment rules}
+\subsection{Initial values and assignment rules}
 
-The initial assignments set the values at $t = 0$:
+The model starts with these values at $t = 0$.
 \begin{align*}
-  S &= S_{0}
+  V &= 2 \\
+  S &= S_{0} \\
+  P &= 0 \\
+  A &= 5 \\
+  B &= 1
 \end{align*}
 
 The assignment rules hold at every time $t$:

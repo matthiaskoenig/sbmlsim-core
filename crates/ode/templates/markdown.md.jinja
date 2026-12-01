@@ -72,10 +72,10 @@ $$
 {% endif %}
 {% if initial or assignments %}
 
-{{ section }} Initial assignments and assignment rules
+{{ section }} Initial values and assignment rules
 {% if initial %}
 
-The initial assignments set the values at $t = 0$:
+The model starts with these values at $t = 0$.
 
 {{ equations(initial) -}}
 {% endif %}

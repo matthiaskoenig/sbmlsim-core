@@ -92,6 +92,18 @@ This model is distributed in the hope that it will be useful, but WITHOUT ANY WA
   $\mathrm{Keq}_{\mathrm{v4}}$ & \texttt{Keq\_v4} &  & $2$ & - & $\checkmark$ \\
 \end{xltabular}
 
+\subsection{Initial values and assignment rules}
+
+The model starts with these values at $t = 0$.
+\begin{align*}
+  c_{\mathrm{\_A}} &= 0 \\
+  c_{\mathrm{\_B}} &= 0 \\
+  c_{\mathrm{\_C}} &= 0 \\
+  e_{\mathrm{\_A}} &= 0 \\
+  e_{\mathrm{\_B}} &= 0 \\
+  e_{\mathrm{\_C}} &= 0
+\end{align*}
+
 \subsection{Reactions}
 
 \begin{xltabular}{\linewidth}{@{}l l >{\raggedright\arraybackslash\hspace{0pt}}X >{\raggedright\arraybackslash\hspace{0pt}}X@{}}

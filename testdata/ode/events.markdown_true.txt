@@ -37,13 +37,17 @@ $$
 \end{aligned}
 $$
 
-## Initial assignments and assignment rules
+## Initial values and assignment rules
 
-The initial assignments set the values at $t = 0$:
+The model starts with these values at $t = 0$.
 
 $$
 \begin{aligned}
-S &= S_{0}
+V &= 2 \\[1ex]
+S &= S_{0} \\[1ex]
+P &= 0 \\[1ex]
+A &= 5 \\[1ex]
+B &= 1
 \end{aligned}
 $$
 

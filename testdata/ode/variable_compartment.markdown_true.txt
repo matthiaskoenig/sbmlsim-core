@@ -38,13 +38,17 @@ Species in concentration in compartments whose size changes: Vc grows by a rate 
 | $k_{1}$ | `k1` |  | $1$ | 1/s | ✓ |
 | $k_{2}$ | `k2` |  | $0.5$ | 1/s | ✓ |
 
-## Initial assignments and assignment rules
+## Initial values and assignment rules
 
-The initial assignments set the values at $t = 0$:
+The model starts with these values at $t = 0$.
 
 $$
 \begin{aligned}
-S_{2} &= \frac{1}{\mathrm{Va}}
+\mathrm{Vc} &= 1 \\[1ex]
+S_{1} &= 1 \\[1ex]
+S_{2} &= \frac{1}{\mathrm{Va}} \\[1ex]
+S_{3} &= 1 \\[1ex]
+B &= 1
 \end{aligned}
 $$
 

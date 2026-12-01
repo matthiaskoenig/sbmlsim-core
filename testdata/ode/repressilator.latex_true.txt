@@ -176,7 +176,17 @@ To the extent possible under law, all copyright and related or neighbouring righ
   $\mathrm{a0}_{\mathrm{tr}}$ & \texttt{a0\_tr} & a0\_tr &  &  \\
 \end{xltabular}
 
-\section{Initial assignments and assignment rules}
+\section{Initial values and assignment rules}
+
+The model starts with these values at $t = 0$.
+\begin{align*}
+  \mathrm{PX} &= 0 \\
+  \mathrm{PY} &= 0 \\
+  \mathrm{PZ} &= 0 \\
+  X &= 0 \\
+  Y &= 20 \\
+  Z &= 0
+\end{align*}
 
 The assignment rules hold at every time $t$:
 \begin{align*}
