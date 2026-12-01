@@ -1507,6 +1507,12 @@ var sbmlsimCore = (() => {
     }
     const grid = mapping("grid");
     for (const [id, n] of Object.entries(grid)) {
+      if (Array.isArray(n)) {
+        if (n.length < 1 || !n.every((value) => typeof value === "number" && Number.isFinite(value))) {
+          throw new HttpError(422, `The values of the grid over the knob '${id}' are no list of finite numbers of at least one.`);
+        }
+        continue;
+      }
       if (!Number.isInteger(n) || n < 1) throw new HttpError(422, `The points of the grid over the knob '${id}' are no whole number of at least 1.`);
     }
     const variant = body.variant ?? "";
@@ -1525,13 +1531,24 @@ var sbmlsimCore = (() => {
       if (n > limits.knobs) throw new HttpError(422, `The field '${name}' names ${n} knobs, over the limit of ${limits.knobs}.`);
     }
     let points = 1;
-    for (const [id, n] of Object.entries(grid)) {
+    for (const [id, given] of Object.entries(grid)) {
+      const n = Array.isArray(given) ? given.length : given;
       if (n > limits.grid) throw new HttpError(422, `The grid of ${n} points over the knob '${id}' is over the limit of ${limits.grid} points of a request.`);
       points *= n;
     }
     if (points > limits.grid) {
       throw new HttpError(422, `The grid of ${points} points is over the limit of ${limits.grid} points of a request.`);
     }
+  }
+  function noValueOf(knob, value) {
+    if (knob.kind === "choice") {
+      const choices = knob.choices.map((choice) => choice.value);
+      return choices.includes(value) ? "" : `none of the choices [${choices.join(", ")}]`;
+    }
+    if (knob.min != null && knob.max != null && !(knob.min <= value && value <= knob.max)) {
+      return `outside the bounds [${knob.min}, ${knob.max}]`;
+    }
+    return "";
   }
   function checkKnobs(panelId, knobs, values, grid) {
     const ids = knobs.map((knob) => knob.id);
@@ -1541,18 +1558,22 @@ var sbmlsimCore = (() => {
     }
     const byId = new Map(knobs.map((knob) => [knob.id, knob]));
     for (const [id, value] of Object.entries(values)) {
-      const knob = byId.get(id);
-      let taken = "";
-      if (knob.kind === "choice") {
-        const choices = knob.choices.map((choice) => choice.value);
-        if (!choices.includes(value)) taken = `none of the choices [${choices.join(", ")}]`;
-      } else if (knob.min != null && knob.max != null && !(knob.min <= value && value <= knob.max)) {
-        taken = `outside the bounds [${knob.min}, ${knob.max}]`;
-      }
+      const taken = noValueOf(byId.get(id), value);
       if (taken) throw new HttpError(422, `The value ${value} of the knob '${id}' of the panel '${panelId}' is ${taken}.`);
     }
     for (const [id, n] of Object.entries(grid)) {
       const knob = byId.get(id);
+      if (Array.isArray(n)) {
+        for (const value of n) {
+          const taken = noValueOf(knob, value);
+          if (taken) throw new HttpError(422, `The value ${value} of the grid over the knob '${id}' of the panel '${panelId}' is ${taken}.`);
+        }
+        const twice = [...new Set(n.filter((value, index) => n.indexOf(value) !== index))].sort((a, b) => a - b);
+        if (twice.length > 0) {
+          throw new HttpError(422, `The grid over the knob '${id}' of the panel '${panelId}' gives the values [${twice.join(", ")}] twice; a grid runs a value once.`);
+        }
+        continue;
+      }
       if (knob.kind === "choice" && n !== knob.choices.length) {
         throw new HttpError(
           422,
@@ -1704,7 +1725,8 @@ var sbmlsimCore = (() => {
   }
   var MAP_CONTRACT = "mappanel/1";
   var LIVE_CONTRACT = "livefigure/1";
-  var ONE_STATE = "A map panel and a live figure run one state of their knobs, without a grid and without draws.";
+  var ONE_STATE = "A live figure runs one state of its knobs, without a grid and without draws.";
+  var MAP_NO_DRAWS = "A map panel runs no draws of an uncertainty.";
   function gridTimes(start, end, points) {
     const step = (end - start) / points;
     const times = Array.from({ length: points + 1 }, (_, k) => k * step + start);
@@ -1927,7 +1949,7 @@ var sbmlsimCore = (() => {
         id: knob.id,
         label: knob.label,
         unit: run.knobs?.[knob.id]?.unit ?? null,
-        values: knobValues(knob, grid[knob.id])
+        values: Array.isArray(grid[knob.id]) ? [...grid[knob.id]] : knobValues(knob, grid[knob.id])
       }));
       const fixed = {};
       for (const knob of knobs) if (!(knob.id in grid)) fixed[knob.id] = values[knob.id] ?? knob.default;
@@ -2142,16 +2164,38 @@ var sbmlsimCore = (() => {
     };
     const simulateMap = async (bundleData, pool, model, id, text2, signal) => {
       const started = globalThis.performance?.now() ?? Date.now();
-      const { variant } = readBody(text2);
+      const { values, grid, variant, draws } = readBody(text2);
       const answer = partOf(bundleData, model, "map", id, variant);
-      const { values } = readState(text2, answer.declaration, id);
+      if (draws > 0) throw new HttpError(422, MAP_NO_DRAWS);
+      checkLimits(values, grid, { ...DEFAULT_LIMITS, ...answer.declaration?.limits });
       const knobs = answer.declaration.axes ?? [];
-      checkKnobs(id, knobs, values, {});
+      checkKnobs(id, knobs, values, grid);
       const run = answer.run;
-      const result = await runState(bundleData, pool, id, run, knobs, values, signal);
+      const axes = knobs.filter((knob) => knob.id in grid).map((knob) => ({
+        id: knob.id,
+        label: knob.label,
+        unit: run.knobs?.[knob.id]?.unit ?? null,
+        values: Array.isArray(grid[knob.id]) ? [...grid[knob.id]] : knobValues(knob, grid[knob.id])
+      }));
+      const fixed = {};
+      for (const knob of knobs) if (!(knob.id in grid)) fixed[knob.id] = values[knob.id] ?? knob.default;
+      const states = product(axes).map((point) => {
+        const state = { ...fixed };
+        axes.forEach((axis, i) => {
+          state[axis.id] = point[i];
+        });
+        return state;
+      });
+      const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal)));
       const ids = Object.keys(run.curves ?? {});
-      const { x, curves } = curvesOfRun(id, run, result, ids);
-      const resolved = stateOf(knobs, values);
+      const runsOf = results.map((result) => curvesOfRun(id, run, result, ids));
+      const failed = results.flatMap((result, index) => result === null ? [index] : []);
+      const resolved = stateOf(
+        knobs.filter((knob) => !(knob.id in grid)),
+        fixed
+      );
+      const resolvedGrid = {};
+      for (const knob of knobs) if (knob.id in grid) resolvedGrid[knob.id] = grid[knob.id];
       const specHash = await sha256Hex(
         canonicalJson({
           contract: MAP_CONTRACT,
@@ -2161,6 +2205,8 @@ var sbmlsimCore = (() => {
           declaration: answer.declaration,
           model_sha256: run.model_sha256,
           values: resolved,
+          // a run of one state hashes as it did before a map took a grid
+          ...axes.length > 0 ? { grid: resolvedGrid } : {},
           engine: ENGINE,
           settings: hashedSettings(bundleData, run.model)
         })
@@ -2168,12 +2214,12 @@ var sbmlsimCore = (() => {
       return {
         contract: PANEL_CONTRACT,
         spec_hash: specHash,
-        x,
-        dims: [],
-        curves: Object.fromEntries(Object.entries(curves).map(([curve, row]) => [curve, [row]])),
+        x: runsOf[0]?.x ?? [],
+        dims: axes,
+        curves: Object.fromEntries(ids.map((curve) => [curve, runsOf.map((one) => one.curves[curve])])),
         units: run.units,
         provenance: provenanceOf(bundleData, model, id, run, started),
-        status: { ok: result !== null, points: 1, failed: result === null ? [0] : [] }
+        status: { ok: failed.length === 0, points: states.length, failed }
       };
     };
     const simulateFigure = async (bundleData, pool, model, id, text2, signal) => {

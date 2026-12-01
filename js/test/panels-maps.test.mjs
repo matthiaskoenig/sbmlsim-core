@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 
 import { createRuntime } from "../loader.mjs";
-import { ONE_STATE, createPanelEndpoint, gridTimes } from "../panels.mjs";
+import { MAP_NO_DRAWS, ONE_STATE, createPanelEndpoint, gridTimes } from "../panels.mjs";
 import { LOBULE_MODEL, fileFetch, lobuleBundle, nodeWorker, readModel, runtimeBytes, runtimeUrls } from "./helpers.mjs";
 
 const BASE = "local:lobule";
@@ -178,20 +178,56 @@ test("a grid run with changes outputs the grid and the times of its changes, a c
   }
 });
 
-test("a map panel and a live figure run one state of their knobs", async () => {
+test("a map panel runs a grid of its knobs, a live figure one state", async () => {
+  // a grid of values, a row per value with the bits of the run of that value alone
+  const grid = await run("maps", "lobule", { grid: { flow: [0.5, 2] } });
+  assert.equal(grid.status, 200, JSON.stringify(grid.body));
+  assert.deepEqual(grid.body.dims.map((dim) => [dim.id, dim.values]), [["flow", [0.5, 2]]]);
+  assert.deepEqual(grid.body.status, { ok: true, points: 2, failed: [] });
+  for (const [index, flow] of [0.5, 2].entries()) {
+    const alone = await run("maps", "lobule", { values: { flow } });
+    for (const id of Object.keys(alone.body.curves)) {
+      assert.deepEqual(bits(grid.body.curves[id][index]), bits(alone.body.curves[id][0]), id);
+    }
+  }
+  // a count runs the grid of the knob, and a run of one state hashes as it did without a grid
+  const counted = await run("maps", "lobule", { grid: { flow: 3 } });
+  assert.equal(counted.body.status.points, 3);
+  const draws = await run("maps", "lobule", { draws: 4 });
+  assert.equal(draws.status, 422);
+  assert.equal(draws.body.detail, MAP_NO_DRAWS);
+  const figure = await run("figures", "flow_figure", { grid: { o2_in: 3 } });
+  assert.equal(figure.status, 422);
+  assert.equal(figure.body.detail, ONE_STATE);
   for (const [kind, id, knob] of [
     ["maps", "lobule", "flow"],
     ["figures", "flow_figure", "o2_in"],
   ]) {
-    const grid = await run(kind, id, { grid: { [knob]: 3 } });
-    assert.equal(grid.status, 422);
-    assert.equal(grid.body.detail, ONE_STATE);
-    const draws = await run(kind, id, { draws: 4 });
-    assert.equal(draws.status, 422);
     const outside = await run(kind, id, { values: { [knob]: 1e6 } });
     assert.equal(outside.status, 422);
     assert.match(outside.body.detail, /outside the bounds/);
     const unknown = await run(kind, id, { values: { nothing: 1 } });
     assert.equal(unknown.status, 422);
+  }
+});
+
+test("a grid of values of a panel and of a map panel answers what the service answers", async () => {
+  // the answers of `POST .../simulate` of sbmlsim 0.62 to these requests, on the model of the
+  // bundle (`fixtures/lobule-bundle/service-grids.json`, recorded with `fastapi.testclient` from
+  // `examples.panels.lobule:PROJECT`): the service runs the engine of the python bindings and the
+  // page `engine.wasm` in its workers, which take the same path on this model, so the curves are
+  // compared by their bits
+  const recorded = JSON.parse(readFileSync(path.join(path.dirname(lobuleBundle()), "service-grids.json"), "utf8"));
+  for (const [route, served] of Object.entries(recorded)) {
+    const [kind, id] = route.split("/");
+    const { status, body } = await run(kind, id, served.request);
+    assert.equal(status, 200, route);
+    assert.deepEqual(body.dims, served.dims, route);
+    assert.deepEqual(bits(body.x), bits(served.x), route);
+    for (const [curve, rows] of Object.entries(served.curves)) {
+      rows.forEach((row, index) => {
+        assert.deepEqual(bits(body.curves[curve][index]), bits(row), `${route} ${curve} ${index}`);
+      });
+    }
   }
 });
