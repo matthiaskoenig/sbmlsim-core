@@ -1734,12 +1734,16 @@ var sbmlsimCore = (() => {
     for (const change of doseChanges(run, state)) at(change.time).increments.push(...change.increments);
     return [...byTime.values()].sort((a, b) => a.time - b.time);
   }
+  function knobValue(spec, value) {
+    const offset = spec.offset ?? 0;
+    return offset === 0 ? value * spec.factor : value * spec.factor + offset;
+  }
   function preinitOf(run, knobs, state, id) {
     const preinit = new Map(run.preinit ?? []);
     for (const knob of knobs) {
       const spec = run.knobs?.[knob.id];
       if (!spec) throw new Error(`the run of ${id} has no knob ${knob.id}`);
-      if (spec.target !== null && spec.target !== void 0) preinit.set(spec.target, state[knob.id] * spec.factor);
+      if (spec.target !== null && spec.target !== void 0) preinit.set(spec.target, knobValue(spec, state[knob.id]));
       if (spec.parameter !== null && spec.parameter !== void 0) preinit.set(spec.parameter, state[knob.id]);
     }
     return [...preinit].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
