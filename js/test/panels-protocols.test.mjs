@@ -13,7 +13,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 
-import { bindingValues, createPanelEndpoint, curveValue, formConstant, treeValue } from "../panels.mjs";
+import { FUNCTION_ULPS, bindingValues, createPanelEndpoint, curveValue, formConstant, numpyPower, treeValue } from "../panels.mjs";
 import { eventsBundle, fileFetch, nodeWorker, protocolsBundle, runtimeUrls } from "./helpers.mjs";
 
 const BASE = "local:protocols";
@@ -76,8 +76,39 @@ test("a tree of a formula of a live figure computes the formula row by row", () 
   assert.equal(treeValue(["fn", "minimum", 1, ["neg", 2]], curves, state, 0), -2);
   assert.ok(Number.isNaN(treeValue(["fn", "maximum", NaN, 2], curves, state, 0)));
   assert.equal(treeValue(["^", 2, 10], curves, state, 0), 1024);
+  // the edges where `**` of JavaScript is no `pow` of C: the values of numpy
+  assert.equal(numpyPower(1, NaN), 1);
+  assert.equal(numpyPower(NaN, 0), 1);
+  assert.equal(numpyPower(-1, Infinity), 1);
+  assert.equal(numpyPower(-1, -Infinity), 1);
+  assert.ok(Number.isNaN(numpyPower(-2, 0.5)));
+  assert.equal(numpyPower(0, -1), Infinity);
   assert.throws(() => treeValue(["sel", "c"], curves, state, 0), /has not/);
   assert.throws(() => treeValue(["fn", "gamma", 1], curves, state, 0), /function gamma/);
+});
+
+test("the power and the functions of a tree agree with numpy within the bound", () => {
+  // values of numpy 2.x (`numpy.power`, `numpy.log10`, `numpy.exp` of float64) on x86-64
+  const within = (value, expected) => Math.abs(value - expected) <= FUNCTION_ULPS * Number.EPSILON * Math.abs(expected);
+  const powers = [
+    [2.5, 1.7, 4.747861205827337],
+    [0.3, -2.2, 14.136218183771028],
+    [10.0, 0.5, 3.1622776601683795],
+    [1.0001, 10000.0, 2.7181459268249255],
+    [7.0, 3.0, 343.0],
+    [0.012759257815927207, 1.3, 0.0034480458870879975],
+  ];
+  for (const [a, b, expected] of powers) assert.ok(within(treeValue(["^", a, b], {}, {}, 0), expected), `${a} ^ ${b}`);
+  const functions = [
+    [0.5, -0.3010299956639812, 1.6487212707001282],
+    [3.7, 0.568201724066995, 40.4473043600674],
+    [1e-8, -8.0, 1.00000001],
+    [123.456, 2.0915122016277716, 4.132944352778106e53],
+  ];
+  for (const [x, log10, exp] of functions) {
+    assert.ok(within(treeValue(["fn", "log10", x], {}, {}, 0), log10), `log10 ${x}`);
+    assert.ok(within(treeValue(["fn", "exp", x], {}, {}, 0), exp), `exp ${x}`);
+  }
 });
 
 test("a curve of a conversion is its value times its factors plus the offset", () => {
@@ -113,11 +144,12 @@ test("the forms, the protocols and the conversions answer what the service answe
       const formulas = bundle.answers[""].figures.medium_figure.bindings;
       for (const [element, curve] of Object.entries(served.elements)) {
         assert.deepEqual(bits(body.elements[element].x), bits(curve.x), `${key} ${element} x`);
-        if (JSON.stringify(formulas[element].y.tree).includes('"fn"')) {
+        const tree = JSON.stringify(formulas[element].y.tree);
+        if (tree.includes('"fn"') || tree.includes('"^"')) {
           // a function of numpy is the one of Math in the page, within a few units in the last place
           body.elements[element].y.forEach((value, k) => {
             const expected = curve.y[k];
-            assert.ok(Math.abs(value - expected) <= 4 * Number.EPSILON * Math.abs(expected), `${key} ${element} ${k}`);
+            assert.ok(Math.abs(value - expected) <= FUNCTION_ULPS * Number.EPSILON * Math.abs(expected), `${key} ${element} ${k}`);
           });
           continue;
         }

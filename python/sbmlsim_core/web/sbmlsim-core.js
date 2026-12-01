@@ -1824,6 +1824,11 @@ var sbmlsimCore = (() => {
     minimum: (a, b) => Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.min(a, b),
     maximum: (a, b) => Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.max(a, b)
   };
+  function numpyPower(a, b) {
+    if (a === 1 || b === 0) return 1;
+    if (a === -1 && (b === Infinity || b === -Infinity)) return 1;
+    return a ** b;
+  }
   function treeValue(tree, curves, state, row) {
     if (typeof tree === "number") return tree;
     const [operator, a, b, c] = tree;
@@ -1852,7 +1857,7 @@ var sbmlsimCore = (() => {
       case "/":
         return treeValue(a, curves, state, row) / treeValue(b, curves, state, row);
       case "^":
-        return treeValue(a, curves, state, row) ** treeValue(b, curves, state, row);
+        return numpyPower(treeValue(a, curves, state, row), treeValue(b, curves, state, row));
       default:
         throw new Error(`a formula has the operator ${operator}`);
     }

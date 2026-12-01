@@ -738,13 +738,29 @@ const TREE_FUNCTIONS = {
 };
 
 /**
+ * The power `a ^ b` of a tree, `a ** b` with the values of the `pow` of C at the edges where the
+ * `**` of JavaScript differs: `1 ^ b` is 1 and `a ^ 0` is 1 whatever the other is (`NaN`
+ * included), and `(-1) ^ ±Infinity` is 1, as numpy gives them.
+ */
+export function numpyPower(a, b) {
+  if (a === 1 || b === 0) return 1;
+  if (a === -1 && (b === Infinity || b === -Infinity)) return 1;
+  return a ** b;
+}
+
+/** The relative bound of a function of a tree against numpy: 4 units in the last place. */
+export const FUNCTION_ULPS = 4;
+
+/**
  * The value of the tree of a formula of a live figure at a row of its run (since 0.58.0): a number
  * as it is, `["sel", selection]` the value of the curve of the selection at the row (in the units
- * of the model, a gap `NaN`), `["knob", id]` the value of the knob, the operations `+ - * /` and
- * the power `^` of two trees, `["neg", a]` and `["fn", name, ...]` a function of numpy of its name
- * (`TREE_FUNCTIONS`), as the service evaluates the formula with numpy: the arithmetic is the one
- * of IEEE 754 to the bit, a function the one of the math library of the page, which agrees with
- * numpy within a few units in the last place.
+ * of the model, a gap `NaN`), `["knob", id]` the value of the knob, the operations `+ - * /` of two
+ * trees and `["neg", a]`, which are the ones of IEEE 754 and give the bits of the service, and the
+ * power `^` (`numpyPower`) and `["fn", name, ...]` a function of numpy of its name
+ * (`TREE_FUNCTIONS`), which are the ones of the math library of the page: each call agrees with
+ * numpy within `FUNCTION_ULPS` units in the last place of its value, numpy's own functions
+ * depending on the CPU (its SIMD kernels), and a formula carries that difference through its
+ * arithmetic, by more where it cancels (e.g. `1 - exp(x)` near 0).
  */
 export function treeValue(tree, curves, state, row) {
   if (typeof tree === "number") return tree;
@@ -776,7 +792,7 @@ export function treeValue(tree, curves, state, row) {
     case "/":
       return treeValue(a, curves, state, row) / treeValue(b, curves, state, row);
     case "^":
-      return treeValue(a, curves, state, row) ** treeValue(b, curves, state, row);
+      return numpyPower(treeValue(a, curves, state, row), treeValue(b, curves, state, row));
     default:
       throw new Error(`a formula has the operator ${operator}`);
   }
