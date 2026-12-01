@@ -1733,18 +1733,53 @@ var sbmlsimCore = (() => {
     times[points] = end;
     return times;
   }
+  function hasChanges(run) {
+    return (run.changes ?? []).length > 0 || (run.forms ?? []).length > 0;
+  }
+  function changeTimes(run) {
+    const start = run.start ?? 0;
+    const times = /* @__PURE__ */ new Set();
+    for (const [time] of run.changes ?? []) if (time > start) times.add(time);
+    for (const form of run.forms ?? []) if (form.time > start) times.add(form.time);
+    return times;
+  }
   function exactOutput(run) {
-    return (run.changes ?? []).length > 0 || (run.output ?? "grid") !== "grid";
+    return hasChanges(run) || (run.output ?? "grid") !== "grid";
   }
   function outputOf(run) {
     const output = run.output ?? "grid";
     if (output === "steps") return "integrator_steps";
     if (output === "times") return { times: [...run.times ?? []] };
-    if ((run.changes ?? []).length === 0) return { uniform: { steps: run.points } };
-    const start = run.start ?? 0;
-    const times = new Set(gridTimes(start, run.end, run.points));
-    for (const [time] of run.changes) if (time > start) times.add(time);
+    if (!hasChanges(run)) return { uniform: { steps: run.points } };
+    const times = new Set(gridTimes(run.start ?? 0, run.end, run.points));
+    for (const time of changeTimes(run)) times.add(time);
     return { times: [...times].sort((a, b) => a - b) };
+  }
+  function formConstant(value, state) {
+    if (typeof value === "number") return value;
+    const [operator, a, b] = value;
+    switch (operator) {
+      case "knob": {
+        const number2 = state[a];
+        if (typeof number2 !== "number") throw new Error(`a form reads the knob ${a}, which has no value`);
+        return number2;
+      }
+      case "neg":
+        return -formConstant(a, state);
+      case "+":
+        return formConstant(a, state) + formConstant(b, state);
+      case "-":
+        return formConstant(a, state) - formConstant(b, state);
+      case "*":
+        return formConstant(a, state) * formConstant(b, state);
+      case "/":
+        return formConstant(a, state) / formConstant(b, state);
+      default:
+        throw new Error(`a form has the operator ${operator}`);
+    }
+  }
+  function formApplies(form, state) {
+    return Object.entries(form.at ?? {}).every(([knob, value]) => state[knob] === value);
   }
   function changesOf(run, state) {
     const byTime = /* @__PURE__ */ new Map();
@@ -1753,8 +1788,25 @@ var sbmlsimCore = (() => {
       return byTime.get(time);
     };
     for (const [time, target, value] of run.changes ?? []) at(time).values.push([target, value]);
+    for (const form of run.forms ?? []) {
+      if (!formApplies(form, state)) continue;
+      const change = at(form.time);
+      change.forms ??= [];
+      change.forms.push({
+        target: form.target,
+        constant: formConstant(form.constant, state),
+        terms: form.terms.map(([selection, factor]) => [selection, formConstant(factor, state)])
+      });
+    }
     for (const change of doseChanges(run, state)) at(change.time).increments.push(...change.increments);
     return [...byTime.values()].sort((a, b) => a.time - b.time);
+  }
+  function curveValue(spec, value) {
+    const scaled = value * spec.factor;
+    const conversion = spec.conversion;
+    if (conversion === void 0 || conversion === null) return scaled;
+    const product2 = scaled * conversion.factor;
+    return conversion.offset === 0 ? product2 : product2 + conversion.offset;
   }
   function knobValue(spec, value, id = "") {
     const offset = spec.offset;
@@ -1797,7 +1849,30 @@ var sbmlsimCore = (() => {
     };
   }
   function rowsOfRun(run, result) {
-    return exactOutput(run) ? Array.from({ length: result.nRows }, (_, r) => r) : outputRows(result);
+    if (!exactOutput(run)) return outputRows(result);
+    const every = Array.from({ length: result.nRows }, (_, r2) => r2);
+    const output = outputOf(run);
+    const conditional = (run.forms ?? []).some((form) => Object.keys(form.at ?? {}).length > 0);
+    if (!conditional || output === "integrator_steps") return every;
+    const width = result.columns.length;
+    const time = (r2) => result.values[r2 * width];
+    const doubled = changeTimes(run);
+    const rows = [];
+    let r = 0;
+    for (const t of output.times) {
+      if (doubled.has(t) && !(r + 1 < result.nRows && time(r + 1) === t)) {
+        rows.push(r, r);
+        r += 1;
+      } else if (doubled.has(t)) {
+        rows.push(r, r + 1);
+        r += 2;
+      } else {
+        rows.push(r);
+        r += 1;
+      }
+    }
+    if (r !== result.nRows) throw new Error(`a run outputs ${result.nRows} rows, its times ${r}`);
+    return rows;
   }
   function outputRows(result) {
     if (result.columns[0] !== "time") throw new Error(`a result has the first column ${result.columns[0]}, not time`);
@@ -2007,7 +2082,7 @@ var sbmlsimCore = (() => {
             if (column < 0) throw new Error(`the model ${run.model} does not select ${spec.selection}`);
             const row = new Array(rows.length);
             rows.forEach((r, i) => {
-              const value = result.values[r * width + column] * spec.factor;
+              const value = curveValue(spec, result.values[r * width + column]);
               row[i] = Number.isFinite(value) ? value : null;
             });
             out[curve.id].push(row);
@@ -2154,7 +2229,7 @@ var sbmlsimCore = (() => {
         const column = result.columns.indexOf(spec.selection);
         if (column < 0) throw new Error(`the model ${run.model} does not select ${spec.selection}`);
         curves[curve] = rows.map((r) => {
-          const value = result.values[r * width + column] * spec.factor;
+          const value = curveValue(spec, result.values[r * width + column]);
           return Number.isFinite(value) ? value : null;
         });
       }

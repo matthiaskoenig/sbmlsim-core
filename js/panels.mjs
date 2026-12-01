@@ -44,14 +44,23 @@
 //
 // A recipe carries the `start` of its simulation and its timed `changes`, `[time, target, value]`
 // in the units of the model, which set their target in the state before them at their time (the
-// changes of one time together, with the doses of that time), and its `output`: `grid` without
+// changes of one time together, with the doses of that time), since 0.57.0 its `forms`, the changes
+// of a formula of the service and of a state of the knobs (`{time, target, constant, terms, at}`:
+// the value `constant + Σ factor * value(selection)` the engine evaluates from its state just
+// before the change, the constant and the factors numbers or trees of the knobs, `formConstant`,
+// a change of a number a form without terms, and the change belongs to the state of its `at`, every
+// knob of it at its value, every state without), and its `output`: `grid` without
 // changes is the `points + 1` times of the grid, each once (the state after a dose at its time);
 // every other run outputs exactly the times sbmlsim simulates (the grid with the times of the
 // changes after the start, its `times`, or the steps of the integrator for `steps`), a time of a
 // change after the start as two rows, the state before the change and after it, which `x` of the
 // recipe lists twice; `x` is `null` for the steps of the integrator, whose times are the ones of
 // the integration, times the `x_factor` of the recipe (1 without), the factor from the time of
-// the model to the unit of `x`.
+// the model to the unit of `x`. The times of the changes of every state are the rows of every
+// state: a run of a state without a change at such a time outputs it once and that row is its two
+// rows. A curve is its selection times its `factor`, and a curve of a `conversion` (since 0.57.0)
+// that times the `factor` of the conversion plus its `offset` (`curveValue`), e.g. a living
+// fraction as the percent of dead cells.
 //
 // A simulation is checked against the declaration as the service checks it (a knob the panel
 // does not declare, a value outside the bounds of a range knob or none of the choices of a
@@ -597,9 +606,27 @@ export function gridTimes(start, end, points) {
   return times;
 }
 
+/** Whether a run has changes: its `changes` (numbers of every state) or its `forms` (since 0.57.0). */
+function hasChanges(run) {
+  return (run.changes ?? []).length > 0 || (run.forms ?? []).length > 0;
+}
+
+/**
+ * The times of the changes of a run after its start, of every state of its knobs: the ones of its
+ * `changes` and of its `forms`, which the output has twice, the state before the change and after
+ * it.
+ */
+function changeTimes(run) {
+  const start = run.start ?? 0;
+  const times = new Set();
+  for (const [time] of run.changes ?? []) if (time > start) times.add(time);
+  for (const form of run.forms ?? []) if (form.time > start) times.add(form.time);
+  return times;
+}
+
 /** Whether a run outputs its times exactly, every row, rather than once per time of its grid. */
 function exactOutput(run) {
-  return (run.changes ?? []).length > 0 || (run.output ?? "grid") !== "grid";
+  return hasChanges(run) || (run.output ?? "grid") !== "grid";
 }
 
 /** The output of the request of a run (`simulation/1`). */
@@ -607,16 +634,54 @@ function outputOf(run) {
   const output = run.output ?? "grid";
   if (output === "steps") return "integrator_steps";
   if (output === "times") return { times: [...(run.times ?? [])] };
-  if ((run.changes ?? []).length === 0) return { uniform: { steps: run.points } };
-  const start = run.start ?? 0;
-  const times = new Set(gridTimes(start, run.end, run.points));
-  for (const [time] of run.changes) if (time > start) times.add(time);
+  if (!hasChanges(run)) return { uniform: { steps: run.points } };
+  const times = new Set(gridTimes(run.start ?? 0, run.end, run.points));
+  for (const time of changeTimes(run)) times.add(time);
   return { times: [...times].sort((a, b) => a - b) };
 }
 
 /**
- * The changes of a request: the timed changes of the run and the doses at a state of its knobs,
- * one change per time (the changes of one time together), in the order of their times.
+ * A constant of a form of a recipe at a state of its knobs: a number as it is, or the tree of the
+ * arithmetic of numbers and knobs (`["knob", id]`, `["+", a, b]`, `["-", a, b]`, `["*", a, b]`,
+ * `["/", a, b]`, `["neg", a]`) computed at the values of the knobs, each the number it carries in
+ * its declared unit, with the operations of the tree, as the service computes the formula of the
+ * change with the numbers of its knobs (since 0.57.0).
+ */
+export function formConstant(value, state) {
+  if (typeof value === "number") return value;
+  const [operator, a, b] = value;
+  switch (operator) {
+    case "knob": {
+      const number = state[a];
+      if (typeof number !== "number") throw new Error(`a form reads the knob ${a}, which has no value`);
+      return number;
+    }
+    case "neg":
+      return -formConstant(a, state);
+    case "+":
+      return formConstant(a, state) + formConstant(b, state);
+    case "-":
+      return formConstant(a, state) - formConstant(b, state);
+    case "*":
+      return formConstant(a, state) * formConstant(b, state);
+    case "/":
+      return formConstant(a, state) / formConstant(b, state);
+    default:
+      throw new Error(`a form has the operator ${operator}`);
+  }
+}
+
+/** Whether a change of a form belongs to a state of the knobs: every knob of its `at` at its value. */
+function formApplies(form, state) {
+  return Object.entries(form.at ?? {}).every(([knob, value]) => state[knob] === value);
+}
+
+/**
+ * The changes of a request: the timed changes of the run, the forms of the state of its knobs and
+ * the doses at that state, one change per time (the changes of one time together), in the order of
+ * their times. A form is a change the engine evaluates from its state just before the change,
+ * `constant + Σ factor * value(selection)` (the `forms` of a change of `simulation/1`), a formula
+ * of the service which is exactly that sum, or a number of a state of the knobs.
  */
 function changesOf(run, state) {
   const byTime = new Map();
@@ -625,8 +690,31 @@ function changesOf(run, state) {
     return byTime.get(time);
   };
   for (const [time, target, value] of run.changes ?? []) at(time).values.push([target, value]);
+  for (const form of run.forms ?? []) {
+    if (!formApplies(form, state)) continue;
+    const change = at(form.time);
+    change.forms ??= [];
+    change.forms.push({
+      target: form.target,
+      constant: formConstant(form.constant, state),
+      terms: form.terms.map(([selection, factor]) => [selection, formConstant(factor, state)]),
+    });
+  }
   for (const change of doseChanges(run, state)) at(change.time).increments.push(...change.increments);
   return [...byTime.values()].sort((a, b) => a.time - b.time);
+}
+
+/**
+ * The value of a curve of a recipe from a value of its selection: the value times its `factor`,
+ * then, for a curve of a linear conversion (since 0.57.0), times the `factor` of the conversion
+ * plus its `offset`, the operations of the service, an offset of 0 adding nothing.
+ */
+export function curveValue(spec, value) {
+  const scaled = value * spec.factor;
+  const conversion = spec.conversion;
+  if (conversion === undefined || conversion === null) return scaled;
+  const product = scaled * conversion.factor;
+  return conversion.offset === 0 ? product : product + conversion.offset;
 }
 
 /**
@@ -691,9 +779,37 @@ function provenanceOf(bundleData, model, id, run, started) {
   };
 }
 
-/** The rows of a result of a run which are its output: every row of an exact output (`exactOutput`). */
+/**
+ * The rows of a result of a run which are its output: every row of an exact output (`exactOutput`),
+ * and for a run whose forms belong to states of its knobs (since 0.57.0) the rows of every state:
+ * a time of a change of another state, which the output of this one has once, is that row twice,
+ * the state before and after a change which does not happen, as the service answers it.
+ */
 function rowsOfRun(run, result) {
-  return exactOutput(run) ? Array.from({ length: result.nRows }, (_, r) => r) : outputRows(result);
+  if (!exactOutput(run)) return outputRows(result);
+  const every = Array.from({ length: result.nRows }, (_, r) => r);
+  const output = outputOf(run);
+  const conditional = (run.forms ?? []).some((form) => Object.keys(form.at ?? {}).length > 0);
+  if (!conditional || output === "integrator_steps") return every;
+  const width = result.columns.length;
+  const time = (r) => result.values[r * width];
+  const doubled = changeTimes(run);
+  const rows = [];
+  let r = 0;
+  for (const t of output.times) {
+    if (doubled.has(t) && !(r + 1 < result.nRows && time(r + 1) === t)) {
+      rows.push(r, r);
+      r += 1;
+    } else if (doubled.has(t)) {
+      rows.push(r, r + 1);
+      r += 2;
+    } else {
+      rows.push(r);
+      r += 1;
+    }
+  }
+  if (r !== result.nRows) throw new Error(`a run outputs ${result.nRows} rows, its times ${r}`);
+  return rows;
 }
 
 /**
@@ -982,7 +1098,7 @@ export function createPanelEndpoint(options) {
           if (column < 0) throw new Error(`the model ${run.model} does not select ${spec.selection}`);
           const row = new Array(rows.length);
           rows.forEach((r, i) => {
-            const value = result.values[r * width + column] * spec.factor;
+            const value = curveValue(spec, result.values[r * width + column]);
             row[i] = Number.isFinite(value) ? value : null;
           });
           out[curve.id].push(row);
@@ -1158,7 +1274,7 @@ export function createPanelEndpoint(options) {
       const column = result.columns.indexOf(spec.selection);
       if (column < 0) throw new Error(`the model ${run.model} does not select ${spec.selection}`);
       curves[curve] = rows.map((r) => {
-        const value = result.values[r * width + column] * spec.factor;
+        const value = curveValue(spec, result.values[r * width + column]);
         return Number.isFinite(value) ? value : null;
       });
     }
