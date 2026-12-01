@@ -241,6 +241,7 @@ fn compiled_module_matches_closed_form() {
     let req = SimulationRequest {
         sensitivities: vec![],
         local_errors: false,
+        root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),
         start: 0.0,
         end: 1.5,

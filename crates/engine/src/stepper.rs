@@ -690,6 +690,15 @@ impl Parts<'_> {
                     if DAE && let Some(projection) = &mut events.constraints {
                         projection.project(t0, work, &problem.p)?;
                     }
+                    // a guard of the advance alone, as before the guard of a request could
+                    // be carried across requests
+                    let mut guard = crate::roots::RootGuard::new(
+                        t0,
+                        settings,
+                        true,
+                        cvode.steps(),
+                        crate::events::END_RTOL * crate::events::time_scale(t0, t1),
+                    );
                     segments::integrate_events(
                         cvode,
                         &mut problem,
@@ -703,6 +712,7 @@ impl Parts<'_> {
                         changes,
                         segments,
                         false,
+                        &mut guard,
                     )
                 };
                 let outcome = integrate();

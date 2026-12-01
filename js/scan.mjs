@@ -238,7 +238,11 @@ class OpenScan extends ModuleCalls {
         return answer;
       }
       tables.push(result.values);
-      return { columns: result.columns, n_rows: result.nRows };
+      const table = { columns: result.columns, n_rows: result.nRows };
+      // the state of the guard of the roots at the end, which the planner carries into the
+      // request which resumes from this one (the fold of a formula at a change)
+      if (result.rootGuard !== undefined) table.root_guard = result.rootGuard;
+      return table;
     });
     const input = new TextEncoder().encode(JSON.stringify({ results: shapes }));
     this.call("scan_tell", [this.handle], [input, bytesOf(tables)]);

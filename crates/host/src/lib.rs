@@ -915,9 +915,20 @@ struct ErrorField {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum Header {
-    Prepared { prepared: u32, n_values: usize },
-    Error { error: ErrorField },
-    Table { columns: Vec<String>, n_rows: usize },
+    Prepared {
+        prepared: u32,
+        n_values: usize,
+    },
+    Error {
+        error: ErrorField,
+    },
+    Table {
+        columns: Vec<String>,
+        n_rows: usize,
+        /// The state of the guard of the roots at the end of a run whose request carried one.
+        #[serde(default)]
+        root_guard: Option<sbmlsim_abi::RootGuardState>,
+    },
 }
 
 /// An output of the engine.
@@ -951,7 +962,11 @@ fn read_output(bytes: &[u8]) -> Result<Output, EngineError> {
             n_values,
         }),
         Header::Error { error } => Ok(Output::Error(error)),
-        Header::Table { columns, n_rows } => {
+        Header::Table {
+            columns,
+            n_rows,
+            root_guard,
+        } => {
             let n = n_rows
                 .checked_mul(columns.len())
                 .ok_or_else(|| internal("the table of the engine is too large"))?;
@@ -978,6 +993,7 @@ fn read_output(bytes: &[u8]) -> Result<Output, EngineError> {
                 // which asks for them is refused by the module
                 sensitivities: None,
                 local_errors: None,
+                root_guard,
             }))
         }
     }

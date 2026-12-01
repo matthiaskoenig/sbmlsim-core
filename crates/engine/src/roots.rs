@@ -106,6 +106,33 @@ impl RootGuard {
         }
     }
 
+    /// Continues the guard of a request from its start across the change this request starts
+    /// at ([`sbmlsim_abi::SimulationRequest::root_guard`]): the state it carries replaces the
+    /// one of a new guard, whose count of strikes and budget of steps start as at a change.
+    pub fn resume(&mut self, state: &sbmlsim_abi::RootGuardState) {
+        self.last = state.last;
+        self.restarted_at = state.restarted_at;
+        self.root_at = state.root_at;
+        self.root_far = state.root_far;
+        self.stop_at = state.stop_at;
+        self.close_stops = state.close_stops;
+        self.resolution = state.resolution();
+    }
+
+    /// The state of the guard which persists across a change, with the start and the end of
+    /// the simulation of its resolution, [`RootGuard::resume`]'s input.
+    pub fn state(&self, scale: [f64; 2]) -> sbmlsim_abi::RootGuardState {
+        sbmlsim_abi::RootGuardState {
+            scale,
+            last: self.last,
+            restarted_at: self.restarted_at,
+            root_at: self.root_at,
+            root_far: self.root_far,
+            stop_at: self.stop_at,
+            close_stops: self.close_stops,
+        }
+    }
+
     /// A new interval (an output time, a change, a horizon): the count and the budget of steps
     /// start again.
     pub fn interval(&mut self, steps: u64) {

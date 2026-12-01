@@ -519,8 +519,10 @@ class Instance {
 
   /**
    * Simulates a request (an object of the contract `simulation/1` or its JSON text); gives
-   * `{ columns, nRows, values }`, the values a `Float64Array` of the rows, row major. The result
-   * does not depend on the simulations before. An error of the engine is an `EngineError`.
+   * `{ columns, nRows, values }`, the values a `Float64Array` of the rows, row major, and
+   * `rootGuard`, the state of the guard of the roots at the end, for a request which carried
+   * `root_guard`. The result does not depend on the simulations before. An error of the engine
+   * is an `EngineError`.
    */
   simulate(request) {
     const code = this.call(this.exports.engine_simulate, jsonText(request));
@@ -667,7 +669,11 @@ class Instance {
         `the output of the engine does not hold ${nRows} rows of ${columns.length} columns`,
       );
     }
-    return { header, table: { columns, nRows, values: read.doubles(n) } };
+    const table = { columns, nRows, values: read.doubles(n) };
+    // the state of the guard of the roots at the end, of a request which carried one
+    // (`root_guard` of `simulation/1`), which the request resuming from this one carries
+    if (header.root_guard !== undefined) table.rootGuard = header.root_guard;
+    return { header, table };
   }
 
   /**

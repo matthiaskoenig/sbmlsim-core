@@ -360,6 +360,10 @@ class SimulationOutput:
     def local_errors(self) -> OutputLocalErrors | None:
         """The local error estimates, `None` for a request which did not ask for them."""
 
+    @property
+    def root_guard(self) -> dict[str, Any] | None:
+        """The state of the guard of the roots at the end, `None` for a request without `root_guard`."""
+
 class OutputSensitivities:
     """The forward sensitivities of the columns of a table."""
 

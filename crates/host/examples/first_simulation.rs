@@ -25,6 +25,7 @@ fn main() -> anyhow::Result<()> {
         seed: 0,
         sensitivities: vec![],
         local_errors: false,
+        root_guard: None,
     };
     let result = instance.simulate(&request)?;
 

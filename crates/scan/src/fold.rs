@@ -35,7 +35,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use sbmlsim_abi::{Change, Output, SimulationRequest, SimulationResult};
+use sbmlsim_abi::{Change, Output, RootGuardState, SimulationRequest, SimulationResult};
 
 use crate::error::ScanError;
 use crate::formula::CompiledFormula;
@@ -71,6 +71,10 @@ pub(crate) struct Fold {
     rows: Vec<f64>,
     /// The number of `rows`.
     n_rows: usize,
+    /// The state of the guard of the engine against roots which chatter which the next request
+    /// of a chain of a model with discontinuities of its math starts with: the state at the
+    /// start of the simulation, then the one the segment before it reported at its end.
+    guard: Option<RootGuardState>,
 }
 
 impl Fold {
@@ -103,6 +107,8 @@ impl Fold {
             reads.push(symbols.into_iter().collect());
         }
         let chain = model.resumes_exactly() && chains(&plan, &reads);
+        let guard = (chain && model.has_discontinuities())
+            .then(|| RootGuardState::fresh(plan.start, plan.end));
         Ok(Fold {
             plan,
             request,
@@ -115,6 +121,7 @@ impl Fold {
             chain,
             rows: Vec::new(),
             n_rows: 0,
+            guard,
         })
     }
 
@@ -180,6 +187,19 @@ impl Fold {
         }
         let values = change_values(event, &self.formulas[self.index], &state);
         let time = event.time;
+        if self.guard.is_some() {
+            match &output.root_guard {
+                Some(guard) => self.guard = Some(guard.clone()),
+                // an engine which reports no state of the guard (before sbmlsim-core 0.53.0)
+                // cannot continue it: the fold is no chain, its plan from the start
+                None => {
+                    self.guard = None;
+                    self.chain = false;
+                    self.rows.clear();
+                    self.n_rows = 0;
+                }
+            }
+        }
         if self.chain {
             self.keep_rows(output, time, start)?;
         }
@@ -216,6 +236,7 @@ impl Fold {
                                 .collect(),
                         ),
                     },
+                    root_guard: self.guard.clone(),
                     ..self.request.clone()
                 };
                 resume_from(&mut request, *at, state, &self.changes);
@@ -322,6 +343,7 @@ impl Fold {
             selections: self.columns.clone(),
             before_events: model.has_events(),
             steady_state_after: None,
+            root_guard: self.guard.clone(),
             ..self.request.clone()
         };
         match &self.resume {

@@ -56,6 +56,7 @@ pub(crate) fn tables(results: Vec<HostResult>, values: &[u8]) -> Result<Vec<Told
                     values: table,
                     sensitivities: None,
                     local_errors: None,
+                    root_guard: None,
                 })
             }
             HostResult::Failure { error, kind } => Err((error, kind)),

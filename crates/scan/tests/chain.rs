@@ -162,6 +162,17 @@ const FORMULAS: &str = r#"[{"times": [2], "values": {"C": "[C] * [C] / 4"}}, {"t
 /// The rounds a scan asked and its result: the fold model with the options of the fixture
 /// `fold_nonlinear`, every other model with its selections and one absolute tolerance.
 fn run(model: &Model, simulation: &str) -> (Vec<Vec<SimulationRequest>>, ScanResult) {
+    let (rounds, result) = outcome(model, simulation, 20000);
+    (rounds, result.unwrap())
+}
+
+/// The rounds a scan asked and its result or the message of its failed point, with the
+/// `maximum_num_steps` of the integrator, see [`run`].
+fn outcome(
+    model: &Model,
+    simulation: &str,
+    maximum_num_steps: u32,
+) -> (Vec<Vec<SimulationRequest>>, Result<ScanResult, String>) {
     let options = if model.description.id == "scan_fold" {
         Vec::new()
     } else {
@@ -174,7 +185,7 @@ fn run(model: &Model, simulation: &str) -> (Vec<Vec<SimulationRequest>>, ScanRes
                 "settings",
                 serde_json::json!({
                     "relative_tolerance": 1e-6,
-                    "maximum_num_steps": 20000,
+                    "maximum_num_steps": maximum_num_steps,
                     "maximum_time_step": 0.0,
                     "initial_time_step": 0.0,
                     "stiff": true,
@@ -205,14 +216,18 @@ fn run(model: &Model, simulation: &str) -> (Vec<Vec<SimulationRequest>>, ScanRes
                     .map(|r| instance.simulate(r).map_err(PointError::from))
                     .collect();
                 rounds.push(requests);
-                scan.tell(answers).unwrap();
+                if let Err(err) = scan.tell(answers) {
+                    return (rounds, Err(err.message));
+                }
             }
             Ask::Observe(_) => panic!("no observable is asked"),
             Ask::Done => break,
         }
     }
-    let result = scan.result().unwrap();
-    assert!(result.errors.is_none());
+    let result = scan.result().map_err(|err| err.message);
+    if let Ok(result) = &result {
+        assert!(result.errors.is_none());
+    }
     (rounds, result)
 }
 
@@ -327,22 +342,122 @@ fn a_chain_with_a_steady_state_after_the_end() {
 }
 
 #[test]
-fn a_model_with_discontinuities_of_the_math_is_no_chain() {
-    // the guard of the engine against roots which chatter keeps the time of the last root it
-    // applied across a change, which a request which resumes does not have
+fn a_chain_across_discontinuities_of_the_math() {
+    // a root between the changes and a root at the time of the second change: every request of
+    // the chain carries the guard of the engine against roots which chatter
     for at in [2.5, 4.0] {
         let model = compile(&piecewise(at));
         assert!(model.description.n_discontinuity_roots > 0);
-        for output in [STEPS, r#""times": null, "steps": 12"#] {
-            let (rounds, result) = run(&model, &simulation(6.0, output, FORMULAS, "null"));
-            let (_, expected) = run(
-                &compile(&twin(&piecewise(at))),
-                &simulation(6.0, output, FORMULAS, "null"),
+        for (output, case) in [(STEPS, "steps"), (r#""times": null, "steps": 12"#, "times")] {
+            let simulation = simulation(6.0, output, FORMULAS, "null");
+            let (rounds, _) = run(&model, &simulation);
+            for round in &rounds {
+                assert!(round[0].root_guard.is_some(), "piecewise at {at} {case}");
+            }
+            chain_is_the_fold(
+                &format!("piecewise at {at} {case}"),
+                &piecewise(at),
+                &simulation,
+                4.0,
             );
-            assert_eq!(last_start(&rounds), 0.0, "piecewise at {at}");
-            assert_same("piecewise", &result, &expected);
         }
     }
+}
+
+/// A sliding mode, `x' = k * piecewise(-1, x > 0, 1)` from `x = 0.5`: from `x = 0` at
+/// `t = 0.5 / k` the roots of the discontinuity chatter, each stop close to the one before it.
+fn sliding() -> String {
+    let rule = r#"<rateRule variable="x"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci> k </ci><piecewise><piece><cn> -1 </cn><apply><gt/><ci> x </ci><cn> 0 </cn></apply></piece><otherwise><cn> 1 </cn></otherwise></piecewise></apply></math></rateRule>"#;
+    model(
+        "sliding",
+        "1",
+        &[
+            (
+                "parameters",
+                r#"<parameter id="x" value="0.5" constant="false"/>"#,
+            ),
+            (
+                "parameters",
+                r#"<parameter id="k" value="1" constant="false"/>"#,
+            ),
+            ("rules", rule),
+        ],
+    )
+}
+
+#[test]
+fn roots_which_chatter_across_a_change_are_guarded_as_from_the_start() {
+    // the change reads `x` while its roots chatter: the guard counts the roots close to the last
+    // applied one (an output of times) and the stops close to each other (the steps of the
+    // integrator, whose bound of `maximum_num_steps` ends the run) across the change as the
+    // request from the start does. The request from the start is the plan with the value of the
+    // formula as a number, `k * 1.5 + 0 * x` being 1.5 exactly: one request, no fold, so also a
+    // run which ends in the bound before the change (where the fold before the chain ended in
+    // its first segment, of a resolution of its own) is compared with it
+    let model = compile(&sliding());
+    assert!(model.description.n_discontinuity_roots > 0);
+    // the roots chatter from 0.4999999999 on, the 100th, 1000th and 20000th close stop of the
+    // steps of the integrator at about 0.50000000002, 0.0000000002 and 0.0000000033 after 0.5:
+    // a change at 0.5000000001 or 0.5000000005 falls into the chatter, whose count the bound of
+    // 1000 or 20000 stops reaches after the change; the output of times is every 0.2, so no
+    // output time is within the resolution before a change, which would be no chain
+    let mut failed = 0;
+    let mut across = 0;
+    let mut compared = 0;
+    for at in [
+        "0.4",
+        "0.5000000001",
+        "0.50000000025",
+        "0.5000000005",
+        "1.0",
+    ] {
+        let changes = format!(r#"[{{"times": [{at}], "values": {{"k": "k * 1.5 + 0 * x"}}}}]"#);
+        let numbers = format!(r#"[{{"times": [{at}], "values": {{"k": 1.5}}}}]"#);
+        for output in [STEPS, r#""times": null, "steps": 10"#] {
+            for maximum_num_steps in [5, 20, 100, 500, 20000] {
+                let simulation = simulation(2.0, output, &changes, "null");
+                let case = format!("at {at}, {output}, {maximum_num_steps} steps");
+                let (rounds, chained) = outcome(&model, &simulation, maximum_num_steps);
+                let (start, expected) = outcome(
+                    &model,
+                    &self::simulation(2.0, output, &numbers, "null"),
+                    maximum_num_steps,
+                );
+                assert_eq!(start.len(), 1, "{case}: the request from the start is one");
+                match (&chained, &expected) {
+                    (Ok(a), Ok(b)) => {
+                        assert_eq!(last_start(&rounds), at.parse::<f64>().unwrap(), "{case}");
+                        assert_same(&case, a, b);
+                    }
+                    (Err(a), Err(b)) => {
+                        failed += 1;
+                        assert_eq!(a, b, "{case}");
+                        let time: f64 = a
+                            .split("failed at t = ")
+                            .nth(1)
+                            .and_then(|rest| rest.split(' ').next())
+                            .and_then(|t| t.parse().ok())
+                            .expect("the time of the failure");
+                        if time > at.parse::<f64>().unwrap() {
+                            // the failure is the one of the request which resumes at the change
+                            assert_eq!(last_start(&rounds), at.parse::<f64>().unwrap(), "{case}");
+                            across += 1;
+                        }
+                    }
+                    _ => panic!("{case}: {chained:?} against {expected:?}"),
+                }
+                compared += 1;
+            }
+        }
+    }
+    println!(
+        "{failed} of {compared} runs end in the bound of the guard alike, {across} of them after \
+         the change in the request which resumes there"
+    );
+    assert!(
+        across > 0,
+        "a run ends in the bound of the guard after the change"
+    );
 }
 
 /// The species `S` of a concentration with a rate rule in the compartment of the size `size`

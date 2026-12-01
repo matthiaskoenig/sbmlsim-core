@@ -55,6 +55,7 @@ pub struct ModelInfo {
     initial_assignments: HashSet<String>,
     time_dependent: bool,
     has_events: bool,
+    has_discontinuities: bool,
     states: HashSet<String>,
     resume_targets: Option<Vec<String>>,
     resumes_exactly: bool,
@@ -112,6 +113,7 @@ impl ModelInfo {
             initial_assignments: description.initial_assignments.iter().cloned().collect(),
             time_dependent: description.time_dependent,
             has_events: !description.events.is_empty(),
+            has_discontinuities: description.n_discontinuity_roots > 0,
             registry: Registry::new()
                 .with_model_units(&description.units, &description.unit_definitions),
         })
@@ -271,6 +273,13 @@ impl ModelInfo {
         self.has_events
     }
 
+    /// Whether the model has discontinuities of its math (roots of a `piecewise`), whose guard
+    /// against roots which chatter a chain carries across its requests
+    /// ([`sbmlsim_abi::SimulationRequest::root_guard`]).
+    pub fn has_discontinuities(&self) -> bool {
+        self.has_discontinuities
+    }
+
     /// Whether an id is a state of the model, one the integrator integrates.
     pub fn is_state(&self, id: &str) -> bool {
         self.states.contains(id)
@@ -296,13 +305,13 @@ impl ModelInfo {
 /// simulation does after that change, which CVODE starts again from the state after it.
 ///
 /// The engine holds nothing across a change but the state and the parameters for a model of
-/// no event, no discontinuity of the math, no delay, no algebraic rule and no driven species:
-/// the triggers of the events and their pending executions, the guard of the engine against
-/// roots which chatter (the time of the last root it applied, which a root within the relative
-/// tolerance after a change counts against, crates/engine/src/roots.rs), the history of a
-/// delay, the consistent initialization of an algebraic unknown and the reference time of the
-/// paths of a driven species are no values a change sets, so a model with any of them never
-/// resumes. Neither does a model with an initial assignment of a value the targets do not set
+/// no event, no delay, no algebraic rule and no driven species: the triggers of the events and
+/// their pending executions, the history of a delay, the consistent initialization of an
+/// algebraic unknown and the reference time of the paths of a driven species are no values a
+/// change sets, so a model with any of them never resumes. The guard of the engine against roots
+/// of discontinuities which chatter (the time of the last root it applied, the stops close to
+/// each other) is carried across the requests of a chain by the field `root_guard` of
+/// `simulation/1`, so a model with discontinuities of its math resumes exactly. Neither does a model with an initial assignment of a value the targets do not set
 /// (a species reference), which the initialization of the resumed request evaluates again at
 /// its start. The state is handed over as the values the engine stores, see `stored_target`.
 fn resumes_exactly(description: &ModelDescription, selections: &HashSet<String>) -> bool {
@@ -310,7 +319,6 @@ fn resumes_exactly(description: &ModelDescription, selections: &HashSet<String>)
         return false;
     };
     description.events.is_empty()
-        && description.n_discontinuity_roots == 0
         && description.n_delays == 0
         && description.n_algebraic == 0
         && description.driven.is_empty()

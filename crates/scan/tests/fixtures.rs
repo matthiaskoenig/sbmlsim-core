@@ -302,6 +302,7 @@ fn rounds_of(scan: &mut Scan) -> Vec<Vec<SimulationRequest>> {
                             values: Vec::new(),
                             sensitivities: None,
                             local_errors: None,
+                            root_guard: None,
                         })
                     })
                     .collect();

@@ -49,6 +49,7 @@ mod tests {
         let result = SimulationResult {
             sensitivities: None,
             local_errors: None,
+            root_guard: None,
             columns: vec!["time".to_string()],
             n_rows: values.len(),
             values: values.clone(),

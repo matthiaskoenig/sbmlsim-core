@@ -164,6 +164,7 @@ fn every_model_has_its_settings() {
                             values: Vec::new(),
                             sensitivities: None,
                             local_errors: None,
+                            root_guard: None,
                         })
                     })
                     .collect();

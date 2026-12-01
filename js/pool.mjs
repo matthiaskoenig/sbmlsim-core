@@ -232,7 +232,9 @@ export async function createPool({
           if (message.type === "prepared") {
             settle(job, null, message.nValues, false);
           } else if (message.type === "result") {
-            settle(job, null, { columns: message.columns, nRows: message.nRows, values: message.values }, false);
+            const table = { columns: message.columns, nRows: message.nRows, values: message.values };
+            if (message.rootGuard !== undefined) table.rootGuard = message.rootGuard;
+            settle(job, null, table, false);
           } else {
             settle(job, remoteError(message.error ?? {}));
           }

@@ -85,6 +85,84 @@ pub struct SimulationRequest {
     /// request which asks for them.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub local_errors: bool,
+    /// The state of the guard against roots which chatter which the integration starts with,
+    /// and whether the result reports the state it ends with ([`SimulationResult::root_guard`]);
+    /// none by default, which is a guard of the request alone.
+    ///
+    /// The guard of a request from its start carries across a change the time of the last root
+    /// of a discontinuity it applied and the stops close to each other, which a request that
+    /// resumes at the change from the state after it does not have. A caller which splits a
+    /// simulation at its changes into requests which resume from each other (sbmlsim's fold of
+    /// a formula at a change) gives every one of them the state the request before it reported,
+    /// and the first one [`RootGuardState::fresh`] of the whole simulation, so the guard
+    /// continues across them exactly as across the changes of the request from the start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_guard: Option<RootGuardState>,
+}
+
+/// The state of the guard of the engine against roots of discontinuities which chatter
+/// (libroadrunner's count of roots close to the last applied one, and the bound of the stops
+/// close to each other in the steps of the integrator), which persists across a change of a
+/// request: the count of the strikes and the budget of steps start again at every change, so
+/// they are no part of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RootGuardState {
+    /// The start and the end of the simulation whose time scale the resolution of the time of
+    /// the guard is ([`END_RTOL`] times it), the ones of the request from its start.
+    pub scale: [f64; 2],
+    /// The time of the last applied root.
+    #[serde(with = "crate::nonfinite")]
+    pub last: f64,
+    /// The time of the last restart at a root of a discontinuity, `NaN` for none.
+    #[serde(with = "crate::nonfinite")]
+    pub restarted_at: f64,
+    /// The time of the last return at a root, `NaN` for none.
+    #[serde(with = "crate::nonfinite")]
+    pub root_at: f64,
+    /// Whether that root was far from the last applied root before it.
+    pub root_far: bool,
+    /// The time of the last stop of the integration.
+    #[serde(with = "crate::nonfinite")]
+    pub stop_at: f64,
+    /// The number of consecutive stops within the resolution of the one before them.
+    pub close_stops: u64,
+}
+
+/// The resolution of the time of the guard and of the chain of the events at the end of a
+/// segment, relative to [`time_scale`].
+pub const END_RTOL: f64 = 1e-9;
+
+/// The magnitude of the times of a simulation, `max(|start|, |end|, end - start)`, 1 for none.
+pub fn time_scale(start: f64, end: f64) -> f64 {
+    let scale = start.abs().max(end.abs()).max(end - start);
+    if scale > 0.0 && scale.is_finite() {
+        scale
+    } else {
+        1.0
+    }
+}
+
+impl RootGuardState {
+    /// The state of the guard at the start of a simulation from `start` to `end`, the one a
+    /// request from its start begins with.
+    pub fn fresh(start: f64, end: f64) -> RootGuardState {
+        RootGuardState {
+            scale: [start, end],
+            last: start,
+            restarted_at: f64::NAN,
+            root_at: f64::NAN,
+            root_far: false,
+            stop_at: start,
+            close_stops: 0,
+        }
+    }
+
+    /// The resolution of the time of the guard, [`END_RTOL`] times the [`time_scale`] of
+    /// [`RootGuardState::scale`].
+    pub fn resolution(&self) -> f64 {
+        END_RTOL * time_scale(self.scale[0], self.scale[1])
+    }
 }
 
 /// The seed of a request without one.
@@ -382,6 +460,11 @@ pub struct SimulationResult {
     /// them ([`SimulationRequest::local_errors`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_errors: Option<LocalErrors>,
+    /// The state of the guard against roots which chatter at the end of the run, when the
+    /// request carried one ([`SimulationRequest::root_guard`]): the state a request which
+    /// resumes from the end of this one starts with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_guard: Option<RootGuardState>,
 }
 
 /// The local error estimates of the integrator at the rows of a result, for a verification of
