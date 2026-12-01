@@ -828,7 +828,8 @@ pub struct Element {
     /// The drawing order of the element (since 0.34.0; matplotlib's `zorder`): the elements of
     /// a plot are drawn by increasing `z`, those of the left and of the right y axis together,
     /// in their order on a tie (the elements of the left axis before those of the right one);
-    /// 0 by default.
+    /// 0 by default. The error bars of a curve are drawn before every other element of its `z`,
+    /// beneath the lines and markers of that `z` (since 0.60.0).
     pub z: Option<f64>,
     /// The group of the element (since 0.55.0): the elements of a plot with the same group are
     /// drawn in one `<g class="sbmlsim-group" data-element="<group>">`, at the place of the

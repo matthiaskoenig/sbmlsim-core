@@ -15,6 +15,7 @@
 use charton::error::ChartonError;
 use charton::prelude::*;
 
+use super::Part;
 use super::axis::ResolvedAxis;
 use super::marks::{
     ERROR_WIDTH, Layers, Stroke, dash, dataset, error_runs, fill_of, group_name, path_layer,
@@ -304,7 +305,7 @@ fn info(index: usize) -> LayerInfo {
         element: Some(index),
         marker: None,
         raw: None,
-        median: false,
+        part: Part::Element,
     }
 }
 
@@ -431,7 +432,7 @@ pub(crate) fn box_layers(
                 element: Some(index),
                 marker: Some(glyph),
                 raw: None,
-                median: false,
+                part: Part::Element,
             },
         );
     }

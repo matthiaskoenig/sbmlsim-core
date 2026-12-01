@@ -512,11 +512,16 @@ fn element_tags(plot: &Plot, here: YAxisRef) -> Vec<ElementTag> {
         .collect()
 }
 
-/// The part of an element a group of the drawing holds (since 0.51.0): the element, or the
-/// median of a band drawn at its own `z`, which is a group of the band of its own.
+/// The part of an element a group of the drawing holds (since 0.51.0): the element, the median
+/// of a band drawn at its own `z`, which is a group of the band of its own, or the error bars of
+/// a curve, which are drawn beneath the lines and markers of every element of their `z` (since
+/// 0.60.0, see [`draw_order`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Part {
-    /// The element (all of it, but the median of a band drawn at its own `z`).
+    /// The error bars of a curve (since 0.60.0).
+    Errors,
+    /// The element (all of it, but the median of a band drawn at its own `z` and the error bars
+    /// of a curve).
     Element,
     /// The median of a band drawn at its own `z`.
     Median,
@@ -538,15 +543,31 @@ fn median_z(e: &Element) -> Option<f64> {
     }
 }
 
-/// The groups of the elements of a plot in their order: every element, and after a band whose
-/// median is drawn at its own `z` that median (since 0.51.0).
+/// Whether an element draws error bars as a part of their own, [`Part::Errors`] (since 0.60.0):
+/// a curve with errors of x or of y in the values of its axes. A curve drawn by the crate itself
+/// (in fractions of the panel or not clipped, [`annot::raw_marks`]) draws its error bars with
+/// its markers.
+pub(crate) fn has_errors(e: &Element) -> bool {
+    matches!(
+        &e.kind,
+        crate::spec::ElementKind::Curve { xerr, yerr, .. } if xerr.is_some() || yerr.is_some()
+    ) && !annot::raw_marks(e)
+}
+
+/// The groups of the elements of a plot in their order: every element, before a curve with
+/// error bars those error bars (since 0.60.0), and after a band whose median is drawn at its own
+/// `z` that median (since 0.51.0).
 fn slots(plot: &Plot, axis: Option<YAxisRef>) -> impl Iterator<Item = Slot> + '_ {
     plot.elements
         .iter()
         .enumerate()
         .filter(move |(_, e)| axis.is_none_or(|a| e.axis == a))
         .flat_map(|(i, e)| {
-            std::iter::once((i, Part::Element)).chain(median_z(e).map(|_| (i, Part::Median)))
+            has_errors(e)
+                .then_some((i, Part::Errors))
+                .into_iter()
+                .chain(std::iter::once((i, Part::Element)))
+                .chain(median_z(e).map(|_| (i, Part::Median)))
         })
 }
 
@@ -556,12 +577,19 @@ fn slots(plot: &Plot, axis: Option<YAxisRef>) -> impl Iterator<Item = Slot> + '_
 /// left axis before those of the right one, each in their order. The median of a band with a
 /// `median_z` is drawn at that `z` as an element of its own, on a tie in the order of the spec,
 /// after its own band (since 0.51.0).
+///
+/// The error bars of a curve are drawn at the `z` of the curve before every other element of
+/// that `z` (since 0.60.0), as matplotlib draws the error bars of `errorbar` beneath its line and
+/// markers (`zorder` 2 and 2.1): no error bar covers a line or a marker of an element of its `z`
+/// or above, whatever the order of the elements, while the lines and markers keep their order.
+/// The error bars of a curve of a lower `z` stay beneath and those of a higher `z` over. The
+/// parts of the elements of a `group` stay together (see [`grouped`]).
 pub(crate) fn draw_order(plot: &Plot) -> Vec<Slot> {
     let key = |(i, part): Slot| {
         let e = &plot.elements[i];
         match part {
             Part::Median => median_z(e).unwrap_or(0.0),
-            Part::Element => e.z.unwrap_or(match e.kind {
+            Part::Errors | Part::Element => e.z.unwrap_or(match e.kind {
                 crate::spec::ElementKind::Image { .. } => -1.0,
                 _ => 0.0,
             }),
@@ -572,6 +600,7 @@ pub(crate) fn draw_order(plot: &Plot) -> Vec<Slot> {
         let (ea, eb) = (&plot.elements[a.0], &plot.elements[b.0]);
         key(*a)
             .total_cmp(&key(*b))
+            .then((a.1 != Part::Errors).cmp(&(b.1 != Part::Errors)))
             .then((ea.axis == YAxisRef::Y2).cmp(&(eb.axis == YAxisRef::Y2)))
             .then(a.cmp(b))
     });

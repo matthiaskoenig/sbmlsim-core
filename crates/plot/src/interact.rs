@@ -283,7 +283,8 @@ pub fn pick_in(figure: &Figure, plan: &FigurePlan, x: f64, y: f64, radius: f64) 
             match part {
                 Part::Element => measure(&e.kind, lined, &m, &mut best),
                 Part::Median if lined => band_median(&e.kind, line.width / 2.0, &m, &mut best),
-                Part::Median => {}
+                // the points of a curve are measured with its element, not with its error bars
+                Part::Median | Part::Errors => {}
             }
         }
     }

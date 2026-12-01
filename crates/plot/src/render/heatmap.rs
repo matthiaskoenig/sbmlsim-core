@@ -30,6 +30,7 @@ use std::fmt::Write as _;
 use charton::error::ChartonError;
 use charton::prelude::*;
 
+use super::Part;
 use super::axis::{self, ResolvedAxis, TickRoom, X_TICK_ROOM};
 use super::marks::{Layers, dataset};
 use super::stats_marks::rings_layer;
@@ -189,7 +190,7 @@ pub(crate) fn heatmap_layers(
         element: Some(index),
         marker: None,
         raw: None,
-        median: false,
+        part: Part::Element,
     };
     // the cells of every colour, in the order of the colours
     let mut by_color: BTreeMap<&str, Vec<Vec<(f64, f64)>>> = BTreeMap::new();

@@ -380,9 +380,11 @@ pub(crate) struct LayerInfo {
     /// a text of its own layout, an arrow, the labels of contour lines, marks in the fractions
     /// of the panel; Charton's primitives of the layer are dropped.
     pub raw: Option<RawSvg>,
-    /// Whether the layer is the median of a band drawn at its own `z` (since 0.51.0), which
-    /// the writer writes in a group of its own, the [`Part::Median`] of the element.
-    pub median: bool,
+    /// The part of its element the layer draws, which the writer writes in a group of its own
+    /// when it is not [`Part::Element`]: the median of a band drawn at its own `z`,
+    /// [`Part::Median`] (since 0.51.0), or the error bars of a curve, [`Part::Errors`] (since
+    /// 0.60.0).
+    pub part: Part,
 }
 
 /// The `href` of a `<use>` of the piece `k` of the marker pieces of a [`RawSvg`], which the
@@ -667,15 +669,19 @@ impl<'a> PlotWriter<'a> {
         self.stack.last().is_some_and(|f| f.suppress)
     }
 
-    /// Opens the group of an element, or of the median of a band drawn at its own `z`, whose
-    /// group has the class `sbmlsim-median` besides those of the band (since 0.51.0).
+    /// Opens the group of an element, of the median of a band drawn at its own `z`, whose
+    /// group has the class `sbmlsim-median` besides those of the band (since 0.51.0), or of the
+    /// error bars of a curve, whose group has the class `sbmlsim-errors` besides those of the
+    /// curve (since 0.60.0).
     fn open_element_group(&mut self, (index, part): Slot) {
         self.group_start = self.body.len();
         let tag = &self.hooks.elements[index];
         self.body.push_str("<g class=\"sbmlsim-element sbmlsim-");
         self.body.push_str(tag.kind);
-        if part == Part::Median {
-            self.body.push_str(" sbmlsim-median");
+        match part {
+            Part::Median => self.body.push_str(" sbmlsim-median"),
+            Part::Errors => self.body.push_str(" sbmlsim-errors"),
+            Part::Element => {}
         }
         self.body.push_str("\" data-element=\"");
         escape(&mut self.body, &tag.id);
@@ -1622,15 +1628,12 @@ impl RenderBackend for PlotWriter<'_> {
                 let info = g.layer.and_then(|i| self.hooks.layers.get(i));
                 match info.and_then(|l| l.element.map(|e| (e, l))) {
                     Some((e, info)) => {
-                        let part = if info.median {
-                            Part::Median
-                        } else {
-                            Part::Element
-                        };
+                        let part = info.part;
                         if self.open_element != Some((e, part)) {
                             // the median of a band follows the group of the band, empty
-                            // when the band has no area to draw
-                            self.catch_up(if info.median { e + 1 } else { e });
+                            // when the band has no area to draw; the error bars of a curve
+                            // come before the group of the curve
+                            self.catch_up(if part == Part::Median { e + 1 } else { e });
                             self.open_element_group((e, part));
                             self.open_element = Some((e, part));
                             self.next_element = e + 1;
