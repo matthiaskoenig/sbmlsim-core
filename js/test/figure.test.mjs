@@ -861,3 +861,92 @@ test("Enter on a focused polygon picks it", () => {
   dispatch(window, paths[1], "keydown", { key: "Enter" });
   assert.deepEqual(picks, ["z3", "z1"]);
 });
+
+test("an update of a spec changed in place recolours or redraws it", () => {
+  const { container } = page();
+  const spec = mapSpec();
+  const figure = attachFigure(container, plot, spec);
+  const fillsOf = () => polygonPaths(container).map((path) => path.getAttribute("fill"));
+  const colours = (values) => plot.colors({ scale: { name: "viridis", low: 0, high: 2 }, values, missing: "#f0f0f0" });
+  const svg = svgOf(container);
+
+  // the same object with its values changed in place
+  spec.plots[0].elements[0].values[0] = 2;
+  figure.update(spec);
+  assert.deepEqual(fillsOf(), colours([2, null, 2]));
+  assert.equal(svgOf(container), svg, "recoloured, not drawn again");
+
+  // a shallow copy sharing the arrays, its values changed in place
+  spec.plots[0].elements[0].values[1] = 1;
+  figure.update({ ...spec });
+  assert.deepEqual(fillsOf(), colours([2, 1, 2]));
+
+  // a change in place the figure was not updated with changes nothing it shows, and the same
+  // spec again is no change at all
+  spec.plots[0].elements[0].values[2] = 0;
+  assert.deepEqual(fillsOf(), colours([2, 1, 2]));
+  figure.update(spec);
+  assert.deepEqual(fillsOf(), colours([2, 1, 0]));
+  figure.update(spec);
+  assert.equal(svgOf(container), svg);
+
+  // a change in place of something else than the colours draws the spec again
+  spec.plots[0].elements[0].rings[0][0][1][0] = 1.5;
+  figure.update(spec);
+  assert.notEqual(svgOf(container), svg);
+  figure.dispose();
+
+  // a curve changed in place is drawn again, as before polygons were recoloured
+  const other = page();
+  const curves = structuredClone(SPEC);
+  const handle = attachFigure(other.container, plot, curves);
+  const before = elementOf(other.container, "c").querySelector("path").getAttribute("d");
+  curves.plots[0].elements[3].y = [9, 9, 9];
+  handle.update(curves);
+  assert.notEqual(elementOf(other.container, "c").querySelector("path").getAttribute("d"), before);
+  curves.plots[0].elements[3].y[0] = 1;
+  const moved = elementOf(other.container, "c").querySelector("path").getAttribute("d");
+  handle.update({ ...curves });
+  assert.notEqual(elementOf(other.container, "c").querySelector("path").getAttribute("d"), moved);
+  handle.dispose();
+});
+
+test("a click on a pickable polygon selects and dims nothing", () => {
+  const { window, container } = page();
+  const spec = mapSpec();
+  spec.plots[0].elements[0].label = "ATP";
+  spec.plots[0].elements.push({ id: "line", kind: "curve", label: "line", x: [0, 6], y: [1.5, 1.5] });
+  const figure = attachFigure(container, plot, spec);
+  const picks = [];
+  container.addEventListener("sbmlsim-pick", (event) => picks.push(event.detail.polygon));
+  fire(window, polygonPaths(container)[0], "click");
+  assert.deepEqual(picks, ["z1"]);
+  assert.equal(figure.selected(), null);
+  assert.equal(container.querySelectorAll(".sbmlsim-dimmed").length, 0);
+  assert.equal(container.querySelectorAll(".sbmlsim-selected").length, 0);
+  figure.dispose();
+});
+
+test("an open read-out shows the value of a recolouring", () => {
+  const { window, container } = page();
+  const figure = attachFigure(container, plot, mapSpec({ values: [0, 0.5, 2] }));
+  const { rect, x: sx, y: sy } = plot.geometry(mapSpec()).plots[0];
+  const at = {
+    clientX: rect.x + ((2.5 - sx.low) / (sx.high - sx.low)) * rect.width,
+    clientY: rect.y + rect.height - ((0.5 - sy.low) / (sy.high - sy.low)) * rect.height,
+  };
+  fire(window, svgOf(container), "pointermove", at);
+  const tooltip = container.querySelector(".sbmlsim-tooltip");
+  assert.match(tooltip.textContent, /ATP: 0\.5/);
+  // play mode with a still pointer: every frame refreshes the read-out
+  figure.update(mapSpec({ values: [0, 1.25, 2] }));
+  assert.equal(tooltip.hidden, false);
+  assert.match(tooltip.textContent, /ATP: 1\.25/);
+  figure.update(mapSpec({ values: [0, null, 2] }));
+  assert.match(tooltip.textContent, /ATP: no value/);
+  // a hidden read-out stays hidden
+  dispatch(window, container, "pointerleave");
+  figure.update(mapSpec({ values: [0, 1, 2] }));
+  assert.equal(tooltip.hidden, true);
+  figure.dispose();
+});

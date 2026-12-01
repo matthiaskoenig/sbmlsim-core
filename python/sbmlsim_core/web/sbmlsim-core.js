@@ -2463,7 +2463,11 @@ var sbmlsimCore = (() => {
     if (a === b) return true;
     if (typeof a === "number" && typeof b === "number") return Number.isNaN(a) && Number.isNaN(b);
     if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i += 1) if (!sameJson(a[i], b[i])) return false;
+      return true;
+    }
     const keys = Object.keys(a);
     if (keys.length !== Object.keys(b).length) return false;
     return keys.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
@@ -2487,10 +2491,9 @@ var sbmlsimCore = (() => {
       if (ea.length !== eb.length) return null;
       for (let e = 0; e < eb.length; e += 1) {
         const [x, y] = [ea[e], eb[e]];
-        if (x === y) continue;
         if (x?.kind === "polygons" && y?.kind === "polygons") {
           if (!sameBut(x, y, RECOLOURED) || y.values?.length !== y.rings?.length) return null;
-          if (!sameJson(x.values, y.values) || !sameJson(x.scale, y.scale)) changed.push(y);
+          if (!sameJson(x.values, y.values) || !sameJson(x.scale, y.scale)) changed.push([x, y]);
         } else if (!sameJson(x, y)) {
           return null;
         }
@@ -2686,6 +2689,7 @@ var sbmlsimCore = (() => {
     #selected = null;
     #tooltip = null;
     #shown = null;
+    #lastReadout = null;
     #listeners = [];
     #position = null;
     #role = null;
@@ -2741,7 +2745,7 @@ var sbmlsimCore = (() => {
       let fills;
       try {
         fills = changed.map(
-          (element) => this.#plot.colors({ scale: element.scale, values: element.values, ...element.missing ? { missing: element.missing } : {} })
+          ([, element]) => this.#plot.colors({ scale: element.scale, values: element.values, ...element.missing ? { missing: element.missing } : {} })
         );
       } catch {
         return false;
@@ -2750,7 +2754,9 @@ var sbmlsimCore = (() => {
       for (const node of this.#svg.querySelectorAll(".sbmlsim-polygons[data-element]")) {
         groups.set(node.getAttribute("data-element"), node);
       }
-      changed.forEach((element, k) => {
+      changed.forEach(([drawn, element], k) => {
+        drawn.values = structuredClone(element.values);
+        drawn.scale = structuredClone(element.scale);
         const own = !element.stroke && (element.stroke_width ?? 0) > 0;
         for (const path of groups.get(element.id)?.querySelectorAll("[data-index]") ?? []) {
           const fill = fills[k][Number(path.getAttribute("data-index"))];
@@ -2759,9 +2765,10 @@ var sbmlsimCore = (() => {
           if (own) path.setAttribute("stroke", fill);
         }
       });
-      this.#spec = next;
-      for (const plot of next.plots ?? []) {
-        for (const element of plot.elements ?? []) this.#elements.set(element.id, { plot, element });
+      if (this.#tooltip && !this.#tooltip.hidden && this.#lastReadout) {
+        const { point, at } = this.#lastReadout;
+        this.#shown = null;
+        this.#readout(point, at, false);
       }
       return true;
     }
@@ -2813,7 +2820,7 @@ var sbmlsimCore = (() => {
     }
     /** Prepares and draws `spec`, keeping the state of the groups it still has. */
     #render(spec) {
-      const parsed = typeof spec === "string" ? JSON.parse(spec) : spec;
+      const parsed = structuredClone(typeof spec === "string" ? JSON.parse(spec) : spec);
       const figure = this.#plot.prepare(parsed);
       let svg;
       let geometry;
@@ -2947,7 +2954,13 @@ var sbmlsimCore = (() => {
      */
     #click(event) {
       const polygon = this.#polygonOf(event);
-      if (polygon) this.#pickPolygon(polygon);
+      if (polygon) {
+        this.#pickPolygon(polygon);
+        this.#pointerInside = true;
+        this.#cancelFrame();
+        if (this.#options.readout) this.#readout(this.#point(event), event, true);
+        return;
+      }
       const entry = this.#entryOf(event);
       if (entry) {
         if (this.#options.toggle) this.#toggle(entry.getAttribute("data-legend"));
@@ -3073,6 +3086,7 @@ var sbmlsimCore = (() => {
         this.#hideTooltip();
         return;
       }
+      this.#lastReadout = { point, at: { clientX: at.clientX, clientY: at.clientY } };
       this.#showTooltip(hit, at, announce);
     }
     /**
@@ -3230,6 +3244,7 @@ var sbmlsimCore = (() => {
     }
     /** Hides the read-out. */
     #hideTooltip() {
+      this.#lastReadout = null;
       if (!this.#tooltip) return;
       this.#tooltip.hidden = true;
       this.#shown = null;

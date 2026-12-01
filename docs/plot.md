@@ -337,6 +337,6 @@ Measured on the benchmark figure of the crate:
 | `plot.wasm` render in Node, JSON included | about 5 to 10 ms |
 | pick on a prepared figure | about 0.1 ms |
 | PNG at 144 dpi | about 15 to 20 ms (36 before 0.50.0) |
-| recolouring the polygons of a drawn figure (`figure.update`, Chrome), 20 and 1000 polygons | about 0.2 and 4 ms (55 and 154 ms to draw the spec again) |
+| recolouring the polygons of a drawn figure (`figure.update`, headless Chrome), 20 and 1000 polygons | about 0.2 and 1.2 ms (15 and 23 ms to draw the spec again), 1.2 and 4.1 ms with the CPU throttled 4 times |
 
 `plot.wasm` is 1.48 MB raw and 462 kB gzipped (`gzip -9`), of which the 60 tables of the colour maps are 61 kB raw.

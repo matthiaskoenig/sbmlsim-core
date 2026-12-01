@@ -26,10 +26,13 @@
 // - The polygons of a `polygons` element which is `pickable` are buttons in their order: a click
 //   on one, or Enter or Space on the focused one, dispatches `sbmlsim-pick` on the container,
 //   `{detail: {element, polygon, index}}` with the id of the element, the id of the polygon and
-//   its position.
+//   its position; such a click selects no legend group and dims nothing.
 // - `update(next)` of a spec which differs from the drawn one only in the `values` or the
 //   `scale` of its `polygons` elements recolours their polygons in place, with the colours of
-//   the renderer (`plot.colors`), without a new layout; any other change draws the spec again.
+//   the renderer (`plot.colors`), without a new layout, and refreshes an open read-out; any other
+//   change draws the spec again. The figure keeps a private copy of what it drew, so a spec the
+//   caller changed in place (the same object, or a copy sharing its arrays) is compared by its
+//   content.
 //
 // The renderer picks the nearest point of every element (`PreparedFigure.pick`); the filters of
 // the read-out pick, per plot, on a figure of the elements they keep in that plot, whose axes are
@@ -81,7 +84,11 @@ function sameJson(a, b) {
   if (a === b) return true;
   if (typeof a === "number" && typeof b === "number") return Number.isNaN(a) && Number.isNaN(b);
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!sameJson(a[i], b[i])) return false;
+    return true;
+  }
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
@@ -96,9 +103,11 @@ function sameBut(a, b, skip) {
 }
 
 /**
- * The `polygons` elements of `next` whose `values` or `scale` differ from those of `current`,
- * when that is all which differs between the two specs; `null` when anything else differs, so
- * the spec is drawn again.
+ * The `polygons` elements whose `values` or `scale` differ between `current` and `next`, as
+ * `[current, next]` pairs, when that is all which differs between the two specs; `null` when
+ * anything else differs, so the spec is drawn again. `current` is the private copy of the drawn
+ * spec, which no caller holds, so a spec the caller changed in place is compared by its content
+ * and never taken as the drawn one by its identity.
  */
 function recolouredElements(current, next) {
   const plots = new Set(["plots"]);
@@ -113,11 +122,10 @@ function recolouredElements(current, next) {
     if (ea.length !== eb.length) return null;
     for (let e = 0; e < eb.length; e += 1) {
       const [x, y] = [ea[e], eb[e]];
-      if (x === y) continue;
       if (x?.kind === "polygons" && y?.kind === "polygons") {
         // values of another length are refused by the renderer, which a new drawing reports
         if (!sameBut(x, y, RECOLOURED) || y.values?.length !== y.rings?.length) return null;
-        if (!sameJson(x.values, y.values) || !sameJson(x.scale, y.scale)) changed.push(y);
+        if (!sameJson(x.values, y.values) || !sameJson(x.scale, y.scale)) changed.push([x, y]);
       } else if (!sameJson(x, y)) {
         return null;
       }
@@ -383,6 +391,7 @@ export class FigureHandle {
   #selected = null;
   #tooltip = null;
   #shown = null;
+  #lastReadout = null;
   #listeners = [];
   #position = null;
   #role = null;
@@ -440,7 +449,7 @@ export class FigureHandle {
     if (changed === null) return false;
     let fills;
     try {
-      fills = changed.map((element) =>
+      fills = changed.map(([, element]) =>
         this.#plot.colors({ scale: element.scale, values: element.values, ...(element.missing ? { missing: element.missing } : {}) }),
       );
     } catch {
@@ -450,7 +459,10 @@ export class FigureHandle {
     for (const node of this.#svg.querySelectorAll(".sbmlsim-polygons[data-element]")) {
       groups.set(node.getAttribute("data-element"), node);
     }
-    changed.forEach((element, k) => {
+    changed.forEach(([drawn, element], k) => {
+      // the copy of the drawn spec takes copies of what changed, which the caller may change next
+      drawn.values = structuredClone(element.values);
+      drawn.scale = structuredClone(element.scale);
       const own = !element.stroke && (element.stroke_width ?? 0) > 0;
       for (const path of groups.get(element.id)?.querySelectorAll("[data-index]") ?? []) {
         const fill = fills[k][Number(path.getAttribute("data-index"))];
@@ -459,9 +471,11 @@ export class FigureHandle {
         if (own) path.setAttribute("stroke", fill);
       }
     });
-    this.#spec = next;
-    for (const plot of next.plots ?? []) {
-      for (const element of plot.elements ?? []) this.#elements.set(element.id, { plot, element });
+    // an open read-out shows the value of the new colours under the still pointer
+    if (this.#tooltip && !this.#tooltip.hidden && this.#lastReadout) {
+      const { point, at } = this.#lastReadout;
+      this.#shown = null;
+      this.#readout(point, at, false);
     }
     return true;
   }
@@ -517,7 +531,9 @@ export class FigureHandle {
 
   /** Prepares and draws `spec`, keeping the state of the groups it still has. */
   #render(spec) {
-    const parsed = typeof spec === "string" ? JSON.parse(spec) : spec;
+    // a private copy of the spec is what is drawn: a caller which changes its spec in place and
+    // updates with it is compared with what the figure shows, not with its own object
+    const parsed = structuredClone(typeof spec === "string" ? JSON.parse(spec) : spec);
     const figure = this.#plot.prepare(parsed);
     let svg;
     let geometry;
@@ -664,7 +680,15 @@ export class FigureHandle {
    */
   #click(event) {
     const polygon = this.#polygonOf(event);
-    if (polygon) this.#pickPolygon(polygon);
+    if (polygon) {
+      // a pick is the action of a click on a pickable polygon: it selects no group, so a map
+      // does not dim its neighbours, and the read-out of the polygon is announced
+      this.#pickPolygon(polygon);
+      this.#pointerInside = true;
+      this.#cancelFrame();
+      if (this.#options.readout) this.#readout(this.#point(event), event, true);
+      return;
+    }
     const entry = this.#entryOf(event);
     if (entry) {
       if (this.#options.toggle) this.#toggle(entry.getAttribute("data-legend"));
@@ -800,6 +824,7 @@ export class FigureHandle {
       this.#hideTooltip();
       return;
     }
+    this.#lastReadout = { point, at: { clientX: at.clientX, clientY: at.clientY } };
     this.#showTooltip(hit, at, announce);
   }
 
@@ -969,6 +994,7 @@ export class FigureHandle {
 
   /** Hides the read-out. */
   #hideTooltip() {
+    this.#lastReadout = null;
     if (!this.#tooltip) return;
     this.#tooltip.hidden = true;
     this.#shown = null;

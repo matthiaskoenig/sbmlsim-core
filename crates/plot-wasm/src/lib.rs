@@ -124,11 +124,6 @@ pub fn pick_point(spec: &str, x: f64, y: f64, radius: f64) -> Result<String, Str
     json_of(&sbmlsim_plot::pick(&figure_of(spec)?, x, y, radius))
 }
 
-/// The layout of a buffer of the interface: bytes, without an alignment.
-///
-/// # Panics
-///
-/// Panics for a length above `isize::MAX`, which no spec reaches.
 /// The colours of the values of a `polygons` element, given as the JSON text of a
 /// [`sbmlsim_plot::PolygonValues`], as a JSON array of `#rrggbb`.
 ///
@@ -140,6 +135,11 @@ pub fn polygon_colors(request: &str) -> Result<String, String> {
     json_of(&colors)
 }
 
+/// The layout of a buffer of the interface: bytes, without an alignment.
+///
+/// # Panics
+///
+/// Panics for a length above `isize::MAX`, which no spec reaches.
 fn layout(len: usize) -> Layout {
     Layout::from_size_align(len, 1).expect("a layout of bytes")
 }
