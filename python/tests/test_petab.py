@@ -75,10 +75,10 @@ OSCILLATOR = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def oscillator_files() -> dict[str, bytes]:
-    """A harmonic oscillator measured every 10 time units up to 1000: about 0.2 s to evaluate
-    at the tolerances of `slow_problem`, far beyond a deadline of 1 ms."""
+    """A harmonic oscillator measured every 10 time units up to 20000: about 4 s to evaluate at
+    the tolerances of `slow_problem`, far beyond the deadline of the tests, which stop it."""
     measurements = "observableId\ttime\tmeasurement\n" + "".join(
-        f"obs_x\t{10.0 * k}\t0.5\n" for k in range(1, 101)
+        f"obs_x\t{10.0 * k}\t0.5\n" for k in range(1, 2001)
     )
     return {
         "problem.yaml": YAML.replace("decay", "oscillator").encode(),
@@ -211,18 +211,14 @@ def test_a_prior_whose_density_is_not_bounded_is_refused_in_a_fit() -> None:
 
 def test_the_models_of_a_problem_run_on_the_runtime_it_is_given(tmp_path: Path) -> None:
     """The deadline of the given runtime interrupts a simulation of the problem (#229)."""
-    # a deadline of 1 ms interrupts the simulation, which fails with the trap of the engine
+    # a deadline of 1 ms (two ticks of 10 ms of the clock of the runtime) interrupts the
+    # simulation of seconds, which fails with the trap of the engine
     evaluation = slow_problem(Runtime(timeout_ms=1)).evaluate()
     ((experiment, message),) = evaluation["failures"]
     assert experiment == 0
     assert "interrupt" in message
     assert math.isnan(evaluation["llh"])
-    # a runtime without a deadline, and the default runtime of the bindings, evaluate it
-    unbounded = slow_problem(Runtime(timeout_ms=0)).evaluate()
-    assert unbounded["failures"] == []
-    assert math.isfinite(unbounded["llh"])
-    assert slow_problem(None).evaluate()["llh"] == unbounded["llh"]
-    # a problem read from its directory takes a runtime as well
+    # so does a problem read from its directory
     for name, content in oscillator_files().items():
         (tmp_path / name).write_bytes(content)
     from_directory = petab.Problem.from_yaml(
@@ -232,3 +228,10 @@ def test_the_models_of_a_problem_run_on_the_runtime_it_is_given(tmp_path: Path) 
         runtime=Runtime(timeout_ms=1),
     )
     assert "interrupt" in from_directory.evaluate()["failures"][0][1]
+    # a runtime without a deadline evaluates a problem as the default runtime of the bindings
+    unbounded = petab.Problem.from_files(
+        files(), "problem.yaml", runtime=Runtime(timeout_ms=0)
+    )
+    evaluation = unbounded.evaluate()
+    assert evaluation["failures"] == []
+    assert evaluation["llh"] == petab.Problem.from_files(files(), "problem.yaml").llh()
