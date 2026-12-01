@@ -862,6 +862,7 @@ mod tests {
             seed: 0,
             sensitivities: vec![],
             local_errors: false,
+            root_guard: None,
         };
         let before = instance.inner.borrow().parameter_copies;
         let first = instance.simulate(&request).unwrap();

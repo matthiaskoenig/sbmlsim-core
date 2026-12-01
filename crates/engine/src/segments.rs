@@ -1059,6 +1059,7 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
     changes: &Changes,
     scratch: &mut Scratch,
     before_events: bool,
+    guard: &mut RootGuard,
 ) -> Result<(), EngineError> {
     let m = problem.n_model;
     let model = problem.model;
@@ -1143,7 +1144,6 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
     // a change ends the simulation when it is at the end, in the steps of the integrator only
     // at the end itself (`Outputs::change`)
     let ends = |t: f64| t >= end || (!steps && too_close(t, end));
-    let mut guard = RootGuard::new(t, settings, !steps, cvode.steps(), resolution);
     loop {
         // an output of times ends at its last time, as without events
         if !steps && out.next >= out.times.len() {

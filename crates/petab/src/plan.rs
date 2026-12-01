@@ -979,6 +979,7 @@ impl Plan {
                 seed: sbmlsim_abi::DEFAULT_SEED,
                 sensitivities: Vec::new(),
                 local_errors: false,
+                root_guard: None,
             };
             simulations.push(PlannedSimulation {
                 model,

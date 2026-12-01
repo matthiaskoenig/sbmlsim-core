@@ -79,6 +79,7 @@ fn request(stiff: bool) -> SimulationRequest {
             "S".to_string(),
         ],
         local_errors: false,
+        root_guard: None,
     }
 }
 

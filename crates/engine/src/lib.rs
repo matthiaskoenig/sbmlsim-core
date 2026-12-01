@@ -188,6 +188,16 @@ pub struct PreparedRequest {
 }
 
 impl PreparedRequest {
+    /// Whether the request carries the state of the guard against roots which chatter, whose
+    /// state at the end its result reports.
+    #[cfg_attr(
+        not(all(target_arch = "wasm32", feature = "exports")),
+        allow(dead_code)
+    )]
+    pub(crate) fn carries_root_guard(&self) -> bool {
+        self.plan.req.root_guard.is_some()
+    }
+
     /// Number of finite values required by each execution, in the varying ID order.
     pub fn n_values(&self) -> usize {
         self.plan.varying.len()
@@ -219,6 +229,9 @@ struct RunSettings {
     seed: u64,
     /// Whether the rows carry the local error estimates of the integrator.
     local_errors: bool,
+    /// The state the guard against roots which chatter starts with, which the result reports
+    /// at the end ([`SimulationRequest::root_guard`]).
+    root_guard: Option<sbmlsim_abi::RootGuardState>,
 }
 
 #[derive(Default)]
@@ -496,6 +509,9 @@ pub(crate) struct Recorded {
     pub sensitivities: Option<sbmlsim_abi::Sensitivities>,
     /// The local error estimates of the integrator at the rows, for a run which asked for them.
     pub local_errors: Option<sbmlsim_abi::LocalErrors>,
+    /// The state of the guard against roots which chatter at the end, for a run which carried
+    /// one ([`SimulationRequest::root_guard`]).
+    pub root_guard: Option<sbmlsim_abi::RootGuardState>,
 }
 
 /// Recorded rows before their caller transfers or clones the resolved column names.
@@ -505,6 +521,7 @@ struct RecordedValues {
     prefix: usize,
     sensitivities: Option<sbmlsim_abi::Sensitivities>,
     local_errors: Option<sbmlsim_abi::LocalErrors>,
+    root_guard: Option<sbmlsim_abi::RootGuardState>,
 }
 
 impl RecordedValues {
@@ -523,6 +540,7 @@ impl RecordedValues {
                 .local_errors
                 .take()
                 .map(segments::LocalErrors::into_rows),
+            root_guard: None,
         }
     }
 
@@ -534,6 +552,7 @@ impl RecordedValues {
             prefix: self.prefix,
             sensitivities: self.sensitivities,
             local_errors: self.local_errors,
+            root_guard: self.root_guard,
         }
     }
 }
@@ -551,6 +570,7 @@ impl Recorded {
             values,
             sensitivities: self.sensitivities,
             local_errors: self.local_errors,
+            root_guard: self.root_guard,
         }
     }
 }
@@ -1128,6 +1148,7 @@ fn prepare(
         before_events: req.before_events,
         seed: req.seed,
         local_errors: req.local_errors,
+        root_guard: req.root_guard.clone(),
     };
     let n_selections = desc
         .selections
@@ -1682,6 +1703,7 @@ fn run_model<const DAE: bool, H: delay::Mode>(
         None
     };
     let mut probe_rhs = 0;
+    let mut root_guard: Option<sbmlsim_abi::RootGuardState> = None;
     let (outcome, mut cvode_counts) = match cvode {
         Some(cvode) if with_events => {
             let mut events = Events::with_scratch(
@@ -1694,6 +1716,7 @@ fn run_model<const DAE: bool, H: delay::Mode>(
                 &mut scratch.events,
             );
             events.constraints = constraints.take();
+            let guard_state = &mut root_guard;
             let mut integrate = || {
                 if let Some(steady) = &req.steady_state {
                     steady::steady_state(
@@ -1719,7 +1742,20 @@ fn run_model<const DAE: bool, H: delay::Mode>(
                 if DAE && let Some(projection) = &mut events.constraints {
                     projection.project(start, &mut y0, &problem.p)?;
                 }
-                segments::integrate_events(
+                // the guard against roots which chatter, continued from the state of the
+                // request where it carries one: the resolution of its whole simulation
+                let resolution = req
+                    .root_guard
+                    .as_ref()
+                    .map_or(events::END_RTOL * events::time_scale(start, end), |g| {
+                        g.resolution()
+                    });
+                let mut guard =
+                    roots::RootGuard::new(start, settings, !req.steps, cvode.steps(), resolution);
+                if let Some(state) = &req.root_guard {
+                    guard.resume(state);
+                }
+                let integrated = segments::integrate_events(
                     cvode,
                     &mut problem,
                     settings,
@@ -1732,7 +1768,12 @@ fn run_model<const DAE: bool, H: delay::Mode>(
                     changes,
                     &mut scratch.segments,
                     req.before_events,
-                )?;
+                    &mut guard,
+                );
+                if let Some(state) = &req.root_guard {
+                    *guard_state = Some(guard.state(state.scale));
+                }
+                integrated?;
                 // the steady state after the end continues from the state the timecourse
                 // ended in, with the triggers of the events as it left them
                 if let Some(after) = &req.steady_state_after {
@@ -1849,7 +1890,10 @@ fn run_model<const DAE: bool, H: delay::Mode>(
     scratch.jac_values = problem.jac_values;
     scratch.y = y0;
     outcome?;
-    Ok(RecordedValues::from_recorder(recorder, prefix))
+    let mut recorded = RecordedValues::from_recorder(recorder, prefix);
+    // a model without roots has no guard to change: the state it was given is the one at the end
+    recorded.root_guard = root_guard.or_else(|| req.root_guard.clone());
+    Ok(recorded)
 }
 
 #[cfg(test)]
@@ -1878,6 +1922,7 @@ mod tests {
             seed: 0,
             sensitivities: vec![],
             local_errors: false,
+            root_guard: None,
         };
         let plan = engine.prepare(&req, &["[S]".into()]).unwrap();
         engine.simulate_prepared(&plan, &[2.0]).unwrap();
@@ -1931,6 +1976,7 @@ mod tests {
             seed: 0,
             sensitivities: vec![],
             local_errors: false,
+            root_guard: None,
         };
         let plan = engine.prepare(&req, &["k".into()]).unwrap();
         let first = engine.simulate_prepared(&plan, &[0.5]).unwrap();
@@ -2005,6 +2051,7 @@ mod tests {
             seed: 0,
             sensitivities: vec![],
             local_errors: false,
+            root_guard: None,
         };
         let model = Decay { k: 0.5 };
         let mut desc = model.description();

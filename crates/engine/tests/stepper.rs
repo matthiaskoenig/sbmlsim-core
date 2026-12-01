@@ -84,6 +84,7 @@ fn simulate(
     let req = SimulationRequest {
         sensitivities: vec![],
         local_errors: false,
+        root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),
         start: times[0],
         end: *times.last().unwrap(),
@@ -542,6 +543,7 @@ fn simulate_states(model: &EventModel, times: &[f64]) -> Vec<Vec<f64>> {
     let req = SimulationRequest {
         sensitivities: vec![],
         local_errors: false,
+        root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),
         start: times[0],
         end: *times.last().unwrap(),
@@ -728,6 +730,7 @@ fn simulate_selections(
     let req = SimulationRequest {
         sensitivities: vec![],
         local_errors: false,
+        root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),
         start: times[0],
         end: *times.last().unwrap(),

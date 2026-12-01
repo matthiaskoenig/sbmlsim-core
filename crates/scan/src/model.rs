@@ -55,8 +55,10 @@ pub struct ModelInfo {
     initial_assignments: HashSet<String>,
     time_dependent: bool,
     has_events: bool,
+    has_discontinuities: bool,
     states: HashSet<String>,
     resume_targets: Option<Vec<String>>,
+    resumes_exactly: bool,
     registry: Registry,
 }
 
@@ -102,6 +104,7 @@ impl ModelInfo {
         Ok(ModelInfo {
             label: description.id.clone(),
             resume_targets: resume_targets(description, &selections),
+            resumes_exactly: resumes_exactly(description, &selections),
             states: description.states.iter().map(|e| e.id.clone()).collect(),
             entities,
             selections,
@@ -110,6 +113,7 @@ impl ModelInfo {
             initial_assignments: description.initial_assignments.iter().cloned().collect(),
             time_dependent: description.time_dependent,
             has_events: !description.events.is_empty(),
+            has_discontinuities: description.n_discontinuity_roots > 0,
             registry: Registry::new()
                 .with_model_units(&description.units, &description.unit_definitions),
         })
@@ -269,6 +273,13 @@ impl ModelInfo {
         self.has_events
     }
 
+    /// Whether the model has discontinuities of its math (roots of a `piecewise`), whose guard
+    /// against roots which chatter a chain carries across its requests
+    /// ([`sbmlsim_abi::SimulationRequest::root_guard`]).
+    pub fn has_discontinuities(&self) -> bool {
+        self.has_discontinuities
+    }
+
     /// Whether an id is a state of the model, one the integrator integrates.
     pub fn is_state(&self, id: &str) -> bool {
         self.states.contains(id)
@@ -279,6 +290,45 @@ impl ModelInfo {
     pub fn resume_targets(&self) -> Option<&[String]> {
         self.resume_targets.as_deref()
     }
+
+    /// Whether a request which resumes from the state at a change continues the simulation
+    /// exactly as the request from the start does past that change, see the function
+    /// `resumes_exactly` of the module: a fold then simulates the end of the plan from the
+    /// state after its last formula as well ([`crate::fold`]).
+    pub fn resumes_exactly(&self) -> bool {
+        self.resumes_exactly
+    }
+}
+
+/// Whether a request which resumes from the state after a change (a change at its start of
+/// every target of [`resume_targets`]) continues exactly as a request from the start of the
+/// simulation does after that change, which CVODE starts again from the state after it.
+///
+/// The engine holds nothing across a change but the state and the parameters for a model of
+/// no event, no delay, no algebraic rule and no driven species: the triggers of the events and
+/// their pending executions, the history of a delay, the consistent initialization of an
+/// algebraic unknown and the reference time of the paths of a driven species are no values a
+/// change sets, so a model with any of them never resumes. Neither does a model with an initial
+/// assignment of a value the targets do not set (a species reference), which the initialization
+/// of the resumed request evaluates again at its start. The state is handed over as the values
+/// the engine stores, see `stored_target`.
+///
+/// The guard of the engine against roots of discontinuities which chatter (the time of the last
+/// root it applied, the stops close to each other) persists across a change as well; the
+/// requests of a chain carry it (the field `root_guard` of `simulation/1`), so a model with
+/// discontinuities of its math resumes exactly.
+fn resumes_exactly(description: &ModelDescription, selections: &HashSet<String>) -> bool {
+    let Some(targets) = resume_targets(description, selections) else {
+        return false;
+    };
+    description.events.is_empty()
+        && description.n_delays == 0
+        && description.n_algebraic == 0
+        && description.driven.is_empty()
+        && description
+            .initial_assignments
+            .iter()
+            .all(|id| targets.binary_search(id).is_ok())
 }
 
 /// The targets a segment of a fold resumes from, sbmlsim's `CoreSBMLModel.resume_targets`:
@@ -306,8 +356,8 @@ fn resume_targets(
         .chain(&description.parameters)
         .filter(|e| e.kind != EntityKind::SpeciesReference)
         .filter(|e| e.settable || algebraic.contains(e.id.as_str()))
-        .filter(|e| selections.contains(&e.id))
-        .map(|e| e.id.clone())
+        .map(stored_target)
+        .filter(|t| selections.contains(t))
         .collect();
     // the order of python's `sorted`, the code points, which is the order of the bytes of UTF-8
     targets.sort_unstable();
@@ -315,6 +365,23 @@ fn resume_targets(
     let covered = description
         .states
         .iter()
-        .all(|e| targets.binary_search(&e.id).is_ok());
+        .all(|e| targets.binary_search(&stored_target(e)).is_ok());
     covered.then_some(targets)
+}
+
+/// The target of the value an entity stores: the concentration `[S]` of a species which
+/// stores its concentration (a species of a concentration which is the target of a rate rule),
+/// else its id (the amount of every other species). The engine reads and sets the stored value
+/// of such a target as it is, where the amount of a species which stores its concentration is
+/// `stored * size` and a change of it stores `amount / size`, which is not the stored value
+/// again in general (a size which is no power of two), so a resume through the amount would
+/// move the state by a unit in the last place.
+fn stored_target(entity: &sbmlsim_abi::Entity) -> String {
+    match &entity.kind {
+        EntityKind::Species {
+            stores_concentration: true,
+            ..
+        } => format!("[{}]", entity.id),
+        _ => entity.id.clone(),
+    }
 }

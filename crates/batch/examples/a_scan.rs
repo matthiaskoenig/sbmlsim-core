@@ -30,6 +30,7 @@ fn main() -> anyhow::Result<()> {
         seed: 0,
         sensitivities: vec![],
         local_errors: false,
+        root_guard: None,
     };
     // the request is validated and resolved once; a point of the scan is the value of `k`
     let prepared = model.prepare(&request, &["k".to_string()])?;

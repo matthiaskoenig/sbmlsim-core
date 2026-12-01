@@ -15,6 +15,7 @@ fn request(start: f64, end: f64, output: Output) -> SimulationRequest {
     SimulationRequest {
         sensitivities: vec![],
         local_errors: false,
+        root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),
         start,
         end,

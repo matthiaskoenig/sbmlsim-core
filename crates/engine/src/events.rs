@@ -83,8 +83,9 @@ pub const PROBE_RTOL: f64 = 1e-12;
 /// The resolution of the time at the end, relative to the magnitude of the times of the
 /// simulation (sbmlsim's `TIME_RTOL`): an event within it after the end is at the end, as
 /// sbmlsim's `_event_at_the_end` has it (the events of a period which CVODE locates a little
-/// late each, case 00967, end there).
-pub const END_RTOL: f64 = 1e-9;
+/// late each, case 00967, end there). It is the one of `sbmlsim_abi`, which the state of the
+/// guard of the roots carries ([`sbmlsim_abi::RootGuardState::resolution`]).
+pub const END_RTOL: f64 = sbmlsim_abi::END_RTOL;
 
 /// What the engine does with an event with a delay whose trigger a change makes true.
 #[allow(dead_code)] // the alternatives to skipping, one switch away
@@ -106,12 +107,7 @@ pub(crate) const DELAYED_AT_CHANGE: DelayedAtChange = DelayedAtChange::Skip;
 /// The magnitude of the times of an integration from `start` to `end` (1 when it is 0 or not
 /// finite), the scale of the resolutions [`PROBE_RTOL`] and [`END_RTOL`].
 pub(crate) fn time_scale(start: f64, end: f64) -> f64 {
-    let scale = start.abs().max(end.abs()).max(end - start);
-    if scale > 0.0 && scale.is_finite() {
-        scale
-    } else {
-        1.0
-    }
+    sbmlsim_abi::time_scale(start, end)
 }
 
 /// A pending execution of an event.

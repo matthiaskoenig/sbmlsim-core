@@ -302,6 +302,7 @@ fn rounds_of(scan: &mut Scan) -> Vec<Vec<SimulationRequest>> {
                             values: Vec::new(),
                             sensitivities: None,
                             local_errors: None,
+                            root_guard: None,
                         })
                     })
                     .collect();
@@ -314,13 +315,111 @@ fn rounds_of(scan: &mut Scan) -> Vec<Vec<SimulationRequest>> {
     }
 }
 
-/// Compares the rounds a scan asked with the ones of its fixture, bitwise.
+/// The cases whose fold is a chain (a model which resumes exactly, see `crate::fold`): the
+/// fixtures recorded the fold of sbmlsim before the chain, whose last request integrated the
+/// plan from its start again, see [`chained`].
+const CHAIN_CASES: [&str; 2] = ["fold_linear_form", "fold_nonlinear"];
+
+/// The rounds of the chain of a fold from the rounds of the fold before it: every segment
+/// selects the columns of the result first, then the symbols it read which they lack, and the
+/// last request resumes from the state after the last formula (a change at its start of the
+/// state the engine answered, which ends with the values of that formula) and runs the rest of
+/// the plan. The values of the state are not in the fixture: they are replaced by the ones
+/// asked, whose last values (the folded formula) must be the recorded ones.
+fn chained(
+    rounds: &[Vec<SimulationRequest>],
+    expected: &[Vec<SimulationRequest>],
+) -> Result<Vec<Vec<SimulationRequest>>, String> {
+    let (last, segments) = expected.split_last().ok_or("a fold has rounds")?;
+    let mut chain = Vec::new();
+    for round in segments {
+        chain.push(
+            round
+                .iter()
+                .zip(last)
+                .map(|(segment, plan)| {
+                    let mut selections = plan.selections.clone();
+                    let mut extra: Vec<String> = segment
+                        .selections
+                        .iter()
+                        .filter(|s| !plan.selections.contains(s))
+                        .cloned()
+                        .collect();
+                    extra.sort();
+                    selections.extend(extra);
+                    SimulationRequest {
+                        selections,
+                        ..segment.clone()
+                    }
+                })
+                .collect(),
+        );
+    }
+    let asked = rounds.last().ok_or("the chain asked no round")?;
+    let mut ends = Vec::new();
+    for (plan, asked) in last.iter().zip(asked) {
+        let folded = plan.changes.last().ok_or("a fold has a change")?;
+        let at = folded.time;
+        let state = asked
+            .changes
+            .first()
+            .ok_or("the end resumes with a change")?;
+        let n = folded.values.len();
+        if state.values.len() < n || state.values[state.values.len() - n..] != folded.values[..] {
+            return Err(format!(
+                "the state the end resumes from at {at} does not end with the folded values"
+            ));
+        }
+        let mut end = SimulationRequest {
+            start: at,
+            output: match &plan.output {
+                sbmlsim_abi::Output::Times(times) => {
+                    sbmlsim_abi::Output::Times(times.iter().copied().filter(|t| *t >= at).collect())
+                }
+                output => output.clone(),
+            },
+            steady_state: None,
+            ..plan.clone()
+        };
+        if let Some(steady) = &plan.steady_state {
+            end.preinit.extend(steady.preinit.clone());
+        }
+        end.changes = std::iter::once(sbmlsim_abi::Change {
+            time: at,
+            values: state.values.clone(),
+            ..sbmlsim_abi::Change::default()
+        })
+        .chain(plan.changes.iter().filter(|c| c.time > at).cloned())
+        .collect();
+        ends.push(end);
+    }
+    chain.push(ends);
+    Ok(chain)
+}
+
+/// Compares the rounds a scan asked with the ones of its fixture, bitwise; the ones of a case
+/// of [`CHAIN_CASES`] with the chain of the recorded fold ([`chained`]).
 fn compare_rounds(
     case: &str,
     rounds: &[Vec<SimulationRequest>],
     expected: &[Vec<SimulationRequest>],
     failures: &mut Vec<String>,
 ) {
+    let chain;
+    let expected = if CHAIN_CASES.contains(&case) {
+        match chained(rounds, expected) {
+            Ok(rounds) => {
+                chain = rounds;
+                &chain[..]
+            }
+            Err(err) => {
+                failures.push(format!("{case}: {err}"));
+                return;
+            }
+        }
+    } else {
+        expected
+    };
     if rounds.len() != expected.len() {
         failures.push(format!(
             "{case}: {} rounds, the fixture has {}",

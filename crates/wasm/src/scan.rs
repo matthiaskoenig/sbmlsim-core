@@ -173,6 +173,10 @@ enum HostResult {
     Table {
         columns: Vec<String>,
         n_rows: usize,
+        /// The state of the guard of the roots at the end, which the loader reads off the
+        /// header of the output of a request which carried one (`rootGuard` of a table).
+        #[serde(default)]
+        root_guard: Option<sbmlsim_abi::RootGuardState>,
     },
     Failure {
         /// The message of the engine without the words of its kind (the `detail` of an
@@ -217,7 +221,11 @@ pub fn tell(handle: usize, input: &[u8], values: &[u8]) -> Answer {
     let mut answers = Vec::with_capacity(input.results.len());
     for result in input.results {
         answers.push(match result {
-            HostResult::Table { columns, n_rows } => {
+            HostResult::Table {
+                columns,
+                n_rows,
+                root_guard,
+            } => {
                 let n = n_rows
                     .checked_mul(columns.len())
                     .ok_or_else(|| ScanError::request("A table of more values than an address."))?;
@@ -233,6 +241,7 @@ pub fn tell(handle: usize, input: &[u8], values: &[u8]) -> Answer {
                     values: table,
                     sensitivities: None,
                     local_errors: None,
+                    root_guard,
                 })
             }
             HostResult::Failure {
@@ -379,6 +388,7 @@ pub fn references_of(request: &[u8], description: &[u8], table: &[u8], values: &
         values,
         sensitivities: None,
         local_errors: None,
+        root_guard: None,
     };
     let references = sbmlsim_scan::references_of(&request, &description, &result)?;
     let bytes = references

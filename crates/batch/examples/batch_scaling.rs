@@ -138,6 +138,7 @@ fn requests(model: &LoadedModel, args: &Args) -> anyhow::Result<Vec<SimulationRe
             seed: 0,
             sensitivities: vec![],
             local_errors: false,
+            root_guard: None,
         })
         .collect())
 }

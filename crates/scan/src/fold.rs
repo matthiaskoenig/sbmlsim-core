@@ -16,12 +16,26 @@
 //! time alone is folded by `step` itself, so a plan without a formula of the model asks for no
 //! segment.
 //!
+//! A segment resumes from the state of the segment before it where a change of the targets of
+//! the model sets its whole state ([`ModelInfo::resume_targets`]). Where such a request also
+//! continues exactly as the request from the start does past the change
+//! ([`ModelInfo::resumes_exactly`]), the fold is a chain: every segment selects the columns of
+//! the result as well, the request of the plan resumes from the state after the last formula
+//! and runs only the rest of the simulation, and the output of the point is the rows of the
+//! segments followed by its own ([`Fold::output`]), so the plan is integrated once, not once to
+//! every formula and once more from the start. The rows are the ones of the request from the
+//! start, bitwise: CVODE starts again at a change from the state after it whether the request
+//! started earlier or starts there, and the output times of a segment are the ones of the plan
+//! inside it and the change (a time of the plan within the resolution before a change, which a
+//! segment leaves out, or a formula after the last output time, where the request from the
+//! start ends early, keep the request from the start).
+//!
 //! A linear formula is folded as every other one: the run of a scan of sbmlsim writes no
 //! `forms` of `simulation/1`, which only its fit asks for.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use sbmlsim_abi::{Change, Output, SimulationRequest, SimulationResult};
+use sbmlsim_abi::{Change, Output, RootGuardState, SimulationRequest, SimulationResult};
 
 use crate::error::ScanError;
 use crate::formula::CompiledFormula;
@@ -49,6 +63,18 @@ pub(crate) struct Fold {
     resume: Option<(f64, Vec<(String, f64)>)>,
     /// The selections of the pending segment.
     columns: Vec<String>,
+    /// Whether the fold is a chain, see the module: the segments carry the columns of the
+    /// result and the request of the plan resumes from the last of them.
+    chain: bool,
+    /// The rows of the result the segments of a chain gave, row major, the columns of the
+    /// request of the plan.
+    rows: Vec<f64>,
+    /// The number of `rows`.
+    n_rows: usize,
+    /// The state of the guard of the engine against roots which chatter which the next request
+    /// of a chain of a model with discontinuities of its math starts with: the state at the
+    /// start of the simulation, then the one the segment before it reported at its end.
+    guard: Option<RootGuardState>,
 }
 
 impl Fold {
@@ -57,7 +83,11 @@ impl Fold {
     /// # Errors
     ///
     /// A formula which is no math of PEtab.
-    pub fn new(plan: Plan, request: SimulationRequest) -> Result<Fold, ScanError> {
+    pub fn new(
+        plan: Plan,
+        request: SimulationRequest,
+        model: &ModelInfo,
+    ) -> Result<Fold, ScanError> {
         let mut formulas = Vec::with_capacity(plan.events.len());
         let mut reads = Vec::with_capacity(plan.events.len());
         for event in &plan.events {
@@ -76,6 +106,9 @@ impl Fold {
             formulas.push(compiled);
             reads.push(symbols.into_iter().collect());
         }
+        let chain = model.resumes_exactly() && chains(&plan, &reads);
+        let guard = (chain && model.has_discontinuities())
+            .then(|| RootGuardState::fresh(plan.start, plan.end));
         Ok(Fold {
             plan,
             request,
@@ -85,6 +118,10 @@ impl Fold {
             index: 0,
             resume: None,
             columns: Vec::new(),
+            chain,
+            rows: Vec::new(),
+            n_rows: 0,
+            guard,
         })
     }
 
@@ -100,8 +137,23 @@ impl Fold {
                 if let Some(targets) = self.resumed(model) {
                     selections.extend(targets.iter().map(String::as_str));
                 }
-                let selections: Vec<String> = selections.into_iter().map(String::from).collect();
-                self.columns = output_columns(&selections);
+                self.columns = if self.chain {
+                    // the columns of the result first, so a segment gives its rows, then what
+                    // the fold reads which they lack
+                    let mut columns = self.request.selections.clone();
+                    let given: HashSet<&str> = columns.iter().map(String::as_str).collect();
+                    let missing: Vec<String> = selections
+                        .into_iter()
+                        .filter(|s| !given.contains(s))
+                        .map(String::from)
+                        .collect();
+                    columns.extend(missing);
+                    columns
+                } else {
+                    let selections: Vec<String> =
+                        selections.into_iter().map(String::from).collect();
+                    output_columns(&selections)
+                };
                 return Some(self.segment(event.time, model));
             }
             let values = change_values(event, &self.formulas[self.index], &HashMap::new());
@@ -134,11 +186,29 @@ impl Fold {
             }
         }
         let values = change_values(event, &self.formulas[self.index], &state);
+        let time = event.time;
+        if self.guard.is_some() {
+            match &output.root_guard {
+                Some(guard) => self.guard = Some(guard.clone()),
+                // a host which drops the state of the guard (an older engine refuses the field
+                // instead, which fails the point) cannot continue it: the fold is no chain, its
+                // plan from the start, its later segments resume as before the chain
+                None => {
+                    self.guard = None;
+                    self.chain = false;
+                    self.rows.clear();
+                    self.n_rows = 0;
+                }
+            }
+        }
+        if self.chain {
+            self.keep_rows(output, time, start)?;
+        }
         if let Some(targets) = self.resumed(model) {
-            self.resume = Some((event.time, resume_values(targets, model, &state, &values)));
+            self.resume = Some((time, resume_values(targets, model, &state, &values)));
         }
         self.changes.push(Change {
-            time: event.time,
+            time,
             values,
             ..Change::default()
         });
@@ -147,18 +217,107 @@ impl Fold {
     }
 
     /// The request of the plan, its changes folded; call it once [`Fold::step`] gives nothing.
+    ///
+    /// The request of a chain resumes from the state after its last formula and runs the rest
+    /// of the plan, whose output follows the rows of the segments ([`Fold::output`]).
     pub fn request(&self) -> SimulationRequest {
         debug_assert!(self.index == self.plan.events.len(), "a fold is done");
-        SimulationRequest {
-            changes: self.changes.clone(),
-            ..self.request.clone()
+        match (&self.resume, self.chain) {
+            (Some((at, state)), true) => {
+                let mut request = SimulationRequest {
+                    start: *at,
+                    output: match self.plan.output {
+                        OutputMode::Integrator => Output::IntegratorSteps,
+                        OutputMode::Times => Output::Times(
+                            self.plan
+                                .times
+                                .iter()
+                                .copied()
+                                .filter(|t| t >= at)
+                                .collect(),
+                        ),
+                    },
+                    root_guard: self.guard.clone(),
+                    ..self.request.clone()
+                };
+                resume_from(&mut request, *at, state, &self.changes);
+                request
+            }
+            _ => SimulationRequest {
+                changes: self.changes.clone(),
+                ..self.request.clone()
+            },
         }
     }
 
+    /// The output of the point from the output of the request of the plan: the rows of the
+    /// segments of a chain followed by its own, the output itself for a fold which is no
+    /// chain.
+    ///
+    /// # Errors
+    ///
+    /// An output of other columns than the rows of the segments, the failure of the point in
+    /// words.
+    pub fn output(&self, output: SimulationResult) -> Result<SimulationResult, String> {
+        if !self.chain || self.n_rows == 0 {
+            return Ok(output);
+        }
+        let width = self.request.selections.len();
+        if output.columns.len() != width || output.values.len() != output.n_rows * width {
+            return Err(format!(
+                "ValueError: The output of the end of the simulation from the time {} has {} \
+                 columns, its segments have {width}.",
+                crate::text::number(self.resume.as_ref().map_or(self.plan.start, |r| r.0)),
+                output.columns.len()
+            ));
+        }
+        let mut values = Vec::with_capacity(self.rows.len() + output.values.len());
+        values.extend_from_slice(&self.rows);
+        values.extend_from_slice(&output.values);
+        Ok(SimulationResult {
+            n_rows: self.n_rows + output.n_rows,
+            values,
+            ..output
+        })
+    }
+
+    /// Keeps the rows of the output of a segment of a chain which are rows of the result: its
+    /// columns of the result, every row but the state before the change at its end where the
+    /// result has none, a change at the start of the plan (whose state before it is no row) and
+    /// a change at no output time of the plan.
+    fn keep_rows(
+        &mut self,
+        output: &SimulationResult,
+        time: f64,
+        start: f64,
+    ) -> Result<(), String> {
+        let width = self.request.selections.len();
+        let n = output.columns.len();
+        if n < width || output.columns[..width] != self.request.selections[..] {
+            return Err(format!(
+                "ValueError: The output of the segment which ends at the change at the time {} \
+                 does not start with the columns of the result.",
+                crate::text::number(time)
+            ));
+        }
+        let before = time > start
+            && match self.plan.output {
+                OutputMode::Integrator => true,
+                OutputMode::Times => self.plan.times.contains(&time),
+            };
+        let rows = output.n_rows - usize::from(!before);
+        for row in output.values.chunks_exact(n).take(rows) {
+            self.rows.extend_from_slice(&row[..width]);
+        }
+        self.n_rows += rows;
+        Ok(())
+    }
+
     /// The targets the next segment resumes from, `None` when no later change reads the state
-    /// or the model has a state the targets do not cover.
+    /// (and the fold is no chain, whose request of the plan resumes as well) or the model has a
+    /// state the targets do not cover.
     fn resumed<'m>(&self, model: &'m ModelInfo) -> Option<&'m [String]> {
-        if self.reads[self.index + 1..].iter().any(|r| !r.is_empty()) {
+        if self.chain || self.reads[self.index + 1..].iter().any(|r| !r.is_empty()) {
             model.resume_targets()
         } else {
             None
@@ -185,24 +344,67 @@ impl Fold {
             selections: self.columns.clone(),
             before_events: model.has_events(),
             steady_state_after: None,
+            root_guard: self.guard.clone(),
             ..self.request.clone()
         };
         match &self.resume {
             None => segment.changes = self.changes.clone(),
-            Some((at, state)) => {
-                if let Some(steady) = segment.steady_state.take() {
-                    segment.preinit.extend(steady.preinit);
-                }
-                segment.changes = std::iter::once(Change {
-                    time: *at,
-                    values: state.clone(),
-                    ..Change::default()
-                })
-                .chain(self.changes.iter().filter(|c| c.time > *at).cloned())
-                .collect();
-            }
+            Some((at, state)) => resume_from(&mut segment, *at, state, &self.changes),
         }
         segment
+    }
+}
+
+/// Makes a request resume from the state after the change at `at`: the change at its start
+/// sets that state, the changes after it follow, the pre-initialization of the plan and of its
+/// steady state are kept (so every value which is no state is the one of the plan) and no
+/// presimulation runs.
+fn resume_from(
+    request: &mut SimulationRequest,
+    at: f64,
+    state: &[(String, f64)],
+    changes: &[Change],
+) {
+    if let Some(steady) = request.steady_state.take() {
+        request.preinit.extend(steady.preinit);
+    }
+    request.changes = std::iter::once(Change {
+        time: at,
+        values: state.to_vec(),
+        ..Change::default()
+    })
+    .chain(changes.iter().filter(|c| c.time > at).cloned())
+    .collect();
+}
+
+/// Whether the fold of a plan can be a chain, see the module: it has a formula which reads the
+/// model, and its rows are the ones of the request from the start, which for an output of times
+/// needs every formula before the last output time (the request from the start ends there) and
+/// no output time within the resolution before a formula (which a segment leaves out).
+fn chains(plan: &Plan, reads: &[Vec<String>]) -> bool {
+    let mut folded = plan
+        .events
+        .iter()
+        .zip(reads)
+        .filter(|(_, r)| !r.is_empty())
+        .map(|(e, _)| e.time)
+        .peekable();
+    if folded.peek().is_none() {
+        return false;
+    }
+    match plan.output {
+        OutputMode::Integrator => true,
+        OutputMode::Times => {
+            let tolerance = time_tolerance(plan.start, plan.end);
+            let last = plan.times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            folded.all(|time| {
+                time <= last
+                    && !plan
+                        .times
+                        .iter()
+                        .any(|&t| time - tolerance <= t && t < time)
+            })
+        }
     }
 }
 
@@ -299,7 +501,7 @@ fn resume_values(
         .filter(|t| !assigned.contains(ModelInfo::entity(t)))
         .filter_map(|t| {
             let value = state[t.as_str()];
-            (model.is_state(t) || value.is_finite()).then(|| (t.clone(), value))
+            (model.is_state(ModelInfo::entity(t)) || value.is_finite()).then(|| (t.clone(), value))
         })
         .chain(values.iter().cloned())
         .collect()

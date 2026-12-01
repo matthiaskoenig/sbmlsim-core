@@ -304,11 +304,29 @@ struct ErrorHeader<'a> {
     error: ErrorBody<'a>,
 }
 
-/// The header of a table.
+/// The header of a table, with the state of the guard against roots which chatter at the end
+/// of a run whose request carried one ([`sbmlsim_abi::SimulationResult::root_guard`]).
 #[derive(Serialize)]
 struct TableHeader<'a> {
     columns: &'a [String],
     n_rows: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root_guard: Option<&'a sbmlsim_abi::RootGuardState>,
+}
+
+/// The state of the guard whose JSON is the longest, the room of a header which carries one:
+/// every number of 24 characters, the longest double JSON writes.
+fn widest_root_guard() -> sbmlsim_abi::RootGuardState {
+    let x = -f64::MIN_POSITIVE;
+    sbmlsim_abi::RootGuardState {
+        scale: [x, x],
+        last: x,
+        restarted_at: x,
+        root_at: x,
+        root_far: false,
+        stop_at: x,
+        close_stops: u64::MAX,
+    }
 }
 
 /// The output of a header which no values follow.
@@ -379,14 +397,25 @@ fn not_carried(request: &SimulationRequest) -> Option<String> {
 }
 
 /// The JSON of the header of a table.
-fn table_header(columns: &[String], n_rows: u64) -> Vec<u8> {
-    serde_json::to_vec(&TableHeader { columns, n_rows }).unwrap_or_default()
+fn table_header(
+    columns: &[String],
+    n_rows: u64,
+    root_guard: Option<&sbmlsim_abi::RootGuardState>,
+) -> Vec<u8> {
+    serde_json::to_vec(&TableHeader {
+        columns,
+        n_rows,
+        root_guard,
+    })
+    .unwrap_or_default()
 }
 
 /// The slots of 8 bytes of the length and the header of a table of these columns of any number
-/// of rows: the room a result is recorded behind ([`Engine::simulate_with_prefix`]).
-fn header_slots(columns: &[String]) -> usize {
-    (4 + table_header(columns, u64::MAX).len()).div_ceil(8)
+/// of rows, with the state of the guard of the roots for a request which carries one
+/// (`guard`): the room a result is recorded behind ([`Engine::simulate_with_prefix`]).
+fn header_slots(columns: &[String], guard: bool) -> usize {
+    let widest = guard.then(widest_root_guard);
+    (4 + table_header(columns, u64::MAX, widest.as_ref()).len()).div_ceil(8)
 }
 
 /// The output of a table recorded behind the room of its header: the header is written into
@@ -399,10 +428,11 @@ fn table_output(recorded: Recorded) -> OutputBuffer {
         prefix,
         sensitivities: _,
         local_errors: _,
+        root_guard,
     } = recorded;
-    let header = table_header(&columns, n_rows as u64);
+    let header = table_header(&columns, n_rows as u64, root_guard.as_ref());
     let room = 8 * prefix - 4;
-    debug_assert!(header.len() <= room && prefix == header_slots(&columns));
+    debug_assert!(header.len() <= room && prefix == header_slots(&columns, root_guard.is_some()));
     // SAFETY: the bytes of the first `prefix` slots of the values; every bit pattern is an f64
     let bytes =
         unsafe { std::slice::from_raw_parts_mut(values.as_mut_ptr().cast::<u8>(), 8 * prefix) };
@@ -548,7 +578,8 @@ pub unsafe extern "C" fn engine_simulate(req_ptr: i32, req_len: i32) -> i32 {
     };
     // the output of the last call is released before the simulation, which may need its memory
     set_output(OutputBuffer::default());
-    let result = engine.simulate_with_prefix(&request, &header_slots);
+    let guard = request.root_guard.is_some();
+    let result = engine.simulate_with_prefix(&request, &|columns| header_slots(columns, guard));
     let stats = engine.stats().words().map(u64::to_le);
     STATE.with_borrow_mut(|state| {
         state.engine = Some(engine);
@@ -585,7 +616,7 @@ pub extern "C" fn engine_initial_values() -> i32 {
     STATE.with_borrow_mut(|state| state.engine = Some(engine));
     match result {
         Ok(initial) => {
-            let prefix = header_slots(&columns);
+            let prefix = header_slots(&columns, false);
             let mut values = vec![0.0; prefix];
             values.extend(initial);
             set_output(table_output(Recorded {
@@ -595,6 +626,7 @@ pub extern "C" fn engine_initial_values() -> i32 {
                 prefix,
                 sensitivities: None,
                 local_errors: None,
+                root_guard: None,
             }));
             0
         }
@@ -724,7 +756,9 @@ pub unsafe extern "C" fn engine_simulate_prepared(id: i32, ptr: i32, n_values: i
         return 1;
     };
     set_output(OutputBuffer::default());
-    let result = engine.simulate_prepared_with_prefix(&plan, values, &header_slots);
+    let guard = plan.carries_root_guard();
+    let result = engine
+        .simulate_prepared_with_prefix(&plan, values, &|columns| header_slots(columns, guard));
     let stats = engine.stats().words().map(u64::to_le);
     STATE.with_borrow_mut(|state| {
         state.engine = Some(engine);

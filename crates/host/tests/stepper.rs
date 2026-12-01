@@ -77,6 +77,7 @@ fn a_chain_of_advances_is_the_simulation() {
     let request = SimulationRequest {
         sensitivities: vec![],
         local_errors: false,
+        root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),
         start: 0.0,
         end: 300.0,

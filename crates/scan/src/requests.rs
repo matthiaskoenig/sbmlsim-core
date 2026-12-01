@@ -149,6 +149,7 @@ pub fn base_request(
         seed: sbmlsim_abi::DEFAULT_SEED,
         sensitivities: Vec::new(),
         local_errors: false,
+        root_guard: None,
     })
 }
 

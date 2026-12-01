@@ -548,7 +548,7 @@ pub struct Entity {
 /// A number which may be NaN or infinite, as JSON: a finite number is a number, NaN and the
 /// infinities are the strings `"NaN"`, `"inf"` and `"-inf"` (`serde_json` would write `null`,
 /// which reads back as no number).
-mod nonfinite {
+pub(crate) mod nonfinite {
     use serde::de::Error as _;
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -869,6 +869,26 @@ mod tests {
         assert!(serde_json::from_str::<Change>(r#"{"time":1.0,"values":[],"what":1}"#).is_err());
     }
 
+    #[test]
+    fn a_fresh_root_guard_writes_its_nan_as_text_and_reads_it_back() {
+        let fresh = RootGuardState::fresh(0.0, 6.0);
+        let json = serde_json::to_string(&fresh).unwrap();
+        assert!(json.contains(r#""restarted_at":"NaN""#), "{json}");
+        let back: RootGuardState = serde_json::from_str(&json).unwrap();
+        assert!(back.restarted_at.is_nan() && back.root_at.is_nan());
+        assert_eq!((back.last, back.stop_at, back.close_stops), (0.0, 0.0, 0));
+        assert_eq!(back.resolution(), END_RTOL * 6.0);
+        // a request without the field writes none and reads back without it
+        let mut request = full_request();
+        request.root_guard = None;
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(!json.contains("root_guard"));
+        assert_eq!(
+            serde_json::from_str::<SimulationRequest>(&json).unwrap(),
+            request
+        );
+    }
+
     fn full_request() -> SimulationRequest {
         SimulationRequest {
             contract: SIMULATION_CONTRACT.to_string(),
@@ -913,6 +933,15 @@ mod tests {
             seed: 42,
             sensitivities: vec!["k".to_string(), "V".to_string()],
             local_errors: true,
+            root_guard: Some(RootGuardState {
+                scale: [-1.0, 10.5],
+                last: 2.0,
+                restarted_at: 1.5,
+                root_at: 2.0,
+                root_far: true,
+                stop_at: 2.25,
+                close_stops: 3,
+            }),
         }
     }
 

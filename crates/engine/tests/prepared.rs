@@ -10,6 +10,7 @@ fn request() -> SimulationRequest {
     SimulationRequest {
         sensitivities: vec![],
         local_errors: false,
+        root_guard: None,
         contract: SIMULATION_CONTRACT.into(),
         start: 0.0,
         end: 3.0,

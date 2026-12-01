@@ -34,6 +34,7 @@ fn request(end: f64, output: Output, local_errors: bool) -> SimulationRequest {
         seed: 0,
         sensitivities: vec![],
         local_errors,
+        root_guard: None,
     }
 }
 

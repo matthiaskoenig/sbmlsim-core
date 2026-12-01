@@ -163,6 +163,7 @@ fn answer_of(
             values,
             sensitivities: None,
             local_errors: None,
+            root_guard: output.root_guard.clone(),
         }));
     }
     if let Ok(error) = object.cast::<PointError>() {

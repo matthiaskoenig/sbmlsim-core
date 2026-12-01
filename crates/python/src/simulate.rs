@@ -113,6 +113,7 @@ pub(crate) struct SimulationOutput {
     pub(crate) values: Py<PyArray2<f64>>,
     sensitivities: Option<Py<OutputSensitivities>>,
     local_errors: Option<Py<OutputLocalErrors>>,
+    pub(crate) root_guard: Option<sbmlsim_abi::RootGuardState>,
 }
 
 /// The local error estimates of the integrator at the rows of a table.
@@ -206,6 +207,47 @@ impl SimulationOutput {
             .as_ref()
             .map(|local_errors| local_errors.clone_ref(py))
     }
+
+    /// The state of the guard against roots which chatter at the end of the run, a dict of the
+    /// fields of `root_guard` of a request (`NaN` a float), `None` for a request which carried
+    /// none; the request which resumes from the end of this one carries it.
+    #[getter]
+    fn root_guard<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.root_guard
+            .as_ref()
+            .map(|state| {
+                pythonize::pythonize(py, &GuardFields::of(state))
+                    .map_err(|error| PyValueError::new_err(format!("root_guard: {error}")))
+            })
+            .transpose()
+    }
+}
+
+/// The fields of the state of a guard as python reads them: every number a float, `NaN` too,
+/// which the request reads back as such (the JSON of the contract writes it as `"NaN"`).
+#[derive(serde::Serialize)]
+struct GuardFields {
+    scale: [f64; 2],
+    last: f64,
+    restarted_at: f64,
+    root_at: f64,
+    root_far: bool,
+    stop_at: f64,
+    close_stops: u64,
+}
+
+impl GuardFields {
+    fn of(state: &sbmlsim_abi::RootGuardState) -> GuardFields {
+        GuardFields {
+            scale: state.scale,
+            last: state.last,
+            restarted_at: state.restarted_at,
+            root_at: state.root_at,
+            root_far: state.root_far,
+            stop_at: state.stop_at,
+            close_stops: state.close_stops,
+        }
+    }
 }
 
 /// The request of `simulation/1` a python object describes; `at` names it in the message of a
@@ -287,6 +329,7 @@ fn output(py: Python<'_>, result: SimulationResult) -> Result<SimulationOutput, 
         values: PyArray2::from_owned_array(py, values).unbind(),
         sensitivities,
         local_errors,
+        root_guard: result.root_guard,
     })
 }
 
