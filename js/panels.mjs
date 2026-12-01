@@ -583,8 +583,8 @@ export const MAP_CONTRACT = "mappanel/1";
 /** The contract of the declaration and the answer of a live figure. */
 export const LIVE_CONTRACT = "livefigure/1";
 
-/** The detail of a request of a grid or of draws of a map panel or a live figure, as the service's. */
-export const ONE_STATE = "A map panel and a live figure run one state of their knobs, without a grid and without draws.";
+/** The 422 of a grid or of draws of a live figure, which runs one state of its knobs; a map panel runs a grid since 0.56.0. */
+export const ONE_STATE = "A live figure runs one state of its knobs, without a grid and without draws.";
 
 /** The 422 of draws of a map panel, which runs a grid (since 0.56.0) and no draws, as the service answers it. */
 export const MAP_NO_DRAWS = "A map panel runs no draws of an uncertainty.";

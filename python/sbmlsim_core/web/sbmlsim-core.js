@@ -1725,7 +1725,7 @@ var sbmlsimCore = (() => {
   }
   var MAP_CONTRACT = "mappanel/1";
   var LIVE_CONTRACT = "livefigure/1";
-  var ONE_STATE = "A map panel and a live figure run one state of their knobs, without a grid and without draws.";
+  var ONE_STATE = "A live figure runs one state of its knobs, without a grid and without draws.";
   var MAP_NO_DRAWS = "A map panel runs no draws of an uncertainty.";
   function gridTimes(start, end, points) {
     const step = (end - start) / points;
