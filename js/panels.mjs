@@ -592,6 +592,50 @@ function changesOf(run, state) {
   return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
 
+/**
+ * The pre-initialization of a request of a run at a state of its knobs: the one of the run, the
+ * target of every knob at its value times its factor, in the units of the model, and its
+ * parameter at its value (the initial assignments of the derived targets read it), sorted by id.
+ */
+function preinitOf(run, knobs, state, id) {
+  const preinit = new Map(run.preinit ?? []);
+  for (const knob of knobs) {
+    const spec = run.knobs?.[knob.id];
+    if (!spec) throw new Error(`the run of ${id} has no knob ${knob.id}`);
+    if (spec.target !== null && spec.target !== undefined) preinit.set(spec.target, state[knob.id] * spec.factor);
+    if (spec.parameter !== null && spec.parameter !== undefined) preinit.set(spec.parameter, state[knob.id]);
+  }
+  return [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** The value of every knob of a request of one state: its value, its default without. */
+function stateOf(knobs, values) {
+  const state = {};
+  for (const knob of knobs) state[knob.id] = values[knob.id] ?? knob.default;
+  return state;
+}
+
+/** The settings of a model of a bundle as the spec hash of an answer names them. */
+function hashedSettings(bundleData, key) {
+  const entry = bundleData.models[key];
+  return { settings: entry.settings, absolute_tolerances: entry.absolute_tolerances ?? {} };
+}
+
+/** The provenance of an answer: what ran it, on which model and variant, and how long it took. */
+function provenanceOf(bundleData, model, id, run, started) {
+  const finished = globalThis.performance?.now() ?? Date.now();
+  return {
+    model,
+    panel: id,
+    model_sha256: run?.model_sha256 ?? "",
+    variant: run?.variant ?? null,
+    engine: ENGINE,
+    sbmlsim: bundleData.sbmlsim,
+    seconds: (finished - started) / 1000,
+    created: new Date().toISOString(),
+  };
+}
+
 /** The rows of a result of a run which are its output: every row of an exact output (`exactOutput`). */
 function rowsOfRun(run, result) {
   return exactOutput(run) ? Array.from({ length: result.nRows }, (_, r) => r) : outputRows(result);
@@ -828,17 +872,7 @@ export function createPanelEndpoint(options) {
       axes.forEach((axis, i) => {
         state[axis.id] = point[i];
       });
-      const preinit = new Map(run.preinit ?? []);
-      for (const knob of knobs) {
-        const spec = run.knobs?.[knob.id];
-        if (!spec) throw new Error(`the run of the panel ${panel} has no knob ${knob.id}`);
-        if (spec.target !== null && spec.target !== undefined) preinit.set(spec.target, state[knob.id] * spec.factor);
-        if (spec.parameter !== null && spec.parameter !== undefined) preinit.set(spec.parameter, state[knob.id]);
-      }
-      return {
-        preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-        changes: changesOf(run, state),
-      };
+      return { preinit: preinitOf(run, knobs, state, `the panel ${panel}`), changes: changesOf(run, state) };
     });
 
     const runner = (list) => async (runSignal) => {
@@ -963,7 +997,6 @@ export function createPanelEndpoint(options) {
     for (const knob of knobs) if (!(knob.id in grid)) resolvedValues[knob.id] = fixed[knob.id];
     const resolvedGrid = {};
     for (const knob of knobs) if (knob.id in grid) resolvedGrid[knob.id] = grid[knob.id];
-    const modelEntry = bundleData.models[run.model];
     const specHash = await sha256Hex(
       canonicalJson({
         contract: PANEL_CONTRACT,
@@ -976,10 +1009,9 @@ export function createPanelEndpoint(options) {
         grid: resolvedGrid,
         draws: asked,
         engine: ENGINE,
-        settings: { settings: modelEntry.settings, absolute_tolerances: modelEntry.absolute_tolerances ?? {} },
+        settings: hashedSettings(bundleData, run.model),
       }),
     );
-    const finished = globalThis.performance?.now() ?? Date.now();
     return {
       contract: PANEL_CONTRACT,
       spec_hash: specHash,
@@ -987,16 +1019,7 @@ export function createPanelEndpoint(options) {
       dims: axes,
       curves,
       units: run.units,
-      provenance: {
-        model,
-        panel,
-        model_sha256: run.model_sha256,
-        variant: run.variant,
-        engine: ENGINE,
-        sbmlsim: bundleData.sbmlsim,
-        seconds: (finished - started) / 1000,
-        created: new Date().toISOString(),
-      },
+      provenance: provenanceOf(bundleData, model, panel, run, started),
       status: { ok: failed.length === 0, points: results.length, failed },
       ...(uncertainty === null ? {} : { uncertainty }),
     };
@@ -1020,19 +1043,8 @@ export function createPanelEndpoint(options) {
    */
   const runState = async (bundleData, pool, id, run, knobs, values, signal) => {
     const info = await abortable(modelOf(bundleData, pool, run.model), signal);
-    const state = {};
-    for (const knob of knobs) state[knob.id] = values[knob.id] ?? knob.default;
-    const preinit = new Map(run.preinit ?? []);
-    for (const knob of knobs) {
-      const spec = run.knobs?.[knob.id];
-      if (!spec) throw new Error(`the run of ${id} has no knob ${knob.id}`);
-      if (spec.target !== null && spec.target !== undefined) preinit.set(spec.target, state[knob.id] * spec.factor);
-      if (spec.parameter !== null && spec.parameter !== undefined) preinit.set(spec.parameter, state[knob.id]);
-    }
-    const point = {
-      preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-      changes: changesOf(run, state),
-    };
+    const state = stateOf(knobs, values);
+    const point = { preinit: preinitOf(run, knobs, state, id), changes: changesOf(run, state) };
     const key = JSON.stringify([run.model, run.start ?? 0, run.end, run.points, outputOf(run), [point]]);
     const [result] = await runs.get(
       key,
@@ -1118,9 +1130,7 @@ export function createPanelEndpoint(options) {
     const result = await runState(bundleData, pool, id, run, knobs, values, signal);
     const ids = Object.keys(run.curves ?? {});
     const { x, curves } = curvesOfRun(id, run, result, ids);
-    const resolved = {};
-    for (const knob of knobs) resolved[knob.id] = values[knob.id] ?? knob.default;
-    const modelEntry = bundleData.models[run.model];
+    const resolved = stateOf(knobs, values);
     const specHash = await sha256Hex(
       canonicalJson({
         contract: MAP_CONTRACT,
@@ -1131,10 +1141,9 @@ export function createPanelEndpoint(options) {
         model_sha256: run.model_sha256,
         values: resolved,
         engine: ENGINE,
-        settings: { settings: modelEntry.settings, absolute_tolerances: modelEntry.absolute_tolerances ?? {} },
+        settings: hashedSettings(bundleData, run.model),
       }),
     );
-    const finished = globalThis.performance?.now() ?? Date.now();
     return {
       contract: PANEL_CONTRACT,
       spec_hash: specHash,
@@ -1142,16 +1151,7 @@ export function createPanelEndpoint(options) {
       dims: [],
       curves: Object.fromEntries(Object.entries(curves).map(([curve, row]) => [curve, [row]])),
       units: run.units,
-      provenance: {
-        model,
-        panel: id,
-        model_sha256: run.model_sha256,
-        variant: run.variant,
-        engine: ENGINE,
-        sbmlsim: bundleData.sbmlsim,
-        seconds: (finished - started) / 1000,
-        created: new Date().toISOString(),
-      },
+      provenance: provenanceOf(bundleData, model, id, run, started),
       status: { ok: result !== null, points: 1, failed: result === null ? [0] : [] },
     };
   };
@@ -1189,8 +1189,7 @@ export function createPanelEndpoint(options) {
       };
     }
     const failed = keys.filter((_, k) => results[k] === null);
-    const resolved = {};
-    for (const knob of knobs) resolved[knob.id] = values[knob.id] ?? knob.default;
+    const resolved = stateOf(knobs, values);
     const first = answer.runs[keys[0]];
     const specHash = await sha256Hex(
       canonicalJson({
@@ -1203,28 +1202,15 @@ export function createPanelEndpoint(options) {
         values: resolved,
         engine: ENGINE,
         settings: Object.fromEntries(
-          [...new Set(keys.map((key) => answer.runs[key].model))].map((key) => [
-            key,
-            { settings: bundleData.models[key].settings, absolute_tolerances: bundleData.models[key].absolute_tolerances ?? {} },
-          ]),
+          [...new Set(keys.map((key) => answer.runs[key].model))].map((key) => [key, hashedSettings(bundleData, key)]),
         ),
       }),
     );
-    const finished = globalThis.performance?.now() ?? Date.now();
     return {
       contract: LIVE_CONTRACT,
       spec_hash: specHash,
       elements,
-      provenance: {
-        model,
-        panel: id,
-        model_sha256: first?.model_sha256 ?? "",
-        variant: first?.variant ?? null,
-        engine: ENGINE,
-        sbmlsim: bundleData.sbmlsim,
-        seconds: (finished - started) / 1000,
-        created: new Date().toISOString(),
-      },
+      provenance: provenanceOf(bundleData, model, id, first, started),
       status: { ok: failed.length === 0, simulations: keys.length, failed },
     };
   };
