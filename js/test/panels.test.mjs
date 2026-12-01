@@ -312,6 +312,30 @@ test("a grid over two knobs spans their product in C order", async () => {
   }
 });
 
+test("a grid of values runs those values, as a scan of a page asks for them", async () => {
+  const { status, body } = await simulate(endpoint, "amount", { grid: { speed: [0.2, 0.05], dose: [0.0125, 0.005] }, values: { renal: 50 } });
+  assert.equal(status, 200);
+  // the axes in the order of the knobs, each of its values in the order they were given
+  assert.deepEqual(body.dims, [
+    { id: "dose", label: "Dose", unit: "g", values: [0.0125, 0.005] },
+    { id: "speed", label: "Speed", unit: "1/min", values: [0.2, 0.05] },
+  ]);
+  assert.deepEqual(body.status, { ok: true, points: 4, failed: [] });
+  let index = 0;
+  for (const dose of [0.0125, 0.005]) {
+    for (const speed of [0.2, 0.05]) {
+      const expected = column(mainThread({ dose, speed, renal: 50 }), "B");
+      assert.deepEqual(bits(body.curves.B[index]), bits(expected), `point ${index}`);
+      index += 1;
+    }
+  }
+  // the values a count gives are the grid of the count, another request of the same curves
+  const counted = await simulate(endpoint, "amount", { grid: { speed: 3 } });
+  const given = await simulate(endpoint, "amount", { grid: { speed: [0.05, 0.1, 0.2] } });
+  assert.deepEqual(given.body.curves, counted.body.curves);
+  assert.notEqual(given.body.spec_hash, counted.body.spec_hash);
+});
+
 test("a point which does not integrate is a row of null", async () => {
   const { status, body } = await simulate(endpoint, "conc", { grid: { dose: 2, renal: 4 } });
   assert.equal(status, 200);
@@ -336,6 +360,12 @@ test("a simulation is checked as the service checks it", async () => {
   await refused({ values: { dose: 0.5 } }, /The value 0.5 of the knob 'dose' of the panel 'amount' is outside the bounds \[0.005, 0.02\]/);
   await refused({ values: { speed: 0.3 } }, /is none of the choices \[0.05, 0.1, 0.2\]/);
   await refused({ grid: { speed: 2 } }, /A grid of 2 points over the knob 'speed' .* runs its 3 choices/);
+  await refused({ grid: { dose: [0.005, 0.5] } }, /The value 0.5 of the grid over the knob 'dose' of the panel 'amount' is outside the bounds \[0.005, 0.02\]/);
+  await refused({ grid: { speed: [0.05, 0.3] } }, /The value 0.3 of the grid over the knob 'speed' .* is none of the choices/);
+  await refused({ grid: { dose: [0.01, 0.005, 0.01] } }, /gives the values \[0.01\] twice; a grid runs a value once/);
+  await refused({ grid: { dose: [] } }, /no list of finite numbers of at least one/);
+  await refused({ grid: { dose: [0.01, "x"] } }, /no list of finite numbers/);
+  await refused({ grid: { dose: Array.from({ length: 65 }, (_, i) => 0.005 + i * 1e-5) } }, /The grid of 65 points over the knob 'dose' is over the limit of 64 points/);
   await refused({ grid: { dose: 0 } }, /no whole number of at least 1/);
   await refused({ grid: { dose: 1.5 } }, /no whole number/);
   await refused({ grid: { dose: 65 } }, /over the limit of 64 points/);

@@ -1507,6 +1507,12 @@ var sbmlsimCore = (() => {
     }
     const grid = mapping("grid");
     for (const [id, n] of Object.entries(grid)) {
+      if (Array.isArray(n)) {
+        if (n.length < 1 || !n.every((value) => typeof value === "number" && Number.isFinite(value))) {
+          throw new HttpError(422, `The values of the grid over the knob '${id}' are no list of finite numbers of at least one.`);
+        }
+        continue;
+      }
       if (!Number.isInteger(n) || n < 1) throw new HttpError(422, `The points of the grid over the knob '${id}' are no whole number of at least 1.`);
     }
     const variant = body.variant ?? "";
@@ -1525,13 +1531,24 @@ var sbmlsimCore = (() => {
       if (n > limits.knobs) throw new HttpError(422, `The field '${name}' names ${n} knobs, over the limit of ${limits.knobs}.`);
     }
     let points = 1;
-    for (const [id, n] of Object.entries(grid)) {
+    for (const [id, given] of Object.entries(grid)) {
+      const n = Array.isArray(given) ? given.length : given;
       if (n > limits.grid) throw new HttpError(422, `The grid of ${n} points over the knob '${id}' is over the limit of ${limits.grid} points of a request.`);
       points *= n;
     }
     if (points > limits.grid) {
       throw new HttpError(422, `The grid of ${points} points is over the limit of ${limits.grid} points of a request.`);
     }
+  }
+  function noValueOf(knob, value) {
+    if (knob.kind === "choice") {
+      const choices = knob.choices.map((choice) => choice.value);
+      return choices.includes(value) ? "" : `none of the choices [${choices.join(", ")}]`;
+    }
+    if (knob.min != null && knob.max != null && !(knob.min <= value && value <= knob.max)) {
+      return `outside the bounds [${knob.min}, ${knob.max}]`;
+    }
+    return "";
   }
   function checkKnobs(panelId, knobs, values, grid) {
     const ids = knobs.map((knob) => knob.id);
@@ -1541,18 +1558,22 @@ var sbmlsimCore = (() => {
     }
     const byId = new Map(knobs.map((knob) => [knob.id, knob]));
     for (const [id, value] of Object.entries(values)) {
-      const knob = byId.get(id);
-      let taken = "";
-      if (knob.kind === "choice") {
-        const choices = knob.choices.map((choice) => choice.value);
-        if (!choices.includes(value)) taken = `none of the choices [${choices.join(", ")}]`;
-      } else if (knob.min != null && knob.max != null && !(knob.min <= value && value <= knob.max)) {
-        taken = `outside the bounds [${knob.min}, ${knob.max}]`;
-      }
+      const taken = noValueOf(byId.get(id), value);
       if (taken) throw new HttpError(422, `The value ${value} of the knob '${id}' of the panel '${panelId}' is ${taken}.`);
     }
     for (const [id, n] of Object.entries(grid)) {
       const knob = byId.get(id);
+      if (Array.isArray(n)) {
+        for (const value of n) {
+          const taken = noValueOf(knob, value);
+          if (taken) throw new HttpError(422, `The value ${value} of the grid over the knob '${id}' of the panel '${panelId}' is ${taken}.`);
+        }
+        const twice = [...new Set(n.filter((value, index) => n.indexOf(value) !== index))].sort((a, b) => a - b);
+        if (twice.length > 0) {
+          throw new HttpError(422, `The grid over the knob '${id}' of the panel '${panelId}' gives the values [${twice.join(", ")}] twice; a grid runs a value once.`);
+        }
+        continue;
+      }
       if (knob.kind === "choice" && n !== knob.choices.length) {
         throw new HttpError(
           422,
@@ -1927,7 +1948,7 @@ var sbmlsimCore = (() => {
         id: knob.id,
         label: knob.label,
         unit: run.knobs?.[knob.id]?.unit ?? null,
-        values: knobValues(knob, grid[knob.id])
+        values: Array.isArray(grid[knob.id]) ? [...grid[knob.id]] : knobValues(knob, grid[knob.id])
       }));
       const fixed = {};
       for (const knob of knobs) if (!(knob.id in grid)) fixed[knob.id] = values[knob.id] ?? knob.default;
