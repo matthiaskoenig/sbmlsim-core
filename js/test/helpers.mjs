@@ -212,6 +212,43 @@ export function lobuleBundle() {
   return lobuleBundlePath;
 }
 
+let protocolsBundlePath = null;
+
+/**
+ * The bundle of the medium changes of the toy lobule of sbmlsim (`fixtures/protocols-bundle`,
+ * `python -m sbmlsim.serve --model protocols=examples.panels.protocols:PROJECT --export`, with the
+ * answers of the service to the requests of its test in `service-answers.json`), copied into a
+ * temporary directory with its model compiled by the command line; gives the path of its
+ * `bundle.json`.
+ */
+export function protocolsBundle() {
+  if (protocolsBundlePath) return protocolsBundlePath;
+  const dir = tempDir("sbmlsim-core-protocols-bundle-");
+  cpSync(path.join(ROOT, "js", "test", "fixtures", "protocols-bundle"), dir, { recursive: true });
+  const model = path.join(dir, "models", LOBULE_MODEL);
+  runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+  protocolsBundlePath = path.join(dir, "bundle.json");
+  return protocolsBundlePath;
+}
+
+let eventsBundlePath = null;
+
+/**
+ * The bundle of the formula changes of a model with events of sbmlsim
+ * (`fixtures/events-bundle`, the panel of `tests/serve/events_toy.py` of sbmlsim, with the answers
+ * of the service in `service-answers.json`), copied into a temporary directory with its model
+ * compiled by the command line; gives the path of its `bundle.json`.
+ */
+export function eventsBundle() {
+  if (eventsBundlePath) return eventsBundlePath;
+  const dir = tempDir("sbmlsim-core-events-bundle-");
+  cpSync(path.join(ROOT, "js", "test", "fixtures", "events-bundle"), dir, { recursive: true });
+  const model = path.join(dir, "models", "events_toy");
+  runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+  eventsBundlePath = path.join(dir, "bundle.json");
+  return eventsBundlePath;
+}
+
 /** The `file:` URLs of `engine.wasm` and `mathlib.wasm` of the command line. */
 export function runtimeUrls() {
   const dir = runtimeDir();
