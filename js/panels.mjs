@@ -53,11 +53,12 @@
 // choice knob of other points than its choices: a 422). The knobs of the grid span the product
 // of their values in C order (`knobValues`), every other knob takes its value or its default.
 // A point is one request of `simulation/1`: the times of the run of the bundle, the
-// pre-initialization of the run, of the target of every knob (its value times its factor, in
-// the units of the model) and of its parameter (its value, which the initial assignments of the
-// derived targets compiled into the model read), sorted by id, the selections of the model and
-// its settings with an absolute tolerance per state. A point which does not integrate is a row
-// of `null` in every curve and its flat index is in `status.failed`, as the service answers it.
+// pre-initialization of the run, of the target of every knob (its value times its factor plus its
+// offset, in the units of the model, `knobValue`) and of its parameter (its value, which the
+// initial assignments of the derived targets compiled into the model read), sorted by id, the
+// selections of the model and its settings with an absolute tolerance per state. A point which
+// does not integrate is a row of `null` in every curve and its flat index is in `status.failed`,
+// as the service answers it.
 //
 // A panel whose recipe carries an uncertainty (the sample of the fit of its model, which the
 // bundle holds) answers a band next to its curves for the `draws` a request asks for: every
@@ -593,16 +594,29 @@ function changesOf(run, state) {
 }
 
 /**
+ * The value a knob sets its target to, in the unit of the target: its value times its `factor`
+ * plus its `offset`, which is 0 (or absent, a bundle of sbmlsim before 0.60.1) but for a knob of a
+ * temperature in a unit with an offset, e.g. a knob in °C of a temperature the model holds in
+ * kelvin (37 °C is 310.15); a knob of a temperature the model holds as the reading on the Celsius
+ * scale (`delta_degC`) has the offset 0, as sbmlsim converts it. A knob without an offset sets its
+ * value times its factor alone, so its value is the one of a bundle without the field, to the bit.
+ */
+export function knobValue(spec, value) {
+  const offset = spec.offset ?? 0;
+  return offset === 0 ? value * spec.factor : value * spec.factor + offset;
+}
+
+/**
  * The pre-initialization of a request of a run at a state of its knobs: the one of the run, the
- * target of every knob at its value times its factor, in the units of the model, and its
- * parameter at its value (the initial assignments of the derived targets read it), sorted by id.
+ * target of every knob at its value in the unit of the target (`knobValue`), and its parameter at
+ * its value (the initial assignments of the derived targets read it), sorted by id.
  */
 function preinitOf(run, knobs, state, id) {
   const preinit = new Map(run.preinit ?? []);
   for (const knob of knobs) {
     const spec = run.knobs?.[knob.id];
     if (!spec) throw new Error(`the run of ${id} has no knob ${knob.id}`);
-    if (spec.target !== null && spec.target !== undefined) preinit.set(spec.target, state[knob.id] * spec.factor);
+    if (spec.target !== null && spec.target !== undefined) preinit.set(spec.target, knobValue(spec, state[knob.id]));
     if (spec.parameter !== null && spec.parameter !== undefined) preinit.set(spec.parameter, state[knob.id]);
   }
   return [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
