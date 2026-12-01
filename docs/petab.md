@@ -31,7 +31,7 @@ print(dict(zip(problem.parameters, answer["x"])), answer["objective"])
 
 | member | what it is |
 | --- | --- |
-| `Problem.from_yaml(yaml, ...)`, `Problem.from_files(files, yaml, ...)` | a problem read from its directory, or from the contents of its files (`bytes` by name); `relative_tolerance` and `absolute_tolerance` of the integrator, `data_at_change` (`"after"`, `"before"`) and `extension` (`"read"`, `"ignore"`, see [the extension of sbmlsim](#the-extension-of-sbmlsim)) |
+| `Problem.from_yaml(yaml, ...)`, `Problem.from_files(files, yaml, ...)` | a problem read from its directory, or from the contents of its files (`bytes` by name); `relative_tolerance` and `absolute_tolerance` of the integrator, `data_at_change` (`"after"`, `"before"`) and `extension` (`"read"`, `"ignore"`, see [the extension of sbmlsim](#the-extension-of-sbmlsim)) and `runtime`, the `Runtime` its models are loaded into, whose deadline and memory bound apply to every simulation of the problem (since 0.54.1; without one a runtime of the default deadline of 30 s, `Runtime(timeout_ms=0)` has none) |
 | `parameters`, `nominal`, `bounds` | the estimated parameters, in the order of a point, their nominal values and their bounds |
 | `n_measurements`, `n_simulations` | the measurements and the simulations of an evaluation, one simulation per experiment of a model |
 | `requests(x=None)` | the requests of [`simulation/1`](simulating.md#the-request-simulation1) of the simulations at a point |

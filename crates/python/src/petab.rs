@@ -17,6 +17,7 @@ use sbmlsim_petab::{
 };
 
 use crate::errors::{CompileError, SbmlsimCoreError, UnsupportedError};
+use crate::runtime::Runtime;
 
 fn petab_error(error: PetabError) -> PyErr {
     match error {
@@ -94,9 +95,19 @@ impl PetabProblemPy {
         }
     }
 
-    fn of(problem: &PetabProblem, options: &Options) -> PyResult<Self> {
+    /// The problem of a plan, its models loaded into `runtime`, the embedded runtime of the
+    /// crate (with its default deadline) without one.
+    fn of(
+        problem: &PetabProblem,
+        options: &Options,
+        runtime: Option<&sbmlsim_host::Runtime>,
+    ) -> PyResult<Self> {
         let plan = Plan::new(problem, options).map_err(petab_error)?;
-        let executor = Executor::new(plan).map_err(petab_error)?;
+        let executor = match runtime {
+            Some(runtime) => Executor::with_runtime(plan, runtime),
+            None => Executor::new(plan),
+        }
+        .map_err(petab_error)?;
         Ok(PetabProblemPy { executor })
     }
 }
@@ -131,9 +142,12 @@ impl PetabProblemPy {
     /// of the extension `sbmlsim` of the problem, else `1e-8` and `1e-12`),
     /// `data_at_change` the state a measurement at a change reads (`"after"`, PEtab's, unless
     /// the extension says otherwise) and `extension` whether the extension `sbmlsim` is read
-    /// (`"read"`) or ignored (`"ignore"`).
+    /// (`"read"`) or ignored (`"ignore"`). `runtime` is the `Runtime` the models of the problem
+    /// are loaded into, so its deadline and its memory bound apply to every simulation of the
+    /// problem (since 0.54.1); without one they are loaded into a runtime of the default
+    /// deadline of 30 s.
     #[staticmethod]
-    #[pyo3(signature = (yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read"))]
+    #[pyo3(signature = (yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read", runtime=None))]
     fn from_yaml(
         py: Python<'_>,
         yaml: std::path::PathBuf,
@@ -141,6 +155,7 @@ impl PetabProblemPy {
         absolute_tolerance: Option<f64>,
         data_at_change: Option<&str>,
         extension: &str,
+        runtime: Option<PyRef<'_, Runtime>>,
     ) -> PyResult<Self> {
         let options = options(
             relative_tolerance,
@@ -148,16 +163,18 @@ impl PetabProblemPy {
             data_at_change,
             extension,
         )?;
+        let runtime = runtime.as_deref().map(Runtime::host);
         py.detach(|| {
             let problem = PetabProblem::from_path(yaml).map_err(petab_error)?;
-            PetabProblemPy::of(&problem, &options)
+            PetabProblemPy::of(&problem, &options, runtime)
         })
     }
 
     /// Reads a problem from the contents of its files, by their names: the YAML file `yaml`
-    /// and every file it names, as `bytes`.
+    /// and every file it names, as `bytes`. The keywords are the ones of `from_yaml`.
     #[staticmethod]
-    #[pyo3(signature = (files, yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read"))]
+    #[pyo3(signature = (files, yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read", runtime=None))]
+    #[allow(clippy::too_many_arguments)]
     fn from_files(
         py: Python<'_>,
         files: HashMap<String, Vec<u8>>,
@@ -166,6 +183,7 @@ impl PetabProblemPy {
         absolute_tolerance: Option<f64>,
         data_at_change: Option<&str>,
         extension: &str,
+        runtime: Option<PyRef<'_, Runtime>>,
     ) -> PyResult<Self> {
         let options = options(
             relative_tolerance,
@@ -173,9 +191,10 @@ impl PetabProblemPy {
             data_at_change,
             extension,
         )?;
+        let runtime = runtime.as_deref().map(Runtime::host);
         py.detach(|| {
             let problem = PetabProblem::read(yaml, &files).map_err(petab_error)?;
-            PetabProblemPy::of(&problem, &options)
+            PetabProblemPy::of(&problem, &options, runtime)
         })
     }
 

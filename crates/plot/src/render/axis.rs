@@ -40,6 +40,11 @@ const PLAIN_DECIMALS: i32 = 6;
 const EXPONENTIAL_DIGITS: i32 = 2;
 /// The most digits a tick label grows to.
 const MOST_DIGITS: i32 = 16;
+/// The span of a linear axis below which its coordinate is the value scaled by a power of ten
+/// (since 0.54.1): Charton draws a domain narrower than the precision of a double, about
+/// `2.2e-16`, as one line at its middle, so the values of a curve of order `1e-25` were drawn
+/// flat with every tick at one place.
+const SMALL_SPAN: f64 = 1e-9;
 
 /// `log10` of the crate, the same bits in every build.
 pub(crate) fn log10(v: f64) -> f64 {
@@ -110,6 +115,10 @@ pub(crate) struct ResolvedAxis {
     /// 0.33.0): the decades of `LogLocator` long and its minor ticks short, as matplotlib draws
     /// them; `None` for an axis whose marks are the ticks.
     pub marks: Option<Vec<(f64, bool)>>,
+    /// The coordinate of one unit of the value of a linear axis (since 0.54.1): 1, or for an
+    /// axis whose span is below [`SMALL_SPAN`] the power of ten which makes its span at least
+    /// 1, so Charton is given a domain it can draw (see [`coordinate_scale`]).
+    pub scale: f64,
 }
 
 impl ResolvedAxis {
@@ -118,10 +127,21 @@ impl ResolvedAxis {
         let t = match self.transform {
             Transform::Log if v > 0.0 && v.is_finite() => log10(v),
             Transform::Log => f64::NAN,
-            Transform::Linear | Transform::Category if v.is_finite() => v,
+            Transform::Linear if v.is_finite() => v * self.scale,
+            Transform::Category if v.is_finite() => v,
             Transform::Linear | Transform::Category => f64::NAN,
         };
         if self.reverse { -t } else { t }
+    }
+
+    /// The value of a coordinate, the inverse of [`ResolvedAxis::u`].
+    pub fn value_of(&self, u: f64) -> f64 {
+        let t = if self.reverse { -u } else { u };
+        match self.transform {
+            Transform::Log => pow10(t),
+            Transform::Linear => t / self.scale,
+            Transform::Category => t,
+        }
     }
 
     /// The coordinates of the ends, the lower one first.
@@ -228,6 +248,7 @@ pub(crate) fn resolve(
                 ticks,
                 multiplier: None,
                 marks: None,
+                scale: 1.0,
             }
         }
         AxisScale::Linear | AxisScale::Log => {
@@ -302,6 +323,11 @@ pub(crate) fn resolve(
                 ticks,
                 multiplier,
                 marks,
+                scale: if log {
+                    1.0
+                } else {
+                    coordinate_scale(low, high)
+                },
             }
         }
     }
@@ -323,7 +349,9 @@ pub(crate) fn with_aspect(
 ) -> (ResolvedAxis, ResolvedAxis) {
     let (x0, x1) = xa.domain();
     let (y0, y1) = ya.domain();
-    let (dx, dy) = (x1 - x0, y1 - y0);
+    // the spans of the values (of their log10 on a log axis), whatever the scale of the
+    // coordinates of a linear axis of a small span
+    let (dx, dy) = ((x1 - x0) / xa.scale, (y1 - y0) / ya.scale);
     if !(dx > 0.0 && dy > 0.0 && width > 0.0 && height > 0.0 && ratio > 0.0) {
         return (xa, ya);
     }
@@ -363,6 +391,19 @@ fn widened(
         ..axis.clone()
     };
     resolve(&ends, &[], &[], length, room)
+}
+
+/// The coordinate of one unit of the value of a linear axis from `low` to `high`: 1, or for a
+/// span below [`SMALL_SPAN`] the power of ten `10^-e` of the exponent `e` of the span, which
+/// takes the span to `[1, 10)`. A span which is no positive number keeps 1, so an axis of one
+/// value or of no value is drawn as before.
+fn coordinate_scale(low: f64, high: f64) -> f64 {
+    let span = high - low;
+    if !(span.is_finite() && span > 0.0 && span < SMALL_SPAN) {
+        return 1.0;
+    }
+    let scale = pow10(-log10(span).floor());
+    if scale.is_finite() { scale } else { 1.0 }
 }
 
 /// The ticks with their labels, a tick whose label is the one of the tick before dropped: at a
@@ -1071,6 +1112,36 @@ mod tests {
         let t = log_locator(1e-3, 1e3, 4, 4);
         let majors: Vec<f64> = t.labelled.iter().map(|(v, _)| *v).collect();
         assert_eq!(majors, [1e-3, 1e-1, 1e1, 1e3]);
+    }
+
+    #[test]
+    fn small_spans_are_scaled() {
+        // an axis of an ordinary span, of one value or of no span keeps its values
+        assert_eq!(coordinate_scale(0.0, 1.0), 1.0);
+        assert_eq!(coordinate_scale(-1e-6, 1e-6), 1.0);
+        assert_eq!(coordinate_scale(1.0, 1.0), 1.0);
+        assert_eq!(coordinate_scale(f64::NAN, 1.0), 1.0);
+        // a span of 2.5e-25 is scaled into [1, 10)
+        let scale = coordinate_scale(0.25e-25, 2.75e-25);
+        assert_eq!(scale, 1e25);
+        let tiny: Axis = serde_json::from_str("{}").unwrap();
+        let r = resolve(&tiny, &[1e-25, 3e-25], &[], 300.0, TickRoom::y(10.0));
+        assert_eq!(r.scale, 1e25);
+        let (lo, hi) = r.domain();
+        assert!(hi - lo > 1.0 && hi - lo < 10.0, "{lo} {hi}");
+        assert!((r.value_of(r.u(2e-25)) / 2e-25 - 1.0).abs() < 1e-15);
+        // the ticks are distinct coordinates with distinct labels and the multiplier
+        let ticks = r.tick_coordinates();
+        assert!(ticks.len() >= 3, "{ticks:?}");
+        assert!(
+            ticks
+                .windows(2)
+                .all(|w| w[1].0 - w[0].0 > 0.1 && w[1].1 != w[0].1)
+        );
+        assert_eq!(r.multiplier.as_deref(), Some("\u{d7}10^{\u{2212}25}"));
+        // exact zeros keep the axis of 0 they had
+        let zeros = resolve(&tiny, &[0.0, 0.0], &[], 300.0, TickRoom::y(10.0));
+        assert_eq!((zeros.low, zeros.high, zeros.scale), (-1.0, 1.0, 1.0));
     }
 
     /// The values and labels of the labelled ticks of a log axis.

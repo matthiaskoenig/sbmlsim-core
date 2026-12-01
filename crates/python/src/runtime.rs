@@ -19,6 +19,13 @@ pub(crate) struct Runtime {
     runtime: sbmlsim_host::Runtime,
 }
 
+impl Runtime {
+    /// The runtime of the host this runtime of python wraps.
+    pub(crate) fn host(&self) -> &sbmlsim_host::Runtime {
+        &self.runtime
+    }
+}
+
 #[pymethods]
 impl Runtime {
     /// The runtime of the embedded engine. `max_memory_bytes` bounds the memory an instance
