@@ -80,6 +80,8 @@ async function sameFigure(route, request) {
   for (const [element, curve] of Object.entries(answer.elements)) {
     assert.deepStrictEqual(body.elements[element].x, curve.x, `${route} ${element} x`);
     assert.deepStrictEqual(body.elements[element].y, curve.y, `${route} ${element} y`);
+    assert.equal(body.elements[element].x_unit, curve.x_unit, `${route} ${element} x_unit`);
+    assert.equal(body.elements[element].unit, curve.unit, `${route} ${element} unit`);
   }
   return body;
 }
@@ -231,4 +233,45 @@ test("a steps grid is refused before the bounds of the values, as the service ch
   const { status, body } = await run("panels/equilibrium/simulate", { values: { f_renal: 99 }, grid: { f_renal: 2 } });
   assert.equal(status, 422);
   assert.match(body.detail, /outputs the steps of the integrator/);
+});
+
+/** An endpoint of the bundle `data` whose every run answers the rows `values` of the times 0 and 720 min. */
+function fakeOf(data) {
+  return createPanelEndpoint({
+    bundle: pathToFileURL(file),
+    fetch: async (url) => (String(url).endsWith("bundle.json") ? new Response(JSON.stringify(data)) : fileFetch(url)),
+    pool: {
+      hasModel: () => true,
+      addModel: async () => {},
+      simulate: async () => ({ columns: ["time", "U", "[C]", "[X]", "f_renal"], nRows: 2, values: [0, 1, 2, 3, 4, 720, 1, 2, 3, 4] }),
+    },
+  });
+}
+
+test("a point is the row of its delivered x, in the unit of the x of its run", async () => {
+  // the runs of the points delivered in hours: 720 min is the x 12, at which the points are read
+  const data = structuredClone(bundle);
+  const figure = data.answers[""].figures.renal;
+  for (const run of Object.values(figure.runs)) {
+    run.x_factor = 1 / 60;
+    run.units.x = "h";
+  }
+  for (const binding of figure.declaration.bindings) binding.at = 12;
+  const hours = await run("figures/renal/simulate", { values: {} }, fakeOf(data));
+  assert.equal(hours.status, 200);
+  assert.deepStrictEqual(hours.body.elements.e0.x, [4, 4, 4, 4]);
+  assert.deepStrictEqual(hours.body.elements.e0.y, [1, 1, 1, 1]);
+  // the time of the model is no x of these runs
+  for (const binding of figure.declaration.bindings) binding.at = 720;
+  const minutes = await run("figures/renal/simulate", { values: {} }, fakeOf(data));
+  assert.equal(minutes.status, 200);
+  assert.deepStrictEqual(minutes.body.elements.e0.x, [null, null, null, null]);
+});
+
+test("a live figure of livefigure/1 is refused", async () => {
+  const data = structuredClone(bundle);
+  data.answers[""].figures.renal.declaration.contract = "livefigure/1";
+  const { status, body } = await run("figures/renal/simulate", { values: {} }, fakeOf(data));
+  assert.equal(status, 500);
+  assert.match(body.detail, /declared in the contract livefigure\/1, not livefigure\/2/);
 });

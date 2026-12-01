@@ -2277,6 +2277,10 @@ var sbmlsimCore = (() => {
         const what = kind === "map" ? "map panel" : "live figure";
         throw new HttpError(404, `'${id}' is no ${what} of the model '${model}'${within}.`);
       }
+      const contract = kind === "map" ? MAP_CONTRACT : LIVE_CONTRACT;
+      if (answer.declaration?.contract !== contract) {
+        throw new Error(`the ${kind} ${id} is declared in the contract ${answer.declaration?.contract}, not ${contract}`);
+      }
       return answer;
     };
     const runState = async (bundleData, pool, id, run, knobs, values, signal) => {
@@ -2402,35 +2406,21 @@ var sbmlsimCore = (() => {
         status: { ok: failed.length === 0, points: states.length, failed }
       };
     };
-    const pointsElement = (id, answer, binding, keys, results, state) => {
+    const pointsElement = (id, answer, binding, keys, results, read, state) => {
       const recipe = answer.bindings?.[binding.element];
       if (!recipe) throw new Error(`the live figure ${id} has no formulas of the element ${binding.element}`);
       const x = [];
       const y = [];
       for (const key of binding.points) {
         const k = keys.indexOf(key);
-        const run = answer.runs[key];
-        if (k < 0 || !run) throw new Error(`the live figure ${id} has no run ${key}`);
-        const result = results[k];
-        let at = -1;
-        let rows = [];
-        if (result !== null) {
-          const width = result.columns.length;
-          rows = rowsOfRun(run, result);
-          const shift = run.x_shift;
-          if (typeof shift !== "number") throw new Error(`a run has the shift ${JSON.stringify(shift)}, not a number`);
-          at = lastRowAt(
-            rows.map((r) => shift === 0 ? result.values[r * width] : result.values[r * width] + shift),
-            binding.at
-          );
-        }
+        if (k < 0 || !answer.runs[key]) throw new Error(`the live figure ${id} has no run ${key}`);
+        const at = results[k] === null ? -1 : lastRowAt(read[key].x, binding.at);
         if (at < 0) {
           x.push(null);
           y.push(null);
           continue;
         }
-        const { curves } = curvesOfRun(`${id}[${key}]`, run, result, Object.keys(run.curves ?? {}));
-        const one = Object.fromEntries(Object.entries(curves).map(([curve, values]) => [curve, [values[at]]]));
+        const one = Object.fromEntries(Object.entries(read[key].curves).map(([curve, values]) => [curve, [values[at]]]));
         x.push(bindingValues(recipe.x, one, state, 1)[0]);
         y.push(bindingValues(recipe.y, one, state, 1)[0]);
       }
@@ -2458,7 +2448,7 @@ var sbmlsimCore = (() => {
       const elements = {};
       for (const binding of bindings) {
         if (binding.simulation === null) {
-          elements[binding.element] = pointsElement(id, answer, binding, keys, results, state);
+          elements[binding.element] = pointsElement(id, answer, binding, keys, results, read, state);
           continue;
         }
         const run = answer.runs[binding.simulation];

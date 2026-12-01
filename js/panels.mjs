@@ -73,8 +73,10 @@
 // point which did not integrate.
 //
 // A binding of a live figure (`livefigure/2`) has a `simulation` or, with `simulation: null`,
-// `points` (keys of runs) and `at`: its element has one point per key, the row of the run whose time plus
-// `x_shift` is `at` (the last of two), `null` for a run which did not integrate or has no such row.
+// `points` (keys of runs) and `at`: its element has one point per key, the row of the run whose
+// delivered x, `(t + x_shift) * x_factor`, is `at` (the last of two), `null` for a run which did not
+// integrate or has no such row. A declaration of a live figure of another contract than
+// `livefigure/2`, or of a map panel of another than `mappanel/1`, is refused.
 //
 // The bundle is of the contract `panelbundle/3` since 0.59.0 (a run carries `steady_state` and
 // `x_shift`, both always), which an endpoint of before refuses as one of another contract, and an
@@ -1385,6 +1387,12 @@ export function createPanelEndpoint(options) {
       const what = kind === "map" ? "map panel" : "live figure";
       throw new HttpError(404, `'${id}' is no ${what} of the model '${model}'${within}.`);
     }
+    // a declaration of another contract (a live figure of `livefigure/1`, before the curve of
+    // points) is a bundle this endpoint does not read
+    const contract = kind === "map" ? MAP_CONTRACT : LIVE_CONTRACT;
+    if (answer.declaration?.contract !== contract) {
+      throw new Error(`the ${kind} ${id} is declared in the contract ${answer.declaration?.contract}, not ${contract}`);
+    }
     return answer;
   };
 
@@ -1540,38 +1548,26 @@ export function createPanelEndpoint(options) {
 
   /**
    * The element of a curve of one point per simulation: for every key of `points` the row of its
-   * run at the time `at` (after the shift, the last of two) read with the formulas of its `x` and
-   * `y`; a run which did not integrate or has no row of that time gives `null`.
+   * run whose delivered x (its time plus the shift, times the factor of its `x`, `read[key].x`) is
+   * the `at` of the binding, the last of two, as the service compares the x it delivers, read with
+   * the formulas of its `x` and `y`; a run which did not integrate or has no row of that time gives
+   * `null`.
    */
-  const pointsElement = (id, answer, binding, keys, results, state) => {
+  const pointsElement = (id, answer, binding, keys, results, read, state) => {
     const recipe = answer.bindings?.[binding.element];
     if (!recipe) throw new Error(`the live figure ${id} has no formulas of the element ${binding.element}`);
     const x = [];
     const y = [];
     for (const key of binding.points) {
       const k = keys.indexOf(key);
-      const run = answer.runs[key];
-      if (k < 0 || !run) throw new Error(`the live figure ${id} has no run ${key}`);
-      const result = results[k];
-      let at = -1;
-      let rows = [];
-      if (result !== null) {
-        const width = result.columns.length;
-        rows = rowsOfRun(run, result);
-        const shift = run.x_shift;
-        if (typeof shift !== "number") throw new Error(`a run has the shift ${JSON.stringify(shift)}, not a number`);
-        at = lastRowAt(
-          rows.map((r) => (shift === 0 ? result.values[r * width] : result.values[r * width] + shift)),
-          binding.at,
-        );
-      }
+      if (k < 0 || !answer.runs[key]) throw new Error(`the live figure ${id} has no run ${key}`);
+      const at = results[k] === null ? -1 : lastRowAt(read[key].x, binding.at);
       if (at < 0) {
         x.push(null);
         y.push(null);
         continue;
       }
-      const { curves } = curvesOfRun(`${id}[${key}]`, run, result, Object.keys(run.curves ?? {}));
-      const one = Object.fromEntries(Object.entries(curves).map(([curve, values]) => [curve, [values[at]]]));
+      const one = Object.fromEntries(Object.entries(read[key].curves).map(([curve, values]) => [curve, [values[at]]]));
       x.push(bindingValues(recipe.x, one, state, 1)[0]);
       y.push(bindingValues(recipe.y, one, state, 1)[0]);
     }
@@ -1601,7 +1597,7 @@ export function createPanelEndpoint(options) {
     const elements = {};
     for (const binding of bindings) {
       if (binding.simulation === null) {
-        elements[binding.element] = pointsElement(id, answer, binding, keys, results, state);
+        elements[binding.element] = pointsElement(id, answer, binding, keys, results, read, state);
         continue;
       }
       const run = answer.runs[binding.simulation];
