@@ -1,0 +1,319 @@
+{
+ "contract": "figure/1",
+ "width": 720,
+ "height": 320,
+ "title": "Ink of the page and groups",
+ "grid": {
+  "rows": 1,
+  "columns": 2
+ },
+ "plots": [
+  {
+   "id": "ink",
+   "row": 0,
+   "column": 0,
+   "title": "currentColor",
+   "x": {
+    "label": "time",
+    "unit": "h"
+   },
+   "y": {
+    "label": "amount",
+    "unit": "mmol"
+   },
+   "elements": [
+    {
+     "id": "ink_band",
+     "kind": "band",
+     "label": "band",
+     "style": {
+      "color": "currentColor"
+     },
+     "x": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ],
+     "low": [
+      0.5,
+      1.2,
+      1.8,
+      2.1,
+      2.3
+     ],
+     "high": [
+      1.5,
+      2.4,
+      3.0,
+      3.5,
+      3.7
+     ],
+     "median": [
+      1.0,
+      1.8,
+      2.4,
+      2.8,
+      3.0
+     ]
+    },
+    {
+     "id": "ink_data",
+     "kind": "curve",
+     "label": "data",
+     "style": {
+      "color": "currentColor",
+      "line": {
+       "type": "none"
+      },
+      "marker": {
+       "type": "circle",
+       "size": 7,
+       "fill": "#ffffff"
+      }
+     },
+     "x": [
+      0.5,
+      1.5,
+      2.5,
+      3.5
+     ],
+     "y": [
+      1.1,
+      2.2,
+      2.6,
+      3.1
+     ],
+     "yerr": [
+      0.2,
+      0.3,
+      0.3,
+      0.4
+     ],
+     "error_cap": 3
+    },
+    {
+     "id": "ink_bars",
+     "kind": "bar",
+     "style": {
+      "color": "#9ecae1",
+      "opacity": 0.6
+     },
+     "x": [
+      1,
+      3
+     ],
+     "height": [
+      0.6,
+      0.9
+     ],
+     "width": 0.6,
+     "edge_color": "currentColor",
+     "edge_width": 1.5
+    },
+    {
+     "id": "ink_rule",
+     "kind": "rule",
+     "style": {
+      "color": "currentColor",
+      "line": {
+       "type": "dashed",
+       "width": 1
+      }
+     },
+     "orientation": "horizontal",
+     "value": 3.5
+    },
+    {
+     "id": "ink_text",
+     "kind": "text",
+     "style": {
+      "color": "currentColor"
+     },
+     "x": 1.6,
+     "y": 4.2,
+     "text": "in the ink of the page",
+     "anchor": "middle",
+     "size": 12
+    },
+    {
+     "id": "ink_polygon",
+     "kind": "polygon",
+     "style": {
+      "color": "currentColor",
+      "fill": {
+       "color": "currentColor",
+       "opacity": 0.15
+      },
+      "line": {
+       "width": 1.5
+      }
+     },
+     "paths": [
+      [
+       [
+        3.3,
+        3.85
+       ],
+       [
+        3.9,
+        3.85
+       ],
+       [
+        3.9,
+        4.35
+       ],
+       [
+        3.3,
+        4.35
+       ]
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "parts",
+   "row": 0,
+   "column": 1,
+   "title": "groups",
+   "legend": false,
+   "x": {
+    "min": 0,
+    "max": 300,
+    "label_visible": false,
+    "ticks_visible": false,
+    "line_visible": false
+   },
+   "y": {
+    "min": 0,
+    "max": 200,
+    "label_visible": false,
+    "ticks_visible": false,
+    "line_visible": false
+   },
+   "elements": [
+    {
+     "id": "pump_body",
+     "kind": "polygon",
+     "group": "pump",
+     "style": {
+      "color": "currentColor",
+      "fill": {
+       "color": "currentColor",
+       "opacity": 0.12
+      },
+      "line": {
+       "width": 2
+      }
+     },
+     "paths": [
+      [
+       [
+        160,
+        60
+       ],
+       [
+        240,
+        60
+       ],
+       [
+        240,
+        140
+       ],
+       [
+        160,
+        140
+       ]
+      ]
+     ]
+    },
+    {
+     "id": "tube",
+     "kind": "curve",
+     "style": {
+      "color": "#3182bd",
+      "line": {
+       "width": 4
+      }
+     },
+     "x": [
+      40,
+      160,
+      240,
+      290
+     ],
+     "y": [
+      100,
+      100,
+      100,
+      100
+     ]
+    },
+    {
+     "id": "pump_label",
+     "kind": "text",
+     "group": "pump",
+     "style": {
+      "color": "currentColor"
+     },
+     "x": 200,
+     "y": 40,
+     "text": "pump",
+     "anchor": "middle",
+     "size": 13
+    },
+    {
+     "id": "reservoir_body",
+     "kind": "polygon",
+     "group": "reservoir",
+     "z": -1,
+     "style": {
+      "color": "currentColor",
+      "fill": {
+       "color": "#c6dbef",
+       "opacity": 1.0
+      },
+      "line": {
+       "width": 2
+      }
+     },
+     "paths": [
+      [
+       [
+        10,
+        60
+       ],
+       [
+        70,
+        60
+       ],
+       [
+        70,
+        150
+       ],
+       [
+        10,
+        150
+       ]
+      ]
+     ]
+    },
+    {
+     "id": "reservoir_label",
+     "kind": "text",
+     "group": "reservoir",
+     "style": {
+      "color": "currentColor"
+     },
+     "x": 40,
+     "y": 170,
+     "text": "reservoir",
+     "anchor": "middle",
+     "size": 13
+    }
+   ]
+  }
+ ]
+}

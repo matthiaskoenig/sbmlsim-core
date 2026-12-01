@@ -142,11 +142,26 @@ fn image_size(tree: &usvg::Tree, dpi: f64) -> Result<(u32, u32), RenderError> {
     Ok((width as u32, height as u32))
 }
 
+/// The ink a PNG draws `currentColor` in (since 0.55.0), the colour of the text of the light
+/// theme: a PNG is placed in no page whose colour it could take.
+const INK: &str = crate::svg::theme::FG;
+
 /// Parses the SVG of a figure for its PNG at `dpi`.
+///
+/// A PNG is placed in no page whose colour of the text `currentColor` could take (since
+/// 0.55.0): an SVG which draws in `currentColor` gets the ink of the light theme as the `color`
+/// of its root, so the PNG draws those elements as the text of a figure of the light theme.
 fn parse_svg(svg: &str, dpi: f64) -> Result<usvg::Tree, RenderError> {
     if !(dpi.is_finite() && dpi > 0.0) {
         return Err(error(format!("dpi must be a positive number, got {dpi}")));
     }
+    let inked;
+    let svg = if svg.contains(crate::colors::CURRENT_COLOR) {
+        inked = svg.replacen("<svg ", &format!("<svg color=\"{}\" ", INK), 1);
+        inked.as_str()
+    } else {
+        svg
+    };
     usvg::Tree::from_str(svg, &options()).map_err(|e| error(e.to_string()))
 }
 

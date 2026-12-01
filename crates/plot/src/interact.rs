@@ -119,12 +119,15 @@ pub struct Geometry {
     /// `width` of the spec, grown by the legends right of the plots and of the rows, which an
     /// inside legend too large for its panel becomes as well, and by a grid whose plots cannot
     /// have their least panel in it (since 0.30.0). The PNG is `width * dpi / 72` pixels wide.
+    /// A drawing (since 0.55.0) is the union of its panels, from the corner of which every
+    /// rectangle of the geometry is measured.
     pub width: f64,
     /// The height of the figure as drawn, the `height` of its SVG (to its two decimals): the
     /// `height` of the spec, grown by a legend outside which is taller than its row, by a
     /// grid whose plots cannot have their least panel in it (since 0.30.0), by the legends of
     /// the figure below and above the grid (above since 0.34.0) and by a legend anchored beyond
     /// its panel which would reach out of the figure (since 0.34.0, which widens it likewise).
+    /// A drawing (since 0.55.0) is the union of its panels.
     pub height: f64,
     /// The plots, in the order of the spec.
     pub plots: Vec<PlotGeometry>,

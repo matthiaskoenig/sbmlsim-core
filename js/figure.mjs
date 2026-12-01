@@ -10,9 +10,10 @@
 //
 // It uses the standard DOM only, no framework, and works from `file://`. The SVG keeps its static
 // classes and attributes (`docs/plot.md`, the semantic classes): the state is the classes
-// `sbmlsim-hidden`, `sbmlsim-selected` and `sbmlsim-dimmed` on the `[data-element]` groups, which
-// a stylesheet injected once per document (`#sbmlsim-figure-style`) styles, so it works on the
-// inline SVG of a static report as well.
+// `sbmlsim-hidden`, `sbmlsim-selected` and `sbmlsim-dimmed` on the `[data-element]` groups of the
+// elements, which a stylesheet injected once per document (`#sbmlsim-figure-style`) styles, so it
+// works on the inline SVG of a static report as well. A group of elements (`.sbmlsim-group`,
+// since 0.55.0) holds such groups and takes no state itself, so an element in it is dimmed once.
 //
 // - A legend entry (`.sbmlsim-legend-entry[data-legend]`) is a toggle button: a click, Enter or
 //   Space hides or shows every element of its group (`aria-pressed` is whether they are shown),
@@ -635,7 +636,7 @@ export class FigureHandle {
   /** Sets the classes of the elements and the pressed state of the entries from the state. */
   #apply() {
     if (!this.#svg) return;
-    for (const node of this.#svg.querySelectorAll("[data-element]")) {
+    for (const node of this.#svg.querySelectorAll("[data-element]:not(.sbmlsim-group)")) {
       const group = node.getAttribute("data-legend");
       const hidden = group !== null && this.#hidden.has(group);
       const selected = this.#selected !== null && group === this.#selected;

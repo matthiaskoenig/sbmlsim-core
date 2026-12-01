@@ -216,6 +216,34 @@ test("click_selects_and_dims", () => {
   figure.dispose();
 });
 
+test("a group of elements takes no state of its own", () => {
+  const { window, container } = page();
+  // `a1` and `b` in one group of the drawing (since 0.55.0)
+  const spec = structuredClone(SPEC);
+  for (const element of spec.plots[0].elements) {
+    if (element.id === "a1" || element.id === "b") element.group = "part";
+  }
+  const figure = attachFigure(container, plot, spec);
+  const part = container.querySelector('.sbmlsim-group[data-element="part"]');
+  assert.ok(part, "the group of the drawing");
+  assert.deepEqual(
+    [...part.children].map((node) => node.getAttribute("data-element")),
+    ["a1", "b"],
+  );
+  fire(window, svgOf(container), "click", pixel(5, 5));
+  assert.equal(figure.selected(), "c");
+  // the elements in the group are dimmed, the group is not, so they are dimmed once
+  for (const id of ["a1", "b"]) {
+    assert.ok(elementOf(container, id).classList.contains("sbmlsim-dimmed"), id);
+  }
+  assert.equal(part.classList.contains("sbmlsim-dimmed"), false);
+  // hiding a legend group hides its elements in the group, never the group
+  fire(window, entry(container, "b"), "click");
+  assert.ok(elementOf(container, "b").classList.contains("sbmlsim-hidden"));
+  assert.equal(part.classList.contains("sbmlsim-hidden"), false);
+  figure.dispose();
+});
+
 test("escape_clears_selection", () => {
   const { document, window, container } = page();
   const figure = attachFigure(container, plot, SPEC);

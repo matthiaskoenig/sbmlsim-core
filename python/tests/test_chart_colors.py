@@ -2,7 +2,14 @@
 
 import pytest
 from sbmlsim_core.chart._xkcd_colors import XKCD
-from sbmlsim_core.chart.colors import CSS4, CYCLE, TABLEAU, color_alpha, normalize_color
+from sbmlsim_core.chart.colors import (
+    CSS4,
+    CURRENT_COLOR,
+    CYCLE,
+    TABLEAU,
+    color_alpha,
+    normalize_color,
+)
 
 
 def test_tables_equal_matplotlib() -> None:
@@ -63,3 +70,11 @@ def test_grey_levels_outside_of_0_and_1_raise() -> None:
     for bad in ("1.5", "-0.1", "nan"):
         with pytest.raises(ValueError, match="unknown colour"):
             normalize_color(bad)
+
+
+def test_current_color_is_kept_in_any_case() -> None:
+    """`currentColor` is the colour of the text of the page (since 0.55.0)."""
+    assert CURRENT_COLOR == "currentColor"
+    for text in ("currentColor", "currentcolor", " CURRENTCOLOR "):
+        assert normalize_color(text) == CURRENT_COLOR
+        assert color_alpha(text) == (CURRENT_COLOR, 1.0)

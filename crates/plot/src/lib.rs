@@ -15,7 +15,9 @@ mod spec;
 mod svg;
 mod text;
 
-pub use colors::{COLOR_SCALES, NO_VALUE_COLOR, check_stops, color_scale, polygon_colors};
+pub use colors::{
+    COLOR_SCALES, CURRENT_COLOR, NO_VALUE_COLOR, check_stops, color_scale, polygon_colors,
+};
 pub use error::{RenderError, SpecError};
 pub use image::MAX_IMAGE_PIXELS;
 #[cfg(feature = "png")]

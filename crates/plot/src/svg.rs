@@ -114,10 +114,39 @@ pub(crate) fn attr_num(out: &mut String, name: &str, v: f64) {
     out.push('"');
 }
 
-/// Writes a colour as `#rrggbb`, or `none`.
+/// The value of each channel of the colour which stands for `currentColor` on its way through
+/// Charton (since 0.55.0): half of the step of one of 255, which no colour `#rrggbb` has, so
+/// the writer tells it from every colour of a spec and writes `currentColor` for it.
+fn current_channel() -> f32 {
+    (0.5_f64 / 255.0) as f32
+}
+
+/// The colour of Charton of a colour of the spec: `#rrggbb` as Charton parses it, and
+/// `currentColor` as the colour [`color`] writes back as `currentColor`.
+pub(crate) fn single(css: &str) -> SingleColor {
+    if css == crate::colors::CURRENT_COLOR {
+        let c = f64::from(current_channel());
+        SingleColor::from_rgba(c, c, c, 1.0)
+    } else {
+        SingleColor::new(css)
+    }
+}
+
+/// Whether a colour of Charton stands for `currentColor`, see [`single`].
+fn is_current(c: &SingleColor) -> bool {
+    let [r, g, b, _] = c.rgba();
+    let s = current_channel();
+    r == s && g == s && b == s
+}
+
+/// Writes a colour as `#rrggbb`, `currentColor` (since 0.55.0) or `none`.
 fn color(out: &mut String, c: &SingleColor) {
     if c.is_none() {
         out.push_str("none");
+        return;
+    }
+    if is_current(c) {
+        out.push_str(crate::colors::CURRENT_COLOR);
         return;
     }
     let [r, g, b, _] = c.rgba();
@@ -169,9 +198,10 @@ pub(crate) fn attr_dash(out: &mut String, dash: &[f32]) {
     out.push('"');
 }
 
-/// Writes ` name="<colour>"` of a CSS colour text such as `#rrggbb`, as Charton reads it.
+/// Writes ` name="<colour>"` of a CSS colour text such as `#rrggbb` or `currentColor`, as
+/// Charton reads it.
 pub(crate) fn attr_css(out: &mut String, name: &str, css: &str) {
-    attr_color(out, name, &SingleColor::new(css));
+    attr_color(out, name, &single(css));
 }
 
 /// Writes ` font-weight="bold"` for the weight bold and nothing for the weight normal, the
@@ -1392,7 +1422,7 @@ impl RenderBackend for PlotWriter<'_> {
         if tick_label && let Some(a) = self.axis_hooks() {
             // the colour of the label (since 0.33.0)
             if let Some(Some(color)) = tick.and_then(|k| a.label_colors.get(k)) {
-                c.color = SingleColor::new(color.as_str());
+                c.color = single(color.as_str());
             }
             // the size and the weight of the tick labels of the axis
             c.font_size = a.tick_size as f32;

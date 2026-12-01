@@ -142,6 +142,12 @@ pub(crate) fn share(scale: &ColorScale, v: f64) -> f64 {
     }
 }
 
+/// The colour of the text of the page an SVG is placed in (since 0.55.0), which a colour of the
+/// spec but the stops of a colour map may be: it is written as `currentColor` into the SVG, so
+/// a page draws the element in its own ink, light or dark; a PNG, which has no page, draws it in
+/// the ink of the light theme, the colour of its text `#1b1f24`.
+pub const CURRENT_COLOR: &str = "currentColor";
+
 /// Whether a text is a colour `#rrggbb`.
 pub(crate) fn is_hex_color(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit())

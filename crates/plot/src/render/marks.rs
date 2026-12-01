@@ -191,7 +191,7 @@ pub(crate) fn path_layer(
     let chart = Chart::build(&ds)?
         .mark_path()?
         .configure_path(move |p| {
-            p.with_stroke(s.color.as_str())
+            p.with_stroke(crate::svg::single(&s.color))
                 .with_stroke_width(s.width)
                 .with_opacity(s.opacity)
                 .with_dash(s.dash)
@@ -253,7 +253,7 @@ fn polygon_layer(
     let chart = Chart::build(&ds)?
         .mark_polygon()?
         .configure_polygon(move |p| {
-            p.with_fill(fill.as_str())
+            p.with_fill(crate::svg::single(&fill))
                 .with_opacity(opacity)
                 .with_stroke("none")
                 .with_stroke_width(0.0)
@@ -670,7 +670,7 @@ pub(crate) fn build(
                     .mark_text()?
                     .configure_text(move |t| {
                         let t = t
-                            .with_color(c.as_str())
+                            .with_color(crate::svg::single(&c))
                             .with_size(size)
                             .with_weight(weight)
                             .with_anchor(anchor)

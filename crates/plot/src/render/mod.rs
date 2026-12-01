@@ -575,7 +575,66 @@ pub(crate) fn draw_order(plot: &Plot) -> Vec<Slot> {
             .then((ea.axis == YAxisRef::Y2).cmp(&(eb.axis == YAxisRef::Y2)))
             .then(a.cmp(b))
     });
-    order
+    grouped(plot, order)
+}
+
+/// The order of the drawing with the elements of a group together (since 0.55.0): every group
+/// at the place of its first part in `order`, its parts in their order there.
+fn grouped(plot: &Plot, order: Vec<Slot>) -> Vec<Slot> {
+    let group = |(i, _): Slot| plot.elements[i].group.as_deref();
+    if order.iter().all(|s| group(*s).is_none()) {
+        return order;
+    }
+    let mut members: std::collections::BTreeMap<&str, Vec<Slot>> = Default::default();
+    for s in &order {
+        if let Some(g) = group(*s) {
+            members.entry(g).or_default().push(*s);
+        }
+    }
+    let mut out = Vec::with_capacity(order.len());
+    for s in order {
+        match group(s) {
+            None => out.push(s),
+            Some(g) => {
+                if let Some(parts) = members.remove(g) {
+                    out.extend(parts);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether a plot has an element of a group (since 0.55.0).
+fn has_groups(plot: &Plot) -> bool {
+    plot.elements.iter().any(|e| e.group.is_some())
+}
+
+/// The groups of the elements of a plot in the order of the drawing, those of an element of a
+/// group in one `<g class="sbmlsim-group" data-element="<group>">` (since 0.55.0), which
+/// [`draw_order`] puts together.
+fn assemble(plot: &Plot, groups: Vec<(Slot, String)>) -> String {
+    let mut all = String::new();
+    let mut open: Option<&str> = None;
+    for ((i, _), g) in groups {
+        let group = plot.elements[i].group.as_deref();
+        if group != open {
+            if open.is_some() {
+                all.push_str("</g>");
+            }
+            if let Some(id) = group {
+                all.push_str("<g class=\"sbmlsim-group\" data-element=\"");
+                escape(&mut all, id);
+                all.push_str("\">");
+            }
+            open = group;
+        }
+        all.push_str(&g);
+    }
+    if open.is_some() {
+        all.push_str("</g>");
+    }
+    all
 }
 
 /// Whether the elements of a plot are drawn in another order than the one of the charts, the
@@ -636,7 +695,7 @@ pub(crate) fn render_plot(
     };
     // the groups of the elements in the order of their `z` (since 0.34.0)
     let order = draw_order(plot);
-    let capture = reordered(plot, &order);
+    let capture = reordered(plot, &order) || has_groups(plot);
     let hooks = PlotHooks {
         layers: Vec::new(),
         elements: element_tags(plot, YAxisRef::Y),
@@ -710,7 +769,7 @@ pub(crate) fn render_plot(
         // the groups of both charts in the plot group of the primary one, in their order
         let rank = |i: Slot| order.iter().position(|o| *o == i).unwrap_or(usize::MAX);
         groups.sort_by_key(|(i, _)| rank(*i));
-        let all: String = groups.into_iter().map(|(_, g)| g).collect();
+        let all = assemble(plot, groups);
         match body.find(GROUPS_SLOT) {
             Some(at) => body.replace_range(at..at + GROUPS_SLOT.len(), &all),
             None => body.push_str(&all),
@@ -1134,10 +1193,14 @@ pub(crate) fn render_planned(figure: &Figure, plan: &layout::Plan) -> String {
         out.push_str(&defs);
         out.push_str("</defs>");
     }
-    out.push_str("<g class=\"charton-background\"><rect x=\"0\" y=\"0\"");
-    svg_rect_size(&mut out, lay.width, lay.height);
-    let _ = write!(out, " fill=\"{}\"/></g>", theme::BACKGROUND);
-    if let (Some(title), Some(band)) = (&figure.title, lay.title) {
+    // a drawing has no paper (since 0.55.0)
+    if !figure.drawing {
+        out.push_str("<g class=\"charton-background\"><rect x=\"0\" y=\"0\"");
+        svg_rect_size(&mut out, lay.width, lay.height);
+        let _ = write!(out, " fill=\"{}\"/></g>", theme::BACKGROUND);
+    }
+    // nor a title, which lies outside of its panels
+    if let (Some(title), Some(band), false) = (&figure.title, lay.title, figure.drawing) {
         out.push_str("<g class=\"sbmlsim-figure-title\"><text");
         svg::attr_num(&mut out, "x", band.x + band.width / 2.0);
         svg::attr_num(&mut out, "y", band.y + band.height / 2.0);
