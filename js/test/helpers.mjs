@@ -191,6 +191,27 @@ export function panelBundle() {
   return panelBundlePath;
 }
 
+/** The model of the lobule bundle of the tests, the toy lobule of sbmlsim (20 zones). */
+export const LOBULE_MODEL = "lobule";
+
+let lobuleBundlePath = null;
+
+/**
+ * The bundle of the map panel and the live figure of the toy lobule of sbmlsim
+ * (`fixtures/lobule-bundle`, `python -m sbmlsim.serve --model lobule=examples.panels.lobule:PROJECT
+ * --export`), copied into a temporary directory with its model compiled by the command line;
+ * gives the path of its `bundle.json`.
+ */
+export function lobuleBundle() {
+  if (lobuleBundlePath) return lobuleBundlePath;
+  const dir = tempDir("sbmlsim-core-lobule-bundle-");
+  cpSync(path.join(ROOT, "js", "test", "fixtures", "lobule-bundle"), dir, { recursive: true });
+  const model = path.join(dir, "models", LOBULE_MODEL);
+  runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+  lobuleBundlePath = path.join(dir, "bundle.json");
+  return lobuleBundlePath;
+}
+
 /** The `file:` URLs of `engine.wasm` and `mathlib.wasm` of the command line. */
 export function runtimeUrls() {
   const dir = runtimeDir();

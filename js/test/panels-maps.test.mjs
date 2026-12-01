@@ -1,0 +1,197 @@
+// The map panels and the live figures of the panel endpoint (`panels.mjs`) on the bundle of the
+// toy lobule of sbmlsim (`fixtures/lobule-bundle`): the map panel `lobule`, 2 readouts of the 20
+// zones on a grid of 121 times, and the live figure `flow_figure`, three simulations of the steps
+// of the integrator with a change of `vmax` at 60 min, which `x` of their recipes leaves to the
+// integration. The answers are compared with the simulations of their recipes on the main thread,
+// by their bits.
+
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { after, before, test } from "node:test";
+
+import { createRuntime } from "../loader.mjs";
+import { ONE_STATE, createPanelEndpoint, gridTimes } from "../panels.mjs";
+import { LOBULE_MODEL, fileFetch, lobuleBundle, nodeWorker, readModel, runtimeBytes, runtimeUrls } from "./helpers.mjs";
+
+const BASE = "local:lobule";
+
+let bundle;
+let endpoint;
+let instance;
+
+before(async () => {
+  const file = lobuleBundle();
+  bundle = JSON.parse(readFileSync(file, "utf8"));
+  endpoint = createPanelEndpoint({
+    bundle: pathToFileURL(file),
+    runtime: runtimeUrls(),
+    workers: 2,
+    createWorker: nodeWorker,
+    fetch: fileFetch,
+  });
+  const runtime = await createRuntime(runtimeBytes());
+  const model = readModel(path.join(path.dirname(file), "models", LOBULE_MODEL));
+  instance = await runtime.instantiate(model.wasm, model.json);
+});
+
+after(() => endpoint?.close());
+
+/** The status and the parsed body of a request. */
+async function call(route, init = {}) {
+  const response = await endpoint(`${BASE}${route}`, init);
+  return { status: response.status, body: await response.json() };
+}
+
+/** A run of a map panel or a live figure. */
+function run(kind, id, body = {}) {
+  return call(`/api/models/lobule/${kind}/${id}/simulate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/** The settings of the model of the bundle with its tolerance per state. */
+function settings() {
+  const entry = bundle.models[LOBULE_MODEL];
+  const description = JSON.parse(readModel(path.join(path.dirname(lobuleBundle()), "models", LOBULE_MODEL)).json);
+  const tolerances = entry.absolute_tolerances ?? {};
+  return Object.keys(tolerances).length === 0
+    ? entry.settings
+    : {
+        ...entry.settings,
+        absolute_tolerance: { per_state: description.states.map((state) => tolerances[state.id] ?? entry.settings.absolute_tolerance.scalar) },
+      };
+}
+
+/** A recipe simulated on the main thread at a value of its knob `knob`. */
+function mainThread(recipe, output, knobs, changes = []) {
+  const preinit = new Map(recipe.preinit);
+  for (const [id, value] of Object.entries(knobs)) preinit.set(recipe.knobs[id].target, value * recipe.knobs[id].factor);
+  return instance.simulate({
+    contract: "simulation/1",
+    start: recipe.start,
+    end: recipe.end,
+    output,
+    preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    changes,
+    steady_state: null,
+    selections: bundle.models[LOBULE_MODEL].selections,
+    settings: settings(),
+  });
+}
+
+/** The column of a result, times a factor. */
+function column(result, name, factor = 1) {
+  const j = result.columns.indexOf(name);
+  return Array.from({ length: result.nRows }, (_, r) => result.values[r * result.columns.length + j] * factor);
+}
+
+/** The bits of numbers. */
+const bits = (numbers) => Array.from(new BigUint64Array(new Float64Array(numbers).buffer));
+
+test("the declarations of a map panel and of a live figure are the ones of the bundle", async () => {
+  const answers = bundle.answers[""];
+  const map = await call("/api/models/lobule/maps/lobule");
+  assert.equal(map.status, 200);
+  assert.deepEqual(map.body, answers.maps.lobule.declaration);
+  assert.equal(map.body.contract, "mappanel/1");
+  const figure = await call("/api/models/lobule/figures/flow_figure");
+  assert.deepEqual(figure.body, answers.figures.flow_figure.declaration);
+  assert.equal((await call("/api/models/lobule/maps/nowhere")).status, 404);
+  assert.equal((await call("/api/models/lobule/figures/nowhere")).status, 404);
+  assert.equal((await call("/api/models/lobule/maps/lobule/simulate")).status, 405);
+});
+
+test("a map panel answers the curve of every selection of its run, with the bits of the main thread", async () => {
+  const recipe = bundle.answers[""].maps.lobule.run;
+  const { status, body } = await run("maps", "lobule", { values: { flow: 0.5 } });
+  assert.equal(status, 200);
+  assert.equal(body.contract, "panel/1");
+  assert.deepEqual(body.x, recipe.x);
+  assert.deepEqual(body.dims, []);
+  assert.deepEqual(Object.keys(body.curves), Object.keys(recipe.curves));
+  assert.deepEqual(body.status, { ok: true, points: 1, failed: [] });
+  const expected = mainThread(recipe, { uniform: { steps: recipe.points } }, { flow: 0.5, o2_in: 0.2 });
+  for (const [id, spec] of Object.entries(recipe.curves)) {
+    assert.deepEqual(bits(body.curves[id][0]), bits(column(expected, spec.selection, spec.factor)), id);
+  }
+});
+
+test("a live figure answers every bound element of the steps of its simulations and their change", async () => {
+  const answer = bundle.answers[""].figures.flow_figure;
+  const { status, body } = await run("figures", "flow_figure", { values: { o2_in: 0.3 } });
+  assert.equal(status, 200);
+  assert.equal(body.contract, "livefigure/1");
+  assert.deepEqual(body.status, { ok: true, simulations: 3, failed: [] });
+  assert.deepEqual(Object.keys(body.elements).sort(), answer.declaration.bindings.map((one) => one.element).sort());
+  for (const binding of answer.declaration.bindings) {
+    const recipe = answer.runs[binding.simulation];
+    const element = body.elements[binding.element];
+    const [[time, target, value]] = recipe.changes;
+    const expected = mainThread(recipe, "integrator_steps", { o2_in: 0.3 }, [{ time, values: [[target, value]], increments: [] }]);
+    assert.deepEqual(bits(element.x), bits(column(expected, "time")), binding.element);
+    assert.deepEqual(bits(element.y), bits(column(expected, recipe.curves[binding.y].selection, recipe.curves[binding.y].factor)));
+    // the time of the change is two rows, the state before it and after it
+    assert.equal(element.x.filter((t) => t === time).length, 2);
+    assert.equal(element.x_unit, recipe.units.x);
+    assert.equal(element.unit, recipe.units[binding.y]);
+  }
+});
+
+test("a grid run with changes outputs the grid and the times of its changes, a change twice", async () => {
+  // the map of the bundle with a change of `vmax` at 60.5 min, off its grid, and one at 90 on it
+  const file = lobuleBundle();
+  const changed = structuredClone(bundle);
+  const recipe = changed.answers[""].maps.lobule.run;
+  recipe.changes = [
+    [60.5, "vmax", 2.4e-5],
+    [90, "vmax", 3.6e-5],
+  ];
+  const times = [...gridTimes(0, 120, 120), 60.5].sort((a, b) => a - b);
+  recipe.x = times.flatMap((t) => (t === 60.5 || t === 90 ? [t, t] : [t]));
+  const other = path.join(path.dirname(file), "bundle-changes.json");
+  writeFileSync(other, JSON.stringify(changed));
+  const changes = createPanelEndpoint({
+    bundle: pathToFileURL(other),
+    runtime: runtimeUrls(),
+    workers: 1,
+    createWorker: nodeWorker,
+    fetch: fileFetch,
+  });
+  try {
+    const response = await changes(`${BASE}/api/models/lobule/maps/lobule/simulate`, { method: "POST", body: "{}" });
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.deepEqual(body.x, recipe.x);
+    const expected = mainThread(recipe, { times }, { flow: 1, o2_in: 0.2 }, [
+      { time: 60.5, values: [["vmax", 2.4e-5]], increments: [] },
+      { time: 90, values: [["vmax", 3.6e-5]], increments: [] },
+    ]);
+    assert.equal(expected.nRows, recipe.x.length);
+    const spec = recipe.curves["[O2_z20]"];
+    assert.deepEqual(bits(body.curves["[O2_z20]"][0]), bits(column(expected, spec.selection, spec.factor)));
+  } finally {
+    changes.close();
+  }
+});
+
+test("a map panel and a live figure run one state of their knobs", async () => {
+  for (const [kind, id, knob] of [
+    ["maps", "lobule", "flow"],
+    ["figures", "flow_figure", "o2_in"],
+  ]) {
+    const grid = await run(kind, id, { grid: { [knob]: 3 } });
+    assert.equal(grid.status, 422);
+    assert.equal(grid.body.detail, ONE_STATE);
+    const draws = await run(kind, id, { draws: 4 });
+    assert.equal(draws.status, 422);
+    const outside = await run(kind, id, { values: { [knob]: 1e6 } });
+    assert.equal(outside.status, 422);
+    assert.match(outside.body.detail, /outside the bounds/);
+    const unknown = await run(kind, id, { values: { nothing: 1 } });
+    assert.equal(unknown.status, 422);
+  }
+});
