@@ -7,7 +7,7 @@
 //! planner asks the engine for the values the formula reads over the segment which ends at the
 //! change, with a request of its own, and sends the number. The changes are folded in the
 //! order of their times, so the request of a segment carries the changes before it, already
-//! folded, and resumes from the state of the segment before it.
+//! folded.
 //!
 //! The fold is a step at a time, so the folds of the points of a chunk run as one batch per
 //! step: [`Fold::step`] gives the request of the next segment, which the host simulates,
@@ -16,20 +16,31 @@
 //! time alone is folded by `step` itself, so a plan without a formula of the model asks for no
 //! segment.
 //!
-//! A segment resumes from the state of the segment before it where a change of the targets of
-//! the model sets its whole state ([`ModelInfo::resume_targets`]). Where such a request also
-//! continues exactly as the request from the start does past the change
-//! ([`ModelInfo::resumes_exactly`]), the fold is a chain: every segment selects the columns of
-//! the result as well, the request of the plan resumes from the state after the last formula
-//! and runs only the rest of the simulation, and the output of the point is the rows of the
-//! segments followed by its own ([`Fold::output`]), so the plan is integrated once, not once to
-//! every formula and once more from the start. The rows are the ones of the request from the
-//! start, bitwise: CVODE starts again at a change from the state after it whether the request
-//! started earlier or starts there, and the output times of a segment are the ones of the plan
-//! inside it and the change (a time of the plan within the resolution before a change, which a
-//! segment leaves out, or a formula after the last output time, where the request from the
-//! start ends early, keep the request from the start).
+//! The fold is a chain where a change of the targets of the model sets its whole state
+//! ([`ModelInfo::resume_targets`]), a request which starts there continues exactly as the
+//! request from the start does past the change ([`ModelInfo::resumes_exactly`]) and the output
+//! of the plan is the one its segments give ([`chains`]): every segment resumes from the state
+//! after the change before it and selects the columns of the result as well, the request of the
+//! plan resumes from the state after the last formula and runs only the rest of the simulation,
+//! and the output of the point is the rows of the segments followed by its own
+//! ([`Fold::output`]), so the plan is integrated once, not once to every formula and once more
+//! from the start. The rows are the ones of the request from the start, bitwise: CVODE starts
+//! again at a change from the state after it whether the request started earlier or starts
+//! there, and the output times of a segment are the ones of the plan inside it and the change.
 //!
+//! Every other fold integrates every segment from the start of the plan with the changes before
+//! it, so a formula reads the state of the plan's own simulation: a model of events, delays,
+//! algebraic rules or driven species, whose triggers, pending executions and events at the time
+//! of a change (which fire after it), history, consistent initialization or paths no change
+//! sets (a segment of a model of events which resumed lost an event at the time of the change
+//! before it, #258), and an output of the plan with a time within the resolution before a
+//! formula, which a segment leaves out and the request from the start stops at, or with a
+//! formula after its last time, where the request from the start ends early. Every segment of
+//! a model with discontinuities of its math carries the guard of the engine against roots which
+//! chatter as the request of the plan has it at the start of the segment (the field
+//! `root_guard` of `simulation/1`): the state at the start of the simulation for a segment from
+//! the start, the one the segment before it reported for a segment of a chain.
+
 //! A linear formula is folded as every other one: the run of a scan of sbmlsim writes no
 //! `forms` of `simulation/1`, which only its fit asks for.
 
@@ -72,8 +83,10 @@ pub(crate) struct Fold {
     /// The number of `rows`.
     n_rows: usize,
     /// The state of the guard of the engine against roots which chatter which the next request
-    /// of a chain of a model with discontinuities of its math starts with: the state at the
-    /// start of the simulation, then the one the segment before it reported at its end.
+    /// which resumes (a segment, or the request of the plan of a chain) of a model with
+    /// discontinuities of its math starts with: the one the segment before it reported at its
+    /// end. A segment from the start of the plan starts with the state at the start of the
+    /// simulation ([`RootGuardState::fresh`]), as the request of the plan from its start does.
     guard: Option<RootGuardState>,
 }
 
@@ -107,7 +120,8 @@ impl Fold {
             reads.push(symbols.into_iter().collect());
         }
         let chain = model.resumes_exactly() && chains(&plan, &reads);
-        let guard = (chain && model.has_discontinuities())
+        let guard = model
+            .has_discontinuities()
             .then(|| RootGuardState::fresh(plan.start, plan.end));
         Ok(Fold {
             plan,
@@ -191,11 +205,12 @@ impl Fold {
             match &output.root_guard {
                 Some(guard) => self.guard = Some(guard.clone()),
                 // a host which drops the state of the guard (an older engine refuses the field
-                // instead, which fails the point) cannot continue it: the fold is no chain, its
-                // plan from the start, its later segments resume as before the chain
+                // instead, which fails the point) cannot continue it: the fold is no chain and
+                // resumes no segment, its later segments and its plan from the start
                 None => {
                     self.guard = None;
                     self.chain = false;
+                    self.resume = None;
                     self.rows.clear();
                     self.n_rows = 0;
                 }
@@ -313,11 +328,20 @@ impl Fold {
         Ok(())
     }
 
-    /// The targets the next segment resumes from, `None` when no later change reads the state
-    /// (and the fold is no chain, whose request of the plan resumes as well) or the model has a
-    /// state the targets do not cover.
+    /// The targets the next segment resumes from, `None` for a fold which is no chain, whose
+    /// segments start at the start of the plan.
+    ///
+    /// A segment which resumes continues as the request of the plan from its start only where
+    /// the fold is a chain: the model resumes exactly ([`ModelInfo::resumes_exactly`]) and the
+    /// output of the plan is the one the segments give ([`chains`]). A segment of a model of
+    /// events, delays, algebraic rules or driven species which resumed lost what no change sets:
+    /// the triggers of the events, their pending executions and the events which fire at the
+    /// time of a change after it, the history of a delay, so a later formula read the state of
+    /// another simulation than the plan's (#258); a segment which resumed across an output time
+    /// within the resolution before a change, which the request from the start stops at, ended
+    /// in another state in the last bits.
     fn resumed<'m>(&self, model: &'m ModelInfo) -> Option<&'m [String]> {
-        if self.chain || self.reads[self.index + 1..].iter().any(|r| !r.is_empty()) {
+        if self.chain {
             model.resume_targets()
         } else {
             None
@@ -344,7 +368,12 @@ impl Fold {
             selections: self.columns.clone(),
             before_events: model.has_events(),
             steady_state_after: None,
-            root_guard: self.guard.clone(),
+            root_guard: match &self.resume {
+                Some(_) => self.guard.clone(),
+                None => model
+                    .has_discontinuities()
+                    .then(|| RootGuardState::fresh(self.plan.start, self.plan.end)),
+            },
             ..self.request.clone()
         };
         match &self.resume {

@@ -5,10 +5,9 @@
 //!
 //! The result before the chain is the one of a twin of the model which the chain does not
 //! resume: the same model with the stoichiometry of a product set by an initial assignment (to
-//! the number it has), whose value no change of the state sets, so its fold resumes the
-//! segments but integrates the plan from its start, as every fold did before the chain. The
-//! twin integrates the same equations with the same numbers, so its result is the one of the
-//! model before the chain.
+//! the number it has), whose value no change of the state sets, so its fold integrates every
+//! segment and the plan from its start (#258). The twin integrates the same equations with the
+//! same numbers, so its result is the one of the plan's own simulation.
 
 mod common;
 
@@ -622,6 +621,12 @@ fn an_output_the_request_from_the_start_ends_before_is_no_chain() {
             &simulation(6.0, output, FORMULAS, "null"),
         );
         assert_eq!(last_start(&rounds), 0.0, "{case}");
+        // a fold which is no chain resumes no segment either: one which resumed across the
+        // output time within the resolution before the change at 2 ended in another state in
+        // the last bits than the request from the start, which stops at that time
+        for round in &rounds {
+            assert_eq!(round[0].start, 0.0, "{case}: a segment resumed");
+        }
         assert_same(case, &result, &expected);
     }
 }
