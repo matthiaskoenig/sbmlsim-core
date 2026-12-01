@@ -23,22 +23,24 @@
 //   GET  /api/models/{model}/panels/{panel}[?variant=V]    answers[V].panels[panel].declaration
 //   GET  /api/models/{model}/panels/{panel}/data[?variant=V]                         .data
 //   POST /api/models/{model}/panels/{panel}/simulate       body { values?, grid?, variant?, draws? }
-//
-// The points of a knob of `grid` are a count, whose values are the ones `Knob.values` of sbmlsim
-// gives (`knobValues`), or the values themselves, each a value of the knob and given once, which
-// is how a panel runs the values of a scan of its page (`PageScan` of sbmlsim 0.61).
 //   GET  /api/models/{model}/maps/{map}[?variant=V]        answers[V].maps[map].declaration
-//   POST /api/models/{model}/maps/{map}/simulate           body { values?, variant? }
+//   POST /api/models/{model}/maps/{map}/simulate           body { values?, grid?, variant? }
 //   GET  /api/models/{model}/figures/{figure}[?variant=V]  answers[V].figures[figure].declaration
 //   POST /api/models/{model}/figures/{figure}/simulate     body { values?, variant? }
 //
+// The points of a knob of `grid` are a count, whose values are the ones `Knob.values` of sbmlsim
+// gives (`knobValues`), or (since 0.56.0) the values themselves, each a value of the knob and
+// given once, which is how a panel and a map panel run the values of a scan of their page
+// (`PageScan` of sbmlsim 0.62), one request for every value.
+//
 // A map panel (`mappanel/1`) runs as the panel of every selection it reads: its answer is the one
-// of a panel of one point, the curve of every curve of the recipe of its run. A live figure
+// of a panel, the curve of every curve of the recipe of its run, a row per point of its grid
+// (since 0.56.0; one point without), and it runs no draws (a 422). A live figure
 // (`livefigure/1`) runs every simulation of its recipes (`runs`, by the key of the simulation) at
 // the values of its knobs and answers the curve of every bound element (`elements`, the `x` and
 // the `y` of the selection of its binding in the units of its recipe), with the keys of the
-// simulations which did not integrate in `status.failed`. Both run one state of their knobs: a
-// grid or draws are a 422, as the service answers them.
+// simulations which did not integrate in `status.failed`. It runs one state of its knobs: a grid
+// or draws are a 422, as the service answers them.
 //
 // A recipe carries the `start` of its simulation and its timed `changes`, `[time, target, value]`
 // in the units of the model, which set their target in the state before them at their time (the
@@ -583,6 +585,9 @@ export const LIVE_CONTRACT = "livefigure/1";
 
 /** The detail of a request of a grid or of draws of a map panel or a live figure, as the service's. */
 export const ONE_STATE = "A map panel and a live figure run one state of their knobs, without a grid and without draws.";
+
+/** The 422 of draws of a map panel, which runs a grid (since 0.56.0) and no draws, as the service answers it. */
+export const MAP_NO_DRAWS = "A map panel runs no draws of an uncertainty.";
 
 /** The `points + 1` times from `start` to `end`, as `numpy.linspace` computes them. */
 export function gridTimes(start, end, points) {
@@ -1163,19 +1168,48 @@ export function createPanelEndpoint(options) {
     return { values, variant };
   };
 
-  /** Runs a map panel: the answer of the panel of one point of every curve of its recipe. */
+  /**
+   * Runs a map panel: the answer of a panel of every curve of its recipe, of one point or of a
+   * grid of its knobs (since 0.56.0, the values of a scan of its page in one request), a row per
+   * point in C order as a panel answers it; every point is a run of one state, which the requests
+   * of that state share.
+   */
   const simulateMap = async (bundleData, pool, model, id, text, signal) => {
     const started = globalThis.performance?.now() ?? Date.now();
-    const { variant } = readBody(text);
+    const { values, grid, variant, draws } = readBody(text);
     const answer = partOf(bundleData, model, "map", id, variant);
-    const { values } = readState(text, answer.declaration, id);
+    if (draws > 0) throw new HttpError(422, MAP_NO_DRAWS);
+    checkLimits(values, grid, { ...DEFAULT_LIMITS, ...answer.declaration?.limits });
     const knobs = answer.declaration.axes ?? [];
-    checkKnobs(id, knobs, values, {});
+    checkKnobs(id, knobs, values, grid);
     const run = answer.run;
-    const result = await runState(bundleData, pool, id, run, knobs, values, signal);
+    const axes = knobs
+      .filter((knob) => knob.id in grid)
+      .map((knob) => ({
+        id: knob.id,
+        label: knob.label,
+        unit: run.knobs?.[knob.id]?.unit ?? null,
+        values: Array.isArray(grid[knob.id]) ? [...grid[knob.id]] : knobValues(knob, grid[knob.id]),
+      }));
+    const fixed = {};
+    for (const knob of knobs) if (!(knob.id in grid)) fixed[knob.id] = values[knob.id] ?? knob.default;
+    const states = product(axes).map((point) => {
+      const state = { ...fixed };
+      axes.forEach((axis, i) => {
+        state[axis.id] = point[i];
+      });
+      return state;
+    });
+    const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal)));
     const ids = Object.keys(run.curves ?? {});
-    const { x, curves } = curvesOfRun(id, run, result, ids);
-    const resolved = stateOf(knobs, values);
+    const runsOf = results.map((result) => curvesOfRun(id, run, result, ids));
+    const failed = results.flatMap((result, index) => (result === null ? [index] : []));
+    const resolved = stateOf(
+      knobs.filter((knob) => !(knob.id in grid)),
+      fixed,
+    );
+    const resolvedGrid = {};
+    for (const knob of knobs) if (knob.id in grid) resolvedGrid[knob.id] = grid[knob.id];
     const specHash = await sha256Hex(
       canonicalJson({
         contract: MAP_CONTRACT,
@@ -1185,6 +1219,8 @@ export function createPanelEndpoint(options) {
         declaration: answer.declaration,
         model_sha256: run.model_sha256,
         values: resolved,
+        // a run of one state hashes as it did before a map took a grid
+        ...(axes.length > 0 ? { grid: resolvedGrid } : {}),
         engine: ENGINE,
         settings: hashedSettings(bundleData, run.model),
       }),
@@ -1192,12 +1228,12 @@ export function createPanelEndpoint(options) {
     return {
       contract: PANEL_CONTRACT,
       spec_hash: specHash,
-      x,
-      dims: [],
-      curves: Object.fromEntries(Object.entries(curves).map(([curve, row]) => [curve, [row]])),
+      x: runsOf[0]?.x ?? [],
+      dims: axes,
+      curves: Object.fromEntries(ids.map((curve) => [curve, runsOf.map((one) => one.curves[curve])])),
       units: run.units,
       provenance: provenanceOf(bundleData, model, id, run, started),
-      status: { ok: result !== null, points: 1, failed: result === null ? [0] : [] },
+      status: { ok: failed.length === 0, points: states.length, failed },
     };
   };
 
