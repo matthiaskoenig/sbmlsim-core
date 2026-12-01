@@ -478,7 +478,7 @@ fn resume_values(
         .filter(|t| !assigned.contains(ModelInfo::entity(t)))
         .filter_map(|t| {
             let value = state[t.as_str()];
-            (model.is_state(t) || value.is_finite()).then(|| (t.clone(), value))
+            (model.is_state(ModelInfo::entity(t)) || value.is_finite()).then(|| (t.clone(), value))
         })
         .chain(values.iter().cloned())
         .collect()

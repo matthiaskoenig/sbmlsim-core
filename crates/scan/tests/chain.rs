@@ -45,25 +45,104 @@ fn piecewise(at: f64) -> String {
     sbml
 }
 
+/// A model of a compartment `c` and the species `X -> T` at the rate `kx X c` (whose product
+/// the twin of the model sets by an initial assignment, see [`twin`]), with the compartments,
+/// species, parameters, initial assignments and rules of `body` (SBML elements by list, the
+/// MathML of a rule written with [`mathml`]).
+fn model(id: &str, size: &str, body: &[(&str, &str)]) -> String {
+    let list = |name: &str| -> String {
+        body.iter()
+            .filter(|(n, _)| *n == name)
+            .map(|(_, x)| *x)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="{id}">
+    <listOfCompartments>
+      <compartment id="c" spatialDimensions="3" size="{size}" constant="{constant}"/>
+      {compartments}
+    </listOfCompartments>
+    <listOfSpecies>
+      <species id="X" compartment="c" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+      <species id="T" compartment="c" initialConcentration="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+      {species}
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="kx" value="0.3" constant="false"/>
+      {parameters}
+    </listOfParameters>
+    {initial}
+    <listOfRules>
+      {rules}
+    </listOfRules>
+    <listOfReactions>
+      <reaction id="J" reversible="false">
+        <listOfReactants>
+          <speciesReference species="X" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="T" stoichiometry="1" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <apply><times/><ci> kx </ci><ci> X </ci><ci> c </ci></apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+    </listOfReactions>
+  </model>
+</sbml>"#,
+        constant = !body
+            .iter()
+            .any(|(n, x)| *n == "rules" && x.contains(r#"variable="c""#)),
+        compartments = list("compartments"),
+        species = list("species"),
+        parameters = list("parameters"),
+        initial = match list("initial") {
+            i if i.is_empty() => String::new(),
+            i => format!("<listOfInitialAssignments>{i}</listOfInitialAssignments>"),
+        },
+        rules = list("rules"),
+    )
+}
+
+/// A rate rule `variable' = -k variable` or an assignment of its MathML.
+fn decay(element: &str, variable: &str, k: &str) -> String {
+    format!(
+        r#"<{element} variable="{variable}"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><apply><minus/><ci> {k} </ci></apply><ci> {variable} </ci></apply></math></{element}>"#
+    )
+}
+
 /// The twin of a model the chain does not resume, see the module.
 fn twin(sbml: &str) -> String {
     let product = r#"<speciesReference species="T" stoichiometry="1" constant="true"/>"#;
     assert!(sbml.contains(product));
-    sbml.replacen(
+    let assignment = r#"<initialAssignment symbol="st">
+        <math xmlns="http://www.w3.org/1998/Math/MathML"><cn> 1 </cn></math>
+      </initialAssignment>"#;
+    let sbml = sbml.replacen(
         product,
         r#"<speciesReference id="st" species="T" stoichiometry="1" constant="true"/>"#,
         1,
-    )
-    .replacen(
-        "<listOfRules>",
-        r#"<listOfInitialAssignments>
-      <initialAssignment symbol="st">
-        <math xmlns="http://www.w3.org/1998/Math/MathML"><cn> 1 </cn></math>
-      </initialAssignment>
-    </listOfInitialAssignments>
-    <listOfRules>"#,
-        1,
-    )
+    );
+    if sbml.contains("<listOfInitialAssignments>") {
+        sbml.replacen(
+            "<listOfInitialAssignments>",
+            &format!("<listOfInitialAssignments>{assignment}"),
+            1,
+        )
+    } else {
+        sbml.replacen(
+            "<listOfRules>",
+            &format!(
+                "<listOfInitialAssignments>{assignment}</listOfInitialAssignments><listOfRules>"
+            ),
+            1,
+        )
+    }
 }
 
 /// A simulation of `Simulation.to_dict()` from 0 to `end` with the output `output` (the
@@ -80,10 +159,34 @@ const STEPS: &str = r#""times": null, "steps": null"#;
 /// The formulas of the fold fixture `fold_nonlinear`, at 2 and at 4.
 const FORMULAS: &str = r#"[{"times": [2], "values": {"C": "[C] * [C] / 4"}}, {"times": [4], "values": {"T": "T * [C]"}}]"#;
 
-/// The rounds a scan asked and its result.
+/// The rounds a scan asked and its result: the fold model with the options of the fixture
+/// `fold_nonlinear`, every other model with its selections and one absolute tolerance.
 fn run(model: &Model, simulation: &str) -> (Vec<Vec<SimulationRequest>>, ScanResult) {
+    let options = if model.description.id == "scan_fold" {
+        Vec::new()
+    } else {
+        let selections: Vec<&str> = std::iter::once("time")
+            .chain(model.description.selections.iter().map(|s| s.id.as_str()))
+            .collect();
+        vec![
+            ("selections", serde_json::json!(selections)),
+            (
+                "settings",
+                serde_json::json!({
+                    "relative_tolerance": 1e-6,
+                    "maximum_num_steps": 20000,
+                    "maximum_time_step": 0.0,
+                    "initial_time_step": 0.0,
+                    "stiff": true,
+                    "linear_solver": "auto",
+                    "jacobian": "auto",
+                    "absolute_tolerance": {"scalar": 1e-12}
+                }),
+            ),
+        ]
+    };
     let mut scan = Scan::open(
-        request("fold_nonlinear", &scan(simulation, &[]), &[]),
+        request("fold_nonlinear", &scan(simulation, &[]), &options),
         model.description.clone(),
     )
     .unwrap();
@@ -121,8 +224,10 @@ fn last_start(rounds: &[Vec<SimulationRequest>]) -> f64 {
 /// Two results are equal, every value by its bits (`NaN` equal to `NaN`).
 fn assert_same(case: &str, a: &ScanResult, b: &ScanResult) {
     assert_eq!(a.sizes, b.sizes, "{case}: sizes");
-    assert_eq!(a.variables.len(), b.variables.len(), "{case}: variables");
-    for (x, y) in a.variables.iter().zip(&b.variables) {
+    // the twin selects its species reference as well, which the model has not
+    let b: Vec<_> = b.variables.iter().filter(|v| v.name != "st").collect();
+    assert_eq!(a.variables.len(), b.len(), "{case}: variables");
+    for (x, y) in a.variables.iter().zip(b) {
         assert_eq!(x.name, y.name, "{case}");
         assert_eq!(x.values.len(), y.values.len(), "{case}: {}", x.name);
         for (k, (u, v)) in x.values.iter().zip(&y.values).enumerate() {
@@ -222,18 +327,157 @@ fn a_chain_with_a_steady_state_after_the_end() {
 }
 
 #[test]
-fn a_chain_across_discontinuities_of_the_math() {
-    // a root between the changes, and a root at the time of the second change
+fn a_model_with_discontinuities_of_the_math_is_no_chain() {
+    // the guard of the engine against roots which chatter keeps the time of the last root it
+    // applied across a change, which a request which resumes does not have
     for at in [2.5, 4.0] {
         let model = compile(&piecewise(at));
         assert!(model.description.n_discontinuity_roots > 0);
-        assert!(model.description.time_dependent);
-        for (output, case) in [(STEPS, "steps"), (r#""times": null, "steps": 12"#, "times")] {
-            let case = format!("piecewise at {at} {case}");
-            chain_is_the_fold(
-                &case,
-                &piecewise(at),
+        for output in [STEPS, r#""times": null, "steps": 12"#] {
+            let (rounds, result) = run(&model, &simulation(6.0, output, FORMULAS, "null"));
+            let (_, expected) = run(
+                &compile(&twin(&piecewise(at))),
                 &simulation(6.0, output, FORMULAS, "null"),
+            );
+            assert_eq!(last_start(&rounds), 0.0, "piecewise at {at}");
+            assert_same("piecewise", &result, &expected);
+        }
+    }
+}
+
+/// The species `S` of a concentration with a rate rule in the compartment of the size `size`
+/// (a species which stores its concentration, which a resume hands over as `[S]`), and `k`.
+fn concentration_rate_rule(size: &str, second: bool) -> String {
+    let rules = decay("rateRule", "S", "k");
+    let rules2 = decay("rateRule", "S2", "k");
+    let mut body = vec![
+        (
+            "species",
+            r#"<species id="S" compartment="c" initialConcentration="0.7" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>"#,
+        ),
+        (
+            "parameters",
+            r#"<parameter id="k" value="0.37" constant="false"/>"#,
+        ),
+        ("rules", rules.as_str()),
+    ];
+    if second {
+        body.push(("species", r#"<species id="S2" compartment="c" initialConcentration="1.3" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>"#));
+        body.push(("rules", rules2.as_str()));
+    }
+    model("concentration_rate_rule", size, &body)
+}
+
+#[test]
+fn a_species_which_stores_its_concentration_resumes_by_its_concentration() {
+    // the counterexample of the review: `[S] * 3 / 3` is not `[S]`, so a resume through the
+    // amount moved the state by a unit in the last place (in sbmlsim at 2 of 21 change times,
+    // here at the relative tolerance 1e-6 first at 1.1)
+    let compiled = compile(&concentration_rate_rule("3", false));
+    let stores = compiled.description.states.iter().any(|e| {
+        e.id == "S"
+            && matches!(
+                e.kind,
+                sbmlsim_abi::EntityKind::Species {
+                    stores_concentration: true,
+                    ..
+                }
+            )
+    });
+    assert!(stores, "S stores its concentration");
+    for k in 1..=101 {
+        let at = f64::from(k + 9) / 20.0;
+        let changes = format!(r#"[{{"times": [{at:?}], "values": {{"k": "k * 1.3"}}}}]"#);
+        chain_is_the_fold(
+            &format!("c = 3 at {at}"),
+            &concentration_rate_rule("3", false),
+            &simulation(6.0, r#""times": null, "steps": 12"#, &changes, "null"),
+            at,
+        );
+    }
+    // two species and the steps of the integrator, where the review saw the steps move
+    let changes = r#"[{"times": [1.5], "values": {"k": "k * 1.3"}}, {"times": [3.7], "values": {"S2": "S2 + [S]"}}]"#;
+    chain_is_the_fold(
+        "two species, steps",
+        &concentration_rate_rule("3", true),
+        &simulation(6.0, STEPS, changes, "null"),
+        3.7,
+    );
+}
+
+/// The changes of the cases of the kinds of state: a formula of every kind at 2 and at 4.
+const KINDS: &str = r#"[{"times": [2], "values": {"kx": "kx * 1.5 + [X]"}}, {"times": [4], "values": {"T": "T + 0.5 * X"}}]"#;
+
+#[test]
+fn every_kind_of_state_resumes_exactly() {
+    let p_rule = decay("rateRule", "p", "kx");
+    let c_rule = r#"<rateRule variable="c"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn> 0.01 </cn><ci> c </ci></apply></math></rateRule>"#;
+    let s_rule = decay("rateRule", "S", "kx");
+    let cases: Vec<(&str, String)> = vec![
+        // a rate rule of a parameter
+        (
+            "rate rule of a parameter",
+            model(
+                "parameter_rate_rule",
+                "3",
+                &[
+                    (
+                        "parameters",
+                        r#"<parameter id="p" value="0.9" constant="false"/>"#,
+                    ),
+                    ("rules", p_rule.as_str()),
+                ],
+            ),
+        ),
+        // a rate rule of a compartment, its species of amounts then of concentrations in a
+        // compartment of a variable size
+        (
+            "rate rule of a compartment",
+            model("compartment_rate_rule", "3", &[("rules", c_rule)]),
+        ),
+        // a species which stores its concentration in a compartment of a variable size
+        (
+            "concentration rate rule in a variable compartment",
+            model(
+                "variable_concentration",
+                "3",
+                &[
+                    ("rules", c_rule),
+                    (
+                        "species",
+                        r#"<species id="S" compartment="c" initialConcentration="0.7" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>"#,
+                    ),
+                    ("rules", s_rule.as_str()),
+                ],
+            ),
+        ),
+        // an initial assignment of a target: the initialization of the resumed request
+        // computes it again, the change of the state sets it
+        (
+            "initial assignment of a target",
+            model(
+                "initial_assignment",
+                "3",
+                &[
+                    ("parameters", r#"<parameter id="q" constant="false"/>"#),
+                    (
+                        "initial",
+                        r#"<initialAssignment symbol="q"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn> 3 </cn><ci> kx </ci></apply></math></initialAssignment>"#,
+                    ),
+                    (
+                        "rules",
+                        r#"<rateRule variable="q"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn> -0.1 </cn><ci> q </ci></apply></math></rateRule>"#,
+                    ),
+                ],
+            ),
+        ),
+    ];
+    for (case, sbml) in &cases {
+        for (output, kind) in [(STEPS, "steps"), (r#""times": null, "steps": 12"#, "times")] {
+            chain_is_the_fold(
+                &format!("{case}, {kind}"),
+                sbml,
+                &simulation(6.0, output, KINDS, "null"),
                 4.0,
             );
         }
