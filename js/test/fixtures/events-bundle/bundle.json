@@ -1,0 +1,896 @@
+{
+ "contract": "panelbundle/2",
+ "model": "events",
+ "title": "Formula changes at events",
+ "sbmlsim": "0.61.0",
+ "answers": {
+  "": {
+   "app": null,
+   "panels": {
+    "events": {
+     "declaration": {
+      "contract": "panel/1",
+      "panel": {
+       "id": "events",
+       "title": "Formula changes at events",
+       "subtitle": "",
+       "x_label": "time",
+       "y_label": "",
+       "y_min": null,
+       "y_max": null,
+       "x_max": null,
+       "pk": false
+      },
+      "axes": [
+       {
+        "id": "protocol",
+        "label": "protocol",
+        "target": null,
+        "unit": null,
+        "kind": "choice",
+        "min": null,
+        "max": null,
+        "steps": 5,
+        "choices": [
+         {
+          "label": "none",
+          "value": 0.0
+         },
+         {
+          "label": "after the first event",
+          "value": 1.0
+         },
+         {
+          "label": "at the first event",
+          "value": 2.0
+         },
+         {
+          "label": "at the second event",
+          "value": 3.0
+         },
+         {
+          "label": "after the first and at the second event",
+          "value": 4.0
+         },
+         {
+          "label": "at both events",
+          "value": 5.0
+         }
+        ],
+        "default": 0.0
+       }
+      ],
+      "curves": [
+       {
+        "id": "[A]",
+        "label": "A",
+        "unit": null,
+        "scale": "linear"
+       },
+       {
+        "id": "[B]",
+        "label": "B",
+        "unit": null,
+        "scale": "linear"
+       }
+      ],
+      "data": [],
+      "simulation": {
+       "variant": null,
+       "end": 100.0,
+       "points": 100,
+       "x_unit": null,
+       "preinit": {},
+       "derived": {},
+       "dosing": [],
+       "uncertainty": null,
+       "changes": [
+        {
+         "time": 30.0,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 1.0
+         }
+        },
+        {
+         "time": 29.9,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 2.0
+         }
+        },
+        {
+         "time": 60.0,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 3.0
+         }
+        },
+        {
+         "time": 30.0,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 4.0
+         }
+        },
+        {
+         "time": 60.0,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 4.0
+         }
+        },
+        {
+         "time": 29.9,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 5.0
+         }
+        },
+        {
+         "time": 60.0,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 5.0
+         }
+        }
+       ]
+      },
+      "limits": {
+       "end": 10000.0,
+       "points": 2000,
+       "knobs": 8,
+       "grid": 64,
+       "curves": 16
+      }
+     },
+     "data": {
+      "contract": "paneldata/1",
+      "series": []
+     },
+     "run": {
+      "variant": "events_toy",
+      "model": "events_toy",
+      "model_sha256": "3ab60d03ac93a0420fa79715c717946bde53fd6e4b2dde7115ac2a135d750ddc",
+      "start": 0.0,
+      "end": 100.0,
+      "points": 100,
+      "x": [
+       0.0,
+       1.0,
+       2.0,
+       3.0,
+       4.0,
+       5.0,
+       6.0,
+       7.0,
+       8.0,
+       9.0,
+       10.0,
+       11.0,
+       12.0,
+       13.0,
+       14.0,
+       15.0,
+       16.0,
+       17.0,
+       18.0,
+       19.0,
+       20.0,
+       21.0,
+       22.0,
+       23.0,
+       24.0,
+       25.0,
+       26.0,
+       27.0,
+       28.0,
+       29.0,
+       29.9,
+       29.9,
+       30.0,
+       30.0,
+       31.0,
+       32.0,
+       33.0,
+       34.0,
+       35.0,
+       36.0,
+       37.0,
+       38.0,
+       39.0,
+       40.0,
+       41.0,
+       42.0,
+       43.0,
+       44.0,
+       45.0,
+       46.0,
+       47.0,
+       48.0,
+       49.0,
+       50.0,
+       51.0,
+       52.0,
+       53.0,
+       54.0,
+       55.0,
+       56.0,
+       57.0,
+       58.0,
+       59.0,
+       60.0,
+       60.0,
+       61.0,
+       62.0,
+       63.0,
+       64.0,
+       65.0,
+       66.0,
+       67.0,
+       68.0,
+       69.0,
+       70.0,
+       71.0,
+       72.0,
+       73.0,
+       74.0,
+       75.0,
+       76.0,
+       77.0,
+       78.0,
+       79.0,
+       80.0,
+       81.0,
+       82.0,
+       83.0,
+       84.0,
+       85.0,
+       86.0,
+       87.0,
+       88.0,
+       89.0,
+       90.0,
+       91.0,
+       92.0,
+       93.0,
+       94.0,
+       95.0,
+       96.0,
+       97.0,
+       98.0,
+       99.0,
+       100.0
+      ],
+      "x_factor": 1.0,
+      "units": {
+       "x": "s",
+       "[A]": "mol/l",
+       "[B]": "mol/l"
+      },
+      "curves": {
+       "[A]": {
+        "selection": "[A]",
+        "factor": 1.0
+       },
+       "[B]": {
+        "selection": "[B]",
+        "factor": 1.0
+       }
+      },
+      "preinit": [],
+      "changes": [],
+      "forms": [
+       {
+        "time": 30.0,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 1.0
+        }
+       },
+       {
+        "time": 29.9,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 2.0
+        }
+       },
+       {
+        "time": 60.0,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 3.0
+        }
+       },
+       {
+        "time": 30.0,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 4.0
+        }
+       },
+       {
+        "time": 60.0,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 4.0
+        }
+       },
+       {
+        "time": 29.9,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 5.0
+        }
+       },
+       {
+        "time": 60.0,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 5.0
+        }
+       }
+      ],
+      "output": "grid",
+      "times": [],
+      "knobs": {
+       "protocol": {
+        "target": null,
+        "factor": null,
+        "offset": null,
+        "parameter": null,
+        "unit": null
+       }
+      },
+      "dosing": [],
+      "uncertainty": null
+     }
+    }
+   },
+   "maps": {},
+   "figures": {}
+  },
+  "events_toy": {
+   "app": null,
+   "panels": {
+    "events": {
+     "declaration": {
+      "contract": "panel/1",
+      "panel": {
+       "id": "events",
+       "title": "Formula changes at events",
+       "subtitle": "",
+       "x_label": "time",
+       "y_label": "",
+       "y_min": null,
+       "y_max": null,
+       "x_max": null,
+       "pk": false
+      },
+      "axes": [
+       {
+        "id": "protocol",
+        "label": "protocol",
+        "target": null,
+        "unit": null,
+        "kind": "choice",
+        "min": null,
+        "max": null,
+        "steps": 5,
+        "choices": [
+         {
+          "label": "none",
+          "value": 0.0
+         },
+         {
+          "label": "after the first event",
+          "value": 1.0
+         },
+         {
+          "label": "at the first event",
+          "value": 2.0
+         },
+         {
+          "label": "at the second event",
+          "value": 3.0
+         },
+         {
+          "label": "after the first and at the second event",
+          "value": 4.0
+         },
+         {
+          "label": "at both events",
+          "value": 5.0
+         }
+        ],
+        "default": 0.0
+       }
+      ],
+      "curves": [
+       {
+        "id": "[A]",
+        "label": "A",
+        "unit": null,
+        "scale": "linear"
+       },
+       {
+        "id": "[B]",
+        "label": "B",
+        "unit": null,
+        "scale": "linear"
+       }
+      ],
+      "data": [],
+      "simulation": {
+       "variant": null,
+       "end": 100.0,
+       "points": 100,
+       "x_unit": null,
+       "preinit": {},
+       "derived": {},
+       "dosing": [],
+       "uncertainty": null,
+       "changes": [
+        {
+         "time": 30.0,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 1.0
+         }
+        },
+        {
+         "time": 29.9,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 2.0
+         }
+        },
+        {
+         "time": 60.0,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 3.0
+         }
+        },
+        {
+         "time": 30.0,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 4.0
+         }
+        },
+        {
+         "time": 60.0,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 4.0
+         }
+        },
+        {
+         "time": 29.9,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 5.0
+         }
+        },
+        {
+         "time": 60.0,
+         "target": "[A]",
+         "formula": "(1 - 0.5)*[A] + 0.5*A_fresh",
+         "at": {
+          "protocol": 5.0
+         }
+        }
+       ]
+      },
+      "limits": {
+       "end": 10000.0,
+       "points": 2000,
+       "knobs": 8,
+       "grid": 64,
+       "curves": 16
+      }
+     },
+     "data": {
+      "contract": "paneldata/1",
+      "series": []
+     },
+     "run": {
+      "variant": "events_toy",
+      "model": "events_toy",
+      "model_sha256": "3ab60d03ac93a0420fa79715c717946bde53fd6e4b2dde7115ac2a135d750ddc",
+      "start": 0.0,
+      "end": 100.0,
+      "points": 100,
+      "x": [
+       0.0,
+       1.0,
+       2.0,
+       3.0,
+       4.0,
+       5.0,
+       6.0,
+       7.0,
+       8.0,
+       9.0,
+       10.0,
+       11.0,
+       12.0,
+       13.0,
+       14.0,
+       15.0,
+       16.0,
+       17.0,
+       18.0,
+       19.0,
+       20.0,
+       21.0,
+       22.0,
+       23.0,
+       24.0,
+       25.0,
+       26.0,
+       27.0,
+       28.0,
+       29.0,
+       29.9,
+       29.9,
+       30.0,
+       30.0,
+       31.0,
+       32.0,
+       33.0,
+       34.0,
+       35.0,
+       36.0,
+       37.0,
+       38.0,
+       39.0,
+       40.0,
+       41.0,
+       42.0,
+       43.0,
+       44.0,
+       45.0,
+       46.0,
+       47.0,
+       48.0,
+       49.0,
+       50.0,
+       51.0,
+       52.0,
+       53.0,
+       54.0,
+       55.0,
+       56.0,
+       57.0,
+       58.0,
+       59.0,
+       60.0,
+       60.0,
+       61.0,
+       62.0,
+       63.0,
+       64.0,
+       65.0,
+       66.0,
+       67.0,
+       68.0,
+       69.0,
+       70.0,
+       71.0,
+       72.0,
+       73.0,
+       74.0,
+       75.0,
+       76.0,
+       77.0,
+       78.0,
+       79.0,
+       80.0,
+       81.0,
+       82.0,
+       83.0,
+       84.0,
+       85.0,
+       86.0,
+       87.0,
+       88.0,
+       89.0,
+       90.0,
+       91.0,
+       92.0,
+       93.0,
+       94.0,
+       95.0,
+       96.0,
+       97.0,
+       98.0,
+       99.0,
+       100.0
+      ],
+      "x_factor": 1.0,
+      "units": {
+       "x": "s",
+       "[A]": "mol/l",
+       "[B]": "mol/l"
+      },
+      "curves": {
+       "[A]": {
+        "selection": "[A]",
+        "factor": 1.0
+       },
+       "[B]": {
+        "selection": "[B]",
+        "factor": 1.0
+       }
+      },
+      "preinit": [],
+      "changes": [],
+      "forms": [
+       {
+        "time": 30.0,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 1.0
+        }
+       },
+       {
+        "time": 29.9,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 2.0
+        }
+       },
+       {
+        "time": 60.0,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 3.0
+        }
+       },
+       {
+        "time": 30.0,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 4.0
+        }
+       },
+       {
+        "time": 60.0,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 4.0
+        }
+       },
+       {
+        "time": 29.9,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 5.0
+        }
+       },
+       {
+        "time": 60.0,
+        "target": "[A]",
+        "constant": 0.0,
+        "terms": [
+         [
+          "[A]",
+          0.5
+         ],
+         [
+          "A_fresh",
+          0.5
+         ]
+        ],
+        "at": {
+         "protocol": 5.0
+        }
+       }
+      ],
+      "output": "grid",
+      "times": [],
+      "knobs": {
+       "protocol": {
+        "target": null,
+        "factor": null,
+        "offset": null,
+        "parameter": null,
+        "unit": null
+       }
+      },
+      "dosing": [],
+      "uncertainty": null
+     }
+    }
+   },
+   "maps": {},
+   "figures": {}
+  }
+ },
+ "models": {
+  "events_toy": {
+   "sbml": "models/events_toy/model.xml",
+   "compiled": "models/events_toy",
+   "variant": "events_toy",
+   "selections": [
+    "[A]",
+    "[B]"
+   ],
+   "settings": {
+    "relative_tolerance": 1e-10,
+    "absolute_tolerance": {
+     "scalar": 1e-10
+    },
+    "maximum_num_steps": 20000,
+    "maximum_time_step": 0.0,
+    "initial_time_step": 0.0,
+    "stiff": true,
+    "linear_solver": "auto",
+    "jacobian": "auto"
+   },
+   "absolute_tolerances": {
+    "A": 1e-10,
+    "B": 1e-10
+   }
+  }
+ },
+ "created": "2026-12-01T18:27:02Z"
+}

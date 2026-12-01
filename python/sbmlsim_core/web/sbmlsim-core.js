@@ -1289,7 +1289,7 @@ var sbmlsimCore = (() => {
   // panels.mjs
   var CORE_VERSION = "0.57.0";
   var ENGINE = `sbmlsim-core ${CORE_VERSION}`;
-  var BUNDLE_CONTRACT = "panelbundle/1";
+  var BUNDLE_CONTRACT = "panelbundle/2";
   var PANEL_CONTRACT = "panel/1";
   var MAX_RUN_BYTES = 64 * 1024 * 1024;
   var MAX_ID = 128;
@@ -1800,6 +1800,71 @@ var sbmlsimCore = (() => {
     }
     for (const change of doseChanges(run, state)) at(change.time).increments.push(...change.increments);
     return [...byTime.values()].sort((a, b) => a.time - b.time);
+  }
+  var TREE_FUNCTIONS = {
+    exp: Math.exp,
+    log: Math.log,
+    log10: Math.log10,
+    log2: Math.log2,
+    sqrt: Math.sqrt,
+    abs: Math.abs,
+    sign: (x) => Number.isNaN(x) ? NaN : x > 0 ? 1 : x < 0 ? -1 : 0,
+    sin: Math.sin,
+    cos: Math.cos,
+    tan: Math.tan,
+    sinh: Math.sinh,
+    cosh: Math.cosh,
+    tanh: Math.tanh,
+    arcsin: Math.asin,
+    arccos: Math.acos,
+    arctan: Math.atan,
+    arcsinh: Math.asinh,
+    arccosh: Math.acosh,
+    arctanh: Math.atanh,
+    minimum: (a, b) => Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.min(a, b),
+    maximum: (a, b) => Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.max(a, b)
+  };
+  function treeValue(tree, curves, state, row) {
+    if (typeof tree === "number") return tree;
+    const [operator, a, b, c] = tree;
+    switch (operator) {
+      case "sel": {
+        const curve = curves[a];
+        if (curve === void 0) throw new Error(`a formula reads the selection ${a}, which its run has not`);
+        const value = curve[row];
+        return value === null ? NaN : value;
+      }
+      case "knob":
+        return formConstant(tree, state);
+      case "neg":
+        return -treeValue(a, curves, state, row);
+      case "fn": {
+        const fn = TREE_FUNCTIONS[a];
+        if (fn === void 0) throw new Error(`a formula calls the function ${a}`);
+        return c === void 0 ? fn(treeValue(b, curves, state, row)) : fn(treeValue(b, curves, state, row), treeValue(c, curves, state, row));
+      }
+      case "+":
+        return treeValue(a, curves, state, row) + treeValue(b, curves, state, row);
+      case "-":
+        return treeValue(a, curves, state, row) - treeValue(b, curves, state, row);
+      case "*":
+        return treeValue(a, curves, state, row) * treeValue(b, curves, state, row);
+      case "/":
+        return treeValue(a, curves, state, row) / treeValue(b, curves, state, row);
+      case "^":
+        return treeValue(a, curves, state, row) ** treeValue(b, curves, state, row);
+      default:
+        throw new Error(`a formula has the operator ${operator}`);
+    }
+  }
+  function bindingValues(recipe, curves, state, rows) {
+    const out = new Array(rows);
+    for (let row = 0; row < rows; row += 1) {
+      let value = treeValue(recipe.tree, curves, state, row);
+      if (recipe.factor !== 1) value *= recipe.factor;
+      out[row] = Number.isFinite(value) ? value : null;
+    }
+    return out;
   }
   function curveValue(spec, value) {
     const scaled = value * spec.factor;
@@ -2317,20 +2382,26 @@ var sbmlsimCore = (() => {
       const read = {};
       keys.forEach((key, k) => {
         const run = answer.runs[key];
-        const ids = [...new Set(bindings.filter((one) => one.simulation === key).map((one) => one.y))];
-        read[key] = curvesOfRun(`${id}[${key}]`, run, results[k], ids);
+        read[key] = curvesOfRun(`${id}[${key}]`, run, results[k], Object.keys(run.curves ?? {}));
       });
+      const state = stateOf(knobs, values);
       const elements = {};
       for (const binding of bindings) {
         const run = answer.runs[binding.simulation];
         if (!run) throw new Error(`the live figure ${id} has no run ${binding.simulation}`);
-        elements[binding.element] = {
+        const recipe = answer.bindings?.[binding.element];
+        if (!recipe) throw new Error(`the live figure ${id} has no formulas of the element ${binding.element}`);
+        const { x, curves } = read[binding.simulation];
+        const rows = x.length;
+        const element = {
           simulation: binding.simulation,
-          x: read[binding.simulation].x,
-          y: read[binding.simulation].curves[binding.y],
-          x_unit: run.units?.x ?? null,
-          unit: run.units?.[binding.y] ?? null
+          x: recipe.x === null ? x : bindingValues(recipe.x, curves, state, rows),
+          y: bindingValues(recipe.y, curves, state, rows),
+          x_unit: recipe.x === null ? run.units?.x ?? null : recipe.x.unit ?? null,
+          unit: recipe.y.unit ?? null
         };
+        if (recipe.yerr !== null && recipe.yerr !== void 0) element.yerr = bindingValues(recipe.yerr, curves, state, rows);
+        elements[binding.element] = element;
       }
       const failed = keys.filter((_, k) => results[k] === null);
       const resolved = stateOf(knobs, values);

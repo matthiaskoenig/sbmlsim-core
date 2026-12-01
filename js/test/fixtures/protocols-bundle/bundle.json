@@ -1,5 +1,5 @@
 {
- "contract": "panelbundle/1",
+ "contract": "panelbundle/2",
  "model": "protocols",
  "title": "Medium changes of a toy lobule",
  "sbmlsim": "0.61.0",
@@ -3913,7 +3913,7 @@
          "name": "magma",
          "stops": [],
          "low": 0.0,
-         "high": 100.0,
+         "high": 30.0,
          "center": null,
          "log": false,
          "gamma": null,
@@ -6630,7 +6630,7 @@
       },
       "spec": {
        "contract": "figure/1",
-       "width": 504.0,
+       "width": 1512.0,
        "height": 360.0,
        "fonts": {
         "title": 20.0,
@@ -6643,7 +6643,7 @@
        },
        "grid": {
         "rows": 1,
-        "columns": 1,
+        "columns": 3,
         "wspace": 0.3,
         "hspace": 0.3
        },
@@ -6748,6 +6748,199 @@
            "y": []
           }
          ]
+        },
+        {
+         "id": "p1",
+         "row": 0,
+         "column": 1,
+         "row_span": 1,
+         "column_span": 1,
+         "title": "oxygen deficit of zone 20 to zone 1",
+         "x": {
+          "label": "time",
+          "unit": "min",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "y": {
+          "label": "deficit",
+          "unit": "percent",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "legend": true,
+         "elements": [
+          {
+           "id": "e3",
+           "kind": "curve",
+           "label": "o2_deficit, protocol = none",
+           "legend": "o2_deficit, protocol = none",
+           "axis": "y",
+           "style": {
+            "color": "#440154",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e4",
+           "kind": "curve",
+           "label": "o2_deficit, protocol = one",
+           "legend": "o2_deficit, protocol = one",
+           "axis": "y",
+           "style": {
+            "color": "#277e8e",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e5",
+           "kind": "curve",
+           "label": "o2_deficit, protocol = two",
+           "legend": "o2_deficit, protocol = two",
+           "axis": "y",
+           "style": {
+            "color": "#9bd93c",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          }
+         ]
+        },
+        {
+         "id": "p2",
+         "row": 0,
+         "column": 2,
+         "row_span": 1,
+         "column_span": 1,
+         "title": "gradient along the lobule",
+         "x": {
+          "label": "time",
+          "unit": "min",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "y": {
+          "label": "log10 of the ratio of the last to the first zone",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "legend": true,
+         "elements": [
+          {
+           "id": "e6",
+           "kind": "curve",
+           "label": "o2_gradient, protocol = none",
+           "legend": "o2_gradient, protocol = none",
+           "axis": "y",
+           "style": {
+            "color": "#440154",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e7",
+           "kind": "curve",
+           "label": "o2_gradient, protocol = one",
+           "legend": "o2_gradient, protocol = one",
+           "axis": "y",
+           "style": {
+            "color": "#277e8e",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e8",
+           "kind": "curve",
+           "label": "o2_gradient, protocol = two",
+           "legend": "o2_gradient, protocol = two",
+           "axis": "y",
+           "style": {
+            "color": "#9bd93c",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          }
+         ]
         }
        ]
       },
@@ -6775,6 +6968,78 @@
         "y": "[O2_z20]",
         "unit": "micromole / liter",
         "yerr": null
+       },
+       {
+        "element": "e3",
+        "simulation": "task_protocols[0]",
+        "x": "time",
+        "y": "1 - ([O2_z20]) / ([O2_z1])",
+        "unit": "percent",
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
+       },
+       {
+        "element": "e4",
+        "simulation": "task_protocols[1]",
+        "x": "time",
+        "y": "1 - ([O2_z20]) / ([O2_z1])",
+        "unit": "percent",
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
+       },
+       {
+        "element": "e5",
+        "simulation": "task_protocols[2]",
+        "x": "time",
+        "y": "1 - ([O2_z20]) / ([O2_z1])",
+        "unit": "percent",
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
+       },
+       {
+        "element": "e6",
+        "simulation": "task_protocols[0]",
+        "x": "time",
+        "y": "log10(([O2_z20]) / ([O2_z1]))",
+        "unit": null,
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
+       },
+       {
+        "element": "e7",
+        "simulation": "task_protocols[1]",
+        "x": "time",
+        "y": "log10(([O2_z20]) / ([O2_z1]))",
+        "unit": null,
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
+       },
+       {
+        "element": "e8",
+        "simulation": "task_protocols[2]",
+        "x": "time",
+        "y": "log10(([O2_z20]) / ([O2_z1]))",
+        "unit": null,
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
        }
       ],
       "simulations": {
@@ -7150,12 +7415,17 @@
        "x_factor": 1.0,
        "units": {
         "x": "min",
-        "[O2_z20]": "μmol/l"
+        "[O2_z20]": "mmol/l",
+        "[O2_z1]": "mmol/l"
        },
        "curves": {
         "[O2_z20]": {
          "selection": "[O2_z20]",
-         "factor": 1000.0
+         "factor": 1.0
+        },
+        "[O2_z1]": {
+         "selection": "[O2_z1]",
+         "factor": 1.0
         }
        },
        "preinit": [],
@@ -7185,12 +7455,17 @@
        "x_factor": 1.0,
        "units": {
         "x": "min",
-        "[O2_z20]": "μmol/l"
+        "[O2_z20]": "mmol/l",
+        "[O2_z1]": "mmol/l"
        },
        "curves": {
         "[O2_z20]": {
          "selection": "[O2_z20]",
-         "factor": 1000.0
+         "factor": 1.0
+        },
+        "[O2_z1]": {
+         "selection": "[O2_z1]",
+         "factor": 1.0
         }
        },
        "preinit": [],
@@ -7542,12 +7817,17 @@
        "x_factor": 1.0,
        "units": {
         "x": "min",
-        "[O2_z20]": "μmol/l"
+        "[O2_z20]": "mmol/l",
+        "[O2_z1]": "mmol/l"
        },
        "curves": {
         "[O2_z20]": {
          "selection": "[O2_z20]",
-         "factor": 1000.0
+         "factor": 1.0
+        },
+        "[O2_z1]": {
+         "selection": "[O2_z1]",
+         "factor": 1.0
         }
        },
        "preinit": [],
@@ -8207,6 +8487,182 @@
        },
        "dosing": [],
        "uncertainty": null
+      }
+     },
+     "bindings": {
+      "e0": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "[O2_z20]"
+        ],
+        "factor": 1000.0,
+        "unit": "μmol/l"
+       },
+       "yerr": null
+      },
+      "e1": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "[O2_z20]"
+        ],
+        "factor": 1000.0,
+        "unit": "μmol/l"
+       },
+       "yerr": null
+      },
+      "e2": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "[O2_z20]"
+        ],
+        "factor": 1000.0,
+        "unit": "μmol/l"
+       },
+       "yerr": null
+      },
+      "e3": {
+       "x": null,
+       "y": {
+        "tree": [
+         "-",
+         1.0,
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 100.0,
+        "unit": "percent"
+       },
+       "yerr": null
+      },
+      "e4": {
+       "x": null,
+       "y": {
+        "tree": [
+         "-",
+         1.0,
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 100.0,
+        "unit": "percent"
+       },
+       "yerr": null
+      },
+      "e5": {
+       "x": null,
+       "y": {
+        "tree": [
+         "-",
+         1.0,
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 100.0,
+        "unit": "percent"
+       },
+       "yerr": null
+      },
+      "e6": {
+       "x": null,
+       "y": {
+        "tree": [
+         "fn",
+         "log10",
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e7": {
+       "x": null,
+       "y": {
+        "tree": [
+         "fn",
+         "log10",
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e8": {
+       "x": null,
+       "y": {
+        "tree": [
+         "fn",
+         "log10",
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
       }
      }
     }
@@ -12121,7 +12577,7 @@
          "name": "magma",
          "stops": [],
          "low": 0.0,
-         "high": 100.0,
+         "high": 30.0,
          "center": null,
          "log": false,
          "gamma": null,
@@ -14838,7 +15294,7 @@
       },
       "spec": {
        "contract": "figure/1",
-       "width": 504.0,
+       "width": 1512.0,
        "height": 360.0,
        "fonts": {
         "title": 20.0,
@@ -14851,7 +15307,7 @@
        },
        "grid": {
         "rows": 1,
-        "columns": 1,
+        "columns": 3,
         "wspace": 0.3,
         "hspace": 0.3
        },
@@ -14956,6 +15412,199 @@
            "y": []
           }
          ]
+        },
+        {
+         "id": "p1",
+         "row": 0,
+         "column": 1,
+         "row_span": 1,
+         "column_span": 1,
+         "title": "oxygen deficit of zone 20 to zone 1",
+         "x": {
+          "label": "time",
+          "unit": "min",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "y": {
+          "label": "deficit",
+          "unit": "percent",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "legend": true,
+         "elements": [
+          {
+           "id": "e3",
+           "kind": "curve",
+           "label": "o2_deficit, protocol = none",
+           "legend": "o2_deficit, protocol = none",
+           "axis": "y",
+           "style": {
+            "color": "#440154",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e4",
+           "kind": "curve",
+           "label": "o2_deficit, protocol = one",
+           "legend": "o2_deficit, protocol = one",
+           "axis": "y",
+           "style": {
+            "color": "#277e8e",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e5",
+           "kind": "curve",
+           "label": "o2_deficit, protocol = two",
+           "legend": "o2_deficit, protocol = two",
+           "axis": "y",
+           "style": {
+            "color": "#9bd93c",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          }
+         ]
+        },
+        {
+         "id": "p2",
+         "row": 0,
+         "column": 2,
+         "row_span": 1,
+         "column_span": 1,
+         "title": "gradient along the lobule",
+         "x": {
+          "label": "time",
+          "unit": "min",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "y": {
+          "label": "log10 of the ratio of the last to the first zone",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "legend": true,
+         "elements": [
+          {
+           "id": "e6",
+           "kind": "curve",
+           "label": "o2_gradient, protocol = none",
+           "legend": "o2_gradient, protocol = none",
+           "axis": "y",
+           "style": {
+            "color": "#440154",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e7",
+           "kind": "curve",
+           "label": "o2_gradient, protocol = one",
+           "legend": "o2_gradient, protocol = one",
+           "axis": "y",
+           "style": {
+            "color": "#277e8e",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e8",
+           "kind": "curve",
+           "label": "o2_gradient, protocol = two",
+           "legend": "o2_gradient, protocol = two",
+           "axis": "y",
+           "style": {
+            "color": "#9bd93c",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 1.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          }
+         ]
         }
        ]
       },
@@ -14983,6 +15632,78 @@
         "y": "[O2_z20]",
         "unit": "micromole / liter",
         "yerr": null
+       },
+       {
+        "element": "e3",
+        "simulation": "task_protocols[0]",
+        "x": "time",
+        "y": "1 - ([O2_z20]) / ([O2_z1])",
+        "unit": "percent",
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
+       },
+       {
+        "element": "e4",
+        "simulation": "task_protocols[1]",
+        "x": "time",
+        "y": "1 - ([O2_z20]) / ([O2_z1])",
+        "unit": "percent",
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
+       },
+       {
+        "element": "e5",
+        "simulation": "task_protocols[2]",
+        "x": "time",
+        "y": "1 - ([O2_z20]) / ([O2_z1])",
+        "unit": "percent",
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
+       },
+       {
+        "element": "e6",
+        "simulation": "task_protocols[0]",
+        "x": "time",
+        "y": "log10(([O2_z20]) / ([O2_z1]))",
+        "unit": null,
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
+       },
+       {
+        "element": "e7",
+        "simulation": "task_protocols[1]",
+        "x": "time",
+        "y": "log10(([O2_z20]) / ([O2_z1]))",
+        "unit": null,
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
+       },
+       {
+        "element": "e8",
+        "simulation": "task_protocols[2]",
+        "x": "time",
+        "y": "log10(([O2_z20]) / ([O2_z1]))",
+        "unit": null,
+        "yerr": null,
+        "reads": [
+         "[O2_z20]",
+         "[O2_z1]"
+        ]
        }
       ],
       "simulations": {
@@ -15358,12 +16079,17 @@
        "x_factor": 1.0,
        "units": {
         "x": "min",
-        "[O2_z20]": "μmol/l"
+        "[O2_z20]": "mmol/l",
+        "[O2_z1]": "mmol/l"
        },
        "curves": {
         "[O2_z20]": {
          "selection": "[O2_z20]",
-         "factor": 1000.0
+         "factor": 1.0
+        },
+        "[O2_z1]": {
+         "selection": "[O2_z1]",
+         "factor": 1.0
         }
        },
        "preinit": [],
@@ -15393,12 +16119,17 @@
        "x_factor": 1.0,
        "units": {
         "x": "min",
-        "[O2_z20]": "μmol/l"
+        "[O2_z20]": "mmol/l",
+        "[O2_z1]": "mmol/l"
        },
        "curves": {
         "[O2_z20]": {
          "selection": "[O2_z20]",
-         "factor": 1000.0
+         "factor": 1.0
+        },
+        "[O2_z1]": {
+         "selection": "[O2_z1]",
+         "factor": 1.0
         }
        },
        "preinit": [],
@@ -15750,12 +16481,17 @@
        "x_factor": 1.0,
        "units": {
         "x": "min",
-        "[O2_z20]": "μmol/l"
+        "[O2_z20]": "mmol/l",
+        "[O2_z1]": "mmol/l"
        },
        "curves": {
         "[O2_z20]": {
          "selection": "[O2_z20]",
-         "factor": 1000.0
+         "factor": 1.0
+        },
+        "[O2_z1]": {
+         "selection": "[O2_z1]",
+         "factor": 1.0
         }
        },
        "preinit": [],
@@ -16416,6 +17152,182 @@
        "dosing": [],
        "uncertainty": null
       }
+     },
+     "bindings": {
+      "e0": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "[O2_z20]"
+        ],
+        "factor": 1000.0,
+        "unit": "μmol/l"
+       },
+       "yerr": null
+      },
+      "e1": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "[O2_z20]"
+        ],
+        "factor": 1000.0,
+        "unit": "μmol/l"
+       },
+       "yerr": null
+      },
+      "e2": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "[O2_z20]"
+        ],
+        "factor": 1000.0,
+        "unit": "μmol/l"
+       },
+       "yerr": null
+      },
+      "e3": {
+       "x": null,
+       "y": {
+        "tree": [
+         "-",
+         1.0,
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 100.0,
+        "unit": "percent"
+       },
+       "yerr": null
+      },
+      "e4": {
+       "x": null,
+       "y": {
+        "tree": [
+         "-",
+         1.0,
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 100.0,
+        "unit": "percent"
+       },
+       "yerr": null
+      },
+      "e5": {
+       "x": null,
+       "y": {
+        "tree": [
+         "-",
+         1.0,
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 100.0,
+        "unit": "percent"
+       },
+       "yerr": null
+      },
+      "e6": {
+       "x": null,
+       "y": {
+        "tree": [
+         "fn",
+         "log10",
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e7": {
+       "x": null,
+       "y": {
+        "tree": [
+         "fn",
+         "log10",
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e8": {
+       "x": null,
+       "y": {
+        "tree": [
+         "fn",
+         "log10",
+         [
+          "/",
+          [
+           "sel",
+           "[O2_z20]"
+          ],
+          [
+           "sel",
+           "[O2_z1]"
+          ]
+         ]
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      }
      }
     }
    }
@@ -16524,5 +17436,5 @@
    }
   }
  },
- "created": "2026-12-01T17:42:15Z"
+ "created": "2026-12-01T18:26:57Z"
 }

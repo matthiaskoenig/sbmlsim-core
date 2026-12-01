@@ -84,7 +84,7 @@ test("the committed inline build is the one of the sources", () => {
 test("the inline build is one classic script of the version of the package", () => {
   const { version } = JSON.parse(readFileSync(path.join(ROOT, "js", "package.json"), "utf8"));
   assert.equal(core.CORE_VERSION, version);
-  assert.equal(core.BUNDLE_CONTRACT, "panelbundle/1");
+  assert.equal(core.BUNDLE_CONTRACT, "panelbundle/2");
   const text = readFileSync(SCRIPT, "utf8");
   for (const syntax of ["import.meta", "\nexport ", "\nimport "]) assert.ok(!text.includes(syntax), syntax);
   assert.equal(typeof core.WORKER_SOURCE, "string");

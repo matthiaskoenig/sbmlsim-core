@@ -1,6 +1,6 @@
 // The routes of the panel service of sbmlsim (`python -m sbmlsim.serve`) answered inside a page:
 // `createPanelEndpoint` gives a function with the signature of `fetch` which answers the
-// requests of the panels of one model from a bundle (`panelbundle/1`, written by
+// requests of the panels of one model from a bundle (`panelbundle/2`, written by
 // `python -m sbmlsim.serve --export`) and runs their simulations on a pool of workers
 // (`pool.mjs`), so a panel app is a static page without a server.
 //
@@ -44,7 +44,7 @@
 //
 // A recipe carries the `start` of its simulation and its timed `changes`, `[time, target, value]`
 // in the units of the model, which set their target in the state before them at their time (the
-// changes of one time together, with the doses of that time), since 0.57.0 its `forms`, the changes
+// changes of one time together, with the doses of that time), since 0.58.0 its `forms`, the changes
 // of a formula of the service and of a state of the knobs (`{time, target, constant, terms, at}`:
 // the value `constant + Σ factor * value(selection)` the engine evaluates from its state just
 // before the change, the constant and the factors numbers or trees of the knobs, `formConstant`,
@@ -58,9 +58,17 @@
 // the integration, times the `x_factor` of the recipe (1 without), the factor from the time of
 // the model to the unit of `x`. The times of the changes of every state are the rows of every
 // state: a run of a state without a change at such a time outputs it once and that row is its two
-// rows. A curve is its selection times its `factor`, and a curve of a `conversion` (since 0.57.0)
+// rows. A curve is its selection times its `factor`, and a curve of a `conversion` (since 0.58.0)
 // that times the `factor` of the conversion plus its `offset` (`curveValue`), e.g. a living
 // fraction as the percent of dead cells.
+//
+// The bundle is of the contract `panelbundle/2` since 0.58.0, which an endpoint of before refuses
+// as one of another contract: the curves of the runs of a live figure are its selections in the
+// units of the model, and `bindings` of a figure carry per bound element the formulas of its `x`
+// (`null` for the time of the run), its `y` and its `yerr` (`null` for none), each
+// `{tree, factor, unit}`: the tree of the formula over the selections and the knobs, which a page
+// evaluates row by row (`treeValue`), the factor into the unit of its axis and that unit, e.g.
+// `1 - alive` in % or `BILE_RATE / M_liver` of the FlowRate figures of machine perfusion.
 //
 // A simulation is checked against the declaration as the service checks it (a knob the panel
 // does not declare, a value outside the bounds of a range knob or none of the choices of a
@@ -115,7 +123,7 @@ export const CORE_VERSION = "0.57.0";
 export const ENGINE = `sbmlsim-core ${CORE_VERSION}`;
 
 /** The contract of a bundle this endpoint reads. */
-export const BUNDLE_CONTRACT = "panelbundle/1";
+export const BUNDLE_CONTRACT = "panelbundle/2";
 
 /** The contract of the declaration and of the simulation of a panel. */
 export const PANEL_CONTRACT = "panel/1";
@@ -606,7 +614,7 @@ export function gridTimes(start, end, points) {
   return times;
 }
 
-/** Whether a run has changes: its `changes` (numbers of every state) or its `forms` (since 0.57.0). */
+/** Whether a run has changes: its `changes` (numbers of every state) or its `forms` (since 0.58.0). */
 function hasChanges(run) {
   return (run.changes ?? []).length > 0 || (run.forms ?? []).length > 0;
 }
@@ -645,7 +653,7 @@ function outputOf(run) {
  * arithmetic of numbers and knobs (`["knob", id]`, `["+", a, b]`, `["-", a, b]`, `["*", a, b]`,
  * `["/", a, b]`, `["neg", a]`) computed at the values of the knobs, each the number it carries in
  * its declared unit, with the operations of the tree, as the service computes the formula of the
- * change with the numbers of its knobs (since 0.57.0).
+ * change with the numbers of its knobs (since 0.58.0).
  */
 export function formConstant(value, state) {
   if (typeof value === "number") return value;
@@ -704,9 +712,94 @@ function changesOf(run, state) {
   return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
 
+/** The functions of a tree of a formula of a live figure, by the name of numpy, see `treeValue`. */
+const TREE_FUNCTIONS = {
+  exp: Math.exp,
+  log: Math.log,
+  log10: Math.log10,
+  log2: Math.log2,
+  sqrt: Math.sqrt,
+  abs: Math.abs,
+  sign: (x) => (Number.isNaN(x) ? NaN : x > 0 ? 1 : x < 0 ? -1 : 0),
+  sin: Math.sin,
+  cos: Math.cos,
+  tan: Math.tan,
+  sinh: Math.sinh,
+  cosh: Math.cosh,
+  tanh: Math.tanh,
+  arcsin: Math.asin,
+  arccos: Math.acos,
+  arctan: Math.atan,
+  arcsinh: Math.asinh,
+  arccosh: Math.acosh,
+  arctanh: Math.atanh,
+  minimum: (a, b) => (Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.min(a, b)),
+  maximum: (a, b) => (Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.max(a, b)),
+};
+
+/**
+ * The value of the tree of a formula of a live figure at a row of its run (since 0.58.0): a number
+ * as it is, `["sel", selection]` the value of the curve of the selection at the row (in the units
+ * of the model, a gap `NaN`), `["knob", id]` the value of the knob, the operations `+ - * /` and
+ * the power `^` of two trees, `["neg", a]` and `["fn", name, ...]` a function of numpy of its name
+ * (`TREE_FUNCTIONS`), as the service evaluates the formula with numpy: the arithmetic is the one
+ * of IEEE 754 to the bit, a function the one of the math library of the page, which agrees with
+ * numpy within a few units in the last place.
+ */
+export function treeValue(tree, curves, state, row) {
+  if (typeof tree === "number") return tree;
+  const [operator, a, b, c] = tree;
+  switch (operator) {
+    case "sel": {
+      const curve = curves[a];
+      if (curve === undefined) throw new Error(`a formula reads the selection ${a}, which its run has not`);
+      const value = curve[row];
+      return value === null ? NaN : value;
+    }
+    case "knob":
+      return formConstant(tree, state);
+    case "neg":
+      return -treeValue(a, curves, state, row);
+    case "fn": {
+      const fn = TREE_FUNCTIONS[a];
+      if (fn === undefined) throw new Error(`a formula calls the function ${a}`);
+      return c === undefined
+        ? fn(treeValue(b, curves, state, row))
+        : fn(treeValue(b, curves, state, row), treeValue(c, curves, state, row));
+    }
+    case "+":
+      return treeValue(a, curves, state, row) + treeValue(b, curves, state, row);
+    case "-":
+      return treeValue(a, curves, state, row) - treeValue(b, curves, state, row);
+    case "*":
+      return treeValue(a, curves, state, row) * treeValue(b, curves, state, row);
+    case "/":
+      return treeValue(a, curves, state, row) / treeValue(b, curves, state, row);
+    case "^":
+      return treeValue(a, curves, state, row) ** treeValue(b, curves, state, row);
+    default:
+      throw new Error(`a formula has the operator ${operator}`);
+  }
+}
+
+/**
+ * The values of a formula of a binding of a live figure on its run, row by row: its tree times its
+ * `factor` where the factor is not 1, a value which is no finite number `null`, as the service
+ * answers it.
+ */
+export function bindingValues(recipe, curves, state, rows) {
+  const out = new Array(rows);
+  for (let row = 0; row < rows; row += 1) {
+    let value = treeValue(recipe.tree, curves, state, row);
+    if (recipe.factor !== 1) value *= recipe.factor;
+    out[row] = Number.isFinite(value) ? value : null;
+  }
+  return out;
+}
+
 /**
  * The value of a curve of a recipe from a value of its selection: the value times its `factor`,
- * then, for a curve of a linear conversion (since 0.57.0), times the `factor` of the conversion
+ * then, for a curve of a linear conversion (since 0.58.0), times the `factor` of the conversion
  * plus its `offset`, the operations of the service, an offset of 0 adding nothing.
  */
 export function curveValue(spec, value) {
@@ -781,7 +874,7 @@ function provenanceOf(bundleData, model, id, run, started) {
 
 /**
  * The rows of a result of a run which are its output: every row of an exact output (`exactOutput`),
- * and for a run whose forms belong to states of its knobs (since 0.57.0) the rows of every state:
+ * and for a run whose forms belong to states of its knobs (since 0.58.0) the rows of every state:
  * a time of a change of another state, which the output of this one has once, is that row twice,
  * the state before and after a change which does not happen, as the service answers it.
  */
@@ -1375,20 +1468,26 @@ export function createPanelEndpoint(options) {
     const read = {};
     keys.forEach((key, k) => {
       const run = answer.runs[key];
-      const ids = [...new Set(bindings.filter((one) => one.simulation === key).map((one) => one.y))];
-      read[key] = curvesOfRun(`${id}[${key}]`, run, results[k], ids);
+      read[key] = curvesOfRun(`${id}[${key}]`, run, results[k], Object.keys(run.curves ?? {}));
     });
+    const state = stateOf(knobs, values);
     const elements = {};
     for (const binding of bindings) {
       const run = answer.runs[binding.simulation];
       if (!run) throw new Error(`the live figure ${id} has no run ${binding.simulation}`);
-      elements[binding.element] = {
+      const recipe = answer.bindings?.[binding.element];
+      if (!recipe) throw new Error(`the live figure ${id} has no formulas of the element ${binding.element}`);
+      const { x, curves } = read[binding.simulation];
+      const rows = x.length;
+      const element = {
         simulation: binding.simulation,
-        x: read[binding.simulation].x,
-        y: read[binding.simulation].curves[binding.y],
-        x_unit: run.units?.x ?? null,
-        unit: run.units?.[binding.y] ?? null,
+        x: recipe.x === null ? x : bindingValues(recipe.x, curves, state, rows),
+        y: bindingValues(recipe.y, curves, state, rows),
+        x_unit: recipe.x === null ? (run.units?.x ?? null) : (recipe.x.unit ?? null),
+        unit: recipe.y.unit ?? null,
       };
+      if (recipe.yerr !== null && recipe.yerr !== undefined) element.yerr = bindingValues(recipe.yerr, curves, state, rows);
+      elements[binding.element] = element;
     }
     const failed = keys.filter((_, k) => results[k] === null);
     const resolved = stateOf(knobs, values);

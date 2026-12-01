@@ -1,5 +1,5 @@
 // The changes of formulas, the protocols of changes of a state of the knobs and the converted
-// readouts of the panel endpoint (`panels.mjs`, since 0.57.0) on the bundle of the medium changes of
+// readouts of the panel endpoint (`panels.mjs`, since 0.58.0) on the bundle of the medium changes of
 // the toy lobule of sbmlsim (`fixtures/protocols-bundle`): the oxygen of every zone partly replaced
 // by fresh perfusate, `(1 - fraction)*[O2_z<k>] + fraction*O2_in`, at the times of the protocol a
 // choice knob picks, a map whose ATP is delivered as the percent of its loss, and the live figure
@@ -13,8 +13,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 
-import { createPanelEndpoint, curveValue, formConstant } from "../panels.mjs";
-import { fileFetch, nodeWorker, protocolsBundle, runtimeUrls } from "./helpers.mjs";
+import { bindingValues, createPanelEndpoint, curveValue, formConstant, treeValue } from "../panels.mjs";
+import { eventsBundle, fileFetch, nodeWorker, protocolsBundle, runtimeUrls } from "./helpers.mjs";
 
 const BASE = "local:protocols";
 
@@ -65,6 +65,21 @@ test("a form computes its constants at the numbers of the knobs", () => {
   assert.throws(() => formConstant(["^", 1, 2], state), /operator/);
 });
 
+test("a tree of a formula of a live figure computes the formula row by row", () => {
+  const curves = { a: [1, 2, null], b: [4, 0, 1] };
+  const state = { k: 3 };
+  const tree = ["+", ["/", ["sel", "a"], ["sel", "b"]], ["*", ["knob", "k"], ["fn", "log10", ["sel", "b"]]]];
+  assert.equal(treeValue(tree, curves, state, 0), 1 / 4 + 3 * Math.log10(4));
+  assert.equal(treeValue(tree, curves, state, 1), Infinity - Infinity * 0 + 3 * Math.log10(0));
+  assert.ok(Number.isNaN(treeValue(tree, curves, state, 2)));
+  assert.deepEqual(bindingValues({ tree: ["-", 1, ["sel", "a"]], factor: 100 }, curves, state, 3), [0, -100, null]);
+  assert.equal(treeValue(["fn", "minimum", 1, ["neg", 2]], curves, state, 0), -2);
+  assert.ok(Number.isNaN(treeValue(["fn", "maximum", NaN, 2], curves, state, 0)));
+  assert.equal(treeValue(["^", 2, 10], curves, state, 0), 1024);
+  assert.throws(() => treeValue(["sel", "c"], curves, state, 0), /has not/);
+  assert.throws(() => treeValue(["fn", "gamma", 1], curves, state, 0), /function gamma/);
+});
+
 test("a curve of a conversion is its value times its factors plus the offset", () => {
   assert.equal(curveValue({ factor: 2 }, 3), 6);
   assert.equal(curveValue({ factor: 1, conversion: { factor: -50, offset: 100 } }, 1.5), 25);
@@ -95,8 +110,17 @@ test("the forms, the protocols and the conversions answer what the service answe
     const { status, body } = await run(route, served.request);
     assert.equal(status, 200, key);
     if (served.elements !== undefined) {
+      const formulas = bundle.answers[""].figures.medium_figure.bindings;
       for (const [element, curve] of Object.entries(served.elements)) {
         assert.deepEqual(bits(body.elements[element].x), bits(curve.x), `${key} ${element} x`);
+        if (JSON.stringify(formulas[element].y.tree).includes('"fn"')) {
+          // a function of numpy is the one of Math in the page, within a few units in the last place
+          body.elements[element].y.forEach((value, k) => {
+            const expected = curve.y[k];
+            assert.ok(Math.abs(value - expected) <= 4 * Number.EPSILON * Math.abs(expected), `${key} ${element} ${k}`);
+          });
+          continue;
+        }
         assert.deepEqual(bits(body.elements[element].y), bits(curve.y), `${key} ${element} y`);
       }
       continue;
@@ -122,4 +146,37 @@ test("a time of a change of another protocol is the one row of that time twice",
   const changed = await run("panels/medium_zones", { values: { medium: 1, fraction: 1 } });
   const after = changed.body.curves["[O2_z20]"][0];
   assert.ok(after[sixty[1]] > 10 * after[sixty[0]]);
+});
+
+test("formula changes at the events of a model answer what the service answers", async () => {
+  // the toy of sbmlsim whose events double a rate constant at 29.9 and add a bolus at 60, its
+  // formula changes right after the first event, at the time of either and twice
+  // (`fixtures/events-bundle`): the service folds the formula with the state of a segment, which
+  // a model of events stops before its end, and the page evaluates the form in its one request
+  const file = eventsBundle();
+  const events = createPanelEndpoint({
+    bundle: pathToFileURL(file),
+    runtime: runtimeUrls(),
+    workers: 2,
+    createWorker: nodeWorker,
+    fetch: fileFetch,
+  });
+  try {
+    const recorded = JSON.parse(readFileSync(path.join(path.dirname(file), "service-answers.json"), "utf8"));
+    for (const [key, served] of Object.entries(recorded)) {
+      const response = await events("local:events/api/models/events/panels/events/simulate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(served.request),
+      });
+      assert.equal(response.status, 200, key);
+      const body = await response.json();
+      assert.deepEqual(bits(body.x), bits(served.x), key);
+      for (const [curve, rows] of Object.entries(served.curves)) {
+        assert.deepEqual(bits(body.curves[curve][0]), bits(rows[0]), `${key} ${curve}`);
+      }
+    }
+  } finally {
+    events.close();
+  }
 });

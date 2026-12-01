@@ -133,11 +133,16 @@ test("a live figure answers every bound element of the steps of its simulations 
     const [[time, target, value]] = recipe.changes;
     const expected = mainThread(recipe, "integrator_steps", { o2_in: 0.3 }, [{ time, values: [[target, value]], increments: [] }]);
     assert.deepEqual(bits(element.x), bits(column(expected, "time")), binding.element);
-    assert.deepEqual(bits(element.y), bits(column(expected, recipe.curves[binding.y].selection, recipe.curves[binding.y].factor)));
+    // the run keeps the selection in the unit of the model, the formula of the binding (the
+    // selection alone) converts it by its factor into the unit of its axis
+    const formula = answer.bindings[binding.element].y;
+    assert.deepEqual(formula.tree, ["sel", binding.y]);
+    assert.equal(recipe.curves[binding.y].factor, 1);
+    assert.deepEqual(bits(element.y), bits(column(expected, recipe.curves[binding.y].selection, formula.factor)));
     // the time of the change is two rows, the state before it and after it
     assert.equal(element.x.filter((t) => t === time).length, 2);
     assert.equal(element.x_unit, recipe.units.x);
-    assert.equal(element.unit, recipe.units[binding.y]);
+    assert.equal(element.unit, formula.unit);
   }
 });
 
