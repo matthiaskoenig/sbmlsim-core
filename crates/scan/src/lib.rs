@@ -526,7 +526,7 @@ impl Scan {
                 .expanded
                 .point_plan(&self.expanded.position(index), &self.models)?;
             let request = base_request(&plan, &self.models[m], &self.selections, settings)?;
-            folds.push(Ok(Fold::new(plan.clone(), request)?));
+            folds.push(Ok(Fold::new(plan.clone(), request, &self.models[m])?));
             plans.push(plan);
         }
         Ok((plans, folds))
@@ -608,10 +608,13 @@ impl Scan {
         answers: Vec<Result<SimulationResult, PointError>>,
     ) -> Result<(), ScanError> {
         let mut outcomes = Vec::with_capacity(answers.len());
+        let folds = self.folds.as_ref().expect("a round of points has folds");
         for (&position, answer) in positions.iter().zip(answers) {
-            let outcome = match answer {
-                Ok(output) => Ok(output),
-                Err(error) => Err(error::point_failure(&error, &self.models[m].label)?),
+            let outcome = match (answer, &folds[position]) {
+                // the rows of the segments of a chain come first
+                (Ok(output), Ok(fold)) => fold.output(output),
+                (Ok(output), Err(_)) => Ok(output),
+                (Err(error), _) => Err(error::point_failure(&error, &self.models[m].label)?),
             };
             outcomes.push((position, outcome));
         }

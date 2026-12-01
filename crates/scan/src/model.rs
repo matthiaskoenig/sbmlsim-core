@@ -57,6 +57,7 @@ pub struct ModelInfo {
     has_events: bool,
     states: HashSet<String>,
     resume_targets: Option<Vec<String>>,
+    resumes_exactly: bool,
     registry: Registry,
 }
 
@@ -102,6 +103,7 @@ impl ModelInfo {
         Ok(ModelInfo {
             label: description.id.clone(),
             resume_targets: resume_targets(description, &selections),
+            resumes_exactly: resumes_exactly(description, &selections),
             states: description.states.iter().map(|e| e.id.clone()).collect(),
             entities,
             selections,
@@ -279,6 +281,41 @@ impl ModelInfo {
     pub fn resume_targets(&self) -> Option<&[String]> {
         self.resume_targets.as_deref()
     }
+
+    /// Whether a request which resumes from the state at a change continues the simulation
+    /// exactly as the request from the start does past that change, see the function
+    /// `resumes_exactly` of the module: a fold then simulates the end of the plan from the
+    /// state after its last formula as well ([`crate::fold`]).
+    pub fn resumes_exactly(&self) -> bool {
+        self.resumes_exactly
+    }
+}
+
+/// Whether a request which resumes from the state after a change (a change at its start of
+/// every target of [`resume_targets`]) continues exactly as a request from the start of the
+/// simulation does after that change, which CVODE starts again from the state after it.
+///
+/// The engine holds nothing across a change but the state and the parameters for a model of
+/// no event, no delay, no algebraic rule and no driven species: the triggers of the events and
+/// their pending executions, the history of a delay, the consistent initialization of an
+/// algebraic unknown and the reference time of the paths of a driven species are no values a
+/// change sets, so a model with any of them never resumes. Neither does a model with an
+/// initial assignment of a value the targets do not set (a species reference), which the
+/// initialization of the resumed request evaluates again at its start. A discontinuity of the
+/// math (a root of a `piecewise`) is no state: CVODE starts again at a change and at the start
+/// of a request alike and locates its roots from the state.
+fn resumes_exactly(description: &ModelDescription, selections: &HashSet<String>) -> bool {
+    let Some(targets) = resume_targets(description, selections) else {
+        return false;
+    };
+    description.events.is_empty()
+        && description.n_delays == 0
+        && description.n_algebraic == 0
+        && description.driven.is_empty()
+        && description
+            .initial_assignments
+            .iter()
+            .all(|id| targets.binary_search(id).is_ok())
 }
 
 /// The targets a segment of a fold resumes from, sbmlsim's `CoreSBMLModel.resume_targets`:
