@@ -1503,3 +1503,134 @@ def test_an_image_under_its_data() -> None:
         plot.image(png, (0, 1, 0, 1), origin="top")  # ty: ignore[invalid-argument-type]
     with pytest.raises(ValueError, match="shape"):
         plot.image(np.zeros((2, 2)), (0, 1, 0, 1))
+
+
+def _hidden(length: float) -> ChartAxis:
+    """Get an axis from 0 to a length in pixels which draws nothing."""
+    return ChartAxis(
+        min=0.0,
+        max=length,
+        label_visible=False,
+        ticks_visible=False,
+        tick_marks_visible=False,
+        line_visible=False,
+    )
+
+
+def _setup(*, drawing: bool) -> Chart:
+    """Get a drawing of two parts, each a group of a shape and a label in the ink."""
+    chart = Chart(300, 200, title="setup", drawing=drawing, thinning=None)
+    plot = chart.plot(x=_hidden(300), y=_hidden(200), legend=False)
+    with plot.group("reservoir"):
+        plot.polygon(
+            [[(10, 40), (80, 40), (80, 160), (10, 160)]],
+            id="reservoir-shape",
+            color="currentColor",
+            fill="currentColor",
+            fill_opacity=0.1,
+        )
+    plot.curve([80, 220], [100, 100], id="tube", color="CurrentColor", width=3)
+    with plot.group("reservoir"):
+        plot.text(45, 20, "reservoir", id="reservoir-label", color="currentColor")
+    with plot.group("pump") as pump:
+        assert pump == "pump"
+        plot.polygon(
+            [[(220, 30), (290, 30), (290, 90), (220, 90)]],
+            id="pump-shape",
+            color="currentColor",
+        )
+        plot.text(255, 120, "pump", id="pump-label", color="currentColor")
+    return chart
+
+
+def test_current_color_is_kept() -> None:
+    """`currentColor`, in any case, is the colour of the text of the page (0.55.0)."""
+    chart = _setup(drawing=False)
+    elements = chart.spec()["plots"][0]["elements"]
+    assert {e["style"]["color"] for e in elements} == {"currentColor"}
+    assert elements[0]["style"]["fill"]["color"] == "currentColor"
+    svg = chart.svg()
+    assert 'stroke="currentColor"' in svg and 'fill="currentColor"' in svg
+    assert "#000000" not in svg
+
+
+def test_a_group_draws_its_elements_in_one_group() -> None:
+    """The elements added in `group` are drawn in one group of their id (0.55.0)."""
+    chart = _setup(drawing=False)
+    elements = chart.spec()["plots"][0]["elements"]
+    assert [e.get("group") for e in elements] == [
+        "reservoir",
+        None,
+        "reservoir",
+        "pump",
+        "pump",
+    ]
+    root = ET.fromstring(chart.svg())
+    ns = "{http://www.w3.org/2000/svg}"
+    panel = next(g for g in root.iter(f"{ns}g") if g.get("class") == "charton-plot")
+    drawn = [
+        (g.get("data-element"), [c.get("data-element") for c in g])
+        for g in panel
+        if g.get("data-element") is not None
+    ]
+    # the label of the reservoir drawn with its shape, before the tube
+    assert drawn == [
+        ("reservoir", ["reservoir-shape", "reservoir-label"]),
+        ("tube", [None]),
+        ("pump", ["pump-shape", "pump-label"]),
+    ]
+    assert panel[0].get("class") == "sbmlsim-group"
+
+
+def test_groups_are_checked() -> None:
+    chart = Chart(columns=2)
+    left, right = chart.plot(0, 0), chart.plot(0, 1)
+    with left.group("part"):
+        left.curve([0, 1], [0, 1], id="line")
+    with (
+        pytest.raises(ValueError, match="of the plot 'p0' already"),
+        right.group("part"),
+    ):
+        pass
+    with pytest.raises(ValueError, match="id of an element"), left.group("line"):
+        pass
+    with pytest.raises(ValueError, match="a group of the id 'part'"):
+        left.curve([0, 1], [0, 1], id="part")
+    with (
+        pytest.raises(ValueError, match="do not nest"),
+        left.group("outer"),
+        left.group("inner"),
+    ):
+        pass
+    with pytest.raises(ValueError, match="unclipped"), left.group("part"):
+        left.text(0.5, 0.5, "free", clip=False)
+    with pytest.raises(ValueError, match="not empty"), left.group(""):
+        pass
+    # the group ends with its block, also when it raises
+    with pytest.raises(RuntimeError), left.group("part"):
+        raise RuntimeError
+    left.curve([0, 1], [1, 0], id="after")
+    assert "group" not in chart.spec()["plots"][0]["elements"][-1]
+
+
+def test_a_drawing_is_its_panel_on_no_paper() -> None:
+    """A drawing has no paper and is as large as its panel (0.55.0)."""
+    chart = _setup(drawing=True)
+    assert chart.spec()["drawing"] is True
+    assert "drawing" not in _setup(drawing=False).spec()
+    root = ET.fromstring(chart.svg())
+    assert (root.get("width"), root.get("height")) == ("300", "200")
+    assert root.get("viewBox") == "0 0 300 200"
+    svg = chart.svg()
+    assert "charton-background" not in svg and "sbmlsim-figure-title" not in svg
+    geometry = sbmlsim_core.figure_geometry(chart.to_json())
+    assert (geometry["width"], geometry["height"]) == (300.0, 200.0)
+    assert geometry["plots"][0]["rect"] == {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 300.0,
+        "height": 200.0,
+    }
+    # the PNG draws the ink of the light theme on white
+    png = chart.png(dpi=72)
+    assert png.startswith(PNG_SIGNATURE)

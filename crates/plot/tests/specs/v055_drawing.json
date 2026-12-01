@@ -1,0 +1,153 @@
+{
+ "contract": "figure/1",
+ "width": 300,
+ "height": 200,
+ "title": "not drawn",
+ "drawing": true,
+ "grid": {
+  "rows": 1,
+  "columns": 1
+ },
+ "plots": [
+  {
+   "id": "setup",
+   "row": 0,
+   "column": 0,
+   "legend": false,
+   "x": {
+    "min": 0,
+    "max": 300,
+    "label_visible": false,
+    "ticks_visible": false,
+    "line_visible": false
+   },
+   "y": {
+    "min": 0,
+    "max": 200,
+    "label_visible": false,
+    "ticks_visible": false,
+    "line_visible": false
+   },
+   "elements": [
+    {
+     "id": "reservoir_shape",
+     "kind": "polygon",
+     "group": "reservoir",
+     "style": {
+      "color": "currentColor",
+      "fill": {
+       "color": "currentColor",
+       "opacity": 0.1
+      },
+      "line": {
+       "width": 2
+      }
+     },
+     "paths": [
+      [
+       [
+        10,
+        40
+       ],
+       [
+        80,
+        40
+       ],
+       [
+        80,
+        160
+       ],
+       [
+        10,
+        160
+       ]
+      ]
+     ]
+    },
+    {
+     "id": "tube",
+     "kind": "curve",
+     "style": {
+      "color": "currentColor",
+      "line": {
+       "width": 3
+      }
+     },
+     "x": [
+      80,
+      150,
+      150,
+      220
+     ],
+     "y": [
+      100,
+      100,
+      60,
+      60
+     ]
+    },
+    {
+     "id": "reservoir_label",
+     "kind": "text",
+     "group": "reservoir",
+     "style": {
+      "color": "currentColor"
+     },
+     "x": 45,
+     "y": 20,
+     "text": "reservoir",
+     "anchor": "middle",
+     "size": 12
+    },
+    {
+     "id": "pump_shape",
+     "kind": "polygon",
+     "group": "pump",
+     "style": {
+      "color": "currentColor",
+      "fill": {
+       "color": "currentColor",
+       "opacity": 0.1
+      },
+      "line": {
+       "width": 2
+      }
+     },
+     "paths": [
+      [
+       [
+        220,
+        30
+       ],
+       [
+        290,
+        30
+       ],
+       [
+        290,
+        90
+       ],
+       [
+        220,
+        90
+       ]
+      ]
+     ]
+    },
+    {
+     "id": "pump_label",
+     "kind": "text",
+     "group": "pump",
+     "style": {
+      "color": "currentColor"
+     },
+     "x": 255,
+     "y": 120,
+     "text": "pump",
+     "anchor": "middle",
+     "size": 12
+    }
+   ]
+  }
+ ]
+}

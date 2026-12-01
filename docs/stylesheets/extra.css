@@ -39,3 +39,11 @@
 .core-diagram .cd-host rect { fill: color-mix(in srgb, var(--cd-ink) 5%, transparent); stroke: none; }
 .core-diagram line { stroke: currentColor; stroke-width: 1.5; }
 .core-diagram .cd-call { stroke: var(--cd-accent); stroke-width: 2; }
+
+/* The drawing of the page Charts (`.chart-drawing`) is drawn in `currentColor` alone on no
+   paper. An SVG in an `<img>` has no page whose colour of text it could take and draws it
+   black, so on the dark scheme the image is inverted: its ink becomes the light ink of the
+   page, and the tints of that ink stay tints. */
+[data-md-color-scheme="slate"] img.chart-drawing {
+  filter: invert(1);
+}

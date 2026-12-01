@@ -49,9 +49,13 @@ pub(crate) fn spacing(positions: &[f64]) -> f64 {
     if smallest.is_finite() { smallest } else { 1.0 }
 }
 
-/// A colour `#rrggbb` with an alpha, for the outline of a polygon, whose opacity Charton fixes
+/// A colour `#rrggbb` or `currentColor` with an alpha, for the outline of a polygon, whose opacity Charton fixes
 /// at 1.
 fn with_alpha(color: &str, alpha: f64) -> SingleColor {
+    if color == crate::colors::CURRENT_COLOR {
+        let [r, g, b, _] = crate::svg::single(color).rgba();
+        return SingleColor::from_rgba(f64::from(r), f64::from(g), f64::from(b), alpha);
+    }
     let channel = |k: usize| {
         color
             .get(1 + 2 * k..3 + 2 * k)
@@ -93,7 +97,7 @@ pub(crate) fn rings_layer(
         ("g", gs.into_column()),
     ])?;
     let (fill_color, fill_opacity) = match fill {
-        Some((c, o)) => (SingleColor::new(c), o),
+        Some((c, o)) => (crate::svg::single(c), o),
         None => (SingleColor::none(), 1.0),
     };
     let (stroke, width, dashes) = match outline {

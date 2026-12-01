@@ -3146,7 +3146,7 @@ var sbmlsimCore = (() => {
     /** Sets the classes of the elements and the pressed state of the entries from the state. */
     #apply() {
       if (!this.#svg) return;
-      for (const node of this.#svg.querySelectorAll("[data-element]")) {
+      for (const node of this.#svg.querySelectorAll("[data-element]:not(.sbmlsim-group)")) {
         const group = node.getAttribute("data-legend");
         const hidden = group !== null && this.#hidden.has(group);
         const selected = this.#selected !== null && group === this.#selected;

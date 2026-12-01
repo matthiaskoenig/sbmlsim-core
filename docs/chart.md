@@ -412,6 +412,68 @@ for column, (title, values) in enumerate(
 A chart shows itself in a notebook, where its SVG is the last expression of a cell. The SVG is the default format of the package, the PNG takes a `dpi` (the resolution is stored in the PNG), and the JSON is the spec of the contract `figure/1`, `chart.spec()` as a dictionary, which `sbmlsim_core.render_svg` and the renderer of the JavaScript host draw again. A value which is not finite is a gap in a curve, `null` in the JSON.
 
 
+## Drawings
+
+A chart draws a technical drawing, a schematic or a map as well as a plot of data, with three options of the renderer (since 0.55.0). `Chart(drawing=True)` is a drawing: it has no paper, so it is transparent where nothing is drawn, and it is cropped to the panels of its plots, which are laid out to span its `width` and `height`; a plot whose axes draw nothing, from 0 to the width and the height in pixels, is then the whole drawing at one pixel a unit. The colour `currentColor` (any case) is the colour of the text of the page the SVG is placed in, so a drawing in it reads on a light and on a dark page alike; a PNG draws it in the ink of the light theme, `#1b1f24`. `with plot.group(id):` draws the elements added in the block in one group of the SVG, `<g class="sbmlsim-group" data-element="<id>">`, at the place of the first of them, so the outline, the fill and the label of a part are one region a page opens: [sbmlsim-web](https://github.com/matthiaskoenig/sbmlsim-web) takes the `data-element` of a drawing as the key of a region of an app figure. A group belongs to one plot, its id is no id of an element, and its elements keep their own ids, legends and picks.
+
+```python
+import numpy as np
+
+from sbmlsim_core.chart import CURRENT_COLOR, Chart, ChartAxis
+
+
+def drawn_axis(length):
+    """An axis from 0 to a length in pixels which draws nothing."""
+    return ChartAxis(
+        min=0, max=length, label_visible=False, ticks_visible=False, line_visible=False
+    )
+
+
+ink = CURRENT_COLOR
+chart = Chart(width=360, height=150, drawing=True, thinning=None)
+setup = chart.plot(x=drawn_axis(360), y=drawn_axis(150), legend=False)
+setup.curve([85, 147], [75, 75], id="tube-in", color=ink, width=3)
+setup.curve([203, 265], [75, 75], id="tube-out", color=ink, width=3)
+with setup.group("reservoir"):
+    setup.polygon(
+        [[(25, 30), (85, 30), (85, 115), (25, 115)]],
+        id="reservoir-shape",
+        color=ink,
+        fill=ink,
+        fill_opacity=0.12,
+    )
+    setup.text(
+        55, 132, "reservoir", id="reservoir-label", color=ink, size=13, anchor="middle"
+    )
+with setup.group("pump"):
+    circle = [
+        (175 + 28 * np.cos(a), 75 + 28 * np.sin(a))
+        for a in np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    ]
+    setup.polygon([circle], id="pump-shape", color=ink, fill=ink, fill_opacity=0.12)
+    setup.text(175, 122, "pump", id="pump-label", color=ink, size=13, anchor="middle")
+with setup.group("oxygenator"):
+    setup.polygon(
+        [[(265, 45), (335, 45), (335, 105), (265, 105)]],
+        id="oxygenator-shape",
+        color=ink,
+        fill=ink,
+        fill_opacity=0.12,
+    )
+    setup.text(
+        300,
+        122,
+        "oxygenator",
+        id="oxygenator-label",
+        color=ink,
+        size=13,
+        anchor="middle",
+    )
+chart.save("setup.svg")
+```
+
+![Output figure](images/chart/chart-08.svg){ .chart-drawing }
+
 ## Quantities and data arrays
 
 The chart reads quantities and data arrays by duck typing, so neither pint nor xarray is a dependency of the package:
@@ -436,7 +498,7 @@ The labels of the units are formatted without pint as well: `short_unit` reads t
 
 ## Colours
 
-The chart takes the colour names of matplotlib, without matplotlib (`sbmlsim_core.chart.colors`): a CSS name (`dimgrey`), a base colour of one letter (`k`), a tableau name (`tab:red`), an xkcd name (`xkcd:sky blue`), a colour of the default cycle (`C0` to `C9`, `CYCLE`), hex (`#rgb`, `#rrggbb`, with an alpha `#rrggbbaa`), a grey level as a text (`"0.4"`) and a tuple of floats. The spec holds `#rrggbb`: `normalize_color` converts a name, and an alpha of the colour (`color_alpha`) is multiplied into the opacity of the element or of its fill. `marker_fill="none"` draws a hollow marker, its edge alone.
+The chart takes the colour names of matplotlib, without matplotlib (`sbmlsim_core.chart.colors`): a CSS name (`dimgrey`), a base colour of one letter (`k`), a tableau name (`tab:red`), an xkcd name (`xkcd:sky blue`), a colour of the default cycle (`C0` to `C9`, `CYCLE`), hex (`#rgb`, `#rrggbb`, with an alpha `#rrggbbaa`), a grey level as a text (`"0.4"`) and a tuple of floats. The spec holds `#rrggbb`: `normalize_color` converts a name, and an alpha of the colour (`color_alpha`) is multiplied into the opacity of the element or of its fill. `currentColor`, in any case, is kept as `CURRENT_COLOR` (since 0.55.0), the colour of the text of the page, see [Drawings](#drawings). `marker_fill="none"` draws a hollow marker, its edge alone.
 
 ## Thinning
 

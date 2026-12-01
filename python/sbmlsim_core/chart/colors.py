@@ -5,17 +5,25 @@ CSS name (`dimgrey`), a base colour of one letter (`k`, `r`, ...), a tableau
 name (`tab:red`), an xkcd name (`xkcd:sky blue`), a colour of the default cycle
 (`C0` to `C9`), hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), a grey level as
 a text of a number from 0 to 1 (`"0.4"`), `none` or a tuple of floats from 0
-to 1. The spec of `figure/1` takes `#rrggbb` only, so the chart builder
+to 1. The spec of `figure/1` takes `#rrggbb`, so the chart builder
 (`sbmlsim_core.chart.Chart`) calls `normalize_color` for the colour and
-`color_alpha` for an opacity which the colour carries.
+`color_alpha` for an opacity which the colour carries. `currentColor` (in any
+case, since 0.55.0) is kept as `CURRENT_COLOR`, the colour of the text of the
+page the SVG is placed in, which the PNG draws in the ink of the light theme.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from typing import Final
 
 from sbmlsim_core.chart._xkcd_colors import XKCD
+
+#: the colour of the text of the page an SVG is placed in (since 0.55.0), which
+#: the spec takes besides `#rrggbb` for the colour of an element, written as it
+#: is into the SVG: a drawing in it takes the ink of a light or a dark page
+CURRENT_COLOR: Final = "currentColor"
 
 #: the base colours of one letter of matplotlib
 BASE = {
@@ -251,6 +259,8 @@ def _parse(color: str | Sequence[float]) -> tuple[str | None, float]:
         text = color.strip().lower()
         if text == "none":
             return None, 1.0
+        if text == CURRENT_COLOR.lower():
+            return CURRENT_COLOR, 1.0
         if text.startswith("tab:") and text[4:] in _TABLEAU_NAMES:
             text = _TABLEAU_NAMES[text[4:]]
         elif len(text) == 2 and text[0] == "c" and text[1].isdigit():
@@ -277,7 +287,7 @@ def _parse(color: str | Sequence[float]) -> tuple[str | None, float]:
 
 
 def normalize_color(color: str | Sequence[float] | None) -> str | None:
-    """Get a colour as `#rrggbb`, `None` for no colour (`None` or `none`).
+    """Get a colour as `#rrggbb` or `currentColor`, `None` for no colour (`None` or `none`).
 
     Raises:
         ValueError: for a colour which is none of the forms of the module docstring.

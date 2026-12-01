@@ -47,12 +47,13 @@ from sbmlsim_core.chart.builder import (
     axis_label,
     legend_loc_spec,
 )
-from sbmlsim_core.chart.colors import CYCLE, color_alpha, normalize_color
+from sbmlsim_core.chart.colors import CURRENT_COLOR, CYCLE, color_alpha, normalize_color
 from sbmlsim_core.chart.thinning import THIN_TOLERANCE, thin_elements
 from sbmlsim_core.chart.units import short_unit
 
 __all__ = [
     "BAND_OPACITY",
+    "CURRENT_COLOR",
     "CYCLE",
     "DEFAULT_DPI",
     "FIGURE_CONTRACT",

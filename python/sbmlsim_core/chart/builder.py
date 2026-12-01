@@ -38,7 +38,8 @@ import json
 import math
 import struct
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal, cast
@@ -736,6 +737,8 @@ class ChartPlot:
         self.legend_family = legend_family
         self.legend_frame = bool(legend_frame)
         self._elements: list[dict[str, Any]] = []
+        # the group of the elements added now, see `group`
+        self._group: str | None = None
         # the thinned elements by the tolerance and the number of elements
         self._thinned: tuple[float, int, list[dict[str, Any]]] | None = None
         self._colorbars: list[dict[str, Any]] = []
@@ -877,6 +880,11 @@ class ChartPlot:
             raise ValueError(
                 f"The coordinates of an element are 'data' or 'axes', not {coordinates!r}."
             )
+        if self._group is not None and not clip:
+            raise ValueError(
+                f"An element of the group '{self._group}' is drawn unclipped, outside "
+                "of every group."
+            )
         element_id = self.chart._element_id(id)
         element: dict[str, Any] = {"id": element_id, "kind": kind}
         if label is not None:
@@ -891,9 +899,62 @@ class ChartPlot:
             element["clip"] = False
         if z is not None:
             element["z"] = _finite(z, "z of an element")
+        if self._group is not None:
+            element["group"] = self._group
         element.update(data)
         self._elements.append(element)
         return element_id
+
+    @contextmanager
+    def group(self, id: str) -> Iterator[str]:
+        """Draw the elements added in a block in one group of the drawing.
+
+        The elements of the plot of one group are drawn in one
+        `<g class="sbmlsim-group" data-element="<id>">` of the SVG (since
+        0.55.0), at the place of the first of them in the drawing order and
+        the others right after it in their order, e.g. the outline, the fill
+        and the label of a part of a drawing as one region a page opens
+        (sbmlsim-web takes the `data-element` of a drawing as a key of a
+        region). A group may be entered again to add further elements; its
+        elements keep their ids, legends and picks.
+
+            with plot.group("pump"):
+                plot.polygon([ring], id="pump-shape", color="currentColor")
+                plot.text(x, y, "pump", id="pump-label", color="currentColor")
+
+        Args:
+            id: the id of the group, the `data-element` of its group in the
+                SVG: no id of an element of the chart, and the group of one
+                plot only.
+
+        Yields:
+            The id of the group.
+
+        Raises:
+            ValueError: for an empty id, a group of another plot, a group in
+                a group and an element drawn unclipped (`clip=False`), which
+                is drawn after the panel, outside of every group.
+        """
+        if not isinstance(id, str) or not id:
+            raise ValueError(
+                f"The id of a group is a text which is not empty, not {id!r}."
+            )
+        if self._group is not None:
+            raise ValueError(
+                f"The group '{id}' is added in the group '{self._group}'; groups do not nest."
+            )
+        if id in self.chart._element_ids:
+            raise ValueError(f"The group '{id}' is the id of an element of the chart.")
+        owner = self.chart._groups.setdefault(id, self.id)
+        if owner != self.id:
+            raise ValueError(
+                f"The group '{id}' is a group of the plot '{owner}' already."
+            )
+        self._group = id
+        try:
+            yield id
+        finally:
+            self._group = None
 
     def curve(
         self,
@@ -2811,6 +2872,7 @@ class Chart:
         row_titles: Sequence[str] | None = None,
         dpi: float | None = None,
         thinning: float | None = THIN_TOLERANCE,
+        drawing: bool = False,
     ) -> None:
         """Create a chart.
 
@@ -2865,6 +2927,14 @@ class Chart:
                 are thinned with in the spec, the SVG and the PNG, a share of
                 the span of the axes (`sbmlsim_core.chart.thinning`); `None` keeps
                 every point.
+            drawing: whether the chart is a drawing (since 0.55.0): no paper,
+                a transparent background, and cropped to the panels of its
+                plots, which span the `width` and `height` where the room
+                around them does not depend on their size, e.g. a plot whose
+                axes draw nothing (`ChartAxis(label_visible=False,
+                ticks_visible=False, line_visible=False)` with `min` 0 and
+                `max` the length in pixels, one unit one pixel). The title and
+                what else lies outside of the panels is cut off.
         """
         self.width = float(width)
         self.height = float(height)
@@ -2883,8 +2953,11 @@ class Chart:
         self.row_titles = None if row_titles is None else [str(t) for t in row_titles]
         self.dpi = None if dpi is None else float(dpi)
         self.thinning = None if thinning is None else _thinning(thinning)
+        self.drawing = bool(drawing)
         self.plots: list[ChartPlot] = []
         self._element_ids: set[str] = set()
+        # the plot of every group of elements, see `ChartPlot.group`
+        self._groups: dict[str, str] = {}
         self._created = 0
 
     def plot(
@@ -3057,11 +3130,13 @@ class Chart:
         """
         if id is None:
             n = self._created
-            while f"e{n}" in self._element_ids:
+            while f"e{n}" in self._element_ids or f"e{n}" in self._groups:
                 n += 1
             id = f"e{n}"
         elif id in self._element_ids:
             raise ValueError(f"The chart has an element of the id '{id}' already.")
+        elif id in self._groups:
+            raise ValueError(f"The chart has a group of the id '{id}' already.")
         self._element_ids.add(id)
         self._created += 1
         return id
@@ -3103,6 +3178,8 @@ class Chart:
             spec["legends"] = self.legends
         if self.row_titles is not None:
             spec["row_titles"] = self.row_titles
+        if self.drawing:
+            spec["drawing"] = True
         spec["plots"] = [plot.spec() for plot in self.plots]
         return spec
 

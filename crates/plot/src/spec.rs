@@ -88,6 +88,13 @@ pub struct Figure {
     /// `subfig.suptitle`), in the size and weight of the plot titles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row_titles: Option<Vec<String>>,
+    /// Whether the figure is a drawing (since 0.55.0): it has no paper, its background is
+    /// transparent, and it is cropped to the panels of its plots, laid out so that they span
+    /// its `width` and `height` where the room around them does not depend on their size,
+    /// e.g. a plot whose axes draw nothing. A schematic, a technical drawing or a map is drawn
+    /// so, one unit of its axes one pixel, and placed on a page of any colour.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub drawing: bool,
     /// The plots.
     pub plots: Vec<Plot>,
 }
@@ -823,6 +830,11 @@ pub struct Element {
     /// in their order on a tie (the elements of the left axis before those of the right one);
     /// 0 by default.
     pub z: Option<f64>,
+    /// The group of the element (since 0.55.0): the elements of a plot with the same group are
+    /// drawn in one `<g class="sbmlsim-group" data-element="<group>">`, at the place of the
+    /// first of them in the drawing order and the others right after it in their order, e.g.
+    /// the outline, the fill and the label of a part of a drawing as one region a page opens.
+    pub group: Option<String>,
     /// What it draws.
     pub kind: ElementKind,
 }
@@ -856,9 +868,11 @@ struct Common {
     clip: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     z: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
 }
 
-const COMMON_KEYS: [&str; 8] = [
+const COMMON_KEYS: [&str; 9] = [
     "id",
     "label",
     "legend",
@@ -867,6 +881,7 @@ const COMMON_KEYS: [&str; 8] = [
     "coordinates",
     "clip",
     "z",
+    "group",
 ];
 
 /// The fields of the kinds of an element besides the common ones, `None` for an unknown kind.
@@ -1174,6 +1189,7 @@ impl<'de> Deserialize<'de> for Element {
             coordinates: c.coordinates,
             clip: c.clip,
             z: c.z,
+            group: c.group,
             kind,
         })
     }
@@ -1190,6 +1206,7 @@ impl Serialize for Element {
             coordinates: self.coordinates,
             clip: self.clip,
             z: self.z,
+            group: self.group.clone(),
         };
         let mut map = match serde_json::to_value(common).map_err(S::Error::custom)? {
             serde_json::Value::Object(m) => m,
@@ -2272,12 +2289,16 @@ fn same_len(path: &str, name: &str, n: usize, reference: &str, m: usize) -> Resu
     Ok(())
 }
 
+/// Checks a colour of the spec: `#rrggbb`, or `currentColor` (since 0.55.0), the colour of the
+/// text of the page the SVG is placed in.
 fn check_color(path: String, color: &Option<String>) -> Result<(), SpecError> {
     if let Some(c) = color {
-        let ok =
-            c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit());
+        let ok = crate::colors::is_hex_color(c) || c == crate::colors::CURRENT_COLOR;
         if !ok {
-            return err(path, format!("color `{c}` is not of the form #rrggbb"));
+            return err(
+                path,
+                format!("color `{c}` is not of the form #rrggbb or currentColor"),
+            );
         }
     }
     Ok(())
@@ -3207,6 +3228,8 @@ pub(crate) fn validate(f: &Figure) -> Result<(), SpecError> {
     let mut plot_ids = HashSet::new();
     // the id of an element names its group in the drawing, so it is unique in the figure
     let mut ids = HashSet::new();
+    // the groups of elements (since 0.55.0): the plot of each and the path of its first element
+    let mut groups: BTreeMap<&str, (usize, String)> = BTreeMap::new();
     for (i, p) in f.plots.iter().enumerate() {
         let pp = format!("plots[{i}]");
         if !plot_ids.insert(p.id.as_str()) {
@@ -3450,6 +3473,31 @@ pub(crate) fn validate(f: &Figure) -> Result<(), SpecError> {
                     "only a curve, a polygon, a text and an arrow are drawn unclipped",
                 );
             }
+            if let Some(g) = &e.group {
+                if g.is_empty() {
+                    return err(format!("{ep}.group"), "must not be empty");
+                }
+                // the part of an element drawn unclipped is drawn after the panel, outside of
+                // every group
+                if !e.clip {
+                    return err(
+                        format!("{ep}.group"),
+                        "an element drawn unclipped is in no group",
+                    );
+                }
+                match groups.get(g.as_str()) {
+                    Some((plot, _)) if *plot != i => {
+                        return err(
+                            format!("{ep}.group"),
+                            format!("group `{g}` is in plot `{}` already", f.plots[*plot].id),
+                        );
+                    }
+                    Some(_) => {}
+                    None => {
+                        groups.insert(g.as_str(), (i, ep.clone()));
+                    }
+                }
+            }
         }
         if let Some(swatches) = &p.legend_swatches {
             for (group, style) in swatches {
@@ -3459,6 +3507,15 @@ pub(crate) fn validate(f: &Figure) -> Result<(), SpecError> {
                 }
                 check_style(&sp, style)?;
             }
+        }
+    }
+    // a group is named in the drawing by its `data-element`, which no element has
+    for (g, (_, ep)) in &groups {
+        if ids.contains(g) {
+            return err(
+                format!("{ep}.group"),
+                format!("group `{g}` is the id of an element of the figure"),
+            );
         }
     }
     Ok(())

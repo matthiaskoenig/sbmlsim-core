@@ -513,8 +513,111 @@ pub(crate) fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-/// Lays a figure out.
+/// The layouts a drawing is laid out again at most to bring its panels to the size of the
+/// spec (since 0.55.0): one is enough where the room around the panels does not depend on
+/// their size.
+const DRAWING_PASSES: usize = 4;
+
+/// Lays a figure out: a drawing (since 0.55.0) cropped to its panels, see [`drawing_plan`].
 pub(crate) fn plan(figure: &Figure) -> Plan {
+    if figure.drawing {
+        drawing_plan(figure)
+    } else {
+        plan_figure(figure)
+    }
+}
+
+/// The union of the panels of a layout, `None` without plots.
+fn panels(layout: &Layout) -> Option<Rect> {
+    let mut rects = layout.plots.iter().map(|p| p.rect);
+    let first = rects.next()?;
+    let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.right(), first.bottom());
+    for r in rects {
+        x0 = x0.min(r.x);
+        y0 = y0.min(r.y);
+        x1 = x1.max(r.right());
+        y1 = y1.max(r.bottom());
+    }
+    Some(Rect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    })
+}
+
+/// Lays a drawing out (since 0.55.0): the figure laid out at a size whose panels span the
+/// `width` and `height` of the spec, the size of the spec grown by the room around the panels
+/// (again, at most [`DRAWING_PASSES`] layouts, while the room changes with the size), and then
+/// cropped to the union of its panels: every box moved by the corner of that union, which
+/// becomes the corner of the figure, and the figure as large as the union. What lies outside of
+/// the panels (the axes, the titles, a legend outside) is outside of the figure.
+fn drawing_plan(figure: &Figure) -> Plan {
+    let mut plan = plan_figure(figure);
+    let mut sized: Option<Figure> = None;
+    for _ in 0..DRAWING_PASSES {
+        let Some(union) = panels(&plan.layout) else {
+            break;
+        };
+        let (dw, dh) = (figure.width - union.width, figure.height - union.height);
+        if dw.abs() < 0.005 && dh.abs() < 0.005 {
+            break;
+        }
+        let next = sized.get_or_insert_with(|| figure.clone());
+        let (w, h) = (next.width + dw, next.height + dh);
+        if !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) {
+            break;
+        }
+        next.width = w;
+        next.height = h;
+        plan = plan_figure(next);
+    }
+    if let Some(union) = panels(&plan.layout) {
+        crop(&mut plan, union);
+    }
+    plan
+}
+
+/// Moves every box of a plan by the corner of `to`, which becomes the corner of the figure, and
+/// gives the figure the size of `to`.
+fn crop(plan: &mut Plan, to: Rect) {
+    let (dx, dy) = (to.x, to.y);
+    let moved = |r: &mut Rect| {
+        r.x -= dx;
+        r.y -= dy;
+    };
+    let lay = &mut plan.layout;
+    lay.width = to.width;
+    lay.height = to.height;
+    for p in &mut lay.plots {
+        moved(&mut p.rect);
+    }
+    for l in &mut lay.legends {
+        moved(&mut l.rect);
+        for e in &mut l.entries {
+            moved(&mut e.rect);
+        }
+    }
+    if let Some(t) = &mut lay.title {
+        moved(t);
+    }
+    for (_, _, r) in &mut plan.row_bars {
+        moved(r);
+    }
+    for (r, _) in &mut plan.row_titles {
+        moved(r);
+    }
+    // a nested `<svg>` starts where it is written, see `round2`: a canvas of a corner which is
+    // no number of two decimals moves its panel by less than half of a hundredth of a pixel
+    for c in &mut plan.canvases {
+        moved(c);
+        c.x = round2(c.x);
+        c.y = round2(c.y);
+    }
+}
+
+/// Lays a figure out at the size of its spec.
+fn plan_figure(figure: &Figure) -> Plan {
     let fonts = &figure.fonts;
     let prepare_all = |sizes: &[(f64, f64)]| -> Vec<Prepared> {
         figure
