@@ -1,5 +1,5 @@
 {
-  "contract": "panelbundle/2",
+  "contract": "panelbundle/3",
   "model": "toy",
   "title": "Toy model",
   "sbmlsim": "0.24.1.dev0",
@@ -237,6 +237,8 @@
               0.4166666666666667,
               0.5
             ],
+            "x_shift": 0.0,
+            "steady_state": null,
             "units": {
               "x": "hr",
               "B": "mmol"
@@ -429,6 +431,8 @@
               0.4166666666666667,
               0.5
             ],
+            "x_shift": 0.0,
+            "steady_state": null,
             "units": {
               "x": "hr",
               "[A]": "\u00b5M"
@@ -698,6 +702,8 @@
               0.4166666666666667,
               0.5
             ],
+            "x_shift": 0.0,
+            "steady_state": null,
             "units": {
               "x": "hr",
               "B": "mmol"
@@ -861,6 +867,8 @@
               0.4166666666666667,
               0.5
             ],
+            "x_shift": 0.0,
+            "steady_state": null,
             "units": {
               "x": "hr",
               "[A]": "\u00b5M"

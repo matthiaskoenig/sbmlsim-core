@@ -132,12 +132,13 @@ test("the recipe carries the forms of the protocols and the conversion of the re
 test("the forms, the protocols and the conversions answer what the service answers", async () => {
   // the answers of `POST .../simulate` of sbmlsim to these requests on the model of the bundle
   // (`fixtures/protocols-bundle/service-answers.json`, recorded with `fastapi.testclient` from
-  // `examples.panels.protocols:PROJECT`): the service folds a formula with the state the engine of
-  // the python bindings integrated to the change and the page evaluates its form in
-  // `engine.wasm` from the same state, so the curves are compared by their bits
+  // `examples.panels.protocols:PROJECT` by `scripts/panel_fixture.py` of sbmlsim): the service
+  // folds a formula with the state the engine of the python bindings integrated to the change and
+  // the page evaluates its form in `engine.wasm` from the same state, so the curves are compared by
+  // their bits
   const recorded = JSON.parse(readFileSync(path.join(path.dirname(protocolsBundle()), "service-answers.json"), "utf8"));
   for (const [key, served] of Object.entries(recorded)) {
-    const route = key.split("/").slice(0, 2).join("/");
+    const route = served.route.replace(/\/simulate$/, "");
     const { status, body } = await run(route, served.request);
     assert.equal(status, 200, key);
     if (served.elements !== undefined) {
@@ -196,7 +197,7 @@ test("formula changes at the events of a model answer what the service answers",
   try {
     const recorded = JSON.parse(readFileSync(path.join(path.dirname(file), "service-answers.json"), "utf8"));
     for (const [key, served] of Object.entries(recorded)) {
-      const response = await events("local:events/api/models/events/panels/events/simulate", {
+      const response = await events(`local:events/api/models/events/${served.route}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(served.request),

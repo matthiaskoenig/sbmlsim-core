@@ -172,6 +172,16 @@ export async function fileFetch(url) {
   }
 }
 
+// The bundles of the panel endpoint (`fixtures/*-bundle`, `panelbundle/3`). `events-bundle`,
+// `lobule-bundle`, `protocols-bundle` and `equilibrium-bundle` are written by
+// `scripts/panel_fixture.py` of sbmlsim from the declarations of `tests/data/panel_fixtures/` there
+// (the project each exports and the requests whose answers of the service go into
+// `service-answers.json`, keyed by `<route> <canonical body>`, each with its `route` and `request`),
+// a directory replaced as a whole when sbmlsim changes (Testing in `docs/development.md` of
+// sbmlsim). `panel-bundle` is kept by hand: the bundle of sbmlsim 0.24 with its variants, derived
+// targets and uncertainty, which no project of sbmlsim writes and whose answers the tests compute
+// on the main thread, brought to each contract by hand.
+
 /** The key of the model of the panel bundle of the tests. */
 export const PANEL_MODEL = "default-5d1a3c9e0f27";
 
@@ -198,9 +208,9 @@ let lobuleBundlePath = null;
 
 /**
  * The bundle of the map panel and the live figure of the toy lobule of sbmlsim
- * (`fixtures/lobule-bundle`, `python -m sbmlsim.serve --model lobule=examples.panels.lobule:PROJECT
- * --export`), copied into a temporary directory with its model compiled by the command line;
- * gives the path of its `bundle.json`.
+ * (`fixtures/lobule-bundle`, written by `scripts/panel_fixture.py` of sbmlsim from
+ * `examples.panels.lobule:PROJECT`, with the answers of the service in `service-answers.json`),
+ * copied into a temporary directory with its model compiled by the command line; gives the path of its `bundle.json`.
  */
 export function lobuleBundle() {
   if (lobuleBundlePath) return lobuleBundlePath;
@@ -216,7 +226,7 @@ let protocolsBundlePath = null;
 
 /**
  * The bundle of the medium changes of the toy lobule of sbmlsim (`fixtures/protocols-bundle`,
- * `python -m sbmlsim.serve --model protocols=examples.panels.protocols:PROJECT --export`, with the
+ * written by `scripts/panel_fixture.py` of sbmlsim from `examples.panels.protocols:PROJECT`, with the
  * answers of the service to the requests of its test in `service-answers.json`), copied into a
  * temporary directory with its model compiled by the command line; gives the path of its
  * `bundle.json`.
@@ -235,7 +245,8 @@ let eventsBundlePath = null;
 
 /**
  * The bundle of the formula changes of a model with events of sbmlsim
- * (`fixtures/events-bundle`, the panel of `tests/serve/events_toy.py` of sbmlsim, with the answers
+ * (`fixtures/events-bundle`, the panel of `tests/serve/events_toy.py` of sbmlsim written by its
+ * `scripts/panel_fixture.py`, with the answers
  * of the service in `service-answers.json`), copied into a temporary directory with its model
  * compiled by the command line; gives the path of its `bundle.json`.
  */
@@ -247,6 +258,25 @@ export function eventsBundle() {
   runCli(["compile", path.join(model, "model.xml"), "-o", model]);
   eventsBundlePath = path.join(dir, "bundle.json");
   return eventsBundlePath;
+}
+
+let equilibriumBundlePath = null;
+
+/**
+ * The bundle of the equilibrated toy of sbmlsim (`fixtures/equilibrium-bundle`, written by
+ * `scripts/panel_fixture.py` of sbmlsim from `examples.panels.equilibrium:PROJECT`, with the
+ * answers of the service in `service-answers.json`): runs which start from the steady state of the
+ * condition the knobs set and whose time is shifted, copied into a temporary directory with its
+ * model compiled by the command line; gives the path of its `bundle.json`.
+ */
+export function equilibriumBundle() {
+  if (equilibriumBundlePath) return equilibriumBundlePath;
+  const dir = tempDir("sbmlsim-core-equilibrium-bundle-");
+  cpSync(path.join(ROOT, "js", "test", "fixtures", "equilibrium-bundle"), dir, { recursive: true });
+  const model = path.join(dir, "models", "toy");
+  runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+  equilibriumBundlePath = path.join(dir, "bundle.json");
+  return equilibriumBundlePath;
 }
 
 /** The `file:` URLs of `engine.wasm` and `mathlib.wasm` of the command line. */
