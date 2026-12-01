@@ -190,8 +190,9 @@ impl Fold {
         if self.guard.is_some() {
             match &output.root_guard {
                 Some(guard) => self.guard = Some(guard.clone()),
-                // an engine which reports no state of the guard (before sbmlsim-core 0.53.0)
-                // cannot continue it: the fold is no chain, its plan from the start
+                // a host which drops the state of the guard (an older engine refuses the field
+                // instead, which fails the point) cannot continue it: the fold is no chain, its
+                // plan from the start, its later segments resume as before the chain
                 None => {
                     self.guard = None;
                     self.chain = false;

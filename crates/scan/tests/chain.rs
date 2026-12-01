@@ -665,3 +665,51 @@ fn a_model_with_events_is_no_chain() {
     );
     assert_eq!(last.changes.len(), 1);
 }
+
+#[test]
+fn a_host_which_drops_the_guard_ends_the_chain() {
+    // a host which does not tell the planner the state of the guard (an engine before
+    // sbmlsim-core 0.53.0 refuses the field instead): the fold is no chain, its plan from the
+    // start, and the result is the one from the start
+    let sbml = piecewise(4.0);
+    let model = compile(&sbml);
+    let simulation = simulation(6.0, r#""times": null, "steps": 12"#, FORMULAS, "null");
+    let mut scan = Scan::open(
+        request("fold_nonlinear", &scan(&simulation, &[]), &[]),
+        model.description.clone(),
+    )
+    .unwrap();
+    let runtime = sbmlsim_host::Runtime::embedded().unwrap();
+    let mut instance = runtime
+        .load(&model.wasm, &model.description)
+        .unwrap()
+        .instantiate()
+        .unwrap();
+    let mut rounds = Vec::new();
+    loop {
+        match scan.ask() {
+            Ask::Simulate { requests, .. } => {
+                let answers = requests
+                    .iter()
+                    .map(|r| {
+                        let mut output = instance.simulate(r).map_err(PointError::from)?;
+                        output.root_guard = None;
+                        Ok(output)
+                    })
+                    .collect();
+                rounds.push(requests);
+                scan.tell(answers).unwrap();
+            }
+            Ask::Observe(_) => panic!("no observable is asked"),
+            Ask::Done => break,
+        }
+    }
+    let result = scan.result().unwrap();
+    assert!(
+        rounds[0][0].root_guard.is_some(),
+        "the chain starts with the guard"
+    );
+    assert_eq!(last_start(&rounds), 0.0, "the plan from the start");
+    let (_, expected) = run(&compile(&twin(&sbml)), &simulation);
+    assert_same("a host which drops the guard", &result, &expected);
+}

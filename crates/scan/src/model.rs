@@ -308,12 +308,15 @@ impl ModelInfo {
 /// no event, no delay, no algebraic rule and no driven species: the triggers of the events and
 /// their pending executions, the history of a delay, the consistent initialization of an
 /// algebraic unknown and the reference time of the paths of a driven species are no values a
-/// change sets, so a model with any of them never resumes. The guard of the engine against roots
-/// of discontinuities which chatter (the time of the last root it applied, the stops close to
-/// each other) is carried across the requests of a chain by the field `root_guard` of
-/// `simulation/1`, so a model with discontinuities of its math resumes exactly. Neither does a model with an initial assignment of a value the targets do not set
-/// (a species reference), which the initialization of the resumed request evaluates again at
-/// its start. The state is handed over as the values the engine stores, see `stored_target`.
+/// change sets, so a model with any of them never resumes. Neither does a model with an initial
+/// assignment of a value the targets do not set (a species reference), which the initialization
+/// of the resumed request evaluates again at its start. The state is handed over as the values
+/// the engine stores, see `stored_target`.
+///
+/// The guard of the engine against roots of discontinuities which chatter (the time of the last
+/// root it applied, the stops close to each other) persists across a change as well; the
+/// requests of a chain carry it (the field `root_guard` of `simulation/1`), so a model with
+/// discontinuities of its math resumes exactly.
 fn resumes_exactly(description: &ModelDescription, selections: &HashSet<String>) -> bool {
     let Some(targets) = resume_targets(description, selections) else {
         return false;
