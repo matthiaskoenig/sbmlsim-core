@@ -111,7 +111,8 @@
 // none of its values, `null` of a knob which is not optional, a value outside the bounds of a range
 // knob or none of the choices of a choice knob: a 422), and a declaration of another contract, of
 // more patients than `MAX_DRAWS` or of more simulations than `MAX_POPULATION_SIMULATIONS` (its
-// patients times the values of its scan) is a bundle sbmlsim does not write, a 500. One request
+// patients times the values of its scan) is a bundle sbmlsim does not write, a 500, as is a run
+// without the flag of an optional knob or with a curve not in the units of the model. One request
 // runs at most `MAX_DRAWS` simulations, which wait for the slots of the pool as the points of a
 // panel do and are dropped when the request aborts.
 //
@@ -2110,7 +2111,11 @@ export function createPanelEndpoint(options) {
     // the pre-initialization of every patient: the one of the run, the targets and parameters of
     // the knobs, the flags of the optional knobs and the scores of the patient, sorted by id
     const base = new Map(preinitOf(run, knobs, numbers, `the population ${id}`));
-    for (const [knob, parameter] of Object.entries(run.known ?? {})) {
+    const flags = run.known ?? {};
+    for (const knob of Object.keys(known)) {
+      if (!Object.hasOwn(flags, knob)) throw new Error(`the run of the population ${id} has no flag of its optional knob ${knob}`);
+    }
+    for (const [knob, parameter] of Object.entries(flags)) {
       if (typeof known[knob] !== "number") throw new Error(`the run of the population ${id} flags ${knob}, which is no optional knob`);
       base.set(parameter, known[knob]);
     }
@@ -2143,10 +2148,14 @@ export function createPanelEndpoint(options) {
       if (rows.length !== times.length) throw new Error(`the run of the population ${id} has ${rows.length} rows, its times ${times.length}`);
       const width = result.columns.length;
       const curves = {};
+      // the curves of a population are its selections in the units of the model
       for (const [curve, spec] of Object.entries(run.curves ?? {})) {
+        if (spec.factor !== 1 || (spec.conversion ?? null) !== null) {
+          throw new Error(`the curve ${curve} of the population ${id} is converted, not in the units of the model`);
+        }
         const column = result.columns.indexOf(spec.selection);
         if (column < 0) throw new Error(`the model ${run.model} does not select ${spec.selection}`);
-        curves[curve] = rows.map((r) => curveValue(spec, result.values[r * width + column]));
+        curves[curve] = rows.map((r) => result.values[r * width + column]);
       }
       const drawn = {};
       for (const [name, curve] of Object.entries(run.draws)) {
@@ -2224,7 +2233,8 @@ export function createPanelEndpoint(options) {
           answer = await runners[target.name](data, pool, target.model, target.panel, body, signal);
         } catch (error) {
           if (error instanceof HttpError || error === signal?.reason) throw error;
-          throw new HttpError(500, `The panel '${target.panel}' of the model '${target.model}' did not run: ${error.message}`);
+          const what = { simulate: "panel", mapSimulate: "map panel", figureSimulate: "live figure", populationSimulate: "population panel" }[target.name];
+          throw new HttpError(500, `The ${what} '${target.panel}' of the model '${target.model}' did not run: ${error.message}`);
         }
         return json(200, answer);
       }

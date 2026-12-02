@@ -274,16 +274,41 @@ test("every population answers what the service answers", async () => {
 });
 
 test("the rows of a change of a population are the ones of the service", async () => {
-  // the bolus at 5 min of the state redose 1: at(C, 5) reads the row after the change, and the
-  // state before it is the same row less the bolus; a run of redose 0 has the row of 5 min twice
-  for (const [values, bolus] of [[{}, 5], [{ redose: 0 }, 0]]) {
-    const { status, body } = await simulate("redose", { values, scan: 0.8 });
-    assert.equal(status, 200, body.detail);
-    body.scalars.c5.forEach((c5, k) => assert.equal(c5 - bolus, body.scalars.before[k]));
-  }
+  // the bolus `C + 5` at 5 min belongs to the state redose 1: its run has two rows of 5 min, the
+  // state before the bolus and after it, which is the one before plus 5, and at(C, 5) reads the row
+  // after it; a run of redose 0 has one row of 5 min, which the endpoint reads as its two rows
   const run = runOf("redose");
   assert.deepStrictEqual(run.changes, [[10, "kup", 0.15]]);
   assert.deepStrictEqual(run.forms.map((form) => [form.time, form.at]), [[5, { redose: 1 }]]);
+  const { pool, results } = await testPool();
+  const on = create({ pool });
+  for (const [values, bolus] of [[{}, 5], [{ redose: 0 }, 0]]) {
+    results.length = 0;
+    const { status, body } = await simulate("redose", { values, scan: 0.8 }, { on });
+    assert.equal(status, 200, body.detail);
+    assert.equal(results.length, 8);
+    for (const { request, result } of results) {
+      const k = patientOf("redose", request);
+      const width = result.columns.length;
+      const column = result.columns.indexOf("C");
+      const rows = [];
+      for (let r = 0; r < result.nRows; r += 1) if (result.values[r * width] === 5) rows.push(r);
+      const at = (r) => result.values[r * width + column];
+      const c5 = body.scalars.c5[k];
+      if (bolus === 0) {
+        assert.equal(rows.length, 1, `patient ${k}`);
+        assert.ok(Object.is(c5, at(rows[0])), `patient ${k}`);
+        continue;
+      }
+      assert.equal(rows.length, 2, `patient ${k}`);
+      const [before, after] = rows.map(at);
+      // the engine evaluates the form `5 + 1 * C` from the state just before the change
+      assert.ok(Object.is(after, 5 + 1 * before), `patient ${k}: ${after} after ${before}`);
+      assert.ok(Object.is(c5, after), `patient ${k}: ${c5} is not the row after the bolus ${after}`);
+      // the row before the bolus is another value, so a read of it fails this test
+      assert.ok(!Object.is(c5, before), `patient ${k}`);
+    }
+  }
 });
 
 test("null and a left out optional knob are both unknown", async () => {
@@ -370,27 +395,56 @@ test("a declaration of another contract or over the limit of simulations is a br
   const run = await simulate("risk", { scan: 0.5 }, { on: other });
   assert.equal(run.status, 500);
   assert.equal(errors.length, 2);
-  const large = changed((copy) => {
-    const { declaration } = copy.answers[""].populations.risk;
-    declaration.population.n = 256;
-    declaration.scan.values = Array.from({ length: 17 }, (_, k) => 0.1 + k / 40);
-    declaration.scan.values[16] = 0.5;
-  });
+  const large = changed(
+    (copy) => {
+      const { declaration } = copy.answers[""].populations.risk;
+      declaration.population.n = 256;
+      declaration.scan.values = Array.from({ length: 17 }, (_, k) => 0.1 + k / 40);
+      declaration.scan.values[16] = 0.5;
+    },
+    { onError: null },
+  );
   const over = await simulate("risk", { scan: 0.5 }, { on: large });
   assert.equal(over.status, 500);
   assert.match(over.body.detail, /256 patients over 17 values of its scan, 4352 simulations, more than 4096/);
-  const many = changed((copy) => {
-    copy.answers[""].populations.risk.declaration.population.n = 2000;
-  });
+  const many = changed(
+    (copy) => {
+      copy.answers[""].populations.risk.declaration.population.n = 2000;
+    },
+    { onError: null },
+  );
   const patients = await simulate("risk", { scan: 0.5 }, { on: many });
   assert.equal(patients.status, 500);
   assert.match(patients.body.detail, /declares 2000 patients, not 1 to 256/);
-  const drawn = changed((copy) => {
-    copy.answers[""].populations.risk.run.scores.values.pop();
-  });
+  const drawn = changed(
+    (copy) => {
+      copy.answers[""].populations.risk.run.scores.values.pop();
+    },
+    { onError: null },
+  );
   const short = await simulate("risk", { scan: 0.5 }, { on: drawn });
   assert.equal(short.status, 500);
   assert.match(short.body.detail, /15 rows of scores, not the 16 patients/);
+  assert.match(short.body.detail, /^The population panel 'risk' of the model 'population' did not run/);
+  // an optional knob without its flag, and a curve which is not in the units of the model
+  const unflagged = changed(
+    (copy) => {
+      copy.answers[""].populations.risk.run.known = {};
+    },
+    { onError: null },
+  );
+  const flag = await simulate("risk", { scan: 0.5 }, { on: unflagged });
+  assert.equal(flag.status, 500);
+  assert.match(flag.body.detail, /has no flag of its optional knob liver_volume/);
+  const converted = changed(
+    (copy) => {
+      copy.answers[""].populations.risk.run.curves.C.factor = 1000;
+    },
+    { onError: null },
+  );
+  const curve = await simulate("risk", { scan: 0.5 }, { on: converted });
+  assert.equal(curve.status, 500);
+  assert.match(curve.body.detail, /the curve C of the population risk is converted/);
 });
 
 test("an aborted request rejects with its reason and frees its queue", async () => {
@@ -420,9 +474,12 @@ test("an aborted request rejects with its reason and frees its queue", async () 
 });
 
 test("a bundle of panelbundle/4 is refused", async () => {
-  const old = changed((copy) => {
-    copy.contract = "panelbundle/4";
-  });
+  const old = changed(
+    (copy) => {
+      copy.contract = "panelbundle/4";
+    },
+    { onError: null },
+  );
   const { status, body } = await simulate("risk", { scan: 0.5 }, { on: old });
   assert.equal(status, 500);
   assert.match(body.detail, /of the contract panelbundle\/4, not panelbundle\/5/);
