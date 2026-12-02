@@ -35,6 +35,13 @@
 //! simulation) of the one before it, end the run with [`EngineError::Integration`] and the flag
 //! `CV_TOO_MUCH_WORK`. Such stops all fall within one interval of any output of times of a
 //! practical resolution, where they would exhaust the budget of steps as well.
+//!
+//! Neither bound sees returns of CVODE at a zero which take no step: the budget counts steps,
+//! and the bound of chatter applies to the steps of the integrator only. [`STILL_ROOTS`] returns
+//! in a row at zeros which do not advance the time past the one before them, in every output,
+//! end the run with [`EngineError::Integration`] and [`crate::STALL_FLAG`] (CVODE returned a
+//! zero before the start of its step again at every call, the root finding of a root function
+//! of subnormal values, see the patch of `sbmlsim-csolvers`).
 
 use sbmlsim_abi::IntegratorSettings;
 use sbmlsim_csolvers::ffi::CV_TOO_MUCH_WORK;
@@ -45,6 +52,12 @@ use crate::solver::Integrator;
 /// libroadrunner's count of roots close to the last applied one in one interval: the third
 /// such root is ignored.
 pub const STRIKES: i32 = 3;
+
+/// The returns at zeros in a row which do not advance the time past the one before them, from
+/// which on the root finding is a stall (see the module documentation): CVODE returns a zero
+/// once, after a new start at a zero at most a second time (a first step below the rounding of
+/// the time), and every zero after it lies later.
+pub const STILL_ROOTS: u32 = 100;
 
 /// The guard of the restarts at the roots of the discontinuities and of the steps towards one
 /// output time (see the module documentation).
@@ -76,6 +89,12 @@ pub(crate) struct RootGuard {
     /// the one before them.
     stop_at: f64,
     close_stops: u64,
+    /// The time of the last return at a zero and the returns in a row since then which did not
+    /// advance past it ([`STILL_ROOTS`]); not carried across requests
+    /// ([`RootGuard::state`]), since a stall happens within one request, whose guard counts
+    /// from its start.
+    still_at: f64,
+    still: u32,
 }
 
 impl RootGuard {
@@ -103,6 +122,8 @@ impl RootGuard {
             resolution,
             stop_at: start,
             close_stops: 0,
+            still_at: f64::NEG_INFINITY,
+            still: 0,
         }
     }
 
@@ -194,8 +215,26 @@ impl RootGuard {
     /// whether CVODE starts again for it. A restart at a root far from the last applied one
     /// (where the count starts again) starts the budget of steps again too, so well separated
     /// roots do not share one budget; roots which chatter, within the tolerance of each other,
-    /// do (and so do the executions at them, [`RootGuard::executed`]).
-    pub fn root(&mut self, t: f64, discontinuity: bool, steps: u64) -> bool {
+    /// do (and so do the executions at them, [`RootGuard::executed`]). The [`STILL_ROOTS`]-th
+    /// return in a row which does not advance the time is an error.
+    pub fn root(&mut self, t: f64, discontinuity: bool, steps: u64) -> Result<bool, EngineError> {
+        if t > self.still_at {
+            self.still_at = t;
+            self.still = 0;
+        } else {
+            self.still += 1;
+            if self.still >= STILL_ROOTS {
+                return Err(EngineError::Integration {
+                    flag: crate::STALL_FLAG,
+                    time: t,
+                    message: format!(
+                        "the root finding of the integrator stalled: {STILL_ROOTS} returns at \
+                         zeros of root functions in a row did not advance the time past {}",
+                        self.still_at
+                    ),
+                });
+            }
+        }
         let (applied, far) = if self.count {
             let far = (t - self.last).abs() > self.close;
             self.strikes = if far { STRIKES } else { self.strikes - 1 };
@@ -216,7 +255,7 @@ impl RootGuard {
                 self.start_budget(steps);
             }
         }
-        restart
+        Ok(restart)
     }
 
     /// Sets the steps CVODE may take towards the next output time (the budget less the steps
@@ -264,35 +303,35 @@ mod tests {
         let mut g = guard(true);
         // far from the start: applied; two close ones: applied (strikes 2, 1), the third: not,
         // nor any later close one (the last applied root stays at 1 + 2e-7)
-        assert!(g.root(1.0, true, 0));
-        assert!(g.root(1.0 + 1e-7, true, 0));
-        assert!(g.root(1.0 + 2e-7, true, 0));
-        assert!(!g.root(1.0 + 3e-7, true, 0));
-        assert!(!g.root(1.0 + 1.1e-6, true, 0));
+        assert!(g.root(1.0, true, 0).unwrap());
+        assert!(g.root(1.0 + 1e-7, true, 0).unwrap());
+        assert!(g.root(1.0 + 2e-7, true, 0).unwrap());
+        assert!(!g.root(1.0 + 3e-7, true, 0).unwrap());
+        assert!(!g.root(1.0 + 1.1e-6, true, 0).unwrap());
         // further than the tolerance from the last applied root: the count starts again
-        assert!(g.root(1.0 + 1.3e-6, true, 0));
+        assert!(g.root(1.0 + 1.3e-6, true, 0).unwrap());
         // a new interval starts the count again
-        assert!(g.root(1.0 + 1.4e-6, true, 0));
-        assert!(g.root(1.0 + 1.5e-6, true, 0));
+        assert!(g.root(1.0 + 1.4e-6, true, 0).unwrap());
+        assert!(g.root(1.0 + 1.5e-6, true, 0).unwrap());
         g.interval(0);
-        assert!(g.root(1.0 + 1.6e-6, true, 0));
+        assert!(g.root(1.0 + 1.6e-6, true, 0).unwrap());
         // every return at a root counts, also one of a trigger, which restarts nothing: the
         // next close root is the third
-        assert!(!g.root(1.0 + 1.7e-6, false, 0));
-        assert!(!g.root(1.0 + 1.8e-6, true, 0));
+        assert!(!g.root(1.0 + 1.7e-6, false, 0).unwrap());
+        assert!(!g.root(1.0 + 1.8e-6, true, 0).unwrap());
     }
 
     #[test]
     fn the_steps_of_the_integrator_restart_at_every_root_but_one_at_the_same_time() {
         let mut g = guard(false);
         for k in 0..10 {
-            assert!(g.root(1.0 + f64::from(k) * 1e-9, true, 0));
+            assert!(g.root(1.0 + f64::from(k) * 1e-9, true, 0).unwrap());
         }
         // CVODE returned the zero where it started again
-        assert!(!g.root(1.0 + 9e-9, true, 0));
+        assert!(!g.root(1.0 + 9e-9, true, 0).unwrap());
         let mut g = guard(true);
-        assert!(g.root(2.0, true, 0));
-        assert!(!g.root(2.0, true, 0));
+        assert!(g.root(2.0, true, 0).unwrap());
+        assert!(!g.root(2.0, true, 0).unwrap());
     }
 
     #[test]
@@ -304,21 +343,55 @@ mod tests {
         };
         let mut g = RootGuard::new(0.0, &settings, true, 0, 1e-9);
         // a root far from the start, its execution: the budget starts at 5
-        g.root(1.0, false, 5);
+        g.root(1.0, false, 5).unwrap();
         g.executed(1.0, 5);
         assert_eq!(g.budget_from, Some(5));
         // the next bounce, close to it: no new budget, also for an execution at a stop which is
         // no root
-        g.root(1.0 + 1e-7, false, 8);
+        g.root(1.0 + 1e-7, false, 8).unwrap();
         g.executed(1.0 + 1e-7, 8);
         g.executed(1.0 + 2e-7, 9);
         assert_eq!(g.budget_from, Some(5));
         // far from the last applied root: a new budget
-        g.root(2.0, false, 12);
+        g.root(2.0, false, 12).unwrap();
         g.executed(2.0, 12);
         assert_eq!(g.budget_from, Some(12));
         g.executed(3.0, 13);
         assert_eq!(g.budget_from, Some(13));
+    }
+
+    #[test]
+    fn returns_at_zeros_which_do_not_advance_the_time_are_a_stall() {
+        for times in [true, false] {
+            let mut g = guard(times);
+            // the zero after a new start at it, returned a second time: no stall
+            g.root(1.0, true, 0).unwrap();
+            g.root(1.0, true, 0).unwrap();
+            // a return which advances starts the count again
+            g.root(2.0, false, 1).unwrap();
+            for _ in 1..STILL_ROOTS {
+                g.root(2.0, false, 1).unwrap();
+            }
+            match g.root(2.0, false, 1) {
+                Err(EngineError::Integration {
+                    flag,
+                    time,
+                    message,
+                }) => {
+                    assert_eq!(flag, crate::STALL_FLAG);
+                    assert_eq!(time, 2.0);
+                    assert!(message.contains("stalled"), "{message}");
+                }
+                other => panic!("{other:?}"),
+            }
+            // a return before the last one does not advance either
+            let mut g = guard(times);
+            g.root(3.0, true, 0).unwrap();
+            for _ in 1..STILL_ROOTS {
+                g.root(2.5, false, 0).unwrap();
+            }
+            assert!(g.root(2.5, false, 0).is_err());
+        }
     }
 
     #[test]

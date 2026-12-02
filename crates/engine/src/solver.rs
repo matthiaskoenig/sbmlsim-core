@@ -384,6 +384,10 @@ pub(crate) struct Problem<'a> {
     pub counts: Counts,
     /// The first native callback failure, returned after control leaves C.
     pub callback_error: Option<EngineError>,
+    /// The evaluations of the root functions in the running call of [`Integrator::integrate`]
+    /// since the last one of the right hand side, which every step of the integrator makes (see
+    /// [`MAX_ROOT_EVALUATIONS`]).
+    pub roots_without_step: u64,
 }
 
 impl<'a> Problem<'a> {
@@ -417,6 +421,7 @@ impl<'a> Problem<'a> {
             sensitivity: None,
             counts: Counts::default(),
             callback_error: None,
+            roots_without_step: 0,
         }
     }
 }
@@ -663,6 +668,7 @@ unsafe extern "C" fn rhs(t: sunrealtype, y: N_Vector, ydot: N_Vector, data: *mut
         let problem = problem(data);
         callback(problem, |problem| {
             problem.counts.rhs += 1;
+            problem.roots_without_step = 0;
             let (n, m) = (problem.n, problem.n_model);
             let ydot = values(ydot, n);
             problem
@@ -672,6 +678,39 @@ unsafe extern "C" fn rhs(t: sunrealtype, y: N_Vector, ydot: N_Vector, data: *mut
             0
         })
     }
+}
+
+/// The evaluations of the root functions in one call of [`Integrator::integrate`] without one of
+/// the right hand side, that is without a step of the integrator, from which on the root
+/// finding is a stall.
+///
+/// One call evaluates the root functions without a step to check its output time (`cvRcheck3`
+/// at `tout` inside the last step), to search a zero (`cvRootfind`, `IDARootfind`, the Illinois
+/// method: about 50 evaluations, at most about 1100, the doubling of its weight up to its
+/// overflow) and after a return at a zero (`cvRcheck2`); every call and every step start the
+/// count again, so an output of many times inside one long step (a solution at rest) never
+/// reaches it. 100000 evaluations without a step in one call are no search which ends: they end
+/// the run with [`EngineError::Integration`] and [`crate::STALL_FLAG`] instead of a loop
+/// without end (a root finding which never ended at a root function of subnormal values, see
+/// the patch of `sbmlsim-csolvers`). Returns at a zero which repeat over many calls without a
+/// step are [`crate::STILL_ROOTS`]' to end.
+pub const MAX_ROOT_EVALUATIONS: u64 = 100_000;
+
+/// Counts an evaluation of the root functions at `t` towards [`MAX_ROOT_EVALUATIONS`] (not
+/// towards the statistics, which count the evaluations made).
+fn watch_roots(problem: &mut Problem<'_>, t: f64) -> Result<(), EngineError> {
+    problem.roots_without_step += 1;
+    if problem.roots_without_step > MAX_ROOT_EVALUATIONS {
+        return Err(EngineError::Integration {
+            flag: crate::STALL_FLAG,
+            time: t,
+            message: format!(
+                "the root finding of the integrator stalled at t = {t}: {MAX_ROOT_EVALUATIONS} \
+                 evaluations of the root functions without a step"
+            ),
+        });
+    }
+    Ok(())
 }
 
 unsafe extern "C" fn roots(
@@ -685,6 +724,10 @@ unsafe extern "C" fn roots(
     unsafe {
         let problem = problem(data);
         callback(problem, |problem| {
+            if let Err(error) = watch_roots(problem, t) {
+                problem.callback_error = Some(error);
+                return -1;
+            }
             problem.counts.roots += 1;
             let (n, m) = (problem.n, problem.n_model);
             let g = std::slice::from_raw_parts_mut(g, problem.n_roots);
@@ -2051,6 +2094,8 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
         tout: f64,
         itask: c_int,
     ) -> Result<(f64, c_int), EngineError> {
+        // every call starts the count of the evaluations of the root functions without a step
+        problem.roots_without_step = 0;
         if H::ENABLED {
             return delay::integrate(self, problem, tout, itask);
         }
@@ -2138,6 +2183,54 @@ mod tests {
     }
 
     #[test]
+    fn evaluations_of_the_root_functions_without_a_step_are_a_stall() {
+        let model = crate::model::Decay { k: 0.5 };
+        let desc = model.description();
+        let mut problem = Problem::new(&model, &desc, 1, vec![0.0; desc.parameters.len()], vec![]);
+        for _ in 0..MAX_ROOT_EVALUATIONS {
+            watch_roots(&mut problem, 2.0).unwrap();
+        }
+        // a step evaluates the right hand side, which starts the count again
+        let cvode = Integrator::<false>::new(Config {
+            n_sens: 0,
+            n: 1,
+            method: Method::Adams,
+        })
+        .unwrap();
+        let (y, ydot) = unsafe { (N_VNew_Serial(1, cvode.ctx), N_VNew_Serial(1, cvode.ctx)) };
+        assert_eq!(
+            unsafe {
+                rhs(
+                    2.0,
+                    y,
+                    ydot,
+                    &mut problem as *mut Problem<'_> as *mut c_void,
+                )
+            },
+            0
+        );
+        for _ in 0..MAX_ROOT_EVALUATIONS {
+            watch_roots(&mut problem, 3.0).unwrap();
+        }
+        match watch_roots(&mut problem, 3.0) {
+            Err(EngineError::Integration {
+                flag,
+                time,
+                message,
+            }) => {
+                assert_eq!(flag, crate::STALL_FLAG);
+                assert_eq!(time, 3.0);
+                assert!(message.contains("stalled at t = 3"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+        unsafe {
+            N_VDestroy(y);
+            N_VDestroy(ydot);
+        }
+    }
+
+    #[test]
     fn a_restart_restores_dynamic_limits_even_when_settings_match() {
         let model = crate::model::Decay { k: 0.5 };
         let desc = model.description();
@@ -2183,6 +2276,7 @@ mod tests {
             sensitivity: None,
             counts: Counts::default(),
             callback_error: None,
+            roots_without_step: 0,
         };
         solver.integrate(&mut problem, 1.0, CV_NORMAL).unwrap();
         let counts = solver.current();
@@ -2238,6 +2332,7 @@ mod tests {
             krylov: ptr::null_mut(),
             counts: Counts::default(),
             callback_error: None,
+            roots_without_step: 0,
         };
         let mut out = Vec::new();
         for i in 0..11 {
@@ -2344,6 +2439,7 @@ mod tests {
             krylov: ptr::null_mut(),
             counts: Counts::default(),
             callback_error: None,
+            roots_without_step: 0,
         };
         let mut out = Vec::new();
         for i in 0..4 {
@@ -2415,6 +2511,7 @@ mod tests {
             krylov: ptr::null_mut(),
             counts: Counts::default(),
             callback_error: None,
+            roots_without_step: 0,
         };
         let (mut out, mut steps, mut t) = (Vec::new(), Vec::new(), 0.0);
         for i in 0..11 {
