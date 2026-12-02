@@ -366,6 +366,7 @@ pub(crate) fn colorbar_layout(bar: &ColorBar, fonts: &Fonts, along: f64) -> Colo
         tick_label_color: None,
         tick_weight: None,
         label_size: None,
+        tick_label_room: None,
     };
     let room = if horizontal {
         X_TICK_ROOM

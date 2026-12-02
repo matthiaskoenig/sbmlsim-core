@@ -751,6 +751,16 @@ pub struct Axis {
     /// 0.34.0; e.g. the smaller labels of an inset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_size: Option<f64>,
+    /// The room of the tick labels (since 0.66.0): the width in pixels of a tick label the axis
+    /// keeps room for, whatever tick labels it draws. The axis is laid out as if it had, next
+    /// to its own tick labels, a label of this width on one line at its tick font: the margin
+    /// of its tick labels is never less than such a label takes, rotated by `tick_rotation`,
+    /// also without ticks or with its tick labels or marks hidden, and an x axis reserves half
+    /// of it right of the panel, where its last label reaches. A tick label wider than this
+    /// room is still drawn and grows the margin as before, so the plot area stays at the same
+    /// pixels only while every label fits. Absent, the margin is the one of the tick labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_label_room: Option<f64>,
 }
 
 /// The colours of the tick labels of an axis (since 0.33.0): one for all, or one per tick.
@@ -2544,6 +2554,14 @@ fn check_axis(path: &str, a: &Axis) -> Result<(), SpecError> {
     }
     if a.label_size.is_some_and(|v| !(v > 0.0 && v.is_finite())) {
         return err(format!("{path}.label_size"), "must be positive");
+    }
+    if a.tick_label_room
+        .is_some_and(|v| !(v >= 0.0 && v.is_finite()))
+    {
+        return err(
+            format!("{path}.tick_label_room"),
+            "must be a finite number of pixels, not negative",
+        );
     }
     if let Some(ticks) = &a.ticks {
         if a.scale == AxisScale::Category {

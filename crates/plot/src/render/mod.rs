@@ -211,6 +211,10 @@ fn axis_layout(
     let tick = if bottom { fonts.tick } else { fonts.y_tick() };
     // the weight of the tick labels and the size of the title of the axis (since 0.34.0)
     let (weight, title_size) = (axis.tick_weight_of(fonts), axis.label_size_of(fonts));
+    // the room of the tick labels, a label of its width on one line (since 0.66.0)
+    let room = axis
+        .tick_label_room
+        .map(|w| label_extent(w, tick, angle, bottom));
     let inter = labels
         .iter()
         .map(|(_, l)| {
@@ -221,7 +225,7 @@ fn axis_layout(
                 bottom,
             )
         })
-        .fold(0.0, f64::max);
+        .fold(room.unwrap_or(0.0), f64::max);
     let name = axis_title(axis);
     let title_room = if axis.label_visible && !name.is_empty() {
         TITLE_GAP + title_size + extra_lines(&name, title_size)
@@ -229,8 +233,9 @@ fn axis_layout(
         0.0
     };
     let title_text = (axis.label_visible && !name.is_empty()).then_some(name);
-    // hidden tick labels take no room, hidden tick marks neither (since 0.33.0)
-    let labels_depth = match (axis.marks_visible(), axis.ticks_visible) {
+    // hidden tick labels take no room, hidden tick marks neither (since 0.33.0), unless the
+    // axis keeps the room of its tick labels (since 0.66.0)
+    let labels_depth = match (axis.marks_visible(), axis.ticks_visible || room.is_some()) {
         (_, true) => TICK_LENGTH + TICK_LABEL_PADDING + inter,
         (true, false) => TICK_LENGTH,
         (false, false) => 0.0,
@@ -382,12 +387,17 @@ pub(crate) fn prepare(figure: &Figure, plot: &Plot, panel: (f64, f64)) -> Prepar
         xl.hooks.line_hidden = true;
         yl.hooks.line_hidden = true;
     }
-    // the last tick label of an unrotated x axis reaches half its width past the panel
+    // the last tick label of an unrotated x axis reaches half its width past the panel, and
+    // so does the room of its tick labels (since 0.66.0)
     let overhang = match x_labels.last() {
         Some((_, l)) if x_axis.tick_rotation == 0.0 => {
             label_width(l, fonts.tick, x_axis.tick_weight_of(fonts)) / 2.0
         }
         _ => 0.0,
+    };
+    let overhang = match x_axis.tick_label_room {
+        Some(w) if x_axis.tick_rotation == 0.0 => overhang.max(w / 2.0),
+        _ => overhang,
     };
     let grid = GridLines {
         x: if x_axis.grid {

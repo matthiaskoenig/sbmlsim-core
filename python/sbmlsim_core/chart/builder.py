@@ -219,6 +219,11 @@ class ChartAxis:
             `bold`; `None` for the `tick_weight` of the fonts of the chart.
         label_size: the font size of the label of the axis, e.g. the smaller
             labels of an inset; `None` for the `label` size of the fonts.
+        tick_label_room: the width in pixels of a tick label the axis keeps
+            room for, so the plot area stays at the same pixels whatever tick
+            labels the axis draws, also without ticks or with hidden tick
+            labels; a wider label still grows the margin. `None` for the room
+            of the tick labels the axis draws.
     """
 
     label: str | None = None
@@ -241,6 +246,7 @@ class ChartAxis:
     tick_label_color: str | Sequence[str] | None = None
     tick_weight: Weight | None = None
     label_size: float | None = None
+    tick_label_room: float | None = None
 
     def __post_init__(self) -> None:
         """Keep the categories, the frame and the ticks as tuples.
@@ -386,6 +392,8 @@ class _AxisState:
             spec["tick_weight"] = str(a.tick_weight)
         if a.label_size is not None:
             spec["label_size"] = float(a.label_size)
+        if a.tick_label_room is not None:
+            spec["tick_label_room"] = float(a.tick_label_room)
         return spec
 
 
