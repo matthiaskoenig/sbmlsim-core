@@ -18,6 +18,11 @@
 // `math.*`), then the engine (which imports the memory, the functions of the model as
 // `model.*` and WASI preview1), so every call between them is a call from wasm to wasm.
 //
+// The memory grows to 4 GiB, the whole address space of wasm32. A pointer or a length the
+// engine gives (an export's result, an argument of a WASI function) is an `i32`, which
+// JavaScript reads signed, so this loader reads every one unsigned (`>>> 0`): an address at or
+// above 2 GiB would otherwise be negative.
+//
 // WASI preview1: `fd_write` writes to the console (stdout with `console.log`, stderr with
 // `console.error`, line by line), `proc_exit` throws, `environ_get` and `environ_sizes_get` give
 // an empty environment, `clock_time_get` and `random_get` throw, and so does every other
@@ -43,8 +48,11 @@ export { MAX_STEPPERS, Stepper } from "./stepper.mjs";
 /** The contract of a model description this loader loads. */
 export const MODEL_CONTRACT = "model/2";
 
-/** The most pages of 64 KiB the memory of an instance grows to: 2 GiB, as the wasmtime host. */
-export const MAX_MEMORY_PAGES = 32768;
+/**
+ * The most pages of 64 KiB the memory of an instance grows to: 4 GiB, the whole address space of
+ * wasm32, as the wasmtime host.
+ */
+export const MAX_MEMORY_PAGES = 65536;
 
 /**
  * The custom section of `engine.wasm` with the minimum of the memory it imports and the version
@@ -212,13 +220,13 @@ export function wasiImports(engineModule, getMemory, out) {
       if (fd !== 1 && fd !== 2) return 8; // EBADF
       const memory = view();
       let total = 0;
-      for (let i = 0; i < iovsLen; i += 1) {
-        const ptr = memory.getUint32(iovs + 8 * i, true);
-        const len = memory.getUint32(iovs + 8 * i + 4, true);
+      for (let i = 0; i < iovsLen >>> 0; i += 1) {
+        const ptr = memory.getUint32((iovs >>> 0) + 8 * i, true);
+        const len = memory.getUint32((iovs >>> 0) + 8 * i + 4, true);
         write(fd, new Uint8Array(getMemory().buffer, ptr, len));
         total += len;
       }
-      memory.setUint32(nwritten, total, true);
+      memory.setUint32(nwritten >>> 0, total, true);
       return 0;
     },
     proc_exit(code) {
@@ -232,8 +240,8 @@ export function wasiImports(engineModule, getMemory, out) {
     environ_sizes_get(count, size) {
       calls += 1;
       const memory = view();
-      memory.setUint32(count, 0, true);
-      memory.setUint32(size, 0, true);
+      memory.setUint32(count >>> 0, 0, true);
+      memory.setUint32(size >>> 0, 0, true);
       return 0;
     },
     clock_time_get() {
