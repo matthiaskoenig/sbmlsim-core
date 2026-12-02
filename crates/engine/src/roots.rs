@@ -90,7 +90,9 @@ pub(crate) struct RootGuard {
     stop_at: f64,
     close_stops: u64,
     /// The time of the last return at a zero and the returns in a row since then which did not
-    /// advance past it ([`STILL_ROOTS`]).
+    /// advance past it ([`STILL_ROOTS`]); not carried across requests
+    /// ([`RootGuard::state`]), since a stall happens within one request, whose guard counts
+    /// from its start.
     still_at: f64,
     still: u32,
 }

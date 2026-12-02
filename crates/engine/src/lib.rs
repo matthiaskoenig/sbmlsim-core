@@ -65,7 +65,7 @@
 //!   returned that zero again at every call. Any root finding which still makes no progress
 //!   ends with the flag -1001 (`STALL_FLAG`): [`STILL_ROOTS`] returns at zeros in a row which
 //!   do not advance the time, or [`MAX_ROOT_EVALUATIONS`] evaluations of the root functions
-//!   without a step.
+//!   without a step in one call of the integrator.
 //! - An event with a delay whose trigger a change of the request makes true (also through the
 //!   events the change executes) is skipped, as sbmlsim skips it (`events`): it is not pending,
 //!   assigns nothing, and its trigger is armed, so it executes again only after the trigger

@@ -59,6 +59,7 @@ pub(super) unsafe extern "C" fn roots(
                 projection.workspace.probe = state;
                 return -1;
             }
+            p.counts.roots += 1;
             p.model.roots(
                 t,
                 &state,

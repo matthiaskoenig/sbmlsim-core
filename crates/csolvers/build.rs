@@ -9,6 +9,10 @@
 //! `sundials_config.h` is generated per target into `OUT_DIR`, the configuration CMake writes
 //! with `SUNDIALS_INDEX_SIZE=32` and KLU enabled.
 //!
+//! Every source is the one of the submodules but `cvodes.c` and `ida.c` of SUNDIALS, which are
+//! compiled from a copy in `OUT_DIR` with the secant of their root finding patched
+//! ([`ROOTFIND_PATCH`]).
+//!
 //! The flags of the environment are not used: `cc` appends `CFLAGS` (and `CFLAGS_<target>`,
 //! `TARGET_CFLAGS`, `HOST_CFLAGS`) after the flags of the crate, so a stray `-ffast-math` there
 //! would change the bits of every result, of a distributed `engine.wasm` too. The build script
@@ -164,7 +168,8 @@ const PATCHED_SOURCES: &[(&str, &str)] = &[
 /// ends or returns a root before the start of the step, again at every call of CVODE, without
 /// a step: a simulation which never ends. The replacement takes the ratio
 /// of the root functions first in that case only: of opposite signs, it lies in `[0, 1]`, so the
-/// guess stays in the bracket; every other case keeps the expression and its bits.
+/// guess stays in the bracket (a zero `glo` of the other sign bit, which SUNDIALS also takes for a
+/// change of sign, gives the ratio 1 and the guess `tlo`, which its clamp moves inward); every other case keeps the expression and its bits.
 const ROOTFIND_PATCH: (&str, &str) = (
     "    tmid = @thi -
            (@thi - @tlo) * @ghi[imax] /

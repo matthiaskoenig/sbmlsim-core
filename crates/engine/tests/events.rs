@@ -875,3 +875,27 @@ fn a_root_function_of_subnormal_values_is_located_within_the_step() {
         );
     }
 }
+
+#[test]
+fn an_output_of_many_times_inside_one_step_is_no_stall() {
+    // `y' = 0` with a root function of a discontinuity: the steps grow without bound, and every
+    // call of CVODE for an output time inside the last step evaluates the root functions once
+    // without a step; the bound of the evaluations without a step counts those of one call, so
+    // 200001 output times are no stall
+    let model = EventModel {
+        states: vec![("y", 0.0)],
+        parameters: vec![],
+        rhs: |_, _, _, ydot| ydot[0] = 0.0,
+        events: vec![],
+        discontinuities: vec![|_, y, _| y[0] - 1.0],
+    };
+    let n = 200_001;
+    let times = (0..n)
+        .map(|k| 1000.0 * f64::from(k) / f64::from(n - 1))
+        .collect();
+    let mut req = request(0.0, 1000.0, Output::Times(times), 1);
+    req.settings = IntegratorSettings::default();
+    let result = bounded(move || simulate(&model, &model.description(), &req), 60).unwrap();
+    assert_eq!(result.n_rows, n as usize);
+    assert!(column(&result, "y").iter().all(|y| *y == 0.0));
+}
