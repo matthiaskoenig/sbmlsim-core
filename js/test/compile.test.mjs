@@ -16,6 +16,7 @@ import {
   DECAY_SBML,
   compileSbml,
   compilerWasm,
+  growPast2GiB,
   loaderRuntime,
   readModel,
   request,
@@ -27,6 +28,20 @@ import {
 async function compiler() {
   return createCompiler({ compiler: compilerWasm() });
 }
+
+test("a compiler whose buffers lie above 2 GiB compiles the same model and kernel", async () => {
+  const sbml = readFileSync(CELL_SBML, "utf8");
+  const low = await compiler();
+  const high = await compiler();
+  assert.ok(growPast2GiB(high.exports) < 0, "the buffers lie above 2^31");
+  for (const compile of ["compile", "compileKernel"]) {
+    const expected = low[compile](sbml);
+    const got = high[compile](sbml);
+    assert.deepEqual(Buffer.from(got.wasm), Buffer.from(expected.wasm), compile);
+    assert.deepEqual(got.description, expected.description, compile);
+  }
+  assert.throws(() => high.compile("<sbml/>"), CompileError);
+});
 
 test("a model compiles into the module and the description of the command line", async () => {
   const sbml = readFileSync(DECAY_SBML, "utf8");

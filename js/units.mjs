@@ -82,9 +82,10 @@ class Units {
     if (this.closed) throw new Error("the unit registry is closed");
     const { allocate, deallocate, memory } = this.exports;
     const bytes = new TextEncoder().encode(text);
-    const pointer = bytes.length === 0 ? 0 : allocate(bytes.length);
+    // the addresses of the module are `i32`s, read unsigned: at or above 2 GiB they are negative
+    const pointer = bytes.length === 0 ? 0 : allocate(bytes.length) >>> 0;
     if (pointer !== 0) new Uint8Array(memory.buffer, pointer, bytes.length).set(bytes);
-    const out = allocate(8);
+    const out = allocate(8) >>> 0;
     try {
       const status = this.exports[name](this.handle, pointer, bytes.length, out);
       const [answer, length] = new Uint32Array(memory.buffer, out, 2);

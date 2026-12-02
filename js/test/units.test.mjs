@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { createCompiler } from "../compile.mjs";
 import { UnitError, createUnits } from "../units.mjs";
-import { ROOT, compilerWasm } from "./helpers.mjs";
+import { ROOT, compilerWasm, growPast2GiB } from "./helpers.mjs";
 
 const CORPUS = JSON.parse(readFileSync(path.join(ROOT, "testdata", "units_corpus.json"), "utf8"));
 // the temperatures with an offset of `sbmlsim.units.ureg` (`scripts/units_offset.py`)
@@ -25,6 +25,19 @@ test("every expression of the corpus is the factor and the dimensions of pint", 
     assert.equal(parsed.factor, factor, expression);
     assert.deepEqual(parsed.dimensions, dimensions, expression);
   }
+  units.close();
+});
+
+test("a registry whose buffers lie above 2 GiB gives the same answers", async () => {
+  const compiler = await createCompiler({ compiler: compilerWasm() });
+  assert.ok(growPast2GiB(compiler.exports) < 0, "the buffers lie above 2^31");
+  const units = await createUnits(compiler);
+  for (const { expression, factor_to_root: factor, dimensions } of CORPUS.slice(0, 20)) {
+    assert.deepEqual(units.parse(expression), { factor, dimensions }, expression);
+  }
+  assert.equal(units.factor("l", "ml"), 1000);
+  assert.deepEqual(Array.from(units.convert([1, 2], "hr", "min")), [60, 120]);
+  assert.throws(() => units.parse("no_such_unit_at_all"), UnitError);
   units.close();
 });
 

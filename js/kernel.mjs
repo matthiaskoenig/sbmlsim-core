@@ -26,7 +26,10 @@
 // and its states and writes their targets (`description.assigned_ids`) into its parameters, the
 // values of outputs which are targets of rules after an advance. All three give -1 for invalid
 // arguments (`crates/abi/src/lib.rs` documents the contract). The kernel never grows the memory:
-// the caller sizes it for its points.
+// the caller sizes it for its points. The memory may be of up to 4 GiB, the whole address space
+// of wasm32 (its import has no maximum), and the arrays anywhere in it: an offset at or above
+// 2 GiB is passed as the number it is, which wasm takes as the bits of an `i32` and the kernel
+// reads unsigned.
 //
 // A kernel of driven species (`compiler.compileKernel(sbml, { driven: ["S_ext"] })`) has the same
 // arrays and functions: the drive goes through the parameters. Before an `advance` the caller

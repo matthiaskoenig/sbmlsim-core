@@ -51,7 +51,8 @@ use sbmlsim_abi::{IntegratorSettings, MAX_STEPPERS, ModelDescription};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ImportedModel, OutputBuffer, STATE, engine_error_output, input, install_panic_hook, set_output,
+    ImportedModel, OutputBuffer, STATE, address, engine_error_output, input, install_panic_hook,
+    set_output,
 };
 use crate::{EngineError, Readout, Stepper};
 
@@ -204,15 +205,14 @@ fn insert(stepper: Stepper, reserved: Vec<u8>, held: usize) -> Result<u32, Engin
 ///
 /// `ptr` points to `n` readable aligned `f64` which nothing writes during the call.
 unsafe fn doubles<'a>(ptr: i32, n: i32) -> Result<&'a [f64], EngineError> {
-    if !(0..=i32::MAX / 8).contains(&n)
-        || (n > 0 && (ptr == 0 || !(ptr as usize).is_multiple_of(8)))
+    if !(0..=i32::MAX / 8).contains(&n) || (n > 0 && (ptr == 0 || !address(ptr).is_multiple_of(8)))
     {
         return Err(request("an invalid buffer of values"));
     }
     if n == 0 {
         return Ok(&[]);
     }
-    Ok(unsafe { std::slice::from_raw_parts(ptr as usize as *const f64, n as usize) })
+    Ok(unsafe { std::slice::from_raw_parts(address(ptr) as *const f64, n as usize) })
 }
 
 /// The JSON input at `ptr`, at most [`MAX_INPUT_BYTES`].

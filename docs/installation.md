@@ -54,7 +54,7 @@ cargo build --release -p sbmlsim-cli          # the command line target/release/
 
 ## Requirements of the hosts
 
-`engine.wasm` uses fixed-width SIMD (WebAssembly SIMD, the C solvers are compiled with `-msimd128`). The results do not depend on it, they are the same bits as without, but a host without SIMD cannot instantiate `engine.wasm`. wasmtime, Node and the current browsers (Chrome 91, Firefox 89, Safari 16.4 and later) support it. The memory of an instance grows to at most 2 GiB.
+`engine.wasm` uses fixed-width SIMD (WebAssembly SIMD, the C solvers are compiled with `-msimd128`). The results do not depend on it, they are the same bits as without, but a host without SIMD cannot instantiate `engine.wasm`. wasmtime, Node and the current browsers (Chrome 91, Firefox 89, Safari 16.4 and later) support it. The memory of an instance grows to at most 4 GiB, the whole address space of wasm32 (Node and the 64-bit browsers grow a memory that far).
 
 The default Rust host and CLI use a minimal Wasmtime build and do not link the native C solvers. The embedded WebAssembly engine still contains its solvers. Its WASI adapter captures stdout and stderr locally (up to 1 MiB each), exposes an empty environment, and rejects process exit, clocks, randomness, filesystem and socket operations.
 

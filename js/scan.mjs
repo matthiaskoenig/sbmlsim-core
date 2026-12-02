@@ -114,7 +114,8 @@ class ModuleCalls {
   /** Copies bytes into a new buffer of the module: `[pointer, length]`, `[0, 0]` for none. */
   put(bytes) {
     if (bytes.length === 0) return [0, 0];
-    const pointer = this.exports.allocate(bytes.length);
+    // an address of the module is an `i32`, read unsigned: at or above 2 GiB it is negative
+    const pointer = this.exports.allocate(bytes.length) >>> 0;
     new Uint8Array(this.exports.memory.buffer, pointer, bytes.length).set(bytes);
     return [pointer, bytes.length];
   }
@@ -135,7 +136,7 @@ class ModuleCalls {
   call(name, head, inputs) {
     const { allocate, deallocate } = this.exports;
     const buffers = inputs.map((bytes) => this.put(bytes));
-    const out = allocate(16);
+    const out = allocate(16) >>> 0;
     let status;
     let text;
     let values;

@@ -33,7 +33,7 @@ use sbmlsim_abi::{
 use sbmlsim_engine::{EngineError, ModelFns};
 use wasmtime::{Memory, MemoryType, Store, TypedFunc};
 
-use crate::{MemoryLimit, Runtime, linker_without_wasi};
+use crate::{MAX_MEMORY_BYTES, MemoryLimit, Runtime, linker_without_wasi, wasm_address};
 
 /// A model loaded into the native engine ([`Runtime::instantiate_native`],
 /// [`crate::LoadedModel::instantiate_native`]).
@@ -277,7 +277,7 @@ pub(crate) fn native_model(
     execution.begin(&mut store);
     let layout = Layout::of(desc);
     anyhow::ensure!(
-        layout.end <= max_memory && layout.end <= i32::MAX as usize,
+        layout.end <= max_memory && layout.end <= MAX_MEMORY_BYTES,
         "the model vectors do not fit into the runtime memory limit"
     );
     let pages = layout.end.div_ceil(PAGE) as u64;
@@ -511,9 +511,9 @@ struct WasmModel<const CACHE_PARAMETERS: bool> {
 // which is `Send`. `Sync` is not implied: the model is used by one thread at a time.
 unsafe impl<const CACHE_PARAMETERS: bool> Send for WasmModel<CACHE_PARAMETERS> {}
 
-/// An offset as the `i32` of a pointer of wasm.
+/// An offset as the `i32` of a pointer of wasm, which the model reads unsigned.
 fn ptr(at: usize) -> i32 {
-    i32::try_from(at).expect("the memory of a model is below 2 GiB")
+    wasm_address(at).expect("the vectors of a model lie in a memory of at most 4 GiB")
 }
 
 impl<const CACHE_PARAMETERS: bool> WasmModel<CACHE_PARAMETERS> {
@@ -617,7 +617,7 @@ impl<const CACHE_PARAMETERS: bool> ModelFns for WasmModel<CACHE_PARAMETERS> {
         let at = self.layout.end;
         let end = at
             .checked_add(data.len())
-            .filter(|end| *end <= i32::MAX as usize)
+            .filter(|end| *end <= MAX_MEMORY_BYTES)
             .ok_or_else(|| {
                 EngineError::Internal("model history exceeds the wasm address limit".into())
             })?;

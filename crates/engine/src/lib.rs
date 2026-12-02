@@ -103,22 +103,23 @@ pub use roots::STILL_ROOTS;
 pub use solver::{KLU_THRESHOLD, MAX_ROOT_EVALUATIONS};
 pub use stepper::{ELASTICITY_STEP, Readout, StepStats, Stepper};
 
-/// The most `f64` values a result may hold (rows times columns, 512 MiB).
+/// The most `f64` values a result may hold (rows times columns, 1 GiB).
 ///
 /// An output of times or of uniform steps which exceeds it is refused before any allocation as
 /// [`EngineError::Request`]; an output of the steps of the integrator which reaches it stops
 /// with [`EngineError::Integration`] and the flag [`OUTPUT_LIMIT_FLAG`].
 ///
-/// Why 512 MiB: the result is recorded in place of the output of `engine.wasm` (no second
+/// Why 1 GiB: the result is recorded in place of the output of `engine.wasm` (no second
 /// copy), but the steps of the integrator grow it by doubling, and in the linear memory of
 /// wasm32 the high water mark of that growth is about twice the result (the old block, the new
-/// one, and the freed blocks below, which the allocator cannot reuse for the larger one;
-/// measured: 1153 MiB of memory at a result of 576 MiB). The memory of an instance grows to at
-/// most 2 GiB (the `maximum` of the hosts, `MAX_MEMORY_BYTES` of `sbmlsim-host` and
-/// `js/loader.mjs`), so the largest result of 512 MiB leaves room for the model, CVODE and the
-/// request (measured: 1153 MiB at the limit of the steps of the integrator, 683 MiB at the
-/// largest output of times).
-pub const MAX_OUTPUT_VALUES: usize = 1 << 26;
+/// one, and the freed blocks below, which the allocator cannot reuse for the larger one). The
+/// memory of an instance grows to at most 4 GiB (the `maximum` of the hosts, `MAX_MEMORY_BYTES`
+/// of `sbmlsim-host` and `js/loader.mjs`), so the largest result of 1 GiB leaves room for the
+/// model, CVODE and the request (measured: 2177 MiB at the limit of the steps of the
+/// integrator, 1537 MiB at the largest output of times). One buffer of wasm32 holds at
+/// most `isize::MAX` bytes, 2 GiB, so a result of twice the values would not fit into its output
+/// in any memory.
+pub const MAX_OUTPUT_VALUES: usize = 1 << 27;
 
 /// The flag of the [`EngineError::Integration`] of an output which exceeds
 /// [`MAX_OUTPUT_VALUES`]: an engine code, distinct from the flags of CVODE (`-1` to `-99`).

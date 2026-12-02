@@ -157,12 +157,62 @@ fn the_steps_stop_at_the_limit_of_the_output() {
             }
             other => panic!("{selections:?}: {other:?}"),
         }
+        eprintln!(
+            "{selections:?}: the steps at the limit of the output grow the memory to {} MiB",
+            instance.memory_bytes() >> 20
+        );
         assert!(instance.memory_bytes() <= MAX_MEMORY_BYTES);
         assert_eq!(instance.wasi_calls(), 0);
     }
 }
 
 #[test]
-fn the_memory_limit_is_2_gib() {
-    assert_eq!(MAX_MEMORY_BYTES, 32768 * 65536);
+fn the_memory_limit_is_4_gib() {
+    assert_eq!(MAX_MEMORY_BYTES, 65536 * 65536);
+}
+
+/// `decay.wat` (the native test model `Decay`), whose `model_defaults` grows the memory of the
+/// instance to `pages` the first time it runs where `pages` is given: every allocation of the
+/// engine which does not fit below the old end of the memory lands above it.
+fn wat_decay(runtime: &Runtime, pages: Option<u32>) -> Instance {
+    let wat =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/decay.wat"))
+            .unwrap();
+    let defaults = r#"(func (export "model_defaults") (param $p i32) (param $y i32)"#;
+    assert_eq!(wat.matches(defaults).count(), 1);
+    let wat = match pages {
+        Some(pages) => wat.replace(
+            defaults,
+            &format!(
+                "{defaults}\n    (if (i32.lt_u (memory.size) (i32.const {pages})) (then (drop \
+                 (memory.grow (i32.sub (i32.const {pages}) (memory.size))))))"
+            ),
+        ),
+        None => wat,
+    };
+    let wasm = wat::parse_str(&wat).unwrap();
+    let description = sbmlsim_engine::model::Decay { k: 0.5 }.description();
+    runtime.instantiate(&wasm, &description).unwrap()
+}
+
+/// The memory of an instance grows past 2 GiB, and a result whose output lies above 2^31 (an
+/// address which is a negative `i32` in the ABI of the engine) is read back with the bits of a
+/// result below it, also by the next request.
+#[test]
+fn a_result_above_2_gib_is_read_back() {
+    let runtime = Runtime::embedded().unwrap().with_execution_timeout(None);
+    let mut low = wat_decay(&runtime, None);
+    let mut high = wat_decay(&runtime, Some(32768 + 16));
+    let req = request(1.0, Output::Uniform { steps: 200_000 });
+    let expected = low.simulate(&req).unwrap();
+    assert!(low.output_address().unwrap() < 1 << 31);
+    for _ in 0..2 {
+        let result = high.simulate(&req).unwrap();
+        assert!(high.memory_bytes() > 1 << 31, "{}", high.memory_bytes());
+        let address = high.output_address().unwrap();
+        assert!(address >= 1 << 31, "the output at {address:#x}");
+        assert_eq!(result, expected);
+    }
+    assert!(high.memory_bytes() <= MAX_MEMORY_BYTES);
+    assert_eq!(high.wasi_calls(), 0);
 }

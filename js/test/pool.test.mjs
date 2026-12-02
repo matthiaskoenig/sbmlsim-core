@@ -312,6 +312,11 @@ test("the aggregate linear-memory budget derives and validates per-instance limi
   assert.equal(larger.maxMemoryPages, 1024);
   const derivedLarger = await pool({ workers: 8, maxTotalMemoryBytes: 2 ** 32 });
   assert.equal(derivedLarger.maxMemoryPages, 1024);
+  // one retained instance of the whole address space of wasm32, 4 GiB
+  const whole = { workers: 1, maxWorkerModels: 1, maxTotalMemoryBytes: 2 ** 32 };
+  assert.equal((await pool(whole)).maxMemoryPages, 65536);
+  assert.equal((await pool({ ...whole, maxMemoryPages: 65536 })).maxMemoryPages, 65536);
+  await assert.rejects(pool({ ...whole, maxTotalMemoryBytes: 2 ** 33, maxMemoryPages: 65537 }), /maxMemoryPages/);
 });
 
 test("module, description and request byte limits reject before retaining jobs", async () => {

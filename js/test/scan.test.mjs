@@ -26,7 +26,7 @@ import {
   referencesRequest,
   runScan,
 } from "../scan.mjs";
-import { ROOT, compilerWasm, loaderRuntime, nodeWorker, runtimeBytes } from "./helpers.mjs";
+import { ROOT, compilerWasm, growPast2GiB, loaderRuntime, nodeWorker, runtimeBytes } from "./helpers.mjs";
 
 const TESTDATA = path.join(ROOT, "testdata", "scan");
 const CASES = readdirSync(TESTDATA)
@@ -294,6 +294,16 @@ test("onBatch reports the points which ran", async () => {
   });
   assert.ok(calls.length > 0);
   assert.deepEqual(calls.at(-1), [3, 3]);
+});
+
+test("a scan in a compiler whose buffers lie above 2 GiB is the same run", async () => {
+  const f = fixture("custom_observable");
+  const loaded = await model(f.model);
+  const high = await createCompiler({ compiler: compilerWasm() });
+  assert.ok(growPast2GiB(high.exports) < 0, "the buffers lie above 2^31");
+  const observe = observer(f.request);
+  const run = async (compiler) => runScan(f.request, { compiler, runtime: await runtime(), model: loaded, observe });
+  sameResult(await run(high), await run(await compiler()));
 });
 
 test("ask and tell of an open scan is the run", async () => {
