@@ -95,8 +95,10 @@ fn errors_of_two_sides() {
     let doc = Document::parse(&svg).unwrap();
     // a bar from the value to the end of its side: three bars, a cap at every side drawn
     // (two of the first two points, both of the third, its low side of 0 at the value)
-    let d: String = element(&doc, "c")
+    let d: String = doc
         .descendants()
+        .filter(|n| n.has_tag_name("g") && n.attribute("data-element") == Some("c"))
+        .flat_map(|g| g.descendants())
         .filter(|n| n.has_tag_name("path"))
         .filter_map(|n| n.attribute("d"))
         .collect();

@@ -512,11 +512,16 @@ fn element_tags(plot: &Plot, here: YAxisRef) -> Vec<ElementTag> {
         .collect()
 }
 
-/// The part of an element a group of the drawing holds (since 0.51.0): the element, or the
-/// median of a band drawn at its own `z`, which is a group of the band of its own.
+/// The part of an element a group of the drawing holds (since 0.51.0): the element, the median
+/// of a band drawn at its own `z`, which is a group of the band of its own, or the error bars of
+/// a curve, which are drawn over the fills and beneath the lines and markers of their `z` (since
+/// 0.60.0, see [`draw_order`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Part {
-    /// The element (all of it, but the median of a band drawn at its own `z`).
+    /// The error bars of a curve (since 0.60.0).
+    Errors,
+    /// The element (all of it, but the median of a band drawn at its own `z` and the error bars
+    /// of a curve).
     Element,
     /// The median of a band drawn at its own `z`.
     Median,
@@ -538,16 +543,74 @@ fn median_z(e: &Element) -> Option<f64> {
     }
 }
 
-/// The groups of the elements of a plot in their order: every element, and after a band whose
-/// median is drawn at its own `z` that median (since 0.51.0).
+/// Whether an element draws error bars as a part of their own, [`Part::Errors`] (since 0.60.0):
+/// a curve with errors of x or of y in the values of its axes. A curve drawn by the crate itself
+/// (in fractions of the panel or not clipped, [`annot::raw_marks`]) draws its error bars with
+/// its markers.
+pub(crate) fn has_errors(e: &Element) -> bool {
+    matches!(
+        &e.kind,
+        crate::spec::ElementKind::Curve { xerr, yerr, .. } if xerr.is_some() || yerr.is_some()
+    ) && !annot::raw_marks(e)
+}
+
+/// The groups of the elements of a plot in their order: every element, before a curve with
+/// error bars those error bars (since 0.60.0), and after a band whose median is drawn at its own
+/// `z` that median (since 0.51.0).
 fn slots(plot: &Plot, axis: Option<YAxisRef>) -> impl Iterator<Item = Slot> + '_ {
     plot.elements
         .iter()
         .enumerate()
         .filter(move |(_, e)| axis.is_none_or(|a| e.axis == a))
         .flat_map(|(i, e)| {
-            std::iter::once((i, Part::Element)).chain(median_z(e).map(|_| (i, Part::Median)))
+            has_errors(e)
+                .then_some((i, Part::Errors))
+                .into_iter()
+                .chain(std::iter::once((i, Part::Element)))
+                .chain(median_z(e).map(|_| (i, Part::Median)))
         })
+}
+
+/// Whether an element is a fill (since 0.60.0): a bar, an area, a band, a heatmap, a histogram,
+/// a polygon, polygons, a violin, a box, an image or a filled contour, which a plot draws beneath
+/// the error bars, lines and markers of its `z`, as matplotlib draws its patches (`zorder` 1)
+/// beneath its lines (2). A curve, a rule, a text, an arrow and the lines of a contour are none.
+fn is_fill(e: &Element) -> bool {
+    use crate::spec::ElementKind as K;
+    match &e.kind {
+        K::Curve { .. } | K::Rule { .. } | K::Text { .. } | K::Arrow { .. } => false,
+        K::Contour { filled, .. } => *filled,
+        _ => true,
+    }
+}
+
+/// Whether a part is the error bars of a curve outside of a `group` (since 0.60.0), which are
+/// drawn in a layer of their own; those of a curve of a group are drawn with the group.
+fn loose_errors(plot: &Plot, (i, part): Slot) -> bool {
+    part == Part::Errors && plot.elements[i].group.is_none()
+}
+
+/// The layer of a part of an element within a `z` with error bars (since 0.60.0): 0 the fills,
+/// 1 the error bars of the curves outside of a `group`, 2 the lines and markers and every other
+/// part; the median of a band at its own `z` is a line. Every part of an element of a `group`
+/// has the layer of the first element of its group, so the group is drawn as one.
+fn layer(plot: &Plot, slot: Slot) -> u8 {
+    let (i, part) = slot;
+    if let Some(g) = plot.elements[i].group.as_deref() {
+        let first = plot
+            .elements
+            .iter()
+            .position(|e| e.group.as_deref() == Some(g))
+            .unwrap_or(i);
+        return if is_fill(&plot.elements[first]) { 0 } else { 2 };
+    }
+    if loose_errors(plot, slot) {
+        1
+    } else if part == Part::Element && is_fill(&plot.elements[i]) {
+        0
+    } else {
+        2
+    }
 }
 
 /// The elements of a plot in the order they are drawn (since 0.34.0): by their `z` (0 by
@@ -556,22 +619,46 @@ fn slots(plot: &Plot, axis: Option<YAxisRef>) -> impl Iterator<Item = Slot> + '_
 /// left axis before those of the right one, each in their order. The median of a band with a
 /// `median_z` is drawn at that `z` as an element of its own, on a tie in the order of the spec,
 /// after its own band (since 0.51.0).
+///
+/// Within a `z` with the error bars of a curve outside of a `group` the parts are drawn in three
+/// layers (since 0.60.0), as matplotlib draws its patches (`zorder` 1), the error bars of
+/// `errorbar` (2) and its line and markers (2.1): first the fills ([`is_fill`]), then the error
+/// bars of every curve, then the lines and markers and every other element, each layer in the
+/// order above. So no fill covers an error bar and no error bar covers a line or a marker of its
+/// `z`, whatever the order of the elements; the error bars of a curve of a lower `z` stay
+/// beneath and those of a higher `z` over. A `z` without such error bars is drawn in the order
+/// of before, so a figure without error bars, e.g. a drawing, draws its bytes of before. A
+/// `group` is drawn as one, see [`grouped`].
 pub(crate) fn draw_order(plot: &Plot) -> Vec<Slot> {
     let key = |(i, part): Slot| {
         let e = &plot.elements[i];
         match part {
             Part::Median => median_z(e).unwrap_or(0.0),
-            Part::Element => e.z.unwrap_or(match e.kind {
+            Part::Errors | Part::Element => e.z.unwrap_or(match e.kind {
                 crate::spec::ElementKind::Image { .. } => -1.0,
                 _ => 0.0,
             }),
         }
     };
     let mut order: Vec<Slot> = slots(plot, None).collect();
+    // the `z` (by their bits) whose parts are drawn in layers
+    let layered: std::collections::BTreeSet<u64> = order
+        .iter()
+        .filter(|s| loose_errors(plot, **s))
+        .map(|s| key(*s).to_bits())
+        .collect();
+    let layer_of = |s: Slot| {
+        if layered.contains(&key(s).to_bits()) {
+            layer(plot, s)
+        } else {
+            0
+        }
+    };
     order.sort_by(|a, b| {
         let (ea, eb) = (&plot.elements[a.0], &plot.elements[b.0]);
         key(*a)
             .total_cmp(&key(*b))
+            .then(layer_of(*a).cmp(&layer_of(*b)))
             .then((ea.axis == YAxisRef::Y2).cmp(&(eb.axis == YAxisRef::Y2)))
             .then(a.cmp(b))
     });
@@ -579,7 +666,11 @@ pub(crate) fn draw_order(plot: &Plot) -> Vec<Slot> {
 }
 
 /// The order of the drawing with the elements of a group together (since 0.55.0): every group
-/// at the place of its first part in `order`, its parts in their order there.
+/// at the place of its first part in `order` which is no error bars, its parts there in their
+/// order, the error bars of its curves first (since 0.60.0), so a group is drawn as one: its
+/// error bars do not take it beneath the elements before it, and no element is drawn between
+/// its error bars and its markers. In a `z` drawn in layers the group is in the layer of its
+/// first element (see [`layer`]).
 fn grouped(plot: &Plot, order: Vec<Slot>) -> Vec<Slot> {
     let group = |(i, _): Slot| plot.elements[i].group.as_deref();
     if order.iter().all(|s| group(*s).is_none()) {
@@ -591,15 +682,20 @@ fn grouped(plot: &Plot, order: Vec<Slot>) -> Vec<Slot> {
             members.entry(g).or_default().push(*s);
         }
     }
+    for parts in members.values_mut() {
+        // stable: the error bars first, each part in its order
+        parts.sort_by_key(|s| s.1 != Part::Errors);
+    }
     let mut out = Vec::with_capacity(order.len());
     for s in order {
         match group(s) {
-            None => out.push(s),
-            Some(g) => {
+            Some(g) if s.1 != Part::Errors => {
                 if let Some(parts) = members.remove(g) {
                     out.extend(parts);
                 }
             }
+            Some(_) => {}
+            None => out.push(s),
         }
     }
     out

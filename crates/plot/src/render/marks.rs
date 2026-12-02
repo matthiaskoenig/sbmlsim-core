@@ -18,7 +18,7 @@ use charton::prelude::*;
 
 use super::axis::ResolvedAxis;
 use super::cut::{Span, XEnds, cut_runs, linear};
-use super::{heatmap, stats_marks};
+use super::{Part, heatmap, stats_marks};
 use crate::spec::{
     Coordinates, Element, ElementKind, Errors, Fonts, Line, LineType, MarkerType, Orientation,
     Style,
@@ -103,7 +103,7 @@ pub(crate) fn raw_layer(
             element: Some(index),
             marker: None,
             raw: Some(raw),
-            median: false,
+            part: Part::Element,
         },
     );
     Ok(())
@@ -362,7 +362,8 @@ struct ErrorCaps {
     panel: (f64, f64),
 }
 
-/// The layers of a curve: its line, its error bars and its markers.
+/// The layers of a curve: its error bars, its line and its markers, as matplotlib draws the line
+/// and markers of `errorbar` over its error bars (since 0.60.0; the line was drawn first before).
 fn curve_layers(
     layers: &mut Layers,
     index: usize,
@@ -381,13 +382,14 @@ fn curve_layers(
         element: Some(index),
         marker: None,
         raw: None,
-        median: false,
+        part: Part::Element,
     };
-    if let Some(stroke) = Stroke::of_line(style, color)
-        && let Some(l) = path_layer(&line_runs(&xu, &yu, span), &stroke, false)?
-    {
-        layers.push(l, info());
-    }
+    // the error bars are a part of their own, drawn beneath the lines and markers of their `z`
+    // (since 0.60.0)
+    let errors = || LayerInfo {
+        part: Part::Errors,
+        ..info()
+    };
     let bar = Stroke {
         color: color.to_string(),
         width: caps.width,
@@ -402,7 +404,7 @@ fn curve_layers(
     if let Some(e) = xerr
         && let Some(l) = path_layer(&error_runs(x, e, &yu, xa, true, x_cap, &inside), &bar, true)?
     {
-        layers.push(l, info());
+        layers.push(l, errors());
     }
     if let Some(e) = yerr
         && let Some(l) = path_layer(
@@ -410,6 +412,11 @@ fn curve_layers(
             &bar,
             true,
         )?
+    {
+        layers.push(l, errors());
+    }
+    if let Some(stroke) = Stroke::of_line(style, color)
+        && let Some(l) = path_layer(&line_runs(&xu, &yu, span), &stroke, false)?
     {
         layers.push(l, info());
     }
@@ -435,7 +442,7 @@ fn curve_layers(
                     element: Some(index),
                     marker: Some(glyph),
                     raw: None,
-                    median: false,
+                    part: Part::Element,
                 },
             );
         }
@@ -472,7 +479,7 @@ pub(crate) fn build(
             element: None,
             marker: None,
             raw: None,
-            median: false,
+            part: Part::Element,
         }],
     };
     for (index, e) in elements.iter().enumerate() {
@@ -485,7 +492,7 @@ pub(crate) fn build(
             element: Some(index),
             marker: None,
             raw: None,
-            median: false,
+            part: Part::Element,
         };
         match &e.kind {
             _ if super::annot::raw_marks(e) => {
@@ -541,8 +548,12 @@ pub(crate) fn build(
                     let mu: Vec<f64> = m.iter().map(|v| ya.u(*v)).collect();
                     if let Some(l) = path_layer(&line_runs(&xu, &mu, span), &stroke, false)? {
                         // a median at its own `z` is a group of its own (since 0.51.0)
-                        let median = median_z.is_some();
-                        layers.push(l, LayerInfo { median, ..info() });
+                        let part = if median_z.is_some() {
+                            Part::Median
+                        } else {
+                            Part::Element
+                        };
+                        layers.push(l, LayerInfo { part, ..info() });
                     }
                 }
             }

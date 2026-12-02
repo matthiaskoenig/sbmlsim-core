@@ -265,6 +265,10 @@ pub fn pick_in(figure: &Figure, plan: &FigurePlan, x: f64, y: f64, radius: f64) 
         // in the order the elements are drawn, so the one drawn last wins a tie (since 0.51.0;
         // in the order of the spec before, which is the same without `z` and a right axis)
         for (ei, part) in crate::render::draw_order(plot) {
+            // the points of a curve are measured with its element, not with its error bars
+            if part == Part::Errors {
+                continue;
+            }
             let e = &plot.elements[ei];
             let ya = match e.axis {
                 YAxisRef::Y => Some(map.ya),
@@ -283,7 +287,7 @@ pub fn pick_in(figure: &Figure, plan: &FigurePlan, x: f64, y: f64, radius: f64) 
             match part {
                 Part::Element => measure(&e.kind, lined, &m, &mut best),
                 Part::Median if lined => band_median(&e.kind, line.width / 2.0, &m, &mut best),
-                Part::Median => {}
+                Part::Median | Part::Errors => {}
             }
         }
     }

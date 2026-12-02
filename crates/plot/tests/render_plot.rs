@@ -21,10 +21,25 @@ fn figure(x: &str, y: &str, elements: &str) -> String {
     )
 }
 
-/// The groups of an element.
+/// Whether a node has a class.
+fn has_class(node: Node, class: &str) -> bool {
+    node.attribute("class")
+        .is_some_and(|c| c.split_whitespace().any(|one| one == class))
+}
+
+/// The groups of an element, without the group of the error bars of a curve.
 fn element_groups<'a>(doc: &'a Document<'a>, id: &str) -> Vec<Node<'a, 'a>> {
     doc.descendants()
         .filter(|n| n.has_tag_name("g") && n.attribute("data-element") == Some(id))
+        .filter(|n| !has_class(*n, "sbmlsim-errors"))
+        .collect()
+}
+
+/// The groups of the error bars of a curve.
+fn error_groups<'a>(doc: &'a Document<'a>, id: &str) -> Vec<Node<'a, 'a>> {
+    doc.descendants()
+        .filter(|n| n.has_tag_name("g") && n.attribute("data-element") == Some(id))
+        .filter(|n| has_class(*n, "sbmlsim-errors"))
         .collect()
 }
 
@@ -37,10 +52,7 @@ fn element_group<'a>(doc: &'a Document<'a>, id: &str) -> Node<'a, 'a> {
 
 /// Whether a node is inside a group of a class.
 fn inside(node: Node, class: &str) -> bool {
-    node.ancestors().any(|a| {
-        a.attribute("class")
-            .is_some_and(|c| c.split_whitespace().any(|one| one == class))
-    })
+    node.ancestors().any(|a| has_class(a, class))
 }
 
 /// The tick labels of the axis `x` or `y` as numbers.
@@ -140,6 +152,8 @@ fn every_element_is_a_group() {
             "element {id} draws nothing"
         );
     }
+    // and the error bars of the curve one group of their own
+    assert_eq!(error_groups(&doc, "c").len(), 1);
     // the fixture of every kind: one group per element of every kind, and the
     // grid, whose elements of a right y axis are written once
     for name in ["every_kind", "grid"] {
@@ -152,6 +166,214 @@ fn every_element_is_a_group() {
             }
         }
     }
+}
+
+/// The groups of the elements of a drawing in their order, as `(id, errors)`: the id of the
+/// element and whether the group draws its error bars.
+fn drawn_groups(doc: &Document) -> Vec<(String, bool)> {
+    doc.descendants()
+        .filter(|n| n.has_tag_name("g") && has_class(*n, "sbmlsim-element"))
+        .map(|n| {
+            let id = n.attribute("data-element").unwrap_or_default().to_string();
+            (id, has_class(n, "sbmlsim-errors"))
+        })
+        .collect()
+}
+
+#[test]
+fn error_bars_beneath_the_markers_of_their_z() {
+    // two curves of data with error bars and markers at the default `z`, a line without errors
+    // between them and a curve with error bars at the `z` 1
+    let data = |id: &str, y: &str, z: &str| {
+        format!(
+            r#"{{"id": "{id}", "kind": "curve", "label": "{id}", "x": [0, 1, 2], "y": {y},
+                "yerr": [0.5, 0.5, 0.5], "xerr": [0.1, 0.1, 0.1], {z}
+                "style": {{"line": {{"type": "none"}}, "marker": {{"type": "circle"}}}}}}"#
+        )
+    };
+    let elements = [
+        data("a", "[1, 2, 3]", ""),
+        r#"{"id": "s", "kind": "curve", "x": [0, 1, 2], "y": [1, 2, 3]}"#.to_string(),
+        data("b", "[1.2, 2.2, 3.2]", ""),
+        data("c", "[1.4, 2.4, 3.4]", r#""z": 1,"#),
+    ]
+    .join(",");
+    let doc_text = render(&figure(LINEAR, r#"{"label": "c"}"#, &elements));
+    let doc = Document::parse(&doc_text).unwrap();
+    let order: Vec<(String, bool)> = drawn_groups(&doc);
+    let expected: Vec<(String, bool)> = [
+        ("a", true),
+        ("b", true),
+        ("a", false),
+        ("s", false),
+        ("b", false),
+        ("c", true),
+        ("c", false),
+    ]
+    .iter()
+    .map(|(id, e)| (id.to_string(), *e))
+    .collect();
+    assert_eq!(order, expected);
+    // the group of the error bars is one of the curve: its id, its kind and its legend group,
+    // with the bars of x and of y and no marker, which the group of the curve draws
+    for id in ["a", "b", "c"] {
+        let errors = error_groups(&doc, id);
+        assert_eq!(errors.len(), 1, "error bars of {id}");
+        let (bars, curve) = (errors[0], element_group(&doc, id));
+        assert!(has_class(bars, "sbmlsim-curve"));
+        assert_eq!(bars.attribute("data-legend"), Some(id));
+        let paths = |g: Node| g.descendants().filter(|n| n.has_tag_name("path")).count();
+        assert_eq!(paths(bars), 2, "the bars of x and of y of {id}");
+        assert_eq!(paths(curve), 0, "the curve {id} draws markers only");
+        assert!(curve.descendants().any(|n| n.has_tag_name("use")));
+        assert!(!bars.descendants().any(|n| n.has_tag_name("use")));
+    }
+    // a curve alone draws its error bars, then its line and its markers
+    let one = render(&figure(LINEAR, "{}", &data("a", "[1, 2, 3]", "")));
+    let doc = Document::parse(&one).unwrap();
+    assert_eq!(
+        drawn_groups(&doc),
+        vec![("a".to_string(), true), ("a".to_string(), false)]
+    );
+    // a curve without error bars has no group of them, nor one which errors of nothing give
+    let none = render(&figure(
+        LINEAR,
+        "{}",
+        r#"{"id": "n", "kind": "curve", "x": [0, 1], "y": [1, 2]},
+           {"id": "e", "kind": "curve", "x": [0, 1], "y": [1, 2], "yerr": [null, null]}"#,
+    ));
+    let doc = Document::parse(&none).unwrap();
+    assert_eq!(
+        drawn_groups(&doc),
+        vec![("n".to_string(), false), ("e".to_string(), false)]
+    );
+}
+
+/// The pairs of `(id, errors)` of ids and flags.
+fn pairs(of: &[(&str, bool)]) -> Vec<(String, bool)> {
+    of.iter().map(|(id, e)| (id.to_string(), *e)).collect()
+}
+
+#[test]
+fn fills_beneath_the_error_bars_of_their_z() {
+    // an area and an opaque bar before a curve with error bars, a polygon after it, a text and
+    // a line at the `z` of the curve and an opaque bar at the `z` 1 over all of them
+    let elements = r##"
+        {"id": "area", "kind": "area", "x": [0, 2], "from": [0, 0], "to": [1, 1]},
+        {"id": "bars", "kind": "bar", "x": [0, 1, 2], "height": [2, 3, 4], "width": 0.5,
+         "style": {"color": "#808080", "opacity": 1}},
+        {"id": "data", "kind": "curve", "x": [0, 1, 2], "y": [2, 3, 4], "yerr": [1, 1, 1],
+         "style": {"line": {"type": "none"}, "marker": {"type": "circle"}}},
+        {"id": "line", "kind": "curve", "x": [0, 2], "y": [1, 5]},
+        {"id": "shape", "kind": "polygon", "paths": [[[0, 0], [1, 0], [1, 1]]]},
+        {"id": "note", "kind": "text", "x": 1, "y": 1, "text": "n"},
+        {"id": "top", "kind": "bar", "x": [3], "height": [1], "width": 0.5, "z": 1}"##;
+    let svg = render(&figure(LINEAR, "{}", elements));
+    let doc = Document::parse(&svg).unwrap();
+    // the fills of the `z` 0 in their order, the error bars, then the lines, markers and text
+    // in their order, and the bar of the `z` 1 over them
+    let expected = pairs(&[
+        ("area", false),
+        ("bars", false),
+        ("shape", false),
+        ("data", true),
+        ("data", false),
+        ("line", false),
+        ("note", false),
+        ("top", false),
+    ]);
+    assert_eq!(drawn_groups(&doc), expected);
+    // a `z` without error bars is drawn in the order of its elements, as before
+    let plain = r##"
+        {"id": "line", "kind": "curve", "x": [0, 2], "y": [1, 5]},
+        {"id": "bars", "kind": "bar", "x": [0, 1, 2], "height": [2, 3, 4], "width": 0.5},
+        {"id": "data", "kind": "curve", "x": [0, 1, 2], "y": [2, 3, 4], "yerr": [1, 1, 1],
+         "z": 1}"##;
+    let svg = render(&figure(LINEAR, "{}", plain));
+    let doc = Document::parse(&svg).unwrap();
+    let expected = pairs(&[
+        ("line", false),
+        ("bars", false),
+        ("data", true),
+        ("data", false),
+    ]);
+    assert_eq!(drawn_groups(&doc), expected);
+}
+
+#[test]
+fn a_group_keeps_the_error_bars_of_its_curves() {
+    // `c` before the group `part` of a curve with error bars and of a bar: the group is drawn
+    // at the place of its first element, after `c`, with the error bars first in it
+    let elements = r##"
+        {"id": "c", "kind": "curve", "x": [0, 1], "y": [1, 2],
+         "style": {"marker": {"type": "circle"}}},
+        {"id": "a1", "kind": "curve", "x": [0, 1], "y": [1.5, 2.5], "yerr": [0.5, 0.5],
+         "group": "part", "style": {"marker": {"type": "square"}}},
+        {"id": "b", "kind": "bar", "x": [0, 1], "height": [1, 1], "width": 0.2,
+         "group": "part"}"##;
+    let svg = render(&figure(LINEAR, "{}", elements));
+    let doc = Document::parse(&svg).unwrap();
+    let top: Vec<String> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("g"))
+        .filter(|n| has_class(*n, "sbmlsim-element") || has_class(*n, "sbmlsim-group"))
+        .filter(|n| !n.ancestors().skip(1).any(|a| has_class(a, "sbmlsim-group")))
+        .map(|n| n.attribute("data-element").unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(top, ["c", "part"]);
+    let part = doc
+        .descendants()
+        .find(|n| has_class(*n, "sbmlsim-group"))
+        .unwrap();
+    let inside: Vec<(String, bool)> = part
+        .children()
+        .filter(|n| n.is_element())
+        .map(|n| {
+            let id = n.attribute("data-element").unwrap_or_default().to_string();
+            (id, has_class(n, "sbmlsim-errors"))
+        })
+        .collect();
+    assert_eq!(inside, pairs(&[("a1", true), ("a1", false), ("b", false)]));
+    // a loose curve with error bars after the group takes no part of it
+    let after = format!(
+        r##"{elements},
+        {{"id": "d", "kind": "curve", "x": [0, 1], "y": [1, 2], "yerr": [0.1, 0.1]}}"##
+    );
+    let svg = render(&figure(LINEAR, "{}", &after));
+    let doc = Document::parse(&svg).unwrap();
+    let ids: Vec<(String, bool)> = drawn_groups(&doc);
+    assert_eq!(
+        ids,
+        pairs(&[
+            ("d", true),
+            ("c", false),
+            ("a1", true),
+            ("a1", false),
+            ("b", false),
+            ("d", false),
+        ])
+    );
+}
+
+#[test]
+fn error_bars_of_the_right_axis_beneath_the_markers_of_the_left() {
+    // a curve of the right y axis drawn after one of the left: its error bars before the
+    // markers of both
+    let json = r#"{"contract": "figure/1", "width": 500, "height": 400,
+        "grid": {"rows": 1, "columns": 1},
+        "plots": [{"id": "p", "row": 0, "column": 0, "x": {}, "y": {}, "y2": {"label": "u"},
+            "elements": [
+              {"id": "l", "kind": "curve", "x": [0, 1], "y": [1, 2], "yerr": [0.1, 0.1],
+               "style": {"marker": {"type": "circle"}}},
+              {"id": "r", "axis": "y2", "kind": "curve", "x": [0, 1], "y": [10, 20],
+               "yerr": [1, 1], "style": {"marker": {"type": "circle"}}}]}]}"#;
+    let doc_text = render(json);
+    let doc = Document::parse(&doc_text).unwrap();
+    let expected: Vec<(String, bool)> = [("l", true), ("r", true), ("l", false), ("r", false)]
+        .iter()
+        .map(|(id, e)| (id.to_string(), *e))
+        .collect();
+    assert_eq!(drawn_groups(&doc), expected);
 }
 
 #[test]
