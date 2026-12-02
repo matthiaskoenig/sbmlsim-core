@@ -49,6 +49,10 @@ pub(crate) fn layout(axis: &Axis, resolved: &ResolvedAxis, fonts: &Fonts) -> Rig
         Vec::new()
     };
     let tick = fonts.y_tick();
+    // the room of the tick labels, a label of its width on one line (since 0.66.0)
+    let room = axis
+        .tick_label_room
+        .map(|w| label_extent(w, tick, axis.tick_rotation, false));
     let widest = ticks
         .iter()
         .map(|(_, l)| {
@@ -59,8 +63,8 @@ pub(crate) fn layout(axis: &Axis, resolved: &ResolvedAxis, fonts: &Fonts) -> Rig
                 false,
             )
         })
-        .fold(0.0, f64::max);
-    let labels_depth = if labels {
+        .fold(room.unwrap_or(0.0), f64::max);
+    let labels_depth = if labels || room.is_some() {
         TICK_LENGTH + TICK_LABEL_PADDING + widest
     } else if marks {
         TICK_LENGTH

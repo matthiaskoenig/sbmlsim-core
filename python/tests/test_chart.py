@@ -1315,6 +1315,50 @@ def test_fields_of_0_34_are_written_only_when_given() -> None:
     assert not {"tick_weight", "label_size"} & set(p["x"])
 
 
+def test_the_room_of_the_tick_labels() -> None:
+    """`tick_label_room` keeps the plot area whatever tick labels an axis draws."""
+
+    def frame(ticks: list[float], labels: list[str], room: float | None) -> Chart:
+        chart = Chart(width=300, height=200)
+
+        def axis(label: str) -> ChartAxis:
+            return ChartAxis(
+                label=label,
+                min=-1,
+                max=1,
+                ticks=ticks,
+                tick_labels=labels,
+                tick_label_room=room,
+            )
+
+        chart.plot(x=axis("t"), y=axis("c"))
+        return chart
+
+    states = [
+        ([], []),
+        ([0.0], ["0"]),
+        ([-0.5, 0.0, 0.5], ["-0.0025", "0", "0.0012"]),
+    ]
+    (p,) = frame([], [], 50).spec()["plots"]
+    assert (p["x"]["tick_label_room"], p["y"]["tick_label_room"]) == (50.0, 50.0)
+    (p,) = frame([], [], None).spec()["plots"]
+    assert "tick_label_room" not in p["x"]
+    rects = [
+        sbmlsim_core.figure_geometry(frame(ticks, labels, 50).to_json())["plots"][0][
+            "rect"
+        ]
+        for ticks, labels in states
+    ]
+    assert rects[0] == rects[1] == rects[2]
+    free = [
+        sbmlsim_core.figure_geometry(frame(ticks, labels, None).to_json())["plots"][0][
+            "rect"
+        ]
+        for ticks, labels in states
+    ]
+    assert free[0] != free[2]
+
+
 def test_edges_medians_and_drawing_order() -> None:
     """Edges of bars and bins, the opacity of a median and `z` across the y axes."""
     chart = Chart()

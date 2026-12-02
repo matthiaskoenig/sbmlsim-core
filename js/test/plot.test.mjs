@@ -90,6 +90,47 @@ test("the geometry reports the size the figure is drawn at", async () => {
   assert.equal(geometry.height, SIMPLE.height);
 });
 
+test("the room of the tick labels keeps the plot area whatever the labels", async () => {
+  const plot = await loadPlot(wasm());
+  // a frame of no ticks, of short labels and of labels of six and seven characters
+  const frame = (ticks, labels, room) => {
+    const axis = (label, min, max) => ({
+      label,
+      min,
+      max,
+      ticks,
+      tick_labels: labels,
+      ...(room === undefined ? {} : { tick_label_room: room }),
+    });
+    return {
+      ...SIMPLE,
+      plots: [{ ...SIMPLE.plots[0], legend: false, x: axis("t", -1, 1), y: axis("c", -1, 1), elements: [] }],
+    };
+  };
+  const states = (room) => [
+    frame([], [], room),
+    frame([0], ["0"], room),
+    frame([-0.5, 0, 0.5], ["-0.0025", "0", "0.0012"], room),
+  ];
+  const axisLines = (svg) => [...svg.matchAll(/charton-axis-line"><path d="([^"]*)"/g)].map((m) => m[1]);
+  const kept = states(50);
+  const lines = kept.map((s) => axisLines(plot.render(s)));
+  assert.equal(lines[0].length, 2);
+  assert.deepEqual(lines[1], lines[0]);
+  assert.deepEqual(lines[2], lines[0]);
+  const rects = kept.map((s) => plot.geometry(s).plots[0].rect);
+  assert.deepEqual(rects[1], rects[0]);
+  assert.deepEqual(rects[2], rects[0]);
+  // without the room the labels decide the margins
+  const free = states(undefined).map((s) => plot.geometry(s).plots[0].rect);
+  assert.notDeepEqual(free[2], free[0]);
+  // a negative room is refused with its path
+  assert.throws(
+    () => plot.render(frame([], [], -1)),
+    (error) => error.name === "PlotError" && /plots\[0\]\.x\.tick_label_room/.test(error.message),
+  );
+});
+
 test("render under 16 ms (asserted with SBMLSIM_CORE_BENCH=1)", async () => {
   const plot = await loadPlot(wasm());
   const figure = spec("benchmark");

@@ -34,6 +34,10 @@ pub(crate) fn layout(axis: &Axis, xa: &ResolvedAxis, length: f64, fonts: &Fonts)
     };
     let resolved = super::axis::resolve(&ends, &[], &[], length, TickRoom::x(fonts.tick));
     let (labels, marks) = (axis.ticks_visible, axis.marks_visible());
+    // the room of the tick labels, a label of its width on one line (since 0.66.0)
+    let room = axis
+        .tick_label_room
+        .map(|w| label_extent(w, fonts.tick, axis.tick_rotation, true));
     let tallest = resolved
         .tick_coordinates()
         .iter()
@@ -45,8 +49,8 @@ pub(crate) fn layout(axis: &Axis, xa: &ResolvedAxis, length: f64, fonts: &Fonts)
                 true,
             )
         })
-        .fold(0.0, f64::max);
-    let labels_depth = match (labels, marks) {
+        .fold(room.unwrap_or(0.0), f64::max);
+    let labels_depth = match (labels || room.is_some(), marks) {
         (true, _) => TICK_LENGTH + TICK_LABEL_PADDING + tallest,
         (false, true) => TICK_LENGTH,
         (false, false) => 0.0,

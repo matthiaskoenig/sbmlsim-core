@@ -411,6 +411,8 @@ for column, (title, values) in enumerate(
 
 A chart shows itself in a notebook, where its SVG is the last expression of a cell. The SVG is the default format of the package, the PNG takes a `dpi` (the resolution is stored in the PNG), and the JSON is the spec of the contract `figure/1`, `chart.spec()` as a dictionary, which `sbmlsim_core.render_svg` and the renderer of the JavaScript host draw again. A value which is not finite is a gap in a curve, `null` in the JSON.
 
+The margins of a plot are measured from its tick labels, so a frame whose labels change width (`0.0012`, then `-0.0025`) or which has no ticks yet moves its axes. Since 0.66.0 an axis keeps the room of its tick labels with `tick_label_room`, the width in pixels of a tick label it reserves room for: `ChartAxis(tick_label_room=48)` lays the axis out as if it had, next to its own labels, a label of 48 pixels on one line at its tick font, rotated by its `tick_rotation`. The margin of its tick labels is then never less than that room, also without ticks and with hidden tick labels or marks, and an x axis reserves half of it right of the panel, where its last label reaches; the plot area stays at the same pixels whatever labels fit into the room. The labels are drawn as before, and a label wider than the room grows the margin as it would without one, so choose the room of the widest label the axis will show, e.g. `sbmlsim_core.text_width("-0.0025", 11)` for labels of seven characters at the default tick size of 11. Without it the margins are those of the labels, byte for byte as before.
+
 
 ## Drawings
 
