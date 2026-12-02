@@ -317,6 +317,9 @@ export async function createPool({
     maxMemoryPages,
     maxTotalMemoryBytes,
 
+    /** The most requests which wait in the queue; one more is refused. */
+    maxQueuedJobs,
+
     /** The compiled modules of the runtime. */
     modules: runtime.modules,
 
