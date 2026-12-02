@@ -289,5 +289,7 @@ test("the cases of the PEtab test suite are fitted in a page as on the command l
       `${record.valleys ?? 0} at another point of a valley; the largest relative difference of an ` +
       `objective ${record.objective}`,
   );
-  assert.ok(fitted > 40, `${fitted}`);
+  // the cases of the pinned commit whose fit the command line carries (29 of them), so a case
+  // which stops being fitted fails the test
+  assert.ok(fitted >= 29, `${fitted}`);
 });
