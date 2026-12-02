@@ -109,7 +109,7 @@ test("a map panel answers the curve of every selection of its run, with the bits
   const recipe = bundle.answers[""].maps.lobule.run;
   const { status, body } = await run("maps", "lobule", { values: { flow: 0.5 } });
   assert.equal(status, 200);
-  assert.equal(body.contract, "panel/1");
+  assert.equal(body.contract, "panel/2");
   assert.deepEqual(body.x, recipe.x);
   assert.deepEqual(body.dims, []);
   assert.deepEqual(Object.keys(body.curves), Object.keys(recipe.curves));

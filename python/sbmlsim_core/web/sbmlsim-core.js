@@ -1291,12 +1291,14 @@ var sbmlsimCore = (() => {
   // panels.mjs
   var CORE_VERSION = "0.63.1";
   var ENGINE = `sbmlsim-core ${CORE_VERSION}`;
-  var BUNDLE_CONTRACT = "panelbundle/3";
-  var PANEL_CONTRACT = "panel/1";
+  var BUNDLE_CONTRACT = "panelbundle/4";
+  var PANEL_CONTRACT = "panel/2";
   var MAX_RUN_BYTES = 64 * 1024 * 1024;
   var MAX_ID = 128;
-  var DEFAULT_LIMITS = { knobs: 8, grid: 64 };
+  var MAX_KNOBS = 16;
   var MAX_DRAWS = 256;
+  var MAX_GRID = 64;
+  var DEFAULT_LIMITS = Object.freeze({ knobs: MAX_KNOBS, grid: MAX_GRID });
   var MAX_QUEUED_SIMULATIONS = 256;
   var REQUEST_FIELDS = /* @__PURE__ */ new Set(["values", "grid", "variant", "draws"]);
   var HttpError = class extends Error {
@@ -1852,6 +1854,17 @@ var sbmlsimCore = (() => {
       `The panel '${id}' outputs the steps of the integrator, whose times differ by the point, so it runs one point and no grid over ${pyList(knobs)}.`
     );
   }
+  var COMPARISONS = {
+    "<": (a, b) => a < b,
+    "<=": (a, b) => a <= b,
+    ">": (a, b) => a > b,
+    ">=": (a, b) => a >= b,
+    "==": (a, b) => a === b,
+    "!=": (a, b) => a !== b
+  };
+  function truth(value) {
+    return value !== 0;
+  }
   function formConstant(value, state) {
     if (typeof value === "number") return value;
     const [operator, a, b] = value;
@@ -1871,12 +1884,42 @@ var sbmlsimCore = (() => {
         return formConstant(a, state) * formConstant(b, state);
       case "/":
         return formConstant(a, state) / formConstant(b, state);
-      default:
+      case "^":
+        return numpyPower(formConstant(a, state), formConstant(b, state));
+      case "fn": {
+        const fn = TREE_FUNCTIONS[a];
+        if (!fn) throw new Error(`a form calls the function ${a}`);
+        const args = value.slice(2).map((argument) => formConstant(argument, state));
+        return fn(...args);
+      }
+      case "!":
+        return truth(formConstant(a, state)) ? 0 : 1;
+      case "&&":
+        return truth(formConstant(a, state)) && truth(formConstant(b, state)) ? 1 : 0;
+      case "||":
+        return truth(formConstant(a, state)) || truth(formConstant(b, state)) ? 1 : 0;
+      case "piecewise": {
+        const parts = value.slice(1);
+        if (parts.length % 2 !== 1) throw new Error(`a form has a piecewise of ${parts.length} parts`);
+        for (let k = 0; k + 1 < parts.length; k += 2) {
+          if (truth(formConstant(parts[k + 1], state))) return formConstant(parts[k], state);
+        }
+        return formConstant(parts[parts.length - 1], state);
+      }
+      default: {
+        const compare = COMPARISONS[operator];
+        if (compare) return compare(formConstant(a, state), formConstant(b, state)) ? 1 : 0;
         throw new Error(`a form has the operator ${operator}`);
+      }
     }
   }
   function formApplies(form, state) {
-    return Object.entries(form.at ?? {}).every(([knob, value]) => state[knob] === value);
+    if (!Object.entries(form.at ?? {}).every(([knob, value]) => state[knob] === value)) return false;
+    const when = form.when ?? null;
+    return when === null || truth(formConstant(when, state));
+  }
+  function conditionalForm(form) {
+    return Object.keys(form.at ?? {}).length > 0 || (form.when ?? null) !== null;
   }
   function changesOf(run, state) {
     const byTime = /* @__PURE__ */ new Map();
@@ -1918,8 +1961,11 @@ var sbmlsimCore = (() => {
     arcsinh: Math.asinh,
     arccosh: Math.acosh,
     arctanh: Math.atanh,
-    minimum: (a, b) => Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.min(a, b),
-    maximum: (a, b) => Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.max(a, b)
+    // as numpy: the second operand unless the first is smaller (larger) or NaN, so NaN propagates
+    // and of two equal zeros the second one is the value, `minimum(0, -0)` is -0 and
+    // `minimum(-0, 0)` is 0, which `Math.min` does not give
+    minimum: (a, b) => a < b || Number.isNaN(a) ? a : b,
+    maximum: (a, b) => a > b || Number.isNaN(a) ? a : b
   };
   function numpyPower(a, b) {
     if (a === 1 || b === 0) return 1;
@@ -2019,7 +2065,7 @@ var sbmlsimCore = (() => {
     if (!exactOutput(run)) return outputRows(result);
     const every = Array.from({ length: result.nRows }, (_, r2) => r2);
     const output = outputOf(run);
-    const conditional = (run.forms ?? []).some((form) => Object.keys(form.at ?? {}).length > 0);
+    const conditional = (run.forms ?? []).some(conditionalForm);
     if (!conditional || output === "integrator_steps") return every;
     const width = result.columns.length;
     const time = (r2) => result.values[r2 * width];
@@ -2183,6 +2229,9 @@ var sbmlsimCore = (() => {
       if (!answer) {
         const within = variant === "" ? "" : ` in its variant '${variant}'`;
         throw new HttpError(404, `'${panel}' is no panel of the model '${model}'${within}.`);
+      }
+      if (answer.declaration?.contract !== PANEL_CONTRACT) {
+        throw new Error(`the panel ${panel} is declared in the contract ${answer.declaration?.contract}, not ${PANEL_CONTRACT}`);
       }
       return answer;
     };
