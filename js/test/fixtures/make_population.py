@@ -225,10 +225,9 @@ def random_loglinear(
 
     The closed form of the line cancels, so the page computes it within a relative 1e-12 of
     numpy and not to the bit; at the root of its tree, no comparison or condition reads it. Its
-    `x` is a curve, or a curve times the magnitude of a random tree, so it varies over the rows:
-    a line of a constant `x`, whose slope is 0 by its values, is the noise of its cancellation,
-    about 1e-16 of either sign, which no relative bound holds (`Math.log(3)` is one unit in the
-    last place off `numpy.log(3)`), so the fixture has none.
+    `x` is a curve, or a curve times the magnitude of a random tree, so it varies over the rows;
+    the lines of a constant `x` are the cases of the scopes `flat` and `flat_hours`
+    (`flat_cases`).
     """
     curve = [["sel", name] for name in values["curves"]][
         int(rng.integers(len(values["curves"])))
@@ -272,6 +271,90 @@ def random_cases(
             tree = ["^", tree, random_tree(rng, 2, leaves)]
         trees.append((f"{name}/random/{k}", tree))
     return trees
+
+
+#: the values of the constant curves of the scopes `flat` and `flat_hours`, one per patient
+FLAT_VALUES = (3.0, 7.3, 1e5, 0.5, 1e-3, 1.0, 2.0, 42.0)
+
+#: the edges of the power, IEEE `pow` (C99 Annex F): the base and the exponent of a patient
+POWER_EDGES = (
+    (-np.inf, 0.5),
+    (-0.0, 0.5),
+    (0.0, 0.5),
+    (0.0, -1.0),
+    (-0.0, -1.0),
+    (-2.0, 0.5),
+    (-8.0, 1.0 / 3.0),
+    (np.nan, 0.0),
+    (np.inf, 0.0),
+    (-3.0, -0.0),
+    (1.0, np.nan),
+    (1.0, np.inf),
+    (-1.0, np.inf),
+    (-1.0, -np.inf),
+    (np.inf, -0.5),
+    (-np.inf, 3.0),
+    (-np.inf, -3.0),
+    (-0.0, 3.0),
+    (4.0, 0.5),
+    (2.0, 10.0),
+)
+
+
+def flat_scopes() -> dict[str, dict[str, Any]]:
+    """The scopes of the constant curves and of the edges of the power, without random numbers.
+
+    `flat` has the times of the toy in minutes and `flat_hours` the same times in hours, where
+    the noise of the slope of a constant line is larger by the factor of the times; `power` has
+    a base and an exponent per patient, and a curve of the base in every row.
+    """
+    minutes = np.asarray(TIMES, dtype=float)
+    patients = len(FLAT_VALUES)
+    curve = np.repeat(np.array(FLAT_VALUES)[:, None], minutes.size, axis=1)
+    flat = {
+        "times": minutes,
+        "knobs": {"k": 2.0},
+        "known": {},
+        "curves": {"F": curve},
+        "draws": {"w": np.linspace(0.5, 4.0, patients)},
+        "scalars": {},
+    }
+    bases = np.array([base for base, _ in POWER_EDGES])
+    power = {
+        "times": np.array([0.0, 1.0, 2.0]),
+        "knobs": {"half": 0.5},
+        "known": {},
+        "curves": {"B": np.repeat(bases[:, None], 3, axis=1)},
+        "draws": {"u": bases, "e": np.array([e for _, e in POWER_EDGES])},
+        "scalars": {},
+    }
+    return {
+        "flat": flat,
+        "flat_hours": {**flat, "times": minutes / 60.0},
+        "power": power,
+    }
+
+
+def flat_cases() -> list[tuple[str, str, Any]]:
+    """The lines of the constant curves in minutes and in hours, and the edges of the power."""
+    cases = []
+    for scope, (t0, t1) in (("flat", (2.0, 15.0)), ("flat_hours", (2.0 / 60.0, 0.25))):
+        for x in (["sel", "F"], ["*", ["sel", "F"], ["draw", "w"]]):
+            for name in ("loglinear_slope", "loglinear_intercept"):
+                cases.append((f"{scope}/{name}/{x}", scope, [name, x, t0, t1]))
+        cases.append(
+            (f"{scope}/whole", scope, ["loglinear_slope", ["sel", "F"], 0.0, t1])
+        )
+    for tree in (
+        ["^", ["draw", "u"], ["draw", "e"]],
+        ["^", ["draw", "u"], 0.5],
+        ["^", ["draw", "u"], ["knob", "half"]],
+        ["max", ["^", ["sel", "B"], 0.5]],
+        ["min", ["^", ["sel", "B"], ["draw", "e"]]],
+        ["at", ["^", ["sel", "B"], ["draw", "e"]], 2.0],
+    ):
+        cases.append((f"power/{tree}", "power", tree))
+    return cases
 
 
 def main() -> None:
@@ -331,6 +414,8 @@ def main() -> None:
         cases.extend(
             (case, name, tree) for case, tree in random_cases(name, values, rng, 120)
         )
+    data.update(flat_scopes())
+    cases.extend(flat_cases())
 
     evaluate = []
     for case, scope, tree in cases:

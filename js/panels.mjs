@@ -879,7 +879,7 @@ const REDUCING = Symbol("reducing");
  *   `["piecewise", v1, c1, ..., otherwise]`, the first value whose condition is true, else the
  *   last, a value no condition chooses not computed;
  * - the reductions over the rows of `times`, which compute `x` at every row they read with the
- *   values of the patient and do not nest: `["at", x, t]` the value at the last row whose time is
+ *   values of the patient and do not nest, a scope without `times` an error: `["at", x, t]` the value at the last row whose time is
  *   `t`, the state after a change at `t` which is two rows, a time which is no output time an
  *   error; `["max", x]` and `["min", x]` the extremes over the rows (of a finite time), ignoring
  *   `NaN`, `NaN` when every row is, and a zero extreme +0 (the extreme plus 0); and
@@ -969,7 +969,8 @@ function leaf(values, [kind, name]) {
 function reduced(tree, scope) {
   const [operator, x, t0, t1] = tree;
   if (scope[REDUCING]) throw new Error(`a tree has the reduction ${operator} inside of a reduction`);
-  const times = scope.times ?? [];
+  const times = scope.times;
+  if (times === undefined) throw new Error(`a tree has the reduction ${operator}, which needs the times of its run`);
   const inner = { ...scope, [REDUCING]: true, row: 0 };
   const at = (row) => {
     inner.row = row;
@@ -1088,7 +1089,10 @@ const TREE_FUNCTIONS = {
 /**
  * The power `a ^ b` of a tree, `a ** b` with the values of the `pow` of C at the edges where the
  * `**` of JavaScript differs: `1 ^ b` is 1 and `a ^ 0` is 1 whatever the other is (`NaN`
- * included), and `(-1) ^ ±Infinity` is 1, as numpy gives them.
+ * included), and `(-1) ^ ±Infinity` is 1, so it is IEEE `pow` (C99 Annex F) at every edge, e.g.
+ * `(-Infinity) ^ 0.5` is `Infinity`, `(-0) ^ 0.5` is 0, `0 ^ -1` is `Infinity` and a negative base
+ * to a power which is no integer `NaN`, as the service computes the power of a number and of the
+ * values of every patient of a population.
  */
 export function numpyPower(a, b) {
   if (a === 1 || b === 0) return 1;

@@ -1937,7 +1937,8 @@ var sbmlsimCore = (() => {
   function reduced(tree, scope) {
     const [operator, x, t0, t1] = tree;
     if (scope[REDUCING]) throw new Error(`a tree has the reduction ${operator} inside of a reduction`);
-    const times = scope.times ?? [];
+    const times = scope.times;
+    if (times === void 0) throw new Error(`a tree has the reduction ${operator}, which needs the times of its run`);
     const inner = { ...scope, [REDUCING]: true, row: 0 };
     const at = (row) => {
       inner.row = row;

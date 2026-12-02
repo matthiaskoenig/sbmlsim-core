@@ -11,9 +11,17 @@
 // its bits (`Object.is`, so the sign of a zero counts and every NaN is the one NaN); a tree with a
 // function (`fn`) or the power `^` within `FUNCTION_ULPS` units in the last place, since a page
 // computes them with the math library of JavaScript and numpy with its own; and a tree with a
-// log-linear line within a relative 1e-12: its closed form `(n*Stl - St*Sl) / (n*Stt - St*St)`
-// cancels, so the few units in the last place of `Math.log` against `numpy.log` grow by the
-// condition of the line, which a bound in units in the last place does not hold.
+// log-linear line within the bound of its closed form, `(n*Stl - St*Sl) / (n*Stt - St*St)`,
+// which cancels, so the few units in the last place of `Math.log` against `numpy.log` grow by the
+// condition of the line, which a bound in units in the last place does not hold:
+//
+// - an intercept within a relative 1e-12, `|a - b| <= 1e-12 * max(|a|, |b|)`;
+// - a slope within `|a - b| <= 1e-12 * max(|a|, |b|) + 1e-12 * max(|l|) / (t_last - t_first)`,
+//   with `l` the logarithms and `t` the times of the rows of the window the line uses: the size of
+//   the rounding noise of a slope, which is all a line of a constant curve has (its slope is 0
+//   by its values and its noise of either sign, larger in hours than in minutes by the factor of
+//   the times), and which no relative bound holds. The floor of a tree is the sum of the floors
+//   of its slopes, each of which it reads at most negated or times a flag of 1 or 0.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -27,6 +35,25 @@ const FIXTURE = JSON.parse(readFileSync(path.join(ROOT, "js", "test", "fixtures"
 
 /** The relative bound of a log-linear line against numpy, see the head of this file. */
 const LOGLINEAR_RTOL = 1e-12;
+
+/**
+ * The absolute floor of the slopes of a tree at a scope, see the head of this file: per slope
+ * `1e-12 * max(|l|) / (t_last - t_first)` over the rows of its window whose value is positive and
+ * finite, 0 for a line of fewer than 3 such rows or of one time.
+ */
+function slopeFloor(tree, scope) {
+  if (!Array.isArray(tree)) return 0;
+  if (tree[0] !== "loglinear_slope") return tree.slice(1).reduce((sum, part) => sum + slopeFloor(part, scope), 0);
+  const [, x, t0, t1] = tree;
+  const used = [];
+  scope.times.forEach((t, row) => {
+    if (!(t0 <= t && t <= t1)) return;
+    const value = evaluate(x, { ...scope, row });
+    if (Number.isFinite(value) && value > 0) used.push([t, Math.abs(Math.log(value))]);
+  });
+  const span = used.length < 3 ? 0 : used[used.length - 1][0] - used[0][0];
+  return span > 0 ? (LOGLINEAR_RTOL * Math.max(...used.map(([, l]) => l))) / span : 0;
+}
 
 /** A value of the fixture with its tagged non-finite doubles as numbers; `null` stays `null`. */
 function fromFixture(value) {
@@ -72,8 +99,13 @@ test("every scalar of the fixture is the value of sbmlsim, by its bits or within
       if (Object.is(value, want)) return;
       assert.ok(Number.isFinite(want) && Number.isFinite(value), where);
       assert.ok(loglinear || functions, where);
-      const bound = loglinear ? LOGLINEAR_RTOL : FUNCTION_ULPS * Number.EPSILON;
-      assert.ok(Math.abs(value - want) <= bound * Math.abs(want), where);
+      const difference = Math.abs(value - want);
+      if (loglinear) {
+        const floor = slopeFloor(decoded, patientScope(SCOPES[scope], patient));
+        assert.ok(difference <= LOGLINEAR_RTOL * Math.max(Math.abs(value), Math.abs(want)) + floor, `${where} (floor ${floor})`);
+        return;
+      }
+      assert.ok(difference <= FUNCTION_ULPS * Number.EPSILON * Math.abs(want), where);
     });
     compared += expected.length;
   }
@@ -81,7 +113,7 @@ test("every scalar of the fixture is the value of sbmlsim, by its bits or within
 });
 
 test("the extremes ignore NaN, a row of NaN alone is NaN and a zero extreme is +0", () => {
-  assert.ok(Number.isNaN(evaluate(["max", ["sel", "C"]], { curves: { C: [null, null] }, row: 0 })));
+  assert.ok(Number.isNaN(evaluate(["max", ["sel", "C"]], { curves: { C: [null, null] }, times: [0, 1], row: 0 })));
   assert.ok(Number.isNaN(evaluate(["min", ["sel", "C"]], { curves: { C: [null, null] }, times: [0, 1] })));
   const scope = { times: [0, 1, 2], curves: { C: [1, null, 3], Z: [-0, -0, -0], W: [-1, -0, 0] } };
   assert.equal(evaluate(["max", ["sel", "C"]], scope), 3);
@@ -120,4 +152,32 @@ test("the leaves read their maps and refuse a value the scope has not", () => {
   assert.throws(() => evaluate(["scalar", "auc"], scope), /has no value/);
   assert.throws(() => evaluate(["sel", "C"], { curves: { C: [1] } }), /outside of a reduction/);
   assert.throws(() => evaluate(["max", ["max", ["sel", "C"]]], { times: [0], curves: { C: [1] } }), /inside of a reduction/);
+});
+
+test("a reduction needs the times of its run, as the service raises for a run without rows", () => {
+  for (const tree of [
+    ["max", ["sel", "C"]],
+    ["min", ["sel", "C"]],
+    ["at", ["sel", "C"], 0],
+    ["loglinear_slope", ["sel", "C"], 0, 1],
+    ["loglinear_intercept", ["sel", "C"], 0, 1],
+  ]) {
+    assert.throws(() => evaluate(tree, { curves: { C: [1, 2] }, row: 0 }), /needs the times of its run/, tree[0]);
+  }
+});
+
+test("the power is IEEE pow at its edges, as the service computes it on numbers and arrays", () => {
+  const edges = [
+    [-Infinity, 0.5, Infinity],
+    [-0, 0.5, 0],
+    [0, -1, Infinity],
+    [-0, -1, -Infinity],
+    [-2, 0.5, NaN],
+    [NaN, 0, 1],
+    [NaN, -0, 1],
+    [1, NaN, 1],
+    [-1, Infinity, 1],
+    [-Infinity, -3, -0],
+  ];
+  for (const [a, b, power] of edges) assert.ok(Object.is(evaluate(["^", a, b], {}), power), `${a} ^ ${b}`);
 });
