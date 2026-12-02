@@ -172,8 +172,8 @@ export async function fileFetch(url) {
   }
 }
 
-// The bundles of the panel endpoint (`fixtures/*-bundle`, `panelbundle/4`). `events-bundle`,
-// `lobule-bundle`, `protocols-bundle` and `equilibrium-bundle` are written by
+// The bundles of the panel endpoint (`fixtures/*-bundle`, `panelbundle/5`). `events-bundle`,
+// `lobule-bundle`, `protocols-bundle`, `equilibrium-bundle` and `population-bundle` are written by
 // `scripts/panel_fixture.py` of sbmlsim from the declarations of `tests/data/panel_fixtures/` there
 // (the project each exports and the requests whose answers of the service go into
 // `service-answers.json`, keyed by `<route> <canonical body>`, each with its `route` and `request`),
@@ -277,6 +277,29 @@ export function equilibriumBundle() {
   runCli(["compile", path.join(model, "model.xml"), "-o", model]);
   equilibriumBundlePath = path.join(dir, "bundle.json");
   return equilibriumBundlePath;
+}
+
+let populationBundlePath = null;
+
+/**
+ * The bundle of the population panels of sbmlsim (`fixtures/population-bundle`, written by
+ * `scripts/panel_fixture.py` of sbmlsim from `tests.serve.population_toy:PROJECT`: the demo `risk`
+ * of `examples.panels.population` and the population `redose`, whose simulation has a change of a
+ * state of its knobs and one of every state, with the answers of the service in
+ * `service-answers.json`), copied into a temporary directory with the population SBML of every
+ * population compiled by the command line (`models/<key>/`); gives the path of its `bundle.json`.
+ */
+export function populationBundle() {
+  if (populationBundlePath) return populationBundlePath;
+  const dir = tempDir("sbmlsim-core-population-bundle-");
+  cpSync(path.join(ROOT, "js", "test", "fixtures", "population-bundle"), dir, { recursive: true });
+  const bundle = JSON.parse(readFileSync(path.join(dir, "bundle.json"), "utf8"));
+  for (const entry of Object.values(bundle.models)) {
+    const model = path.join(dir, entry.compiled);
+    runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+  }
+  populationBundlePath = path.join(dir, "bundle.json");
+  return populationBundlePath;
 }
 
 /** The `file:` URLs of `engine.wasm` and `mathlib.wasm` of the command line. */

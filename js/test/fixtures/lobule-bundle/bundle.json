@@ -1,8 +1,8 @@
 {
- "contract": "panelbundle/4",
+ "contract": "panelbundle/5",
  "model": "lobule",
  "title": "Toy lobule",
- "sbmlsim": "0.65.1",
+ "sbmlsim": "0.66.0",
  "answers": {
   "": {
    "app": {
@@ -2901,7 +2901,8 @@
       }
      }
     }
-   }
+   },
+   "populations": {}
   },
   "lobule": {
    "app": {
@@ -5800,7 +5801,8 @@
       }
      }
     }
-   }
+   },
+   "populations": {}
   }
  },
  "models": {

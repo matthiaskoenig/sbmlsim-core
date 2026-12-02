@@ -1,6 +1,6 @@
 // The routes of the panel service of sbmlsim (`python -m sbmlsim.serve`) answered inside a page:
 // `createPanelEndpoint` gives a function with the signature of `fetch` which answers the
-// requests of the panels of one model from a bundle (`panelbundle/4`, written by
+// requests of the panels of one model from a bundle (`panelbundle/5`, written by
 // `python -m sbmlsim.serve --export`) and runs their simulations on a pool of workers
 // (`pool.mjs`), so a panel app is a static page without a server.
 //
@@ -27,6 +27,8 @@
 //   POST /api/models/{model}/maps/{map}/simulate           body { values?, grid?, variant? }
 //   GET  /api/models/{model}/figures/{figure}[?variant=V]  answers[V].figures[figure].declaration
 //   POST /api/models/{model}/figures/{figure}/simulate     body { values?, variant? }
+//   GET  /api/models/{model}/populations/{id}[?variant=V]  answers[V].populations[id].declaration
+//   POST /api/models/{model}/populations/{id}/simulate     body { values?, scan, variant? }
 //
 // The points of a knob of `grid` are a count, whose values are the ones `Knob.values` of sbmlsim
 // gives (`knobValues`), or (since 0.56.0) the values themselves, each a value of the knob and
@@ -81,11 +83,45 @@
 // integrate or has no such row. A declaration of a live figure of another contract than
 // `livefigure/2`, or of a map panel of another than `mappanel/1`, is refused.
 //
-// The bundle is of the contract `panelbundle/4` since 0.64.0 (a form carries its condition of the
-// knobs `when`, and its constants every operation of the knobs, `evaluate`; its declarations
-// are of `panel/2`, which adds the reference bands of a panel), which an endpoint of before
-// refuses as one of another contract, and an endpoint refuses a bundle of `panelbundle/3`, whose
-// forms of one `piecewise` it would run all at once. `panelbundle/3` (0.59.0) added the
+// A population panel (`populationpanel/1`, since 0.65.0) runs its virtual patients at one value of
+// its scan per request (`scan`, one of `scan.values` of its declaration, compared as doubles), at
+// the state of its knobs: the knob of the scan at that value, a knob of `values` at its value and
+// every other knob at its default; an optional knob which is `null` or left out is unknown, its
+// flag 0 and its value its default, and a knob which is not optional and left out takes its
+// default, so both give the same answer and `spec_hash`. The recipe of a population (its `run`) is
+// the recipe of a panel run of the population SBML of sbmlsim (`model`, one SBML per population,
+// with its own absolute tolerances), whose initial assignments draw every patient from its scores,
+// the parameters of the knobs and the flags, plus `known` (the flag parameter of every optional
+// knob), `scores` (`{parameters, values}`, a row per patient), `draws` (the curve of every draw),
+// `scalars` (`[{id, tree, factor, unit}]` in their order) and `scan` (`{knob, values}`). A patient
+// is one request of `simulation/1`: the pre-initialization of the run, the target of every knob at
+// `knobValue` and its parameter at its value, the flag of every optional knob and the scores of the
+// patient, sorted by id, with the times, changes and forms of the run as a panel run has them. Its
+// scalars are `evaluate` of their trees in their order at the scope of the patient: its curves in
+// the units of the model at the rows of the run (a time of a change after the start twice, the
+// state before the change and after it, which `at` reads the last of), the times of those rows in
+// the time of the simulation, the knob state, the flags, the draws (the first row of their curves)
+// and the earlier scalars before their factor; a scalar is delivered times its `factor` where it
+// is not 1. The answer is `{contract: "populationresult/1", spec_hash, scan, scalars, draws, units,
+// provenance, status: {ok, patients, failed}}`: a value which is no finite number is `null`, and a
+// patient which does not integrate is `null` in every scalar and draw and its index is in
+// `status.failed` (a scalar of a patient which integrated may be `null` where its reduction is
+// undefined; such a patient is not failed). A request is checked as the service checks it (a knob
+// the population does not declare, the knob of the scan in `values`, a value of the scan which is
+// none of its values, `null` of a knob which is not optional, a value outside the bounds of a range
+// knob or none of the choices of a choice knob: a 422), and a declaration of another contract, of
+// more patients than `MAX_DRAWS` or of more simulations than `MAX_POPULATION_SIMULATIONS` (its
+// patients times the values of its scan) is a bundle sbmlsim does not write, a 500. One request
+// runs at most `MAX_DRAWS` simulations, which wait for the slots of the pool as the points of a
+// panel do and are dropped when the request aborts.
+//
+// The bundle is of the contract `panelbundle/5` since 0.65.0 (every answer carries `populations`,
+// the declarations of `populationpanel/1` with their recipes), which an endpoint of before refuses
+// as one of another contract, and an endpoint refuses a bundle of `panelbundle/4`, whose
+// population panels it would not see. `panelbundle/4` (0.64.0) gave a form its condition of the
+// knobs `when` and its constants every operation of the knobs (`evaluate`), and its declarations
+// are of `panel/2`, which adds the reference bands of a panel; a `panelbundle/3` reader would run
+// the forms of one `piecewise` all at once. `panelbundle/3` (0.59.0) added the
 // `steady_state` and the `x_shift` of a run, both always. Since `panelbundle/2` (0.58.0) the curves of the runs of a live figure are its
 // selections in the units of the model, and `bindings` of a figure carry per bound element the
 // formulas of its `x` (`null` for the time of the run), its `y` and its `yerr` (`null` for none), each
@@ -143,8 +179,10 @@
 // `spec_hash` is the sha256 of the canonical JSON (sorted keys, no whitespace, every character
 // which is not ASCII escaped) of the resolved request: the model, the panel, the query `variant`,
 // the declaration, the sha256 of the SBML, the value of every knob (its default for one the
-// request leaves out), the grid, the draws, the engine and the settings. It identifies what was simulated
-// by this endpoint; it is not the hash of the service, whose engine and settings differ.
+// request leaves out), the grid, the draws, the engine and the settings; of a population the value
+// of every knob but the knob of the scan (`null` for an unknown optional knob) and the value of the
+// scan instead of the grid and the draws. It identifies what was simulated by this endpoint; it is
+// not the hash of the service, whose engine and settings differ.
 
 import { EngineError } from "./loader.mjs";
 import { createPool, defaultWorkers } from "./pool.mjs";
@@ -156,10 +194,23 @@ export const CORE_VERSION = "0.64.0";
 export const ENGINE = `sbmlsim-core ${CORE_VERSION}`;
 
 /** The contract of a bundle this endpoint reads. */
-export const BUNDLE_CONTRACT = "panelbundle/4";
+export const BUNDLE_CONTRACT = "panelbundle/5";
 
 /** The contract of the declaration and of the simulation of a panel. */
 export const PANEL_CONTRACT = "panel/2";
+
+/** The contract of the declaration of a population panel (since 0.65.0). */
+export const POPULATION_CONTRACT = "populationpanel/1";
+
+/** The contract of the answer of a run of a population panel (since 0.65.0). */
+export const POPULATION_RESULT_CONTRACT = "populationresult/1";
+
+/**
+ * The most simulations of a population panel, its patients times the values of its scan,
+ * `MAX_POPULATION_SIMULATIONS` of `sbmlsim.panel`; a declaration of more is a bundle which sbmlsim
+ * does not write, a 500. A request runs one value of the scan, at most `MAX_DRAWS` patients.
+ */
+export const MAX_POPULATION_SIMULATIONS = 4096;
 
 /** The bytes of the values of the runs the cache keeps, 64 MiB as the service. */
 export const MAX_RUN_BYTES = 64 * 1024 * 1024;
@@ -195,6 +246,9 @@ export const MAX_QUEUED_SIMULATIONS = 256;
 
 /** The fields of the body of a simulation. */
 const REQUEST_FIELDS = new Set(["values", "grid", "variant", "draws"]);
+
+/** The fields of the body of a run of a population panel. */
+const POPULATION_FIELDS = new Set(["values", "scan", "variant"]);
 
 /** A request which is answered with an error status. */
 class HttpError extends Error {
@@ -338,8 +392,9 @@ function route(path) {
   if (parts.length < 4 || parts[0] !== "api" || parts[1] !== "models") return null;
   const model = parts[2];
   if (parts.length === 4 && parts[3] === "app") return { name: "app", method: "GET", model };
-  if ((parts[3] === "maps" || parts[3] === "figures") && (parts.length === 5 || parts.length === 6)) {
-    const kind = parts[3] === "maps" ? "map" : "figure";
+  const kinds = { maps: "map", figures: "figure", populations: "population" };
+  if (Object.hasOwn(kinds, parts[3]) && (parts.length === 5 || parts.length === 6)) {
+    const kind = kinds[parts[3]];
     if (parts.length === 5) return { name: kind, method: "GET", model, panel: parts[4] };
     if (parts[5] === "simulate") return { name: `${kind}Simulate`, method: "POST", model, panel: parts[4] };
     return null;
@@ -420,6 +475,46 @@ function readBody(text) {
 }
 
 /**
+ * Reads the body of a run of a population panel as the service reads a `PopulationRequest`:
+ * `values` a mapping of at most `MAX_KNOBS` knob ids to finite numbers or `null` (an optional knob
+ * which is unknown), `scan` the value of the knob of the scan, a finite number, `variant` a text;
+ * ids of at most `MAX_ID` characters, no other field.
+ */
+function readPopulationBody(text) {
+  let body;
+  try {
+    body = text === null || text === "" ? {} : JSON.parse(text);
+  } catch {
+    throw new HttpError(422, "The body of a run of a population is no JSON.");
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw new HttpError(422, "The body of a run of a population is no JSON object.");
+  }
+  const unknown = Object.keys(body).filter((key) => !POPULATION_FIELDS.has(key));
+  if (unknown.length > 0) {
+    throw new HttpError(422, `The body of a run of a population has the unknown fields ${pyList(unknown.sort())}; its fields are ['scan', 'values', 'variant'].`);
+  }
+  const values = body.values ?? {};
+  if (typeof values !== "object" || Array.isArray(values)) throw new HttpError(422, "The field 'values' is no mapping of knob ids.");
+  const ids = Object.keys(values);
+  if (ids.length > MAX_KNOBS) throw new HttpError(422, `The field 'values' names ${ids.length} knobs, over the limit of ${MAX_KNOBS}.`);
+  for (const id of ids) {
+    if (id.length > MAX_ID) throw new HttpError(422, `A knob id of the field 'values' is longer than ${MAX_ID} characters.`);
+    const value = values[id];
+    if (value !== null && (typeof value !== "number" || !Number.isFinite(value))) {
+      throw new HttpError(422, `The value of the knob '${id}' is no finite number or null.`);
+    }
+  }
+  const scan = body.scan;
+  if (typeof scan !== "number" || !Number.isFinite(scan)) throw new HttpError(422, "The value of the scan is no finite number.");
+  const variant = body.variant ?? "";
+  if (typeof variant !== "string" || variant.length > MAX_ID) {
+    throw new HttpError(422, `The variant is no text of at most ${MAX_ID} characters.`);
+  }
+  return { values, scan, variant };
+}
+
+/**
  * Checks a request against the limits of its declaration (`limits` of `panel/2`): at most
  * `knobs` values and knobs of the grid, at most `grid` points per knob and in all.
  */
@@ -488,6 +583,48 @@ function checkKnobs(panelId, knobs, values, grid, run = null) {
       );
     }
   }
+}
+
+/**
+ * The state of the knobs of a run of a population at a value of its scan, checked as the service
+ * checks it (`population_state` of sbmlsim): an id of no knob, the knob of the scan in `values`, a
+ * value of the scan which is none of its values (compared as doubles), `null` of a knob which is
+ * not optional and a value its knob does not take are a 422, in this order. The `numbers` are the
+ * value of every knob in its unit: the knob of the scan at the value of the scan, a knob of a
+ * value its value and every other knob its default, an unknown optional knob (`null` or left out)
+ * among them; `known` is the flag of every optional knob, 1 for a knob of a value and 0 else.
+ */
+function populationState(id, knobs, axis, scanValues, values, scan) {
+  const byId = new Map(knobs.map((knob) => [knob.id, knob]));
+  const unknown = Object.keys(values).filter((knob) => !byId.has(knob)).sort();
+  if (unknown.length > 0) {
+    throw new HttpError(422, `${pyList(unknown)} are no knobs of the population panel '${id}', which has ${pyList([...byId.keys()].sort())}.`);
+  }
+  if (Object.hasOwn(values, axis)) {
+    throw new HttpError(422, `The knob '${axis}' of the population panel '${id}' is the knob of its scan, whose value a run takes from the value of the scan.`);
+  }
+  if (!scanValues.includes(scan)) {
+    throw new HttpError(422, `The value ${scan} of the scan of the knob '${axis}' of the population panel '${id}' is none of its values [${scanValues.join(", ")}].`);
+  }
+  for (const [knob, value] of Object.entries(values)) {
+    if (value === null && !byId.get(knob).optional) {
+      throw new HttpError(422, `The knob '${knob}' of the population panel '${id}' is not optional, so its value is never unknown (\`null\`).`);
+    }
+  }
+  for (const [knob, value] of Object.entries(values)) {
+    if (value === null) continue;
+    const taken = noValueOf(byId.get(knob), value);
+    if (taken) throw new HttpError(422, `The value ${value} of the knob '${knob}' of the panel '${id}' is ${taken}.`);
+  }
+  const numbers = {};
+  const known = {};
+  for (const knob of knobs) {
+    const given = Object.hasOwn(values, knob.id) ? values[knob.id] : null;
+    const has = given !== null;
+    numbers[knob.id] = knob.id === axis ? scan : has ? given : knob.default;
+    if (knob.optional) known[knob.id] = has ? 1 : 0;
+  }
+  return { numbers, known };
 }
 
 /** A promise which rejects with the reason of `signal` when it aborts first. */
@@ -1449,6 +1586,39 @@ export function createPanelEndpoint(options) {
     return answer;
   };
 
+  /**
+   * The run of the points of a run of a recipe (`Runs.get`): one request of `simulation/1` per
+   * point (`{preinit, changes}`), `null` for a point which does not integrate. An error of the
+   * engine is a point which failed, any other error fails the run; the simulations wait for a slot
+   * of the pool (`MAX_QUEUED_SIMULATIONS`) in the order of the list.
+   */
+  const pointsRunner = (pool, info, run, list) => async (runSignal) => {
+    const slots = simulationSlots(pool, maxQueuedSimulations);
+    const output = outputOf(run);
+    const steadyState = steadyStateOf(run);
+    return Promise.all(
+      list.map(({ preinit, changes }) =>
+        slots.run(() => {
+          const request = {
+            contract: "simulation/1",
+            start: run.start,
+            end: run.end,
+            output,
+            preinit,
+            changes,
+            steady_state: steadyState,
+            selections: info.selections,
+            settings: info.settings,
+          };
+          return pool.simulate(info.poolKey, request, { signal: runSignal }).catch((error) => {
+            if (error instanceof EngineError) return null;
+            throw error;
+          });
+        }, runSignal),
+      ),
+    );
+  };
+
   /** Runs a simulation of a panel. */
   const simulate = async (bundleData, pool, model, panel, text, signal) => {
     const started = globalThis.performance?.now() ?? Date.now();
@@ -1480,33 +1650,8 @@ export function createPanelEndpoint(options) {
       return { preinit: preinitOf(run, knobs, state, `the panel ${panel}`), changes: changesOf(run, state) };
     });
 
-    const slots = simulationSlots(pool, maxQueuedSimulations);
     const output = outputOf(run);
-    const steadyState = steadyStateOf(run);
-    const runner = (list) => async (runSignal) =>
-      // an error of the engine is a point which failed, any other error fails the run; the
-      // simulations wait for a slot of the pool (`MAX_QUEUED_SIMULATIONS`) in the order of the list
-      Promise.all(
-        list.map(({ preinit, changes }) =>
-          slots.run(() => {
-            const request = {
-              contract: "simulation/1",
-              start: run.start,
-              end: run.end,
-              output,
-              preinit,
-              changes,
-              steady_state: steadyState,
-              selections: info.selections,
-              settings: info.settings,
-            };
-            return pool.simulate(info.poolKey, request, { signal: runSignal }).catch((error) => {
-              if (error instanceof EngineError) return null;
-              throw error;
-            });
-          }, runSignal),
-        ),
-      );
+    const runner = (list) => pointsRunner(pool, info, run, list);
 
     /**
      * The rows of every curve of a list of results, in the order of the list: the row of a
@@ -1913,6 +2058,144 @@ export function createPanelEndpoint(options) {
     };
   };
 
+  /**
+   * The answers of a population panel of a query `variant`: a declaration of another contract
+   * than `populationpanel/1`, of more patients than `MAX_DRAWS` or of more simulations than
+   * `MAX_POPULATION_SIMULATIONS`, or a run whose scores are not one row per patient, is a bundle
+   * which sbmlsim does not write, a 500.
+   */
+  const populationOf = (bundleData, model, id, variant) => {
+    const answer = answersOf(bundleData, model, variant).populations?.[id];
+    if (!answer) {
+      const within = variant === "" ? "" : ` in its variant '${variant}'`;
+      throw new HttpError(404, `'${id}' is no population panel of the model '${model}'${within}.`);
+    }
+    const declaration = answer.declaration;
+    if (declaration?.contract !== POPULATION_CONTRACT) {
+      throw new Error(`the population ${id} is declared in the contract ${declaration?.contract}, not ${POPULATION_CONTRACT}`);
+    }
+    const n = declaration.population?.n;
+    const k = (declaration.scan?.values ?? []).length;
+    if (!Number.isSafeInteger(n) || n < 1 || n > MAX_DRAWS) {
+      throw new Error(`the population ${id} declares ${n} patients, not 1 to ${MAX_DRAWS}`);
+    }
+    if (n * k > MAX_POPULATION_SIMULATIONS) {
+      throw new Error(`the population ${id} declares ${n} patients over ${k} values of its scan, ${n * k} simulations, more than ${MAX_POPULATION_SIMULATIONS}`);
+    }
+    const rows = answer.run?.scores?.values?.length;
+    if (rows !== n) throw new Error(`the run of the population ${id} carries ${rows} rows of scores, not the ${n} patients of its declaration`);
+    return answer;
+  };
+
+  /**
+   * Runs the patients of a population panel at one value of its scan (see the module comment):
+   * one request of `simulation/1` per patient, the scalars of every patient evaluated from its
+   * curves (`evaluate`) in their order and delivered times their factor, and the draws at the
+   * first row; a patient which does not integrate is `null` in every scalar and draw and its index
+   * is in `status.failed`.
+   */
+  const simulatePopulation = async (bundleData, pool, model, id, text, signal) => {
+    const started = globalThis.performance?.now() ?? Date.now();
+    const { values, scan, variant } = readPopulationBody(text);
+    const answer = populationOf(bundleData, model, id, variant);
+    const { declaration, run } = answer;
+    const knobs = declaration.axes ?? [];
+    const axis = declaration.scan.knob;
+    const { numbers, known } = populationState(id, knobs, axis, declaration.scan.values, values, scan);
+    if ((run.output ?? "grid") !== "times" || !Array.isArray(run.times)) {
+      throw new Error(`the run of the population ${id} outputs ${JSON.stringify(run.output)}, not its times`);
+    }
+    const info = await abortable(modelOf(bundleData, pool, run.model), signal);
+
+    // the pre-initialization of every patient: the one of the run, the targets and parameters of
+    // the knobs, the flags of the optional knobs and the scores of the patient, sorted by id
+    const base = new Map(preinitOf(run, knobs, numbers, `the population ${id}`));
+    for (const [knob, parameter] of Object.entries(run.known ?? {})) {
+      if (typeof known[knob] !== "number") throw new Error(`the run of the population ${id} flags ${knob}, which is no optional knob`);
+      base.set(parameter, known[knob]);
+    }
+    const parameters = run.scores.parameters;
+    const changes = changesOf(run, numbers);
+    const points = run.scores.values.map((row) => {
+      if (row.length !== parameters.length) throw new Error(`the run of the population ${id} has a row of ${row.length} scores, not ${parameters.length}`);
+      const preinit = new Map(base);
+      parameters.forEach((parameter, k) => preinit.set(parameter, row[k]));
+      return { preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), changes };
+    });
+    const runKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, points]);
+    const results = await runs.get(runKey, pointsRunner(pool, info, run, points), signal);
+
+    // the times of the rows the scalars read, in the time of the simulation: a time of a change
+    // after the start twice, the state before the change and after it
+    const doubled = changeTimes(run);
+    const times = run.times.flatMap((time) => (doubled.has(time) ? [time, time] : [time]));
+    const n = points.length;
+    const finite = (value) => (Number.isFinite(value) ? value : null);
+    const scalars = Object.fromEntries(run.scalars.map((spec) => [spec.id, new Array(n).fill(null)]));
+    const draws = Object.fromEntries(Object.keys(run.draws).map((name) => [name, new Array(n).fill(null)]));
+    const failed = [];
+    results.forEach((result, patient) => {
+      if (result === null) {
+        failed.push(patient);
+        return;
+      }
+      const rows = rowsOfRun(run, result);
+      if (rows.length !== times.length) throw new Error(`the run of the population ${id} has ${rows.length} rows, its times ${times.length}`);
+      const width = result.columns.length;
+      const curves = {};
+      for (const [curve, spec] of Object.entries(run.curves ?? {})) {
+        const column = result.columns.indexOf(spec.selection);
+        if (column < 0) throw new Error(`the model ${run.model} does not select ${spec.selection}`);
+        curves[curve] = rows.map((r) => curveValue(spec, result.values[r * width + column]));
+      }
+      const drawn = {};
+      for (const [name, curve] of Object.entries(run.draws)) {
+        if (!curves[curve]) throw new Error(`the run of the population ${id} has no curve ${curve} of the draw ${name}`);
+        drawn[name] = curves[curve][0];
+        draws[name][patient] = finite(drawn[name]);
+      }
+      // an earlier scalar is read in its derived unit, before the factor of its output
+      const derived = {};
+      const scope = { state: numbers, curves, times, known, draws: drawn, scalars: derived };
+      for (const spec of run.scalars) {
+        const value = evaluate(spec.tree, scope);
+        derived[spec.id] = value;
+        scalars[spec.id][patient] = finite(spec.factor !== 1 ? value * spec.factor : value);
+      }
+    });
+
+    const resolved = {};
+    for (const knob of knobs) {
+      if (knob.id === axis) continue;
+      if (Object.hasOwn(values, knob.id)) resolved[knob.id] = values[knob.id];
+      else resolved[knob.id] = knob.optional ? null : knob.default;
+    }
+    const specHash = await sha256Hex(
+      canonicalJson({
+        contract: POPULATION_RESULT_CONTRACT,
+        model,
+        population: id,
+        variant,
+        declaration,
+        model_sha256: run.model_sha256,
+        values: resolved,
+        scan,
+        engine: ENGINE,
+        settings: hashedSettings(bundleData, run.model),
+      }),
+    );
+    return {
+      contract: POPULATION_RESULT_CONTRACT,
+      spec_hash: specHash,
+      scan,
+      scalars,
+      draws,
+      units: Object.fromEntries(run.scalars.map((spec) => [spec.id, spec.unit ?? null])),
+      provenance: provenanceOf(bundleData, model, id, run, started),
+      status: { ok: failed.length === 0, patients: n, failed },
+    };
+  };
+
   async function endpoint(input, init = {}) {
     const { url, method, signal, body } = await readInput(input, init ?? {});
     signal?.throwIfAborted();
@@ -1934,7 +2217,7 @@ export function createPanelEndpoint(options) {
         signal,
       );
       if (target.model !== data.model) throw new HttpError(404, `'${target.model}' is no model of this service.`);
-      const runners = { simulate, mapSimulate: simulateMap, figureSimulate: simulateFigure };
+      const runners = { simulate, mapSimulate: simulateMap, figureSimulate: simulateFigure, populationSimulate: simulatePopulation };
       if (target.name in runners) {
         let answer;
         try {
@@ -1950,6 +2233,9 @@ export function createPanelEndpoint(options) {
         const app = answersOf(data, target.model, variant).app;
         if (app === null || app === undefined) throw new HttpError(404, `The model '${target.model}' declares no app.`);
         return json(200, app);
+      }
+      if (target.name === "population") {
+        return json(200, populationOf(data, target.model, target.panel, variant).declaration);
       }
       if (target.name === "map" || target.name === "figure") {
         return json(200, partOf(data, target.model, target.name, target.panel, variant).declaration);

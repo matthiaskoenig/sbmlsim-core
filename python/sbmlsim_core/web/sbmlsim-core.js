@@ -1293,8 +1293,11 @@ var sbmlsimCore = (() => {
   // panels.mjs
   var CORE_VERSION = "0.64.0";
   var ENGINE = `sbmlsim-core ${CORE_VERSION}`;
-  var BUNDLE_CONTRACT = "panelbundle/4";
+  var BUNDLE_CONTRACT = "panelbundle/5";
   var PANEL_CONTRACT = "panel/2";
+  var POPULATION_CONTRACT = "populationpanel/1";
+  var POPULATION_RESULT_CONTRACT = "populationresult/1";
+  var MAX_POPULATION_SIMULATIONS = 4096;
   var MAX_RUN_BYTES = 64 * 1024 * 1024;
   var MAX_ID = 128;
   var MAX_KNOBS = 16;
@@ -1303,6 +1306,7 @@ var sbmlsimCore = (() => {
   var DEFAULT_LIMITS = Object.freeze({ knobs: MAX_KNOBS, grid: MAX_GRID });
   var MAX_QUEUED_SIMULATIONS = 256;
   var REQUEST_FIELDS = /* @__PURE__ */ new Set(["values", "grid", "variant", "draws"]);
+  var POPULATION_FIELDS = /* @__PURE__ */ new Set(["values", "scan", "variant"]);
   var HttpError = class extends Error {
     constructor(status, detail, headers = {}) {
       super(detail);
@@ -1462,8 +1466,9 @@ var sbmlsimCore = (() => {
     if (parts.length < 4 || parts[0] !== "api" || parts[1] !== "models") return null;
     const model = parts[2];
     if (parts.length === 4 && parts[3] === "app") return { name: "app", method: "GET", model };
-    if ((parts[3] === "maps" || parts[3] === "figures") && (parts.length === 5 || parts.length === 6)) {
-      const kind = parts[3] === "maps" ? "map" : "figure";
+    const kinds = { maps: "map", figures: "figure", populations: "population" };
+    if (Object.hasOwn(kinds, parts[3]) && (parts.length === 5 || parts.length === 6)) {
+      const kind = kinds[parts[3]];
       if (parts.length === 5) return { name: kind, method: "GET", model, panel: parts[4] };
       if (parts[5] === "simulate") return { name: `${kind}Simulate`, method: "POST", model, panel: parts[4] };
       return null;
@@ -1533,6 +1538,39 @@ var sbmlsimCore = (() => {
     }
     return { values, grid, variant, draws };
   }
+  function readPopulationBody(text2) {
+    let body;
+    try {
+      body = text2 === null || text2 === "" ? {} : JSON.parse(text2);
+    } catch {
+      throw new HttpError(422, "The body of a run of a population is no JSON.");
+    }
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      throw new HttpError(422, "The body of a run of a population is no JSON object.");
+    }
+    const unknown = Object.keys(body).filter((key) => !POPULATION_FIELDS.has(key));
+    if (unknown.length > 0) {
+      throw new HttpError(422, `The body of a run of a population has the unknown fields ${pyList(unknown.sort())}; its fields are ['scan', 'values', 'variant'].`);
+    }
+    const values = body.values ?? {};
+    if (typeof values !== "object" || Array.isArray(values)) throw new HttpError(422, "The field 'values' is no mapping of knob ids.");
+    const ids = Object.keys(values);
+    if (ids.length > MAX_KNOBS) throw new HttpError(422, `The field 'values' names ${ids.length} knobs, over the limit of ${MAX_KNOBS}.`);
+    for (const id of ids) {
+      if (id.length > MAX_ID) throw new HttpError(422, `A knob id of the field 'values' is longer than ${MAX_ID} characters.`);
+      const value = values[id];
+      if (value !== null && (typeof value !== "number" || !Number.isFinite(value))) {
+        throw new HttpError(422, `The value of the knob '${id}' is no finite number or null.`);
+      }
+    }
+    const scan = body.scan;
+    if (typeof scan !== "number" || !Number.isFinite(scan)) throw new HttpError(422, "The value of the scan is no finite number.");
+    const variant = body.variant ?? "";
+    if (typeof variant !== "string" || variant.length > MAX_ID) {
+      throw new HttpError(422, `The variant is no text of at most ${MAX_ID} characters.`);
+    }
+    return { values, scan, variant };
+  }
   function checkLimits(values, grid, limits) {
     for (const [name, mapping] of [["values", values], ["grid", grid]]) {
       const n = Object.keys(mapping).length;
@@ -1590,6 +1628,38 @@ var sbmlsimCore = (() => {
         );
       }
     }
+  }
+  function populationState(id, knobs, axis, scanValues, values, scan) {
+    const byId = new Map(knobs.map((knob) => [knob.id, knob]));
+    const unknown = Object.keys(values).filter((knob) => !byId.has(knob)).sort();
+    if (unknown.length > 0) {
+      throw new HttpError(422, `${pyList(unknown)} are no knobs of the population panel '${id}', which has ${pyList([...byId.keys()].sort())}.`);
+    }
+    if (Object.hasOwn(values, axis)) {
+      throw new HttpError(422, `The knob '${axis}' of the population panel '${id}' is the knob of its scan, whose value a run takes from the value of the scan.`);
+    }
+    if (!scanValues.includes(scan)) {
+      throw new HttpError(422, `The value ${scan} of the scan of the knob '${axis}' of the population panel '${id}' is none of its values [${scanValues.join(", ")}].`);
+    }
+    for (const [knob, value] of Object.entries(values)) {
+      if (value === null && !byId.get(knob).optional) {
+        throw new HttpError(422, `The knob '${knob}' of the population panel '${id}' is not optional, so its value is never unknown (\`null\`).`);
+      }
+    }
+    for (const [knob, value] of Object.entries(values)) {
+      if (value === null) continue;
+      const taken = noValueOf(byId.get(knob), value);
+      if (taken) throw new HttpError(422, `The value ${value} of the knob '${knob}' of the panel '${id}' is ${taken}.`);
+    }
+    const numbers2 = {};
+    const known = {};
+    for (const knob of knobs) {
+      const given = Object.hasOwn(values, knob.id) ? values[knob.id] : null;
+      const has = given !== null;
+      numbers2[knob.id] = knob.id === axis ? scan : has ? given : knob.default;
+      if (knob.optional) known[knob.id] = has ? 1 : 0;
+    }
+    return { numbers: numbers2, known };
   }
   function abortable(promise, signal) {
     if (!signal) return promise;
@@ -2275,6 +2345,32 @@ var sbmlsimCore = (() => {
       }
       return answer;
     };
+    const pointsRunner = (pool, info, run, list) => async (runSignal) => {
+      const slots = simulationSlots(pool, maxQueuedSimulations);
+      const output = outputOf(run);
+      const steadyState = steadyStateOf(run);
+      return Promise.all(
+        list.map(
+          ({ preinit, changes }) => slots.run(() => {
+            const request = {
+              contract: "simulation/1",
+              start: run.start,
+              end: run.end,
+              output,
+              preinit,
+              changes,
+              steady_state: steadyState,
+              selections: info.selections,
+              settings: info.settings
+            };
+            return pool.simulate(info.poolKey, request, { signal: runSignal }).catch((error) => {
+              if (error instanceof EngineError) return null;
+              throw error;
+            });
+          }, runSignal)
+        )
+      );
+    };
     const simulate = async (bundleData, pool, model, panel, text2, signal) => {
       const started = globalThis.performance?.now() ?? Date.now();
       const { values, grid, variant, draws } = readBody(text2);
@@ -2301,34 +2397,8 @@ var sbmlsimCore = (() => {
         });
         return { preinit: preinitOf(run, knobs, state, `the panel ${panel}`), changes: changesOf(run, state) };
       });
-      const slots = simulationSlots(pool, maxQueuedSimulations);
       const output = outputOf(run);
-      const steadyState = steadyStateOf(run);
-      const runner = (list) => async (runSignal) => (
-        // an error of the engine is a point which failed, any other error fails the run; the
-        // simulations wait for a slot of the pool (`MAX_QUEUED_SIMULATIONS`) in the order of the list
-        Promise.all(
-          list.map(
-            ({ preinit, changes }) => slots.run(() => {
-              const request = {
-                contract: "simulation/1",
-                start: run.start,
-                end: run.end,
-                output,
-                preinit,
-                changes,
-                steady_state: steadyState,
-                selections: info.selections,
-                settings: info.settings
-              };
-              return pool.simulate(info.poolKey, request, { signal: runSignal }).catch((error) => {
-                if (error instanceof EngineError) return null;
-                throw error;
-              });
-            }, runSignal)
-          )
-        )
-      );
+      const runner = (list) => pointsRunner(pool, info, run, list);
       const rowsOf = (list) => {
         const out = {};
         const failedAt = [];
@@ -2665,6 +2735,121 @@ var sbmlsimCore = (() => {
         status: { ok: failed.length === 0, simulations: keys.length, failed }
       };
     };
+    const populationOf = (bundleData, model, id, variant) => {
+      const answer = answersOf(bundleData, model, variant).populations?.[id];
+      if (!answer) {
+        const within = variant === "" ? "" : ` in its variant '${variant}'`;
+        throw new HttpError(404, `'${id}' is no population panel of the model '${model}'${within}.`);
+      }
+      const declaration = answer.declaration;
+      if (declaration?.contract !== POPULATION_CONTRACT) {
+        throw new Error(`the population ${id} is declared in the contract ${declaration?.contract}, not ${POPULATION_CONTRACT}`);
+      }
+      const n = declaration.population?.n;
+      const k = (declaration.scan?.values ?? []).length;
+      if (!Number.isSafeInteger(n) || n < 1 || n > MAX_DRAWS) {
+        throw new Error(`the population ${id} declares ${n} patients, not 1 to ${MAX_DRAWS}`);
+      }
+      if (n * k > MAX_POPULATION_SIMULATIONS) {
+        throw new Error(`the population ${id} declares ${n} patients over ${k} values of its scan, ${n * k} simulations, more than ${MAX_POPULATION_SIMULATIONS}`);
+      }
+      const rows = answer.run?.scores?.values?.length;
+      if (rows !== n) throw new Error(`the run of the population ${id} carries ${rows} rows of scores, not the ${n} patients of its declaration`);
+      return answer;
+    };
+    const simulatePopulation = async (bundleData, pool, model, id, text2, signal) => {
+      const started = globalThis.performance?.now() ?? Date.now();
+      const { values, scan, variant } = readPopulationBody(text2);
+      const answer = populationOf(bundleData, model, id, variant);
+      const { declaration, run } = answer;
+      const knobs = declaration.axes ?? [];
+      const axis = declaration.scan.knob;
+      const { numbers: numbers2, known } = populationState(id, knobs, axis, declaration.scan.values, values, scan);
+      if ((run.output ?? "grid") !== "times" || !Array.isArray(run.times)) {
+        throw new Error(`the run of the population ${id} outputs ${JSON.stringify(run.output)}, not its times`);
+      }
+      const info = await abortable(modelOf(bundleData, pool, run.model), signal);
+      const base = new Map(preinitOf(run, knobs, numbers2, `the population ${id}`));
+      for (const [knob, parameter] of Object.entries(run.known ?? {})) {
+        if (typeof known[knob] !== "number") throw new Error(`the run of the population ${id} flags ${knob}, which is no optional knob`);
+        base.set(parameter, known[knob]);
+      }
+      const parameters = run.scores.parameters;
+      const changes = changesOf(run, numbers2);
+      const points = run.scores.values.map((row) => {
+        if (row.length !== parameters.length) throw new Error(`the run of the population ${id} has a row of ${row.length} scores, not ${parameters.length}`);
+        const preinit = new Map(base);
+        parameters.forEach((parameter, k) => preinit.set(parameter, row[k]));
+        return { preinit: [...preinit].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), changes };
+      });
+      const runKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, points]);
+      const results = await runs.get(runKey, pointsRunner(pool, info, run, points), signal);
+      const doubled = changeTimes(run);
+      const times = run.times.flatMap((time) => doubled.has(time) ? [time, time] : [time]);
+      const n = points.length;
+      const finite2 = (value) => Number.isFinite(value) ? value : null;
+      const scalars = Object.fromEntries(run.scalars.map((spec) => [spec.id, new Array(n).fill(null)]));
+      const draws = Object.fromEntries(Object.keys(run.draws).map((name) => [name, new Array(n).fill(null)]));
+      const failed = [];
+      results.forEach((result, patient) => {
+        if (result === null) {
+          failed.push(patient);
+          return;
+        }
+        const rows = rowsOfRun(run, result);
+        if (rows.length !== times.length) throw new Error(`the run of the population ${id} has ${rows.length} rows, its times ${times.length}`);
+        const width = result.columns.length;
+        const curves = {};
+        for (const [curve, spec] of Object.entries(run.curves ?? {})) {
+          const column = result.columns.indexOf(spec.selection);
+          if (column < 0) throw new Error(`the model ${run.model} does not select ${spec.selection}`);
+          curves[curve] = rows.map((r) => curveValue(spec, result.values[r * width + column]));
+        }
+        const drawn = {};
+        for (const [name, curve] of Object.entries(run.draws)) {
+          if (!curves[curve]) throw new Error(`the run of the population ${id} has no curve ${curve} of the draw ${name}`);
+          drawn[name] = curves[curve][0];
+          draws[name][patient] = finite2(drawn[name]);
+        }
+        const derived = {};
+        const scope = { state: numbers2, curves, times, known, draws: drawn, scalars: derived };
+        for (const spec of run.scalars) {
+          const value = evaluate(spec.tree, scope);
+          derived[spec.id] = value;
+          scalars[spec.id][patient] = finite2(spec.factor !== 1 ? value * spec.factor : value);
+        }
+      });
+      const resolved = {};
+      for (const knob of knobs) {
+        if (knob.id === axis) continue;
+        if (Object.hasOwn(values, knob.id)) resolved[knob.id] = values[knob.id];
+        else resolved[knob.id] = knob.optional ? null : knob.default;
+      }
+      const specHash = await sha256Hex(
+        canonicalJson({
+          contract: POPULATION_RESULT_CONTRACT,
+          model,
+          population: id,
+          variant,
+          declaration,
+          model_sha256: run.model_sha256,
+          values: resolved,
+          scan,
+          engine: ENGINE,
+          settings: hashedSettings(bundleData, run.model)
+        })
+      );
+      return {
+        contract: POPULATION_RESULT_CONTRACT,
+        spec_hash: specHash,
+        scan,
+        scalars,
+        draws,
+        units: Object.fromEntries(run.scalars.map((spec) => [spec.id, spec.unit ?? null])),
+        provenance: provenanceOf(bundleData, model, id, run, started),
+        status: { ok: failed.length === 0, patients: n, failed }
+      };
+    };
     async function endpoint(input, init = {}) {
       const { url, method, signal, body } = await readInput(input, init ?? {});
       signal?.throwIfAborted();
@@ -2686,7 +2871,7 @@ var sbmlsimCore = (() => {
           signal
         );
         if (target.model !== data.model) throw new HttpError(404, `'${target.model}' is no model of this service.`);
-        const runners = { simulate, mapSimulate: simulateMap, figureSimulate: simulateFigure };
+        const runners = { simulate, mapSimulate: simulateMap, figureSimulate: simulateFigure, populationSimulate: simulatePopulation };
         if (target.name in runners) {
           let answer2;
           try {
@@ -2702,6 +2887,9 @@ var sbmlsimCore = (() => {
           const app = answersOf(data, target.model, variant).app;
           if (app === null || app === void 0) throw new HttpError(404, `The model '${target.model}' declares no app.`);
           return json(200, app);
+        }
+        if (target.name === "population") {
+          return json(200, populationOf(data, target.model, target.panel, variant).declaration);
         }
         if (target.name === "map" || target.name === "figure") {
           return json(200, partOf(data, target.model, target.name, target.panel, variant).declaration);

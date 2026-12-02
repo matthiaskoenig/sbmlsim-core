@@ -1,8 +1,8 @@
 {
- "contract": "panelbundle/4",
+ "contract": "panelbundle/5",
  "model": "equilibrium",
  "title": "Drug and marker in steady state",
- "sbmlsim": "0.65.1",
+ "sbmlsim": "0.66.0",
  "answers": {
   "": {
    "app": {
@@ -1871,7 +1871,8 @@
       }
      }
     }
-   }
+   },
+   "populations": {}
   },
   "toy": {
    "app": {
@@ -3740,7 +3741,8 @@
       }
      }
     }
-   }
+   },
+   "populations": {}
   }
  },
  "models": {

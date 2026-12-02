@@ -1,5 +1,5 @@
 {
-  "contract": "panelbundle/4",
+  "contract": "panelbundle/5",
   "model": "toy",
   "title": "Toy model",
   "sbmlsim": "0.24.1.dev0",
@@ -476,7 +476,8 @@
             }
           }
         }
-      }
+      },
+      "populations": {}
     },
     "default": {
       "app": {
@@ -914,7 +915,8 @@
             }
           }
         }
-      }
+      },
+      "populations": {}
     }
   },
   "models": {
