@@ -22,7 +22,11 @@
 //! after the first, the lines centred on the entry and its swatch at its middle. Since 0.31.0 a
 //! legend may have a title above its entries and fill several columns (the legend below the
 //! grid), and the swatch of a group of a band and a curve draws the band behind the curve.
+//! Since 0.61.0 a legend above or below the grid which its labels make wider than the figure
+//! wraps them onto further lines within their columns ([`fit_width`]), rather than reach
+//! beyond the figure and be cut at its edges.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use super::marks::{ERROR_WIDTH, Stroke, fill_of};
@@ -33,7 +37,7 @@ use crate::svg::{
     MarkerGlyph, Stack, attr_css, attr_dash, attr_num, attr_opacity, attr_weight, escape, glyph,
     text_lines, theme,
 };
-use crate::text::{extra_lines, text_width_family};
+use crate::text::{extra_lines, text_width_family, wrap};
 
 /// The padding inside the frame of a legend in pixels.
 pub(crate) const PADDING: f64 = 6.0;
@@ -76,6 +80,10 @@ pub(crate) struct Shape {
     pub title_weight: FontWeight,
     /// Whether the legend has a frame (since 0.34.0).
     pub frame: bool,
+    /// The width a label wraps at onto further lines (since 0.61.0), the room of a label in its
+    /// column, `None` for labels on the lines they are given: a legend above or below the grid
+    /// which a label makes wider than the figure wraps its labels ([`fit_width`]).
+    pub wrap: Option<f64>,
 }
 
 impl Shape {
@@ -89,21 +97,47 @@ impl Shape {
             weight: fonts.legend_weight,
             title_weight: fonts.legend_weight,
             frame: true,
+            wrap: None,
         }
+    }
+
+    /// A label on the lines it is drawn with: wrapped at [`Shape::wrap`] (since 0.61.0).
+    pub(crate) fn label<'a>(&self, label: &'a str) -> Cow<'a, str> {
+        match self.wrap {
+            Some(max) => wrap(label, max, |l| self.text_width(l)),
+            None => Cow::Borrowed(label),
+        }
+    }
+
+    /// The title on the lines it is drawn with, wrapped at the width of the entries of the
+    /// legend where its labels wrap (since 0.61.0), `None` without one.
+    fn title_lines(&self) -> Option<Cow<'_, str>> {
+        let title = self.title.as_deref()?;
+        Some(match self.wrap {
+            Some(max) => {
+                let columns = self.columns.max(1) as f64;
+                let inner = columns * (SWATCH_WIDTH + SWATCH_GAP + max)
+                    + (columns - 1.0) * COLUMN_GAP * self.size;
+                wrap(title, inner, |l| {
+                    text_width_family(l, self.size, self.title_weight, self.family)
+                })
+            }
+            None => Cow::Borrowed(title),
+        })
     }
 
     /// The height of the title with its lines and its gap to the entries, 0 without one.
     fn title_height(&self) -> f64 {
-        match self.title.as_deref() {
-            Some(t) if !t.is_empty() => TITLE_HEIGHT * self.size + extra_lines(t, self.size),
+        match self.title_lines() {
+            Some(t) if !t.is_empty() => TITLE_HEIGHT * self.size + extra_lines(&t, self.size),
             _ => 0.0,
         }
     }
 
     /// The width of the title, 0 without one.
     fn title_width(&self) -> f64 {
-        self.title.as_deref().map_or(0.0, |t| {
-            text_width_family(t, self.size, self.title_weight, self.family)
+        self.title_lines().map_or(0.0, |t| {
+            text_width_family(&t, self.size, self.title_weight, self.family)
         })
     }
 
@@ -284,7 +318,7 @@ fn column_widths(labels: &[&str], shape: &Shape) -> Vec<f64> {
         .map(|column| {
             let widest = column
                 .iter()
-                .map(|l| shape.text_width(l))
+                .map(|l| shape.text_width(&shape.label(l)))
                 .fold(0.0, f64::max);
             SWATCH_WIDTH + SWATCH_GAP + widest
         })
@@ -306,7 +340,7 @@ fn size_of_labels(labels: &[&str], shape: &Shape) -> (f64, f64) {
         .map(|column| {
             column
                 .iter()
-                .map(|l| entry_height(l, shape.size))
+                .map(|l| entry_height(&shape.label(l), shape.size))
                 .sum::<f64>()
         })
         .fold(0.0, f64::max);
@@ -352,6 +386,31 @@ pub(crate) fn room(entries: &[Entry], declared: &[&[String]], shape: &Shape) -> 
     Some((width, height))
 }
 
+/// The shape of a legend above or below the grid which fits into `width` (since 0.61.0): the
+/// shape as it is when the legend fits, its room of [`room`] over `entries` and `declared`
+/// no wider than `width`, else its labels wrapped at their share of `width` in their columns
+/// and its title at the width of the entries, so the legend is no wider than `width` and as
+/// much taller as its lines take, rather than cut at the edges of the figure.
+pub(crate) fn fit_width(
+    shape: Shape,
+    entries: &[Entry],
+    declared: &[&[String]],
+    width: f64,
+) -> Shape {
+    match room(entries, declared, &shape) {
+        Some((w, _)) if w > width => {
+            let columns = shape.columns.max(1) as f64;
+            let gaps = (columns - 1.0) * COLUMN_GAP * shape.size;
+            let label = (width - 2.0 * PADDING - gaps) / columns - SWATCH_WIDTH - SWATCH_GAP;
+            Shape {
+                wrap: Some(label.max(0.0)),
+                ..shape
+            }
+        }
+        _ => shape,
+    }
+}
+
 /// The rectangles of the entries of a legend whose frame is `frame`, from its top below its
 /// title, column by column.
 pub(crate) fn entry_rects(frame: Rect, entries: &[Entry], shape: &Shape) -> Vec<Rect> {
@@ -365,7 +424,7 @@ pub(crate) fn entry_rects(frame: Rect, entries: &[Entry], shape: &Shape) -> Vec<
     for (column, width) in entries.chunks(rows).zip(widths) {
         let mut y = top;
         for e in column {
-            let height = entry_height(&e.label, shape.size);
+            let height = entry_height(&shape.label(&e.label), shape.size);
             out.push(Rect {
                 x,
                 y,
@@ -411,7 +470,7 @@ pub(crate) fn draw(
             theme::GRID
         );
     }
-    if let Some(title) = shape.title.as_deref().filter(|t| !t.is_empty()) {
+    if let Some(title) = shape.title_lines().filter(|t| !t.is_empty()) {
         // centred above the entries, as matplotlib's title of a legend
         let (x, y) = (frame.x + frame.width / 2.0, frame.y + PADDING);
         out.push_str("<text class=\"sbmlsim-legend-title\"");
@@ -425,7 +484,7 @@ pub(crate) fn draw(
             " fill=\"{}\" text-anchor=\"middle\" dominant-baseline=\"hanging\">",
             theme::FG
         );
-        text_lines(out, title, (x, y), shape.size, Stack::Down, "hanging");
+        text_lines(out, &title, (x, y), shape.size, Stack::Down, "hanging");
         out.push_str("</text>");
     }
     for (e, r) in entries.iter().zip(entry_rects(frame, entries, shape)) {
@@ -456,7 +515,7 @@ pub(crate) fn draw(
         );
         text_lines(
             out,
-            &e.label,
+            &shape.label(&e.label),
             (x, cy),
             shape.size,
             Stack::Centred,
