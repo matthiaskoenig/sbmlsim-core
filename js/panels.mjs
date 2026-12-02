@@ -115,15 +115,25 @@
 //
 // The runs are shared: the points of one model, end, steady state and pre-initialization are one
 // run, so the panels of a page which show one state (each its own curves, all selections of the
-// model are simulated) cost one scan. A run in flight is joined, a finished one is kept in a cache bounded
+// model are simulated) cost one scan; the draws of every point of a grid are a run of their own.
+// A run in flight is joined, a finished one is kept in a cache bounded
 // by bytes (`MAX_RUN_BYTES`, the least recently used evicted first). A request whose `signal`
 // aborts is rejected with its reason, as `fetch` is; a run is dropped when every request which
 // waits for it aborted.
 //
+// Every request the declaration of sbmlsim allows runs (`MAX_GRID` points of `MAX_DRAWS` draws,
+// 16384 simulations, a live figure of `MAX_LIVE_SIMULATIONS`, 256): what is bounded is how much
+// runs at once. At most `maxInflightRuns` runs simulate at once and the others wait, in order; at
+// most `maxQueuedSimulations` simulations of the endpoints of a pool are in its queue (whose
+// `maxQueuedJobs`, 1024, refuses one more) and the others wait in the endpoint, in order; and the
+// band of a point is read as soon as its draws are back, so a request holds the results of the
+// runs which simulate, not of its whole grid.
+//
 // Every answer is a `Response` with a JSON body; an error is `{"detail": "..."}` with the status
 // of the service: 404 (a route, a model or a panel which does not exist, an app which is none),
 // 405 (a route of another method), 422 (a request which is refused) and 500 (a bundle or a model
-// which does not load, a run which fails otherwise than by an integration).
+// which does not load, a run which fails otherwise than by an integration). The `detail` is the
+// reason; a 500 is also given to `onError` (`console.error` without).
 //
 // `spec_hash` is the sha256 of the canonical JSON (sorted keys, no whitespace, every character
 // which is not ASCII escaped) of the resolved request: the model, the panel, the query `variant`,
@@ -154,6 +164,25 @@ export const MAX_ID = 128;
 
 /** The limits of a request when a declaration has none, the ones of `sbmlsim.panel`. */
 const DEFAULT_LIMITS = { knobs: 8, grid: 64 };
+
+/**
+ * The most draws of an uncertainty a request may ask for, `MAX_DRAWS` of `sbmlsim.panel`, which
+ * bounds the sample of a declaration (`max_draws`); a recipe whose sample holds more is refused.
+ */
+export const MAX_DRAWS = 256;
+
+/** The most points of a grid, `MAX_GRID` of `sbmlsim.panel`. */
+export const MAX_GRID = 64;
+
+/**
+ * The most simulations the endpoints of one pool hand to it at once (`maxQueuedSimulations`),
+ * the others wait in the endpoint in the order they were asked for. A band over a grid is
+ * `MAX_GRID * MAX_DRAWS` (16384) simulations and a live figure up to `MAX_LIVE_SIMULATIONS` (256)
+ * of sbmlsim, so a request of the declaration may need more simulations than the queue of a pool
+ * of `createPool` takes (`maxQueuedJobs`, 1024): the endpoint keeps them, not the pool, and never
+ * more than this many, or than the `maxQueuedJobs` of its pool, are in the queue of the pool.
+ */
+export const MAX_QUEUED_SIMULATIONS = 256;
 
 /** The fields of the body of a simulation. */
 const REQUEST_FIELDS = new Set(["values", "grid", "variant", "draws"]);
@@ -483,11 +512,91 @@ function product(axes) {
   return points;
 }
 
+/**
+ * A count of slots taken in the order they were asked for: `acquire(signal)` resolves to the
+ * function which gives the slot back once one is free, and rejects with the reason of `signal`
+ * when it aborts while it waits, which leaves the queue. The capacity may be lowered while
+ * slots are taken; the ones beyond it are given back without being handed on.
+ */
+class Slots {
+  constructor(capacity) {
+    this.capacity = capacity;
+    this.taken = 0;
+    this.waiting = [];
+  }
+
+  acquire(signal) {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    if (this.taken < this.capacity && this.waiting.length === 0) {
+      this.taken += 1;
+      return Promise.resolve(this.releaser());
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, signal, onAbort: null };
+      if (signal) {
+        waiter.onAbort = () => {
+          const at = this.waiting.indexOf(waiter);
+          if (at >= 0) this.waiting.splice(at, 1);
+          reject(signal.reason);
+        };
+        signal.addEventListener("abort", waiter.onAbort, { once: true });
+      }
+      this.waiting.push(waiter);
+    });
+  }
+
+  /** The function which gives one slot back, once. */
+  releaser() {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.taken -= 1;
+      while (this.taken < this.capacity && this.waiting.length > 0) {
+        const waiter = this.waiting.shift();
+        if (waiter.signal) waiter.signal.removeEventListener("abort", waiter.onAbort);
+        this.taken += 1;
+        waiter.resolve(this.releaser());
+      }
+    };
+  }
+
+  /** Runs `task()` in a slot, which is given back when its promise settles. */
+  async run(task, signal) {
+    const release = await this.acquire(signal);
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  }
+}
+
+/**
+ * The slots of the simulations the endpoints of one pool hand to it at once, shared by every
+ * endpoint of that pool, so a pool given to several endpoints never gets more jobs than the
+ * smallest bound of theirs (see `MAX_QUEUED_SIMULATIONS`).
+ */
+const poolSlots = new WeakMap();
+
+/** The slots of the simulations of a pool, at most `capacity` and at most its `maxQueuedJobs`. */
+function simulationSlots(pool, capacity) {
+  const bound = Math.min(capacity, Number.isSafeInteger(pool.maxQueuedJobs) ? pool.maxQueuedJobs : capacity);
+  let slots = poolSlots.get(pool);
+  if (!slots) {
+    slots = new Slots(bound);
+    poolSlots.set(pool, slots);
+  } else if (bound < slots.capacity) {
+    slots.capacity = bound;
+  }
+  return slots;
+}
+
 /** The runs of the points of a model, shared by the requests of one state (see the module comment). */
 class Runs {
   constructor(maxBytes, maxEntries, maxInflight) {
     this.maxEntries = maxEntries;
-    this.maxInflight = maxInflight;
+    this.slots = new Slots(maxInflight);
     this.maxBytes = maxBytes;
     this.bytes = 0;
     this.inflight = new Map();
@@ -497,7 +606,9 @@ class Runs {
   /**
    * The results of the run of `key` (one per point, `null` for a point which failed): a stored
    * one, a run in flight, or a new one of `start(signal)`, whose signal aborts when every
-   * request which waits for it aborted or when the run failed.
+   * request which waits for it aborted or when the run failed. At most `maxInflight` runs
+   * simulate at once; a new run beyond them waits for one to finish, in the order they were
+   * asked for, and is joined while it waits as one which simulates.
    */
   get(key, start, signal) {
     signal?.throwIfAborted();
@@ -509,10 +620,9 @@ class Runs {
     }
     let entry = this.inflight.get(key);
     if (!entry) {
-      if (this.inflight.size >= this.maxInflight) return Promise.reject(new Error("panel run limit reached"));
       const controller = new AbortController();
       entry = { controller, waiters: 0 };
-      entry.promise = start(controller.signal).then(
+      entry.promise = this.slots.run(() => start(controller.signal), controller.signal).then(
         (results) => {
           if (this.inflight.get(key) === entry) this.inflight.delete(key);
           this.store(key, results);
@@ -1021,6 +1131,9 @@ function outputRows(result) {
 function resolveDraws(panel, uncertainty, asked) {
   if (!uncertainty || asked === 0) return 0;
   const max = uncertainty.max_draws ?? (uncertainty.draws ?? []).length;
+  if (max > MAX_DRAWS) {
+    throw new Error(`the panel ${panel} carries ${max} draws of its uncertainty, more than ${MAX_DRAWS}`);
+  }
   if (asked > max) {
     throw new HttpError(422, `The panel '${panel}' carries ${max} draws of its uncertainty, ${asked} were asked for.`);
   }
@@ -1057,7 +1170,13 @@ function percentile(sample, share) {
  * - `fetch`: loads the files of the bundle and the runtime (`globalThis.fetch` without).
  * - `maxRunBytes`: numeric buffers plus estimated metadata (`MAX_RUN_BYTES` without).
  * - `maxRunEntries`: maximum cached successful runs (128); failed runs are not stored.
- * - `maxInflightRuns`: maximum distinct runs in flight (32).
+ * - `maxInflightRuns`: the most distinct runs which simulate at once (32); a run beyond them waits
+ *   in the order it was asked for and is joined while it waits.
+ * - `maxQueuedSimulations`: the most simulations the endpoints of the pool hand to it at once
+ *   (`MAX_QUEUED_SIMULATIONS` without), the others wait in the endpoint; at most the
+ *   `maxQueuedJobs` of the pool.
+ * - `onError`: called with `{ status, detail, url }` of every answer of a status of 500 or more,
+ *   whose body carries the same `detail`; `console.error` of the detail without, `null` for none.
  *
  * The function has `close()`, which terminates the workers of its own pool.
  */
@@ -1075,10 +1194,13 @@ export function createPanelEndpoint(options) {
     maxRunBytes = MAX_RUN_BYTES,
     maxRunEntries = 128,
     maxInflightRuns = 32,
+    maxQueuedSimulations = MAX_QUEUED_SIMULATIONS,
+    onError = (failure) => globalThis.console?.error(`sbmlsim-core panel endpoint: ${failure.status} ${failure.detail}`),
   } = options;
+  if (onError !== null && typeof onError !== "function") throw new Error("onError must be a function or null");
   if (bundle === undefined || bundle === null) throw new Error("createPanelEndpoint needs the URL of a bundle");
   const bundleUrl = new URL(String(bundle), globalThis.location?.href);
-  for (const [name, value] of Object.entries({ maxRunBytes, maxRunEntries, maxInflightRuns })) {
+  for (const [name, value] of Object.entries({ maxRunBytes, maxRunEntries, maxInflightRuns, maxQueuedSimulations })) {
     if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive safe integer`);
   }
   const runs = new Runs(maxRunBytes, maxRunEntries, maxInflightRuns);
@@ -1225,28 +1347,33 @@ export function createPanelEndpoint(options) {
       return { preinit: preinitOf(run, knobs, state, `the panel ${panel}`), changes: changesOf(run, state) };
     });
 
-    const runner = (list) => async (runSignal) => {
-      const requests = list.map(({ preinit, changes }) => ({
-        contract: "simulation/1",
-        start: run.start,
-        end: run.end,
-        output: outputOf(run),
-        preinit,
-        changes,
-        steady_state: steadyStateOf(run),
-        selections: info.selections,
-        settings: info.settings,
-      }));
-      // an error of the engine is a point which failed, any other error fails the run
-      return Promise.all(
-        requests.map((request) =>
-          pool.simulate(info.poolKey, request, { signal: runSignal }).catch((error) => {
-            if (error instanceof EngineError) return null;
-            throw error;
-          }),
+    const slots = simulationSlots(pool, maxQueuedSimulations);
+    const output = outputOf(run);
+    const steadyState = steadyStateOf(run);
+    const runner = (list) => async (runSignal) =>
+      // an error of the engine is a point which failed, any other error fails the run; the
+      // simulations wait for a slot of the pool (`MAX_QUEUED_SIMULATIONS`) in the order of the list
+      Promise.all(
+        list.map(({ preinit, changes }) =>
+          slots.run(() => {
+            const request = {
+              contract: "simulation/1",
+              start: run.start,
+              end: run.end,
+              output,
+              preinit,
+              changes,
+              steady_state: steadyState,
+              selections: info.selections,
+              settings: info.settings,
+            };
+            return pool.simulate(info.poolKey, request, { signal: runSignal }).catch((error) => {
+              if (error instanceof EngineError) return null;
+              throw error;
+            });
+          }, runSignal),
         ),
       );
-    };
 
     /**
      * The rows of every curve of a list of results, in the order of the list: the row of a
@@ -1286,7 +1413,7 @@ export function createPanelEndpoint(options) {
       return { curves: out, failed: failedAt };
     };
 
-    const runKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, points]);
+    const runKey = JSON.stringify([run.model, run.start, run.end, run.points, output, run.steady_state, points]);
     const results = await runs.get(runKey, runner(points), signal);
     const { curves, failed } = rowsOf(results);
     // the x of the steps of the integrator is the one of its run, a panel of them runs one point
@@ -1301,48 +1428,53 @@ export function createPanelEndpoint(options) {
      * Every draw is the run of its point with the parameters of its vector of the sample set
      * before the initialization, exactly as a knob with a `parameter` is set, and the draws of
      * a point are its own sample: the band is the percentiles of that sample, time by time.
+     *
+     * The draws of every point are a run of their own, which the requests of that point share,
+     * and the band of a point is read as soon as its draws are back, so what a request holds is
+     * the draws of the points which are simulated and not of the whole grid: a band over a grid
+     * of `MAX_GRID` points of `MAX_DRAWS` draws each is 16384 simulations, which wait for the
+     * runs (`maxInflightRuns`) and the slots of the pool (`maxQueuedSimulations`) in order.
      */
     const uncertaintyOf = async () => {
       if (asked === 0) return null;
       const vectors = (run.uncertainty.draws ?? []).slice(0, asked);
       const parameters = run.uncertainty.parameters ?? [];
-      const drawPoints = [];
-      for (const point of points) {
-        for (const vector of vectors) {
-          const preinit = new Map(point.preinit);
-          parameters.forEach((id, k) => preinit.set(id, vector[k]));
-          drawPoints.push({
-            preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-            changes: point.changes,
-          });
-        }
-      }
-      const drawKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, drawPoints]);
-      const drawResults = await runs.get(drawKey, runner(drawPoints), signal);
-      const drawn = rowsOf(drawResults);
       const level = run.uncertainty.level ?? 0.9;
       const low = (1 - level) / 2;
       const high = (1 + level) / 2;
-      const band = {};
-      for (const curve of declaration.curves ?? []) {
-        band[curve.id] = points.map((_, p) => {
-          const sample = vectors.map((__, d) => drawn.curves[curve.id][p * asked + d]);
+      const curveIds = (declaration.curves ?? []).map((curve) => curve.id);
+      const ofPoint = async (point) => {
+        const drawPoints = vectors.map((vector) => {
+          const preinit = new Map(point.preinit);
+          parameters.forEach((id, k) => preinit.set(id, vector[k]));
+          return { preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), changes: point.changes };
+        });
+        const drawKey = JSON.stringify([run.model, run.start, run.end, run.points, output, run.steady_state, drawPoints]);
+        const drawn = rowsOf(await runs.get(drawKey, runner(drawPoints), signal));
+        const band = {};
+        for (const id of curveIds) {
+          const sample = drawn.curves[id];
           const ends = { low: new Array(run.x.length), high: new Array(run.x.length) };
           for (let t = 0; t < run.x.length; t += 1) {
             const column = sample.map((row) => row[t]);
             ends.low[t] = percentile(column, low);
             ends.high[t] = percentile(column, high);
           }
-          return ends;
-        });
-      }
+          band[id] = ends;
+        }
+        return { band, failed: drawn.failed, curves: points.length === 1 ? drawn.curves : null };
+      };
+      const perPoint = await Promise.all(points.map(ofPoint));
+      const band = {};
+      for (const id of curveIds) band[id] = perPoint.map((one) => one.band[id]);
       return {
         draws: asked,
         fit: run.uncertainty.fit ?? "",
         level,
         band,
-        ...(points.length === 1 ? { curves: drawn.curves } : {}),
-        failed: drawn.failed,
+        ...(points.length === 1 ? { curves: perPoint[0].curves } : {}),
+        // the index of a failed draw in the draws of every point one after another
+        failed: perPoint.flatMap((one, p) => one.failed.map((d) => p * asked + d)),
       };
     };
     const uncertainty = await uncertaintyOf();
@@ -1406,24 +1538,29 @@ export function createPanelEndpoint(options) {
     const state = stateOf(knobs, values);
     const point = { preinit: preinitOf(run, knobs, state, id), changes: changesOf(run, state) };
     const key = JSON.stringify([run.model, run.start ?? 0, run.end, run.points, outputOf(run), run.steady_state, [point]]);
+    const slots = simulationSlots(pool, maxQueuedSimulations);
     const [result] = await runs.get(
       key,
       (runSignal) =>
-        pool
-          .simulate(
-            info.poolKey,
-            {
-              contract: "simulation/1",
-              start: run.start ?? 0,
-              end: run.end,
-              output: outputOf(run),
-              preinit: point.preinit,
-              changes: point.changes,
-              steady_state: steadyStateOf(run),
-              selections: info.selections,
-              settings: info.settings,
-            },
-            { signal: runSignal },
+        slots
+          .run(
+            () =>
+              pool.simulate(
+                info.poolKey,
+                {
+                  contract: "simulation/1",
+                  start: run.start ?? 0,
+                  end: run.end,
+                  output: outputOf(run),
+                  preinit: point.preinit,
+                  changes: point.changes,
+                  steady_state: steadyStateOf(run),
+                  selections: info.selections,
+                  settings: info.settings,
+                },
+                { signal: runSignal },
+              ),
+            runSignal,
           )
           .then(
             (one) => [one],
@@ -1688,8 +1825,14 @@ export function createPanelEndpoint(options) {
       return json(200, target.name === "panel" ? answer.declaration : answer.data);
     } catch (error) {
       if (signal?.aborted && error === signal.reason) throw error;
-      if (error instanceof HttpError) return json(error.status, { detail: error.message }, error.headers);
-      return json(500, { detail: `The endpoint failed: ${error?.message ?? error}` });
+      const failure =
+        error instanceof HttpError
+          ? { status: error.status, detail: error.message, headers: error.headers }
+          : { status: 500, detail: `The endpoint failed: ${error?.message ?? error}`, headers: undefined };
+      // a request which fails on the side of the endpoint (a 500) is reported where a page
+      // which shows only a short line of its own still leaves a trace (`onError`)
+      if (failure.status >= 500 && onError) onError({ status: failure.status, detail: failure.detail, url });
+      return json(failure.status, { detail: failure.detail }, failure.headers);
     }
   }
 

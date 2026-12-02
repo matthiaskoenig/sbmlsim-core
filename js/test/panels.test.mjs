@@ -10,7 +10,7 @@
 // delivered in µM (a factor of 1000), `B` as it is; `x` is the time in hours.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
@@ -19,6 +19,7 @@ import { createRuntime } from "../loader.mjs";
 import {
   CORE_VERSION,
   ENGINE,
+  MAX_DRAWS,
   canonicalJson,
   createPanelEndpoint,
   knobValues,
@@ -26,7 +27,7 @@ import {
   sha256HexFallback,
 } from "../panels.mjs";
 import { createPool } from "../pool.mjs";
-import { PANEL_MODEL, ROOT, fileFetch, nodeWorker, panelBundle, readModel, runtimeBytes, runtimeUrls } from "./helpers.mjs";
+import { PANEL_MODEL, ROOT, fileFetch, nodeWorker, panelBundle, readModel, runtimeBytes, runtimeUrls, tempDir } from "./helpers.mjs";
 
 const BASE = "local:toy";
 
@@ -482,7 +483,7 @@ test("panel cache byte budget charges keys and metadata", async () => {
   assert.equal(calls.length, 2);
 });
 
-test("panel runs in flight obey their independent count cap", async () => {
+test("panel runs beyond the count cap wait for a run to finish instead of being refused", async () => {
   const { pool, calls, hold, release } = await countingPool();
   const bounded = create({ pool, maxInflightRuns: 1 });
   closing.push(pool);
@@ -492,12 +493,142 @@ test("panel runs in flight obey their independent count cap", async () => {
   const running = simulate(bounded, "amount", { values: { dose: 0.02 } });
   await settle();
   assert.equal(calls.length, 1);
-  const refused = await simulate(bounded, "amount", { values: { dose: 0.015 } });
-  assert.equal(refused.status, 500);
-  assert.match(refused.body.detail, /run limit/);
+  // a second run waits for the first, and a request of it joins it while it waits
+  const waiting = simulate(bounded, "amount", { values: { dose: 0.015 } });
+  const joining = simulate(bounded, "conc", { values: { dose: 0.015 } });
+  // a waiting run whose every request aborted leaves the queue and is never simulated
+  const controller = new AbortController();
+  const dropped = simulate(bounded, "amount", { values: { dose: 0.005 } }, { signal: controller.signal });
+  await settle();
+  assert.equal(calls.length, 1);
+  controller.abort();
+  await assert.rejects(dropped, { name: "AbortError" });
   release();
   assert.equal((await running).status, 200);
-  assert.equal((await simulate(bounded, "amount", { values: { dose: 0.015 } })).status, 200);
+  assert.equal((await waiting).status, 200);
+  assert.equal((await joining).status, 200);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(
+    calls.map((c) => c.request.preinit.find(([id]) => id === "dose")[1]),
+    [20, 15],
+  );
+});
+
+/**
+ * A copy of the bundle of the tests whose panel `amount` carries a sample of `n` draws (`c`
+ * spread over [1.2, 1.8], every one of which integrates); gives the path of its `bundle.json`.
+ */
+function drawsBundle(n) {
+  const dir = tempDir(`sbmlsim-core-panel-draws-${n}-`);
+  cpSync(path.dirname(bundleFile), dir, { recursive: true });
+  const data = JSON.parse(readFileSync(bundleFile, "utf8"));
+  for (const answers of Object.values(data.answers)) {
+    const uncertainty = answers.panels?.amount?.run.uncertainty;
+    if (!uncertainty) continue;
+    uncertainty.max_draws = n;
+    uncertainty.draws = Array.from({ length: n }, (_, k) => [1.2 + (0.6 * ((k * 37) % n)) / n, 100]);
+  }
+  const file = path.join(dir, "bundle.json");
+  writeFileSync(file, JSON.stringify(data));
+  return file;
+}
+
+/**
+ * A pool of the tests which takes at most `maxQueuedJobs` waiting jobs, as `createPool` does,
+ * and records the most jobs it held at once.
+ */
+async function boundedPool(maxQueuedJobs) {
+  const pool = await createPool({ ...runtimeBytes(), workers: 2, createWorker: nodeWorker, maxQueuedJobs });
+  const counts = { held: 0, most: 0, total: 0 };
+  return {
+    counts,
+    pool: {
+      maxQueuedJobs: pool.maxQueuedJobs,
+      addModel: (...args) => pool.addModel(...args),
+      hasModel: (key) => pool.hasModel(key),
+      async simulate(key, request, options) {
+        counts.held += 1;
+        counts.total += 1;
+        counts.most = Math.max(counts.most, counts.held);
+        try {
+          return await pool.simulate(key, request, options);
+        } finally {
+          counts.held -= 1;
+        }
+      },
+      close: () => pool.close(),
+    },
+  };
+}
+
+test("a band of 64 draws over a grid runs more simulations than the queue of the pool takes", async () => {
+  // the band of pkdb_models#626: 19 points of 64 draws are 1216 simulations, more than the 1024
+  // of the queue of a pool, which refused the request before 0.63.1
+  const { pool, counts } = await boundedPool(1024);
+  closing.push(pool);
+  const banded = create({ pool, bundle: pathToFileURL(drawsBundle(64)) });
+  const { status, body } = await simulate(banded, "amount", { grid: { dose: 19 }, draws: 64 });
+  assert.equal(status, 200, body.detail);
+  assert.equal(body.uncertainty.draws, 64);
+  assert.deepEqual(body.uncertainty.failed, []);
+  assert.equal(body.uncertainty.band.B.length, 19);
+  assert.equal(counts.total, 19 + 19 * 64);
+  assert.ok(counts.most <= 256, `${counts.most} simulations at once`);
+  // the band of a point of the grid is the band of that point alone, bit for bit
+  const doses = knobValues(bundle.answers[""].panels.amount.declaration.axes[0], 19);
+  for (const point of [0, 7, 18]) {
+    const alone = await simulate(banded, "amount", { values: { dose: doses[point] }, draws: 64 });
+    assert.equal(alone.body.uncertainty.curves.B.length, 64);
+    for (const end of ["low", "high"]) {
+      assert.deepEqual(bits(body.uncertainty.band.B[point][end]), bits(alone.body.uncertainty.band.B[0][end]), `${end} of ${point}`);
+    }
+  }
+});
+
+test("a band of 256 draws, the most of the declaration, runs on a pool of a small queue", async () => {
+  // a pool which takes 8 jobs: the endpoint hands it no more than that, the others wait in it
+  const { pool, counts } = await boundedPool(8);
+  closing.push(pool);
+  const banded = create({ pool, bundle: pathToFileURL(drawsBundle(MAX_DRAWS)) });
+  const one = await simulate(banded, "amount", { draws: 256 });
+  assert.equal(one.status, 200, one.body.detail);
+  assert.equal(one.body.uncertainty.draws, 256);
+  assert.equal(one.body.uncertainty.curves.B.length, 256);
+  const grid = await simulate(banded, "amount", { grid: { dose: 4 }, draws: 256 });
+  assert.equal(grid.status, 200, grid.body.detail);
+  assert.equal(grid.body.uncertainty.band.B.length, 4);
+  assert.deepEqual(grid.body.uncertainty.failed, []);
+  assert.ok(counts.most <= 8, `${counts.most} simulations at once`);
+  // two endpoints of one pool share its slots
+  const other = create({ pool, bundle: pathToFileURL(drawsBundle(MAX_DRAWS)) });
+  const both = await Promise.all([
+    simulate(banded, "amount", { grid: { dose: 3 }, draws: 200 }),
+    simulate(other, "amount", { grid: { dose: 3 }, draws: 200 }),
+  ]);
+  assert.deepEqual(both.map((answer) => answer.status), [200, 200]);
+  assert.ok(counts.most <= 8, `${counts.most} simulations at once`);
+});
+
+test("a refusal of the endpoint carries its reason in its body and reports a failure of its own", async () => {
+  // a request the declaration does not allow is a 422 with the reason
+  const over = await simulate(endpoint, "amount", { draws: 5 });
+  assert.equal(over.status, 422);
+  assert.equal(over.body.detail, "The panel 'amount' carries 4 draws of its uncertainty, 5 were asked for.");
+  // a bundle the endpoint does not run (a sample of more than MAX_DRAWS) is a 500 with the
+  // reason, which `onError` gets as well
+  const reported = [];
+  const refusing = create({ bundle: pathToFileURL(drawsBundle(MAX_DRAWS + 1)), onError: (failure) => reported.push(failure) });
+  const refused = await simulate(refusing, "amount", { draws: 2 });
+  assert.equal(refused.status, 500);
+  assert.equal(
+    refused.body.detail,
+    `The panel 'amount' of the model 'toy' did not run: the panel amount carries ${MAX_DRAWS + 1} draws of its uncertainty, more than ${MAX_DRAWS}`,
+  );
+  assert.deepEqual(reported, [{ status: 500, detail: refused.body.detail, url: `${BASE}/api/models/toy/panels/amount/simulate` }]);
+  // a 422 is the answer to the request and no failure of the endpoint: nothing is reported
+  await simulate(refusing, "amount", { values: { dose: 1 } });
+  assert.equal(reported.length, 1);
+  assert.throws(() => create({ onError: "log" }), /onError must be a function or null/);
 });
 
 test("the draws of the uncertainty of a panel are run and answered as a band", async () => {
