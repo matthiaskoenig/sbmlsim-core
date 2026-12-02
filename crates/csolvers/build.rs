@@ -143,6 +143,47 @@ const CRATE_SOURCES: &[&str] = &[
     "csrc/sizes.c",
 ];
 
+/// The sources of SUNDIALS compiled with [`ROOTFIND_PATCH`], relative to
+/// `third_party/sundials/src`, each with the prefix of the members of its memory.
+const PATCHED_SOURCES: &[(&str, &str)] = &[
+    ("cvodes/cvodes.c", "cv_mem->cv_"),
+    ("ida/ida.c", "IDA_mem->ida_"),
+];
+
+/// The secant of the root finding of CVODES and IDA (`cvRootfind`, `IDARootfind` of SUNDIALS
+/// 7.9.0, unchanged on its `develop`), with `@` for the prefix of the members of the memory,
+/// and its replacement.
+///
+/// `(thi - tlo) * ghi / (ghi - alph * glo)` multiplies the width of the bracket by a value of a
+/// root function first: when the product falls below the smallest normal double (a root
+/// function of values near the underflow, e.g. `0 - x / V` of a concentration which a
+/// consumption holds at zero, whose rounding noise is about 1e-310, and a bracket of 1e-10) it
+/// has lost its precision, the quotient exceeds 1 and the next guess lies outside the bracket,
+/// before the start of the step. There the interpolation of the state fails, which the root
+/// finding ignores: the root functions see a stale state, and the root finding either never
+/// ends or returns a root before the start of the step, again at every call of CVODE, without
+/// a step: a simulation which never ends. The replacement takes the ratio
+/// of the root functions first in that case only: of opposite signs, it lies in `[0, 1]`, so the
+/// guess stays in the bracket; every other case keeps the expression and its bits.
+const ROOTFIND_PATCH: (&str, &str) = (
+    "    tmid = @thi -
+           (@thi - @tlo) * @ghi[imax] /
+             (@ghi[imax] - alph * @glo[imax]);
+",
+    "    /* sbmlsim-core: the ratio first where the product underflows */
+    if (SUNRabs((@thi - @tlo) * @ghi[imax]) < SUN_SMALL_REAL)
+    {
+      tmid = @thi - (@thi - @tlo) *
+                      (@ghi[imax] / (@ghi[imax] - alph * @glo[imax]));
+    }
+    else
+    {
+      tmid = @thi - (@thi - @tlo) * @ghi[imax] /
+                      (@ghi[imax] - alph * @glo[imax]);
+    }
+",
+);
+
 /// The include directories of SuiteSparse, relative to `third_party/SuiteSparse`.
 const SUITESPARSE_INCLUDES: &[&str] = &[
     "SuiteSparse_config",
@@ -238,12 +279,22 @@ fn main() {
     build
         .include(&include)
         .include(sundials.join("include"))
-        .include(sundials.join("src/sundials"));
+        .include(sundials.join("src/sundials"))
+        // the headers of the patched sources, which are compiled from `OUT_DIR`
+        .include(sundials.join("src/cvodes"))
+        .include(sundials.join("src/ida"));
     for dir in SUITESPARSE_INCLUDES {
         build.include(suitesparse.join(dir));
     }
     for source in SUNDIALS_SOURCES {
-        build.file(sundials.join("src").join(source));
+        match PATCHED_SOURCES.iter().find(|(path, _)| path == source) {
+            Some((path, prefix)) => build.file(patched(
+                &sundials.join("src").join(path),
+                prefix,
+                &out.join("patched"),
+            )),
+            None => build.file(sundials.join("src").join(source)),
+        };
     }
     for source in SUITESPARSE_SOURCES {
         build.file(suitesparse.join(source));
@@ -262,6 +313,7 @@ fn main() {
         sundials.join("include"),
         sundials.join("src/sundials"),
         sundials.join("src/cvode"),
+        sundials.join("src/cvodes"),
         sundials.join("src/ida"),
         sundials.join("src/nvector/serial"),
         sundials.join("src/sunmatrix/band"),
@@ -283,6 +335,27 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed={}", dir.display());
     }
+}
+
+/// Writes `source` with [`ROOTFIND_PATCH`] for the members of `prefix` into `dir` and gives the
+/// path of the copy; panics when the source has the secant not exactly once (another release of
+/// SUNDIALS, which needs the patch checked).
+fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
+    let text = fs::read_to_string(source).unwrap();
+    let (old, new) = (
+        ROOTFIND_PATCH.0.replace('@', prefix),
+        ROOTFIND_PATCH.1.replace('@', prefix),
+    );
+    assert_eq!(
+        text.matches(&old).count(),
+        1,
+        "{} has the secant of its root finding not exactly once: check ROOTFIND_PATCH",
+        source.display()
+    );
+    fs::create_dir_all(dir).unwrap();
+    let path = dir.join(source.file_name().unwrap());
+    fs::write(&path, text.replace(&old, &new)).unwrap();
+    path
 }
 
 /// Panics with the hint to check out the submodules when `path` does not exist.

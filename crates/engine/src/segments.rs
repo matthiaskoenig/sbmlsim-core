@@ -1209,7 +1209,7 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
         // the time of the last one)
         let discontinuity = root && {
             let found = cvode.at_discontinuity(problem)?;
-            guard.root(tret, found, cvode.steps())
+            guard.root(tret, found, cvode.steps())?
         };
         if steps && !root && flag != CV_TSTOP_RETURN {
             advance.step(tret)?;
@@ -1339,6 +1339,7 @@ mod tests {
             krylov: std::ptr::null_mut(),
             counts: crate::solver::Counts::default(),
             callback_error: None,
+            roots_without_step: 0,
         };
         let no_changes = Changes::new(&desc, &[], 0.0, 50.0).unwrap();
         let mut run = |cap: usize| {

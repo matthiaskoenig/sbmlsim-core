@@ -279,7 +279,7 @@ fn with_events<const DAE: bool, H: crate::delay::Mode>(
             // there (unless the guard of the restarts ignores it)
             if flag == CV_ROOT_RETURN {
                 let found = cvode.at_discontinuity(problem)?;
-                if guard.root(t, found, cvode.steps()) {
+                if guard.root(t, found, cvode.steps())? {
                     started = false;
                 }
             }

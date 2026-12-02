@@ -796,3 +796,78 @@ fn a_steady_state_after_the_end_which_is_not_reached_is_an_error() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Runs `run` on a thread and gives its result, or panics when it does not answer within
+/// `seconds`: a run which never ends fails the test instead of hanging the suite.
+fn bounded<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static, seconds: u64) -> T {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(run());
+    });
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(seconds))
+        .unwrap_or_else(|_| panic!("the simulation did not end within {seconds} s"))
+}
+
+thread_local! {
+    /// The earliest time at which [`subnormal_roots`] evaluated its root function.
+    static EARLIEST: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::INFINITY) };
+}
+
+/// `y' = -1` from `1e-15` and the root function `1e-307 y` of a discontinuity, whose values in
+/// the first step are below the smallest normal double; [`EARLIEST`] records where it is
+/// evaluated.
+fn subnormal_roots() -> EventModel {
+    EventModel {
+        states: vec![("y", 1e-15)],
+        parameters: vec![],
+        rhs: |_, _, _, ydot| ydot[0] = -1.0,
+        events: vec![],
+        discontinuities: vec![|t, y, _| {
+            EARLIEST.with(|earliest| earliest.set(earliest.get().min(t)));
+            1e-307 * y[0]
+        }],
+    }
+}
+
+#[test]
+fn a_root_function_of_subnormal_values_is_located_within_the_step() {
+    // the secant of the root finding of SUNDIALS, `(thi - tlo) * ghi / (ghi - alph * glo)`,
+    // multiplied the width of its bracket by a value of the root function first: the product
+    // underflowed into the subnormal doubles, lost its precision and put the next guess before
+    // the start of the step, where the interpolation of the state failed and the root function
+    // saw a stale state. Here the zero was located before the start of the simulation, 10, and
+    // the steps of the integrator went back in time; in the machine perfusion model of
+    // pkdb_models at a pump flow of 0 (the oxygen of the perfusate held at zero, the root
+    // function `0 - x / V` in its rounding noise) CVODE returned that root again at every
+    // call, without a step, and the simulation never ended
+    for output in [
+        Output::Times((0..=10).map(|k| 10.0 + f64::from(k)).collect()),
+        Output::IntegratorSteps,
+    ] {
+        let mut req = request(10.0, 20.0, output.clone(), 1);
+        req.settings.initial_time_step = 4e-5;
+        let (result, earliest) = bounded(
+            move || {
+                EARLIEST.with(|earliest| earliest.set(f64::INFINITY));
+                let model = subnormal_roots();
+                let result = simulate(&model, &model.description(), &req);
+                (result, EARLIEST.with(std::cell::Cell::get))
+            },
+            20,
+        );
+        let result = result.unwrap();
+        assert!(earliest >= 10.0, "{output:?}: evaluated at {earliest}");
+        let time = column(&result, "time");
+        assert!(
+            time.windows(2).all(|w| w[0] <= w[1]),
+            "{output:?}: {time:?}"
+        );
+        assert!(time[0] == 10.0 && time[time.len() - 1] == 20.0, "{time:?}");
+        let y = column(&result, "y");
+        assert!(
+            (y[y.len() - 1] - (1e-15 - 10.0)).abs() < 1e-8,
+            "{output:?}: {y:?}"
+        );
+    }
+}

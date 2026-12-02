@@ -56,6 +56,16 @@
 //!   libroadrunner has no such bound (the ball falls through; the sliding mode runs to its
 //!   `max_output_rows`). A chatter whose stops are further apart than the resolution is bounded
 //!   by the limit of the output only.
+//! - The secant of the root finding of SUNDIALS takes the ratio of the values of the root
+//!   function first where the product of the width of its bracket and such a value falls below
+//!   the smallest normal double (`sbmlsim-csolvers`): a root function in the rounding noise of
+//!   zero (`0 - x / V` of a concentration which a consumption holds at zero, about 1e-310)
+//!   located its zero before the start of the step with the expression of SUNDIALS, which
+//!   libroadrunner compiles, and the steps of the integrator went back in time or CVODE
+//!   returned that zero again at every call. Any root finding which still makes no progress
+//!   ends with the flag -1001 (`STALL_FLAG`): [`STILL_ROOTS`] returns at zeros in a row which
+//!   do not advance the time, or [`MAX_ROOT_EVALUATIONS`] evaluations of the root functions
+//!   without a step.
 //! - An event with a delay whose trigger a change of the request makes true (also through the
 //!   events the change executes) is skipped, as sbmlsim skips it (`events`): it is not pending,
 //!   assigns nothing, and its trigger is armed, so it executes again only after the trigger
@@ -89,7 +99,8 @@ use sbmlsim_abi::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-pub use solver::KLU_THRESHOLD;
+pub use roots::STILL_ROOTS;
+pub use solver::{KLU_THRESHOLD, MAX_ROOT_EVALUATIONS};
 pub use stepper::{ELASTICITY_STEP, Readout, StepStats, Stepper};
 
 /// The most `f64` values a result may hold (rows times columns, 512 MiB).
@@ -114,7 +125,8 @@ pub const MAX_OUTPUT_VALUES: usize = 1 << 26;
 pub const OUTPUT_LIMIT_FLAG: i32 = -1000;
 
 /// The flag of the [`EngineError::Integration`] of a run of the integrator steps which stalls
-/// (a step does not advance the time): an engine code, distinct from CVODE's and from
+/// (a step does not advance the time) and of a root finding which stalls ([`STILL_ROOTS`],
+/// [`MAX_ROOT_EVALUATIONS`]): an engine code, distinct from CVODE's and from
 /// [`OUTPUT_LIMIT_FLAG`].
 pub const STALL_FLAG: i32 = -1001;
 

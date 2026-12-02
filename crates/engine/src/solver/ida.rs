@@ -19,6 +19,7 @@ pub(super) unsafe extern "C" fn residual(
             let result = values(res, n);
             p.model.rhs(t, values(y, n), &p.p, result);
             p.counts.rhs += 1;
+            p.roots_without_step = 0;
             for (r, yp) in result[..differential].iter_mut().zip(values(yp, n)) {
                 *r -= *yp;
             }
@@ -42,6 +43,10 @@ pub(super) unsafe extern "C" fn roots(
             return super::roots(t, y, g, data);
         }
         callback(p, |p| {
+            if let Err(error) = watch_roots(p, t) {
+                p.callback_error = Some(error);
+                return -1;
+            }
             // checked before the callback; a panic would trap the instance on wasm32
             let Some(projection) = p.interpolation.as_deref_mut() else {
                 return -1;
@@ -54,7 +59,6 @@ pub(super) unsafe extern "C" fn roots(
                 projection.workspace.probe = state;
                 return -1;
             }
-            p.counts.roots += 1;
             p.model.roots(
                 t,
                 &state,
@@ -428,6 +432,7 @@ impl<'a> Constraints<'a> {
             krylov: ptr::null_mut(),
             counts: Counts::default(),
             callback_error: None,
+            roots_without_step: 0,
         };
         let result = self.workspace.solver.consistent(&mut problem);
         self.workspace.counts = self.workspace.counts.add(problem.counts);
