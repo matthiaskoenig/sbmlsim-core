@@ -879,10 +879,11 @@ const REDUCING = Symbol("reducing");
  *   `["piecewise", v1, c1, ..., otherwise]`, the first value whose condition is true, else the
  *   last, a value no condition chooses not computed;
  * - the reductions over the rows of `times`, which compute `x` at every row they read with the
- *   values of the patient and do not nest, a scope without `times` an error: `["at", x, t]` the value at the last row whose time is
- *   `t`, the state after a change at `t` which is two rows, a time which is no output time an
- *   error; `["max", x]` and `["min", x]` the extremes over the rows (of a finite time), ignoring
- *   `NaN`, `NaN` when every row is, and a zero extreme +0 (the extreme plus 0); and
+ *   values of the patient and do not nest, a scope without `times` an error: `["at", x, t]` the
+ *   value at the last row whose time is `t`, the state after a change at `t` which is two rows, a
+ *   time which is no output time an error; `["max", x]` and `["min", x]` the extremes over the
+ *   rows (of a finite time), ignoring `NaN`, `NaN` when every row is, and a zero extreme +0 (the
+ *   extreme plus 0); and
  *   `["loglinear_intercept", x, t0, t1]` and `["loglinear_slope", x, t0, t1]`, the least-squares
  *   line of `log(x)` over the rows of `t0 <= time <= t1` whose value is positive and finite, its
  *   sums taken row after row, `n`, `St = Σ t`, `Sl = Σ l`, `Stt = Σ t*t` and `Stl = Σ t*l` with

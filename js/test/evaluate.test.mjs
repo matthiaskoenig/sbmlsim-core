@@ -21,7 +21,9 @@
 //   the rounding noise of a slope, which is all a line of a constant curve has (its slope is 0
 //   by its values and its noise of either sign, larger in hours than in minutes by the factor of
 //   the times), and which no relative bound holds. The floor of a tree is the sum of the floors
-//   of its slopes, each of which it reads at most negated or times a flag of 1 or 0.
+//   of its slopes, each of which it reads at most negated or times a factor of a magnitude at
+//   most 1, a flag of 1 or 0 (the case `loglinear_slope(C, 0, 20) * known_c` of the scope
+//   `change`, whose flag `known_c` is 1.0).
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
