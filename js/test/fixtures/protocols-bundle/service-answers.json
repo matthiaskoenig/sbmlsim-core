@@ -8,7 +8,7 @@
    }
   },
   "contract": "panel/2",
-  "spec_hash": "83e001eef58b62363e389862e6163d7c8f2885d26695a40684c21189420aefc4",
+  "spec_hash": "c80ced1e489e00ab8687bee5c655b2634b09a0954aaa8f3d9d7745d6272450db",
   "x": [
    0.0,
    1.0,
@@ -541,7 +541,7 @@
    "values": {}
   },
   "contract": "panel/2",
-  "spec_hash": "eb018e36f039db3b282cec0f574b2495ce3cf6c1035f76ce8496f3636306780a",
+  "spec_hash": "748c9a06ff15a12984025da9cc0adbcf2906266e6edebbb824ee9883fc8b8699",
   "x": [
    0.0,
    1.0,
@@ -1081,7 +1081,7 @@
    }
   },
   "contract": "panel/2",
-  "spec_hash": "af73cda9738a2e3ddbe5db9f0b0d50a94fba693e55b6ab9efad862c5c4ec81b7",
+  "spec_hash": "cbff2a1f39cc681b778c8bcabaf006a8c1d47f6dea051f0416cefcbe0220ef14",
   "x": [
    0.0,
    1.0,
@@ -2389,7 +2389,7 @@
    }
   },
   "contract": "panel/2",
-  "spec_hash": "152d5642b31d7bcbfb11a342dcf7540cc6304b1aa0f320547e5c4c141e7b574b",
+  "spec_hash": "d6af1198d7250eae7ca129c8ea30a4c3a1a8fbb7047cdb049b7f479e58865b1c",
   "x": [
    0.0,
    1.0,
@@ -3313,7 +3313,7 @@
    }
   },
   "contract": "panel/2",
-  "spec_hash": "a61fb6f2614d3a5bd3ae29cc725b138a1de56410650b2bee6bb3d9278bc673b4",
+  "spec_hash": "4270757b8a16b2ccde77d008e498b1f0d001015227258b7cee20dbc87f543324",
   "x": [
    0.0,
    1.0,
@@ -8625,7 +8625,7 @@
    }
   },
   "contract": "panel/2",
-  "spec_hash": "f080afa8aab8be05c2c2565bc1fc2a328422110338a7437ed7992c80260d8b1a",
+  "spec_hash": "2bd874faa73c6cff63d6f3ced6598af9b4602a90894d74f72a00e554a5f979ad",
   "x": [
    0.0,
    1.0,
@@ -18981,7 +18981,7 @@
    "values": {}
   },
   "contract": "livefigure/2",
-  "spec_hash": "e8741c76b6b20617573f124aad6464dedeca8dede4354fb237fb0bf2e8f31952",
+  "spec_hash": "086bff2705e82b9dfbbdc62ed86327f7596c41b4f9a619da56eff11080545a16",
   "elements": {
    "e0": {
     "simulation": "task_protocols[0]",

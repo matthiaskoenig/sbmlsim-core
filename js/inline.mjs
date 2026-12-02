@@ -48,6 +48,10 @@ export { SensitivityError, createSensitivity } from "./sensitivity.mjs";
 export { ChaosError, createChaos } from "./chaos.mjs";
 export { UncertaintyError, createUncertainty } from "./uncertainty.mjs";
 
+// the summaries of a sample of a population panel (since 0.65.0): `sbmlsimCore.boxStats(values)`
+// and `sbmlsimCore.histogram(values, bins)`, the box and the histogram sbmlsim computes, by their bits
+export { boxStats, histogram } from "./summary.mjs";
+
 /** The source of the worker of the pool as one classic script, embedded by the build. */
 // eslint-disable-next-line no-undef
 export const WORKER_SOURCE = __SBMLSIM_CORE_WORKER__;

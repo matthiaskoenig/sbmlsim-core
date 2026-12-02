@@ -84,7 +84,7 @@ test("the committed inline build is the one of the sources", () => {
 test("the inline build is one classic script of the version of the package", () => {
   const { version } = JSON.parse(readFileSync(path.join(ROOT, "js", "package.json"), "utf8"));
   assert.equal(core.CORE_VERSION, version);
-  assert.equal(core.BUNDLE_CONTRACT, "panelbundle/4");
+  assert.equal(core.BUNDLE_CONTRACT, "panelbundle/5");
   const text = readFileSync(SCRIPT, "utf8");
   for (const syntax of ["import.meta", "\nexport ", "\nimport "]) assert.ok(!text.includes(syntax), syntax);
   assert.equal(typeof core.WORKER_SOURCE, "string");
@@ -96,6 +96,18 @@ test("the inline build has the statistics (since 0.43.0)", async () => {
   assert.equal(stats.sse([3, 4]), 25);
   assert.throws(() => stats.mse([]), { name: "StatsError", kind: "ValueError" });
   assert.equal(typeof core.StatsError, "function");
+});
+
+test("the inline build has the summaries of a sample (since 0.65.0)", () => {
+  assert.deepEqual(core.boxStats([1, 2, 3, 4, 100]), {
+    low_whisker: 1,
+    q1: 2,
+    median: 3,
+    q3: 4,
+    high_whisker: 4,
+    outliers: [100],
+  });
+  assert.deepEqual(core.histogram([3], 1), { edges: [2.5, 3.5], counts: [1] });
 });
 
 test("the inline build has the sampling, the sensitivity analysis, the chaos expansion and the uncertainty (since 0.46.0)", async () => {
