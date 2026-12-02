@@ -370,3 +370,24 @@ export function countedExports(exports, { oddWords = false, ...overrides } = {})
     },
   };
 }
+
+/**
+ * Grows the memory of an instance (of `compiler.wasm` or `plot.wasm`) to one page past 2 GiB
+ * before it allocates a buffer the memory below has no room for, and gives an address the
+ * module's `allocate` gives then: a negative `i32` (an address at or above 2^31), which every
+ * JavaScript host reads unsigned. The buffers of a module which grows its memory itself (the
+ * allocator of Rust's wasm32-unknown-unknown) lie above 2^31 from then on, those of wasi-libc's
+ * allocator where the memory below has no room for them.
+ *
+ * @param {{memory: WebAssembly.Memory, allocate: (n: number) => number,
+ *   deallocate: (p: number, n: number) => void}} exports the exports of the instance
+ * @param {number} bytes the bytes of the probe
+ * @returns {number} the address of the probe as `allocate` gives it, freed again
+ */
+export function growPast2GiB(exports, bytes = 16) {
+  const pages = exports.memory.buffer.byteLength / 65536;
+  if (pages <= 32768) exports.memory.grow(32768 + 1 - pages);
+  const probe = exports.allocate(bytes);
+  exports.deallocate(probe, bytes);
+  return probe;
+}

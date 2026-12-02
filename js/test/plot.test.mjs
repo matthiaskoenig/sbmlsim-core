@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 
 import { Plot, PlotError, loadPlot } from "../plot.mjs";
-import { ROOT, runtimeDir } from "./helpers.mjs";
+import { ROOT, growPast2GiB, runtimeDir } from "./helpers.mjs";
 
 const SPECS = path.join(ROOT, "crates", "plot", "tests", "specs");
 const GOLDEN = path.join(ROOT, "crates", "plot", "tests", "golden");
@@ -44,6 +44,24 @@ test("same bytes as native", async () => {
     const expected = readFileSync(path.join(GOLDEN, `${name}.svg`), "utf8");
     assert.equal(plot.render(spec(name)), expected, name);
   }
+});
+
+test("a plot whose buffers lie above 2 GiB renders the same bytes", async () => {
+  // a curve of 200000 points: a spec of megabytes, whose buffer the memory below 2 GiB has no
+  // room for, so it and the SVG lie above 2^31, negative i32s of plot.wasm
+  const n = 200_000;
+  const x = Array.from({ length: n }, (_, i) => i / 1000);
+  const big = structuredClone(SIMPLE);
+  big.plots[0].elements = [{ id: "c", kind: "curve", x, y: x.map(Math.sin) }];
+  const expected = (await loadPlot(wasm())).render(big);
+  const plot = await loadPlot(wasm());
+  assert.ok(growPast2GiB(plot._exports, 1 << 22) < 0, "a buffer of megabytes lies above 2^31");
+  assert.equal(plot.render(big), expected);
+  assert.equal(plot.render(SIMPLE), (await loadPlot(wasm())).render(SIMPLE));
+  const figure = plot.prepare(big);
+  assert.equal(figure.svg(), expected);
+  figure.dispose();
+  assert.equal(plot.broken, false);
 });
 
 test("a source is a path, bytes, an ArrayBuffer or a WebAssembly.Module", async () => {

@@ -127,11 +127,13 @@ function instantiate(module) {
       throw new Error(`plot.wasm called WASI ${name}`);
     };
   }
+  // the pointers and lengths of wasm are `i32`s, read unsigned: an address at or above 2 GiB is
+  // a negative number in JavaScript
   imports.random_get = (pointer, length) => {
     // `crypto.getRandomValues` takes at most 65536 bytes per call
-    const bytes = new Uint8Array(memory.buffer, pointer, length);
-    for (let at = 0; at < length; at += 65536) {
-      globalThis.crypto.getRandomValues(bytes.subarray(at, Math.min(at + 65536, length)));
+    const bytes = new Uint8Array(memory.buffer, pointer >>> 0, length >>> 0);
+    for (let at = 0; at < bytes.length; at += 65536) {
+      globalThis.crypto.getRandomValues(bytes.subarray(at, Math.min(at + 65536, bytes.length)));
     }
     return 0;
   };
@@ -139,15 +141,15 @@ function instantiate(module) {
   imports.fd_write = (fd, iovs, count, nwritten) => {
     const view = new DataView(memory.buffer);
     let total = 0;
-    for (let i = 0; i < count; i += 1) {
-      const pointer = view.getUint32(iovs + 8 * i, true);
-      const length = view.getUint32(iovs + 8 * i + 4, true);
+    for (let i = 0; i < count >>> 0; i += 1) {
+      const pointer = view.getUint32((iovs >>> 0) + 8 * i, true);
+      const length = view.getUint32((iovs >>> 0) + 8 * i + 4, true);
       if (written.length < MAX_DIAGNOSTICS) {
         written += new TextDecoder().decode(new Uint8Array(memory.buffer, pointer, length));
       }
       total += length;
     }
-    view.setUint32(nwritten, total, true);
+    view.setUint32(nwritten >>> 0, total, true);
     return 0;
   };
   const instance = new WebAssembly.Instance(module, { [WASI]: imports });
@@ -257,9 +259,9 @@ export class Plot {
       let pointer = 0;
       let out = 0;
       try {
-        pointer = exports.allocate(input.length);
+        pointer = exports.allocate(input.length) >>> 0;
         new Uint8Array(exports.memory.buffer, pointer, input.length).set(input);
-        out = exports.allocate(8);
+        out = exports.allocate(8) >>> 0;
         return this.#take(out, invoke(pointer, input.length, out));
       } catch (error) {
         this.#note(error);
@@ -279,7 +281,7 @@ export class Plot {
       const exports = this.#exports;
       let out = 0;
       try {
-        out = exports.allocate(8);
+        out = exports.allocate(8) >>> 0;
         return this.#take(out, invoke(out));
       } catch (error) {
         this.#note(error);
@@ -363,9 +365,9 @@ export class Plot {
       let pointer = 0;
       let out = 0;
       try {
-        pointer = exports.allocate(input.length);
+        pointer = exports.allocate(input.length) >>> 0;
         new Uint8Array(exports.memory.buffer, pointer, input.length).set(input);
-        out = exports.allocate(8);
+        out = exports.allocate(8) >>> 0;
         const handle = exports.prepare(pointer, input.length, out);
         if (handle === 0) this.#take(out, 0);
         return handle;
