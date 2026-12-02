@@ -216,8 +216,7 @@ test("the declaration of a population is the one of the bundle", async () => {
 
 test("every population answers what the service answers", async () => {
   const { pool, results } = await testPool();
-  const on = create({ pool });
-  assert.equal(recorded.length, 8);
+  assert.equal(recorded.length, 9);
   const routes = new Set(recorded.map((answer) => answer.route));
   assert.deepStrictEqual([...routes], ["populations/risk/simulate", "populations/redose/simulate"]);
   let bitwise = 0;
@@ -226,6 +225,9 @@ test("every population answers what the service answers", async () => {
     const population = answer.route.split("/")[1];
     const run = runOf(population);
     results.length = 0;
+    // an endpoint of its own per request, whose runs share no cache, so the results of the engine
+    // of every patient are the ones of this request (the explicit null runs the run of the defaults)
+    const on = create({ pool });
     const { status, body } = await simulate(population, answer.request, { on });
     const where = `${answer.route} ${JSON.stringify(answer.request)}`;
     assert.equal(status, 200, `${where}: ${body.detail}`);
@@ -268,8 +270,8 @@ test("every population answers what the service answers", async () => {
       });
     }
   }
-  // 5 answers of 16 patients and 4 scalars and 3 of 8 patients and 5 scalars
-  assert.equal(bitwise + bounded, 5 * 16 * 4 + 3 * 8 * 5);
+  // 6 answers of 16 patients and 4 scalars and 3 of 8 patients and 5 scalars
+  assert.equal(bitwise + bounded, 6 * 16 * 4 + 3 * 8 * 5);
   assert.ok(bitwise > bounded, `${bitwise} bitwise, ${bounded} within their bound`);
 });
 
