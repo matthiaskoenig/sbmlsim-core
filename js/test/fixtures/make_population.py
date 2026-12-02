@@ -1,0 +1,369 @@
+"""The fixture of the population panels in JavaScript, `population.json`.
+
+The trees of the scalars of a population panel and what sbmlsim gives for them, which
+`js/test/evaluate.test.mjs` holds `evaluate` of `js/panels.mjs` to: every case is a tree of
+`sbmlsim.simulator.formula.scalar_tree` (the scalars of the toy population of sbmlsim,
+`examples/panels/population.py`, and the ICG classifier of the spec of the population panels) or
+a random tree of the knobs, the flags, the draws, the earlier scalars and the reductions `at`,
+`max`, `min`, `loglinear_intercept` and `loglinear_slope` of the curves, with the values of
+`scalar_values`, the reference of the browser, for every patient of its scope.
+
+A scope is `{"times", "knobs", "known", "curves", "draws", "scalars"}`: the output times of the
+run (one of them twice at a change in the scope `change`), the number of every knob and the flag
+of every optional knob, the curves by selection as one row of values per patient, a value which
+is `NaN` written `null`, as a run delivers it (a failed patient is a row of `null`), and the
+draws and the earlier scalars by name, one value per patient. A case is `{"name", "scope",
+"tree", "result"}`, the result one value per patient. A double which JSON cannot hold is
+`{"$": "nan"}`, `{"$": "inf"}` or `{"$": "-inf"}`, every other number is written by `repr`, so
+it reads back as the double it was, `-0.0` included, the encoding of `make_stats.py`.
+
+The fixture is committed; it is written in the environment of a checkout of sbmlsim which has
+the population panels, from its root (the toy is a module of its `examples`):
+
+    cd ~/git/sbmlsim && uv run --no-sync python ~/git/sbmlsim-core/js/test/fixtures/make_population.py
+"""
+
+import json
+import math
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+sys.path.insert(0, str(Path.cwd()))
+
+from examples.panels.population import RISK, TIMES
+from sbmlsim.simulator.formula import (
+    ScalarScope,
+    scalar_tree,
+    scalar_values,
+)
+
+HERE = Path(__file__).resolve().parent
+
+#: the ICG classifier of the spec of the population panels, the probability of a liver failure
+#: after a resection from the retention at 15 min, with the coefficients of the spec
+A, C, BIG_A, BIG_B = (
+    -24.598681860905426,
+    1.736028453025909,
+    -0.6900440637259828,
+    -1.315540286304538,
+)
+CLASSIFIER = f"1/(1 + exp({BIG_A}*({A}*R15^2 + {C}) + {BIG_B}))"
+
+#: the numbers of a random tree, finite as every number of a tree of a bundle
+NUMBERS = (0.0, -0.0, 1.0, -2.5, 3.0, 0.1, 15.0, 1e300)
+
+#: the functions a random tree ends in, applied once at its root, so a function of the math
+#: library of the page is compared within its units in the last place and never decides a
+#: comparison or a condition
+ROOT_FUNCTIONS = (
+    "exp",
+    "log",
+    "log10",
+    "sqrt",
+    "abs",
+    "sign",
+    "tanh",
+    "minimum",
+    "maximum",
+)
+
+
+def encode(value: Any) -> Any:
+    """A value of python as JSON: arrays as nested lists, non-finite floats tagged."""
+    if isinstance(value, np.ndarray):
+        return encode(value.tolist())
+    if isinstance(value, (np.floating, np.integer, np.bool_)):
+        return encode(value.item())
+    if isinstance(value, dict):
+        return {key: encode(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [encode(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return {"$": "nan" if math.isnan(value) else ("inf" if value > 0 else "-inf")}
+    return value
+
+
+def encode_curve(rows: np.ndarray) -> list[list[Any]]:
+    """The rows of a curve, a `NaN` as `null` as a run delivers it, other non-finite tagged."""
+    return [
+        [None if math.isnan(v) else encode(float(v)) for v in row]
+        for row in rows.tolist()
+    ]
+
+
+def toy_curves(
+    times: np.ndarray, rng: np.random.Generator, patients: int
+) -> np.ndarray:
+    """The concentration of the dye of every patient: a rise to 2 min and a decay after it.
+
+    The last patients are the edges: a failed patient (`NaN` in every row), one with a `NaN`
+    and a zero in the window of the log-linear line, and one with fewer than 3 positive rows in
+    the window.
+    """
+    peak = rng.lognormal(0.0, 0.3, patients)
+    k = rng.uniform(0.05, 0.4, patients)
+    rise = np.minimum(times / 2.0, 1.0)
+    decay = np.exp(-k[:, None] * np.maximum(times - 2.0, 0.0))
+    c = peak[:, None] * rise[None, :] * decay
+    c[-3, :] = np.nan
+    window = (times >= 2.0) & (times <= 15.0)
+    columns = np.flatnonzero(window)
+    c[-2, columns[1]] = np.nan
+    c[-2, columns[3]] = 0.0
+    c[-1, columns[2:]] = -0.0
+    return c
+
+
+def scopes(rng: np.random.Generator) -> dict[str, dict[str, Any]]:
+    """The scopes of the cases as arrays, see the module docstring."""
+    toy_times = np.asarray(TIMES, dtype=float)
+    patients = 12
+    toy = {
+        "times": toy_times,
+        "knobs": {"bw": 75.0, "age": 50.0, "liver_volume": 1500.0, "resection": 0.5},
+        "known": {"liver_volume": 1.0},
+        "curves": {"C": toy_curves(toy_times, rng, patients)},
+        "draws": {
+            "FUPTAKE": rng.lognormal(0.0, 0.25, patients),
+            "PVKG": 40.0 * rng.lognormal(0.0, 0.1, patients),
+            "LIVVOLKG": rng.normal(20.0, 4.0, patients),
+            "LIVBFKG": rng.normal(20.0, 5.0, patients),
+        },
+        "scalars": {},
+    }
+    # a run whose changes at 5 and 15 are two rows each, the state before and after the change
+    change_times = np.array([0.0, 1.0, 2.0, 5.0, 5.0, 8.0, 10.0, 15.0, 15.0, 20.0])
+    patients = 10
+    c = rng.uniform(0.5, 4.0, (patients, change_times.size))
+    c[:, 4] += 3.0
+    c[:, 8] += 1.5
+    c[0, :] = np.nan
+    c[1, 2] = np.nan
+    c[2, :] = -1.0
+    c[2, [1, 6]] = [-0.0, 0.0]  # a zero extreme of both signs
+    c[3, :] = -0.0  # every row a negative zero
+    d = rng.normal(0.0, 2.0, (patients, change_times.size))
+    d[4, 3] = np.inf
+    d[5, :] = np.nan
+    change = {
+        "times": change_times,
+        "knobs": {"a": 0.5, "b": 0.0, "c": -3.0},
+        "known": {"a": 0.0, "c": 1.0},
+        "curves": {"C": c, "D": d},
+        "draws": {
+            "u": np.array(
+                [0.0, -1.0, 2.0, np.nan, np.inf, -0.0, 0.5, -np.inf, 3.0, 1e-300]
+            ),
+            "v": rng.normal(size=patients),
+        },
+        "scalars": {"s": rng.uniform(-1.0, 1.0, patients)},
+    }
+    return {"toy": toy, "change": change}
+
+
+def scope_of(values: dict[str, Any]) -> ScalarScope:
+    """The scope of `scalar_values` of a scope of the fixture."""
+    return ScalarScope(
+        times=values["times"],
+        curves=values["curves"],
+        knobs=values["knobs"],
+        known=values["known"],
+        draws=values["draws"],
+        scalars=values["scalars"],
+    )
+
+
+def random_tree(rng: np.random.Generator, depth: int, leaves: list[Any]) -> Any:
+    """A random tree of arithmetic, comparisons, logic and piecewise over the leaves."""
+    if depth == 0 or rng.random() < 0.2:
+        if rng.random() < 0.3:
+            return float(NUMBERS[int(rng.integers(len(NUMBERS)))])
+        return leaves[int(rng.integers(len(leaves)))]
+    kind = int(rng.integers(6))
+    if kind == 0:
+        return ["neg", random_tree(rng, depth - 1, leaves)]
+    if kind == 4:
+        return ["!", random_tree(rng, depth - 1, leaves)]
+    if kind == 5:
+        count = 2 * int(rng.integers(3)) + 1
+        return [
+            "piecewise",
+            *(random_tree(rng, depth - 1, leaves) for _ in range(count)),
+        ]
+    operators = (
+        ("+", "-", "*", "/"),
+        ("<", "<=", ">", ">=", "==", "!="),
+        ("&&", "||"),
+    )[kind - 1]
+    operator = operators[int(rng.integers(len(operators)))]
+    return [
+        operator,
+        random_tree(rng, depth - 1, leaves),
+        random_tree(rng, depth - 1, leaves),
+    ]
+
+
+def random_reduction(
+    rng: np.random.Generator, values: dict[str, Any], leaves: list[Any]
+) -> Any:
+    """A random reduction `at`, `max` or `min` of a tree of the curves and the values of a patient."""
+    x = random_tree(rng, 3, leaves + [["sel", name] for name in values["curves"]] * 3)
+    kind = int(rng.integers(3))
+    if kind == 0:
+        times = sorted(set(values["times"].tolist()))
+        return ["at", x, float(times[int(rng.integers(len(times)))])]
+    return ["max" if kind == 1 else "min", x]
+
+
+def random_loglinear(
+    rng: np.random.Generator, values: dict[str, Any], leaves: list[Any]
+) -> Any:
+    """A random log-linear line of a tree of the curves, the root of its tree.
+
+    The closed form of the line cancels, so the page computes it within a relative 1e-12 of
+    numpy and not to the bit; at the root of its tree, no comparison or condition reads it. Its
+    `x` is a curve, or a curve times the magnitude of a random tree, so it varies over the rows:
+    a line of a constant `x`, whose slope is 0 by its values, is the noise of its cancellation,
+    about 1e-16 of either sign, which no relative bound holds (`Math.log(3)` is one unit in the
+    last place off `numpy.log(3)`), so the fixture has none.
+    """
+    curve = [["sel", name] for name in values["curves"]][
+        int(rng.integers(len(values["curves"])))
+    ]
+    if rng.random() < 0.6:
+        tree = random_tree(
+            rng, 3, leaves + [["sel", name] for name in values["curves"]] * 3
+        )
+        x = ["*", curve, ["fn", "abs", tree]]
+    else:
+        x = curve
+    times = sorted(set(values["times"].tolist()))
+    t0, t1 = sorted(rng.choice(times, 2, replace=False).tolist())
+    name = "loglinear_intercept" if rng.random() < 0.5 else "loglinear_slope"
+    return [name, x, float(t0), float(t1)]
+
+
+def random_cases(
+    name: str, values: dict[str, Any], rng: np.random.Generator, count: int
+) -> list[Any]:
+    """Random trees of a scope: of the values of a patient, with reductions, ending in a function."""
+    leaves: list[Any] = [
+        *(["knob", k] for k in values["knobs"]),
+        *(["known", k] for k in values["known"]),
+        *(["draw", k] for k in values["draws"]),
+        *(["scalar", k] for k in values["scalars"]),
+    ]
+    trees = []
+    for k in range(count // 4):
+        trees.append((f"{name}/loglinear/{k}", random_loglinear(rng, values, leaves)))
+    for k in range(count):
+        reductions = [random_reduction(rng, values, leaves) for _ in range(2)]
+        tree = random_tree(rng, 4, leaves + reductions)
+        if k % 4 == 3:
+            function = ROOT_FUNCTIONS[int(rng.integers(len(ROOT_FUNCTIONS)))]
+            if function in ("minimum", "maximum"):
+                tree = ["fn", function, tree, random_tree(rng, 2, leaves + reductions)]
+            else:
+                tree = ["fn", function, tree]
+        elif k % 4 == 2:
+            tree = ["^", tree, random_tree(rng, 2, leaves)]
+        trees.append((f"{name}/random/{k}", tree))
+    return trees
+
+
+def main() -> None:
+    """Writes `population.json` next to this script."""
+    rng = np.random.default_rng(20261202)
+    data = scopes(rng)
+    cases: list[tuple[str, str, Any]] = []
+
+    # the scalars of the toy in their order, each reading the earlier ones as computed
+    toy = data["toy"]
+    knobs = [knob.id for knob in RISK.knobs]
+    optional = [knob.id for knob in RISK.knobs if knob.optional]
+    draws = list(toy["draws"])
+    for scalar in RISK.scalars:
+        tree = scalar_tree(
+            scalar.formula,
+            knobs=knobs,
+            optional=optional,
+            draws=draws,
+            scalars=list(toy["scalars"]),
+            times=TIMES,
+        )
+        cases.append((f"toy/{scalar.id}", "toy", tree))
+        toy["scalars"][scalar.id] = scalar_values(tree, scope_of(toy))
+    classifier = scalar_tree(
+        CLASSIFIER,
+        knobs=knobs,
+        optional=optional,
+        draws=draws,
+        scalars=list(toy["scalars"]),
+        times=TIMES,
+    )
+    cases.append(("toy/classifier", "toy", classifier))
+
+    change = data["change"]
+    for formula in (
+        "at(C, 5)",
+        "at(C, 15) / loglinear_intercept(C, 2, 15)",
+        "max(C)",
+        "min(-C)",
+        "max(D) - min(D)",
+        "max(C * u) + a",
+        "loglinear_slope(C, 0, 20) * known_c",
+        "piecewise(at(C, 15), known_a && max(C) > 2, min(C))",
+    ):
+        tree = scalar_tree(
+            formula,
+            knobs=list(change["knobs"]),
+            optional=list(change["known"]),
+            draws=list(change["draws"]),
+            scalars=list(change["scalars"]),
+            times=change["times"].tolist(),
+        )
+        cases.append((f"change/{formula}", "change", tree))
+
+    for name, values in data.items():
+        cases.extend(
+            (case, name, tree) for case, tree in random_cases(name, values, rng, 120)
+        )
+
+    evaluate = []
+    for case, scope, tree in cases:
+        result = scalar_values(tree, scope_of(data[scope]))
+        evaluate.append(
+            {
+                "name": case,
+                "scope": scope,
+                "tree": encode(tree),
+                "result": encode(result),
+            }
+        )
+    fixture = {
+        "_comment": "written by make_population.py, see there",
+        "scopes": {
+            name: {
+                "times": encode(values["times"]),
+                "knobs": encode(values["knobs"]),
+                "known": encode(values["known"]),
+                "curves": {
+                    key: encode_curve(rows) for key, rows in values["curves"].items()
+                },
+                "draws": encode(values["draws"]),
+                "scalars": encode(values["scalars"]),
+            }
+            for name, values in data.items()
+        },
+        "evaluate": evaluate,
+    }
+    text = json.dumps(fixture, separators=(",", ":"), allow_nan=False)
+    (HERE / "population.json").write_text(text + "\n")
+    print(f"{len(evaluate)} evaluate cases, {len(text) / 1024:.0f} kB")
+
+
+if __name__ == "__main__":
+    main()

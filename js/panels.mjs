@@ -48,7 +48,7 @@
 // of a formula of the service and of a state of the knobs (`{time, target, constant, terms, at,
 // when}`: the value `constant + Σ factor * value(selection)` the engine evaluates from its state
 // just before the change, the constant and the factors numbers or trees of the knobs,
-// `formConstant`, a change of a number a form without terms, and the change belongs to the state of
+// `evaluate`, a change of a number a form without terms, and the change belongs to the state of
 // its `at`, every knob of it at its value, every state without, and since 0.64.0 to the states at
 // which its condition `when`, a tree of the knobs, is not 0, every state for `null`: a formula of
 // the service which is a `piecewise` of the knobs is one form per value under the condition which
@@ -82,7 +82,7 @@
 // `livefigure/2`, or of a map panel of another than `mappanel/1`, is refused.
 //
 // The bundle is of the contract `panelbundle/4` since 0.64.0 (a form carries its condition of the
-// knobs `when`, and its constants every operation of the knobs, `formConstant`; its declarations
+// knobs `when`, and its constants every operation of the knobs, `evaluate`; its declarations
 // are of `panel/2`, which adds the reference bands of a panel), which an endpoint of before
 // refuses as one of another contract, and an endpoint refuses a bundle of `panelbundle/3`, whose
 // forms of one `piecewise` it would run all at once. `panelbundle/3` (0.59.0) added the
@@ -90,7 +90,7 @@
 // selections in the units of the model, and `bindings` of a figure carry per bound element the
 // formulas of its `x` (`null` for the time of the run), its `y` and its `yerr` (`null` for none), each
 // `{tree, factor, unit}`: the tree of the formula over the selections and the knobs, which a page
-// evaluates row by row (`treeValue`), the factor into the unit of its axis and that unit, e.g.
+// evaluates row by row (`evaluate`), the factor into the unit of its axis and that unit, e.g.
 // `1 - alive` in % or `BILE_RATE / M_liver` of the FlowRate figures of machine perfusion.
 //
 // A simulation is checked against the declaration as the service checks it (a knob the panel
@@ -852,67 +852,165 @@ function truth(value) {
   return value !== 0;
 }
 
+/** The key of a scope inside of a reduction, whose rows a reduction does not reduce again. */
+const REDUCING = Symbol("reducing");
+
 /**
- * A constant of a form of a recipe at a state of its knobs: a number as it is, or the tree of the
- * numbers and knobs computed at the values of the knobs, each the number it carries in its declared
- * unit, with the operations of the tree, as the service computes the formula of the change with
- * the numbers of its knobs (since 0.58.0): `["knob", id]`, the arithmetic `["+", a, b]`,
- * `["-", a, b]`, `["*", a, b]`, `["/", a, b]` and `["neg", a]`, and since 0.64.0 the power
- * `["^", a, b]` (`numpyPower`), `["fn", name, ...]` of a function of numpy (`TREE_FUNCTIONS`), the
- * comparisons `["<", a, b]`, `["<=", a, b]`, `[">", a, b]`, `[">=", a, b]`, `["==", a, b]` and
- * `["!=", a, b]` and the logic `["&&", a, b]`, `["||", a, b]` and `["!", a]`, each 1 or 0, and
- * `["piecewise", v1, c1, ..., otherwise]`, the first value whose condition is true, else the last;
- * a number read as a truth value is true when it is not 0. The arithmetic, the comparisons, the
- * logic and `piecewise` are the ones of IEEE 754 and give the bits of the service, the power and a
- * function the ones of `Math`, within `FUNCTION_ULPS`.
+ * The value of a tree at a scope, the one evaluator of the trees of a recipe (since 0.65.0): the
+ * constants and the conditions of a form at the state of the knobs (`{state}`), a formula of a
+ * binding of a live figure at a row of its run (`{state, curves, row}`) and a scalar of a patient
+ * of a population (`{state, curves, times, known, draws, scalars}`), the curves of the run of the
+ * patient. The scope is `{state, curves?, row?, times?, known?, draws?, scalars?}`, and the nodes
+ * are the ones of `scalar_tree` of sbmlsim:
+ *
+ * - a number as it is; `["knob", id]` the number of the knob in `state`, each the number it carries
+ *   in its declared unit, the knob of a scan at its scan value; `["known", id]` the flag of an
+ *   optional knob in `known`, 1 or 0; `["draw", name]` and `["scalar", id]` the value of the
+ *   patient in `draws` and `scalars`, an earlier scalar before the factor of its output; a leaf
+ *   without a value an error;
+ * - `["sel", selection]` the value of the curve of the selection at `row`, in the units of the
+ *   model, `null` (a gap, a patient whose run failed) `NaN`; a selection without a row is read
+ *   outside of a reduction, an error;
+ * - the arithmetic `["+", a, b]`, `["-", a, b]`, `["*", a, b]`, `["/", a, b]` and `["neg", a]`, the
+ *   power `["^", a, b]` (`numpyPower`), `["fn", name, ...]` a function of numpy of its name
+ *   (`TREE_FUNCTIONS`), the comparisons `["<", a, b]`, `["<=", a, b]`, `[">", a, b]`, `[">=", a, b]`,
+ *   `["==", a, b]` and `["!=", a, b]` and the logic `["&&", a, b]`, `["||", a, b]` and `["!", a]`,
+ *   each 1 or 0, a number read as a truth value true when it is not 0 (`NaN` is), and
+ *   `["piecewise", v1, c1, ..., otherwise]`, the first value whose condition is true, else the
+ *   last, a value no condition chooses not computed;
+ * - the reductions over the rows of `times`, which compute `x` at every row they read with the
+ *   values of the patient and do not nest: `["at", x, t]` the value at the last row whose time is
+ *   `t`, the state after a change at `t` which is two rows, a time which is no output time an
+ *   error; `["max", x]` and `["min", x]` the extremes over the rows (of a finite time), ignoring
+ *   `NaN`, `NaN` when every row is, and a zero extreme +0 (the extreme plus 0); and
+ *   `["loglinear_intercept", x, t0, t1]` and `["loglinear_slope", x, t0, t1]`, the least-squares
+ *   line of `log(x)` over the rows of `t0 <= time <= t1` whose value is positive and finite, its
+ *   sums taken row after row, `n`, `St = Σ t`, `Sl = Σ l`, `Stt = Σ t*t` and `Stl = Σ t*l` with
+ *   `l = log(x)`, then `slope = (n*Stl - St*Sl) / (n*Stt - St*St)` and
+ *   `intercept = exp((Sl - slope*St) / n)`, `NaN` with fewer than 3 such rows.
+ *
+ * The arithmetic, the comparisons, the logic, `piecewise`, `at`, `max` and `min` are the ones of
+ * IEEE 754 and give the bits of the service; the power and a function are the ones of `Math`, each
+ * call within `FUNCTION_ULPS` units in the last place of numpy's, and the log-linear line, whose
+ * closed form cancels, within a relative 1e-12 of the service.
  */
-export function formConstant(value, state) {
-  if (typeof value === "number") return value;
-  const [operator, a, b] = value;
+export function evaluate(tree, scope) {
+  if (typeof tree === "number") return tree;
+  const [operator, a, b] = tree;
   switch (operator) {
-    case "knob": {
-      const number = state[a];
-      if (typeof number !== "number") throw new Error(`a form reads the knob ${a}, which has no value`);
-      return number;
+    case "knob":
+      return leaf(scope.state, tree);
+    case "known":
+      return leaf(scope.known, tree);
+    case "draw":
+      return leaf(scope.draws, tree);
+    case "scalar":
+      return leaf(scope.scalars, tree);
+    case "sel": {
+      const curve = scope.curves?.[a];
+      if (curve === undefined) throw new Error(`a tree reads the selection ${a}, which its run has not`);
+      if (typeof scope.row !== "number") throw new Error(`a tree reads the selection ${a} outside of a reduction`);
+      const value = curve[scope.row];
+      return value === null ? NaN : value;
     }
     case "neg":
-      return -formConstant(a, state);
+      return -evaluate(a, scope);
     case "+":
-      return formConstant(a, state) + formConstant(b, state);
+      return evaluate(a, scope) + evaluate(b, scope);
     case "-":
-      return formConstant(a, state) - formConstant(b, state);
+      return evaluate(a, scope) - evaluate(b, scope);
     case "*":
-      return formConstant(a, state) * formConstant(b, state);
+      return evaluate(a, scope) * evaluate(b, scope);
     case "/":
-      return formConstant(a, state) / formConstant(b, state);
+      return evaluate(a, scope) / evaluate(b, scope);
     case "^":
-      return numpyPower(formConstant(a, state), formConstant(b, state));
+      return numpyPower(evaluate(a, scope), evaluate(b, scope));
     case "fn": {
       const fn = TREE_FUNCTIONS[a];
-      if (!fn) throw new Error(`a form calls the function ${a}`);
-      const args = value.slice(2).map((argument) => formConstant(argument, state));
-      return fn(...args);
+      if (!fn) throw new Error(`a tree calls the function ${a}`);
+      return fn(...tree.slice(2).map((argument) => evaluate(argument, scope)));
     }
     case "!":
-      return truth(formConstant(a, state)) ? 0 : 1;
+      return truth(evaluate(a, scope)) ? 0 : 1;
     case "&&":
-      return truth(formConstant(a, state)) && truth(formConstant(b, state)) ? 1 : 0;
+      return truth(evaluate(a, scope)) && truth(evaluate(b, scope)) ? 1 : 0;
     case "||":
-      return truth(formConstant(a, state)) || truth(formConstant(b, state)) ? 1 : 0;
+      return truth(evaluate(a, scope)) || truth(evaluate(b, scope)) ? 1 : 0;
     case "piecewise": {
-      const parts = value.slice(1);
-      if (parts.length % 2 !== 1) throw new Error(`a form has a piecewise of ${parts.length} parts`);
+      const parts = tree.slice(1);
+      if (parts.length % 2 !== 1) throw new Error(`a tree has a piecewise of ${parts.length} parts`);
       for (let k = 0; k + 1 < parts.length; k += 2) {
-        if (truth(formConstant(parts[k + 1], state))) return formConstant(parts[k], state);
+        if (truth(evaluate(parts[k + 1], scope))) return evaluate(parts[k], scope);
       }
-      return formConstant(parts[parts.length - 1], state);
+      return evaluate(parts[parts.length - 1], scope);
     }
+    case "at":
+    case "max":
+    case "min":
+    case "loglinear_intercept":
+    case "loglinear_slope":
+      return reduced(tree, scope);
     default: {
       const compare = COMPARISONS[operator];
-      if (compare) return compare(formConstant(a, state), formConstant(b, state)) ? 1 : 0;
-      throw new Error(`a form has the operator ${operator}`);
+      if (compare) return compare(evaluate(a, scope), evaluate(b, scope)) ? 1 : 0;
+      throw new Error(`a tree has the operator ${operator}`);
     }
   }
+}
+
+/** The number of a leaf of a tree in its map of the scope, see `evaluate`. */
+function leaf(values, [kind, name]) {
+  const number = values?.[name];
+  if (typeof number !== "number") throw new Error(`a tree reads the ${kind} ${name}, which has no value`);
+  return number;
+}
+
+/** The value of a reduction of a tree over the rows of its scope, see `evaluate`. */
+function reduced(tree, scope) {
+  const [operator, x, t0, t1] = tree;
+  if (scope[REDUCING]) throw new Error(`a tree has the reduction ${operator} inside of a reduction`);
+  const times = scope.times ?? [];
+  const inner = { ...scope, [REDUCING]: true, row: 0 };
+  const at = (row) => {
+    inner.row = row;
+    return evaluate(x, inner);
+  };
+  if (operator === "at") {
+    const row = lastRowAt(times, t0);
+    if (row < 0) throw new Error(`the time ${t0} of at is no output time of the run`);
+    return at(row);
+  }
+  if (operator === "max" || operator === "min") {
+    const larger = operator === "max";
+    let extreme = NaN;
+    for (let row = 0; row < times.length; row += 1) {
+      if (!Number.isFinite(times[row])) continue;
+      const value = at(row);
+      if (Number.isNaN(value)) continue;
+      if (Number.isNaN(extreme) || (larger ? value > extreme : value < extreme)) extreme = value;
+    }
+    return extreme + 0;
+  }
+  let n = 0;
+  let st = 0;
+  let sl = 0;
+  let stt = 0;
+  let stl = 0;
+  for (let row = 0; row < times.length; row += 1) {
+    const t = times[row];
+    if (!(t0 <= t && t <= t1)) continue;
+    const value = at(row);
+    if (!(Number.isFinite(value) && value > 0)) continue;
+    const log = Math.log(value);
+    n += 1;
+    st += t;
+    sl += log;
+    stt += t * t;
+    stl += t * log;
+  }
+  if (n < 3) return NaN;
+  const slope = (n * stl - st * sl) / (n * stt - st * st);
+  return operator === "loglinear_slope" ? slope : Math.exp((sl - slope * st) / n);
 }
 
 /**
@@ -922,7 +1020,7 @@ export function formConstant(value, state) {
 export function formApplies(form, state) {
   if (!Object.entries(form.at ?? {}).every(([knob, value]) => state[knob] === value)) return false;
   const when = form.when ?? null;
-  return when === null || truth(formConstant(when, state));
+  return when === null || truth(evaluate(when, { state }));
 }
 
 /** Whether a form belongs to some states of the knobs only: of an `at` or of a condition `when`. */
@@ -944,21 +1042,22 @@ function changesOf(run, state) {
     return byTime.get(time);
   };
   for (const [time, target, value] of run.changes ?? []) at(time).values.push([target, value]);
+  const scope = { state };
   for (const form of run.forms ?? []) {
     if (!formApplies(form, state)) continue;
     const change = at(form.time);
     change.forms ??= [];
     change.forms.push({
       target: form.target,
-      constant: formConstant(form.constant, state),
-      terms: form.terms.map(([selection, factor]) => [selection, formConstant(factor, state)]),
+      constant: evaluate(form.constant, scope),
+      terms: form.terms.map(([selection, factor]) => [selection, evaluate(factor, scope)]),
     });
   }
   for (const change of doseChanges(run, state)) at(change.time).increments.push(...change.increments);
   return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
 
-/** The functions of a tree of a formula of a live figure, by the name of numpy, see `treeValue`. */
+/** The functions of a tree, by the name of numpy, see `evaluate`. */
 const TREE_FUNCTIONS = {
   exp: Math.exp,
   log: Math.log,
@@ -1001,61 +1100,16 @@ export function numpyPower(a, b) {
 export const FUNCTION_ULPS = 4;
 
 /**
- * The value of the tree of a formula of a live figure at a row of its run (since 0.58.0): a number
- * as it is, `["sel", selection]` the value of the curve of the selection at the row (in the units
- * of the model, a gap `NaN`), `["knob", id]` the value of the knob, the operations `+ - * /` of two
- * trees and `["neg", a]`, which are the ones of IEEE 754 and give the bits of the service, and the
- * power `^` (`numpyPower`) and `["fn", name, ...]` a function of numpy of its name
- * (`TREE_FUNCTIONS`), which are the ones of the math library of the page: each call agrees with
- * numpy within `FUNCTION_ULPS` units in the last place of its value, numpy's own functions
- * depending on the CPU (its SIMD kernels), and a formula carries that difference through its
- * arithmetic, by more where it cancels (e.g. `1 - exp(x)` near 0).
- */
-export function treeValue(tree, curves, state, row) {
-  if (typeof tree === "number") return tree;
-  const [operator, a, b, c] = tree;
-  switch (operator) {
-    case "sel": {
-      const curve = curves[a];
-      if (curve === undefined) throw new Error(`a formula reads the selection ${a}, which its run has not`);
-      const value = curve[row];
-      return value === null ? NaN : value;
-    }
-    case "knob":
-      return formConstant(tree, state);
-    case "neg":
-      return -treeValue(a, curves, state, row);
-    case "fn": {
-      const fn = TREE_FUNCTIONS[a];
-      if (fn === undefined) throw new Error(`a formula calls the function ${a}`);
-      return c === undefined
-        ? fn(treeValue(b, curves, state, row))
-        : fn(treeValue(b, curves, state, row), treeValue(c, curves, state, row));
-    }
-    case "+":
-      return treeValue(a, curves, state, row) + treeValue(b, curves, state, row);
-    case "-":
-      return treeValue(a, curves, state, row) - treeValue(b, curves, state, row);
-    case "*":
-      return treeValue(a, curves, state, row) * treeValue(b, curves, state, row);
-    case "/":
-      return treeValue(a, curves, state, row) / treeValue(b, curves, state, row);
-    case "^":
-      return numpyPower(treeValue(a, curves, state, row), treeValue(b, curves, state, row));
-    default:
-      throw new Error(`a formula has the operator ${operator}`);
-  }
-}
-
-/**
  * The values of a formula of a binding of a live figure on its run, row by row: its tree times its
  * `factor` where the factor is not 1, a value which is no finite number `null`, as the service
  * answers it.
  */
 export function bindingValues(recipe, curves, state, rows) {
   const out = new Array(rows);
+  const scope = { state, curves, row: 0 };
   for (let row = 0; row < rows; row += 1) {
-    let value = treeValue(recipe.tree, curves, state, row);
+    scope.row = row;
+    let value = evaluate(recipe.tree, scope);
     if (recipe.factor !== 1) value *= recipe.factor;
     out[row] = Number.isFinite(value) ? value : null;
   }

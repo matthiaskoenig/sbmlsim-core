@@ -1865,58 +1865,125 @@ var sbmlsimCore = (() => {
   function truth(value) {
     return value !== 0;
   }
-  function formConstant(value, state) {
-    if (typeof value === "number") return value;
-    const [operator, a, b] = value;
+  var REDUCING = /* @__PURE__ */ Symbol("reducing");
+  function evaluate(tree, scope) {
+    if (typeof tree === "number") return tree;
+    const [operator, a, b] = tree;
     switch (operator) {
-      case "knob": {
-        const number2 = state[a];
-        if (typeof number2 !== "number") throw new Error(`a form reads the knob ${a}, which has no value`);
-        return number2;
+      case "knob":
+        return leaf(scope.state, tree);
+      case "known":
+        return leaf(scope.known, tree);
+      case "draw":
+        return leaf(scope.draws, tree);
+      case "scalar":
+        return leaf(scope.scalars, tree);
+      case "sel": {
+        const curve = scope.curves?.[a];
+        if (curve === void 0) throw new Error(`a tree reads the selection ${a}, which its run has not`);
+        if (typeof scope.row !== "number") throw new Error(`a tree reads the selection ${a} outside of a reduction`);
+        const value = curve[scope.row];
+        return value === null ? NaN : value;
       }
       case "neg":
-        return -formConstant(a, state);
+        return -evaluate(a, scope);
       case "+":
-        return formConstant(a, state) + formConstant(b, state);
+        return evaluate(a, scope) + evaluate(b, scope);
       case "-":
-        return formConstant(a, state) - formConstant(b, state);
+        return evaluate(a, scope) - evaluate(b, scope);
       case "*":
-        return formConstant(a, state) * formConstant(b, state);
+        return evaluate(a, scope) * evaluate(b, scope);
       case "/":
-        return formConstant(a, state) / formConstant(b, state);
+        return evaluate(a, scope) / evaluate(b, scope);
       case "^":
-        return numpyPower(formConstant(a, state), formConstant(b, state));
+        return numpyPower(evaluate(a, scope), evaluate(b, scope));
       case "fn": {
         const fn = TREE_FUNCTIONS[a];
-        if (!fn) throw new Error(`a form calls the function ${a}`);
-        const args = value.slice(2).map((argument) => formConstant(argument, state));
-        return fn(...args);
+        if (!fn) throw new Error(`a tree calls the function ${a}`);
+        return fn(...tree.slice(2).map((argument) => evaluate(argument, scope)));
       }
       case "!":
-        return truth(formConstant(a, state)) ? 0 : 1;
+        return truth(evaluate(a, scope)) ? 0 : 1;
       case "&&":
-        return truth(formConstant(a, state)) && truth(formConstant(b, state)) ? 1 : 0;
+        return truth(evaluate(a, scope)) && truth(evaluate(b, scope)) ? 1 : 0;
       case "||":
-        return truth(formConstant(a, state)) || truth(formConstant(b, state)) ? 1 : 0;
+        return truth(evaluate(a, scope)) || truth(evaluate(b, scope)) ? 1 : 0;
       case "piecewise": {
-        const parts = value.slice(1);
-        if (parts.length % 2 !== 1) throw new Error(`a form has a piecewise of ${parts.length} parts`);
+        const parts = tree.slice(1);
+        if (parts.length % 2 !== 1) throw new Error(`a tree has a piecewise of ${parts.length} parts`);
         for (let k = 0; k + 1 < parts.length; k += 2) {
-          if (truth(formConstant(parts[k + 1], state))) return formConstant(parts[k], state);
+          if (truth(evaluate(parts[k + 1], scope))) return evaluate(parts[k], scope);
         }
-        return formConstant(parts[parts.length - 1], state);
+        return evaluate(parts[parts.length - 1], scope);
       }
+      case "at":
+      case "max":
+      case "min":
+      case "loglinear_intercept":
+      case "loglinear_slope":
+        return reduced(tree, scope);
       default: {
         const compare = COMPARISONS[operator];
-        if (compare) return compare(formConstant(a, state), formConstant(b, state)) ? 1 : 0;
-        throw new Error(`a form has the operator ${operator}`);
+        if (compare) return compare(evaluate(a, scope), evaluate(b, scope)) ? 1 : 0;
+        throw new Error(`a tree has the operator ${operator}`);
       }
     }
+  }
+  function leaf(values, [kind, name]) {
+    const number2 = values?.[name];
+    if (typeof number2 !== "number") throw new Error(`a tree reads the ${kind} ${name}, which has no value`);
+    return number2;
+  }
+  function reduced(tree, scope) {
+    const [operator, x, t0, t1] = tree;
+    if (scope[REDUCING]) throw new Error(`a tree has the reduction ${operator} inside of a reduction`);
+    const times = scope.times ?? [];
+    const inner = { ...scope, [REDUCING]: true, row: 0 };
+    const at = (row) => {
+      inner.row = row;
+      return evaluate(x, inner);
+    };
+    if (operator === "at") {
+      const row = lastRowAt(times, t0);
+      if (row < 0) throw new Error(`the time ${t0} of at is no output time of the run`);
+      return at(row);
+    }
+    if (operator === "max" || operator === "min") {
+      const larger = operator === "max";
+      let extreme = NaN;
+      for (let row = 0; row < times.length; row += 1) {
+        if (!Number.isFinite(times[row])) continue;
+        const value = at(row);
+        if (Number.isNaN(value)) continue;
+        if (Number.isNaN(extreme) || (larger ? value > extreme : value < extreme)) extreme = value;
+      }
+      return extreme + 0;
+    }
+    let n = 0;
+    let st = 0;
+    let sl = 0;
+    let stt = 0;
+    let stl = 0;
+    for (let row = 0; row < times.length; row += 1) {
+      const t = times[row];
+      if (!(t0 <= t && t <= t1)) continue;
+      const value = at(row);
+      if (!(Number.isFinite(value) && value > 0)) continue;
+      const log = Math.log(value);
+      n += 1;
+      st += t;
+      sl += log;
+      stt += t * t;
+      stl += t * log;
+    }
+    if (n < 3) return NaN;
+    const slope = (n * stl - st * sl) / (n * stt - st * st);
+    return operator === "loglinear_slope" ? slope : Math.exp((sl - slope * st) / n);
   }
   function formApplies(form, state) {
     if (!Object.entries(form.at ?? {}).every(([knob, value]) => state[knob] === value)) return false;
     const when = form.when ?? null;
-    return when === null || truth(formConstant(when, state));
+    return when === null || truth(evaluate(when, { state }));
   }
   function conditionalForm(form) {
     return Object.keys(form.at ?? {}).length > 0 || (form.when ?? null) !== null;
@@ -1928,14 +1995,15 @@ var sbmlsimCore = (() => {
       return byTime.get(time);
     };
     for (const [time, target, value] of run.changes ?? []) at(time).values.push([target, value]);
+    const scope = { state };
     for (const form of run.forms ?? []) {
       if (!formApplies(form, state)) continue;
       const change = at(form.time);
       change.forms ??= [];
       change.forms.push({
         target: form.target,
-        constant: formConstant(form.constant, state),
-        terms: form.terms.map(([selection, factor]) => [selection, formConstant(factor, state)])
+        constant: evaluate(form.constant, scope),
+        terms: form.terms.map(([selection, factor]) => [selection, evaluate(factor, scope)])
       });
     }
     for (const change of doseChanges(run, state)) at(change.time).increments.push(...change.increments);
@@ -1972,43 +2040,12 @@ var sbmlsimCore = (() => {
     if (a === -1 && (b === Infinity || b === -Infinity)) return 1;
     return a ** b;
   }
-  function treeValue(tree, curves, state, row) {
-    if (typeof tree === "number") return tree;
-    const [operator, a, b, c] = tree;
-    switch (operator) {
-      case "sel": {
-        const curve = curves[a];
-        if (curve === void 0) throw new Error(`a formula reads the selection ${a}, which its run has not`);
-        const value = curve[row];
-        return value === null ? NaN : value;
-      }
-      case "knob":
-        return formConstant(tree, state);
-      case "neg":
-        return -treeValue(a, curves, state, row);
-      case "fn": {
-        const fn = TREE_FUNCTIONS[a];
-        if (fn === void 0) throw new Error(`a formula calls the function ${a}`);
-        return c === void 0 ? fn(treeValue(b, curves, state, row)) : fn(treeValue(b, curves, state, row), treeValue(c, curves, state, row));
-      }
-      case "+":
-        return treeValue(a, curves, state, row) + treeValue(b, curves, state, row);
-      case "-":
-        return treeValue(a, curves, state, row) - treeValue(b, curves, state, row);
-      case "*":
-        return treeValue(a, curves, state, row) * treeValue(b, curves, state, row);
-      case "/":
-        return treeValue(a, curves, state, row) / treeValue(b, curves, state, row);
-      case "^":
-        return numpyPower(treeValue(a, curves, state, row), treeValue(b, curves, state, row));
-      default:
-        throw new Error(`a formula has the operator ${operator}`);
-    }
-  }
   function bindingValues(recipe, curves, state, rows) {
     const out = new Array(rows);
+    const scope = { state, curves, row: 0 };
     for (let row = 0; row < rows; row += 1) {
-      let value = treeValue(recipe.tree, curves, state, row);
+      scope.row = row;
+      let value = evaluate(recipe.tree, scope);
       if (recipe.factor !== 1) value *= recipe.factor;
       out[row] = Number.isFinite(value) ? value : null;
     }

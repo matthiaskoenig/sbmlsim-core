@@ -18,10 +18,9 @@ import {
   bindingValues,
   createPanelEndpoint,
   curveValue,
+  evaluate,
   formApplies,
-  formConstant,
   numpyPower,
-  treeValue,
 } from "../panels.mjs";
 import { eventsBundle, fileFetch, nodeWorker, protocolsBundle, runtimeUrls } from "./helpers.mjs";
 
@@ -66,51 +65,50 @@ function bits(values) {
 
 test("a form computes its constants at the numbers of the knobs", () => {
   const state = { fraction: 0.3 };
-  assert.equal(formConstant(0.5, state), 0.5);
-  assert.equal(formConstant(["-", 1, ["knob", "fraction"]], state), 1 - 0.3);
-  assert.equal(formConstant(["neg", ["*", 2, ["knob", "fraction"]]], state), -(2 * 0.3));
-  assert.equal(formConstant(["/", ["+", 1, 2], ["knob", "fraction"]], state), 3 / 0.3);
-  assert.throws(() => formConstant(["knob", "other"], state), /has no value/);
-  assert.throws(() => formConstant(["%", 1, 2], state), /operator/);
-  assert.throws(() => formConstant(["fn", "gamma", 1], state), /function gamma/);
+  assert.equal(evaluate(0.5, { state }), 0.5);
+  assert.equal(evaluate(["-", 1, ["knob", "fraction"]], { state }), 1 - 0.3);
+  assert.equal(evaluate(["neg", ["*", 2, ["knob", "fraction"]]], { state }), -(2 * 0.3));
+  assert.equal(evaluate(["/", ["+", 1, 2], ["knob", "fraction"]], { state }), 3 / 0.3);
+  assert.throws(() => evaluate(["knob", "other"], { state }), /has no value/);
+  assert.throws(() => evaluate(["%", 1, 2], { state }), /operator/);
+  assert.throws(() => evaluate(["fn", "gamma", 1], { state }), /function gamma/);
 });
 
 test("a form computes the comparisons, the logic and the piecewise of the knobs (since 0.64.0)", () => {
   const state = { loading: 6, dose: 2 };
   const loading = ["knob", "loading"];
-  assert.equal(formConstant([">", loading, 0], state), 1);
-  assert.equal(formConstant(["<=", loading, 0], state), 0);
-  assert.equal(formConstant(["==", loading, 6], state), 1);
-  assert.equal(formConstant(["!=", loading, 6], state), 0);
-  assert.equal(formConstant(["!", [">", loading, 0]], state), 0);
-  assert.equal(formConstant(["&&", [">", loading, 0], ["<", ["knob", "dose"], 1]], state), 0);
-  assert.equal(formConstant(["||", [">", loading, 0], ["<", ["knob", "dose"], 1]], state), 1);
+  assert.equal(evaluate([">", loading, 0], { state }), 1);
+  assert.equal(evaluate(["<=", loading, 0], { state }), 0);
+  assert.equal(evaluate(["==", loading, 6], { state }), 1);
+  assert.equal(evaluate(["!=", loading, 6], { state }), 0);
+  assert.equal(evaluate(["!", [">", loading, 0]], { state }), 0);
+  assert.equal(evaluate(["&&", [">", loading, 0], ["<", ["knob", "dose"], 1]], { state }), 0);
+  assert.equal(evaluate(["||", [">", loading, 0], ["<", ["knob", "dose"], 1]], { state }), 1);
   // a number read as a truth value is true when it is not 0, NaN included, as numpy reads it
-  assert.equal(formConstant(["!", NaN], state), 0);
-  assert.equal(formConstant(["&&", 2, -0], state), 0);
-  assert.equal(formConstant(["piecewise", loading, [">", loading, 0], ["knob", "dose"]], state), 6);
-  assert.equal(formConstant(["piecewise", loading, [">", loading, 0], ["knob", "dose"]], { loading: 0, dose: 2 }), 2);
-  assert.equal(formConstant(["piecewise", 1, 0, 2, 0, 3], state), 3);
-  assert.equal(formConstant(["^", ["knob", "dose"], 10], state), 1024);
-  assert.equal(formConstant(["fn", "exp", ["neg", ["knob", "dose"]]], state), Math.exp(-2));
-  assert.equal(formConstant(["fn", "minimum", loading, ["knob", "dose"]], state), 2);
-  assert.equal(formConstant(["<", NaN, 1], state), 0);
+  assert.equal(evaluate(["!", NaN], { state }), 0);
+  assert.equal(evaluate(["&&", 2, -0], { state }), 0);
+  assert.equal(evaluate(["piecewise", loading, [">", loading, 0], ["knob", "dose"]], { state }), 6);
+  assert.equal(evaluate(["piecewise", loading, [">", loading, 0], ["knob", "dose"]], { state: { loading: 0, dose: 2 } }), 2);
+  assert.equal(evaluate(["piecewise", 1, 0, 2, 0, 3], { state }), 3);
+  assert.equal(evaluate(["^", ["knob", "dose"], 10], { state }), 1024);
+  assert.equal(evaluate(["fn", "exp", ["neg", ["knob", "dose"]]], { state }), Math.exp(-2));
+  assert.equal(evaluate(["fn", "minimum", loading, ["knob", "dose"]], { state }), 2);
+  assert.equal(evaluate(["<", NaN, 1], { state }), 0);
 });
 
 test("minimum and maximum are the ones of numpy, the sign of a zero included", () => {
   // numpy.minimum(0.0, -0.0) is -0.0 and numpy.minimum(-0.0, 0.0) is 0.0: of two equal values
   // the second one, which `Math.min` does not give; NaN propagates from either side
   const sign = (value) => Object.is(value, -0);
-  assert.equal(sign(formConstant(["fn", "minimum", 0, -0], {})), true);
-  assert.equal(sign(formConstant(["fn", "minimum", -0, 0], {})), false);
-  assert.equal(sign(formConstant(["fn", "maximum", 0, -0], {})), true);
-  assert.equal(sign(formConstant(["fn", "maximum", -0, 0], {})), false);
-  assert.equal(formConstant(["/", 1, ["fn", "minimum", ["knob", "f"], -0]], { f: 0 }), -Infinity);
-  assert.ok(Number.isNaN(formConstant(["fn", "minimum", NaN, 1], {})));
-  assert.ok(Number.isNaN(formConstant(["fn", "maximum", 1, NaN], {})));
-  assert.equal(formConstant(["fn", "minimum", 1, 2], {}), 1);
-  assert.equal(formConstant(["fn", "maximum", 1, 2], {}), 2);
-  assert.equal(treeValue(["fn", "minimum", 0, -0], {}, {}, 0), -0);
+  assert.equal(sign(evaluate(["fn", "minimum", 0, -0], {})), true);
+  assert.equal(sign(evaluate(["fn", "minimum", -0, 0], {})), false);
+  assert.equal(sign(evaluate(["fn", "maximum", 0, -0], {})), true);
+  assert.equal(sign(evaluate(["fn", "maximum", -0, 0], {})), false);
+  assert.equal(evaluate(["/", 1, ["fn", "minimum", ["knob", "f"], -0]], { state: { f: 0 } }), -Infinity);
+  assert.ok(Number.isNaN(evaluate(["fn", "minimum", NaN, 1], {})));
+  assert.ok(Number.isNaN(evaluate(["fn", "maximum", 1, NaN], {})));
+  assert.equal(evaluate(["fn", "minimum", 1, 2], {}), 1);
+  assert.equal(evaluate(["fn", "maximum", 1, 2], {}), 2);
 });
 
 test("a form belongs to the states of its condition and of its at (since 0.64.0)", () => {
@@ -131,13 +129,13 @@ test("a tree of a formula of a live figure computes the formula row by row", () 
   const curves = { a: [1, 2, null], b: [4, 0, 1] };
   const state = { k: 3 };
   const tree = ["+", ["/", ["sel", "a"], ["sel", "b"]], ["*", ["knob", "k"], ["fn", "log10", ["sel", "b"]]]];
-  assert.equal(treeValue(tree, curves, state, 0), 1 / 4 + 3 * Math.log10(4));
-  assert.equal(treeValue(tree, curves, state, 1), Infinity - Infinity * 0 + 3 * Math.log10(0));
-  assert.ok(Number.isNaN(treeValue(tree, curves, state, 2)));
+  assert.equal(evaluate(tree, { state, curves, row: 0 }), 1 / 4 + 3 * Math.log10(4));
+  assert.equal(evaluate(tree, { state, curves, row: 1 }), Infinity - Infinity * 0 + 3 * Math.log10(0));
+  assert.ok(Number.isNaN(evaluate(tree, { state, curves, row: 2 })));
   assert.deepEqual(bindingValues({ tree: ["-", 1, ["sel", "a"]], factor: 100 }, curves, state, 3), [0, -100, null]);
-  assert.equal(treeValue(["fn", "minimum", 1, ["neg", 2]], curves, state, 0), -2);
-  assert.ok(Number.isNaN(treeValue(["fn", "maximum", NaN, 2], curves, state, 0)));
-  assert.equal(treeValue(["^", 2, 10], curves, state, 0), 1024);
+  assert.equal(evaluate(["fn", "minimum", 1, ["neg", 2]], { state, curves, row: 0 }), -2);
+  assert.ok(Number.isNaN(evaluate(["fn", "maximum", NaN, 2], { state, curves, row: 0 })));
+  assert.equal(evaluate(["^", 2, 10], { state, curves, row: 0 }), 1024);
   // the edges where `**` of JavaScript is no `pow` of C: the values of numpy
   assert.equal(numpyPower(1, NaN), 1);
   assert.equal(numpyPower(NaN, 0), 1);
@@ -145,8 +143,8 @@ test("a tree of a formula of a live figure computes the formula row by row", () 
   assert.equal(numpyPower(-1, -Infinity), 1);
   assert.ok(Number.isNaN(numpyPower(-2, 0.5)));
   assert.equal(numpyPower(0, -1), Infinity);
-  assert.throws(() => treeValue(["sel", "c"], curves, state, 0), /has not/);
-  assert.throws(() => treeValue(["fn", "gamma", 1], curves, state, 0), /function gamma/);
+  assert.throws(() => evaluate(["sel", "c"], { state, curves, row: 0 }), /has not/);
+  assert.throws(() => evaluate(["fn", "gamma", 1], { state, curves, row: 0 }), /function gamma/);
 });
 
 test("the power and the functions of a tree agree with numpy within the bound", () => {
@@ -160,7 +158,7 @@ test("the power and the functions of a tree agree with numpy within the bound", 
     [7.0, 3.0, 343.0],
     [0.012759257815927207, 1.3, 0.0034480458870879975],
   ];
-  for (const [a, b, expected] of powers) assert.ok(within(treeValue(["^", a, b], {}, {}, 0), expected), `${a} ^ ${b}`);
+  for (const [a, b, expected] of powers) assert.ok(within(evaluate(["^", a, b], {}), expected), `${a} ^ ${b}`);
   const functions = [
     [0.5, -0.3010299956639812, 1.6487212707001282],
     [3.7, 0.568201724066995, 40.4473043600674],
@@ -168,8 +166,8 @@ test("the power and the functions of a tree agree with numpy within the bound", 
     [123.456, 2.0915122016277716, 4.132944352778106e53],
   ];
   for (const [x, log10, exp] of functions) {
-    assert.ok(within(treeValue(["fn", "log10", x], {}, {}, 0), log10), `log10 ${x}`);
-    assert.ok(within(treeValue(["fn", "exp", x], {}, {}, 0), exp), `exp ${x}`);
+    assert.ok(within(evaluate(["fn", "log10", x], {}), log10), `log10 ${x}`);
+    assert.ok(within(evaluate(["fn", "exp", x], {}), exp), `exp ${x}`);
   }
 });
 
