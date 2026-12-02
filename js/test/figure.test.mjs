@@ -149,7 +149,8 @@ test("legend_click_hides_group", () => {
   assert.equal(a.getAttribute("aria-pressed"), "true");
   fire(window, a.querySelector("text"), "click");
   assert.deepEqual(figure.hidden(), ["a"]);
-  assert.equal(elements(container, "a").length, 2);
+  // the groups of `a1` and `a2` and the group of the error bars of `a1` (since 0.60.0)
+  assert.equal(elements(container, "a").length, 3);
   for (const element of elements(container, "a")) assert.ok(element.classList.contains("sbmlsim-hidden"));
   assert.ok(!elementOf(container, "b").classList.contains("sbmlsim-hidden"));
   assert.equal(a.getAttribute("aria-pressed"), "false");
@@ -226,9 +227,17 @@ test("a group of elements takes no state of its own", () => {
   const figure = attachFigure(container, plot, spec);
   const part = container.querySelector('.sbmlsim-group[data-element="part"]');
   assert.ok(part, "the group of the drawing");
+  // the error bars of `a1` are a group of it of their own, before it (since 0.60.0)
   assert.deepEqual(
-    [...part.children].map((node) => node.getAttribute("data-element")),
-    ["a1", "b"],
+    [...part.children].map((node) => [
+      node.getAttribute("data-element"),
+      node.classList.contains("sbmlsim-errors"),
+    ]),
+    [
+      ["a1", true],
+      ["a1", false],
+      ["b", false],
+    ],
   );
   fire(window, svgOf(container), "click", pixel(5, 5));
   assert.equal(figure.selected(), "c");
