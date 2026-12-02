@@ -38,6 +38,7 @@ var sbmlsimCore = (() => {
     WORKER_SOURCE: () => WORKER_SOURCE,
     attachFigure: () => attachFigure,
     blobWorkers: () => blobWorkers,
+    boxStats: () => boxStats,
     createChaos: () => createChaos,
     createCompiler: () => createCompiler,
     createInlineEndpoint: () => createInlineEndpoint,
@@ -47,6 +48,7 @@ var sbmlsimCore = (() => {
     createStats: () => createStats,
     createUncertainty: () => createUncertainty,
     formatValue: () => formatValue,
+    histogram: () => histogram,
     hydrateFigures: () => hydrateFigures,
     loadPlot: () => loadPlot,
     openPetab: () => openPetab
@@ -5529,6 +5531,93 @@ var sbmlsimCore = (() => {
       DESIGNS: Object.freeze(constants.DESIGNS),
       QUANTILES: Object.freeze(Array.from(constants.QUANTILES))
     });
+  }
+
+  // summary.mjs
+  var WHISKERS = 1.5;
+  var DEFAULT_BINS = 20;
+  function finite(values) {
+    const kept = [];
+    for (const value of values) if (Number.isFinite(value)) kept.push(value);
+    return kept;
+  }
+  function percentile2(sorted, q) {
+    const n = sorted.length;
+    const at = q / 100 * (n - 1);
+    let low;
+    let high;
+    let t;
+    if (at >= n - 1) {
+      low = n - 1;
+      high = n - 1;
+      t = at - -1;
+    } else {
+      low = Math.floor(at);
+      high = low + 1;
+      t = at - low;
+    }
+    const a = sorted[low];
+    const b = sorted[high];
+    const difference = b - a;
+    return t >= 0.5 ? b - difference * (1 - t) : a + difference * t;
+  }
+  function boxStats(values, whis = WHISKERS) {
+    const x = finite(values);
+    if (x.length === 0) return null;
+    const sorted = Float64Array.from(x).sort();
+    const q1 = percentile2(sorted, 25);
+    const median = percentile2(sorted, 50);
+    const q3 = percentile2(sorted, 75);
+    const iqr = q3 - q1;
+    const low = q1 - whis * iqr;
+    const high = q3 + whis * iqr;
+    let insideHigh = null;
+    let insideLow = null;
+    for (const v of x) {
+      if (v <= high && (insideHigh === null || v >= insideHigh)) insideHigh = v;
+      if (v >= low && (insideLow === null || v <= insideLow)) insideLow = v;
+    }
+    const highWhisker = insideHigh !== null && insideHigh > q3 ? insideHigh : q3;
+    const lowWhisker = insideLow !== null && insideLow < q1 ? insideLow : q1;
+    return {
+      low_whisker: lowWhisker,
+      q1,
+      median,
+      q3,
+      high_whisker: highWhisker,
+      outliers: x.filter((v) => v < lowWhisker || v > highWhisker)
+    };
+  }
+  function histogram(values, bins = DEFAULT_BINS) {
+    if (!Number.isInteger(bins) || bins < 1) {
+      throw new TypeError(`the number of bins is a positive integer, not ${String(bins)}`);
+    }
+    const x = finite(values);
+    if (x.length === 0) return null;
+    let first = x[0];
+    let last = x[0];
+    for (const v of x) {
+      if (v <= first) first = v;
+      if (v >= last) last = v;
+    }
+    if (first === last) {
+      first -= 0.5;
+      last += 0.5;
+    }
+    const delta = last - first;
+    const step = delta / bins;
+    const edges = new Array(bins + 1);
+    for (let i = 0; i < bins; i++) edges[i] = step === 0 ? i / bins * delta + first : i * step + first;
+    edges[bins] = last;
+    const counts = new Array(bins).fill(0);
+    for (const v of x) {
+      let index = Math.trunc((v - first) / delta * bins);
+      if (index === bins) index -= 1;
+      if (v < edges[index]) index -= 1;
+      if (v >= edges[index + 1] && index !== bins - 1) index += 1;
+      counts[index] += 1;
+    }
+    return { edges, counts };
   }
 
   // inline.mjs

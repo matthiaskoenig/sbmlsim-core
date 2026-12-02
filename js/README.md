@@ -19,6 +19,7 @@ Simulate SBML models in browsers and in Node. [sbmlsim-core](https://matthiaskoe
 | `kernel.mjs` (since 0.41.0) | `sbmlsim-core/kernel` | instantiates the batched kernel of a model (`compiler.compileKernel`), which advances many instances of it per call |
 | `pool.mjs` (with `worker.mjs`) | `sbmlsim-core/pool` | a pool of Web Workers (worker threads in Node) which run the loader off the main thread |
 | `panels.mjs` | `sbmlsim-core/panels` | the routes of the panel service of sbmlsim, answered inside a page from an exported bundle |
+| `summary.mjs` (since 0.65.0) | `sbmlsim-core/summary` | the summaries of a sample of a population panel: `boxStats(values, whis = 1.5)` (the box of the mark `box`) and `histogram(values, bins = 20)` (the mark `histogram`), as `box_stats` and `histogram` of `sbmlsim.sensitivity.plots` compute them, by their bits; also `sbmlsimCore.boxStats` and `sbmlsimCore.histogram` of the inline build |
 | `simulate.mjs` | the command `sbmlsim-core-simulate` | the CSV of a simulation in Node |
 
 A model is compiled in the host with `compile.mjs`, or ahead of time with the command line of the repository (`sbmlsim-core compile model.xml -o DIR`). Both run the same compiler, so a model compiled in a page gives the `model.wasm` the command line writes, byte for byte.

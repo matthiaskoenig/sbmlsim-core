@@ -98,6 +98,18 @@ test("the inline build has the statistics (since 0.43.0)", async () => {
   assert.equal(typeof core.StatsError, "function");
 });
 
+test("the inline build has the summaries of a sample (since 0.65.0)", () => {
+  assert.deepEqual(core.boxStats([1, 2, 3, 4, 100]), {
+    low_whisker: 1,
+    q1: 2,
+    median: 3,
+    q3: 4,
+    high_whisker: 4,
+    outliers: [100],
+  });
+  assert.deepEqual(core.histogram([3], 1), { edges: [2.5, 3.5], counts: [1] });
+});
+
 test("the inline build has the sampling, the sensitivity analysis, the chaos expansion and the uncertainty (since 0.46.0)", async () => {
   const compiler = await core.createCompiler({ compiler: compilerWasm() });
   for (const name of ["createStats", "createSampling", "createSensitivity", "createChaos", "createUncertainty", "createCompiler"]) {

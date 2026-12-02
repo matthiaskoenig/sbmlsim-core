@@ -17,6 +17,13 @@ draws and the earlier scalars by name, one value per patient. A case is `{"name"
 `{"$": "nan"}`, `{"$": "inf"}` or `{"$": "-inf"}`, every other number is written by `repr`, so
 it reads back as the double it was, `-0.0` included, the encoding of `make_stats.py`.
 
+The fixture also holds the summaries of a sample which `js/test/summary.test.mjs` holds
+`boxStats` and `histogram` of `js/summary.mjs` to: a case of `summary` is `{"name", "values",
+"box", "histogram"}`, the sample (non-finite values tagged), `box` the statistics of
+`box_stats(values, whis)` of `sbmlsim.sensitivity.plots` for every `whis` of `WHISKERS` by its
+`repr`, and `histogram` the edges and counts of `histogram(values, bins)` for every number of
+bins of `BINS` by its `repr`, `null` for a sample without a finite value.
+
 The fixture is committed; it is written in the environment of a checkout of sbmlsim which has
 the population panels, from its root (the toy is a module of its `examples`):
 
@@ -34,6 +41,7 @@ import numpy as np
 sys.path.insert(0, str(Path.cwd()))
 
 from examples.panels.population import RISK, TIMES
+from sbmlsim.sensitivity.plots import box_stats, histogram
 from sbmlsim.simulator.formula import (
     ScalarScope,
     scalar_tree,
@@ -357,6 +365,71 @@ def flat_cases() -> list[tuple[str, str, Any]]:
     return cases
 
 
+#: the lengths of the whiskers of the box cases, in interquartile ranges, 1.5 the default
+WHISKERS = (1.5, 0.0, 0.5, 3.0)
+
+#: the numbers of bins of the histogram cases, 20 the default
+BINS = (1, 3, 7, 20, 100)
+
+#: the sizes of the random samples, so the index of a quartile falls on every fraction
+SIZES = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 17, 50, 99, 100, 101, 256, 300)
+
+
+def summary_samples(rng: np.random.Generator) -> list[tuple[str, np.ndarray]]:
+    """The samples of the summary cases: random, tied, constant, non-finite and on the edges."""
+    samples: list[tuple[str, np.ndarray]] = []
+    for n in SIZES:
+        samples.append((f"normal/{n}", rng.normal(3.0, 2.0, n)))
+        samples.append((f"lognormal/{n}", rng.lognormal(0.0, 1.5, n)))
+        samples.append((f"ties/{n}", rng.integers(0, 5, n).astype(float)))
+    # a heavy tail, outliers on both sides
+    tail = rng.standard_t(2.0, 200)
+    tail[:3] = [40.0, -35.0, 120.0]
+    samples.append(("tail", tail))
+    # a constant sample: IQR 0, whiskers at the quartiles, no outliers, edges lo - 0.5 .. hi + 0.5
+    samples.append(("constant", np.full(17, 2.5)))
+    samples.append(("constant/with-outliers", np.array([2.5] * 12 + [1.0, 9.0])))
+    samples.append(("constant/tiny", np.full(5, 1e-300)))
+    samples.append(("constant/negative", np.full(4, -7.25)))
+    samples.append(("single", np.array([4.2])))
+    samples.append(("single/zero", np.array([0.0])))
+    samples.append(("single/negative-zero", np.array([-0.0])))
+    # non-finite values are left out
+    mixed = rng.normal(0.0, 1.0, 40)
+    mixed[[2, 9, 17, 30]] = [np.nan, np.inf, -np.inf, np.nan]
+    samples.append(("non-finite", mixed))
+    samples.append(("non-finite/one-left", np.array([np.nan, np.inf, 6.0, -np.inf])))
+    samples.append(("non-finite/none-left", np.array([np.nan, np.inf, -np.inf])))
+    samples.append(("empty", np.array([], dtype=float)))
+    # values on the edges of the bins, the last edge in the last bin
+    samples.append(("edges/integers", np.arange(0.0, 21.0)))
+    samples.append(("edges/tenths", np.round(np.arange(0.0, 1.05, 0.05), 2)))
+    samples.append(("edges/linspace", np.linspace(-1.0, 1.0, 101)))
+    # a wide range and small differences
+    samples.append(("wide", rng.uniform(-1e12, 1e12, 64)))
+    samples.append(("narrow", 1.0 + rng.uniform(0.0, 1e-12, 64)))
+    return samples
+
+
+def summary_cases(rng: np.random.Generator) -> list[dict[str, Any]]:
+    """The cases of `boxStats` and `histogram`, see the module docstring."""
+    cases = []
+    for name, values in summary_samples(rng):
+        cases.append(
+            {
+                "name": name,
+                "values": encode(values),
+                "box": {
+                    repr(whis): encode(box_stats(values, whis)) for whis in WHISKERS
+                },
+                "histogram": {
+                    repr(bins): encode(histogram(values, bins)) for bins in BINS
+                },
+            }
+        )
+    return cases
+
+
 def main() -> None:
     """Writes `population.json` next to this script."""
     rng = np.random.default_rng(20261202)
@@ -444,10 +517,14 @@ def main() -> None:
             for name, values in data.items()
         },
         "evaluate": evaluate,
+        "summary": summary_cases(np.random.default_rng(20261203)),
     }
     text = json.dumps(fixture, separators=(",", ":"), allow_nan=False)
     (HERE / "population.json").write_text(text + "\n")
-    print(f"{len(evaluate)} evaluate cases, {len(text) / 1024:.0f} kB")
+    print(
+        f"{len(evaluate)} evaluate cases, {len(fixture['summary'])} summary cases, "
+        f"{len(text) / 1024:.0f} kB"
+    )
 
 
 if __name__ == "__main__":

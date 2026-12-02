@@ -34,6 +34,7 @@ import "./stepper.test.mjs";
 import "./chain.test.mjs";
 import "./knob-offset.test.mjs";
 import "./evaluate.test.mjs";
+import "./summary.test.mjs";
 import "./panels-protocols.test.mjs";
 import "./panels-maps.test.mjs";
 import "./panels-equilibrium.test.mjs";
