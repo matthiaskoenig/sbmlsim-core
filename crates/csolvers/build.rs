@@ -341,7 +341,8 @@ fn main() {
 /// path of the copy; panics when the source has the secant not exactly once (another release of
 /// SUNDIALS, which needs the patch checked).
 fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
-    let text = fs::read_to_string(source).unwrap();
+    // a checkout of windows may have the line ends of windows, the patch has the ones of unix
+    let text = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
     let (old, new) = (
         ROOTFIND_PATCH.0.replace('@', prefix),
         ROOTFIND_PATCH.1.replace('@', prefix),

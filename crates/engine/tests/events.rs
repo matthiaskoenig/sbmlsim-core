@@ -798,8 +798,12 @@ fn a_steady_state_after_the_end_which_is_not_reached_is_an_error() {
 }
 
 /// Runs `run` on a thread and gives its result, or panics when it does not answer within
-/// `seconds`: a run which never ends fails the test instead of hanging the suite.
+/// `seconds`: a run which never ends fails the test instead of hanging the suite. wasm32-wasip1
+/// has no threads: there `run` runs in place, bounded by the guards of the engine.
 fn bounded<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static, seconds: u64) -> T {
+    if cfg!(target_arch = "wasm32") {
+        return run();
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = sender.send(run());
