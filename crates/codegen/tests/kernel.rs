@@ -96,11 +96,19 @@ struct Layout {
 /// parameters, the controls, the counts, the context and the scratch.
 type AdvanceArgs = (i32, i32, i32, i32, i32, i32, i32);
 
+/// A byte offset of the memory as the `i32` of a pointer of wasm, which the kernel reads
+/// unsigned: an offset at or above 2 GiB is a negative `i32`.
+fn address(at: usize) -> i32 {
+    u32::try_from(at).expect("an offset into a memory of at most 4 GiB") as i32
+}
+
 /// A kernel instantiated in wasmtime with a memory of its caller.
 struct Kernel {
     description: KernelDescription,
     store: Store<()>,
     memory: Memory,
+    /// The offset of the first array of the points in the memory.
+    base: usize,
     init: TypedFunc<(i32, i32, i32), i32>,
     advance: TypedFunc<AdvanceArgs, i32>,
     assign: TypedFunc<(i32, i32, i32, i32), i32>,
@@ -155,6 +163,7 @@ impl Kernel {
             description,
             store,
             memory,
+            base: 64,
             init,
             advance,
             assign,
@@ -192,10 +201,10 @@ impl Kernel {
         }
     }
 
-    /// The layout of `n` points, from the byte 64 on.
+    /// The layout of `n` points, from the byte `base` on.
     fn layout(&self, n: usize) -> Layout {
         let (ns, np) = self.sizes();
-        let mut at = 64;
+        let mut at = self.base;
         let mut next = |len: usize| {
             let start = at;
             at += 8 * len;
@@ -222,12 +231,12 @@ impl Kernel {
     fn init(&mut self, parameters: &mut [f64]) -> Vec<f64> {
         let (ns, np) = self.sizes();
         let n = parameters.len() / np.max(1);
-        let (p, y) = (64, 64 + 8 * parameters.len());
+        let (p, y) = (self.base, self.base + 8 * parameters.len());
         self.reserve(y + 8 * n * ns);
         self.write(p, parameters);
         let status = self
             .init
-            .call(&mut self.store, (n as i32, p as i32, y as i32))
+            .call(&mut self.store, (n as i32, address(p), address(y)))
             .unwrap();
         assert_eq!(status, 0);
         self.read(p, parameters);
@@ -263,7 +272,7 @@ impl Kernel {
         let results = blocks
             .iter()
             .map(|&(first, count)| {
-                let at = |start: usize, size: usize| (start + 8 * size * first) as i32;
+                let at = |start: usize, size: usize| address(start + 8 * size * first);
                 self.advance
                     .call(
                         &mut self.store,
@@ -273,7 +282,7 @@ impl Kernel {
                             at(layout.parameters, np),
                             at(layout.control, CONTROL),
                             at(layout.counts, COUNTS),
-                            layout.context as i32,
+                            address(layout.context),
                             at(layout.scratch, spp),
                         ),
                     )
@@ -307,9 +316,9 @@ impl Kernel {
                 &mut self.store,
                 (
                     points.len() as i32,
-                    layout.state as i32,
-                    layout.parameters as i32,
-                    layout.control as i32,
+                    address(layout.state),
+                    address(layout.parameters),
+                    address(layout.control),
                 ),
             )
             .unwrap();
@@ -1379,5 +1388,78 @@ fn kernel_refuses_invalid_arguments() {
             "{}",
             points.state[i]
         );
+    }
+}
+
+/// Initializes, advances and assigns `n` points of [`assigned`] at the `base` of the memory
+/// over two intervals; the points after it.
+fn assigned_points_at(base: usize, n: usize) -> (Kernel, Points) {
+    let mut kernel = Kernel::new(&assigned());
+    kernel.base = base;
+    let mut parameters: Vec<f64> = (0..n)
+        .flat_map(|i| [0.3 + 0.2 * i as f64, f64::NAN, f64::NAN, f64::NAN])
+        .collect();
+    let states = kernel.init(&mut parameters);
+    let mut mine = points(states, parameters, n);
+    for t1 in [0.5, 1.7] {
+        let t0 = mine.control[CONTROL_T];
+        mine.start(t0);
+        assert_eq!(kernel.advance(&mut mine, &context(t1)), 0, "base {base}");
+        assert!(mine.finished());
+        assert_eq!(kernel.assign(&mut mine), 0, "base {base}");
+    }
+    (kernel, mine)
+}
+
+/// The arrays of the points at 2 GiB and at the very end of a memory of 4 GiB (65536 pages, the
+/// most of wasm32), whose pointers are negative as `i32`: the kernel reads them unsigned, so the
+/// points get the bits of the same points at the start of the memory, and an array which passes
+/// the end of the memory by 8 bytes is refused.
+#[test]
+fn kernel_arrays_above_2_gib() {
+    let n = 3;
+    let (low_kernel, low) = assigned_points_at(64, n);
+    let size = {
+        let mut probe = Kernel::new(&assigned());
+        probe.base = 0;
+        probe.layout(n).end
+    };
+    drop(low_kernel);
+    for base in [1 << 31, (1 << 32) - size] {
+        let (mut kernel, high) = assigned_points_at(base, n);
+        assert!(kernel.memory.data_size(&kernel.store) > 1 << 31);
+        for (name, a, b) in [
+            ("state", &high.state, &low.state),
+            ("parameters", &high.parameters, &low.parameters),
+            ("control", &high.control, &low.control),
+            ("counts", &high.counts, &low.counts),
+        ] {
+            assert_eq!(bits(a), bits(b), "{name} at {base}");
+        }
+        if base + size != 1 << 32 {
+            continue;
+        }
+        assert_eq!(kernel.memory.size(&kernel.store), 65536);
+        let layout = kernel.layout(n);
+        let assign = (
+            n as i32,
+            address(layout.state),
+            address(layout.parameters),
+            // a control array which ends 8 bytes past the end of the memory
+            address((1 << 32) + 8 - 8 * CONTROL * n),
+        );
+        assert_eq!(kernel.assign.call(&mut kernel.store, assign).unwrap(), -1);
+        let spp = kernel.description.scratch_per_point as usize;
+        let advance = (
+            n as i32,
+            address(layout.state),
+            address(layout.parameters),
+            address(layout.control),
+            address(layout.counts),
+            address(layout.context),
+            address(layout.scratch + 8),
+        );
+        assert_eq!(layout.scratch + 8 * spp * n, 1 << 32);
+        assert_eq!(kernel.advance_raw(advance), -1);
     }
 }

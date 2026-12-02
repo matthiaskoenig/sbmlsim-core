@@ -91,20 +91,27 @@ function pathIntegral(value, slope, tRef, t0, t1) {
   return primitive(t1) - primitive(t0);
 }
 
-test("a driven kernel exchanges the closed form", async () => {
+/**
+ * Three points of the driven kernel of `UPTAKE` over two intervals against the closed form of
+ * their exchange, the arrays from the byte `base` of the memory on, or up to its end where `base`
+ * is `"end"` (in a memory just as large).
+ */
+async function drivenExchange(base) {
   const { wasm, description } = (await compiler()).compileKernel(UPTAKE, { driven: ["X"] });
   assert.deepEqual(description.state_ids, ["C", "X__exchange"]);
-  const memory = new WebAssembly.Memory({ initial: 1 });
-  const kernel = await instantiateKernel({ wasm, mathlib: runtimeBytes().mathlib, memory });
   const ns = description.state_ids.length;
   const np = description.parameter_ids.length;
+  // three points, each array behind the one before
+  const n = 3;
+  const bytes = 8 * (n * (np + ns + 4 + 2 + description.scratch_per_point) + 5);
+  const start = base === "end" ? 2 ** 32 - bytes : base;
+  const memory = new WebAssembly.Memory({ initial: Math.ceil((start + bytes) / 65536) });
+  const kernel = await instantiateKernel({ wasm, mathlib: runtimeBytes().mathlib, memory });
   const [x] = description.model.driven;
   const tRef = description.model.t_ref;
   const k = description.parameter_ids.indexOf("k");
-  // three points, each array behind the one before
-  const n = 3;
   const f64 = new Float64Array(memory.buffer);
-  let offset = 64;
+  let offset = start;
   const next = (values) => {
     const at = offset;
     offset += 8 * values;
@@ -112,6 +119,7 @@ test("a driven kernel exchanges the closed form", async () => {
   };
   const [parameters, state, control, counts, context] = [n * np, n * ns, n * 4, n * 2, 5].map(next);
   const scratch = next(n * description.scratch_per_point);
+  assert.equal(offset, start + bytes);
   assert.ok(offset <= memory.buffer.byteLength);
   const p = (i, index) => parameters / 8 + i * np + index;
   f64.fill(NaN, parameters / 8, parameters / 8 + n * np);
@@ -152,6 +160,22 @@ test("a driven kernel exchanges the closed form", async () => {
       );
     }
   }
+  return { kernel, memory, arrays: { state, parameters, control, counts, context, scratch } };
+}
+
+test("a driven kernel exchanges the closed form", async () => {
+  await drivenExchange(64);
+});
+
+test("a kernel reads its arrays above 2 GiB and up to the end of a memory of 4 GiB", async () => {
+  // offsets at and above 2^31, which the calls pass as negative i32: the kernel reads them
+  // unsigned, and refuses an array which passes the end of the memory
+  await drivenExchange(2 ** 31 + 64);
+  const { kernel, memory, arrays } = await drivenExchange("end");
+  assert.equal(memory.buffer.byteLength, 2 ** 32);
+  const { state, parameters, control, counts, context, scratch } = arrays;
+  assert.equal(kernel.advance(3, state, parameters, control, counts, context, scratch + 8), -1);
+  assert.equal(kernel.assign(3, state, parameters, 2 ** 32 + 8 - 3 * 32), -1);
 });
 
 test("the decay model advances to t = 1 as exp(-k)", async () => {

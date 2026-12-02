@@ -26,7 +26,10 @@
 //!
 //! Every array is the caller's: the work of a point (the parameters and the constants, the rates
 //! of the first stage, the matrix, the stages, the pivots) is `scratch_per_point` values of
-//! `scratch`, so the module has no data segment, no global and never grows the memory.
+//! `scratch`, so the module has no data segment, no global and never grows the memory. Its
+//! pointers are `i32`s which it reads unsigned (the bounds of the arrays in `i64`), so the arrays
+//! may lie anywhere in a memory of up to 4 GiB, the whole address space of wasm32; an offset at
+//! or above 2 GiB is a negative `i32`.
 
 use std::collections::HashSet;
 
@@ -113,7 +116,9 @@ pub fn emit_kernel(model: &Model) -> Result<(Vec<u8>, KernelDescription), Compil
 
     let n = model.states.len() as u32;
     let n_parameters = model.parameters.len() as u32;
-    // the byte offsets into the work of a point are `i32` (a bound above the vectors of `Work`)
+    // the byte offsets into the work of a point are `i32` constants (a bound above the vectors of
+    // `Work`), a limit of one point and not of the memory, whose pointers the kernel reads
+    // unsigned up to 4 GiB
     let states = u64::from(n);
     let memory = u64::from(n_parameters) + u64::from(plan.n_constants()) + 1;
     if 8 * (memory + states * states + 12 * states) > i32::MAX as u64 {
