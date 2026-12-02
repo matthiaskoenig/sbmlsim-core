@@ -93,11 +93,20 @@ const ENGINE_EXPORTS: [&str; 7] = [
     "engine_stats_ptr",
 ];
 
-/// The most bytes the memory of an instance grows to: 2 GiB, `32768` pages of 64 KiB, the
-/// `maximum` the JavaScript loader gives its memory (`js/loader.mjs`). The largest result
-/// (64 million values, 512 MiB) is recorded in place of its output, so it
-/// fits, also while the steps of the integrator grow it by doubling.
-pub const MAX_MEMORY_BYTES: usize = 2 << 30;
+/// The most bytes the memory of an instance grows to: 4 GiB, `65536` pages of 64 KiB, the whole
+/// address space of wasm32 and the `maximum` the JavaScript loader gives its memory
+/// (`js/loader.mjs`). The engine and the model read every address unsigned, so the memory above
+/// 2 GiB holds results as the memory below it does. The largest result (128 million values,
+/// 1 GiB, `MAX_OUTPUT_VALUES` of the engine) is recorded in place of its output, so it fits,
+/// also while the steps of the integrator grow it by doubling.
+pub const MAX_MEMORY_BYTES: usize = 4 << 30;
+
+/// A byte offset into the memory of an instance as the `i32` of a pointer of the ABI of wasm32,
+/// which every module reads unsigned: an offset at or above 2 GiB is a negative `i32` (the bits
+/// of the `u32`). `None` for an offset beyond the address space of wasm32.
+pub(crate) fn wasm_address(at: usize) -> Option<i32> {
+    u32::try_from(at).ok().map(|at| at as i32)
+}
 
 /// Maximum elements in a runtime table. Compiled model modules may not define tables.
 pub const MAX_TABLE_ELEMENTS: usize = 65_536;
@@ -632,7 +641,7 @@ impl LoadedModel {
         if end > size {
             memory.grow(&mut store, (end - size).div_ceil(65536) as u64)?;
         }
-        let address = |a: usize| i32::try_from(a).context("the vectors do not fit the memory");
+        let address = |a: usize| wasm_address(a).context("the vectors do not fit the memory");
         sizes.call(&mut store, address(words_at)?)?;
         let mut words = [0u8; 4 * sbmlsim_abi::ModelSizes::WORDS];
         memory.read(&store, words_at, &mut words)?;
@@ -786,7 +795,7 @@ impl ModelFunctions {
             }
             self.memory.write(&mut self.store, y_at, &bytes(y))?;
             self.memory.write(&mut self.store, p_at, &bytes(p))?;
-            let address = |a: usize| i32::try_from(a).context("the vectors do not fit the memory");
+            let address = |a: usize| wasm_address(a).context("the vectors do not fit the memory");
             self.assign
                 .call(&mut self.store, (t, address(y_at)?, address(p_at)?))?;
             function.call(
@@ -1264,8 +1273,9 @@ impl Instance {
             ));
         }
         self.execution.begin(&mut self.store);
-        let len =
-            i32::try_from(input.len()).map_err(|_| internal("the input is larger than 2 GiB"))?;
+        // a length of the ABI is an `i32`: one buffer of wasm32 holds at most `isize::MAX` bytes
+        let len = i32::try_from(input.len())
+            .map_err(|_| internal("the input is larger than one buffer of the engine (2 GiB)"))?;
         let ptr = self.input_buffer(input.len())?;
         self.memory
             .write(&mut self.store, ptr as u32 as usize, input)
@@ -1432,8 +1442,10 @@ impl Instance {
     }
 
     fn input_buffer(&mut self, length: usize) -> Result<i32, EngineError> {
-        let length_i32 = i32::try_from(length)
-            .map_err(|_| EngineError::Request("input exceeds 2 GiB".into()))?;
+        // one buffer of wasm32 holds at most `isize::MAX` bytes, the lengths of the ABI are `i32`
+        let length_i32 = i32::try_from(length).map_err(|_| {
+            EngineError::Request("the input exceeds one buffer of the engine (2 GiB)".into())
+        })?;
         if length <= self.input_capacity {
             return Ok(self.input_ptr);
         }

@@ -116,7 +116,9 @@
 //! imports the memory of its caller as `env.memory` and the functions of mathlib it calls as
 //! `math.*`, as `model.wasm` does, and has no data segment and no global and never grows the
 //! memory: every array is the caller's, an `i32` byte offset into the memory which is a multiple
-//! of 8, with the values of the points one point after the other (`[point][size]`).
+//! of 8, with the values of the points one point after the other (`[point][size]`). The kernel
+//! reads the offsets unsigned, so the arrays may lie anywhere in a memory of up to 4 GiB (an
+//! offset at or above 2 GiB is a negative `i32`); the import of the memory has no maximum.
 //!
 //! - `sbmlsim_kernel_init(n, parameters, state) -> i32` initializes `n` points at the time 0.
 //!   The parameters ([`KernelDescription::parameter_ids`]) are read and written: a parameter
@@ -263,7 +265,7 @@ pub const MAX_PREPARED_REQUESTS: usize = 32;
 
 /// The most steppers an instance of `engine.wasm` holds at once: about 19 kB each for a cell
 /// model of 7 states, so the limit is far below the memory of an instance for a small model and
-/// the memory of the instance, 2 GiB, the bound of a large one.
+/// the memory of the instance, 4 GiB, the bound of a large one.
 pub const MAX_STEPPERS: usize = 65536;
 
 /// A contract version which is not the expected one.

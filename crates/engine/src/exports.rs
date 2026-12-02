@@ -468,6 +468,12 @@ fn install_panic_hook() {
     });
 }
 
+/// The address of a pointer of the ABI, an `i32` read unsigned: an address at or above 2 GiB, in
+/// a memory of up to 4 GiB, is a negative `i32`.
+pub(crate) fn address(ptr: i32) -> usize {
+    ptr as u32 as usize
+}
+
 /// The bytes of an input of the host.
 ///
 /// # Safety
@@ -478,7 +484,7 @@ unsafe fn input<'a>(ptr: i32, len: i32) -> &'a [u8] {
     if len <= 0 {
         &[]
     } else {
-        unsafe { std::slice::from_raw_parts(ptr as usize as *const u8, len as usize) }
+        unsafe { std::slice::from_raw_parts(address(ptr) as *const u8, len as usize) }
     }
 }
 
@@ -509,7 +515,7 @@ pub extern "C" fn engine_alloc(len: i32) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn engine_free(ptr: i32, len: i32) {
     if let (Some(layout), true) = (layout(len), ptr != 0) {
-        unsafe { dealloc(ptr as usize as *mut u8, layout) }
+        unsafe { dealloc(address(ptr) as *mut u8, layout) }
     }
 }
 
@@ -734,7 +740,7 @@ pub unsafe extern "C" fn engine_simulate_prepared(id: i32, ptr: i32, n_values: i
     install_panic_hook();
     STATE.with_borrow_mut(|state| state.stats = [0; SimulationStats::WORDS]);
     if !(0..=i32::MAX / 8).contains(&n_values)
-        || (n_values > 0 && (ptr == 0 || !(ptr as usize).is_multiple_of(8)))
+        || (n_values > 0 && (ptr == 0 || !address(ptr).is_multiple_of(8)))
     {
         set_output(error_output("request", "invalid prepared value buffer"));
         return 1;
@@ -749,7 +755,7 @@ pub unsafe extern "C" fn engine_simulate_prepared(id: i32, ptr: i32, n_values: i
     let values = if n_values == 0 {
         &[]
     } else {
-        unsafe { std::slice::from_raw_parts(ptr as usize as *const f64, n_values as usize) }
+        unsafe { std::slice::from_raw_parts(address(ptr) as *const f64, n_values as usize) }
     };
     let Some(mut engine) = STATE.with_borrow_mut(|state| state.engine.take()) else {
         set_output(error_output("request", "no model is loaded"));

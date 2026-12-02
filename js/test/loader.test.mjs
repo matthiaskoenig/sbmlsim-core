@@ -153,7 +153,7 @@ test("errors of the engine are EngineErrors of their kind", async () => {
   await assert.rejects(runtime.instantiate(wasm, { ...JSON.parse(json), contract: "model/1" }), /contract model\/1/);
 });
 
-test("the output is aligned to 8 and the memory grows to at most 2 GiB", async () => {
+test("the output is aligned to 8 and the memory grows to at most 4 GiB", async () => {
   const runtime = await loaderRuntime();
   const { wasm, json } = readModel(DECAY);
   const instance = await runtime.instantiate(wasm, json);
@@ -161,8 +161,57 @@ test("the output is aligned to 8 and the memory grows to at most 2 GiB", async (
     instance.simulate(request({ selections, output: { uniform: { steps: 7 } } }));
     assert.equal(instance.outputAddress() % 8, 0);
   }
-  assert.equal(MAX_MEMORY_PAGES * 65536, 2 ** 31);
+  assert.equal(MAX_MEMORY_PAGES, 65536);
+  assert.equal(MAX_MEMORY_PAGES * 65536, 2 ** 32);
   assert.equal(instance.memory.buffer.byteLength % 65536, 0);
+});
+
+test("a result above 2 GiB is read back with the bits of one below it", async () => {
+  // the memory grown past 2 GiB before the first simulation: the output, which does not fit
+  // below the old end of the memory, lands above 2^31, a negative i32 of the engine
+  const runtime = await loaderRuntime();
+  const { wasm, json } = readModel(DECAY);
+  const low = await runtime.instantiate(wasm, json);
+  const high = await runtime.instantiate(wasm, json);
+  high.memory.grow(32768 + 16 - high.memory.buffer.byteLength / 65536);
+  const req = request({
+    end: 1,
+    selections: ["time", "y"],
+    output: { uniform: { steps: 200_000 } },
+    settings: { ...request().settings, stiff: false },
+  });
+  const expected = low.simulate(req);
+  assert.ok(low.outputAddress() < 2 ** 31);
+  for (let k = 0; k < 2; k += 1) {
+    const result = high.simulate(req);
+    assert.ok(high.memoryBytes() > 2 ** 31, String(high.memoryBytes()));
+    assert.ok(high.outputAddress() >= 2 ** 31, `the output at ${high.outputAddress()}`);
+    assert.deepEqual(result, expected);
+  }
+  assert.equal(high.wasiCalls(), 0);
+});
+
+test("the WASI stubs read their pointers above 2 GiB unsigned", async () => {
+  const lines = { log: [], error: [] };
+  const out = { log: (l) => lines.log.push(l), error: (l) => lines.error.push(l) };
+  const runtime = await loaderRuntime();
+  const memory = new WebAssembly.Memory({ initial: 32768 + 1 });
+  const wasi = wasiImports(runtime.modules.engine, () => memory, out);
+  const high = 2 ** 31;
+  const bytes = new Uint8Array(memory.buffer);
+  const view = new DataView(memory.buffer);
+  const text = new TextEncoder().encode("above\n");
+  bytes.set(text, high + 100);
+  view.setUint32(high, high + 100, true);
+  view.setUint32(high + 4, text.length, true);
+  // the i32 arguments of wasm, as JavaScript gets them: negative at and above 2^31
+  assert.equal(wasi.imports.fd_write(1, high | 0, 1, (high + 50) | 0), 0);
+  assert.equal(view.getUint32(high + 50, true), text.length);
+  assert.deepEqual(lines.log, ["above"]);
+  view.setUint32(high + 60, 7, true);
+  view.setUint32(high + 64, 7, true);
+  assert.equal(wasi.imports.environ_sizes_get((high + 60) | 0, (high + 64) | 0), 0);
+  assert.deepEqual([view.getUint32(high + 60, true), view.getUint32(high + 64, true)], [0, 0]);
 });
 
 test("a result without memory is an error of the request", async () => {
