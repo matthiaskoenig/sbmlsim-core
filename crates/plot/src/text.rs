@@ -466,9 +466,123 @@ pub(crate) fn label_extent(width: f64, size: f64, angle: f64, bottom: bool) -> f
     }
 }
 
+/// The atoms of a line a wrap breaks between (since 0.61.0): every character, a superscript or
+/// a subscript with its markup (`^{...}`, `_{...}`) one atom, so a break never splits markup.
+fn atoms(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        let script = (rest.starts_with("^{") || rest.starts_with("_{"))
+            .then(|| rest[2..].find('}'))
+            .flatten();
+        let len = match script {
+            Some(close) => close + 3,
+            None => c.len_utf8(),
+        };
+        out.push(&rest[..len]);
+        rest = &rest[len..];
+    }
+    out
+}
+
+/// The words of a line (since 0.61.0): its parts between the spaces outside of a superscript or
+/// a subscript, empty parts left out.
+fn words(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    for atom in atoms(line) {
+        if atom == " " {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+        } else {
+            word.push_str(atom);
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+/// A text wrapped onto the lines a box of `max` pixels holds (since 0.61.0), `width` the width
+/// of one line as it is drawn.
+///
+/// Every line of the text no wider than `max` stays as it is, so a text which fits is the same
+/// text. A wider line is broken at its spaces, as many words on a line as fit; a word wider
+/// than `max` on a line of its own is broken between its characters (a superscript or a
+/// subscript one of them), as many as fit and at least one per line. The text is the borrowed
+/// one when no line is broken.
+pub(crate) fn wrap<'a>(
+    text: &'a str,
+    max: f64,
+    width: impl Fn(&str) -> f64,
+) -> std::borrow::Cow<'a, str> {
+    if lines(text).all(|l| width(l) <= max) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out: Vec<String> = Vec::new();
+    for line in lines(text) {
+        if width(line) <= max {
+            out.push(line.to_string());
+            continue;
+        }
+        let mut current = String::new();
+        for word in words(line) {
+            let joined = if current.is_empty() {
+                word.clone()
+            } else {
+                format!("{current} {word}")
+            };
+            if width(&joined) <= max {
+                current = joined;
+                continue;
+            }
+            if !current.is_empty() {
+                out.push(std::mem::take(&mut current));
+            }
+            // the word alone, broken between its characters where it alone is wider
+            for atom in atoms(&word) {
+                let longer = format!("{current}{atom}");
+                if current.is_empty() || width(&longer) <= max {
+                    current = longer;
+                } else {
+                    out.push(std::mem::replace(&mut current, atom.to_string()));
+                }
+            }
+        }
+        out.push(current);
+    }
+    std::borrow::Cow::Owned(out.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wraps_at_spaces() {
+        let w = |t: &str| text_width(t, 10.0);
+        // a text which fits is the same text, borrowed
+        let fits = wrap("a short title", 1000.0, w);
+        assert!(matches!(fits, std::borrow::Cow::Borrowed("a short title")));
+        let max = w("three four");
+        assert_eq!(wrap("one two three four", max, w), "one two\nthree four");
+        // a given line break stays, every line wrapped on its own
+        assert_eq!(wrap("one two three\nfour", max, w), "one two\nthree\nfour");
+        // a word wider than the line alone is broken between its characters
+        let narrow = w("abc");
+        assert_eq!(wrap("abcdefg h", narrow, w), "abc\ndef\ng h");
+        // never less than one character a line
+        assert_eq!(wrap("abc", 0.0, w), "a\nb\nc");
+        // markup is one atom and no space within it breaks the line
+        assert_eq!(
+            wrap("C_{max} of drug", w("C_{max} of"), w),
+            "C_{max} of\ndrug"
+        );
+        assert_eq!(atoms("x^{a b}y"), ["x", "^{a b}", "y"]);
+        assert_eq!(words("  a  ^{b c} d "), ["a", "^{b c}", "d"]);
+    }
 
     #[test]
     fn widths_of_the_spike() {

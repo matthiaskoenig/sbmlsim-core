@@ -1171,6 +1171,14 @@ pub fn render_svg(figure: &Figure) -> String {
 /// Renders a figure as SVG on its plan, [`layout::plan`] of the same figure: a caller which also
 /// needs the geometry of the figure plans it once and passes the plan to both.
 pub(crate) fn render_planned(figure: &Figure, plan: &layout::Plan) -> String {
+    // the name of the figure is its title as it is given, not as it is wrapped
+    let name = figure
+        .title
+        .clone()
+        .or_else(|| figure.plots.first().and_then(|p| p.title.clone()));
+    // the figure with its titles wrapped at their boxes, as it was laid out (since 0.61.0)
+    let wrapped = plan.titles.as_ref().map(|t| t.apply(figure));
+    let figure = wrapped.as_ref().unwrap_or(figure);
     let fonts = &figure.fonts;
     let lay = &plan.layout;
     let mut defs = String::new();
@@ -1275,11 +1283,7 @@ pub(crate) fn render_planned(figure: &Figure, plan: &layout::Plan) -> String {
     out.push_str(" class=\"sbmlsim-figure\" role=\"img\" font-family=\"");
     escape(&mut out, FONT_FAMILY);
     out.push_str("\">");
-    let name = figure
-        .title
-        .as_deref()
-        .or_else(|| figure.plots.first().and_then(|p| p.title.as_deref()));
-    if let Some(name) = name {
+    if let Some(name) = &name {
         out.push_str("<title>");
         escape(&mut out, name);
         out.push_str("</title>");

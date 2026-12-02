@@ -30,6 +30,12 @@
 //! of a legend which reaches below the room of its last row, which that row gets before the
 //! next one, so a tall legend never reaches into the row below it.
 //!
+//! A title wider than its box wraps onto the lines the box holds (since 0.61.0): the figure is
+//! laid out with its titles as given, its titles are wrapped at the boxes this gives (see
+//! [`wrapped_titles`]) and the figure is laid out again with them while they change, so the
+//! bands of the titles hold their lines; [`Plan::titles`] are the titles the figure is drawn
+//! with. A figure whose titles fit is laid out once, as before.
+//!
 //! Planning a figure resolves its axes twice and probes Charton's bands of every plot, a few
 //! tenths of a millisecond. A caller which needs the geometry more than once (the geometry and
 //! the pick of a figure, the pick on every pointer move of a page) plans the figure once with
@@ -42,10 +48,10 @@ use crate::render::axis::{ResolvedAxis, Transform};
 use crate::render::legend::{self, Entry, Shape};
 use crate::render::{self, Prepared, Sides, heatmap};
 use crate::spec::{
-    AxisScale, ColorBarPlacement, Figure, FigureLegendPosition, Fonts, LegendLoc, LegendPosition,
-    LegendScope, Plot,
+    AxisScale, ColorBarPlacement, Figure, FigureLegendPosition, FontWeight, Fonts, LegendLoc,
+    LegendPosition, LegendScope, Plot,
 };
-use crate::text::extra_lines;
+use crate::text::{extra_lines, text_width_weighted, wrap};
 
 /// The padding at the edges of the figure and the least gap between the axes of two
 /// neighbouring plots, in pixels.
@@ -197,6 +203,139 @@ pub(crate) struct Plan {
     pub canvases: Vec<Rect>,
     /// The entries of every legend of the layout.
     pub entries: Vec<Vec<Entry>>,
+    /// The titles of the figure wrapped onto the lines their boxes hold (since 0.61.0), which
+    /// the figure is drawn with; `None` where every title fits on the lines it is given.
+    pub titles: Option<Titles>,
+}
+
+/// The titles of a figure (since 0.61.0): of the figure, of every plot and of every row.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Titles {
+    /// The title of the figure.
+    pub figure: Option<String>,
+    /// The title of every plot, in the order of the spec.
+    pub plots: Vec<Option<String>>,
+    /// The titles of the rows.
+    pub rows: Option<Vec<String>>,
+}
+
+impl Titles {
+    /// The titles a figure is given.
+    fn of(figure: &Figure) -> Titles {
+        Titles {
+            figure: figure.title.clone(),
+            plots: figure.plots.iter().map(|p| p.title.clone()).collect(),
+            rows: figure.row_titles.clone(),
+        }
+    }
+
+    /// The figure with these titles.
+    pub(crate) fn apply(&self, figure: &Figure) -> Figure {
+        let mut out = figure.clone();
+        out.title.clone_from(&self.figure);
+        for (p, t) in out.plots.iter_mut().zip(&self.plots) {
+            p.title.clone_from(t);
+        }
+        out.row_titles.clone_from(&self.rows);
+        out
+    }
+}
+
+/// The layouts a figure is laid out again at most to wrap its titles at the boxes they end up
+/// in (since 0.61.0): a wrapped title makes its band taller, which may change the room of the
+/// axes and with it the width of a panel and of the title over it.
+const WRAP_PASSES: usize = 4;
+
+/// The width a title centred at `middle` has between the edges of the figure, [`PAD`] off them
+/// (since 0.61.0).
+fn room_in_figure(middle: f64, width: f64) -> f64 {
+    2.0 * (middle - PAD).min(width - PAD - middle)
+}
+
+/// The titles of a figure wrapped at the boxes of its plan (since 0.61.0), at word boundaries
+/// with the widths of the renderer ([`crate::text::wrap`]): the title of the figure and of a
+/// row at the width it has centred over its panels within the figure, the title of a plot at
+/// the width it has centred over its panel within the canvas of the plot.
+fn wrapped_titles(figure: &Figure, plan: &Plan) -> Titles {
+    let fonts = &figure.fonts;
+    let lay = &plan.layout;
+    let wrapped = |text: &str, max: f64, size: f64, weight: FontWeight| -> String {
+        wrap(text, max, |l| text_width_weighted(l, size, weight)).into_owned()
+    };
+    let title = match (&figure.title, lay.title) {
+        (Some(t), Some(band)) => Some(wrapped(
+            t,
+            room_in_figure(band.x + band.width / 2.0, lay.width),
+            fonts.title,
+            fonts.title_weight,
+        )),
+        (t, _) => t.clone(),
+    };
+    let plots = figure
+        .plots
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let t = p.title.as_deref()?;
+            let (panel, canvas) = (lay.plots[i].rect, plan.canvases[i]);
+            let middle = panel.x + panel.width / 2.0;
+            let max = 2.0 * (middle - canvas.x).min(canvas.right() - middle);
+            Some(wrapped(
+                t,
+                max,
+                fonts.plot_title_size(),
+                fonts.plot_title_weight(),
+            ))
+        })
+        .collect();
+    // the bands of the rows are the titles which are not empty, in their order
+    let mut bands = plan.row_titles.iter().map(|(r, _)| *r);
+    let rows = figure.row_titles.as_ref().map(|titles| {
+        titles
+            .iter()
+            .map(|t| {
+                if t.is_empty() {
+                    return t.clone();
+                }
+                match bands.next() {
+                    Some(band) => wrapped(
+                        t,
+                        room_in_figure(band.x + band.width / 2.0, lay.width),
+                        fonts.plot_title_size(),
+                        fonts.plot_title_weight(),
+                    ),
+                    None => t.clone(),
+                }
+            })
+            .collect()
+    });
+    Titles {
+        figure: title,
+        plots,
+        rows,
+    }
+}
+
+/// Lays a figure out with its titles wrapped at the boxes they end up in (since 0.61.0): laid
+/// out with the titles it is given, and again, at most [`WRAP_PASSES`] times, with the titles
+/// wrapped at the boxes of the last layout while they change. A figure whose titles fit is
+/// laid out once, as before.
+fn wrapped_plan(figure: &Figure) -> Plan {
+    let given = Titles::of(figure);
+    let mut plan = plan_figure(figure);
+    let mut used = given.clone();
+    for _ in 0..WRAP_PASSES {
+        let wanted = wrapped_titles(figure, &plan);
+        if wanted == used {
+            break;
+        }
+        plan = plan_figure(&wanted.apply(figure));
+        used = wanted;
+    }
+    if used != given {
+        plan.titles = Some(used);
+    }
+    plan
 }
 
 /// A legend at an anchor (since 0.34.0): the anchor in fractions of its panel, its location,
@@ -518,12 +657,13 @@ pub(crate) fn round2(v: f64) -> f64 {
 /// their size.
 const DRAWING_PASSES: usize = 4;
 
-/// Lays a figure out: a drawing (since 0.55.0) cropped to its panels, see [`drawing_plan`].
+/// Lays a figure out: a drawing (since 0.55.0) cropped to its panels, see [`drawing_plan`],
+/// else with its titles wrapped at their boxes (since 0.61.0), see [`wrapped_plan`].
 pub(crate) fn plan(figure: &Figure) -> Plan {
     if figure.drawing {
         drawing_plan(figure)
     } else {
-        plan_figure(figure)
+        wrapped_plan(figure)
     }
 }
 
@@ -687,6 +827,7 @@ fn plan_figure(figure: &Figure) -> Plan {
         weight: p.legend_weight.unwrap_or(fonts.legend_weight),
         title_weight: fonts.legend_weight,
         frame: p.legend_frame,
+        wrap: None,
     };
     let extra_shape = |pl: &crate::spec::PlotLegend| Shape {
         title: pl.title.clone(),
@@ -696,6 +837,7 @@ fn plan_figure(figure: &Figure) -> Plan {
         weight: pl.weight.unwrap_or(fonts.legend_weight),
         title_weight: fonts.legend_weight,
         frame: pl.frame,
+        wrap: None,
     };
     // the legends of the figure with their shapes and rooms, the columns of one below or
     // above the grid as many as fit into the width of the figure without columns given
@@ -721,6 +863,14 @@ fn plan_figure(figure: &Figure) -> Plan {
                 }
             };
             let shape = Shape { columns, ..base };
+            // a legend above or below the grid wraps its labels rather than reach beyond the
+            // figure (since 0.61.0)
+            let shape = match fl.position {
+                FigureLegendPosition::Right => shape,
+                FigureLegendPosition::Bottom | FigureLegendPosition::Top => {
+                    legend::fit_width(shape, list, &[], figure.width - 2.0 * PAD)
+                }
+            };
             let size = legend::room(list, &[], &shape);
             (shape, size)
         })
@@ -848,6 +998,8 @@ fn plan_figure(figure: &Figure) -> Plan {
                 None => fitting_columns(&list, &base, figure.width),
             };
             let shape = Shape { columns, ..base };
+            // its labels wrapped rather than reach beyond the figure (since 0.61.0)
+            let shape = legend::fit_width(shape, &list, &all_declared, figure.width - 2.0 * PAD);
             if let Some(size) = legend::room(&list, &all_declared, &shape) {
                 pending.push((LegendOwner::Figure, Place::Below(None), list, size, shape));
             }
@@ -931,6 +1083,7 @@ fn plan_figure(figure: &Figure) -> Plan {
                         .unwrap_or(fonts.legend_weight),
                     title_weight: fonts.legend_weight,
                     frame: of_row().all(|p| p.legend_frame),
+                    wrap: None,
                 };
                 let Some(size) = legend::room(&list, &declared_of_row[r], &shape) else {
                     continue;
@@ -1429,6 +1582,7 @@ fn plan_figure(figure: &Figure) -> Plan {
         prepared,
         canvases,
         entries,
+        titles: None,
     }
 }
 
