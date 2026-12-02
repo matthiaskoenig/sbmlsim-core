@@ -166,10 +166,11 @@ const PATCHED_SOURCES: &[(&str, &str)] = &[
 /// before the start of the step. There the interpolation of the state fails, which the root
 /// finding ignores: the root functions see a stale state, and the root finding either never
 /// ends or returns a root before the start of the step, again at every call of CVODE, without
-/// a step: a simulation which never ends. The replacement takes the ratio
-/// of the root functions first in that case only: of opposite signs, it lies in `[0, 1]`, so the
-/// guess stays in the bracket (a zero `glo` of the other sign bit, which SUNDIALS also takes for a
-/// change of sign, gives the ratio 1 and the guess `tlo`, which its clamp moves inward); every other case keeps the expression and its bits.
+/// a step: a simulation which never ends. The replacement takes the ratio of the root functions
+/// first in that case only: of opposite signs, it lies in `[0, 1]`, so the guess stays in the
+/// bracket (a zero `glo` of the other sign bit, which SUNDIALS also takes for a change of sign,
+/// gives the ratio 1 and the guess `tlo`, which its clamp moves inward); every other case keeps the
+/// expression and its bits.
 const ROOTFIND_PATCH: (&str, &str) = (
     "    tmid = @thi -
            (@thi - @tlo) * @ghi[imax] /
