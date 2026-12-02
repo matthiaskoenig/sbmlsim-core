@@ -167,8 +167,9 @@ export const MAX_RUN_BYTES = 64 * 1024 * 1024;
 /** The longest id of a knob or a variant a request names, as the service (`MAX_ID`). */
 export const MAX_ID = 128;
 
-/** The limits of a request when a declaration has none, the ones of `sbmlsim.panel`. */
-const DEFAULT_LIMITS = { knobs: 8, grid: 64 };
+/** The most knobs of a panel, the axes one request drives, `MAX_KNOBS` of `sbmlsim.panel`. */
+export const MAX_KNOBS = 16;
+
 
 /**
  * The most draws of an uncertainty a request may ask for, `MAX_DRAWS` of `sbmlsim.panel`, which
@@ -178,6 +179,9 @@ export const MAX_DRAWS = 256;
 
 /** The most points of a grid, `MAX_GRID` of `sbmlsim.panel`. */
 export const MAX_GRID = 64;
+
+/** The limits of a request when a declaration has none, the ones of `sbmlsim.panel`. */
+export const DEFAULT_LIMITS = Object.freeze({ knobs: MAX_KNOBS, grid: MAX_GRID });
 
 /**
  * The most simulations the endpoints of one pool hand to it at once (`maxQueuedSimulations`),
@@ -975,8 +979,11 @@ const TREE_FUNCTIONS = {
   arcsinh: Math.asinh,
   arccosh: Math.acosh,
   arctanh: Math.atanh,
-  minimum: (a, b) => (Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.min(a, b)),
-  maximum: (a, b) => (Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.max(a, b)),
+  // as numpy: the second operand unless the first is smaller (larger) or NaN, so NaN propagates
+  // and of two equal zeros the second one is the value, `minimum(0, -0)` is -0 and
+  // `minimum(-0, 0)` is 0, which `Math.min` does not give
+  minimum: (a, b) => (a < b || Number.isNaN(a) ? a : b),
+  maximum: (a, b) => (a > b || Number.isNaN(a) ? a : b),
 };
 
 /**
@@ -1374,6 +1381,11 @@ export function createPanelEndpoint(options) {
     if (!answer) {
       const within = variant === "" ? "" : ` in its variant '${variant}'`;
       throw new HttpError(404, `'${panel}' is no panel of the model '${model}'${within}.`);
+    }
+    // a declaration of another contract (`panel/1`, without the reference bands) is a bundle
+    // this endpoint does not read, as `partOf` refuses a map panel or a live figure of another
+    if (answer.declaration?.contract !== PANEL_CONTRACT) {
+      throw new Error(`the panel ${panel} is declared in the contract ${answer.declaration?.contract}, not ${PANEL_CONTRACT}`);
     }
     return answer;
   };

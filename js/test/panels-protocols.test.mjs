@@ -97,6 +97,22 @@ test("a form computes the comparisons, the logic and the piecewise of the knobs 
   assert.equal(formConstant(["<", NaN, 1], state), 0);
 });
 
+test("minimum and maximum are the ones of numpy, the sign of a zero included", () => {
+  // numpy.minimum(0.0, -0.0) is -0.0 and numpy.minimum(-0.0, 0.0) is 0.0: of two equal values
+  // the second one, which `Math.min` does not give; NaN propagates from either side
+  const sign = (value) => Object.is(value, -0);
+  assert.equal(sign(formConstant(["fn", "minimum", 0, -0], {})), true);
+  assert.equal(sign(formConstant(["fn", "minimum", -0, 0], {})), false);
+  assert.equal(sign(formConstant(["fn", "maximum", 0, -0], {})), true);
+  assert.equal(sign(formConstant(["fn", "maximum", -0, 0], {})), false);
+  assert.equal(formConstant(["/", 1, ["fn", "minimum", ["knob", "f"], -0]], { f: 0 }), -Infinity);
+  assert.ok(Number.isNaN(formConstant(["fn", "minimum", NaN, 1], {})));
+  assert.ok(Number.isNaN(formConstant(["fn", "maximum", 1, NaN], {})));
+  assert.equal(formConstant(["fn", "minimum", 1, 2], {}), 1);
+  assert.equal(formConstant(["fn", "maximum", 1, 2], {}), 2);
+  assert.equal(treeValue(["fn", "minimum", 0, -0], {}, {}, 0), -0);
+});
+
 test("a form belongs to the states of its condition and of its at (since 0.64.0)", () => {
   const condition = [">", ["knob", "loading"], 0];
   const loaded = { at: {}, when: condition };

@@ -1295,8 +1295,10 @@ var sbmlsimCore = (() => {
   var PANEL_CONTRACT = "panel/2";
   var MAX_RUN_BYTES = 64 * 1024 * 1024;
   var MAX_ID = 128;
-  var DEFAULT_LIMITS = { knobs: 8, grid: 64 };
+  var MAX_KNOBS = 16;
   var MAX_DRAWS = 256;
+  var MAX_GRID = 64;
+  var DEFAULT_LIMITS = Object.freeze({ knobs: MAX_KNOBS, grid: MAX_GRID });
   var MAX_QUEUED_SIMULATIONS = 256;
   var REQUEST_FIELDS = /* @__PURE__ */ new Set(["values", "grid", "variant", "draws"]);
   var HttpError = class extends Error {
@@ -1959,8 +1961,11 @@ var sbmlsimCore = (() => {
     arcsinh: Math.asinh,
     arccosh: Math.acosh,
     arctanh: Math.atanh,
-    minimum: (a, b) => Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.min(a, b),
-    maximum: (a, b) => Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.max(a, b)
+    // as numpy: the second operand unless the first is smaller (larger) or NaN, so NaN propagates
+    // and of two equal zeros the second one is the value, `minimum(0, -0)` is -0 and
+    // `minimum(-0, 0)` is 0, which `Math.min` does not give
+    minimum: (a, b) => a < b || Number.isNaN(a) ? a : b,
+    maximum: (a, b) => a > b || Number.isNaN(a) ? a : b
   };
   function numpyPower(a, b) {
     if (a === 1 || b === 0) return 1;
@@ -2224,6 +2229,9 @@ var sbmlsimCore = (() => {
       if (!answer) {
         const within = variant === "" ? "" : ` in its variant '${variant}'`;
         throw new HttpError(404, `'${panel}' is no panel of the model '${model}'${within}.`);
+      }
+      if (answer.declaration?.contract !== PANEL_CONTRACT) {
+        throw new Error(`the panel ${panel} is declared in the contract ${answer.declaration?.contract}, not ${PANEL_CONTRACT}`);
       }
       return answer;
     };

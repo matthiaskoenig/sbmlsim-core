@@ -18,8 +18,12 @@ import { after, before, test } from "node:test";
 import { createRuntime } from "../loader.mjs";
 import {
   CORE_VERSION,
+  DEFAULT_LIMITS,
   ENGINE,
   MAX_DRAWS,
+  MAX_GRID,
+  MAX_KNOBS,
+  PANEL_CONTRACT,
   canonicalJson,
   createPanelEndpoint,
   knobValues,
@@ -27,7 +31,17 @@ import {
   sha256HexFallback,
 } from "../panels.mjs";
 import { createPool } from "../pool.mjs";
-import { PANEL_MODEL, ROOT, fileFetch, nodeWorker, panelBundle, readModel, runtimeBytes, runtimeUrls, tempDir } from "./helpers.mjs";
+import {
+  PANEL_MODEL,
+  ROOT,
+  fileFetch,
+  nodeWorker,
+  panelBundle,
+  readModel,
+  runtimeBytes,
+  runtimeUrls,
+  tempDir,
+} from "./helpers.mjs";
 
 const BASE = "local:toy";
 
@@ -160,6 +174,32 @@ test("the version of the engine is the one of the package", () => {
   assert.equal(ENGINE, `sbmlsim-core ${pkg.version}`);
 });
 
+test("the limits of a request are the ones of sbmlsim.panel", () => {
+  // the declarations of the fixtures which sbmlsim writes (`scripts/panel_fixture.py`) carry
+  // `MAX_END`, `MAX_POINTS`, `MAX_KNOBS`, `MAX_GRID` and `MAX_CURVES` of `sbmlsim.panel` as their
+  // `limits`; the endpoint has the knobs and the grid of them as the defaults of a declaration
+  // without limits, and `MAX_DRAWS` (256 in `sbmlsim.panel`) bounds the draws of a request
+  const fixtures = path.join(ROOT, "js", "test", "fixtures");
+  let declarations = 0;
+  for (const name of ["events-bundle", "lobule-bundle", "protocols-bundle", "equilibrium-bundle"]) {
+    const bundle = JSON.parse(readFileSync(path.join(fixtures, name, "bundle.json"), "utf8"));
+    for (const answers of Object.values(bundle.answers)) {
+      for (const answer of Object.values(answers.panels ?? {})) {
+        const { contract, limits } = answer.declaration;
+        assert.equal(contract, PANEL_CONTRACT, name);
+        assert.equal(limits.knobs, MAX_KNOBS, name);
+        assert.equal(limits.grid, MAX_GRID, name);
+        declarations += 1;
+      }
+    }
+  }
+  assert.ok(declarations > 0);
+  assert.deepEqual({ ...DEFAULT_LIMITS }, { knobs: MAX_KNOBS, grid: MAX_GRID });
+  assert.equal(MAX_KNOBS, 16);
+  assert.equal(MAX_GRID, 64);
+  assert.equal(MAX_DRAWS, 256);
+});
+
 test("the values of a knob are the ones of Knob.values of sbmlsim", () => {
   const [dose, renal, speed] = bundle.answers[""].panels.amount.declaration.axes;
   assert.deepEqual(knobValues(renal, 4), [0, 50, 100, 150]);
@@ -251,6 +291,23 @@ test("the errors of the routes", async () => {
   // a bundle of another contract
   const other = create({ fetch: async () => new Response(JSON.stringify({ contract: "panelbundle/1" })) });
   assert.match((await call(other, "/api/models/toy/app")).body.detail, /of the contract panelbundle\/1, not panelbundle\/4/);
+  // a declaration of a panel of another contract, e.g. `panel/1` without its bands
+  const old = create({
+    fetch: async (url) => {
+      if (!String(url).endsWith("bundle.json")) return fileFetch(url);
+      const data = structuredClone(bundle);
+      data.answers[""].panels.amount.declaration.contract = "panel/1";
+      return new Response(JSON.stringify(data));
+    },
+  });
+  for (const [route, init] of [
+    ["/api/models/toy/panels/amount", {}],
+    ["/api/models/toy/panels/amount/simulate", { method: "POST", body: JSON.stringify({ values: {} }) }],
+  ]) {
+    const refused = await call(old, route, init);
+    assert.equal(refused.status, 500, route);
+    assert.match(refused.body.detail, /the panel amount is declared in the contract panel\/1, not panel\/2/, route);
+  }
 });
 
 test("a simulation at the defaults has the bits of the main thread", async () => {
