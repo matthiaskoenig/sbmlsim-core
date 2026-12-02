@@ -369,7 +369,10 @@ def flat_cases() -> list[tuple[str, str, Any]]:
 WHISKERS = (1.5, 0.0, 0.5, 3.0)
 
 #: the numbers of bins of the histogram cases, 20 the default
-BINS = (1, 3, 7, 20, 100)
+BINS = (1, 2, 3, 7, 20, 49, 100)
+
+#: the numbers of bins whose inner edges over `0.1 .. 0.7` the samples `edges/<bins>` sit on
+EDGE_BINS = (3, 7, 20, 49, 100)
 
 #: the sizes of the random samples, so the index of a quartile falls on every fraction
 SIZES = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 17, 50, 99, 100, 101, 256, 300)
@@ -405,9 +408,29 @@ def summary_samples(rng: np.random.Generator) -> list[tuple[str, np.ndarray]]:
     samples.append(("edges/integers", np.arange(0.0, 21.0)))
     samples.append(("edges/tenths", np.round(np.arange(0.0, 1.05, 0.05), 2)))
     samples.append(("edges/linspace", np.linspace(-1.0, 1.0, 101)))
+    # values just below, on and just above the inner edges of a range which is not dyadic
+    for bins in EDGE_BINS:
+        inner = np.linspace(0.1, 0.7, bins + 1)[1:-1]
+        near = [np.nextafter(inner, -np.inf), inner, np.nextafter(inner, np.inf)]
+        samples.append((f"edges/{bins}", np.concatenate([[0.7, 0.1], *near])))
     # a wide range and small differences
     samples.append(("wide", rng.uniform(-1e12, 1e12, 64)))
     samples.append(("narrow", 1.0 + rng.uniform(0.0, 1e-12, 64)))
+    # zeros of both signs, a negative zero is a zero; past numpy's small arrays as well
+    mixed = np.round(rng.normal(0.0, 0.3, 300))
+    mixed[rng.random(300) < 0.5] *= -1.0
+    samples.append(("zeros/mixed", mixed))
+    samples.append(("zeros/small", np.array([-0.0, 0.0, -0.0, 1.0, -0.0, 0.0, -1.0])))
+    samples.append(("zeros/all-negative", np.full(6, -0.0)))
+    # ranges numpy cannot cut into the bins, widened by 0.5 on both sides: too few doubles (a
+    # scalar of floating point noise, a denormal range) and a width which overflows
+    samples.append(("too-many-bins/noise", np.array([1.0, 1.0 + 2.2e-16])))
+    samples.append(("too-many-bins/denormal", np.array([0.0, 5e-324])))
+    samples.append(("too-many-bins/denormals", np.array([0.0, 1e-322, 5e-323])))
+    samples.append(("too-many-bins/overflow", np.array([-1e308, 1e308])))
+    samples.append(
+        ("too-many-bins/overflow-inside", np.array([-1e308, 0.0, 3.0, 1e308]))
+    )
     return samples
 
 

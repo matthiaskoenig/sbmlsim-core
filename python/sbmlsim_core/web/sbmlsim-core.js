@@ -5538,11 +5538,15 @@ var sbmlsimCore = (() => {
   var DEFAULT_BINS = 20;
   function finite(values) {
     const kept = [];
-    for (const value of values) if (Number.isFinite(value)) kept.push(value);
+    for (const value of values) if (Number.isFinite(value)) kept.push(value + 0);
     return kept;
   }
   function percentile2(sorted, q) {
+    if (!(q >= 0 && q <= 100)) {
+      throw new RangeError(`percentiles must be in the range [0, 100], not ${String(q)}`);
+    }
     const n = sorted.length;
+    if (n === 0) throw new RangeError("the percentile of an empty sample");
     const at = q / 100 * (n - 1);
     let low;
     let high;
@@ -5574,8 +5578,8 @@ var sbmlsimCore = (() => {
     let insideHigh = null;
     let insideLow = null;
     for (const v of x) {
-      if (v <= high && (insideHigh === null || v >= insideHigh)) insideHigh = v;
-      if (v >= low && (insideLow === null || v <= insideLow)) insideLow = v;
+      if (v <= high && (insideHigh === null || v > insideHigh)) insideHigh = v;
+      if (v >= low && (insideLow === null || v < insideLow)) insideLow = v;
     }
     const highWhisker = insideHigh !== null && insideHigh > q3 ? insideHigh : q3;
     const lowWhisker = insideLow !== null && insideLow < q1 ? insideLow : q1;
@@ -5597,18 +5601,17 @@ var sbmlsimCore = (() => {
     let first = x[0];
     let last = x[0];
     for (const v of x) {
-      if (v <= first) first = v;
-      if (v >= last) last = v;
+      if (v < first) first = v;
+      if (v > last) last = v;
     }
+    const [lo, hi] = [first, last];
     if (first === last) {
       first -= 0.5;
       last += 0.5;
     }
+    const edges = linspace(first, last, bins);
+    if (!increasing(edges)) return widened(x, lo, hi, bins);
     const delta = last - first;
-    const step = delta / bins;
-    const edges = new Array(bins + 1);
-    for (let i = 0; i < bins; i++) edges[i] = step === 0 ? i / bins * delta + first : i * step + first;
-    edges[bins] = last;
     const counts = new Array(bins).fill(0);
     for (const v of x) {
       let index = Math.trunc((v - first) / delta * bins);
@@ -5616,6 +5619,45 @@ var sbmlsimCore = (() => {
       if (v < edges[index]) index -= 1;
       if (v >= edges[index + 1] && index !== bins - 1) index += 1;
       counts[index] += 1;
+    }
+    return { edges, counts };
+  }
+  function linspace(first, last, bins) {
+    const delta = last - first;
+    const step = delta / bins;
+    const edges = new Array(bins + 1);
+    for (let i = 0; i < bins; i++) edges[i] = step === 0 ? i / bins * delta + first : i * step + first;
+    edges[bins] = last;
+    return edges;
+  }
+  function increasing(edges) {
+    for (let i = 0; i < edges.length; i++) {
+      if (!Number.isFinite(edges[i])) return false;
+      if (i > 0 && !(edges[i - 1] < edges[i])) return false;
+    }
+    return true;
+  }
+  function widened(x, lo, hi, bins) {
+    const low = lo - 0.5;
+    const high = hi + 0.5;
+    let edges;
+    if (Number.isFinite(high - low)) {
+      edges = linspace(low, high, bins);
+    } else {
+      edges = new Array(bins + 1);
+      for (let i = 0; i < bins; i++) edges[i] = low * ((bins - i) / bins) + high * (i / bins);
+      edges[bins] = high;
+    }
+    const counts = new Array(bins).fill(0);
+    for (const v of x) {
+      let left = 1;
+      let right = bins;
+      while (left < right) {
+        const middle = left + right >>> 1;
+        if (edges[middle] <= v) left = middle + 1;
+        else right = middle;
+      }
+      counts[left - 1] += 1;
     }
     return { edges, counts };
   }

@@ -19,6 +19,7 @@
 | `kernel.mjs` (since 0.41.0) | `./kernel` | instantiates the [batched kernel](#the-batched-kernel) of a model, which advances many instances of it per call |
 | `pool.mjs` (with `worker.mjs`) | `./pool` | a pool of workers which run the loader off the main thread |
 | `panels.mjs` | `./panels` | the routes of the panel service of sbmlsim, answered inside a page from a bundle |
+| `summary.mjs` (since 0.65.0) | `./summary` | the summaries of a sample of a population panel: `boxStats(values, whis = 1.5)` (the box of the mark `box`) and `histogram(values, bins = 20)` (the mark `histogram`), as `box_stats` and `histogram` of `sbmlsim.sensitivity.plots` compute them, by their bits; also `sbmlsimCore.boxStats` and `sbmlsimCore.histogram` of the inline build |
 | `plot.mjs` | `./plot` | draws the figures of sbmlsim with `plot.wasm`, see [Figures](plot.md) |
 | `figure.mjs` (since 0.28.0) | `./figure` | makes a drawn figure interactive in a page: legend toggles, selection and the read-out of a point |
 | `simulate.mjs` | the command `sbmlsim-core-simulate` | the CSV of `sbmlsim-core simulate` in Node |

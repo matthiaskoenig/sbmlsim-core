@@ -4,10 +4,12 @@
 // `fixtures/population.json` holds the summary cases of `fixtures/make_population.py`: random
 // samples of 1 to 300 values, ties, constant samples (an interquartile range of 0, whose whiskers
 // are the quartiles, and a range of 0, whose edges are numpy's `lo - 0.5 .. hi + 0.5`), a single
-// value, samples with `NaN` and infinities, which are left out, and values on the edges of the
-// bins, each with the box of every length of the whiskers and the histogram of 1, 3, 7, 20 and 100
-// bins. Every number is compared with `Object.is`, so the sign of a zero counts, and the outliers
-// in their order.
+// value, samples with `NaN` and infinities, which are left out, zeros of both signs (a negative
+// zero is a zero on both sides), values just below, on and just above the inner edges of the
+// bins, and ranges numpy cannot cut into the bins (too few doubles, a width which overflows),
+// which both sides widen as a range of 0; each with the box of every length of the whiskers and
+// the histogram of 1, 2, 3, 7, 20, 49 and 100 bins. Every number is compared with `Object.is`, so
+// the sign of a zero counts, and the outliers in their order.
 //
 // The band of an uncertainty of `panels.mjs` keeps its own percentile and its bits; its fixtures
 // are the tests of `panels.test.mjs`.
@@ -53,13 +55,26 @@ function sameBits(actual, expected, where) {
 
 const CASES = FIXTURE.summary.map(fromFixture);
 
-test("the fixture has the summary cases of the review", () => {
+test("the fixture has the edge cases of the summaries", () => {
   const names = CASES.map((c) => c.name);
-  for (const name of ["constant", "single", "single/negative-zero", "non-finite", "non-finite/none-left", "empty"]) {
+  for (const name of [
+    "constant",
+    "single",
+    "single/negative-zero",
+    "non-finite",
+    "non-finite/none-left",
+    "empty",
+    "zeros/mixed",
+    "edges/3",
+    "edges/100",
+    "too-many-bins/noise",
+    "too-many-bins/denormal",
+    "too-many-bins/overflow",
+  ]) {
     assert.ok(names.includes(name), name);
   }
   assert.ok(CASES.some((c) => c.values.length >= 300));
-  for (const c of CASES) assert.deepEqual(Object.keys(c.histogram), ["1", "3", "7", "20", "100"]);
+  for (const c of CASES) assert.deepEqual(Object.keys(c.histogram), ["1", "2", "3", "7", "20", "49", "100"]);
 });
 
 test("boxStats gives the box of sbmlsim, by its bits", () => {
@@ -114,6 +129,34 @@ test("a sample without a finite value has no summary", () => {
   }
 });
 
+test("a negative zero is a zero", () => {
+  const box = boxStats([-0, -0, 0, -0]);
+  for (const value of Object.values(box).filter((v) => typeof v === "number")) assert.ok(Object.is(value, 0));
+  assert.deepEqual(histogram([-0, 0], 2), histogram([0, 0], 2));
+  assert.ok(Object.is(histogram([-0], 1).edges[1], 0.5));
+});
+
+test("a range of too few doubles for the bins is widened as a range of 0", () => {
+  const { edges, counts } = histogram([1, 1 + 2.2e-16], 20);
+  assert.equal(edges[0], 0.5);
+  assert.equal(edges[20], 1 + 2.2e-16 + 0.5);
+  for (let i = 0; i < 20; i++) assert.ok(edges[i] < edges[i + 1]);
+  assert.equal(edges[10], 1);
+  assert.equal(counts[10], 2);
+  assert.equal(counts.reduce((a, b) => a + b), 2);
+  // a denormal range: numpy cuts it into one bin and widens it for two
+  assert.deepEqual(histogram([0, 5e-324], 1), { edges: [0, 5e-324], counts: [2] });
+  assert.deepEqual(histogram([0, 5e-324], 2), { edges: [-0.5, 0, 0.5], counts: [0, 2] });
+});
+
+test("a range whose width overflows counts every value in finite edges", () => {
+  assert.deepEqual(histogram([-1e308, 1e308], 1), { edges: [-1e308, 1e308], counts: [2] });
+  const { edges, counts } = histogram([-1e308, 0, 3, 1e308], 20);
+  assert.ok(edges.every(Number.isFinite));
+  for (let i = 0; i < 20; i++) assert.ok(edges[i] < edges[i + 1]);
+  assert.equal(counts.reduce((a, b) => a + b), 4);
+});
+
 test("a typed array and an array give the same summary", () => {
   const values = [5, 1, 4, 2, 8, Number.NaN, 3];
   assert.deepEqual(boxStats(new Float64Array(values)), boxStats(values));
@@ -134,4 +177,11 @@ test("percentile is numpy's linear method, both branches of its interpolation", 
   assert.ok(Object.is(percentile([-0], 50), -0));
   assert.ok(Object.is(percentile(sorted, 100), 2.9));
   assert.ok(Object.is(percentile(sorted, 0), 0.1));
+});
+
+test("percentile refuses what numpy refuses", () => {
+  for (const q of [-1, 100.5, Number.NaN, Infinity]) {
+    assert.throws(() => percentile([1, 2], q), RangeError, String(q));
+  }
+  assert.throws(() => percentile([], 50), RangeError);
 });
