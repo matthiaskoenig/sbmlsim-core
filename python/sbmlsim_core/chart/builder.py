@@ -1003,7 +1003,8 @@ class ChartPlot:
                 caps in pixels, matplotlib's `elinewidth`; `None` for the 1
                 pixel of the renderer. The error bars are drawn over the fills
                 and beneath the lines and markers of the `z` of the curve
-                (since 0.60.0), as matplotlib draws them.
+                (since 0.60.0), as matplotlib draws them; a `z` without
+                error bars keeps the order of its elements.
             line: the type of the line, `solid`, `dashed`, `dotted`,
                 `dashdot` or `none`.
             width: the width of the line in pixels.

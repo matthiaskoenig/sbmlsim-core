@@ -829,8 +829,8 @@ pub struct Element {
     /// a plot are drawn by increasing `z`, those of the left and of the right y axis together,
     /// in their order on a tie (the elements of the left axis before those of the right one);
     /// 0 by default. Within a `z` with the error bars of a curve outside of a group, the fills
-    /// are drawn first, then the error bars, then the lines, markers and other elements (since
-    /// 0.60.0).
+    /// are drawn first, then the error bars, then the lines, markers and other elements, each in
+    /// the order above; a `z` without such error bars keeps that order (since 0.60.0).
     pub z: Option<f64>,
     /// The group of the element (since 0.55.0): the elements of a plot with the same group are
     /// drawn in one `<g class="sbmlsim-group" data-element="<group>">`, at the place of the
