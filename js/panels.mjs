@@ -1,6 +1,6 @@
 // The routes of the panel service of sbmlsim (`python -m sbmlsim.serve`) answered inside a page:
 // `createPanelEndpoint` gives a function with the signature of `fetch` which answers the
-// requests of the panels of one model from a bundle (`panelbundle/3`, written by
+// requests of the panels of one model from a bundle (`panelbundle/4`, written by
 // `python -m sbmlsim.serve --export`) and runs their simulations on a pool of workers
 // (`pool.mjs`), so a panel app is a static page without a server.
 //
@@ -45,11 +45,14 @@
 // A recipe carries the `start` of its simulation and its timed `changes`, `[time, target, value]`
 // in the units of the model, which set their target in the state before them at their time (the
 // changes of one time together, with the doses of that time), since 0.58.0 its `forms`, the changes
-// of a formula of the service and of a state of the knobs (`{time, target, constant, terms, at}`:
-// the value `constant + Σ factor * value(selection)` the engine evaluates from its state just
-// before the change, the constant and the factors numbers or trees of the knobs, `formConstant`,
-// a change of a number a form without terms, and the change belongs to the state of its `at`, every
-// knob of it at its value, every state without), and its `output`: `grid` without
+// of a formula of the service and of a state of the knobs (`{time, target, constant, terms, at,
+// when}`: the value `constant + Σ factor * value(selection)` the engine evaluates from its state
+// just before the change, the constant and the factors numbers or trees of the knobs,
+// `formConstant`, a change of a number a form without terms, and the change belongs to the state of
+// its `at`, every knob of it at its value, every state without, and since 0.64.0 to the states at
+// which its condition `when`, a tree of the knobs, is not 0, every state for `null`: a formula of
+// the service which is a `piecewise` of the knobs is one form per value under the condition which
+// chooses it, e.g. a loading dose, `formApplies`), and its `output`: `grid` without
 // changes is the `points + 1` times of the grid, each once (the state after a dose at its time);
 // every other run outputs exactly the times sbmlsim simulates (the grid with the times of the
 // changes after the start, its `times`, or the steps of the integrator for `steps`), a time of a
@@ -78,10 +81,12 @@
 // integrate or has no such row. A declaration of a live figure of another contract than
 // `livefigure/2`, or of a map panel of another than `mappanel/1`, is refused.
 //
-// The bundle is of the contract `panelbundle/3` since 0.59.0 (a run carries `steady_state` and
-// `x_shift`, both always), which an endpoint of before refuses as one of another contract, and an
-// endpoint refuses a bundle of `panelbundle/2`, whose runs it would run without their steady state
-// and shift. Since `panelbundle/2` (0.58.0) the curves of the runs of a live figure are its
+// The bundle is of the contract `panelbundle/4` since 0.64.0 (a form carries its condition of the
+// knobs `when`, and its constants every operation of the knobs, `formConstant`; its declarations
+// are of `panel/2`, which adds the reference bands of a panel), which an endpoint of before
+// refuses as one of another contract, and an endpoint refuses a bundle of `panelbundle/3`, whose
+// forms of one `piecewise` it would run all at once. `panelbundle/3` (0.59.0) added the
+// `steady_state` and the `x_shift` of a run, both always. Since `panelbundle/2` (0.58.0) the curves of the runs of a live figure are its
 // selections in the units of the model, and `bindings` of a figure carry per bound element the
 // formulas of its `x` (`null` for the time of the run), its `y` and its `yerr` (`null` for none), each
 // `{tree, factor, unit}`: the tree of the formula over the selections and the knobs, which a page
@@ -151,10 +156,10 @@ export const CORE_VERSION = "0.63.1";
 export const ENGINE = `sbmlsim-core ${CORE_VERSION}`;
 
 /** The contract of a bundle this endpoint reads. */
-export const BUNDLE_CONTRACT = "panelbundle/3";
+export const BUNDLE_CONTRACT = "panelbundle/4";
 
 /** The contract of the declaration and of the simulation of a panel. */
-export const PANEL_CONTRACT = "panel/1";
+export const PANEL_CONTRACT = "panel/2";
 
 /** The bytes of the values of the runs the cache keeps, 64 MiB as the service. */
 export const MAX_RUN_BYTES = 64 * 1024 * 1024;
@@ -411,7 +416,7 @@ function readBody(text) {
 }
 
 /**
- * Checks a request against the limits of its declaration (`limits` of `panel/1`): at most
+ * Checks a request against the limits of its declaration (`limits` of `panel/2`): at most
  * `knobs` values and knobs of the grid, at most `grid` points per knob and in all.
  */
 function checkLimits(values, grid, limits) {
@@ -828,12 +833,34 @@ function checkStepsGrid(id, run, grid) {
   );
 }
 
+/** The comparisons of a constant of a form, each 1 or 0 (since 0.64.0). */
+const COMPARISONS = {
+  "<": (a, b) => a < b,
+  "<=": (a, b) => a <= b,
+  ">": (a, b) => a > b,
+  ">=": (a, b) => a >= b,
+  "==": (a, b) => a === b,
+  "!=": (a, b) => a !== b,
+};
+
+/** A number read as a truth value: true when it is not 0, `NaN` included, as numpy reads it. */
+function truth(value) {
+  return value !== 0;
+}
+
 /**
  * A constant of a form of a recipe at a state of its knobs: a number as it is, or the tree of the
- * arithmetic of numbers and knobs (`["knob", id]`, `["+", a, b]`, `["-", a, b]`, `["*", a, b]`,
- * `["/", a, b]`, `["neg", a]`) computed at the values of the knobs, each the number it carries in
- * its declared unit, with the operations of the tree, as the service computes the formula of the
- * change with the numbers of its knobs (since 0.58.0).
+ * numbers and knobs computed at the values of the knobs, each the number it carries in its declared
+ * unit, with the operations of the tree, as the service computes the formula of the change with
+ * the numbers of its knobs (since 0.58.0): `["knob", id]`, the arithmetic `["+", a, b]`,
+ * `["-", a, b]`, `["*", a, b]`, `["/", a, b]` and `["neg", a]`, and since 0.64.0 the power
+ * `["^", a, b]` (`numpyPower`), `["fn", name, ...]` of a function of numpy (`TREE_FUNCTIONS`), the
+ * comparisons `["<", a, b]`, `["<=", a, b]`, `[">", a, b]`, `[">=", a, b]`, `["==", a, b]` and
+ * `["!=", a, b]` and the logic `["&&", a, b]`, `["||", a, b]` and `["!", a]`, each 1 or 0, and
+ * `["piecewise", v1, c1, ..., otherwise]`, the first value whose condition is true, else the last;
+ * a number read as a truth value is true when it is not 0. The arithmetic, the comparisons, the
+ * logic and `piecewise` are the ones of IEEE 754 and give the bits of the service, the power and a
+ * function the ones of `Math`, within `FUNCTION_ULPS`.
  */
 export function formConstant(value, state) {
   if (typeof value === "number") return value;
@@ -854,14 +881,49 @@ export function formConstant(value, state) {
       return formConstant(a, state) * formConstant(b, state);
     case "/":
       return formConstant(a, state) / formConstant(b, state);
-    default:
+    case "^":
+      return numpyPower(formConstant(a, state), formConstant(b, state));
+    case "fn": {
+      const fn = TREE_FUNCTIONS[a];
+      if (!fn) throw new Error(`a form calls the function ${a}`);
+      const args = value.slice(2).map((argument) => formConstant(argument, state));
+      return fn(...args);
+    }
+    case "!":
+      return truth(formConstant(a, state)) ? 0 : 1;
+    case "&&":
+      return truth(formConstant(a, state)) && truth(formConstant(b, state)) ? 1 : 0;
+    case "||":
+      return truth(formConstant(a, state)) || truth(formConstant(b, state)) ? 1 : 0;
+    case "piecewise": {
+      const parts = value.slice(1);
+      if (parts.length % 2 !== 1) throw new Error(`a form has a piecewise of ${parts.length} parts`);
+      for (let k = 0; k + 1 < parts.length; k += 2) {
+        if (truth(formConstant(parts[k + 1], state))) return formConstant(parts[k], state);
+      }
+      return formConstant(parts[parts.length - 1], state);
+    }
+    default: {
+      const compare = COMPARISONS[operator];
+      if (compare) return compare(formConstant(a, state), formConstant(b, state)) ? 1 : 0;
       throw new Error(`a form has the operator ${operator}`);
+    }
   }
 }
 
-/** Whether a change of a form belongs to a state of the knobs: every knob of its `at` at its value. */
-function formApplies(form, state) {
-  return Object.entries(form.at ?? {}).every(([knob, value]) => state[knob] === value);
+/**
+ * Whether a change of a form belongs to a state of the knobs: every knob of its `at` at its value,
+ * and its condition `when` (since 0.64.0) not 0, a form without one of every state.
+ */
+export function formApplies(form, state) {
+  if (!Object.entries(form.at ?? {}).every(([knob, value]) => state[knob] === value)) return false;
+  const when = form.when ?? null;
+  return when === null || truth(formConstant(when, state));
+}
+
+/** Whether a form belongs to some states of the knobs only: of an `at` or of a condition `when`. */
+function conditionalForm(form) {
+  return Object.keys(form.at ?? {}).length > 0 || (form.when ?? null) !== null;
 }
 
 /**
@@ -1078,7 +1140,7 @@ function rowsOfRun(run, result) {
   if (!exactOutput(run)) return outputRows(result);
   const every = Array.from({ length: result.nRows }, (_, r) => r);
   const output = outputOf(run);
-  const conditional = (run.forms ?? []).some((form) => Object.keys(form.at ?? {}).length > 0);
+  const conditional = (run.forms ?? []).some(conditionalForm);
   if (!conditional || output === "integrator_steps") return every;
   const width = result.columns.length;
   const time = (r) => result.values[r * width];

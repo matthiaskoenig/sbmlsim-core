@@ -172,7 +172,7 @@ export async function fileFetch(url) {
   }
 }
 
-// The bundles of the panel endpoint (`fixtures/*-bundle`, `panelbundle/3`). `events-bundle`,
+// The bundles of the panel endpoint (`fixtures/*-bundle`, `panelbundle/4`). `events-bundle`,
 // `lobule-bundle`, `protocols-bundle` and `equilibrium-bundle` are written by
 // `scripts/panel_fixture.py` of sbmlsim from the declarations of `tests/data/panel_fixtures/` there
 // (the project each exports and the requests whose answers of the service go into

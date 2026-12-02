@@ -7,8 +7,8 @@
     "fraction": 0.75
    }
   },
-  "contract": "panel/1",
-  "spec_hash": "f4a7244c08335f5b10654bf406cd53546805c7fb551d54e137900ea5d92f41d2",
+  "contract": "panel/2",
+  "spec_hash": "83e001eef58b62363e389862e6163d7c8f2885d26695a40684c21189420aefc4",
   "x": [
    0.0,
    1.0,
@@ -540,8 +540,8 @@
   "request": {
    "values": {}
   },
-  "contract": "panel/1",
-  "spec_hash": "ee923a06ef03f1cd618b468d6530cd70551e0d76a04243ce6643f5a46ce9bab4",
+  "contract": "panel/2",
+  "spec_hash": "eb018e36f039db3b282cec0f574b2495ce3cf6c1035f76ce8496f3636306780a",
   "x": [
    0.0,
    1.0,
@@ -1080,8 +1080,8 @@
     ]
    }
   },
-  "contract": "panel/1",
-  "spec_hash": "b6ae05b7640d468bfdf511d7905f463ddc87be6f527b13e2923f1d11f096fbd1",
+  "contract": "panel/2",
+  "spec_hash": "af73cda9738a2e3ddbe5db9f0b0d50a94fba693e55b6ab9efad862c5c4ec81b7",
   "x": [
    0.0,
    1.0,
@@ -2388,8 +2388,8 @@
     ]
    }
   },
-  "contract": "panel/1",
-  "spec_hash": "402cf36c93ebbdae64842d57d4b7f0e39b72429cd07d4a6811d213452fa8b094",
+  "contract": "panel/2",
+  "spec_hash": "152d5642b31d7bcbfb11a342dcf7540cc6304b1aa0f320547e5c4c141e7b574b",
   "x": [
    0.0,
    1.0,
@@ -3312,8 +3312,8 @@
     "fraction": 1.0
    }
   },
-  "contract": "panel/1",
-  "spec_hash": "bdf48f8d6558f3b2e9be3d1fbdaed3f7878a077ff9f8023512a699e82513bb7f",
+  "contract": "panel/2",
+  "spec_hash": "a61fb6f2614d3a5bd3ae29cc725b138a1de56410650b2bee6bb3d9278bc673b4",
   "x": [
    0.0,
    1.0,
@@ -8624,8 +8624,8 @@
     ]
    }
   },
-  "contract": "panel/1",
-  "spec_hash": "04bacfc13b458e3d22fb407beb32d7187d24767ee093feb3482a420def3592f5",
+  "contract": "panel/2",
+  "spec_hash": "f080afa8aab8be05c2c2565bc1fc2a328422110338a7437ed7992c80260d8b1a",
   "x": [
    0.0,
    1.0,
@@ -18981,7 +18981,7 @@
    "values": {}
   },
   "contract": "livefigure/2",
-  "spec_hash": "d5bef0526e758e85cd965d4b094df53fa35414d899a5f1464cffb9cd2833e4b6",
+  "spec_hash": "e8741c76b6b20617573f124aad6464dedeca8dede4354fb237fb0bf2e8f31952",
   "elements": {
    "e0": {
     "simulation": "task_protocols[0]",

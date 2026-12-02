@@ -6,8 +6,8 @@
     "f_renal": 1.0
    }
   },
-  "contract": "panel/1",
-  "spec_hash": "2476e62c7a73b8291bacd5f6d3aa0f6998d1950574736de5f820108c85bb6e40",
+  "contract": "panel/2",
+  "spec_hash": "7c4d861b90f44df61a8f799bb3906bb6705ca66f2a78d0df45388161042e0d16",
   "x": [
    -120.0,
    -119.99588128912214,
@@ -1763,8 +1763,8 @@
   },
   "units": {
    "x": "min",
-   "[C]": "mmol/l",
-   "[X]": "mmol/l"
+   "[C]": "mM",
+   "[X]": "mM"
   },
   "status": {
    "ok": true,
@@ -1780,8 +1780,8 @@
     "f_renal": 0.5
    }
   },
-  "contract": "panel/1",
-  "spec_hash": "1a03fb51dec0bd63805aeba24f4d775e4de68fd1b06d3be186a2cb0eab7cc6c1",
+  "contract": "panel/2",
+  "spec_hash": "ec22ab3404663bd37e960e75cdf0271891df759c265fb611c92994154185dc2d",
   "x": [
    -120.0,
    -119.99588128912214,
@@ -3522,8 +3522,8 @@
   },
   "units": {
    "x": "min",
-   "[C]": "mmol/l",
-   "[X]": "mmol/l"
+   "[C]": "mM",
+   "[X]": "mM"
   },
   "status": {
    "ok": true,
@@ -3539,8 +3539,8 @@
     "f_renal": 0.0
    }
   },
-  "contract": "panel/1",
-  "spec_hash": "d8e3f3cfd124922e221cfed1e1d63f1415113e071383bb58daff736459a090ed",
+  "contract": "panel/2",
+  "spec_hash": "c72e7fffbb07955ba8e195eaf6e570134b08487af1115181e9e5c75866f54665",
   "x": [],
   "dims": [],
   "curves": {
@@ -3553,8 +3553,8 @@
   },
   "units": {
    "x": "min",
-   "[C]": "mmol/l",
-   "[X]": "mmol/l"
+   "[C]": "mM",
+   "[X]": "mM"
   },
   "status": {
    "ok": false,
@@ -3573,7 +3573,7 @@
    }
   },
   "contract": "livefigure/2",
-  "spec_hash": "dcf20b355aefc63e310c36960ac1f441fdd541d8e2208e5fb1d61593626855d1",
+  "spec_hash": "a5c87c5045d2f5e06fe24d34824560dae0b139b22b929c4a63f53fdf683bc74a",
   "elements": {
    "e0": {
     "simulation": "task_shifted",
@@ -7103,7 +7103,7 @@
    }
   },
   "contract": "livefigure/2",
-  "spec_hash": "673d504cb775b3d760fc1c924249de1059aa39bb0000bc99a27e96089b3260eb",
+  "spec_hash": "8bb721f8f0374cae2463ace04f25e72baf43c1b4cd30dca04f71aa9096968899",
   "elements": {
    "e0": {
     "simulation": "task_shifted",
@@ -10603,7 +10603,7 @@
    }
   },
   "contract": "livefigure/2",
-  "spec_hash": "db9f62b8da9bf49c5596efc4bab755bce1b7bb32cafdd4d62d82fa224544db61",
+  "spec_hash": "2d7ff81a30902babb1d10b6f64c816970e8730f98c4c944b45aa3080728aaeac",
   "elements": {
    "e0": {
     "simulation": "task_shifted",
@@ -10649,7 +10649,7 @@
    }
   },
   "contract": "livefigure/2",
-  "spec_hash": "df3e9b4c4b1ba61209d36426becc981de89f092184376db239d53e208852c154",
+  "spec_hash": "d1af713905a8c86e2b552a15fb6cc484ed8ae722c12eb5f311c2c9ba666841df",
   "elements": {
    "e0": {
     "simulation": "task_shifted",
@@ -14179,7 +14179,7 @@
    }
   },
   "contract": "livefigure/2",
-  "spec_hash": "b942025f0235137313885b4388b24801ee0a71877b1a76b9e190408e73abd156",
+  "spec_hash": "d6030839128b344d09c260bd188ca05185b2bc4d97efdac95eb2e3e95f41ecb8",
   "elements": {
    "e0": {
     "simulation": "task_shifted",
@@ -17679,7 +17679,7 @@
    }
   },
   "contract": "livefigure/2",
-  "spec_hash": "f31f2025b14114512fa0133f6bc6264fe095305ce8c13bbc85389617e6dcd1b6",
+  "spec_hash": "c18741dd01f9b33702ae0704c53978ba958fc2e7dfd8a7397a7b75b86037bcda",
   "elements": {
    "e0": {
     "simulation": "task_shifted",
@@ -17725,7 +17725,7 @@
    }
   },
   "contract": "livefigure/2",
-  "spec_hash": "28d8821b5eac40c7f2ba752bd00b875fa5749e2a5bf1fe0693701e05c98ca255",
+  "spec_hash": "c18b9869818215dbde2d7d1ebf43806937ca905bdb1adef9fce50fa8858f43e8",
   "elements": {
    "e0": {
     "simulation": "task_shifted",
@@ -18913,7 +18913,7 @@
    }
   },
   "contract": "livefigure/2",
-  "spec_hash": "d855531147976a9a5d9df1ecc514b061286565f7dc7403f1aa564dfaaad06380",
+  "spec_hash": "362d20fa53afe1d1ba18df793c417e5cfd7365b478f518f1cd9f4364028d1ff3",
   "elements": {
    "e0": {
     "simulation": "task_shifted",
@@ -20091,7 +20091,7 @@
    }
   },
   "contract": "livefigure/2",
-  "spec_hash": "b7dab4d9d4b74b37097f8fee22cc8b44eeaeaaaaf15f5b65cf96757b593a30dd",
+  "spec_hash": "df23b9da627866e0a34baa4dd8a8fb752b54ed89e05fe5331b06d839af8f3209",
   "elements": {
    "e0": {
     "simulation": "task_shifted",
@@ -20117,7 +20117,7 @@
    "values": {}
   },
   "contract": "livefigure/2",
-  "spec_hash": "cfcd1eec4533510e9ef7051def078c3fba67adfbaf62acf3a027b7a776fd1602",
+  "spec_hash": "4087361617e117b67658267a07ac397fb60fea79fa88f829da36191fcf7d2ea1",
   "elements": {
    "e0": {
     "simulation": null,

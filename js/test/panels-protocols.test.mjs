@@ -13,7 +13,16 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 
-import { FUNCTION_ULPS, bindingValues, createPanelEndpoint, curveValue, formConstant, numpyPower, treeValue } from "../panels.mjs";
+import {
+  FUNCTION_ULPS,
+  bindingValues,
+  createPanelEndpoint,
+  curveValue,
+  formApplies,
+  formConstant,
+  numpyPower,
+  treeValue,
+} from "../panels.mjs";
 import { eventsBundle, fileFetch, nodeWorker, protocolsBundle, runtimeUrls } from "./helpers.mjs";
 
 const BASE = "local:protocols";
@@ -62,7 +71,44 @@ test("a form computes its constants at the numbers of the knobs", () => {
   assert.equal(formConstant(["neg", ["*", 2, ["knob", "fraction"]]], state), -(2 * 0.3));
   assert.equal(formConstant(["/", ["+", 1, 2], ["knob", "fraction"]], state), 3 / 0.3);
   assert.throws(() => formConstant(["knob", "other"], state), /has no value/);
-  assert.throws(() => formConstant(["^", 1, 2], state), /operator/);
+  assert.throws(() => formConstant(["%", 1, 2], state), /operator/);
+  assert.throws(() => formConstant(["fn", "gamma", 1], state), /function gamma/);
+});
+
+test("a form computes the comparisons, the logic and the piecewise of the knobs (since 0.64.0)", () => {
+  const state = { loading: 6, dose: 2 };
+  const loading = ["knob", "loading"];
+  assert.equal(formConstant([">", loading, 0], state), 1);
+  assert.equal(formConstant(["<=", loading, 0], state), 0);
+  assert.equal(formConstant(["==", loading, 6], state), 1);
+  assert.equal(formConstant(["!=", loading, 6], state), 0);
+  assert.equal(formConstant(["!", [">", loading, 0]], state), 0);
+  assert.equal(formConstant(["&&", [">", loading, 0], ["<", ["knob", "dose"], 1]], state), 0);
+  assert.equal(formConstant(["||", [">", loading, 0], ["<", ["knob", "dose"], 1]], state), 1);
+  // a number read as a truth value is true when it is not 0, NaN included, as numpy reads it
+  assert.equal(formConstant(["!", NaN], state), 0);
+  assert.equal(formConstant(["&&", 2, -0], state), 0);
+  assert.equal(formConstant(["piecewise", loading, [">", loading, 0], ["knob", "dose"]], state), 6);
+  assert.equal(formConstant(["piecewise", loading, [">", loading, 0], ["knob", "dose"]], { loading: 0, dose: 2 }), 2);
+  assert.equal(formConstant(["piecewise", 1, 0, 2, 0, 3], state), 3);
+  assert.equal(formConstant(["^", ["knob", "dose"], 10], state), 1024);
+  assert.equal(formConstant(["fn", "exp", ["neg", ["knob", "dose"]]], state), Math.exp(-2));
+  assert.equal(formConstant(["fn", "minimum", loading, ["knob", "dose"]], state), 2);
+  assert.equal(formConstant(["<", NaN, 1], state), 0);
+});
+
+test("a form belongs to the states of its condition and of its at (since 0.64.0)", () => {
+  const condition = [">", ["knob", "loading"], 0];
+  const loaded = { at: {}, when: condition };
+  const otherwise = { at: {}, when: ["!", condition] };
+  for (const loading of [0, 6, 15]) {
+    const state = { loading, protocol: 1 };
+    assert.equal(formApplies(loaded, state), loading > 0);
+    assert.equal(formApplies(otherwise, state), loading === 0);
+    assert.equal(formApplies({ at: { protocol: 2 }, when: condition }, state), false);
+  }
+  assert.equal(formApplies({ at: {}, when: null }, { loading: 0 }), true);
+  assert.equal(formApplies({ at: {} }, { loading: 0 }), true);
 });
 
 test("a tree of a formula of a live figure computes the formula row by row", () => {
@@ -185,7 +231,10 @@ test("formula changes at the events of a model answer what the service answers",
   // the toy of sbmlsim whose events double a rate constant at 29.9 and add a bolus at 60, its
   // formula changes right after the first event, at the time of either and twice
   // (`fixtures/events-bundle`): the service folds the formula with the state of a segment, which
-  // a model of events stops before its end, and the page evaluates the form in its one request
+  // a model of events stops before its end, and the page evaluates the form in its one request;
+  // its panel `loading` (since 0.64.0) changes the start value by a loading of the knobs,
+  // `piecewise(loading, loading > 0, [A])`, adds a constant of the logic of the knobs and chooses
+  // between two forms of the state by the knobs, so the page runs the forms of a condition `when`
   const file = eventsBundle();
   const events = createPanelEndpoint({
     bundle: pathToFileURL(file),

@@ -13,8 +13,8 @@
     ]
    }
   },
-  "contract": "panel/1",
-  "spec_hash": "3c6cc3e82b663b2b98c604142acc52874ebeea872af0ff414cc989b19912e044",
+  "contract": "panel/2",
+  "spec_hash": "c8f0c97132d990027a4a69b08e788fda9e98d694eb823209849ac9698ee8fead",
   "x": [
    0.0,
    1.0,
@@ -1288,8 +1288,8 @@
     ]
    }
   },
-  "contract": "panel/1",
-  "spec_hash": "e5168ffddc07d13d115648761bbc22a07c9912012482dc8b7f9b4b64492f4dea",
+  "contract": "panel/2",
+  "spec_hash": "b759e1f52b5cdc7ef60913a2bfde804ed75c2f0219d7e9cbd6b438cb1dd5b36b",
   "x": [
    0.0,
    1.0,

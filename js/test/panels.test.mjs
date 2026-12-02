@@ -250,14 +250,14 @@ test("the errors of the routes", async () => {
   assert.equal((await call(later, "/api/models/toy/app")).status, 200);
   // a bundle of another contract
   const other = create({ fetch: async () => new Response(JSON.stringify({ contract: "panelbundle/1" })) });
-  assert.match((await call(other, "/api/models/toy/app")).body.detail, /of the contract panelbundle\/1, not panelbundle\/3/);
+  assert.match((await call(other, "/api/models/toy/app")).body.detail, /of the contract panelbundle\/1, not panelbundle\/4/);
 });
 
 test("a simulation at the defaults has the bits of the main thread", async () => {
   const { status, body } = await simulate(endpoint, "amount");
   assert.equal(status, 200);
   const run = bundle.answers[""].panels.amount.run;
-  assert.equal(body.contract, "panel/1");
+  assert.equal(body.contract, "panel/2");
   assert.deepEqual(body.x, run.x);
   assert.deepEqual(body.dims, []);
   assert.deepEqual(body.units, { x: "hr", B: "mmol" });

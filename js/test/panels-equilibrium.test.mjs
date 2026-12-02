@@ -1,5 +1,5 @@
 // The steady state and the time shift of a run of the panel endpoint (`panels.mjs`, since 0.59.0,
-// `panelbundle/3`) on the bundle of the equilibrated toy of sbmlsim (`fixtures/equilibrium-bundle`):
+// `panelbundle/4`) on the bundle of the equilibrated toy of sbmlsim (`fixtures/equilibrium-bundle`):
 // a drug with a gut depot which lowers the elimination of a marker, the marker equilibrated at the
 // renal function a knob sets before the start, a dose `A_gut + 10` at 120 min and the time shifted
 // by -120 min, so the dose is at 0 of the delivered x. The answers are compared with the answers of
@@ -182,16 +182,16 @@ test("a panel of the steps of the integrator runs no grid", async () => {
   );
 });
 
-test("a bundle of panelbundle/2 is refused", async () => {
+test("a bundle of panelbundle/3 is refused", async () => {
   const old = createPanelEndpoint({
     bundle: pathToFileURL(file),
     fetch: async (url) =>
-      String(url).endsWith("bundle.json") ? new Response(JSON.stringify({ ...bundle, contract: "panelbundle/2" })) : fileFetch(url),
+      String(url).endsWith("bundle.json") ? new Response(JSON.stringify({ ...bundle, contract: "panelbundle/3" })) : fileFetch(url),
     pool: { hasModel: () => true, addModel: async () => {}, simulate: async () => assert.fail("a run of a refused bundle") },
   });
   const { status, body } = await run("panels/equilibrium/simulate", { values: {} }, old);
   assert.equal(status, 500);
-  assert.match(body.detail, /of the contract panelbundle\/2, not panelbundle\/3/);
+  assert.match(body.detail, /of the contract panelbundle\/3, not panelbundle\/4/);
 });
 
 test("a curve of points answers what the service answers", async () => {

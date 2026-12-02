@@ -1,8 +1,8 @@
 {
- "contract": "panelbundle/3",
+ "contract": "panelbundle/4",
  "model": "equilibrium",
  "title": "Drug and marker in steady state",
- "sbmlsim": "0.62.0",
+ "sbmlsim": "0.65.1",
  "answers": {
   "": {
    "app": {
@@ -43,6 +43,7 @@
     "doi": "",
     "licenses": [],
     "figure": null,
+    "information_figure": null,
     "shared": {
      "equilibrium": [],
      "figures": [
@@ -82,7 +83,8 @@
        "id": "equilibrium",
        "title": "Drug and marker",
        "subtitle": "Where does the marker start, and how far does the drug push it?",
-       "kind": "panel"
+       "kind": "panel",
+       "columns": null
       }
      ],
      "figures": [
@@ -90,25 +92,29 @@
        "id": "timecourse",
        "title": "Drug, marker and urine",
        "subtitle": "",
-       "kind": "figure"
+       "kind": "figure",
+       "columns": 3
       },
       {
        "id": "timecourse_hours",
        "title": "Drug, marker and urine in hours",
        "subtitle": "",
-       "kind": "figure"
+       "kind": "figure",
+       "columns": 3
       },
       {
        "id": "parametric",
        "title": "Marker over drug",
        "subtitle": "",
-       "kind": "figure"
+       "kind": "figure",
+       "columns": 1
       },
       {
        "id": "renal",
        "title": "Excretion and marker over the renal function",
        "subtitle": "",
-       "kind": "figure"
+       "kind": "figure",
+       "columns": 2
       }
      ]
     },
@@ -117,7 +123,7 @@
    "panels": {
     "equilibrium": {
      "declaration": {
-      "contract": "panel/1",
+      "contract": "panel/2",
       "panel": {
        "id": "equilibrium",
        "title": "Drug and marker",
@@ -160,6 +166,7 @@
        }
       ],
       "data": [],
+      "bands": [],
       "simulation": {
        "variant": null,
        "start": 0.0,
@@ -191,7 +198,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "grid": 64,
        "curves": 16
       }
@@ -217,8 +224,8 @@
       },
       "units": {
        "x": "min",
-       "[C]": "mmol/l",
-       "[X]": "mmol/l"
+       "[C]": "mM",
+       "[X]": "mM"
       },
       "curves": {
        "[C]": {
@@ -243,7 +250,8 @@
           1.0
          ]
         ],
-        "at": {}
+        "at": {},
+        "when": null
        }
       ],
       "output": "steps",
@@ -535,7 +543,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "simulations": 256,
        "bindings": 1024
       }
@@ -589,7 +597,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -917,7 +926,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "simulations": 256,
        "bindings": 1024
       }
@@ -971,7 +980,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -1176,7 +1186,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "simulations": 256,
        "bindings": 1024
       }
@@ -1225,7 +1235,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -1560,7 +1571,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "simulations": 256,
        "bindings": 1024
       }
@@ -1619,7 +1630,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -1681,7 +1693,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -1743,7 +1756,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -1805,7 +1819,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -1897,6 +1912,7 @@
     "doi": "",
     "licenses": [],
     "figure": null,
+    "information_figure": null,
     "shared": {
      "equilibrium": [],
      "figures": [
@@ -1936,7 +1952,8 @@
        "id": "equilibrium",
        "title": "Drug and marker",
        "subtitle": "Where does the marker start, and how far does the drug push it?",
-       "kind": "panel"
+       "kind": "panel",
+       "columns": null
       }
      ],
      "figures": [
@@ -1944,25 +1961,29 @@
        "id": "timecourse",
        "title": "Drug, marker and urine",
        "subtitle": "",
-       "kind": "figure"
+       "kind": "figure",
+       "columns": 3
       },
       {
        "id": "timecourse_hours",
        "title": "Drug, marker and urine in hours",
        "subtitle": "",
-       "kind": "figure"
+       "kind": "figure",
+       "columns": 3
       },
       {
        "id": "parametric",
        "title": "Marker over drug",
        "subtitle": "",
-       "kind": "figure"
+       "kind": "figure",
+       "columns": 1
       },
       {
        "id": "renal",
        "title": "Excretion and marker over the renal function",
        "subtitle": "",
-       "kind": "figure"
+       "kind": "figure",
+       "columns": 2
       }
      ]
     },
@@ -1971,7 +1992,7 @@
    "panels": {
     "equilibrium": {
      "declaration": {
-      "contract": "panel/1",
+      "contract": "panel/2",
       "panel": {
        "id": "equilibrium",
        "title": "Drug and marker",
@@ -2014,6 +2035,7 @@
        }
       ],
       "data": [],
+      "bands": [],
       "simulation": {
        "variant": null,
        "start": 0.0,
@@ -2045,7 +2067,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "grid": 64,
        "curves": 16
       }
@@ -2071,8 +2093,8 @@
       },
       "units": {
        "x": "min",
-       "[C]": "mmol/l",
-       "[X]": "mmol/l"
+       "[C]": "mM",
+       "[X]": "mM"
       },
       "curves": {
        "[C]": {
@@ -2097,7 +2119,8 @@
           1.0
          ]
         ],
-        "at": {}
+        "at": {},
+        "when": null
        }
       ],
       "output": "steps",
@@ -2389,7 +2412,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "simulations": 256,
        "bindings": 1024
       }
@@ -2443,7 +2466,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -2771,7 +2795,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "simulations": 256,
        "bindings": 1024
       }
@@ -2825,7 +2849,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -3030,7 +3055,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "simulations": 256,
        "bindings": 1024
       }
@@ -3079,7 +3104,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -3414,7 +3440,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "simulations": 256,
        "bindings": 1024
       }
@@ -3473,7 +3499,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -3535,7 +3562,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -3597,7 +3625,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",
@@ -3659,7 +3688,8 @@
            1.0
           ]
          ],
-         "at": {}
+         "at": {},
+         "when": null
         }
        ],
        "output": "steps",

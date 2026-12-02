@@ -1,8 +1,8 @@
 {
- "contract": "panelbundle/3",
+ "contract": "panelbundle/4",
  "model": "lobule",
  "title": "Toy lobule",
- "sbmlsim": "0.62.0",
+ "sbmlsim": "0.65.1",
  "answers": {
   "": {
    "app": {
@@ -103,6 +103,7 @@
       "oxygenator": "o2_in"
      }
     },
+    "information_figure": null,
     "shared": {
      "map": [
       {
@@ -212,13 +213,15 @@
        "id": "lobule",
        "title": "Oxygen and ATP along the lobule",
        "subtitle": "Where does the oxygen run out?",
-       "kind": "map"
+       "kind": "map",
+       "columns": null
       },
       {
        "id": "zones",
        "title": "Oxygen of three zones",
        "subtitle": "How fast does each zone settle?",
-       "kind": "panel"
+       "kind": "panel",
+       "columns": null
       }
      ],
      "setup": [
@@ -226,13 +229,15 @@
        "id": "lobule",
        "title": "Oxygen and ATP along the lobule",
        "subtitle": "Where does the oxygen run out?",
-       "kind": "map"
+       "kind": "map",
+       "columns": null
       },
       {
        "id": "zones",
        "title": "Oxygen of three zones",
        "subtitle": "How fast does each zone settle?",
-       "kind": "panel"
+       "kind": "panel",
+       "columns": null
       }
      ],
      "figures": [
@@ -240,7 +245,8 @@
        "id": "flow_figure",
        "title": "Flow and oxygen",
        "subtitle": "How does the flow move the oxygen of the last zone?",
-       "kind": "figure"
+       "kind": "figure",
+       "columns": 2
       }
      ]
     },
@@ -249,7 +255,7 @@
    "panels": {
     "zones": {
      "declaration": {
-      "contract": "panel/1",
+      "contract": "panel/2",
       "panel": {
        "id": "zones",
        "title": "Oxygen of three zones",
@@ -311,6 +317,7 @@
        }
       ],
       "data": [],
+      "bands": [],
       "simulation": {
        "variant": null,
        "start": 0.0,
@@ -330,7 +337,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "grid": 64,
        "curves": 16
       }
@@ -1848,7 +1855,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "polygons": 1024,
        "readouts": 8,
        "curves": 1024
@@ -2653,7 +2660,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "simulations": 256,
        "bindings": 1024
       }
@@ -2995,6 +3002,7 @@
       "oxygenator": "o2_in"
      }
     },
+    "information_figure": null,
     "shared": {
      "map": [
       {
@@ -3104,13 +3112,15 @@
        "id": "lobule",
        "title": "Oxygen and ATP along the lobule",
        "subtitle": "Where does the oxygen run out?",
-       "kind": "map"
+       "kind": "map",
+       "columns": null
       },
       {
        "id": "zones",
        "title": "Oxygen of three zones",
        "subtitle": "How fast does each zone settle?",
-       "kind": "panel"
+       "kind": "panel",
+       "columns": null
       }
      ],
      "setup": [
@@ -3118,13 +3128,15 @@
        "id": "lobule",
        "title": "Oxygen and ATP along the lobule",
        "subtitle": "Where does the oxygen run out?",
-       "kind": "map"
+       "kind": "map",
+       "columns": null
       },
       {
        "id": "zones",
        "title": "Oxygen of three zones",
        "subtitle": "How fast does each zone settle?",
-       "kind": "panel"
+       "kind": "panel",
+       "columns": null
       }
      ],
      "figures": [
@@ -3132,7 +3144,8 @@
        "id": "flow_figure",
        "title": "Flow and oxygen",
        "subtitle": "How does the flow move the oxygen of the last zone?",
-       "kind": "figure"
+       "kind": "figure",
+       "columns": 2
       }
      ]
     },
@@ -3141,7 +3154,7 @@
    "panels": {
     "zones": {
      "declaration": {
-      "contract": "panel/1",
+      "contract": "panel/2",
       "panel": {
        "id": "zones",
        "title": "Oxygen of three zones",
@@ -3203,6 +3216,7 @@
        }
       ],
       "data": [],
+      "bands": [],
       "simulation": {
        "variant": null,
        "start": 0.0,
@@ -3222,7 +3236,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "grid": 64,
        "curves": 16
       }
@@ -4740,7 +4754,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "polygons": 1024,
        "readouts": 8,
        "curves": 1024
@@ -5545,7 +5559,7 @@
       "limits": {
        "end": 1000000.0,
        "points": 2000,
-       "knobs": 8,
+       "knobs": 16,
        "simulations": 256,
        "bindings": 1024
       }

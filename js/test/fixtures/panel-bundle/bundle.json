@@ -1,5 +1,5 @@
 {
-  "contract": "panelbundle/3",
+  "contract": "panelbundle/4",
   "model": "toy",
   "title": "Toy model",
   "sbmlsim": "0.24.1.dev0",
@@ -80,7 +80,7 @@
       "panels": {
         "amount": {
           "declaration": {
-            "contract": "panel/1",
+            "contract": "panel/2",
             "panel": {
               "id": "amount",
               "title": "Amount of B",
@@ -174,6 +174,7 @@
                 "unit": null
               }
             ],
+            "bands": [],
             "simulation": {
               "variant": null,
               "end": 30.0,
@@ -311,7 +312,7 @@
         },
         "conc": {
           "declaration": {
-            "contract": "panel/1",
+            "contract": "panel/2",
             "panel": {
               "id": "conc",
               "title": "Concentration of A",
@@ -386,11 +387,12 @@
               {
                 "id": "[A]",
                 "label": "A",
-                "unit": "\u00b5M",
+                "unit": "µM",
                 "scale": "log"
               }
             ],
             "data": [],
+            "bands": [],
             "simulation": {
               "variant": null,
               "end": 30.0,
@@ -435,7 +437,7 @@
             "steady_state": null,
             "units": {
               "x": "hr",
-              "[A]": "\u00b5M"
+              "[A]": "µM"
             },
             "curves": {
               "[A]": {
@@ -551,7 +553,7 @@
       "panels": {
         "amount": {
           "declaration": {
-            "contract": "panel/1",
+            "contract": "panel/2",
             "panel": {
               "id": "amount",
               "title": "Amount of B",
@@ -645,6 +647,7 @@
                 "unit": null
               }
             ],
+            "bands": [],
             "simulation": {
               "variant": null,
               "end": 30.0,
@@ -747,7 +750,7 @@
         },
         "conc": {
           "declaration": {
-            "contract": "panel/1",
+            "contract": "panel/2",
             "panel": {
               "id": "conc",
               "title": "Concentration of A",
@@ -822,11 +825,12 @@
               {
                 "id": "[A]",
                 "label": "A",
-                "unit": "\u00b5M",
+                "unit": "µM",
                 "scale": "log"
               }
             ],
             "data": [],
+            "bands": [],
             "simulation": {
               "variant": null,
               "end": 30.0,
@@ -871,7 +875,7 @@
             "steady_state": null,
             "units": {
               "x": "hr",
-              "[A]": "\u00b5M"
+              "[A]": "µM"
             },
             "curves": {
               "[A]": {
