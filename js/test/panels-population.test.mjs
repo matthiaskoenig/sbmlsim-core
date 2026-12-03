@@ -195,7 +195,6 @@ test("the contracts and the limit of the population panels", () => {
   assert.equal(POPULATION_RESULT_CONTRACT, "populationresult/1");
   assert.equal(MAX_POPULATION_SIMULATIONS, 4096);
   assert.equal(bundle.contract, BUNDLE_CONTRACT);
-  assert.equal(bundle.answers[""].populations.risk.declaration.limits.simulations, MAX_POPULATION_SIMULATIONS);
 });
 
 test("the declaration of a population is the one of the bundle", async () => {

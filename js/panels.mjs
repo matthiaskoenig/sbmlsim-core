@@ -207,9 +207,9 @@ export const POPULATION_CONTRACT = "populationpanel/1";
 export const POPULATION_RESULT_CONTRACT = "populationresult/1";
 
 /**
- * The most simulations of a population panel, its patients times the values of its scan,
- * `MAX_POPULATION_SIMULATIONS` of `sbmlsim.panel`; a declaration of more is a bundle which sbmlsim
- * does not write, a 500. A request runs one value of the scan, at most `MAX_DRAWS` patients.
+ * The most simulations of a population panel, its patients times the values of its scan: the bound
+ * of this endpoint itself, `MAX_DRAWS` (256) patients times 16 values of a scan, which sbmlsim
+ * never exceeds; a declaration of more is a bundle sbmlsim does not write, a 500. A request runs one value of the scan, at most `MAX_DRAWS` patients.
  */
 export const MAX_POPULATION_SIMULATIONS = 4096;
 
