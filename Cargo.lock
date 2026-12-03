@@ -2778,6 +2778,8 @@ dependencies = [
  "sbmlsim-sbml",
  "sbmlsim-structural",
  "sbmlsim-units",
+ "serde",
+ "sha2",
  "thiserror 2.0.21",
 ]
 
@@ -2863,10 +2865,12 @@ dependencies = [
  "sbmlsim-fit",
  "sbmlsim-fitproblem",
  "sbmlsim-host",
+ "sbmlsim-ir",
  "sbmlsim-ode",
  "sbmlsim-petab",
  "sbmlsim-plot",
  "sbmlsim-sampling",
+ "sbmlsim-sbml",
  "sbmlsim-scan",
  "sbmlsim-sensitivity",
  "sbmlsim-stats",

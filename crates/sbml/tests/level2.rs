@@ -64,7 +64,6 @@ fn the_built_in_units_of_level_2_are_defined() {
             .expression
             .clone()
     };
-    assert_eq!(units("substance"), "mole");
     // the reader defines them, the model states none of them
     assert!(
         doc.model
@@ -75,16 +74,24 @@ fn the_built_in_units_of_level_2_are_defined() {
     );
     assert_eq!(units("volume"), "litre");
     assert_eq!(units("area"), "metre**2");
-    assert_eq!(units("length"), "metre");
-    assert_eq!(units("time"), "second");
-    // the model takes them as its defaults, as Level 3 states them
-    assert_eq!(doc.model.substance_units.as_deref(), Some("substance"));
+    // the ones libsbml's conversion to Level 3 writes: the length only where a compartment of
+    // one dimension takes it, the time as the unit `second`
+    let ids: Vec<&str> = doc
+        .model
+        .unit_definitions
+        .iter()
+        .map(|u| u.id.as_str())
+        .collect();
+    assert_eq!(ids, ["volume", "area"]);
+    // the model takes them as its defaults, as Level 3 states them, and the unit kind of a
+    // built in unit no entity takes
+    assert_eq!(doc.model.substance_units.as_deref(), Some("mole"));
     assert_eq!(doc.model.volume_units.as_deref(), Some("volume"));
     assert_eq!(doc.model.area_units.as_deref(), Some("area"));
-    assert_eq!(doc.model.length_units.as_deref(), Some("length"));
-    assert_eq!(doc.model.time_units.as_deref(), Some("time"));
+    assert_eq!(doc.model.length_units.as_deref(), Some("metre"));
+    assert_eq!(doc.model.time_units.as_deref(), Some("second"));
     // the extent of a reaction of Level 2 is a substance
-    assert_eq!(doc.model.extent_units.as_deref(), Some("substance"));
+    assert_eq!(doc.model.extent_units.as_deref(), Some("mole"));
 }
 
 #[test]
@@ -204,7 +211,7 @@ fn the_denominator_of_a_species_reference_divides_its_stoichiometry() {
 }
 
 #[test]
-fn a_constant_stoichiometry_math_is_the_stoichiometry() {
+fn a_constant_stoichiometry_math_is_an_assignment_rule() {
     let doc = read(&level2(
         r#"<listOfReactions>
              <reaction id="r">
@@ -219,10 +226,19 @@ fn a_constant_stoichiometry_math_is_the_stoichiometry() {
            </listOfReactions>"#,
     ))
     .unwrap();
+    // libsbml's conversion to Level 3 writes an assignment rule of a number as well, of the id
+    // it generates for a reference without one
     let reference = &doc.model.reactions[0].products[0];
-    assert_eq!(reference.stoichiometry, Some(2.0));
-    assert!(reference.constant);
-    assert!(doc.model.rules.is_empty(), "a number needs no rule");
+    assert_eq!(reference.id.as_deref(), Some("generatedId_0"));
+    assert_eq!(reference.stoichiometry, None);
+    assert!(!reference.constant);
+    match &doc.model.rules[..] {
+        [Rule::Assignment { variable, math, .. }] => {
+            assert_eq!(variable, "generatedId_0");
+            assert_eq!(math, &Some(Node::number(2.0)));
+        }
+        rules => panic!("one assignment rule of the stoichiometry, not {rules:?}"),
+    }
 }
 
 #[test]

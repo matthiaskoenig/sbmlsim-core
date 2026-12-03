@@ -519,3 +519,177 @@ fn lambda(n: X) -> Result<Node, ReadError> {
         body: Box::new(body),
     })
 }
+
+/// The name of the MathML element of an operator, the inverse of [`operator`].
+fn operator_name(op: &Op) -> Option<&'static str> {
+    Some(match op {
+        Op::Plus => "plus",
+        Op::Minus => "minus",
+        Op::Times => "times",
+        Op::Divide => "divide",
+        Op::Power => "power",
+        Op::Root => "root",
+        Op::Abs => "abs",
+        Op::Exp => "exp",
+        Op::Ln => "ln",
+        Op::Log => "log",
+        Op::Floor => "floor",
+        Op::Ceiling => "ceiling",
+        Op::Factorial => "factorial",
+        Op::Sin => "sin",
+        Op::Cos => "cos",
+        Op::Tan => "tan",
+        Op::Sec => "sec",
+        Op::Csc => "csc",
+        Op::Cot => "cot",
+        Op::Sinh => "sinh",
+        Op::Cosh => "cosh",
+        Op::Tanh => "tanh",
+        Op::Sech => "sech",
+        Op::Csch => "csch",
+        Op::Coth => "coth",
+        Op::Arcsin => "arcsin",
+        Op::Arccos => "arccos",
+        Op::Arctan => "arctan",
+        Op::Arcsec => "arcsec",
+        Op::Arccsc => "arccsc",
+        Op::Arccot => "arccot",
+        Op::Arcsinh => "arcsinh",
+        Op::Arccosh => "arccosh",
+        Op::Arctanh => "arctanh",
+        Op::Arcsech => "arcsech",
+        Op::Arccsch => "arccsch",
+        Op::Arccoth => "arccoth",
+        Op::Eq => "eq",
+        Op::Neq => "neq",
+        Op::Gt => "gt",
+        Op::Lt => "lt",
+        Op::Geq => "geq",
+        Op::Leq => "leq",
+        Op::And => "and",
+        Op::Or => "or",
+        Op::Xor => "xor",
+        Op::Not => "not",
+        Op::Implies => "implies",
+        Op::Max => "max",
+        Op::Min => "min",
+        Op::Rem => "rem",
+        Op::Quotient => "quotient",
+        Op::Delay | Op::RateOf | Op::Function(_) => return None,
+    })
+}
+
+/// Escapes a text of XML.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The MathML of a number, which a reader reads back as the same double: the shortest digits of
+/// the double, an infinity and NaN as their elements.
+fn write_number(value: f64, out: &mut String) {
+    if value.is_nan() {
+        out.push_str("<notanumber/>");
+    } else if value.is_infinite() {
+        if value > 0.0 {
+            out.push_str("<infinity/>");
+        } else {
+            out.push_str("<apply><minus/><infinity/></apply>");
+        }
+    } else {
+        out.push_str(&format!("<cn> {value:e} </cn>"));
+    }
+}
+
+fn write_node(node: &Node, out: &mut String) {
+    match node {
+        Node::Number { value, .. } => write_number(*value, out),
+        Node::Symbol(name) => out.push_str(&format!("<ci> {} </ci>", escaped(name))),
+        Node::CsymbolTime => out.push_str(&format!(
+            "<csymbol encoding=\"text\" definitionURL=\"{TIME_URL}\"> time </csymbol>"
+        )),
+        Node::CsymbolAvogadro => out.push_str(&format!(
+            "<csymbol encoding=\"text\" definitionURL=\"{AVOGADRO_URL}\"> avogadro </csymbol>"
+        )),
+        Node::CsymbolDelay => out.push_str(&format!(
+            "<csymbol encoding=\"text\" definitionURL=\"{DELAY_URL}\"> delay </csymbol>"
+        )),
+        Node::CsymbolRateOf => out.push_str(&format!(
+            "<csymbol encoding=\"text\" definitionURL=\"{RATEOF_URL}\"> rateOf </csymbol>"
+        )),
+        Node::True => out.push_str("<true/>"),
+        Node::False => out.push_str("<false/>"),
+        Node::Pi => out.push_str("<pi/>"),
+        Node::ExponentialE => out.push_str("<exponentiale/>"),
+        Node::Infinity => out.push_str("<infinity/>"),
+        Node::NotANumber => out.push_str("<notanumber/>"),
+        Node::Empty => {}
+        Node::Piecewise { pieces, otherwise } => {
+            out.push_str("<piecewise>");
+            for (value, condition) in pieces {
+                out.push_str("<piece>");
+                write_node(value, out);
+                write_node(condition, out);
+                out.push_str("</piece>");
+            }
+            if let Some(otherwise) = otherwise {
+                out.push_str("<otherwise>");
+                write_node(otherwise, out);
+                out.push_str("</otherwise>");
+            }
+            out.push_str("</piecewise>");
+        }
+        Node::Lambda { params, body } => {
+            out.push_str("<lambda>");
+            for p in params {
+                out.push_str(&format!("<bvar><ci> {} </ci></bvar>", escaped(p)));
+            }
+            write_node(body, out);
+            out.push_str("</lambda>");
+        }
+        Node::Apply { op, args } => {
+            out.push_str("<apply>");
+            let mut rest: &[Node] = args;
+            match op {
+                Op::Function(name) => out.push_str(&format!("<ci> {} </ci>", escaped(name))),
+                Op::Delay => out.push_str(&format!(
+                    "<csymbol encoding=\"text\" definitionURL=\"{DELAY_URL}\"> delay </csymbol>"
+                )),
+                Op::RateOf => out.push_str(&format!(
+                    "<csymbol encoding=\"text\" definitionURL=\"{RATEOF_URL}\"> rateOf </csymbol>"
+                )),
+                Op::Root | Op::Log if args.len() == 2 => {
+                    let (name, qualifier) = if *op == Op::Root {
+                        ("root", "degree")
+                    } else {
+                        ("log", "logbase")
+                    };
+                    out.push_str(&format!("<{name}/><{qualifier}>"));
+                    write_node(&args[0], out);
+                    out.push_str(&format!("</{qualifier}>"));
+                    rest = &args[1..];
+                }
+                other => {
+                    let name = operator_name(other).unwrap_or("unknown");
+                    out.push_str(&format!("<{name}/>"));
+                }
+            }
+            for arg in rest {
+                write_node(arg, out);
+            }
+            out.push_str("</apply>");
+        }
+    }
+}
+
+/// The MathML of a math, a `<math>` element of MathML which [`read_math`] reads back as the same
+/// node (its numbers as the same doubles, without their units).
+#[must_use]
+pub fn to_mathml(node: &Node) -> String {
+    let mut out = String::from("<math xmlns=\"http://www.w3.org/1998/Math/MathML\">");
+    write_node(node, &mut out);
+    out.push_str("</math>");
+    out
+}

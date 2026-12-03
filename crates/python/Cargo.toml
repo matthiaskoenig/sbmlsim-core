@@ -38,6 +38,9 @@ sbmlsim-scan = { path = "../scan" }
 # the planner of the requests `fit/1` of a document `fitproblem/1`, `sbmlsim_core.fitproblem`
 sbmlsim-fitproblem = { path = "../fitproblem", features = ["native"] }
 sbmlsim-compiler = { path = "../compiler" }
+# the reader of SBML and the information sbmlsim reads of a model (`model_info`)
+sbmlsim-sbml = { path = "../sbml" }
+sbmlsim-ir = { path = "../ir" }
 # the figures: their SVG, PNG, geometry and picks (`figure/1`)
 sbmlsim-plot = { path = "../plot", features = ["png"] }
 # The native engine: the integrator compiled for the machine of the wheel (CVODE and KLU built

@@ -42,13 +42,16 @@ from sbmlsim_core._core import (
     figure_geometry,
     fit_models,
     fit_problem_of_models,
+    flatten_comp,
     image_png,
+    model_info,
     pick,
     plot_wasm,
     render_png,
     render_svg,
     runtime_wasm,
     text_width,
+    with_parameters,
 )
 from sbmlsim_core.batch import simulate_stream
 from sbmlsim_core.ode import ODE_FORMATS, OdeFormat, OdeSystem, render_ode
@@ -98,7 +101,9 @@ __all__ = [
     "figure_geometry",
     "fit_models",
     "fit_problem_of_models",
+    "flatten_comp",
     "image_png",
+    "model_info",
     "pick",
     "plot_wasm",
     "render_ode",
@@ -107,4 +112,5 @@ __all__ = [
     "runtime_wasm",
     "simulate_stream",
     "text_width",
+    "with_parameters",
 ]

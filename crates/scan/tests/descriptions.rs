@@ -51,8 +51,12 @@ fn a_description_without_the_time_unit_is_refused() {
 #[test]
 fn a_quantity_is_converted_into_a_unit_of_a_unit_definition() {
     let model = compile(&fold_in_u37());
-    assert_eq!(model.description.units["k"], "u37");
-    assert_eq!(model.description.unit_definitions["u37"], "(3.7*s)");
+    // named `<id>_<hash>` of its expression, as sbmlsim names it in its registry
+    assert_eq!(model.description.units["k"], "u37_08f12522");
+    assert_eq!(
+        model.description.unit_definitions["u37_08f12522"],
+        "(3.7*s)"
+    );
     let scan = Scan::open(
         preinit_request(r#"{"value": 7.4, "unit": "second"}"#),
         model.description.clone(),

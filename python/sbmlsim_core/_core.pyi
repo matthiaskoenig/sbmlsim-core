@@ -749,6 +749,29 @@ def compile_sbml(
     state `X__exchange`.
     """
 
+def model_info(
+    sbml: str, *, sources: Callable[[str], str] | None = None
+) -> dict[str, Any]:
+    """What sbmlsim reads of the model of an SBML document, the contract `modelinfo/1`.
+
+    Any level and version; a composed model of `comp` is flattened, the documents of its
+    external model definitions given by `sources` (the source, joined with the directory of
+    the document which names it, to its text). The units in the order sbmlsim sets them
+    (`kind` `uid`, `quotient`, `text` or `derived`), the unit definitions with their
+    expressions, the entities, rules, initial assignments, reactions and events (their maths as
+    MathML of selections), and whether a math reads the time. Raises `CompileError` for a
+    document the reader refuses.
+    """
+
+def flatten_comp(sbml: str, *, sources: Callable[[str], str] | None = None) -> str:
+    """The text of a composed model flattened into SBML core, the text itself without `comp`."""
+
+def with_parameters(sbml: str, parameters: Sequence[tuple[str, float]]) -> str:
+    """The text of a model with constant parameters added to its list of parameters.
+
+    Raises `ValueError` for a parameter of the id of an entity of the model.
+    """
+
 def compile_plans(
     request: str,
     model: CompiledModel | LoadedModel | Mapping[str, Any] | None = None,

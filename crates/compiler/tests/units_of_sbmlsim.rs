@@ -27,6 +27,50 @@ fn models() -> Vec<String> {
     names
 }
 
+/// Whether a unit of the record is the one the description names: the same text, or a unit
+/// definition the record names `<id>` or `<id>_<n>` (sbmlsim 0.67 and earlier, by the models
+/// loaded before) and the description `<id>_<hash>` of its expression (sbmlsim 0.68, sbmlsim-core
+/// 0.67), token by token.
+fn same_unit(recorded: &str, ours: &str) -> bool {
+    if recorded == ours {
+        return true;
+    }
+    let split = |text: &str| -> Vec<String> {
+        let mut tokens = Vec::new();
+        let mut word = String::new();
+        for c in text.chars() {
+            if c.is_alphanumeric() || c == '_' {
+                word.push(c);
+            } else {
+                if !word.is_empty() {
+                    tokens.push(std::mem::take(&mut word));
+                }
+                tokens.push(c.to_string());
+            }
+        }
+        if !word.is_empty() {
+            tokens.push(word);
+        }
+        tokens
+    };
+    let (recorded, ours) = (split(recorded), split(ours));
+    recorded.len() == ours.len()
+        && recorded.iter().zip(&ours).all(|(r, o)| {
+            if r == o {
+                return true;
+            }
+            let Some((id, hash)) = o.rsplit_once('_') else {
+                return false;
+            };
+            let hashed = hash.len() == 8 && hash.chars().all(|c| c.is_ascii_hexdigit());
+            let base = match r.rsplit_once('_') {
+                Some((base, n)) if n.chars().all(|c| c.is_ascii_digit()) => base,
+                _ => r.as_str(),
+            };
+            hashed && (id == r || id == base)
+        })
+}
+
 #[test]
 fn the_units_are_the_ones_of_sbmlsim() {
     let names = models();
@@ -48,7 +92,7 @@ fn the_units_are_the_ones_of_sbmlsim() {
         entities += expected.len();
         for (id, unit) in &expected {
             match description.units.get(id) {
-                Some(ours) if ours == unit => {}
+                Some(ours) if same_unit(unit, ours) => {}
                 ours => failures.push(format!("{name}: {id}: {ours:?} != {unit:?}")),
             }
         }
@@ -57,7 +101,10 @@ fn the_units_are_the_ones_of_sbmlsim() {
                 failures.push(format!("{name}: {id} is no entity of sbmlsim's units"));
             }
         }
-        if description.time_unit.as_ref() != expected.get("time") {
+        if !same_unit(
+            expected.get("time").map_or("", String::as_str),
+            description.time_unit.as_deref().unwrap_or(""),
+        ) {
             failures.push(format!(
                 "{name}: the time unit {:?} != {:?}",
                 description.time_unit,
