@@ -1013,7 +1013,9 @@ impl Plan {
     }
 
     /// Compiles a model of the plan, its index in [`Plan::models`], with the parameters and
-    /// rules the plan added to it.
+    /// rules the plan added to it, without the analytic parameter Jacobian (`model_jac_p`):
+    /// a plan asks for no forward sensitivities (its fit and its gradient take differences of
+    /// its evaluations), and a model without it simulates as the one with it does.
     ///
     /// # Errors
     ///
@@ -1023,7 +1025,10 @@ impl Plan {
         let planned = &self.models[model];
         sbmlsim_compiler::compile_document(
             &planned.document,
-            &sbmlsim_compiler::CompileOptions::default(),
+            &sbmlsim_compiler::CompileOptions {
+                parameter_jacobian: false,
+                ..sbmlsim_compiler::CompileOptions::default()
+            },
         )
         .map_err(|err| PetabError::Compile {
             model: planned.id.clone(),

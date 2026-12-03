@@ -131,14 +131,21 @@ pub(crate) fn read(input: &[u8]) -> Result<(Input, FitProblem, Vec<ModelInput>),
             .map_err(|err| failure("TypeError", format!("the model '{id}': {err}"), &[]))?;
         let description = match model.description {
             Some(description) => description,
+            // the description plans the document, its module is never loaded
             None => {
-                sbmlsim_compiler::compile(&model.sbml, &sbmlsim_compiler::CompileOptions::default())
-                    .map_err(|err| {
-                        of_error(FitProblemError::model(format!(
-                            "The model '{id}' does not compile: {err}"
-                        )))
-                    })?
-                    .description
+                sbmlsim_compiler::compile(
+                    &model.sbml,
+                    &sbmlsim_compiler::CompileOptions {
+                        parameter_jacobian: false,
+                        ..sbmlsim_compiler::CompileOptions::default()
+                    },
+                )
+                .map_err(|err| {
+                    of_error(FitProblemError::model(format!(
+                        "The model '{id}' does not compile: {err}"
+                    )))
+                })?
+                .description
             }
         };
         models.push(ModelInput {
@@ -244,7 +251,9 @@ pub fn compile(input: &[u8]) -> Result<(String, Vec<u8>), String> {
         .iter()
         .find(|m| m.id == id)
         .ok_or_else(|| failure("model", format!("the document has no model '{id}'"), &[]))?;
-    let compiled = model.compile().map_err(of_error)?;
+    // only the request of the cost asks for forward sensitivities
+    let sensitive = !matches!(input.request.as_deref(), Some("evaluation"));
+    let compiled = model.compile_with(sensitive).map_err(of_error)?;
     let description = serde_json::to_string(&compiled.description)
         .map_err(|err| failure("model", format!("the description as JSON: {err}"), &[]))?;
     Ok((description, compiled.wasm))

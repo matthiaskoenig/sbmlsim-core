@@ -304,14 +304,22 @@ def plans(
 
 
 def loaded_models(
-    planned: Mapping[str, Any], runtime: Runtime | None = None
+    planned: Mapping[str, Any],
+    runtime: Runtime | None = None,
+    *,
+    parameter_jacobian: bool = True,
 ) -> dict[str, LoadedModel]:
-    """The models of the fit of a request (`build(...)["cost"]`), compiled and loaded."""
+    """The models of the fit of a request (`build(...)["cost"]`), compiled and loaded.
+
+    `parameter_jacobian=False` compiles them without the analytic parameter Jacobian, which
+    only the forward sensitivities of the request of the cost read: the models of the request
+    of the evaluation simulate as the ones with it do.
+    """
     runtime = runtime or Runtime()
     models: Mapping[str, FitModel] = planned["models"]
     loaded = {}
     for name, model in models.items():
-        compiled = model.compile()
+        compiled = model.compile(parameter_jacobian=parameter_jacobian)
         loaded[name] = runtime.load(compiled.wasm, compiled.description)
     return loaded
 
@@ -487,7 +495,7 @@ def _loaded_of(
     planned = built["evaluation"]
     if not evaluation or planned is None:
         return cost, None
-    return cost, loaded_models(planned, runtime)
+    return cost, loaded_models(planned, runtime, parameter_jacobian=False)
 
 
 def _needs_evaluation(request: Mapping[str, Any]) -> bool:
@@ -758,7 +766,11 @@ def document_problem(
     built = build(document, models)
     cost = loaded_models(built["cost"], runtime)
     planned = built["evaluation"]
-    evaluation = None if planned is None else loaded_models(planned, runtime)
+    evaluation = (
+        None
+        if planned is None
+        else loaded_models(planned, runtime, parameter_jacobian=False)
+    )
     native = fitproblem_document_problem(
         _text(document),
         dict(models),

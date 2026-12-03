@@ -353,6 +353,43 @@ def test_a_custom_observable_of_validation_data_is_evaluated_by_the_host() -> No
         assert _close(float(got[r]), float(want)), (r, got[r], want)
 
 
+def test_the_models_of_the_evaluation_are_compiled_without_the_parameter_jacobian() -> (
+    None
+):
+    """Only the request of the cost asks for forward sensitivities.
+
+    The models of the evaluation are compiled without `model_jac_p` and evaluate bit for bit
+    as the ones with it.
+    """
+    record = _record("validation_custom")
+    problem = record["problem"]
+    built = fitproblem.build(problem["problem"], _models(record))
+    evaluation = built["evaluation"]
+    for model in evaluation["models"].values():
+        assert model.compile().description.get("jacobian_p") is not None
+        assert (
+            model.compile(parameter_jacobian=False).description.get("jacobian_p")
+            is None
+        )
+    with_p = sbmlsim_core.fit_problem_of_models(
+        fitproblem.loaded_models(evaluation),
+        evaluation["request"],
+        threads=2,
+        observe=_observe,
+    )
+    without = sbmlsim_core.fit_problem_of_models(
+        fitproblem.loaded_models(evaluation, parameter_jacobian=False),
+        evaluation["request"],
+        threads=2,
+        observe=_observe,
+    )
+    for point in problem["points"]:
+        x = _point_of(problem["problem"], point["x"])
+        a = np.asarray(with_p.residuals(x))
+        b = np.asarray(without.residuals(x))
+        assert a.tobytes() == b.tobytes()
+
+
 def test_a_mapping_which_is_no_curve_keeps_the_evaluation_out_of_the_cost() -> None:
     record = _record("validation_custom")
     document = json.loads(json.dumps(record["problem"]["problem"]))

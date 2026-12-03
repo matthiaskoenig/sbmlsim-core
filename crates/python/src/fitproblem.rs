@@ -69,11 +69,14 @@ impl FitModelPy {
             .collect()
     }
 
-    /// Compiles the model of the fit, with the default options of `compile_sbml`; raises
-    /// `FitProblemError` for a model the compiler refuses.
-    fn compile(&self, py: Python<'_>) -> PyResult<CompiledModel> {
+    /// Compiles the model of the fit, with the default options of `compile_sbml`, without the
+    /// analytic parameter Jacobian where `parameter_jacobian` is false (a model of a request
+    /// whose forward sensitivities are never asked for); raises `FitProblemError` for a model
+    /// the compiler refuses.
+    #[pyo3(signature = (*, parameter_jacobian=true))]
+    fn compile(&self, py: Python<'_>, parameter_jacobian: bool) -> PyResult<CompiledModel> {
         let compiled = py
-            .detach(|| self.model.compile())
+            .detach(|| self.model.compile_with(parameter_jacobian))
             .map_err(fitproblem_error)?;
         Ok(CompiledModel::of(compiled))
     }
@@ -175,9 +178,16 @@ fn models_of(py: Python<'_>, models: &Bound<'_, PyDict>) -> PyResult<Vec<ModelIn
             .map_err(|_| PyTypeError::new_err("the keys of the models are their ids"))?;
         if let Ok(sbml) = model.cast::<PyString>() {
             let sbml = sbml.to_str()?.to_string();
+            // the description plans the document, its module is never loaded
             let compiled = py
                 .detach(|| {
-                    sbmlsim_compiler::compile(&sbml, &sbmlsim_compiler::CompileOptions::default())
+                    sbmlsim_compiler::compile(
+                        &sbml,
+                        &sbmlsim_compiler::CompileOptions {
+                            parameter_jacobian: false,
+                            ..sbmlsim_compiler::CompileOptions::default()
+                        },
+                    )
                 })
                 .map_err(|err| {
                     fitproblem_error(FitProblemError::model(format!(
