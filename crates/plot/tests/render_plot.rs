@@ -1044,3 +1044,92 @@ fn a_tick_label_with_a_newline_is_lines() {
     assert_eq!((lines[0].0, lines[1].0), ("a", "b"));
     assert!((lines[1].1 - lines[0].1 - 13.2).abs() < 0.02);
 }
+
+/// The spec of one plot whose elements hold `value` where a gap could be: a curve with a value
+/// at its start and one in its middle, with markers and error bars, a band and an area with a
+/// bound at the start and in the middle.
+fn with_value_at_gaps(x: &str, y: &str, value: &str) -> String {
+    let v = value;
+    figure(
+        x,
+        y,
+        &format!(
+            r#"{{"id": "c", "kind": "curve", "x": [1, 2, 3, 4, 5, 6, 7],
+                "y": [{v}, 2, 30, {v}, 10, 5, 2], "yerr": [1, 1, 1, 1, 1, 1, 1],
+                "error_cap": 3, "style": {{"marker": {{"type": "circle"}}}}}},
+               {{"id": "b", "kind": "band", "x": [1, 2, 3, 4, 5, 6, 7],
+                "low": [{v}, 1, 20, {v}, 5, 3, 1], "high": [2, 3, 40, 5, 20, 8, 3],
+                "median": [1, 2, 30, 3, 10, 5, 2]}},
+               {{"id": "a", "kind": "area", "x": [1, 2, 3, 4, 5, 6, 7],
+                "from": [1, 1, 20, 1, 5, 3, 1], "to": [2, 3, {v}, 5, 20, 8, {v}]}}"#
+        ),
+    )
+}
+
+#[test]
+fn a_value_which_is_not_positive_is_a_gap_of_a_log_axis() {
+    // on a log axis a value which is not positive draws as a gap (`null`), as matplotlib masks
+    // it: the line and the band break there, the point has no marker and no error bars, and the
+    // value takes no part in the limits of the axis
+    let log = r#"{"scale": "log"}"#;
+    let gap = render(&with_value_at_gaps(LINEAR, log, "null"));
+    for value in ["0", "-3", "-0.0"] {
+        assert_eq!(
+            render(&with_value_at_gaps(LINEAR, log, value)),
+            gap,
+            "a value {value} of a log y axis"
+        );
+    }
+    // the line of the curve is two runs, from the first positive value on and split at the
+    // value in its middle, and no segment reaches the lower end of the axis
+    let doc = Document::parse(&gap).unwrap();
+    let paths: Vec<&str> = element_group(&doc, "c")
+        .descendants()
+        .filter(|n| n.has_tag_name("path"))
+        .map(|n| n.attribute("d").unwrap())
+        .collect();
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    assert_eq!(
+        paths
+            .iter()
+            .map(|d| d.matches('L').count())
+            .collect::<Vec<_>>(),
+        vec![1, 2],
+        "{paths:?}"
+    );
+    assert_eq!(used_markers(&doc, element_group(&doc, "c")).len(), 5);
+    // a gap of x on a log x axis likewise
+    let swapped = |v: &str| {
+        figure(
+            log,
+            LINEAR,
+            &format!(
+                r#"{{"id": "c", "kind": "curve", "x": [{v}, 2, 3, {v}, 5, 6, 7],
+                    "y": [1, 2, 3, 4, 5, 6, 7], "style": {{"marker": {{"type": "circle"}}}}}}"#
+            ),
+        )
+    };
+    let gap = render(&swapped("null"));
+    for value in ["0", "-3"] {
+        assert_eq!(
+            render(&swapped(value)),
+            gap,
+            "a value {value} of a log x axis"
+        );
+    }
+}
+
+#[test]
+fn a_value_which_is_not_positive_is_a_value_of_a_linear_axis() {
+    // the rule is the one of a log axis: on a linear axis 0 and a negative value are points
+    let zero = render(&with_value_at_gaps(LINEAR, LINEAR, "0"));
+    assert_ne!(zero, render(&with_value_at_gaps(LINEAR, LINEAR, "null")));
+    let doc = Document::parse(&zero).unwrap();
+    let paths: Vec<&str> = element_group(&doc, "c")
+        .descendants()
+        .filter(|n| n.has_tag_name("path"))
+        .map(|n| n.attribute("d").unwrap())
+        .collect();
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    assert_eq!(used_markers(&doc, element_group(&doc, "c")).len(), 7);
+}

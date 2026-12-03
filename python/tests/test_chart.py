@@ -3,9 +3,10 @@
 import base64
 import json
 import math
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
@@ -1678,3 +1679,51 @@ def test_a_drawing_is_its_panel_on_no_paper() -> None:
     # the PNG draws the ink of the light theme on white
     png = chart.png(dpi=72)
     assert png.startswith(PNG_SIGNATURE)
+
+
+def _log_svg(
+    y: np.ndarray, low: np.ndarray, scale: Literal["linear", "log"] = "log"
+) -> str:
+    """The SVG of a curve, one with markers and error bars and a band on a y axis of `scale`.
+
+    The ids of the SVG, which carry a hash of the spec, are left out.
+    """
+    t = np.linspace(0.0, 144.0, 1441)
+    chart = Chart()
+    plot = chart.plot(x=ChartAxis("time", unit="h"), y=ChartAxis("c", scale=scale))
+    plot.curve(t, y, id="c")
+    plot.curve(t[::100], y[::100], yerr=0.1 * y[::100], marker="circle", line="none")
+    plot.band(t, low, np.full(t.shape, 50.0))
+    return re.sub(r"sbmlsim-[0-9a-f]{12}-", "sbmlsim-", chart.svg())
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0])
+def test_a_value_which_is_not_positive_is_a_gap_of_a_log_axis(value: float) -> None:
+    """On a log axis 0 or a negative value draws as NaN, the thinning included.
+
+    An oral dose: 0 at the start and a zero in the middle. The line starts at the first
+    positive value, without a segment down to the lower end of the axis, and breaks at
+    the zero in the middle; the markers, the error bars, the band and the limits of the
+    axis are those of NaN at these points.
+    """
+    t = np.linspace(0.0, 144.0, 1441)
+    y = 40.0 * (np.exp(-0.01 * t) - np.exp(-2.0 * t))
+    y[720] = value
+    low = 0.5 * y
+    gap_y, gap_low = y.copy(), low.copy()
+    gap_y[[0, 720]] = np.nan
+    gap_low[[0, 720]] = np.nan
+    svg = _log_svg(y, low)
+    assert y[0] == 0.0
+    assert svg == _log_svg(gap_y, gap_low)
+    # the line of the first curve is two runs
+    root = ET.fromstring(svg)
+    paths = [
+        p.get("d", "")
+        for g in root.iter("{http://www.w3.org/2000/svg}g")
+        if g.get("data-element") == "c"
+        for p in g.iter("{http://www.w3.org/2000/svg}path")
+    ]
+    assert len(paths) == 2, paths
+    # on a linear axis the same values are points
+    assert _log_svg(y, low, "linear") != _log_svg(gap_y, gap_low, "linear")
