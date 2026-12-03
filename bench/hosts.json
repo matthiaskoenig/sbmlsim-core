@@ -1,0 +1,367 @@
+{
+ "description": "The medians of one simulation of every model of bench/sbmlsim.toml on every host, in milliseconds, which scripts/bench_figure.py draws the figure and writes the tables of docs/benchmarks.md from. A cell is a model, a host and a solver; `round_ms` are the medians of its rounds, which the whiskers of the figure span, empty where they were not kept.",
+ "measured": "2026-11-17, sbmlsim-core 0.9.0 (#27), libroadrunner 2.12.0, Node 24.21.0, headless Chrome 157, wasmtime 50.0.1, one performance core",
+ "source": "the medians of the tables of docs/benchmarks.md as #27 published them (three significant digits); the JSON files of that run, with the medians of its rounds, were never committed, so its cells have no rounds and the figure no whiskers until the next run writes this file with them",
+ "cells": [
+  {
+   "model": "repressilator",
+   "states": 6,
+   "engine": "native",
+   "solver": "dense",
+   "ms": 0.139,
+   "round_ms": []
+  },
+  {
+   "model": "repressilator",
+   "states": 6,
+   "engine": "node",
+   "solver": "dense",
+   "ms": 0.199,
+   "round_ms": []
+  },
+  {
+   "model": "repressilator",
+   "states": 6,
+   "engine": "chrome",
+   "solver": "dense",
+   "ms": 0.185,
+   "round_ms": []
+  },
+  {
+   "model": "repressilator",
+   "states": 6,
+   "engine": "wasmtime",
+   "solver": "dense",
+   "ms": 0.294,
+   "round_ms": []
+  },
+  {
+   "model": "repressilator",
+   "states": 6,
+   "engine": "roadrunner",
+   "solver": "dense",
+   "ms": 0.278,
+   "round_ms": []
+  },
+  {
+   "model": "repressilator",
+   "states": 6,
+   "engine": "native",
+   "solver": "klu",
+   "ms": 0.138,
+   "round_ms": []
+  },
+  {
+   "model": "repressilator",
+   "states": 6,
+   "engine": "node",
+   "solver": "klu",
+   "ms": 0.207,
+   "round_ms": []
+  },
+  {
+   "model": "repressilator",
+   "states": 6,
+   "engine": "chrome",
+   "solver": "klu",
+   "ms": 0.2,
+   "round_ms": []
+  },
+  {
+   "model": "repressilator",
+   "states": 6,
+   "engine": "wasmtime",
+   "solver": "klu",
+   "ms": 0.305,
+   "round_ms": []
+  },
+  {
+   "model": "repressilator",
+   "states": 6,
+   "engine": "roadrunner",
+   "solver": "klu",
+   "ms": 0.274,
+   "round_ms": []
+  },
+  {
+   "model": "demo",
+   "states": 6,
+   "engine": "native",
+   "solver": "dense",
+   "ms": 0.00971,
+   "round_ms": []
+  },
+  {
+   "model": "demo",
+   "states": 6,
+   "engine": "node",
+   "solver": "dense",
+   "ms": 0.021,
+   "round_ms": []
+  },
+  {
+   "model": "demo",
+   "states": 6,
+   "engine": "chrome",
+   "solver": "dense",
+   "ms": 0.025,
+   "round_ms": []
+  },
+  {
+   "model": "demo",
+   "states": 6,
+   "engine": "wasmtime",
+   "solver": "dense",
+   "ms": 0.0201,
+   "round_ms": []
+  },
+  {
+   "model": "demo",
+   "states": 6,
+   "engine": "roadrunner",
+   "solver": "dense",
+   "ms": 0.115,
+   "round_ms": []
+  },
+  {
+   "model": "demo",
+   "states": 6,
+   "engine": "native",
+   "solver": "klu",
+   "ms": 0.0108,
+   "round_ms": []
+  },
+  {
+   "model": "demo",
+   "states": 6,
+   "engine": "node",
+   "solver": "klu",
+   "ms": 0.0236,
+   "round_ms": []
+  },
+  {
+   "model": "demo",
+   "states": 6,
+   "engine": "chrome",
+   "solver": "klu",
+   "ms": 0.025,
+   "round_ms": []
+  },
+  {
+   "model": "demo",
+   "states": 6,
+   "engine": "wasmtime",
+   "solver": "klu",
+   "ms": 0.023,
+   "round_ms": []
+  },
+  {
+   "model": "demo",
+   "states": 6,
+   "engine": "roadrunner",
+   "solver": "klu",
+   "ms": 0.116,
+   "round_ms": []
+  },
+  {
+   "model": "midazolam",
+   "states": 38,
+   "engine": "native",
+   "solver": "dense",
+   "ms": 0.375,
+   "round_ms": []
+  },
+  {
+   "model": "midazolam",
+   "states": 38,
+   "engine": "node",
+   "solver": "dense",
+   "ms": 0.462,
+   "round_ms": []
+  },
+  {
+   "model": "midazolam",
+   "states": 38,
+   "engine": "chrome",
+   "solver": "dense",
+   "ms": 0.453,
+   "round_ms": []
+  },
+  {
+   "model": "midazolam",
+   "states": 38,
+   "engine": "wasmtime",
+   "solver": "dense",
+   "ms": 0.741,
+   "round_ms": []
+  },
+  {
+   "model": "midazolam",
+   "states": 38,
+   "engine": "roadrunner",
+   "solver": "dense",
+   "ms": 0.565,
+   "round_ms": []
+  },
+  {
+   "model": "midazolam",
+   "states": 38,
+   "engine": "native",
+   "solver": "klu",
+   "ms": 0.226,
+   "round_ms": []
+  },
+  {
+   "model": "midazolam",
+   "states": 38,
+   "engine": "node",
+   "solver": "klu",
+   "ms": 0.321,
+   "round_ms": []
+  },
+  {
+   "model": "midazolam",
+   "states": 38,
+   "engine": "chrome",
+   "solver": "klu",
+   "ms": 0.315,
+   "round_ms": []
+  },
+  {
+   "model": "midazolam",
+   "states": 38,
+   "engine": "wasmtime",
+   "solver": "klu",
+   "ms": 0.522,
+   "round_ms": []
+  },
+  {
+   "model": "midazolam",
+   "states": 38,
+   "engine": "roadrunner",
+   "solver": "klu",
+   "ms": 0.402,
+   "round_ms": []
+  },
+  {
+   "model": "hctz",
+   "states": 28,
+   "engine": "native",
+   "solver": "dense",
+   "ms": 0.443,
+   "round_ms": []
+  },
+  {
+   "model": "hctz",
+   "states": 28,
+   "engine": "node",
+   "solver": "dense",
+   "ms": 0.507,
+   "round_ms": []
+  },
+  {
+   "model": "hctz",
+   "states": 28,
+   "engine": "chrome",
+   "solver": "dense",
+   "ms": 0.5,
+   "round_ms": []
+  },
+  {
+   "model": "hctz",
+   "states": 28,
+   "engine": "wasmtime",
+   "solver": "dense",
+   "ms": 0.845,
+   "round_ms": []
+  },
+  {
+   "model": "hctz",
+   "states": 28,
+   "engine": "roadrunner",
+   "solver": "dense",
+   "ms": 0.837,
+   "round_ms": []
+  },
+  {
+   "model": "hctz",
+   "states": 28,
+   "engine": "native",
+   "solver": "klu",
+   "ms": 0.321,
+   "round_ms": []
+  },
+  {
+   "model": "hctz",
+   "states": 28,
+   "engine": "node",
+   "solver": "klu",
+   "ms": 0.408,
+   "round_ms": []
+  },
+  {
+   "model": "hctz",
+   "states": 28,
+   "engine": "chrome",
+   "solver": "klu",
+   "ms": 0.405,
+   "round_ms": []
+  },
+  {
+   "model": "hctz",
+   "states": 28,
+   "engine": "wasmtime",
+   "solver": "klu",
+   "ms": 0.691,
+   "round_ms": []
+  },
+  {
+   "model": "hctz",
+   "states": 28,
+   "engine": "roadrunner",
+   "solver": "klu",
+   "ms": 0.662,
+   "round_ms": []
+  },
+  {
+   "model": "perfusion",
+   "states": 919,
+   "engine": "native",
+   "solver": "klu",
+   "ms": 37.1,
+   "round_ms": []
+  },
+  {
+   "model": "perfusion",
+   "states": 919,
+   "engine": "node",
+   "solver": "klu",
+   "ms": 41.8,
+   "round_ms": []
+  },
+  {
+   "model": "perfusion",
+   "states": 919,
+   "engine": "chrome",
+   "solver": "klu",
+   "ms": 42.2,
+   "round_ms": []
+  },
+  {
+   "model": "perfusion",
+   "states": 919,
+   "engine": "wasmtime",
+   "solver": "klu",
+   "ms": 68.7,
+   "round_ms": []
+  },
+  {
+   "model": "perfusion",
+   "states": 919,
+   "engine": "roadrunner",
+   "solver": "klu",
+   "ms": 50.3,
+   "round_ms": []
+  }
+ ]
+}

@@ -47,3 +47,11 @@
 [data-md-color-scheme="slate"] img.chart-drawing {
   filter: invert(1);
 }
+
+/* The tables of the benchmark (`docs/benchmarks.md`): seven columns of numbers, which fit the
+   width of the text with narrower cells than the default minimum width of a column. */
+.md-typeset .benchmark-tables table:not([class]) th,
+.md-typeset .benchmark-tables table:not([class]) td {
+  min-width: 0;
+  padding: .75em .8em;
+}

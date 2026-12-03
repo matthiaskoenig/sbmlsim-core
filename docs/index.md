@@ -109,5 +109,5 @@ Both are documented on [Simulating](simulating.md) and defined in `crates/abi`.
 ## What it is measured against
 
 - The SBML Test Suite: 1754 of 1789 cases pass, including 53 delay cases and 123 algebraic-rule cases. The remaining 35 cases are refused during preparation or compilation. See [Test suite](testsuite.md).
-- roadrunner: in the published benchmark before DAE support, no model takes more than 1.4x the time of roadrunner native, dense or with KLU, in wasmtime, Node or Chrome (the PBPK models 0.57 to 0.83 of it, Chen with KLU 0.16 to 0.19), and every model agrees with roadrunner at tight tolerances.
+- roadrunner: in the published benchmark before DAE support, relative to the engine (= 1) roadrunner native takes 0.72 or more of its time on every model, dense or with KLU, in wasmtime, Node or Chrome (1.2 to 1.75 times on the PBPK models, 5.3 to 6.3 times on Chen with KLU), and every model agrees with roadrunner at tight tolerances; [Benchmarks](benchmarks.md) has the five models of sbmlsim on every host relative to the native engine of the wheel.
 - sbmlsim: the known differences to roadrunner and to sbmlsim are listed on [Semantics](semantics.md).
