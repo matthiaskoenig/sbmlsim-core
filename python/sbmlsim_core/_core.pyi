@@ -110,8 +110,8 @@ class FitModel:
     @property
     def observables(self) -> list[str]:
         """The observables of an assignment rule the model of the fit adds."""
-    def compile(self) -> CompiledModel:
-        """Compiles the model of the fit."""
+    def compile(self, *, parameter_jacobian: bool = True) -> CompiledModel:
+        """Compiles the model of the fit, without `model_jac_p` unless `parameter_jacobian`."""
 
 def fitproblem_analyses(
     document: str,

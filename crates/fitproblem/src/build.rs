@@ -51,15 +51,36 @@ pub struct FitModel {
 }
 
 impl FitModel {
-    /// Compiles the model of the fit, with the options of sbmlsim's models.
+    /// Compiles the model of the fit, with the options of sbmlsim's models and the analytic
+    /// parameter Jacobian, which the forward sensitivities of the request of the cost read.
     ///
     /// # Errors
     ///
     /// The refusal of the compiler.
     pub fn compile(&self) -> Result<sbmlsim_compiler::CompiledModel, FitProblemError> {
+        self.compile_with(true)
+    }
+
+    /// Compiles the model of the fit, with the options of sbmlsim's models, and with the
+    /// analytic parameter Jacobian (`model_jac_p`) only where `parameter_jacobian`: a model of
+    /// a request whose forward sensitivities are never asked for, the evaluation, the
+    /// predictions, the simulations and the subjects of a document, integrates its
+    /// simulations as the model with it does, and deriving and planning it was up to two
+    /// thirds of a compile.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of the compiler.
+    pub fn compile_with(
+        &self,
+        parameter_jacobian: bool,
+    ) -> Result<sbmlsim_compiler::CompiledModel, FitProblemError> {
         sbmlsim_compiler::compile_document(
             &self.document,
-            &sbmlsim_compiler::CompileOptions::default(),
+            &sbmlsim_compiler::CompileOptions {
+                parameter_jacobian,
+                ..sbmlsim_compiler::CompileOptions::default()
+            },
         )
         .map_err(|err| {
             FitProblemError::model(format!(
