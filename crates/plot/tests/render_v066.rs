@@ -243,3 +243,190 @@ fn the_field_round_trips_and_is_checked() {
         );
     }
 }
+
+/// The sides of the axes a plot lays out, its axis of each in the spec.
+const SIDES: [&str; 4] = ["x", "y", "x2", "y2"];
+
+/// The tick labels of the frames of a population, from one to five digits.
+const LABEL_SETS: [&[&str]; 7] = [
+    &["0"],
+    &["0", "5", "10"],
+    &["0", "0.5", "1"],
+    &["0", "0.000"],
+    &["0", "250", "500"],
+    &["0", "1000", "2000"],
+    &["0", "5000", "10000", "15000", "20000"],
+];
+
+/// A figure of one plot `width` pixels wide whose axis `side` has the tick labels given (no
+/// ticks for none, spread over the axis with the last at its end) rotated by `rotation`, and
+/// the room given; the other axes have no ticks, and every axis a title with `titles`.
+fn side_figure(
+    side: &str,
+    labels: &[&str],
+    room: Option<f64>,
+    rotation: f64,
+    width: f64,
+    titles: bool,
+) -> String {
+    let bare = |title: &str| {
+        let mut a = json!({"min": 0, "max": 1, "ticks": []});
+        if titles {
+            a["label"] = json!(title);
+        }
+        a
+    };
+    let mut axis = bare(side);
+    let n = labels.len();
+    let ticks: Vec<f64> = (0..n)
+        .map(|k| {
+            if n == 1 {
+                1.0
+            } else {
+                k as f64 / (n - 1) as f64
+            }
+        })
+        .collect();
+    axis["ticks"] = json!(ticks);
+    if n > 0 {
+        axis["tick_labels"] = json!(labels);
+    }
+    if let Some(r) = room {
+        axis["tick_label_room"] = json!(r);
+    }
+    if rotation != 0.0 {
+        axis["tick_rotation"] = json!(rotation);
+    }
+    let mut plot = json!({
+        "id": "p", "row": 0, "column": 0, "legend": false,
+        "x": bare("x"), "y": bare("y"), "elements": [],
+    });
+    plot[side] = axis;
+    json!({
+        "contract": "figure/1",
+        "width": width,
+        "height": 240,
+        "grid": {"rows": 1, "columns": 1},
+        "plots": [plot],
+    })
+    .to_string()
+}
+
+/// The axis lines and the panel of a figure, what a room keeps in place.
+fn layout(json: &str) -> (Vec<String>, Value) {
+    (axis_lines(&render_svg(&spec(json))), panel(json))
+}
+
+/// The width of the widest of the tick labels, measured at the tick font.
+fn widest(labels: &[&str]) -> f64 {
+    labels
+        .iter()
+        .map(|l| text_width(l, TICK))
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn a_room_of_the_widest_label_takes_what_the_label_takes() {
+    // every side, rotated or not, with and without titles, at three widths: the room of the
+    // width of the widest label keeps the axes and the panel where the labels put them with
+    // the room, the label alone and no tick at all
+    for side in SIDES {
+        for rotation in [0.0, 30.0, 90.0] {
+            for width in [240.0, 360.0, 640.0] {
+                for titles in [false, true] {
+                    for labels in LABEL_SETS {
+                        let room = Some(widest(labels));
+                        let widest_label = *labels
+                            .iter()
+                            .max_by(|a, b| text_width(a, TICK).total_cmp(&text_width(b, TICK)))
+                            .unwrap();
+                        let at = |labels: &[&str]| {
+                            layout(&side_figure(side, labels, room, rotation, width, titles))
+                        };
+                        let kept = at(&[]);
+                        let case = format!("{side} {rotation} {width} {titles} {labels:?}");
+                        assert_eq!(at(labels), kept, "the labels, {case}");
+                        assert_eq!(at(&[widest_label]), kept, "the widest label, {case}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_room_holds_every_label_it_fits() {
+    // the room of the widest label of all the frames keeps every frame at the same pixels
+    let all: Vec<&str> = LABEL_SETS.iter().flat_map(|s| s.iter().copied()).collect();
+    let room = Some(widest(&all));
+    for side in SIDES {
+        for rotation in [0.0, 45.0] {
+            for width in [240.0, 360.0, 640.0] {
+                let at = |labels: &[&str]| {
+                    layout(&side_figure(side, labels, room, rotation, width, false))
+                };
+                let kept = at(&[]);
+                for labels in LABEL_SETS {
+                    assert_eq!(at(labels), kept, "{side} {rotation} {width} {labels:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_room_of_the_measured_width_is_the_margin_of_the_label() {
+    // the axes the writer lays out alone (`x2`, `y2`) and the bottom one, rotated or not:
+    // the room of the width of a label is the margin the label takes without a room
+    let labels = ["0", "5", "10", "0.000", "250", "1000", "20000", "-0.0025"];
+    for side in ["x", "x2", "y2"] {
+        for rotation in [0.0, 30.0, 90.0] {
+            for width in [240.0, 360.0, 640.0] {
+                for label in labels {
+                    let room = Some(text_width(label, TICK));
+                    assert_eq!(
+                        layout(&side_figure(side, &[], room, rotation, width, false)),
+                        layout(&side_figure(side, &[label], None, rotation, width, false)),
+                        "{side} {rotation} {width} {label}"
+                    );
+                }
+            }
+        }
+    }
+    // the left axis, whose band Charton measures with its own estimate of the label: the room
+    // of the margin a label takes, the left of its panel less the one without ticks (as the
+    // population element of sbmlsim-web measures it), is that margin; `0.000` takes 27.5 px,
+    // which a room of 27.5 laid out 4 px narrower before 0.66.1
+    for width in [240.0, 360.0, 640.0] {
+        let left = |labels: &[&str], room: Option<f64>| {
+            panel(&side_figure("y", labels, room, 0.0, width, false))["x"]
+                .as_f64()
+                .unwrap()
+        };
+        for label in labels {
+            let taken = left(&[label], None) - left(&[], None);
+            assert!(
+                text_width(label, TICK) >= taken,
+                "the width of {label} reserves its margin"
+            );
+            assert_eq!(
+                layout(&side_figure("y", &[], Some(taken), 0.0, width, false)),
+                layout(&side_figure("y", &[label], None, 0.0, width, false)),
+                "y {width} {label}"
+            );
+        }
+        let zero = left(&["0.000"], None) - left(&[], None);
+        assert!((zero - 27.5).abs() < 1e-9, "{zero}");
+    }
+}
+
+#[test]
+fn the_room_takes_the_band_of_a_label_of_its_width() {
+    // a frame without titles, where the band of the labels and not the title sets the margin:
+    // the room of `0.000` lays the left axis out where `0.000` puts it with the room, not the
+    // 4 px narrower margin of 0.66.0
+    let room = Some(text_width("0.000", TICK));
+    let at = |labels: &[&str]| panel(&side_figure("y", labels, room, 0.0, 360.0, false));
+    assert_eq!(at(&[]), at(&["0.000"]));
+    assert_eq!(at(&["0"]), at(&["0.000"]));
+}

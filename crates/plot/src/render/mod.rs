@@ -115,6 +115,10 @@ pub(crate) const TICK_LENGTH: f64 = 5.0;
 pub(crate) const TICK_LABEL_PADDING: f64 = 3.0;
 /// The gap between the tick labels and the title of an axis in pixels (Charton's default).
 pub(crate) const TITLE_GAP: f64 = 10.0;
+/// The pixels Charton adds past the tick labels of an axis it lays out, the left and the
+/// bottom one, to the band it reserves (its `EDGE_BUFFER`): the band of a tick label is its
+/// tick mark, the padding, the label unrotated and this buffer.
+pub(crate) const CHARTON_EDGE: f64 = 4.0;
 
 /// The shares of the ticks of an axis along it, for its grid lines: of the major ticks of a
 /// log axis (since 0.33.0), as matplotlib's grid.
@@ -469,11 +473,23 @@ pub(crate) fn prepare(figure: &Figure, plot: &Plot, panel: (f64, f64)) -> Prepar
     } else {
         0.0
     };
+    // the room of the tick labels of the left and the bottom axis also keeps the band Charton
+    // reserves for a label of its width, as for the labels it is given (since 0.66.1): the
+    // label unrotated, so its width left of the panel and a line of the tick font below it
+    let charton_band = |extent: f64| TICK_LENGTH + TICK_LABEL_PADDING + extent + CHARTON_EDGE;
+    let left = match y_axis.tick_label_room {
+        Some(r) => bands.left.max(charton_band(r)),
+        None => bands.left,
+    };
+    let bottom = match x_axis.tick_label_room {
+        Some(_) => bands.bottom.max(charton_band(fonts.tick)),
+        None => bands.bottom,
+    };
     let depth = Sides {
         top: bands.top + title_lines + multiplier_top + top.as_ref().map_or(0.0, |t| t.depth),
         right: bands.right.max(overhang).max(right_room),
-        bottom: bands.bottom.max(xl.depth),
-        left: bands.left.max(yl.depth),
+        bottom: bottom.max(xl.depth),
+        left: left.max(yl.depth),
     };
     // a plot of a bar in its panel draws nothing else, the room of the bar right of it
     // (since 0.33.0)
