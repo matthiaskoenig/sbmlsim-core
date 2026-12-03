@@ -75,6 +75,7 @@ mod compile;
 mod errors;
 mod fit;
 mod fitproblem;
+mod info;
 mod ode;
 mod petab;
 mod plot;
@@ -177,6 +178,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ODE_CONTRACT", sbmlsim_ode::ODE_CONTRACT)?;
     m.add_class::<ode::EquationSystem>()?;
     m.add_function(wrap_pyfunction!(compile_sbml, m)?)?;
+    m.add_function(wrap_pyfunction!(info::model_info, m)?)?;
+    m.add_function(wrap_pyfunction!(info::flatten_comp, m)?)?;
+    m.add_function(wrap_pyfunction!(info::with_parameters, m)?)?;
     m.add_function(wrap_pyfunction!(runtime_wasm, m)?)?;
     m.add_function(wrap_pyfunction!(plot_wasm, m)?)?;
     m.add_function(wrap_pyfunction!(chaos::chaos_expansion, m)?)?;

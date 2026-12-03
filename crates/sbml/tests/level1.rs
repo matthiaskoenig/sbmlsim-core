@@ -76,15 +76,31 @@ fn a_species_of_version_2_is_a_species() {
 
 #[test]
 fn the_built_in_units_of_level_1_are_defined() {
-    let doc = read(&level1(2, "")).unwrap();
-    let ids: Vec<&str> = doc
-        .model
-        .unit_definitions
-        .iter()
-        .map(|u| u.id.as_str())
-        .collect();
-    assert_eq!(ids, ["substance", "volume", "area", "length", "time"]);
-    assert_eq!(doc.model.substance_units.as_deref(), Some("substance"));
+    // the ones libsbml's conversion to Level 3 writes: the area always, the volume and the
+    // substance which a compartment and a species take by default, the time the unit second
+    let ids = |body: &str| -> (Vec<String>, Option<String>) {
+        let doc = read(&level1(2, body)).unwrap();
+        let ids = doc
+            .model
+            .unit_definitions
+            .iter()
+            .map(|u| u.id.clone())
+            .collect();
+        assert_eq!(doc.model.time_units.as_deref(), Some("second"));
+        (ids, doc.model.substance_units)
+    };
+    assert_eq!(
+        ids(""),
+        (vec!["area".to_string()], Some("mole".to_string()))
+    );
+    let (defined, substance) = ids(
+        r#"<listOfCompartments><compartment name="c" volume="1"/></listOfCompartments>
+           <listOfSpecies>
+             <species name="s" compartment="c" initialAmount="1"/>
+           </listOfSpecies>"#,
+    );
+    assert_eq!(defined, ["volume", "substance", "area"]);
+    assert_eq!(substance.as_deref(), Some("substance"));
 }
 
 #[test]
@@ -148,8 +164,15 @@ fn a_species_reference_of_version_1_names_a_specie() {
            </listOfReactions>"#,
     ))
     .unwrap();
-    assert_eq!(doc.model.reactions[0].products[0].species, "s");
-    assert_eq!(doc.model.reactions[0].products[0].stoichiometry, Some(1.5));
+    // the denominator is an initial assignment of the stoichiometry of the reference, of the
+    // id libsbml's conversion generates
+    let product = &doc.model.reactions[0].products[0];
+    assert_eq!(product.species, "s");
+    assert_eq!(product.id.as_deref(), Some("speciesRefId_0"));
+    assert_eq!(product.stoichiometry, None);
+    let assignment = &doc.model.initial_assignments[0];
+    assert_eq!(assignment.symbol, "speciesRefId_0");
+    assert_eq!(assignment.math, Some(Node::number(1.5)));
 }
 
 #[test]

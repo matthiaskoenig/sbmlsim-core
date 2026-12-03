@@ -75,9 +75,10 @@ mod discontinuity;
 pub mod driven;
 pub mod eval;
 mod expr;
+pub mod info;
 pub mod optimize;
 mod order;
-mod units;
+pub mod units;
 
 use std::collections::BTreeMap;
 

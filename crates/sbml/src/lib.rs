@@ -55,12 +55,14 @@
 
 mod comp;
 mod model;
+mod parameters;
 mod uncertainty;
 
 pub mod formula;
 pub mod math;
 
 pub use model::*;
+pub use parameters::with_parameters;
 pub use uncertainty::{
     ElementUncertainties, UncertParameter, UncertainElement, Uncertainty, read_uncertainties,
 };
