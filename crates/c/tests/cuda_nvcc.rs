@@ -36,7 +36,7 @@ use std::time::Instant;
 use common::{
     CELL_INTERVAL, CELL_INTERVALS, CELL_POINT_PARAMETERS, CudaPoints, Random, Real, cases,
     cell_bounds, cell_model, cell_parameter_sets, cell_points, cell_steppers, cubic,
-    cuda_host_library, steppers, testdata,
+    cuda_host_library, driver_source, nvcc, nvrtc_driver, run, steppers, testdata,
 };
 use sbmlsim_c::{CudaSource, generate_cuda};
 
@@ -47,40 +47,11 @@ const MAX_STEPS: i32 = 100_000;
 /// The longest a compilation of a source to PTX may take (Review Focus 3 of the plan).
 const COMPILE_SECONDS: f64 = 120.0;
 
-/// nvcc, `$SBMLSIM_NVCC`.
-fn nvcc() -> PathBuf {
-    std::env::var_os("SBMLSIM_NVCC")
-        .expect("SBMLSIM_NVCC names nvcc: the tests of cuda_nvcc.rs need nvcc and a GPU")
-        .into()
-}
-
 /// The directory of the files of the tests.
 fn work_dir() -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cuda_nvcc");
     fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-/// A file of the directory of the tests in `tests/cuda`.
-fn driver_source(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/cuda")
-        .join(name)
-}
-
-/// Runs `command`, which must succeed: its standard output and its standard error.
-fn run(command: &mut Command) -> (String, String) {
-    let output = command
-        .output()
-        .unwrap_or_else(|e| panic!("{command:?}: {e}"));
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{command:?}: {}\n{stderr}\n{stdout}",
-        output.status
-    );
-    (stdout, stderr)
 }
 
 /// One run of the GPU at a time, so a measurement sees the GPU alone.
@@ -579,56 +550,6 @@ fn a_failing_point_does_not_touch_the_others_on_the_gpu() {
     }
 }
 
-/// The directories of `nvrtc.h` and of `libnvrtc`: under `$SBMLSIM_NVRTC_DIR` where it is set,
-/// else next to nvcc (the CUDA install of nvcc as named and as resolved), each install searched
-/// in `include` and `targets/<arch>-linux/include` for the header, in `lib64`, `lib`,
-/// `lib/<arch>-linux-gnu` and `targets/<arch>-linux/lib` for the library. A failure where they
-/// are not found, naming the directories searched: NVRTC is part of every CUDA toolkit.
-fn nvrtc_dirs() -> (PathBuf, PathBuf) {
-    let roots: Vec<PathBuf> = match std::env::var_os("SBMLSIM_NVRTC_DIR") {
-        Some(dir) => vec![dir.into()],
-        None => {
-            let nvcc = nvcc();
-            let resolved = fs::canonicalize(&nvcc).unwrap_or_else(|_| nvcc.clone());
-            [nvcc, resolved]
-                .iter()
-                .filter_map(|nvcc| Some(nvcc.parent()?.parent()?.to_path_buf()))
-                .collect()
-        }
-    };
-    let arch = std::env::consts::ARCH;
-    let mut searched = Vec::new();
-    for root in &roots {
-        let includes = [
-            root.join("include"),
-            root.join(format!("targets/{arch}-linux/include")),
-        ];
-        let libs = [
-            root.join("lib64"),
-            root.join("lib"),
-            root.join(format!("lib/{arch}-linux-gnu")),
-            root.join(format!("targets/{arch}-linux/lib")),
-        ];
-        let include = includes.iter().find(|d| d.join("nvrtc.h").is_file());
-        let lib = libs.iter().find(|d| d.join("libnvrtc.so").exists());
-        if let (Some(include), Some(lib)) = (include, lib) {
-            return (include.clone(), lib.clone());
-        }
-        searched.extend(
-            includes
-                .iter()
-                .chain(&libs)
-                .map(|d| d.display().to_string()),
-        );
-    }
-    panic!(
-        "no nvrtc.h with a libnvrtc.so in {}: set SBMLSIM_NVRTC_DIR to the CUDA install with \
-         include/nvrtc.h and lib64/libnvrtc.so (or lib, lib/<arch>-linux-gnu, \
-         targets/<arch>-linux)",
-        searched.join(", ")
-    );
-}
-
 /// The PTX of the source `file` compiled with NVRTC through the driver `driver` as C++17 for
 /// `compute_89` with `REAL` defined as `real`, without a line of log (no warning).
 fn nvrtc_ptx(driver: &Path, file: &Path, real: &str) -> Ptx {
@@ -644,24 +565,13 @@ fn nvrtc_ptx(driver: &Path, file: &Path, real: &str) -> Ptx {
     Ptx { path, seconds }
 }
 
-/// NVRTC (see [`nvrtc_dirs`]) compiles the sources in float and in double within 120 s without
-/// a warning, its PTX in float names no `.f64`, and its kernel of the cell model in
+/// NVRTC (see [`common::nvrtc_dirs`]) compiles the sources in float and in double within 120 s
+/// without a warning, its PTX in float names no `.f64`, and its kernel of the cell model in
 /// float matches the host build as the one of nvcc does (within 1e-5).
 #[test]
 #[ignore = "needs nvcc (SBMLSIM_NVCC) and a GPU, see the module"]
 fn nvrtc_compiles_the_source() {
-    let (include, lib) = nvrtc_dirs();
-    let driver = work_dir().join("nvrtc_compile");
-    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
-    run(Command::new(cc)
-        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
-        .arg(driver_source("nvrtc_compile.c"))
-        .arg(format!("-I{}", include.display()))
-        .arg(format!("-L{}", lib.display()))
-        .arg(format!("-Wl,-rpath,{}", lib.display()))
-        .arg("-lnvrtc")
-        .arg("-o")
-        .arg(&driver));
+    let driver = nvrtc_driver(&work_dir());
     for model in models() {
         let float = nvrtc_ptx(&driver, &model.file, "float");
         let double = nvrtc_ptx(&driver, &model.file, "double");

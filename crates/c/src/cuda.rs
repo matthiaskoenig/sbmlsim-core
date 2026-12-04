@@ -51,7 +51,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use sbmlsim_abi::ModelDescription;
-use sbmlsim_ir::optimize::{self, fold};
+use sbmlsim_ir::optimize::fold;
 use sbmlsim_ir::{Assignment, EntityKind, Expr, Model, Symbol, derive};
 
 use crate::emit::{self, Access, Body, Flavour, symbol_prefix};
@@ -61,18 +61,15 @@ use crate::{CError, SymbolicLu, min_degree_order};
 const RODAS3: &str = include_str!("../include/sbmlsim_rodas3.h");
 
 /// The floating type, the math and the qualifier of the functions of the source.
-const PRELUDE: &str = r#"#ifndef REAL
+const PRELUDE: &str = concat!(
+    r#"#ifndef REAL
 #define REAL double
 #endif
 #ifdef __CUDACC_RTC__
 /* NVRTC has no <math.h> and none of the builtins of GCC for these: the float of their bits */
-#ifndef INFINITY
-#define INFINITY __int_as_float(0x7f800000)
-#endif
-#ifndef NAN
-#define NAN __int_as_float(0x7fc00000)
-#endif
-#else
+"#,
+    emit::nvrtc_infinity_nan!(),
+    r#"#else
 #include <math.h>
 #endif
 /* every function of the source, unused ones without a warning of nvcc */
@@ -82,7 +79,8 @@ const PRELUDE: &str = r#"#ifndef REAL
 #define SBMLSIM_CUDA_FN [[maybe_unused]] static inline
 #endif
 
-"#;
+"#
+);
 
 /// The CUDA source of a model: its code, the names of its kernel and of its host function, the
 /// ids of the states and of the parameters of a point in the order of the arrays, the
@@ -191,22 +189,7 @@ pub fn generate_cuda_model(
         b.program(&plan.rhs, |b, k, e| b.store(&format!("out[{k}]"), e));
     });
     if let Some(dfdt) = &dfdt {
-        // the rules and their derivatives as lets, only those the derivatives of the rates read
-        let lets: Vec<Assignment> = model
-            .assignment_rules
-            .iter()
-            .cloned()
-            .chain(dfdt.rules.iter().map(|(j, d)| Assignment {
-                target: Symbol::Derivative(*j),
-                expr: d.clone(),
-            }))
-            .collect();
-        let outputs: Vec<Expr> = dfdt
-            .rates
-            .iter()
-            .map(|d| d.clone().unwrap_or(Expr::Number(0.0)))
-            .collect();
-        let program = optimize::program(&lets, &outputs, true, &mut 0);
+        let program = emit::dfdt_program(model, dfdt);
         functions.write(&mut code, &prefix, "dfdt", VECTORS, |b| {
             unused(b);
             b.program(&program, |b, k, e| b.store(&format!("out[{k}]"), e));

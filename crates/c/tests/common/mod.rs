@@ -6,8 +6,9 @@
 //! closed form (`uptake`), and the cases of the SBML Test Suite with events and with an algebraic
 //! rule; the steppers of the engine on a model (`steppers`, `cell_steppers`), the cell model as
 //! points of the CUDA target (`CELL_POINT_PARAMETERS`, `cell_points`), the model of a failing
-//! point (`cubic`), and the host build of the CUDA target with its points (`cuda_host_library`,
-//! `CudaPoints`, `cuda_step`).
+//! point (`cubic`), the host build of the CUDA target with its points (`cuda_host_library`,
+//! `CudaPoints`, `cuda_step`), and NVRTC for the tests on a GPU (`nvcc`, `nvrtc_dirs`,
+//! `nvrtc_driver`, `run`).
 //!
 //! The tests over `testdata/cases` need `uv run scripts/prepare_testsuite.py` and skip with a
 //! note when the directory is absent, unless `SBMLSIM_CORE_REQUIRE_CASES` is set (the jobs of
@@ -18,6 +19,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The cases with events: a delay (00071), priorities (00934), an event which assigns a
 /// compartment of a species of a concentration (01506).
@@ -705,4 +707,99 @@ pub fn cuda_step<R: Real>(
         step(t, h, y.as_ptr(), p.as_ptr(), y_new.as_mut_ptr(), rtol, atol)
     };
     (y_new, error)
+}
+
+/// nvcc, `$SBMLSIM_NVCC`: the tests on a GPU (ignored by default) fail without it.
+pub fn nvcc() -> PathBuf {
+    std::env::var_os("SBMLSIM_NVCC")
+        .expect("SBMLSIM_NVCC names nvcc: the tests on a GPU need nvcc, NVRTC and a GPU")
+        .into()
+}
+
+/// A file of the drivers of the tests on a GPU, `crates/c/tests/cuda`.
+pub fn driver_source(name: &str) -> PathBuf {
+    testdata().join("../crates/c/tests/cuda").join(name)
+}
+
+/// Runs `command`, which must succeed: its standard output and its standard error.
+pub fn run(command: &mut Command) -> (String, String) {
+    let output = command
+        .output()
+        .unwrap_or_else(|e| panic!("{command:?}: {e}"));
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}\n{stderr}\n{stdout}",
+        output.status
+    );
+    (stdout, stderr)
+}
+
+/// The directories of `nvrtc.h` and of `libnvrtc`: under `$SBMLSIM_NVRTC_DIR` where it is set,
+/// else next to nvcc (the CUDA install of nvcc as named and as resolved), each install searched
+/// in `include` and `targets/<arch>-linux/include` for the header, in `lib64`, `lib`,
+/// `lib/<arch>-linux-gnu` and `targets/<arch>-linux/lib` for the library. A failure where they
+/// are not found, naming the directories searched: NVRTC is part of every CUDA toolkit.
+pub fn nvrtc_dirs() -> (PathBuf, PathBuf) {
+    let roots: Vec<PathBuf> = match std::env::var_os("SBMLSIM_NVRTC_DIR") {
+        Some(dir) => vec![dir.into()],
+        None => {
+            let nvcc = nvcc();
+            let resolved = fs::canonicalize(&nvcc).unwrap_or_else(|_| nvcc.clone());
+            [nvcc, resolved]
+                .iter()
+                .filter_map(|nvcc| Some(nvcc.parent()?.parent()?.to_path_buf()))
+                .collect()
+        }
+    };
+    let arch = std::env::consts::ARCH;
+    let mut searched = Vec::new();
+    for root in &roots {
+        let includes = [
+            root.join("include"),
+            root.join(format!("targets/{arch}-linux/include")),
+        ];
+        let libs = [
+            root.join("lib64"),
+            root.join("lib"),
+            root.join(format!("lib/{arch}-linux-gnu")),
+            root.join(format!("targets/{arch}-linux/lib")),
+        ];
+        let include = includes.iter().find(|d| d.join("nvrtc.h").is_file());
+        let lib = libs.iter().find(|d| d.join("libnvrtc.so").exists());
+        if let (Some(include), Some(lib)) = (include, lib) {
+            return (include.clone(), lib.clone());
+        }
+        searched.extend(
+            includes
+                .iter()
+                .chain(&libs)
+                .map(|d| d.display().to_string()),
+        );
+    }
+    panic!(
+        "no nvrtc.h with a libnvrtc.so in {}: set SBMLSIM_NVRTC_DIR to the CUDA install with \
+         include/nvrtc.h and lib64/libnvrtc.so (or lib, lib/<arch>-linux-gnu, \
+         targets/<arch>-linux)",
+        searched.join(", ")
+    );
+}
+
+/// The driver `tests/cuda/nvrtc_compile.c` built in `dir` with the host C compiler (`$CC`, else
+/// `cc`) against the NVRTC of [`nvrtc_dirs`]: `<driver> <source> <ptx> [option...]`.
+pub fn nvrtc_driver(dir: &Path) -> PathBuf {
+    let (include, lib) = nvrtc_dirs();
+    let driver = dir.join("nvrtc_compile");
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+    run(Command::new(cc)
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+        .arg(driver_source("nvrtc_compile.c"))
+        .arg(format!("-I{}", include.display()))
+        .arg(format!("-L{}", lib.display()))
+        .arg(format!("-Wl,-rpath,{}", lib.display()))
+        .arg("-lnvrtc")
+        .arg("-o")
+        .arg(&driver));
+    driver
 }

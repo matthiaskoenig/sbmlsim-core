@@ -31,10 +31,10 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use sbmlsim_abi::{ModelDescription, ModelSizes};
-use sbmlsim_ir::derive::{self, JacobianIr};
+use sbmlsim_ir::derive::{self, JacobianIr, TimeDerivatives};
 use sbmlsim_ir::eval::{HALF_PI, QUOTIENT_HIGH, QUOTIENT_INVALID, QUOTIENT_LOW, is_boolean};
 use sbmlsim_ir::optimize::{self, Branches, Plan, Program, Statement};
-use sbmlsim_ir::{EntityKind, Event, Expr, Model, Op, SpeciesValue, Symbol};
+use sbmlsim_ir::{Assignment, EntityKind, Event, Expr, Model, Op, SpeciesValue, Symbol};
 
 use crate::CError;
 
@@ -116,6 +116,44 @@ pub(crate) fn prepare(model: &Model) -> Result<(Plan, ModelDescription, bool), C
     let independent_roots =
         sbmlsim_codegen::roots_independent_of_algebraic(model, &discontinuities, 0);
     Ok((plan, description, independent_roots))
+}
+
+/// `INFINITY` and `NAN` for NVRTC, which has neither `<math.h>` nor the builtins of GCC for them
+/// (`__builtin_huge_val`, `__builtin_nan`): the `float`s of their bits, which convert exactly
+/// to `double`, each defined only where nothing defined it before. A literal, for `concat!`.
+macro_rules! nvrtc_infinity_nan {
+    () => {
+        "#ifndef INFINITY
+#define INFINITY __int_as_float(0x7f800000)
+#endif
+#ifndef NAN
+#define NAN __int_as_float(0x7fc00000)
+#endif
+"
+    };
+}
+pub(crate) use nvrtc_infinity_nan;
+
+/// The program of the derivative of the rates in the time, `dfdt` of `model`: the assignment
+/// rules and their derivatives as lets, only those the derivatives of the rates read, and the
+/// derivative of every rate (zero where it does not depend on the time) as the outputs, with the
+/// common subexpressions.
+pub(crate) fn dfdt_program(model: &Model, dfdt: &TimeDerivatives) -> Program {
+    let lets: Vec<Assignment> = model
+        .assignment_rules
+        .iter()
+        .cloned()
+        .chain(dfdt.rules.iter().map(|(j, d)| Assignment {
+            target: Symbol::Derivative(*j),
+            expr: d.clone(),
+        }))
+        .collect();
+    let outputs: Vec<Expr> = dfdt
+        .rates
+        .iter()
+        .map(|d| d.clone().unwrap_or(Expr::Number(0.0)))
+        .collect();
+    optimize::program(&lets, &outputs, true, &mut 0)
 }
 
 /// The prefix of the C functions of the model of the id `id`: `sbmlsim_model_<id>_`, every

@@ -7,14 +7,15 @@
 
 mod common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use common::{
     ALGEBRAIC_CASES, Accumulators, Case, EVENT_CASES, MATH, Random, blow_up, cases, cell_model,
     cell_parameter_sets, cell_steppers, driven_against_steppers, driven_models, linear,
-    path_integral, uptake, with_event,
+    nvrtc_driver, path_integral, run, testdata, uptake, with_event,
 };
 use sbmlsim_c::{
     BuildOptions, CError, CONTROL, CONTROL_DONE, CONTROL_FAILED, CONTROL_H, CONTROL_T, COUNTS,
@@ -329,9 +330,16 @@ fn step_size_underflow_flags_failed() {
     assert_eq!(points, before);
 }
 
-/// Compiles `code` with the C compiler of the build, strictly C99 and without a warning, with
-/// the include directory `include` when given.
-fn compile_strictly(code: &str, include: Option<&Path>) {
+/// Compiles `code`, the source of `name`, with the C compiler of the build, strictly C99 and
+/// without a warning, with the include directory `include` when given.
+fn compile_strictly(name: &str, code: &str, include: Option<&Path>) {
+    if let Err(error) = try_compile_strictly(name, code, include) {
+        panic!("{error}");
+    }
+}
+
+/// [`compile_strictly`], the failure as an error: the name and the diagnostics.
+fn try_compile_strictly(name: &str, code: &str, include: Option<&Path>) -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("qfunction.c");
     std::fs::write(&file, code).unwrap();
@@ -350,11 +358,14 @@ fn compile_strictly(code: &str, include: Option<&Path>) {
         command.arg("-I").arg(include);
     }
     let output = command.arg(&file).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ))
+    }
 }
 
 /// The source of a model with and without a rate of the time compiles without a warning with
@@ -368,7 +379,7 @@ fn sources_compile_without_warnings() {
         generate_qfunction(&blow_up()).unwrap(),
     ];
     for q in &sources {
-        compile_strictly(&q.host_code(), None);
+        compile_strictly(&q.function, &q.host_code(), None);
     }
     let Some(include) = std::env::var_os("SBMLSIM_LIBCEED_INCLUDE") else {
         eprintln!(
@@ -383,7 +394,7 @@ fn sources_compile_without_warnings() {
         include.display()
     );
     for q in &sources {
-        compile_strictly(&q.code, Some(include));
+        compile_strictly(&q.function, &q.code, Some(include));
     }
 }
 
@@ -453,9 +464,71 @@ fn harness_refuses_what_does_not_fit() {
     assert_eq!(points, Points::new(&q, &[1.0, 1.0], &[1.0, -1.0]).unwrap());
 }
 
+/// The QFunctions of the models of the suite the target accepts, by the number of their case,
+/// sorted (none, with a note, where the cases are absent). A refusal other than
+/// [`CError::Unsupported`] fails.
+fn suite_qfunctions() -> Vec<(String, QSource)> {
+    let Some(cases) = cases() else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&cases)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|d| d.join("model.xml").is_file())
+        .collect();
+    dirs.sort();
+    let mut sources = Vec::new();
+    for dir in dirs {
+        let case = dir.file_name().unwrap().to_string_lossy().into_owned();
+        match generate_qfunction(&Case::read(&dir).sbml) {
+            Ok(q) => sources.push((case, q)),
+            Err(CError::Unsupported { .. }) => {}
+            Err(e) => panic!("{case}: {e}"),
+        }
+    }
+    sources
+}
+
+/// The source of the cell model and of every model of the suite the target accepts compiles
+/// strictly without a warning ([`compile_strictly`], the definitions of libCEED of
+/// `host_code`): no function writes a local it does not read. The compilations run on up to 8
+/// threads.
+#[test]
+fn suite_sources_compile_without_warnings() {
+    let mut sources = vec![(
+        "cell".to_string(),
+        generate_qfunction(&cell_model()).unwrap(),
+    )];
+    sources.extend(suite_qfunctions());
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some((name, q)) = sources.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(error) = try_compile_strictly(name, &q.host_code(), None) {
+                        failures.lock().unwrap().push(error);
+                    }
+                }
+            });
+        }
+    });
+    let mut failures = failures.into_inner().unwrap();
+    failures.sort();
+    assert!(
+        failures.is_empty(),
+        "{} of {} sources do not compile without a warning:\n{}",
+        failures.len(),
+        sources.len(),
+        failures.join("\n")
+    );
+}
+
 /// What a JIT backend of libCEED gives the source of a QFunction, after `cuda-jit.h`: its
-/// macros, the types, and the math functions of the device as functions, but no `<math.h>`
-/// (the source guards it, libCEED's loader drops it), so neither `INFINITY` nor `NAN`.
+/// macros, the types, and the math functions of the device (with `__int_as_float`, the bits of
+/// an `int` as a `float`) as functions, but no `<math.h>` (the source guards it, libCEED's loader
+/// drops it), so neither `INFINITY` nor `NAN`.
 const JIT_PASS: &str = r#"#define __device__
 #define CEED_QFUNCTION(name) inline __device__ int name
 #define CEED_QFUNCTION_HELPER inline __device__
@@ -477,6 +550,7 @@ double fmod(double, double); double hypot(double, double); double copysign(doubl
 bool isfinite(double);
 bool isnan(double);
 bool isinf(double);
+float __int_as_float(int);
 "#;
 
 /// The source of a model as a JIT backend compiles it: C++17 (as NVRTC and HIPRTC read it)
@@ -521,6 +595,112 @@ fn sources_compile_in_the_jit_pass() {
             "{name}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+}
+
+/// The kernel of the reference CUDA backend of libCEED (v1.1.2,
+/// `backends/cuda-ref/ceed-cuda-ref-qfunction-load.cpp`) for the QFunction of `q` in the file
+/// `path`, after the preamble of its compilation (`ceed-cuda-compile.cpp`): `cuda-jit.h`, the
+/// helpers of the reference QFunction, the source of the QFunction as an include and the
+/// kernel, which copies the fields of a point in and out around a call of the QFunction.
+fn libceed_cuda_ref_kernel(q: &QSource, path: &Path) -> String {
+    let n = q.state_ids.len();
+    let inputs = [n, q.parameter_ids.len(), CONTROL, COUNTS];
+    let outputs = [n, CONTROL, COUNTS];
+    let function = &q.function;
+    let mut code = format!(
+        "#include <ceed/jit-source/cuda/cuda-jit.h>\n\n\
+         // QFunction source\n\
+         #include <ceed/jit-source/cuda/cuda-ref-qfunction.h>\n\n\
+         // User QFunction source\n\
+         #include \"{}\"\n\n\
+         extern \"C\" __global__ void CeedKernelCudaRefQFunction_{function}(void *ctx, CeedInt Q, \
+         Fields_Cuda fields) {{\n",
+        path.display()
+    );
+    for (kind, sizes) in [("input", &inputs[..]), ("output", &outputs[..])] {
+        let constness = if kind == "input" { "const " } else { "" };
+        for (i, size) in sizes.iter().enumerate() {
+            code += &format!("  const CeedInt size_{kind}_{i} = {size};\n");
+            code += &format!("  CeedScalar {kind}_{i}[size_{kind}_{i}];\n");
+        }
+        code += &format!("  {constness}CeedScalar *{kind}s[{}];\n", sizes.len());
+        for i in 0..sizes.len() {
+            code += &format!("  {kind}s[{i}] = {kind}_{i};\n");
+        }
+    }
+    code += "  for (CeedInt q = blockIdx.x * blockDim.x + threadIdx.x; q < Q; \
+             q += blockDim.x * gridDim.x) {\n";
+    for i in 0..inputs.len() {
+        code += &format!("    readQuads<size_input_{i}>(q, Q, fields.inputs[{i}], input_{i});\n");
+    }
+    code += &format!("    {function}(ctx, 1, inputs, outputs);\n");
+    for i in 0..outputs.len() {
+        code +=
+            &format!("    writeQuads<size_output_{i}>(q, Q, output_{i}, fields.outputs[{i}]);\n");
+    }
+    code += "  }\n}\n";
+    code
+}
+
+/// The sources of the cell model, of a model whose rates depend on the time (`linear`) and of
+/// the case 00898 (a rate of the time through assignment rules) compile with NVRTC as the CUDA
+/// backends of libCEED compile them ([`libceed_cuda_ref_kernel`], the options of
+/// `CeedJitGetOpts_Cuda` with the virtual architecture `compute_89` for the PTX of the driver
+/// in place of `sm_89`), with the headers of libCEED under `SBMLSIM_LIBCEED_INCLUDE`, and
+/// without a line of log (no warning). Ignored: it needs NVRTC ([`common::nvrtc_dirs`], next to
+/// `SBMLSIM_NVCC` or under `SBMLSIM_NVRTC_DIR`) and fails without NVRTC, libCEED's headers or
+/// the case:
+///
+/// ```text
+/// SBMLSIM_NVCC=/usr/bin/nvcc SBMLSIM_LIBCEED_INCLUDE=<libCEED>/include \
+///     cargo test -p sbmlsim-c --test qfunction -- --ignored
+/// ```
+#[test]
+#[ignore = "needs NVRTC (SBMLSIM_NVCC) and libCEED's headers (SBMLSIM_LIBCEED_INCLUDE)"]
+fn sources_compile_with_nvrtc_in_libceeds_jit() {
+    let include = PathBuf::from(
+        std::env::var_os("SBMLSIM_LIBCEED_INCLUDE")
+            .expect("SBMLSIM_LIBCEED_INCLUDE names the include directory of libCEED"),
+    );
+    assert!(
+        include.join("ceed/jit-source/cuda/cuda-jit.h").is_file(),
+        "no ceed/jit-source/cuda/cuda-jit.h in {}",
+        include.display()
+    );
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("qfunction_nvrtc");
+    std::fs::create_dir_all(&dir).unwrap();
+    let driver = nvrtc_driver(&dir);
+    let case = testdata().join("cases/00898");
+    assert!(
+        case.join("model.xml").is_file(),
+        "{} is absent: run `uv run scripts/prepare_testsuite.py`",
+        case.display()
+    );
+    for (name, sbml) in [
+        ("cell", cell_model()),
+        ("linear", linear()),
+        ("00898", Case::read(&case).sbml),
+    ] {
+        let q = generate_qfunction(&sbml).unwrap();
+        let source = dir.join(format!("{name}.h"));
+        std::fs::write(&source, &q.code).unwrap();
+        let kernel = dir.join(format!("{name}.cu"));
+        std::fs::write(&kernel, libceed_cuda_ref_kernel(&q, &source)).unwrap();
+        let (_, log) = run(Command::new(&driver)
+            .arg(&kernel)
+            .arg(kernel.with_extension("ptx"))
+            .args([
+                "-default-device",
+                "-arch=compute_89",
+                "-Dint32_t=int",
+                "-DCEED_RUNNING_JIT_PASS=1",
+            ])
+            .arg(format!("-I{}", include.display())));
+        assert!(log.trim().is_empty(), "{name}: {log}");
+        let ptx = std::fs::read_to_string(kernel.with_extension("ptx")).unwrap();
+        let entry = format!(".entry CeedKernelCudaRefQFunction_{}(", q.function);
+        assert!(ptx.contains(&entry), "{name}: no {entry}");
     }
 }
 
