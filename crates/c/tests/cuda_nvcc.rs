@@ -4,9 +4,10 @@
 //! double and in float, the PTX of float without an f64 instruction; on the GPU the kernel of
 //! the cell model, 1e4 points of its 50 parameter sets over the hour of the host tests, matches
 //! the host build of the same source (`common::CudaPoints`) to 1e-12 relative in double and to
-//! 1e-5 in float, and a failing point leaves the others bit for bit as they are; where
-//! `libnvrtc` lies next to nvcc, NVRTC compiles the sources in float and in double without a
-//! warning, and its PTX of the cell model in float runs as the one of nvcc does. A measurement
+//! 1e-5 in float, and a failing point leaves the others bit for bit as they are; NVRTC (`nvrtc.h`
+//! and `libnvrtc` next to nvcc, or under `SBMLSIM_NVRTC_DIR`) compiles the sources in float and
+//! in double without a warning, and its PTX of the cell model in float runs as the one of nvcc
+//! does. A measurement
 //! (`time_per_interval_at_a_million_points`) gives the time per interval of 5 s of the cell
 //! model at 1e6 points in float.
 //!
@@ -289,6 +290,16 @@ fn fill<'a, T: Copy>(values: &mut [T], bytes: &'a [u8]) -> &'a [u8] {
     &bytes[size..]
 }
 
+/// A file of the tests removed when this is dropped, also where a test fails before.
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        // the file may not exist: the driver failed before it wrote it
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 /// The seconds of a run of the kernel: the JIT compilation of its PTX, and per interval the
 /// wall time of the kernel and the points at a status other than 0 after it.
 struct GpuRun {
@@ -350,7 +361,8 @@ fn run_on_gpu<R: Real>(
     bytes.extend_from_slice(bytes_of(&points.steps));
     let stem = work_dir().join(format!("{}_{}", file_name(name), R::C));
     let (input, output) = (stem.with_extension("in"), stem.with_extension("out"));
-    fs::write(&input, &bytes).unwrap();
+    let (input, output) = (Removed(input), Removed(output));
+    fs::write(&input.0, &bytes).unwrap();
     drop(bytes);
 
     let (stdout, _) = {
@@ -358,8 +370,8 @@ fn run_on_gpu<R: Real>(
         run(Command::new(driver)
             .arg(ptx)
             .arg(kernel)
-            .arg(&input)
-            .arg(&output)
+            .arg(&input.0)
+            .arg(&output.0)
             .args([
                 format!("{t0:e}"),
                 format!("{interval:e}"),
@@ -369,9 +381,9 @@ fn run_on_gpu<R: Real>(
                 max_steps.to_string(),
             ]))
     };
-    let written = fs::read(&output).unwrap();
-    fs::remove_file(&input).unwrap();
-    fs::remove_file(&output).unwrap();
+    drop(input);
+    let written = fs::read(&output.0).unwrap();
+    drop(output);
     let expected = header(n_states, n_parameters);
     assert_eq!(written[..expected.len()], expected[..], "{name}");
     let rest = &written[expected.len()..];
@@ -404,6 +416,7 @@ fn run_on_gpu<R: Real>(
                 run.seconds.push(seconds.parse().unwrap());
                 run.failed.push(failed.parse().unwrap());
             }
+            [] => {}
             _ => panic!("{name}: {line}"),
         }
     }
@@ -414,14 +427,16 @@ fn run_on_gpu<R: Real>(
 /// The cell model of `source` in `R` from the PTX `ptx`: 1e4 points of its 50 parameter sets on
 /// the GPU and the 50 on the host (`<prefix>rodas3_host` of the same source), over the hour of
 /// the host tests at `rtol` and `atol`. Every point is at status 0 after every interval, the
-/// copies of a parameter set on the GPU end bit for bit equal; gives the largest relative
-/// difference of a state of the GPU to the host, `|a - b| / max(|b|, atol)`.
+/// copies of a parameter set on the GPU end bit for bit equal, and every state of the GPU is
+/// within `bound` of the host relative to the state of the host, both as `|a - b| / |b|` (where
+/// `b` is not 0, `a = b` where it is) and as `|a - b| / max(|b|, atol)`.
 fn gpu_against_host<R: Real>(
     source: &CudaSource,
     ptx: &Path,
     name: &str,
     (rtol, atol): (f64, f64),
-) -> f64 {
+    bound: f64,
+) {
     let (states, parameters) = cell_points(&cell_steppers(&cell_parameter_sets()));
     let sets = states.len() / source.state_ids.len();
     let library = cuda_host_library::<R>(source);
@@ -467,6 +482,8 @@ fn gpu_against_host<R: Real>(
             }
             if b != 0.0 {
                 worst_relative = worst_relative.max((a - b).abs() / b.abs());
+            } else {
+                assert_eq!(*a, 0.0, "{name}: point {i}, {}", ids[s]);
             }
         }
         if gpu.steps[2 * i..2 * i + 2] != host.steps[2 * j..2 * j + 2] {
@@ -489,22 +506,27 @@ fn gpu_against_host<R: Real>(
         per_point(&host.steps, 1),
         run.mean(0..CELL_INTERVALS)
     );
-    worst.0
+    assert!(
+        worst.0 <= bound && worst_relative <= bound,
+        "{name}: {:e} ({}) and {worst_relative:e} relative to |b|, above {bound:e}",
+        worst.0,
+        worst.1
+    );
 }
 
 /// The kernel of the cell model on the GPU matches the host build of the same source over the
 /// hour of the host tests: within 1e-12 relative in double at 1e-6 and 1e-9, within 1e-5 in
-/// float at 1e-4 and 1e-7 (nvcc contracts into fused multiply adds and has its own math
-/// functions, so they are not bit for bit equal).
+/// float at 1e-4 and 1e-7, each bound both relative to the state of the host, `|a - b| / |b|`,
+/// and relative to it floored at the absolute tolerance, `|a - b| / max(|b|, atol)` (nvcc
+/// contracts into fused multiply adds and has its own math functions, so they are not bit for
+/// bit equal).
 #[test]
 #[ignore = "needs nvcc (SBMLSIM_NVCC) and a GPU, see the module"]
 fn gpu_matches_the_host_build() {
     let cell = &models()[0];
-    let double =
-        gpu_against_host::<f64>(&cell.source, &cell.double.path, "nvcc double", (1e-6, 1e-9));
-    let float = gpu_against_host::<f32>(&cell.source, &cell.float.path, "nvcc float", (1e-4, 1e-7));
-    assert!(double <= 1e-12, "{double:e}");
-    assert!(float <= 1e-5, "{float:e}");
+    let (source, double, float) = (&cell.source, &cell.double.path, &cell.float.path);
+    gpu_against_host::<f64>(source, double, "nvcc double", (1e-6, 1e-9), 1e-12);
+    gpu_against_host::<f32>(source, float, "nvcc float", (1e-4, 1e-7), 1e-5);
 }
 
 /// A point whose integration fails on the GPU (`cubic` with `a = 5`, which grows without bound
@@ -557,31 +579,54 @@ fn a_failing_point_does_not_touch_the_others_on_the_gpu() {
     }
 }
 
-/// The directories of `nvrtc.h` and of `libnvrtc` next to nvcc (the CUDA install of nvcc as
-/// named and as resolved: `include` or `targets/<arch>-linux/include`, and `lib64`, `lib`,
-/// `lib/<arch>-linux-gnu` or `targets/<arch>-linux/lib`), `None` where they are not found.
-fn nvrtc_dirs() -> Option<(PathBuf, PathBuf)> {
-    let nvcc = nvcc();
-    let resolved = fs::canonicalize(&nvcc).unwrap_or_else(|_| nvcc.clone());
+/// The directories of `nvrtc.h` and of `libnvrtc`: under `$SBMLSIM_NVRTC_DIR` where it is set,
+/// else next to nvcc (the CUDA install of nvcc as named and as resolved), each install searched
+/// in `include` and `targets/<arch>-linux/include` for the header, in `lib64`, `lib`,
+/// `lib/<arch>-linux-gnu` and `targets/<arch>-linux/lib` for the library. A failure where they
+/// are not found, naming the directories searched: NVRTC is part of every CUDA toolkit.
+fn nvrtc_dirs() -> (PathBuf, PathBuf) {
+    let roots: Vec<PathBuf> = match std::env::var_os("SBMLSIM_NVRTC_DIR") {
+        Some(dir) => vec![dir.into()],
+        None => {
+            let nvcc = nvcc();
+            let resolved = fs::canonicalize(&nvcc).unwrap_or_else(|_| nvcc.clone());
+            [nvcc, resolved]
+                .iter()
+                .filter_map(|nvcc| Some(nvcc.parent()?.parent()?.to_path_buf()))
+                .collect()
+        }
+    };
     let arch = std::env::consts::ARCH;
-    [nvcc, resolved].iter().find_map(|nvcc| {
-        let root = nvcc.parent()?.parent()?;
-        let include = [
+    let mut searched = Vec::new();
+    for root in &roots {
+        let includes = [
             root.join("include"),
             root.join(format!("targets/{arch}-linux/include")),
-        ]
-        .into_iter()
-        .find(|dir| dir.join("nvrtc.h").is_file())?;
-        let lib = [
+        ];
+        let libs = [
             root.join("lib64"),
             root.join("lib"),
             root.join(format!("lib/{arch}-linux-gnu")),
             root.join(format!("targets/{arch}-linux/lib")),
-        ]
-        .into_iter()
-        .find(|dir| dir.join("libnvrtc.so").exists())?;
-        Some((include, lib))
-    })
+        ];
+        let include = includes.iter().find(|d| d.join("nvrtc.h").is_file());
+        let lib = libs.iter().find(|d| d.join("libnvrtc.so").exists());
+        if let (Some(include), Some(lib)) = (include, lib) {
+            return (include.clone(), lib.clone());
+        }
+        searched.extend(
+            includes
+                .iter()
+                .chain(&libs)
+                .map(|d| d.display().to_string()),
+        );
+    }
+    panic!(
+        "no nvrtc.h with a libnvrtc.so in {}: set SBMLSIM_NVRTC_DIR to the CUDA install with \
+         include/nvrtc.h and lib64/libnvrtc.so (or lib, lib/<arch>-linux-gnu, \
+         targets/<arch>-linux)",
+        searched.join(", ")
+    );
 }
 
 /// The PTX of the source `file` compiled with NVRTC through the driver `driver` as C++17 for
@@ -599,16 +644,13 @@ fn nvrtc_ptx(driver: &Path, file: &Path, real: &str) -> Ptx {
     Ptx { path, seconds }
 }
 
-/// Where `libnvrtc` lies next to nvcc: NVRTC compiles the sources in float and in double within
-/// 120 s without a warning, its PTX in float names no `.f64`, and its kernel of the cell model in
+/// NVRTC (see [`nvrtc_dirs`]) compiles the sources in float and in double within 120 s without
+/// a warning, its PTX in float names no `.f64`, and its kernel of the cell model in
 /// float matches the host build as the one of nvcc does (within 1e-5).
 #[test]
 #[ignore = "needs nvcc (SBMLSIM_NVCC) and a GPU, see the module"]
 fn nvrtc_compiles_the_source() {
-    let Some((include, lib)) = nvrtc_dirs() else {
-        eprintln!("note: no libnvrtc next to {}; skipped", nvcc().display());
-        return;
-    };
+    let (include, lib) = nvrtc_dirs();
     let driver = work_dir().join("nvrtc_compile");
     let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
     run(Command::new(cc)
@@ -640,9 +682,8 @@ fn nvrtc_compiles_the_source() {
         }
         assert_eq!(f64_lines(&float.path), 0, "{}", model.name);
         if model.name == "cell" {
-            let worst =
-                gpu_against_host::<f32>(&model.source, &float.path, "nvrtc float", (1e-4, 1e-7));
-            assert!(worst <= 1e-5, "{worst:e}");
+            let (source, ptx) = (&model.source, &float.path);
+            gpu_against_host::<f32>(source, ptx, "nvrtc float", (1e-4, 1e-7), 1e-5);
         }
     }
 }

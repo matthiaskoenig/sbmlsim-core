@@ -21,12 +21,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <vector>
 
 #ifndef REAL
 #define REAL double
 #endif
 
+/* A failure exits with 1; the exit of the process releases the context, its module and its
+   device memory. */
 static void check(CUresult result, const char *what) {
     if (result != CUDA_SUCCESS) {
         const char *name = nullptr;
@@ -189,6 +192,9 @@ int main(int argc, char **argv) {
     download(points.y, y);
     download(points.h, h);
     download(points.steps, steps);
+    for (CUdeviceptr buffer : {y, p, h, status, steps}) check(cuMemFree(buffer), "cuMemFree");
+    check(cuModuleUnload(module), "cuModuleUnload");
+    check(cuDevicePrimaryCtxRelease(device), "cuDevicePrimaryCtxRelease");
     write_points(out, points);
     return 0;
 }

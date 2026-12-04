@@ -59,6 +59,11 @@ int main(int argc, char **argv) {
     check(compiled, "nvrtcCompileProgram");
     size_t ptx_size = 0;
     check(nvrtcGetPTXSize(program, &ptx_size), "nvrtcGetPTXSize");
+    /* the size counts the terminating 0: a PTX of no character is a failure of NVRTC */
+    if (ptx_size <= 1) {
+        fprintf(stderr, "NVRTC gave no PTX\n");
+        return 1;
+    }
     char *ptx = malloc(ptx_size);
     if (!ptx) {
         fprintf(stderr, "out of memory\n");
