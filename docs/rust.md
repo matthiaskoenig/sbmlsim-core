@@ -323,21 +323,21 @@ unsafe {
 
 Refused (`CError::Unsupported`, naming the feature): events, delays, algebraic rules, a model without states, a model without an analytic Jacobian, and a model whose rates depend on the time through an operator without a derivative; the engine (a `Stepper` per point) integrates those.
 
-A point holds `N + P + 1` values of `REAL` and 3 `int`s on the device (`P` the parameters of a point), 56 bytes in float for the cell model of `testdata/models` (7 states, the point parameters `pattern`, `protein_ext` and `position`), and 124 MB for a million points of a model of 27 states without point parameters. A thread also holds the work arrays of its point in local memory: the slots of the LU (`a[LU_NNZ]`) and about 8 arrays of `N` values (the state, the candidate, the rates, the four stages and the derivative in the time), with the parameters and constants of the point, about `(LU_NNZ + 8 N) sizeof(REAL)` bytes, 30 KB in double for 300 states and 1330 slots of the LU. The driver reserves that local memory for every thread the GPU can hold resident at once (the SMs times their threads, not the points), about 5.9 GB at 30 KB a thread for the 128 SMs of 1536 threads of an RTX 4090, so the work arrays of a large model in double weigh more than its points. On that cell model, 50 parameter sets over 720 intervals of 5 s (one hour) are within `1.24e-6` (double, 1e-6 and 1e-9) and `9.4e-5` (float, 1e-4 and 1e-7) of a stepper at 1e-12 and 1e-14, relative to `max(|y|, atol / rtol)`, with 836.9 and 738.7 accepted and no rejected step attempts per point in the hour. On an RTX 4090 (CUDA 12.0) the kernel gives the states of the host build of the same source within `2.7e-15` in double and `1.4e-6` in float, by the same steps (not to the bit: nvcc contracts into fused multiply adds by default, the host build does not), and the same point copied 200 times ends with the same bits. nvcc and NVRTC compile a source to PTX in about a second (in double and in float alike); the driver compiles the PTX for the GPU at its first load (2.15 s for a model of 27 states) and caches it (`~/.nv/ComputeCache`):
+A point holds `N + P + 1` values of `REAL` and 3 `int`s on the device (`P` the parameters of a point), 56 bytes in float for the cell model of `testdata/models` (7 states, the point parameters `pattern`, `protein_ext` and `position`), and 124 MB for a million points of a model of 27 states without point parameters. A thread also holds the work arrays of its point in local memory: the slots of the LU (`a[LU_NNZ]`) and about 8 arrays of `N` values (the state, the candidate, the rates, the four stages and the derivative in the time), with the parameters and constants of the point, about `(LU_NNZ + 8 N) sizeof(REAL)` bytes, 30 KB in double for 300 states and 1330 slots of the LU. The driver reserves that local memory for every thread the GPU can hold resident at once (the SMs times their threads, not the points), about 5.9 GB at 30 KB a thread for the 128 SMs of 1536 threads of an RTX 4090, so the work arrays of a large model in double weigh more than its points. On that cell model, 50 parameter sets over 720 intervals of 5 s (one hour) are within `1.24e-6` (double, 1e-6 and 1e-9) and `9.4e-5` (float, 1e-4 and 1e-7) of a stepper at 1e-12 and 1e-14, relative to `max(|y|, atol / rtol)`, with 836.9 and 738.7 accepted and no rejected step attempts per point in the hour. On an RTX 4090 (CUDA 12.0) the kernel gives the states of the host build of the same source within `3.5e-15` in double and `6.6e-7` in float, by the same steps (not to the bit: nvcc contracts into fused multiply adds by default, the host build does not), and the same point copied 200 times ends with the same bits. nvcc and NVRTC compile a source to PTX in about a second (in double and in float alike); the driver compiles the PTX for the GPU at its first load (2.15 s for a model of 27 states) and caches it (`~/.nv/ComputeCache`):
 
 | model | states | Jacobian nnz | LU slots | source | nvcc -ptx | NVRTC |
 |---|---:|---:|---:|---:|---:|---:|
-| cell of `testdata/models` | 7 | 18 | 20 | 23 KiB | 0.40 s | 0.20 s |
-| `stepper/droplets_iri_liver` of `testdata` | 31 | 145 | 175 | 64 KiB | 0.86 s | 0.67 s |
-| `Hepatic_glucose_3` of sbmlutils (through `SBMLSIM_CUDA_SBML`) | 27 | 112 | 132 | 63 KiB | 0.85 s | 0.67 s |
-| case 01563 of the SBML Test Suite | 104 | 52 | 156 | 31 KiB | 1.00 s | 0.80 s |
+| cell of `testdata/models` | 7 | 18 | 20 | 25 KiB | 0.41 s | 0.21 s |
+| `stepper/droplets_iri_liver` of `testdata` | 31 | 145 | 175 | 66 KiB | 0.87 s | 0.67 s |
+| `Hepatic_glucose_3` of sbmlutils (through `SBMLSIM_CUDA_SBML`) | 27 | 112 | 132 | 66 KiB | 0.86 s | 0.67 s |
+| case 01563 of the SBML Test Suite | 104 | 52 | 156 | 32 KiB | 0.98 s | 0.80 s |
 
 A million points in float at 1e-4 and 1e-7 over 720 intervals on the RTX 4090 (`time_per_interval_at_a_million_points`): the cell model in intervals of 5 s with its 50 parameter sets repeated, `Hepatic_glucose_3` in intervals of 5 time units of the model with its states perturbed by up to 10% per point:
 
 | model | first interval | mean of intervals 2-12 | mean of intervals 2-720 | step attempts per point and interval |
 |---|---:|---:|---:|---:|
-| cell (7 states) | 6.5e-4 s | 1.0e-4 s | 6.1e-5 s | 1.03 |
-| `Hepatic_glucose_3` (27 states) | 8.5e-2 s | 3.3e-3 s | 1.19e-3 s | 1.12 |
+| cell (7 states) | 8.3e-4 s | 1.0e-4 s | 5.9e-5 s | 1.03 |
+| `Hepatic_glucose_3` (27 states) | 8.5e-2 s | 3.3e-3 s | 1.20e-3 s | 1.12 |
 
 The time of an interval grows with the step attempts a point takes in it: a point close to a steady state takes one, the first interval of a point without a step takes several.
 
