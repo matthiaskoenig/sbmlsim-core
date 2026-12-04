@@ -18,7 +18,7 @@ use std::sync::{Mutex, OnceLock};
 use common::{
     ALGEBRAIC_CASES, CELL_INTERVALS, CELL_POINT_PARAMETERS, Case, CudaPoints, EVENT_CASES, MATH,
     Real, blow_up, cases, cell_bounds, cell_model, cell_parameter_sets, cell_points, cell_steppers,
-    cubic, cuda_host_library, cuda_step, cxx, linear, uptake, with_event,
+    cubic, cuda_host_library, cuda_host_library_of, cuda_step, cxx, linear, uptake, with_event,
 };
 use sbmlsim_c::{CError, CudaSource, Library, generate_cuda, symbol_prefix};
 
@@ -315,6 +315,110 @@ fn source_compiles_on_the_host_without_warnings() {
     }
 }
 
+/// The sources of two models of other sizes, one with rates of the time (`linear`, 2 states)
+/// and one without (`decay`, 1 state and a point parameter), are one translation unit in either
+/// order: it compiles strictly in double and in float, and the loop of each model integrates
+/// that model to its closed form, with its own integrator.
+#[test]
+fn two_models_share_a_translation_unit() {
+    let linear = generate_cuda(&linear(), &[]).unwrap();
+    let decay = generate_cuda(&decay(), &["V".to_string()]).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, first, second) in [
+        ("linear_decay", &linear, &decay),
+        ("decay_linear", &decay, &linear),
+    ] {
+        let code = format!("{}{}", first.code, second.code);
+        for real in ["double", "float"] {
+            compile_strictly(name, &code, real, dir.path());
+        }
+        let library = cuda_host_library_of::<f64>(&code);
+
+        let mut points = CudaPoints::<f64>::new(&linear, &[1.0, 2.0], &[]);
+        points.advance(&library, &linear, (0.0, 1.0), (1e-8, 1e-12), 100_000);
+        assert_eq!(points.status, [0], "{name}");
+        let exact = [
+            (-1.0f64).exp(),
+            (1.0f64.cos() + 1.0f64.sin()) / 2.0 + 1.5 * (-1.0f64).exp(),
+        ];
+        for (a, b) in points.state(0).iter().zip(&exact) {
+            assert!(
+                (a - b).abs() < 1e-6 * b.abs(),
+                "{name}: linear {a} against {b}"
+            );
+        }
+
+        let volumes = [1.0, 0.5];
+        let mut points = CudaPoints::<f64>::new(&decay, &[1.0; 2], &volumes);
+        points.advance(&library, &decay, (0.0, 2.0), (1e-8, 1e-12), 100_000);
+        assert_eq!(points.status, [0, 0], "{name}");
+        for (i, v) in volumes.iter().enumerate() {
+            let exact = (-0.7 * 2.0 / (v * v)).exp();
+            let error = (points.y[i] - exact).abs() / exact;
+            assert!(
+                error < 1e-6,
+                "{name}: decay at V = {v}: {} against {exact}",
+                points.y[i]
+            );
+        }
+    }
+}
+
+/// The CUDA source of every model of the SBML Test Suite the target accepts (refused only as
+/// `Unsupported`), without point parameters: every literal cast to `REAL`, and the syntax
+/// strictly without a warning ([`try_compile_strictly`]) in double and in float. The
+/// compilations run on up to 8 threads.
+#[test]
+fn suite_cuda_sources_compile_without_warnings() {
+    let Some(cases) = cases() else { return };
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&cases)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|d| d.join("model.xml").is_file())
+        .collect();
+    dirs.sort();
+    let mut sources = Vec::new();
+    for dir in dirs {
+        let case = dir.file_name().unwrap().to_string_lossy().into_owned();
+        match generate_cuda(&Case::read(&dir).sbml, &[]) {
+            Ok(source) => sources.push((case, source)),
+            Err(CError::Unsupported { .. }) => {}
+            Err(e) => panic!("{case}: {e}"),
+        }
+    }
+    assert!(!sources.is_empty());
+    let work = tempfile::tempdir().unwrap();
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some((case, source)) = sources.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let checked = check_real_literals(case, &source.code).and_then(|_| {
+                        ["double", "float"].iter().try_for_each(|real| {
+                            try_compile_strictly(case, &source.code, real, work.path(), true)
+                        })
+                    });
+                    if let Err(error) = checked {
+                        failures.lock().unwrap().push(error);
+                    }
+                }
+            });
+        }
+    });
+    let mut failures = failures.into_inner().unwrap();
+    failures.sort();
+    eprintln!("{} sources of the suite", sources.len());
+    assert!(
+        failures.is_empty(),
+        "{} of {} sources fail:\n{}",
+        failures.len(),
+        sources.len(),
+        failures.join("\n")
+    );
+}
+
 /// The stepper of the engine on the cell model, its 50 parameter sets at 1e-12 and 1e-14, each
 /// started again at every interval from its state at its end: the states and the parameters of
 /// the points (point by point, the parameters of [`CELL_POINT_PARAMETERS`]) and the states at
@@ -462,7 +566,12 @@ fn assert_order_three(name: &str, error: impl Fn(u32) -> f64) {
 #[test]
 fn order_three_on_an_autonomous_problem() {
     let source = generate_cuda(&cubic(), &["a".to_string()]).unwrap();
-    assert!(!source.code.contains("#define SBMLSIM_RODAS3_DFDT"));
+    let prefix = symbol_prefix(&source.description.id);
+    assert!(
+        !source
+            .code
+            .contains(&format!("#define {prefix}RODAS3_DFDT"))
+    );
     let library = cuda_host_library::<f64>(&source);
     let exact = 1.0 / 3.0f64.sqrt();
     assert_order_three("cubic", |steps| {
@@ -476,7 +585,12 @@ fn order_three_on_an_autonomous_problem() {
 fn order_three_on_a_non_autonomous_problem() {
     let source = generate_cuda(&linear(), &[]).unwrap();
     assert_eq!(source.state_ids, ["x", "y"]);
-    assert!(source.code.contains("#define SBMLSIM_RODAS3_DFDT"));
+    let prefix = symbol_prefix(&source.description.id);
+    assert!(
+        source
+            .code
+            .contains(&format!("#define {prefix}RODAS3_DFDT"))
+    );
     let library = cuda_host_library::<f64>(&source);
     let exact = [
         (-1.0f64).exp(),

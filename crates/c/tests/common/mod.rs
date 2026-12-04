@@ -585,11 +585,17 @@ impl Real for f32 {
 pub fn cuda_host_library<R: Real>(
     source: &sbmlsim_c::CudaSource,
 ) -> std::sync::Arc<sbmlsim_c::Library> {
+    cuda_host_library_of::<R>(&source.code)
+}
+
+/// [`cuda_host_library`] of the code `code`, for instance the sources of several models as one
+/// translation unit.
+pub fn cuda_host_library_of<R: Real>(code: &str) -> std::sync::Arc<sbmlsim_c::Library> {
     let options = sbmlsim_c::BuildOptions {
         compiler: format!("{} -x c++ -std=c++17", cxx()),
         ..sbmlsim_c::BuildOptions::from_env().unwrap()
     };
-    let code = format!("#define REAL {}\n{}", R::C, source.code);
+    let code = format!("#define REAL {}\n{code}", R::C);
     sbmlsim_c::Library::build_with(&code, &options).unwrap()
 }
 

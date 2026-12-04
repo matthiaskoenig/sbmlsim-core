@@ -7,7 +7,7 @@
 //! 1e-5 in float, and a failing point leaves the others bit for bit as they are; NVRTC (`nvrtc.h`
 //! and `libnvrtc` next to nvcc, or under `SBMLSIM_NVRTC_DIR`) compiles the sources in float and
 //! in double without a warning, and its PTX of the cell model in float runs as the one of nvcc
-//! does. A measurement (`time_per_interval_at_a_million_points`) gives the time per interval of
+//! does, also as one program with the source of another model. A measurement (`time_per_interval_at_a_million_points`) gives the time per interval of
 //! 5 s of the cell model at 1e6 points in float.
 //!
 //! The PTX runs through `tests/cuda/run_points.cu` (built with nvcc against the driver API) and
@@ -595,6 +595,37 @@ fn nvrtc_compiles_the_source() {
             gpu_against_host::<f32>(source, ptx, "nvrtc float", (1e-4, 1e-7), 1e-5);
         }
     }
+}
+
+/// The sources of two models, `cubic` and then the cell model, are one program of NVRTC: it
+/// compiles in float and in double without a warning, with the kernel of each, and the kernel of
+/// the cell model in float matches the host build of its own source as alone (within 1e-5).
+#[test]
+#[ignore = "needs nvcc (SBMLSIM_NVCC) and a GPU, see the module"]
+fn two_models_are_one_nvrtc_program() {
+    let dir = work_dir();
+    let driver = nvrtc_driver(&dir);
+    let point_parameters = CELL_POINT_PARAMETERS.map(String::from);
+    let cell = generate_cuda(&cell_model(), &point_parameters).unwrap();
+    let cubic = generate_cuda(&cubic(), &["a".to_string()]).unwrap();
+    let file = dir.join("two_models.cu");
+    fs::write(&file, format!("{}{}", cubic.code, cell.code)).unwrap();
+    let float = nvrtc_ptx(&driver, &file, "float");
+    let double = nvrtc_ptx(&driver, &file, "double");
+    for ptx in [&float, &double] {
+        let text = fs::read_to_string(&ptx.path).unwrap();
+        for kernel in [&cubic.kernel, &cell.kernel] {
+            let entry = format!(".entry {kernel}(");
+            assert!(text.contains(&entry), "no {entry}");
+        }
+    }
+    gpu_against_host::<f32>(
+        &cell,
+        &float.path,
+        "two models, nvrtc float",
+        (1e-4, 1e-7),
+        1e-5,
+    );
 }
 
 /// The points of a measured model, `n` of them: the 50 parameter sets of the cell model

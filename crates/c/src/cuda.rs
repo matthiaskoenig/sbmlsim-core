@@ -9,7 +9,11 @@
 //! in the time for a model whose rates depend on it, the Jacobian written into the slots of its
 //! sparse LU as `I/(gamma h) - J`, the straight-line factorization and solve of that LU
 //! ([`SymbolicLu`] in the order of [`min_degree_order`]), then the integrator
-//! (`include/sbmlsim_rodas3.h`, written once for every model) and the entry points:
+//! (`include/sbmlsim_rodas3.h`, written once for every model, its functions and macros of the
+//! prefix of the model, `<prefix>rodas3_` and `<prefix>RODAS3_`) and the entry points. Every
+//! name of the source but those of the math (guarded) and of `REAL`, `INFINITY`, `NAN` and
+//! `SBMLSIM_CUDA_FN` (each defined alike by every source) is of the prefix of the model, so the
+//! sources of several models may be one translation unit, or one program of NVRTC:
 //!
 //! - the kernel [`CudaSource::kernel`], `extern "C" __global__ void <prefix>rodas3(long long n,
 //!   REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps, REAL rtol,
@@ -252,27 +256,33 @@ pub fn generate_cuda_model(
     )
     .unwrap();
 
+    // the integrator of the model: its functions and macros of the prefix of the model
     let memory = (n_parameters + description.n_constants as usize).max(1);
     let lu_nnz = lu.nnz;
+    let kernel = format!("{prefix}rodas3");
+    let macros = format!("{prefix}RODAS3");
     write!(
         code,
-        "#define SBMLSIM_RODAS3_N {n}\n\
-         #define SBMLSIM_RODAS3_N_PARAMETERS {n_parameters}\n\
-         #define SBMLSIM_RODAS3_N_MEMORY {memory}\n\
-         #define SBMLSIM_RODAS3_LU_NNZ {lu_nnz}\n\
-         #define SBMLSIM_RODAS3_CONSTANTS {prefix}constants\n\
-         #define SBMLSIM_RODAS3_RHS {prefix}rhs\n\
-         #define SBMLSIM_RODAS3_JAC_INTO_LU {prefix}jac_into_lu\n\
-         #define SBMLSIM_RODAS3_LU_FACTOR {prefix}lu_factor\n\
-         #define SBMLSIM_RODAS3_LU_SOLVE {prefix}lu_solve\n"
+        "#define {macros}_N {n}\n\
+         #define {macros}_N_PARAMETERS {n_parameters}\n\
+         #define {macros}_N_MEMORY {memory}\n\
+         #define {macros}_LU_NNZ {lu_nnz}\n\
+         #define {macros}_CONSTANTS {prefix}constants\n\
+         #define {macros}_RHS {prefix}rhs\n\
+         #define {macros}_JAC_INTO_LU {prefix}jac_into_lu\n\
+         #define {macros}_LU_FACTOR {prefix}lu_factor\n\
+         #define {macros}_LU_SOLVE {prefix}lu_solve\n"
     )
     .unwrap();
     if dfdt.is_some() {
-        writeln!(code, "#define SBMLSIM_RODAS3_DFDT {prefix}dfdt").unwrap();
+        writeln!(code, "#define {macros}_DFDT {prefix}dfdt").unwrap();
     }
     code.push('\n');
-    code.push_str(RODAS3);
-    let kernel = format!("{prefix}rodas3");
+    code.push_str(
+        &RODAS3
+            .replace("sbmlsim_rodas3_", &format!("{kernel}_"))
+            .replace("SBMLSIM_RODAS3_", &format!("{macros}_")),
+    );
     let host_function = format!("{kernel}_host");
     write!(
         code,
@@ -281,20 +291,20 @@ pub fn generate_cuda_model(
 /* The kernel: one thread per point. */
 extern "C" __global__ void {kernel}(long long n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps, REAL rtol, REAL atol, int max_steps) {{
     const long long i = (long long)blockIdx.x * (long long)blockDim.x + (long long)threadIdx.x;
-    if (i < n) sbmlsim_rodas3_point(i, n, t0, t1, y, p, h, status, steps, rtol, atol, max_steps);
+    if (i < n) {kernel}_point(i, n, t0, t1, y, p, h, status, steps, rtol, atol, max_steps);
 }}
 #endif
 
 #if !defined(__CUDACC__) && !defined(__CUDACC_RTC__)
 /* The kernel on the host: a loop over the points. */
 extern "C" void {host_function}(long long n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps, REAL rtol, REAL atol, int max_steps) {{
-    for (long long i = 0; i < n; i++) sbmlsim_rodas3_point(i, n, t0, t1, y, p, h, status, steps, rtol, atol, max_steps);
+    for (long long i = 0; i < n; i++) {kernel}_point(i, n, t0, t1, y, p, h, status, steps, rtol, atol, max_steps);
 }}
 
 /* One step attempt of one point (y of the states, p of its parameters) at the step h: the
    candidate into y_new, its scaled error the result. */
 extern "C" REAL {kernel}_step_host(REAL t, REAL h, const REAL *y, const REAL *p, REAL *y_new, REAL rtol, REAL atol) {{
-    return sbmlsim_rodas3_point_step(t, h, y, p, y_new, rtol, atol);
+    return {kernel}_point_step(t, h, y, p, y_new, rtol, atol);
 }}
 #endif
 "#

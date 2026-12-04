@@ -5,7 +5,9 @@
    the math functions, no function pointer, every work array of a size the model fixes at
    compile time, every floating value REAL (double or float) and every literal cast to it.
    sbmlsim-c pastes this file into the source of a model after the math, the model functions
-   and these macros:
+   and the macros below, with the prefix of every function and macro of the integrator made the
+   symbol prefix of the model (<prefix>rodas3_ and <prefix>RODAS3_), so the integrator of a
+   model is its own and the sources of several models may be one translation unit. The macros:
 
      SBMLSIM_CUDA_FN               the qualifier of every function (static inline, and
                                    __host__ __device__ under a CUDA compiler)
@@ -57,9 +59,6 @@
 
    The points and every index of their arrays are 64-bit (long long): the arrays of a batch of
    n points and N states hold n N values, which may pass 2^31; the state of a point is an int. */
-
-#ifndef SBMLSIM_RODAS3_H
-#define SBMLSIM_RODAS3_H
 
 /* The error of a step which is not finite: it rejects the step and divides it by 5. */
 #define SBMLSIM_RODAS3_HUGE ((REAL)1e30)
@@ -238,5 +237,3 @@ SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_point_step(REAL t, REAL h, const REAL *y, co
   sbmlsim_rodas3_memory(p, 0, 1, m);
   return sbmlsim_rodas3_step(t, h, y, m, y_new, rtol, atol);
 }
-
-#endif
