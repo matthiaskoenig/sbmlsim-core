@@ -18,6 +18,8 @@
 //!   is exhausted), `engine_free(ptr, len)` gives them back.
 //! - `engine_load(desc_ptr, desc_len) -> i32`: loads the model from the JSON of its
 //!   [`ModelDescription`]; 0 on success, 1 with an error of the kind `load` in the output.
+//! - `engine_set_root_certificate(certified)` sets the model root capability after a load.
+//!   A host that finds the version-one certificate sets 1; each new load resets it.
 //! - `engine_simulate(req_ptr, req_len) -> i32`: simulates the JSON of a [`SimulationRequest`];
 //!   0 with the table in the output, 1 with an error in the output.
 //! - `engine_initial_values() -> i32`: initializes the model without executing events; 0
@@ -62,7 +64,7 @@
 //! trap; the instance is not used again.
 
 use std::alloc::{Layout, alloc, dealloc};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Once;
 
@@ -122,6 +124,10 @@ struct ImportedModel {
 // which `Engine::new` checked to be the sizes of the model, so the imported function reads and
 // writes within them.
 impl ModelFns for ImportedModel {
+    fn roots_independent_of_algebraic(&self) -> bool {
+        INDEPENDENT_ROOTS.get()
+    }
+
     fn set_history(
         &self,
         _data: &[u8],
@@ -267,6 +273,8 @@ struct State {
 }
 
 thread_local! {
+    /// Set by a host that recognizes the compiled module's root certificate.
+    static INDEPENDENT_ROOTS: Cell<bool> = const { Cell::new(false) };
     /// The one state of the instance: wasm32-wasip1 has a single thread, so this is a plain
     /// static, and the `RefCell` makes every access checked. No borrow is held while the engine
     /// runs, so the panic hook can write the output.
@@ -527,6 +535,7 @@ pub unsafe extern "C" fn engine_free(ptr: i32, len: i32) {
 /// As [`input`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn engine_load(desc_ptr: i32, desc_len: i32) -> i32 {
+    INDEPENDENT_ROOTS.set(false);
     install_panic_hook();
     let bytes = unsafe { input(desc_ptr, desc_len) };
     let loaded = serde_json::from_slice::<ModelDescription>(bytes)
@@ -552,6 +561,13 @@ pub unsafe extern "C" fn engine_load(desc_ptr: i32, desc_len: i32) -> i32 {
         state.stats = [0; SimulationStats::WORDS];
     });
     code
+}
+
+/// Supplies the optional root-independence certificate from the loaded model's
+/// WebAssembly module. Hosts call this after a successful `engine_load`.
+#[unsafe(no_mangle)]
+pub extern "C" fn engine_set_root_certificate(certified: i32) {
+    INDEPENDENT_ROOTS.set(certified == 1);
 }
 
 /// Simulates the JSON of a request with the loaded model; 0 with the table in the output, 1

@@ -1186,8 +1186,8 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
             stop = tstop;
             advance = Advance::new(t);
         } else if tstop != stop {
-            if tstop < stop {
-                // CVODE may have stepped past the new stop: start again from `t`
+            if tstop < stop && tstop < cvode.internal_time()? {
+                // The accepted step already crossed the new boundary.
                 cvode.start(t, y, tstop, settings, n_roots)?;
                 advance = Advance::new(t);
             } else {

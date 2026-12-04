@@ -1,0 +1,159 @@
+{
+  "control": {
+    "hctz-klu": {
+      "values": 2929,
+      "changed_bits": 0,
+      "max_abs_change": 0.0,
+      "max_abs_error_vs_reference": 0.0001958749509185509,
+      "max_weighted_error_vs_reference": 60.73356359644231
+    },
+    "midazolam-klu": {
+      "values": 3939,
+      "changed_bits": 0,
+      "max_abs_change": 0.0,
+      "max_abs_error_vs_reference": 9.472055720438632e-06,
+      "max_weighted_error_vs_reference": 52.822365237217625
+    },
+    "perfusion-gmres": {
+      "values": 92920,
+      "changed_bits": 0,
+      "max_abs_change": 0.0,
+      "max_abs_error_vs_reference": 1.8464121536165834e-06,
+      "max_weighted_error_vs_reference": 785.9376104179614
+    },
+    "perfusion-klu": {
+      "values": 92920,
+      "changed_bits": 0,
+      "max_abs_change": 0.0,
+      "max_abs_error_vs_reference": 7.461366687833149e-06,
+      "max_weighted_error_vs_reference": 1044.0347979238165
+    },
+    "repressilator-dense": {
+      "values": 707,
+      "changed_bits": 0,
+      "max_abs_change": 0.0,
+      "max_abs_error_vs_reference": 0.014610602235848091,
+      "max_weighted_error_vs_reference": 435.97852365741403
+    }
+  },
+  "fused": {
+    "hctz-klu": {
+      "values": 2929,
+      "changed_bits": 0,
+      "max_abs_change": 0.0,
+      "max_abs_error_vs_reference": 0.0001958749509185509,
+      "max_weighted_error_vs_reference": 60.73356359644231
+    },
+    "midazolam-klu": {
+      "values": 3939,
+      "changed_bits": 0,
+      "max_abs_change": 0.0,
+      "max_abs_error_vs_reference": 9.472055720438632e-06,
+      "max_weighted_error_vs_reference": 52.822365237217625
+    },
+    "perfusion-gmres": {
+      "values": 92920,
+      "changed_bits": 0,
+      "max_abs_change": 0.0,
+      "max_abs_error_vs_reference": 1.8464121536165834e-06,
+      "max_weighted_error_vs_reference": 785.9376104179614
+    },
+    "perfusion-klu": {
+      "values": 92920,
+      "changed_bits": 0,
+      "max_abs_change": 0.0,
+      "max_abs_error_vs_reference": 7.461366687833149e-06,
+      "max_weighted_error_vs_reference": 1044.0347979238165
+    },
+    "repressilator-dense": {
+      "values": 707,
+      "changed_bits": 0,
+      "max_abs_change": 0.0,
+      "max_abs_error_vs_reference": 0.014610602235848091,
+      "max_weighted_error_vs_reference": 435.97852365741403
+    }
+  },
+  "setup40": {
+    "hctz-klu": {
+      "values": 2929,
+      "changed_bits": 2500,
+      "max_abs_change": 8.849295733170948e-05,
+      "max_abs_error_vs_reference": 0.0002599313979771978,
+      "max_weighted_error_vs_reference": 55.40724704510084
+    },
+    "midazolam-klu": {
+      "values": 3939,
+      "changed_bits": 2525,
+      "max_abs_change": 9.01512371698221e-13,
+      "max_abs_error_vs_reference": 9.472055720438632e-06,
+      "max_weighted_error_vs_reference": 52.822365237217625
+    },
+    "perfusion-gmres": {
+      "values": 92920,
+      "changed_bits": 76986,
+      "max_abs_change": 1.6349632983581053e-06,
+      "max_abs_error_vs_reference": 5.009770887923204e-07,
+      "max_weighted_error_vs_reference": 1415.2037039754998
+    },
+    "perfusion-klu": {
+      "values": 92920,
+      "changed_bits": 89600,
+      "max_abs_change": 1.3645020083163928e-05,
+      "max_abs_error_vs_reference": 1.1311294169535913e-05,
+      "max_weighted_error_vs_reference": 600.6412098447149
+    },
+    "repressilator-dense": {
+      "values": 707,
+      "changed_bits": 450,
+      "max_abs_change": 0.007541012978890649,
+      "max_abs_error_vs_reference": 0.01473011686425707,
+      "max_weighted_error_vs_reference": 430.17370572042245
+    }
+  },
+  "jac102": {
+    "hctz-klu": {
+      "values": 2929,
+      "changed_bits": 2500,
+      "max_abs_change": 1.2084556146874093e-06,
+      "max_abs_error_vs_reference": 0.0001955091249783436,
+      "max_weighted_error_vs_reference": 60.655688580312
+    },
+    "midazolam-klu": {
+      "values": 3939,
+      "changed_bits": 3265,
+      "max_abs_change": 1.5568303890489688e-06,
+      "max_abs_error_vs_reference": 9.491070640743615e-06,
+      "max_weighted_error_vs_reference": 58.96649913137131
+    },
+    "perfusion-gmres": {
+      "values": 92920,
+      "changed_bits": 89600,
+      "max_abs_change": 9.393293775583622e-07,
+      "max_abs_error_vs_reference": 2.549563262954635e-06,
+      "max_weighted_error_vs_reference": 693.9985796651706
+    },
+    "perfusion-klu": {
+      "values": 92920,
+      "changed_bits": 89600,
+      "max_abs_change": 0.00011080564112397884,
+      "max_abs_error_vs_reference": 0.00011425445174950699,
+      "max_weighted_error_vs_reference": 1847.5939788987985
+    },
+    "repressilator-dense": {
+      "values": 707,
+      "changed_bits": 600,
+      "max_abs_change": 0.011353327705478478,
+      "max_abs_error_vs_reference": 0.016682762538948737,
+      "max_weighted_error_vs_reference": 902.8897873621484
+    }
+  },
+  "analytic-jv": {
+    "perfusion-gmres": {
+      "values": 92920,
+      "changed_bits": 89598,
+      "max_abs_change": 1.0460314660565295e-06,
+      "max_abs_error_vs_reference": 1.5282315826148363e-06,
+      "max_weighted_error_vs_reference": 1087.201737647395
+    }
+  }
+}

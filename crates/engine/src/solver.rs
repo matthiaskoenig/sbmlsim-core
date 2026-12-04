@@ -1061,9 +1061,8 @@ pub(crate) struct Integrator<const DAE: bool, H: crate::delay::Mode = crate::del
     /// The user data of the right hand side of the sensitivities, which CVODES keeps as it is
     /// and which this memory owns, see [`SensData`].
     sens_data: Box<SensData>,
-    /// The vectors the local error estimates and the error weights of the last step are read
-    /// into ([`Integrator::local_errors`]), null until a run asks for them.
-    local: [N_Vector; 2],
+    /// Scratch vectors for local errors and delay interpolation, allocated on first use.
+    scratch_vectors: [N_Vector; 2],
 }
 
 /// The bytes of the header of an allocation of `malloc` (glibc on a 64-bit target: the size
@@ -1177,8 +1176,8 @@ impl<const DAE: bool, H: crate::delay::Mode> Drop for Integrator<DAE, H> {
                 self.y,
                 self.yp,
                 self.id,
-                self.local[0],
-                self.local[1],
+                self.scratch_vectors[0],
+                self.scratch_vectors[1],
             ] {
                 if !v.is_null() {
                     N_VDestroy(v);
@@ -1264,7 +1263,7 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
             sens_data: Box::new(SensData {
                 problem: ptr::null_mut(),
             }),
-            local: [ptr::null_mut(); 2],
+            scratch_vectors: [ptr::null_mut(); 2],
         };
         let n = config.n as sunindextype;
         // SAFETY: the objects are created in the context and owned by `cvode`, which frees them
@@ -1779,6 +1778,18 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
         Ok(())
     }
 
+    fn scratch_vector(&mut self, slot: usize) -> Result<N_Vector, EngineError> {
+        let vector = &mut self.scratch_vectors[slot];
+        if vector.is_null() {
+            // SAFETY: this integrator owns the serial vector and its context.
+            *vector = unsafe { N_VNew_Serial(self.config.n as sunindextype, self.ctx) };
+            if vector.is_null() {
+                return Err(not_created("the solver scratch vector"));
+            }
+        }
+        Ok(*vector)
+    }
+
     /// The local error estimates of the last step of the integrator and the weights of its
     /// error test (`CVodeGetEstLocalErrors` and `CVodeGetErrWeights`, or those of IDA), of the
     /// first `errors.len()` states, the states of the model.
@@ -1795,15 +1806,8 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
         // SAFETY: the vectors are serial vectors of `n` values of the context of this memory,
         // made here once and freed with it; the getters write them and nothing else.
         unsafe {
-            for v in &mut self.local {
-                if v.is_null() {
-                    *v = N_VNew_Serial(n as sunindextype, self.ctx);
-                    if v.is_null() {
-                        return Err(not_created("the vectors of the local errors"));
-                    }
-                }
-            }
-            let [ele, ewt] = self.local;
+            let ele = self.scratch_vector(0)?;
+            let ewt = self.scratch_vector(1)?;
             let flag = backend!(self, CVodeGetEstLocalErrors, IDAGetEstLocalErrors, ele);
             self.flag(flag, f64::NAN)?;
             let flag = backend!(self, CVodeGetErrWeights, IDAGetErrWeights, ewt);
@@ -1844,8 +1848,8 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
             self.abstol,
             self.yp,
             self.id,
-            self.local[0],
-            self.local[1],
+            self.scratch_vectors[0],
+            self.scratch_vectors[1],
         ];
         bytes += own.iter().filter(|v| !v.is_null()).count() * vector;
         // the matrix of this memory and the vectors of the nonlinear solver (the fixed point
@@ -2013,8 +2017,19 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
         }
     }
 
-    /// Sets the stop time of the running segment, which must not be behind the internal time of
-    /// CVODE.
+    /// Internal time at the end of the last accepted step. Roots and interpolated
+    /// output can return an earlier time to the caller.
+    pub fn internal_time(&mut self) -> Result<f64, EngineError> {
+        let mut time = 0.0;
+        // SAFETY: the segment has started, and the getter writes one scalar.
+        unsafe {
+            let flag = backend!(self, CVodeGetCurrentTime, IDAGetCurrentTime, &mut time);
+            self.flag(flag, f64::NAN)?;
+        }
+        Ok(time)
+    }
+
+    /// Sets the stop time of the running segment, at or ahead of its internal time.
     pub fn set_stop(&mut self, tstop: f64) -> Result<(), EngineError> {
         if H::ENABLED {
             self.history.shared().unwrap().borrow_mut().stop = tstop;

@@ -1,0 +1,645 @@
+{
+  "baseline_revision": "57672b47046616fa51960be9493268c81ae74f60",
+  "build": "cargo build --offline --locked --release -p sbmlsim-compiler --example compile_timings",
+  "run": "taskset -c 8 <build>/compile_timings <model.xml> 5 [artifact_prefix]",
+  "protocol": "Three process pairs per model, with the baseline running first in pairs 0 and 2 and the candidate first in pair 1. Each process runs all stages five times with a fresh compilation on each invocation. The reported medians exclude round 0 of each process. Times exclude dropping the returned result. The optimizer stage uses precomputed Jacobians and roots. Full compile measures reading SBML through Wasm and model description generation.",
+  "columns": {
+    "baseline_ms": "baseline median milliseconds",
+    "candidate_ms": "candidate median milliseconds",
+    "ratio": "baseline median divided by candidate median"
+  },
+  "raw_csv": "compiler-timings.csv",
+  "sources": {
+    "hctz": {
+      "repository": "sbmlsim",
+      "revision": "0f17c70484a8269da501af6d5104247a4008861f",
+      "path": "src/sbmlsim/resources/models/hctz_body_flat.xml"
+    },
+    "midazolam": {
+      "repository": "sbmlsim",
+      "revision": "0f17c70484a8269da501af6d5104247a4008861f",
+      "path": "src/sbmlsim/resources/models/midazolam_body_flat.xml"
+    },
+    "perfusion": {
+      "repository": "pkdb_models",
+      "revision": "fcd7f55074ea3b063f9351c720c8ff68e846c409",
+      "path": "pkdb_models/misc/machine_perfusion/models/output/models/machine_perfusion_liver_flat.xml"
+    },
+    "cell": {
+      "repository": "sbmlsim-core",
+      "revision": "57672b47046616fa51960be9493268c81ae74f60",
+      "path": "testdata/models/spt_liver_cell.xml"
+    },
+    "events": {
+      "repository": "sbmlsim-core",
+      "revision": "57672b47046616fa51960be9493268c81ae74f60",
+      "path": "bench/models/repeated_dose.xml"
+    },
+    "repressilator": {
+      "repository": "sbmlsim",
+      "revision": "0f17c70484a8269da501af6d5104247a4008861f",
+      "path": "src/sbmlsim/resources/models/repressilator.xml"
+    },
+    "robertson": {
+      "name": "robertson.xml",
+      "source": "solver benchmark fixture"
+    }
+  },
+  "models": {
+    "hctz": {
+      "timings": {
+        "read": {
+          "baseline_ms": 3.208485,
+          "candidate_ms": 3.247076,
+          "ratio": 0.9881151534488261,
+          "pair_ratios": [
+            0.941279266366984,
+            1.0183832207980499,
+            0.9842460004710691
+          ]
+        },
+        "build": {
+          "baseline_ms": 0.495697,
+          "candidate_ms": 0.4923155,
+          "ratio": 1.0068685629438845,
+          "pair_ratios": [
+            1.0221896518917362,
+            1.021310696415002,
+            0.9787907323815922
+          ]
+        },
+        "state": {
+          "baseline_ms": 0.4869755,
+          "candidate_ms": 0.2971135,
+          "ratio": 1.6390217879699174,
+          "pair_ratios": [
+            1.6638638066659595,
+            1.6367482460406544,
+            1.6270931683849714
+          ]
+        },
+        "params": {
+          "baseline_ms": 2.056581,
+          "candidate_ms": 1.1912915,
+          "ratio": 1.7263457348600237,
+          "pair_ratios": [
+            1.7729286846411896,
+            1.7242735291563662,
+            1.73159995387978
+          ]
+        },
+        "optimize": {
+          "baseline_ms": 5.6362315,
+          "candidate_ms": 4.7956495,
+          "ratio": 1.1752801158633466,
+          "pair_ratios": [
+            1.17819755254568,
+            1.1831408576459965,
+            1.1728212381994603
+          ]
+        },
+        "compile_on": {
+          "baseline_ms": 13.7791065,
+          "candidate_ms": 11.8341995,
+          "ratio": 1.1643463083413457,
+          "pair_ratios": [
+            1.1687177690664572,
+            1.1748542096904382,
+            1.1488372700894733
+          ]
+        },
+        "compile_off": {
+          "baseline_ms": 6.687095,
+          "candidate_ms": 6.402681,
+          "ratio": 1.044421079232278,
+          "pair_ratios": [
+            1.0413870976204516,
+            1.05066638234521,
+            1.0406282107280125
+          ]
+        }
+      },
+      "wasm_sha256": {
+        "compile_on": "d5ac726484ced3d7e338dab396856df81b8ecc8897e37a13245bc67d0f66c4aa",
+        "compile_off": "0af7373f9d2b6eac5e9392ac906248e3b15c17200d8c07b3d251656b5d60c496"
+      },
+      "samples": 12,
+      "cpu": 8,
+      "source_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
+      "description_sha256": {
+        "compile_on": "2c13df02bc96062f90da940678c1aed71f929483cf381eb7e2c2f0082c55c55e",
+        "compile_off": "7265910bf72e19b088b2cfb911c518ece59dce183f7597bc3b963e4e29ca36ce"
+      }
+    },
+    "midazolam": {
+      "timings": {
+        "read": {
+          "baseline_ms": 1.915327,
+          "candidate_ms": 1.970804,
+          "ratio": 0.9718505746893146,
+          "pair_ratios": [
+            0.6739005274873197,
+            0.9547757806514198,
+            1.0304489584624787
+          ]
+        },
+        "build": {
+          "baseline_ms": 0.6571885,
+          "candidate_ms": 0.6505895,
+          "ratio": 1.0101431086729802,
+          "pair_ratios": [
+            1.0128394148315234,
+            1.0106359363313406,
+            1.0179788955106996
+          ]
+        },
+        "state": {
+          "baseline_ms": 0.54938,
+          "candidate_ms": 0.366304,
+          "ratio": 1.4997925220581811,
+          "pair_ratios": [
+            1.5121506607699382,
+            1.4917295470428933,
+            1.486704937781397
+          ]
+        },
+        "params": {
+          "baseline_ms": 2.5152205,
+          "candidate_ms": 1.466804,
+          "ratio": 1.7147625040564383,
+          "pair_ratios": [
+            1.711333620579164,
+            1.7091487531368825,
+            1.7268123577726904
+          ]
+        },
+        "optimize": {
+          "baseline_ms": 6.717548,
+          "candidate_ms": 5.705122,
+          "ratio": 1.1774591323375732,
+          "pair_ratios": [
+            0.7755334663099743,
+            1.1705636040813743,
+            1.180592371573993
+          ]
+        },
+        "compile_on": {
+          "baseline_ms": 14.7367785,
+          "candidate_ms": 12.2799705,
+          "ratio": 1.2000662786608487,
+          "pair_ratios": [
+            0.7461382706166759,
+            1.1948856461429946,
+            1.2050249494812781
+          ]
+        },
+        "compile_off": {
+          "baseline_ms": 6.1764885,
+          "candidate_ms": 5.7425295,
+          "ratio": 1.0755693113984002,
+          "pair_ratios": [
+            0.8002415175245315,
+            1.0822654498429187,
+            1.0767169068592461
+          ]
+        }
+      },
+      "wasm_sha256": {
+        "compile_on": "82b39c531af72f9c17e8b0f5cc9ef8a48559d05c9703304d21799e7c234c9312",
+        "compile_off": "868867c1f40f2ed2560dc4e7dbdc43bb82e8abeed2b52e827799ad4bcf5b4283"
+      },
+      "samples": 12,
+      "cpu": 8,
+      "source_sha256": "0f441a94147c0cb06f8c2819ff25554666ee4dd7419e9e19fc79934773e91531",
+      "description_sha256": {
+        "compile_on": "cd8dac8670a4df4f7b836c7320dbe6cb09e7d0753223a79c0e055e0af30279c9",
+        "compile_off": "549bb84bacdfcf0858b3776c985f8d0001fe8b290a01b8a0b330752ce1d4c4c2"
+      }
+    },
+    "perfusion": {
+      "timings": {
+        "read": {
+          "baseline_ms": 23.8648235,
+          "candidate_ms": 24.018378,
+          "ratio": 0.9936067914327937,
+          "pair_ratios": [
+            1.459570514006288,
+            0.9199089434381836,
+            0.7331789394251641
+          ]
+        },
+        "build": {
+          "baseline_ms": 9.2213755,
+          "candidate_ms": 8.8220075,
+          "ratio": 1.0452695149034956,
+          "pair_ratios": [
+            1.4648206999956623,
+            1.0130503573229697,
+            0.7225563860056089
+          ]
+        },
+        "state": {
+          "baseline_ms": 38.27077,
+          "candidate_ms": 18.548219,
+          "ratio": 2.0633123859492923,
+          "pair_ratios": [
+            3.096532367878555,
+            2.0280092286803013,
+            1.458737528789966
+          ]
+        },
+        "params": {
+          "baseline_ms": 85.749117,
+          "candidate_ms": 41.3632685,
+          "ratio": 2.0730740125142675,
+          "pair_ratios": [
+            3.2362719359224985,
+            2.015163403272002,
+            1.393475895486717
+          ]
+        },
+        "optimize": {
+          "baseline_ms": 236.627884,
+          "candidate_ms": 150.335952,
+          "ratio": 1.5739939838209824,
+          "pair_ratios": [
+            2.017467866469657,
+            1.2551988095271167,
+            0.5965247104441007
+          ]
+        },
+        "compile_on": {
+          "baseline_ms": 528.039398,
+          "candidate_ms": 317.5343805,
+          "ratio": 1.6629361430675065,
+          "pair_ratios": [
+            1.9866309233339354,
+            1.3368221699779368,
+            0.9016955835928205
+          ]
+        },
+        "compile_off": {
+          "baseline_ms": 184.77296,
+          "candidate_ms": 158.667842,
+          "ratio": 1.1645268358789427,
+          "pair_ratios": [
+            1.7116867341582032,
+            1.1625328060319042,
+            0.6211891039929067
+          ]
+        }
+      },
+      "wasm_sha256": {
+        "compile_on": "7ee578dfb30f6415881a0da5c87861d777676b3e98898dc3aeb75b6195d19d04",
+        "compile_off": "d49c42cd865a060d263592b51aaf2ad7348011f1853ff1bd8cf44e0a406b8e27"
+      },
+      "samples": 12,
+      "cpu": 8,
+      "source_sha256": "6f82b0cc5cdd9796cca7ff6fde758ae62826927eeb0ff00b5eca41e39d064617",
+      "description_sha256": {
+        "compile_on": "56ea891afaaffc43286d378c797c2a2f31676f686a7b4231b44e01bce08e30f7",
+        "compile_off": "2c93dfe2fbfa632edbcd18c17e9d08f0da7c4f1fd09da98cce96df0659e5ce2d"
+      }
+    },
+    "cell": {
+      "timings": {
+        "read": {
+          "baseline_ms": 0.9909945,
+          "candidate_ms": 0.982857,
+          "ratio": 1.008279434342941,
+          "pair_ratios": [
+            0.957496691977774,
+            1.0092694054170648,
+            1.06915346572486
+          ]
+        },
+        "build": {
+          "baseline_ms": 0.1740585,
+          "candidate_ms": 0.176186,
+          "ratio": 0.9879246932219359,
+          "pair_ratios": [
+            0.9891253272470968,
+            1.0006974429925408,
+            1.0128470046485871
+          ]
+        },
+        "state": {
+          "baseline_ms": 0.2169545,
+          "candidate_ms": 0.13888,
+          "ratio": 1.562172379032258,
+          "pair_ratios": [
+            1.5774121543778803,
+            1.4936107527030105,
+            1.5563061192806622
+          ]
+        },
+        "params": {
+          "baseline_ms": 0.494186,
+          "candidate_ms": 0.305052,
+          "ratio": 1.6200057695081496,
+          "pair_ratios": [
+            1.6143357485563996,
+            1.6467184583153311,
+            1.6101092319463866
+          ]
+        },
+        "optimize": {
+          "baseline_ms": 1.94463,
+          "candidate_ms": 1.769103,
+          "ratio": 1.0992180783142644,
+          "pair_ratios": [
+            1.0892872997143508,
+            1.0933728426002662,
+            1.107720019498491
+          ]
+        },
+        "compile_on": {
+          "baseline_ms": 4.556816,
+          "candidate_ms": 4.1270815,
+          "ratio": 1.1041255182384937,
+          "pair_ratios": [
+            1.0978660800462883,
+            1.1001945397291413,
+            1.1266559563023093
+          ]
+        },
+        "compile_off": {
+          "baseline_ms": 2.6914975,
+          "candidate_ms": 2.574269,
+          "ratio": 1.0455385587131725,
+          "pair_ratios": [
+            1.0334853940222615,
+            1.043722600754139,
+            1.0805406889062081
+          ]
+        }
+      },
+      "wasm_sha256": {
+        "compile_on": "5812dd1e08445e0d0236eb56964b5bf74057ae63bd0a66436e8a43fbfab1728e",
+        "compile_off": "55628f5af18f1df6c4cac5fda719e04c4ee9c5b04c3e06eb834967c216ce9747"
+      },
+      "samples": 12,
+      "cpu": 8,
+      "source_sha256": "b9275158dc42fff7101ca8728472257b46d84894da00c2ed0841952ce2f64159",
+      "description_sha256": {
+        "compile_on": "58a640fc97db70a26421597a6a6fb98ac703a312551412bf0f888c1ab84ff898",
+        "compile_off": "89c23d39475d715b22ce26f32b1934329196c2630e6460c7bb44eca850ac42b0"
+      }
+    },
+    "events": {
+      "timings": {
+        "read": {
+          "baseline_ms": 0.1283835,
+          "candidate_ms": 0.130562,
+          "ratio": 0.9833144406488871,
+          "pair_ratios": [
+            1.0273544763638345,
+            1.00275354943568,
+            0.8650621626042859
+          ]
+        },
+        "build": {
+          "baseline_ms": 0.046016,
+          "candidate_ms": 0.0458895,
+          "ratio": 1.0027566218851807,
+          "pair_ratios": [
+            1.127470944950103,
+            1.0261576135351735,
+            0.9645887763694859
+          ]
+        },
+        "state": {
+          "baseline_ms": 0.0338925,
+          "candidate_ms": 0.0212465,
+          "ratio": 1.5952039159390956,
+          "pair_ratios": [
+            1.581493090183787,
+            1.6154877175143854,
+            1.5279341907079134
+          ]
+        },
+        "params": {
+          "baseline_ms": 0.0690615,
+          "candidate_ms": 0.04154,
+          "ratio": 1.6625300914780934,
+          "pair_ratios": [
+            1.7080711025702617,
+            1.6718674348794422,
+            1.627460571210422
+          ]
+        },
+        "optimize": {
+          "baseline_ms": 0.2515505,
+          "candidate_ms": 0.226071,
+          "ratio": 1.1127057428860845,
+          "pair_ratios": [
+            1.14034750144866,
+            1.1297013136771656,
+            1.0785731789034496
+          ]
+        },
+        "compile_on": {
+          "baseline_ms": 0.673656,
+          "candidate_ms": 0.5874865,
+          "ratio": 1.146674859762735,
+          "pair_ratios": [
+            1.1487075519513432,
+            1.1601918601204668,
+            1.121138772172293
+          ]
+        },
+        "compile_off": {
+          "baseline_ms": 0.4675585,
+          "candidate_ms": 0.432039,
+          "ratio": 1.0822136427498443,
+          "pair_ratios": [
+            1.1329272399124273,
+            1.0312590468263734,
+            1.1153158029785903
+          ]
+        }
+      },
+      "wasm_sha256": {
+        "compile_on": "ceebda42ad79d0c1742ea06f2c83757878862d0770dfa6e8656fcda2347d4f66",
+        "compile_off": "d298c226098046fa24357923dd8fb907068167581a168dcda839d9e2558b537b"
+      },
+      "samples": 12,
+      "cpu": 8,
+      "source_sha256": "e92d26325d4c5afd913eb0caeae611f642afbf2211ea2440bbf6db5a74e154be",
+      "description_sha256": {
+        "compile_on": "3f17b97064e702d345e72e8585b1a1f107846beaf7070449c72f743da23bbe8b",
+        "compile_off": "a00cb0fb6cc15e33fb9ac3128f3832d8af24fe67ac997c0d3dc4757a37887799"
+      }
+    },
+    "repressilator": {
+      "timings": {
+        "read": {
+          "baseline_ms": 0.7663715,
+          "candidate_ms": 0.767154,
+          "ratio": 0.9989799961937238,
+          "pair_ratios": [
+            1.0223694656164806,
+            0.8586356433256598,
+            1.0203274288746838
+          ]
+        },
+        "build": {
+          "baseline_ms": 0.1122255,
+          "candidate_ms": 0.1130975,
+          "ratio": 0.9922898384137581,
+          "pair_ratios": [
+            1.007829597509753,
+            0.9379786478117077,
+            1.049498190755786
+          ]
+        },
+        "state": {
+          "baseline_ms": 0.04883,
+          "candidate_ms": 0.03314,
+          "ratio": 1.4734459867229932,
+          "pair_ratios": [
+            1.506471069153285,
+            1.3979718480399577,
+            1.5257410083712812
+          ]
+        },
+        "params": {
+          "baseline_ms": 0.120784,
+          "candidate_ms": 0.081126,
+          "ratio": 1.4888445134728694,
+          "pair_ratios": [
+            1.477037462778739,
+            1.4328256839194042,
+            1.546856834280995
+          ]
+        },
+        "optimize": {
+          "baseline_ms": 0.5142175,
+          "candidate_ms": 0.437624,
+          "ratio": 1.1750212511196827,
+          "pair_ratios": [
+            1.226083926323544,
+            1.1386500538856812,
+            1.2518526678536832
+          ]
+        },
+        "compile_on": {
+          "baseline_ms": 1.8570335,
+          "candidate_ms": 1.6824965,
+          "ratio": 1.1037369171347458,
+          "pair_ratios": [
+            1.0802536587743272,
+            1.0725805640900883,
+            1.1568642401749132
+          ]
+        },
+        "compile_off": {
+          "baseline_ms": 1.3832045,
+          "candidate_ms": 1.327244,
+          "ratio": 1.0421629331155386,
+          "pair_ratios": [
+            1.2078840905387662,
+            1.008388062555197,
+            1.0849127967427241
+          ]
+        }
+      },
+      "wasm_sha256": {
+        "compile_on": "5a59e7c6006d82a14df859b5edb8881c391c97a4db262015df3ab702d6607a52",
+        "compile_off": "fff95f847e99297a08b8175de1061378dc269d4c52a57fb4d4479ac57a89d9bf"
+      },
+      "samples": 12,
+      "cpu": 8,
+      "source_sha256": "958a538646151a91b1105b54418d6c20d1e25590e236ab9f1e45752ef105caa9",
+      "description_sha256": {
+        "compile_on": "7dd19ab7d48c8431a7d1568dfa53958351ac93467947758d760b347fcee08f39",
+        "compile_off": "7e7b435a8209c22d880862ffb9037728f4fe91fcd0bc3fbb4248c14b13077de2"
+      }
+    },
+    "robertson": {
+      "timings": {
+        "read": {
+          "baseline_ms": 0.0258965,
+          "candidate_ms": 0.030439,
+          "ratio": 0.8507671079864647,
+          "pair_ratios": [
+            0.7132179930795848,
+            0.8897574984045947,
+            0.9125792568744046
+          ]
+        },
+        "build": {
+          "baseline_ms": 0.009479,
+          "candidate_ms": 0.010141,
+          "ratio": 0.9347204417710284,
+          "pair_ratios": [
+            0.7593728383675351,
+            1.1112275187707352,
+            0.9367046054843202
+          ]
+        },
+        "state": {
+          "baseline_ms": 0.007205,
+          "candidate_ms": 0.0067215,
+          "ratio": 1.0719333482109648,
+          "pair_ratios": [
+            1.0049019607843137,
+            1.1616446715996644,
+            1.1372463768115941
+          ]
+        },
+        "params": {
+          "baseline_ms": 0.000639,
+          "candidate_ms": 0.000905,
+          "ratio": 0.7060773480662984,
+          "pair_ratios": [
+            0.6117969821673526,
+            0.9424778761061947,
+            0.7225939269171384
+          ]
+        },
+        "optimize": {
+          "baseline_ms": 0.0229625,
+          "candidate_ms": 0.025231,
+          "ratio": 0.9100907613649876,
+          "pair_ratios": [
+            0.7933709314187823,
+            1.0361214657859743,
+            0.9762746284977837
+          ]
+        },
+        "compile_on": {
+          "baseline_ms": 0.0966825,
+          "candidate_ms": 0.1017955,
+          "ratio": 0.9497718464961615,
+          "pair_ratios": [
+            0.7835649581360792,
+            1.1092225597059264,
+            0.9873108370149731
+          ]
+        },
+        "compile_off": {
+          "baseline_ms": 0.098222,
+          "candidate_ms": 0.104016,
+          "ratio": 0.9442970312259653,
+          "pair_ratios": [
+            0.8162073841920195,
+            1.079840642792886,
+            0.9977697113714513
+          ]
+        }
+      },
+      "wasm_sha256": {
+        "compile_on": "4ffe81bf0c78f112d0b3d7d8f95589d5cd3425efab3d7231b2a3856430d2469d",
+        "compile_off": "7b1778b76b2784974db801aed2e24e5037b90f5cc425af79f92f493a65efdb38"
+      },
+      "samples": 12,
+      "cpu": 8,
+      "source_sha256": "de15df93722b9a2d8bc47771e105da4f6d78c79c6a75bcda51111f455c83d4dc",
+      "description_sha256": {
+        "compile_on": "3ae2b715c928237f40f1c934124dbcea9cb0f7926c56adfa768c4276cef578ae",
+        "compile_off": "a6cc5fddd5c32ce5bcf952241bcf58ee0dcaedaba92e9d7535b317bf4a4878f9"
+      }
+    }
+  }
+}

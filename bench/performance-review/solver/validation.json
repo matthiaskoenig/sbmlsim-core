@@ -1,0 +1,202 @@
+{
+  "delay_feedback": {
+    "columns": [
+      "time",
+      "x"
+    ],
+    "shape": [
+      21,
+      2
+    ],
+    "bits_changed": 0,
+    "max_abs_diff": 0.0,
+    "baseline_sha256": "b6c53de84b9d4b15882b62d4df2f065e88a68a584f2dbaaebcd4af699521a52a",
+    "candidate_sha256": "b6c53de84b9d4b15882b62d4df2f065e88a68a584f2dbaaebcd4af699521a52a",
+    "native_wasm_exact_bytes": true,
+    "stats_changes": {}
+  },
+  "delay_algebraic": {
+    "columns": [
+      "time",
+      "x",
+      "z"
+    ],
+    "shape": [
+      21,
+      3
+    ],
+    "bits_changed": 19,
+    "max_abs_diff": 0.05646024516749426,
+    "baseline_sha256": "4b1332b1258de3d2b95296d52adc8a4dc0d675a7792bb3e0600ba245c7ba39f5",
+    "candidate_sha256": "e95f2efeaec0724ce935e99c2c5a5acb22923dbf50f9c5504a530e3bb3f85787",
+    "native_wasm_exact_bytes": true,
+    "stats_changes": {
+      "rhs_evals": [
+        1233,
+        1934
+      ],
+      "jacobian_evals": [
+        613,
+        656
+      ],
+      "jacobian_rhs_evals": [
+        1837,
+        1691
+      ],
+      "linear_setups": [
+        613,
+        656
+      ],
+      "nonlinear_iterations": [
+        733,
+        828
+      ],
+      "integrations": [
+        250,
+        269
+      ]
+    },
+    "closed_form": {
+      "differential_bits_changed": 0,
+      "max_abs_x_error": 1.692733233582544e-07,
+      "max_abs_z_error": 2.0877043525047156e-06,
+      "max_abs_constraint_residual": 0.0,
+      "baseline_max_abs_constraint_residual": 0.05646024516749426,
+      "baseline_z_at_t_0_75": 3.1189602451674943,
+      "candidate_z_at_t_0_75": 3.0625
+    }
+  },
+  "ida_difference": {
+    "columns": [
+      "time",
+      "z"
+    ],
+    "shape": [
+      21,
+      2
+    ],
+    "bits_changed": 0,
+    "max_abs_diff": 0.0,
+    "baseline_sha256": "b62255071fd05abf52607074676e1d91ceed17aec95d0d25f39413bf41554c3f",
+    "candidate_sha256": "b62255071fd05abf52607074676e1d91ceed17aec95d0d25f39413bf41554c3f",
+    "native_wasm_exact_bytes": true,
+    "stats_changes": {
+      "jacobian_rhs_evals": [
+        42,
+        21
+      ]
+    }
+  },
+  "delayed_event": {
+    "columns": [
+      "time",
+      "x",
+      "z"
+    ],
+    "shape": [
+      21,
+      3
+    ],
+    "bits_changed": 3,
+    "max_abs_diff": 2.220446049250313e-16,
+    "baseline_sha256": "0128d19042ab9a740f701ea3f0265b3da60b7a0cb9e7f13bbf71a0a62115f048",
+    "candidate_sha256": "e7519e7f913bacd0aeb4ceea2a21e9e1ccb241c4f9576cf785a911d56fcceee6",
+    "native_wasm_exact_bytes": true,
+    "stats_changes": {
+      "steps": [
+        7,
+        6
+      ],
+      "rhs_evals": [
+        10,
+        8
+      ],
+      "jacobian_evals": [
+        3,
+        2
+      ],
+      "linear_setups": [
+        5,
+        3
+      ],
+      "nonlinear_iterations": [
+        7,
+        6
+      ],
+      "root_evals": [
+        26,
+        25
+      ],
+      "integrations": [
+        3,
+        2
+      ]
+    }
+  },
+  "independent_root": {
+    "columns": [
+      "time",
+      "x",
+      "z",
+      "observed"
+    ],
+    "shape": [
+      21,
+      4
+    ],
+    "bits_changed": 0,
+    "max_abs_diff": 0.0,
+    "baseline_sha256": "e76ea3de19ff5e61b4c3790eb7b7c2a45a6b7e28c5a9130b4a9259ba61103590",
+    "candidate_sha256": "e76ea3de19ff5e61b4c3790eb7b7c2a45a6b7e28c5a9130b4a9259ba61103590",
+    "native_wasm_exact_bytes": true,
+    "stats_changes": {
+      "rhs_evals": [
+        683,
+        287
+      ],
+      "jacobian_evals": [
+        475,
+        211
+      ],
+      "jacobian_rhs_evals": [
+        4,
+        2
+      ],
+      "linear_setups": [
+        475,
+        211
+      ],
+      "nonlinear_iterations": [
+        333,
+        201
+      ],
+      "integrations": [
+        175,
+        43
+      ]
+    }
+  },
+  "dependent_root": {
+    "columns": [
+      "time",
+      "x",
+      "z",
+      "observed"
+    ],
+    "shape": [
+      21,
+      4
+    ],
+    "bits_changed": 0,
+    "max_abs_diff": 0.0,
+    "baseline_sha256": "a824786b54541e676b94ac41578c921f3557087650b98b50d43ddfaa626378a4",
+    "candidate_sha256": "a824786b54541e676b94ac41578c921f3557087650b98b50d43ddfaa626378a4",
+    "native_wasm_exact_bytes": true,
+    "stats_changes": {
+      "jacobian_rhs_evals": [
+        4,
+        2
+      ]
+    }
+  }
+}

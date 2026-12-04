@@ -3,8 +3,8 @@
 use std::sync::OnceLock;
 
 use sbmlsim_abi::{
-    Change, IntegratorSettings, Output, SIMULATION_CONTRACT, SimulationRequest, SimulationResult,
-    Tolerance,
+    Change, IntegratorSettings, LinearSolver, Output, SIMULATION_CONTRACT, SimulationRequest,
+    SimulationResult, Tolerance,
 };
 use sbmlsim_compiler::{CompileOptions, compile};
 use sbmlsim_host::{LoadedModel, Runtime};
@@ -106,6 +106,40 @@ fn delayed_feedback_uses_the_integrated_trajectory_between_output_times() {
             );
         }
     });
+}
+
+#[test]
+fn delayed_dae_outputs_satisfy_the_constraint_between_accepted_steps() {
+    let model = load(&format!(
+        r#"<listOfParameters>
+<parameter id="x" value="1" constant="false"/><parameter id="z" value="0" constant="false"/>
+</listOfParameters><listOfRules>
+<rateRule variable="x"><math {MATH}><apply>{DELAY}<ci>x</ci><cn>1</cn></apply></math></rateRule>
+<algebraicRule><math {MATH}><apply><minus/><ci>z</ci><apply><times/><ci>x</ci><ci>x</ci></apply></apply></math></algebraicRule>
+</listOfRules>"#
+    ));
+    for linear in [LinearSolver::Dense, LinearSolver::Klu] {
+        for output in [
+            Output::Uniform { steps: 4 },
+            Output::Uniform { steps: 100 },
+            Output::IntegratorSteps,
+        ] {
+            let mut req = request(3., 4, &["time", "x", "z"]);
+            req.settings.linear_solver = linear;
+            req.output = output;
+            each_host(&model, &req, |result| {
+                for &[t, x, z] in result.values.as_chunks::<3>().0 {
+                    let exact =
+                        1. + t + (t - 1.).max(0.).powi(2) / 2. + (t - 2.).max(0.).powi(3) / 6.;
+                    close(x, exact);
+                    assert!(
+                        (z - x * x).abs() <= 1e-11 * z.abs().max(1.),
+                        "t={t}: z={z}, x={x}"
+                    );
+                }
+            });
+        }
+    }
 }
 
 #[test]

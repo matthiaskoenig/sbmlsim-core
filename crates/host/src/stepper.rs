@@ -119,15 +119,7 @@ impl LoadedModel {
             })
             .as_ref()
             .map_err(|message| EngineError::Internal(message.clone()))?;
-        native_model(
-            engine,
-            mathlib,
-            module,
-            self.description(),
-            self.max_memory(),
-            self.execution(),
-        )
-        .map_err(instantiation)
+        native_model(engine, mathlib, module, self).map_err(instantiation)
     }
 }
 

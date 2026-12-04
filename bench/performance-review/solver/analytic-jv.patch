@@ -1,0 +1,128 @@
+--- a/crates/csolvers/src/ffi.rs
++++ b/crates/csolvers/src/ffi.rs
+@@ -379,6 +379,21 @@
+     -> c_int;
+     pub fn CVodeSetNonlinearSolver(cvode_mem: *mut c_void, nls: SUNNonlinearSolver) -> c_int;
+     pub fn CVodeSetJacFn(cvode_mem: *mut c_void, jac: CVLsJacFn) -> c_int;
++    pub fn CVodeSetJacTimes(
++        mem: *mut c_void,
++        setup: Option<unsafe extern "C" fn(sunrealtype, N_Vector, N_Vector, *mut c_void) -> c_int>,
++        multiply: Option<
++            unsafe extern "C" fn(
++                N_Vector,
++                N_Vector,
++                sunrealtype,
++                N_Vector,
++                N_Vector,
++                *mut c_void,
++                N_Vector,
++            ) -> c_int,
++        >,
++    ) -> c_int;
+     pub fn CVodeSetPreconditioner(
+         cvode_mem: *mut c_void,
+         setup: CVLsPrecSetupFn,
+--- a/crates/engine/src/solver.rs
++++ b/crates/engine/src/solver.rs
+@@ -2062,6 +2062,21 @@
+             problem.mem = self.mem;
+             let data = problem as *mut Problem<'_> as *mut c_void;
+             self.flag(backend!(self, CVodeSetUserData, IDASetUserData, data), tout)?;
++            static ANALYTIC_JV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++            if matches!(
++                self.config.method,
++                Method::Bdf(Linear::Gmres {
++                    jacobian: Jacobian::Analytic,
++                    ..
++                })
++            ) && *ANALYTIC_JV
++                .get_or_init(|| std::env::var_os("SBMLSIM_BENCH_ANALYTIC_JV").is_some())
++            {
++                self.flag(
++                    CVodeSetJacTimes(self.mem, Some(krylov::product_setup), Some(krylov::product)),
++                    tout,
++                )?;
++            }
+             let flag = if !DAE {
+                 CVode(self.mem, tout, self.y, &mut tret, itask)
+             } else {
+--- a/crates/engine/src/solver/krylov.rs
++++ b/crates/engine/src/solver/krylov.rs
+@@ -173,6 +173,56 @@
+             return None;
+         }
+         Some(problem(data))
++    }
++}
++
++// Experimental callbacks. CVODE re-reads jt_data during linit, when Problem is
++// the current user data. Install both callbacks per integrate_raw invocation so
++// their data follows the current mutable Problem borrow for the whole call.
++pub(super) unsafe extern "C" fn product_setup(
++    t: f64,
++    y: N_Vector,
++    fy: N_Vector,
++    data: *mut c_void,
++) -> c_int {
++    unsafe {
++        callback(problem(data), |p| {
++            let Some(pattern) = p.pattern else {
++                return -1;
++            };
++            let Some(prec) = p.krylov.as_ref() else {
++                return -1;
++            };
++            jacobian_values(p, pattern, t, y, fy, prec.weights)
++        })
++    }
++}
++
++pub(super) unsafe extern "C" fn product(
++    v: N_Vector,
++    out: N_Vector,
++    _t: f64,
++    _y: N_Vector,
++    _fy: N_Vector,
++    data: *mut c_void,
++    _tmp: N_Vector,
++) -> c_int {
++    unsafe {
++        callback(problem(data), |p| {
++            let Some(pattern) = p.pattern else {
++                return -1;
++            };
++            let src = values(v, p.n);
++            let dst = values(out, p.n);
++            dst.fill(0.);
++            for (j, &scale) in src.iter().enumerate() {
++                let col = pattern.col_ptr[j] as usize..pattern.col_ptr[j + 1] as usize;
++                for k in col {
++                    dst[pattern.row_idx[k] as usize] += p.jac_values[k] * scale;
++                }
++            }
++            0
++        })
+     }
+ }
+ 
+--- a/crates/host/examples/ode_performance.rs
++++ b/crates/host/examples/ode_performance.rs
+@@ -183,6 +183,18 @@
+             Runner::Wasm(loaded.instantiate()?)
+         };
+         let initial = runner.simulate(&job.request, plan.as_ref())?;
++        if let Some(directory) = std::env::var_os("SBMLSIM_BENCH_DUMP") {
++            let path = PathBuf::from(directory).join(format!("{}.bin", job.name));
++            fs::write(
++                path,
++                initial
++                    .values
++                    .iter()
++                    .flat_map(|v| v.to_le_bytes())
++                    .collect::<Vec<_>>(),
++            )?;
++            continue;
++        }
+         let result_hash = initial
+             .values
+             .iter()

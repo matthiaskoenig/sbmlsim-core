@@ -23,7 +23,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
 use anyhow::{Context, anyhow, bail, ensure};
 pub use sbmlsim_abi::EngineError;
@@ -32,12 +32,13 @@ use sbmlsim_abi::{
     SimulationResult, SimulationStats, check_contract,
 };
 use serde::Deserialize;
-use wasmtime::wasmparser::{Parser, Payload};
+use wasmtime::wasmparser::{Parser, Payload, TypeRef};
 use wasmtime::{
     CallHook, Config, Engine, ExternType, FuncType, Linker, Memory, MemoryType, Module,
     ResourceLimiter, Store, TypedFunc,
 };
 
+mod artifact_cache;
 mod cache;
 mod execution;
 #[cfg(feature = "native")]
@@ -46,6 +47,7 @@ mod native;
 mod stepper;
 mod wasi;
 
+pub use artifact_cache::ArtifactCache;
 pub use cache::ModuleCache;
 pub use execution::DEFAULT_EXECUTION_TIMEOUT;
 use execution::Execution;
@@ -210,11 +212,14 @@ pub fn count_wasi_calls(wasm: &[u8], export: &str) -> anyhow::Result<u64> {
     Ok(store.data().wasi_calls() - before)
 }
 
-/// `engine.wasm` and `mathlib.wasm`, compiled once or read from the persistent cache;
-/// instantiates models.
+/// The first guest instance initializes this cell for an embedded runtime. Native
+/// instances never need the guest module. Every loaded model shares the same cell.
+type GuestModule = Arc<OnceLock<wasmtime::Result<Module>>>;
+
+/// Loads models for the native and WebAssembly engines.
 pub struct Runtime {
     engine: Engine,
-    engine_module: Module,
+    engine_module: GuestModule,
     mathlib_module: Module,
     memory_type: MemoryType,
     max_memory: usize,
@@ -242,7 +247,15 @@ impl Runtime {
         mathlib_wasm: &[u8],
         cache: ModuleCache,
     ) -> anyhow::Result<Runtime> {
-        check_output_format(engine_wasm)?;
+        Self::from_modules(Some(engine_wasm), mathlib_wasm, cache)
+    }
+
+    fn from_modules(
+        custom_engine: Option<&[u8]>,
+        mathlib_wasm: &[u8],
+        cache: ModuleCache,
+    ) -> anyhow::Result<Runtime> {
+        let memory_type = check_engine_interface(custom_engine.unwrap_or(ENGINE_WASM))?;
         let cache = cache.open();
         // These modules use core wasm32 and fixed-width SIMD. Reject features which
         // provide additional heaps, shared state or component resources outside our policy.
@@ -257,27 +270,15 @@ impl Runtime {
         )?;
         let execution =
             Execution::new(&engine).context("cannot start the execution deadline clock")?;
-        let engine_module = Module::new(&engine, engine_wasm)
-            .map_err(anyhow::Error::from)
-            .context("engine.wasm does not compile")?;
+        let engine_module = match custom_engine {
+            Some(wasm) => OnceLock::from(Ok(Module::new(&engine, wasm)
+                .map_err(anyhow::Error::from)
+                .context("engine.wasm does not compile")?)),
+            None => OnceLock::new(),
+        };
         let mathlib_module = Module::new(&engine, mathlib_wasm)
             .map_err(anyhow::Error::from)
             .context("mathlib.wasm does not compile")?;
-        let mut memory_type = None;
-        for import in engine_module.imports() {
-            match (import.module(), import.name(), import.ty()) {
-                ("env", "memory", ExternType::Memory(ty)) => memory_type = Some(ty),
-                ("model" | WASI_MODULE, _, ExternType::Func(_)) => {}
-                (module, name, _) => bail!("engine.wasm imports {module}.{name}"),
-            }
-        }
-        let memory_type = memory_type.ok_or_else(|| anyhow!("engine.wasm imports no memory"))?;
-        for name in ENGINE_EXPORTS {
-            ensure!(
-                engine_module.get_export(name).is_some(),
-                "engine.wasm does not export {name}"
-            );
-        }
         if let Some(import) = mathlib_module.imports().next() {
             bail!(
                 "mathlib.wasm imports {}.{}, it imports nothing",
@@ -295,7 +296,7 @@ impl Runtime {
             cache,
             execution,
             engine,
-            engine_module,
+            engine_module: Arc::new(engine_module),
             mathlib_module,
             memory_type,
             max_memory: MAX_MEMORY_BYTES,
@@ -319,12 +320,13 @@ impl Runtime {
 
     /// The runtime of the embedded [`ENGINE_WASM`] and [`MATHLIB_WASM`].
     pub fn embedded() -> anyhow::Result<Runtime> {
-        Runtime::new(ENGINE_WASM, MATHLIB_WASM)
+        Self::embedded_with_cache(ModuleCache::Default)
     }
 
-    /// The embedded runtime with a chosen persistent compilation cache.
+    /// The embedded runtime with a chosen persistent compilation cache. The first guest
+    /// instance compiles or loads `engine.wasm`. Native instances use mathlib and the model.
     pub fn embedded_with_cache(cache: ModuleCache) -> anyhow::Result<Runtime> {
-        Runtime::new_with_cache(ENGINE_WASM, MATHLIB_WASM, cache)
+        Self::from_modules(None, MATHLIB_WASM, cache)
     }
 
     /// The active cache directory, or `None` if disabled or unavailable. Cache entries may
@@ -342,7 +344,8 @@ impl Runtime {
     /// compiles `model.wasm` once, so that every [`LoadedModel::instantiate`] reuses the module.
     pub fn load(&self, model_wasm: &[u8], desc: &ModelDescription) -> anyhow::Result<LoadedModel> {
         check_contract(&desc.contract, MODEL_CONTRACT)?;
-        check_model_sections(model_wasm, desc.n_delays)?;
+        let roots_independent_of_algebraic =
+            check_model_sections(model_wasm, desc.n_delays, desc.n_algebraic)?;
         let model_module = Module::new(&self.engine, model_wasm)
             .map_err(anyhow::Error::from)
             .context("model.wasm does not compile")?;
@@ -375,6 +378,7 @@ impl Runtime {
             engine_module: self.engine_module.clone(),
             mathlib_module: self.mathlib_module.clone(),
             model_module,
+            roots_independent_of_algebraic,
             memory_type: self.memory_type.clone(),
             max_memory: self.max_memory,
             desc: Arc::new(desc.clone()),
@@ -438,9 +442,10 @@ fn link_model(
 pub struct LoadedModel {
     identity: Arc<()>,
     engine: Engine,
-    engine_module: Module,
+    engine_module: GuestModule,
     mathlib_module: Module,
     model_module: Module,
+    roots_independent_of_algebraic: bool,
     memory_type: MemoryType,
     max_memory: usize,
     /// The description, which the steppers of the model share.
@@ -504,6 +509,11 @@ impl LoadedModel {
     /// Instantiates the model in a new engine, which holds the description; gives the error of
     /// `engine_load` for a description the engine refuses.
     pub fn instantiate(&self) -> anyhow::Result<Instance> {
+        let engine_module = self
+            .engine_module
+            .get_or_init(|| Module::new(&self.engine, ENGINE_WASM))
+            .as_ref()
+            .map_err(|error| anyhow!("engine.wasm does not compile: {error:#}"))?;
         let desc: &ModelDescription = &self.desc;
         let model_module = &self.model_module;
         let Linked {
@@ -520,9 +530,9 @@ impl LoadedModel {
             &self.execution,
         )?;
         linker.instance(&mut store, "model", model)?;
-        wasi::reject_other_imports(&mut linker, &self.engine_module)?;
+        wasi::reject_other_imports(&mut linker, engine_module)?;
         let engine = linker
-            .instantiate(&mut store, &self.engine_module)
+            .instantiate(&mut store, engine_module)
             .map_err(anyhow::Error::from)
             .context("engine.wasm does not instantiate with the model")?;
         // the limiter saw the memories the instantiation created, which are no calls into
@@ -570,7 +580,6 @@ impl LoadedModel {
         let before = instance.wasi_calls();
         let input = serde_json::to_vec(desc)?;
         let code = instance.call(instance.load.clone(), &input)?;
-        instance.load_calls = instance.wasi_calls() - before;
         if code != 0 {
             let message = match instance.output()? {
                 Output::Error(error) if error.kind == "load" => error.message,
@@ -581,6 +590,14 @@ impl LoadedModel {
                 desc.id
             );
         }
+        if self.roots_independent_of_algebraic
+            && let Ok(set_certificate) =
+                engine.get_typed_func::<i32, ()>(&mut instance.store, "engine_set_root_certificate")
+        {
+            self.execution.begin(&mut instance.store);
+            set_certificate.call(&mut instance.store, 1)?;
+        }
+        instance.load_calls = instance.wasi_calls() - before;
         Ok(instance)
     }
 }
@@ -819,11 +836,24 @@ impl ModelFunctions {
 }
 
 /// Checks that a model defines no memory, no mutable global, no data segment and no start
-/// function.
-fn check_model_sections(model_wasm: &[u8], n_delays: u32) -> anyhow::Result<()> {
+/// function. Returns whether the module carries a single recognized root certificate.
+fn check_model_sections(
+    model_wasm: &[u8],
+    n_delays: u32,
+    n_algebraic: u32,
+) -> anyhow::Result<bool> {
     let mut history = None;
+    let mut root_certificate = None;
     for payload in Parser::new(0).parse_all(model_wasm) {
         match payload.context("model.wasm is not a WebAssembly module")? {
+            Payload::CustomSection(section) if section.name() == sbmlsim_abi::ROOTS_SECTION => {
+                let expected = n_algebraic.to_le_bytes();
+                root_certificate = Some(
+                    root_certificate.is_none()
+                        && n_algebraic > 0
+                        && section.data().split_first() == Some((&1, expected.as_slice())),
+                );
+            }
             Payload::CustomSection(section) if section.name() == sbmlsim_abi::history::SECTION => {
                 ensure!(history.is_none(), "model.wasm repeats its history metadata");
                 let bytes = section.data();
@@ -864,7 +894,7 @@ fn check_model_sections(model_wasm: &[u8], n_delays: u32) -> anyhow::Result<()> 
         history.unwrap_or(0) == n_delays,
         "model.wasm history sites differ from its description"
     );
-    Ok(())
+    Ok(root_certificate == Some(true))
 }
 
 /// The custom section [`ENGINE_SECTION`] of `engine.wasm`.
@@ -874,16 +904,36 @@ struct EngineSection {
     output_format: Option<u32>,
 }
 
-/// Checks that `engine.wasm` has one custom section [`ENGINE_SECTION`] whose output format is
-/// [`ENGINE_OUTPUT_FORMAT`], the layout of the output this host reads.
-fn check_output_format(engine_wasm: &[u8]) -> anyhow::Result<()> {
+/// Checks the guest ABI from its module headers and reads the memory import for direct
+/// model calls, which need the same limits even when no guest engine has been compiled.
+fn check_engine_interface(engine_wasm: &[u8]) -> anyhow::Result<MemoryType> {
     let mut sections = Vec::new();
+    let mut memory = None;
+    let mut exported = [false; ENGINE_EXPORTS.len()];
     for payload in Parser::new(0).parse_all(engine_wasm) {
-        if let Payload::CustomSection(section) =
-            payload.context("engine.wasm is not a WebAssembly module")?
-            && section.name() == ENGINE_SECTION
-        {
-            sections.push(section.data().to_vec());
+        match payload.context("engine.wasm is not a WebAssembly module")? {
+            Payload::ImportSection(imports) => {
+                for import in imports.into_imports() {
+                    let import = import?;
+                    match (import.module, import.name, import.ty) {
+                        ("env", "memory", TypeRef::Memory(ty)) => memory = Some(ty),
+                        ("model" | WASI_MODULE, _, TypeRef::Func(_) | TypeRef::FuncExact(_)) => {}
+                        (module, name, _) => bail!("engine.wasm imports {module}.{name}"),
+                    }
+                }
+            }
+            Payload::ExportSection(exports) => {
+                for export in exports {
+                    let name = export?.name;
+                    if let Some(i) = ENGINE_EXPORTS.iter().position(|&required| required == name) {
+                        exported[i] = true;
+                    }
+                }
+            }
+            Payload::CustomSection(section) if section.name() == ENGINE_SECTION => {
+                sections.push(section.data());
+            }
+            _ => {}
         }
     }
     let [data] = sections.as_slice() else {
@@ -896,7 +946,7 @@ fn check_output_format(engine_wasm: &[u8]) -> anyhow::Result<()> {
     let section: EngineSection = serde_json::from_slice(data)
         .with_context(|| format!("the custom section {ENGINE_SECTION} of engine.wasm"))?;
     match section.output_format {
-        Some(ENGINE_OUTPUT_FORMAT) => Ok(()),
+        Some(ENGINE_OUTPUT_FORMAT) => {}
         Some(other) => bail!(
             "engine.wasm writes the output format {other}, this host reads \
              {ENGINE_OUTPUT_FORMAT}"
@@ -906,6 +956,17 @@ fn check_output_format(engine_wasm: &[u8]) -> anyhow::Result<()> {
              reads {ENGINE_OUTPUT_FORMAT}"
         ),
     }
+    let memory = memory.ok_or_else(|| anyhow!("engine.wasm imports no memory"))?;
+    for (name, present) in ENGINE_EXPORTS.iter().zip(exported) {
+        ensure!(present, "engine.wasm does not export {name}");
+    }
+    Ok(wasmtime::MemoryTypeBuilder::new()
+        .min(memory.initial)
+        .max(memory.maximum)
+        .memory64(memory.memory64)
+        .shared(memory.shared)
+        .page_size_log2(memory.page_size_log2.unwrap_or(16).try_into()?)
+        .build()?)
 }
 
 /// The error of an output of the engine.
@@ -1508,6 +1569,29 @@ impl Instance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_single_known_root_certificate_enables_the_fast_path() {
+        let certificate =
+            |payload: &str| format!(r#"(@custom "{}" "{payload}")"#, sbmlsim_abi::ROOTS_SECTION);
+        let valid = certificate(r"\01\02\00\00\00");
+        for (sections, n_algebraic, expected) in [
+            (String::new(), 2, false),
+            (valid.clone(), 2, true),
+            (valid.clone(), 1, false),
+            (format!("{valid}{valid}"), 2, false),
+            (certificate(""), 2, false),
+            (certificate(r"\02\02\00\00\00"), 2, false),
+            (certificate(r"\01\02"), 2, false),
+            (certificate(r"\01\00\00\00\00"), 0, false),
+        ] {
+            let wasm = wat::parse_str(format!("(module {sections})")).unwrap();
+            assert_eq!(
+                check_model_sections(&wasm, 0, n_algebraic).unwrap(),
+                expected
+            );
+        }
+    }
 
     /// An output of the format of `engine.wasm`.
     fn output(header: &str, values: &[f64]) -> Vec<u8> {

@@ -42,6 +42,9 @@ use crate::CError;
 /// into a local before the statement.
 pub const MAX_NESTING: usize = 48;
 
+/// Optional C function suffix for the algebraic independence proof of the root functions.
+pub(crate) const ROOTS_INDEPENDENT: &str = "roots_independent_of_algebraic";
+
 /// The C of a model and its description.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CSource {
@@ -78,14 +81,14 @@ pub(crate) fn model_of(sbml: &str, driven: &[String]) -> Result<Model, CError> {
 
 /// The C of a model representation and its description (see [`generate`]).
 pub fn generate_model(model: &Model) -> Result<CSource, CError> {
-    let (plan, description) = prepare(model)?;
-    let code = source(model, &plan, &description);
+    let (plan, description, independent_roots) = prepare(model)?;
+    let code = source(model, &plan, &description, independent_roots);
     Ok(CSource { code, description })
 }
 
 /// The programs of the optimizer of a model and its description; refuses a model which reads
 /// its history and a model without an analytic Jacobian.
-pub(crate) fn prepare(model: &Model) -> Result<(Plan, ModelDescription), CError> {
+pub(crate) fn prepare(model: &Model) -> Result<(Plan, ModelDescription, bool), CError> {
     let discontinuities = model
         .try_discontinuity_roots()
         .map_err(|e| CError::Model(e.to_string()))?;
@@ -110,7 +113,9 @@ pub(crate) fn prepare(model: &Model) -> Result<(Plan, ModelDescription), CError>
         0,
         None,
     );
-    Ok((plan, description))
+    let independent_roots =
+        sbmlsim_codegen::roots_independent_of_algebraic(model, &discontinuities, 0);
+    Ok((plan, description, independent_roots))
 }
 
 /// The prefix of the C functions of the model of the id `id`: `sbmlsim_model_<id>_`, every
@@ -713,7 +718,12 @@ const VECTORS: &str =
 const INDEXED: &str = "uint32_t i, double t, const double *restrict y, const double *restrict p";
 
 /// The C of the model: the functions of `model/2` from the programs of `plan`.
-fn source(model: &Model, plan: &Plan, description: &ModelDescription) -> String {
+fn source(
+    model: &Model,
+    plan: &Plan,
+    description: &ModelDescription,
+    independent_roots: bool,
+) -> String {
     let mut unit = Unit {
         code: String::new(),
         prefix: symbol_prefix(&description.id),
@@ -732,6 +742,12 @@ fn source(model: &Model, plan: &Plan, description: &ModelDescription) -> String 
         .push_str("#include <math.h>\n#include <stdint.h>\n\n");
     unit.code.push_str(&math("static inline"));
     unit.code.push('\n');
+
+    if independent_roots {
+        unit.function("uint32_t", ROOTS_INDEPENDENT, "void", |b| {
+            b.line(&format!("return {}u;", model.n_algebraic));
+        });
+    }
 
     // defaults(p, y): the default of every parameter and state
     unit.function(

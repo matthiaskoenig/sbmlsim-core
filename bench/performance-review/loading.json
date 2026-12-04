@@ -1,0 +1,650 @@
+{
+  "units": "ms",
+  "cpu": 2,
+  "python_version": "3.14.10",
+  "python_executable": "/home/mkoenig/.local/share/uv/python/cpython-3.14.10-linux-x86_64-gnu/bin/python3.14",
+  "orchestrator_python_version": "3.12.3",
+  "extensions_sha256": {
+    "baseline": "8f3e3cadc03cb96c557b7d1d62cbd5a99f87cf8b5920f46e83691d340bcf0779",
+    "candidate": "470c9c16122c66e95e0f272903ee15d6d82a000bc08f56dee046f03e6bbd1d16"
+  },
+  "rounds": [
+    {
+      "version": "baseline",
+      "units": "ms",
+      "python_version": "3.14.10",
+      "python_executable": "/home/mkoenig/git/sbmlsim-core/.venv/bin/python",
+      "samples": 4,
+      "sbml_sha256": {
+        "decay": "1031f57874ceb7da85b9b45b3432874e13021526480995046a33e51c90272fcb",
+        "large": "0ee991885fc48535af3e790cd9f4fe73b239b6afecab6e8bf1475bb62cce8869",
+        "additional": "6f82b0cc5cdd9796cca7ff6fde758ae62826927eeb0ff00b5eca41e39d064617"
+      },
+      "raw": {
+        "runtime_disabled": [
+          1250.719927,
+          1232.722634,
+          1246.55075,
+          1272.820541
+        ],
+        "runtime_cold": [
+          1260.309476,
+          1201.442616,
+          1299.941501,
+          1327.7289
+        ],
+        "runtime_warm": [
+          10.329727,
+          10.120222,
+          9.664824,
+          9.674832
+        ],
+        "decay_compile": [
+          0.135418,
+          0.118309,
+          0.107101,
+          0.096098
+        ],
+        "decay_legacy": [
+          0.35977,
+          0.314826,
+          0.315838,
+          0.339831
+        ],
+        "large_compile": [
+          1.030789,
+          0.999313,
+          1.557642,
+          1.669017
+        ],
+        "large_legacy": [
+          0.855608,
+          0.802694,
+          0.620389,
+          0.600494
+        ],
+        "additional_compile": [
+          333.302791,
+          328.158457,
+          341.769459,
+          346.491888
+        ],
+        "additional_legacy": [
+          9.627512,
+          10.230404,
+          9.257732,
+          9.210202
+        ],
+        "fit_1": [
+          0.36013,
+          0.378566,
+          0.301517,
+          0.300078
+        ],
+        "fit_64": [
+          3.508828,
+          3.556702,
+          3.760346,
+          3.484461
+        ]
+      },
+      "medians": {
+        "runtime_disabled": 1248.6353385000002,
+        "runtime_cold": 1280.1254884999998,
+        "runtime_warm": 9.897527,
+        "decay_compile": 0.112705,
+        "decay_legacy": 0.32783450000000003,
+        "large_compile": 1.2942155,
+        "large_legacy": 0.7115415,
+        "additional_compile": 337.53612499999997,
+        "additional_legacy": 9.442622,
+        "fit_1": 0.3308235,
+        "fit_64": 3.532765
+      }
+    },
+    {
+      "version": "candidate",
+      "units": "ms",
+      "python_version": "3.14.10",
+      "python_executable": "/home/mkoenig/git/sbmlsim-core/.venv/bin/python",
+      "samples": 4,
+      "sbml_sha256": {
+        "decay": "1031f57874ceb7da85b9b45b3432874e13021526480995046a33e51c90272fcb",
+        "large": "0ee991885fc48535af3e790cd9f4fe73b239b6afecab6e8bf1475bb62cce8869",
+        "additional": "6f82b0cc5cdd9796cca7ff6fde758ae62826927eeb0ff00b5eca41e39d064617"
+      },
+      "raw": {
+        "runtime_disabled": [
+          47.165397,
+          47.590486,
+          47.25854,
+          47.417675
+        ],
+        "runtime_cold": [
+          49.359154,
+          51.203433,
+          49.753061,
+          65.979404
+        ],
+        "runtime_warm": [
+          1.58742,
+          1.734159,
+          1.640646,
+          1.502493
+        ],
+        "decay_compile": [
+          0.098746,
+          0.084684,
+          0.083572,
+          0.075903
+        ],
+        "decay_artifact_miss": [
+          0.242191,
+          0.202076,
+          0.193534,
+          0.236055
+        ],
+        "decay_artifact_hit": [
+          0.087235,
+          0.071544,
+          0.066673,
+          0.058426
+        ],
+        "decay_legacy": [
+          0.34748,
+          0.318137,
+          0.29286,
+          0.284934
+        ],
+        "decay_direct": [
+          0.22611,
+          0.238889,
+          0.222734,
+          0.266803
+        ],
+        "large_compile": [
+          1.000095,
+          0.926536,
+          0.92412,
+          0.936031
+        ],
+        "large_artifact_miss": [
+          1.218557,
+          1.169995,
+          1.224229,
+          1.165431
+        ],
+        "large_artifact_hit": [
+          0.252156,
+          0.211156,
+          0.234637,
+          0.210812
+        ],
+        "large_legacy": [
+          0.57333,
+          0.527437,
+          0.551347,
+          0.526762
+        ],
+        "large_direct": [
+          0.272029,
+          0.269753,
+          0.323134,
+          0.293349
+        ],
+        "additional_compile": [
+          290.848779,
+          273.780792,
+          278.540376,
+          277.434104
+        ],
+        "additional_artifact_miss": [
+          349.246911,
+          432.727753,
+          425.294804,
+          425.164527
+        ],
+        "additional_artifact_hit": [
+          6.508216,
+          6.504845,
+          6.490218,
+          6.530926
+        ],
+        "additional_legacy": [
+          14.186782,
+          13.704549,
+          13.751453,
+          13.770534
+        ],
+        "additional_direct": [
+          7.314138,
+          7.271307,
+          7.272037,
+          7.251243
+        ],
+        "fit_1": [
+          0.52762,
+          0.393074,
+          0.384549,
+          0.402278
+        ],
+        "fit_64": [
+          1.974779,
+          1.962665,
+          1.949164,
+          1.929591
+        ]
+      },
+      "medians": {
+        "runtime_disabled": 47.33810750000001,
+        "runtime_cold": 50.478246999999996,
+        "runtime_warm": 1.614033,
+        "decay_compile": 0.084128,
+        "decay_artifact_miss": 0.2190655,
+        "decay_artifact_hit": 0.06910849999999999,
+        "decay_legacy": 0.3054985,
+        "decay_direct": 0.2324995,
+        "large_compile": 0.9312834999999999,
+        "large_artifact_miss": 1.194276,
+        "large_artifact_hit": 0.2228965,
+        "large_legacy": 0.5393920000000001,
+        "large_direct": 0.282689,
+        "additional_compile": 277.98724,
+        "additional_artifact_miss": 425.2296655,
+        "additional_artifact_hit": 6.5065305,
+        "additional_legacy": 13.7609935,
+        "additional_direct": 7.271672000000001,
+        "fit_1": 0.39767600000000003,
+        "fit_64": 1.9559145
+      }
+    },
+    {
+      "version": "candidate",
+      "units": "ms",
+      "python_version": "3.14.10",
+      "python_executable": "/home/mkoenig/git/sbmlsim-core/.venv/bin/python",
+      "samples": 3,
+      "sbml_sha256": {
+        "decay": "1031f57874ceb7da85b9b45b3432874e13021526480995046a33e51c90272fcb",
+        "large": "0ee991885fc48535af3e790cd9f4fe73b239b6afecab6e8bf1475bb62cce8869",
+        "additional": "6f82b0cc5cdd9796cca7ff6fde758ae62826927eeb0ff00b5eca41e39d064617"
+      },
+      "raw": {
+        "runtime_disabled": [
+          70.292617,
+          70.084472,
+          70.178579
+        ],
+        "runtime_cold": [
+          72.588904,
+          72.057105,
+          72.4508
+        ],
+        "runtime_warm": [
+          1.988465,
+          1.911904,
+          1.921201
+        ],
+        "decay_compile": [
+          0.148571,
+          0.131635,
+          0.104842
+        ],
+        "decay_artifact_miss": [
+          0.311769,
+          0.307357,
+          0.270783
+        ],
+        "decay_artifact_hit": [
+          0.101968,
+          0.083376,
+          0.076085
+        ],
+        "decay_legacy": [
+          0.420857,
+          0.358552,
+          0.362904
+        ],
+        "decay_direct": [
+          0.305608,
+          0.303437,
+          0.316288
+        ],
+        "large_compile": [
+          1.61733,
+          1.550012,
+          1.558692
+        ],
+        "large_artifact_miss": [
+          1.931238,
+          1.843111,
+          1.871946
+        ],
+        "large_artifact_hit": [
+          0.316002,
+          0.289886,
+          0.286191
+        ],
+        "large_legacy": [
+          0.892261,
+          0.820629,
+          0.832367
+        ],
+        "large_direct": [
+          0.396866,
+          0.390797,
+          0.380333
+        ],
+        "additional_compile": [
+          427.222089,
+          426.709102,
+          423.846156
+        ],
+        "additional_artifact_miss": [
+          444.92018,
+          435.046169,
+          444.028349
+        ],
+        "additional_artifact_hit": [
+          6.513678,
+          6.549941,
+          6.697329
+        ],
+        "additional_legacy": [
+          14.023528,
+          13.715468,
+          13.610034
+        ],
+        "additional_direct": [
+          7.152602,
+          7.125828,
+          7.220151
+        ],
+        "fit_1": [
+          0.518206,
+          0.48028,
+          0.43937
+        ],
+        "fit_64": [
+          1.903013,
+          1.951439,
+          1.886511
+        ]
+      },
+      "medians": {
+        "runtime_disabled": 70.178579,
+        "runtime_cold": 72.4508,
+        "runtime_warm": 1.921201,
+        "decay_compile": 0.131635,
+        "decay_artifact_miss": 0.307357,
+        "decay_artifact_hit": 0.083376,
+        "decay_legacy": 0.362904,
+        "decay_direct": 0.305608,
+        "large_compile": 1.558692,
+        "large_artifact_miss": 1.871946,
+        "large_artifact_hit": 0.289886,
+        "large_legacy": 0.832367,
+        "large_direct": 0.390797,
+        "additional_compile": 426.709102,
+        "additional_artifact_miss": 444.028349,
+        "additional_artifact_hit": 6.549941,
+        "additional_legacy": 13.715468,
+        "additional_direct": 7.152602,
+        "fit_1": 0.48028,
+        "fit_64": 1.903013
+      }
+    },
+    {
+      "version": "baseline",
+      "units": "ms",
+      "python_version": "3.14.10",
+      "python_executable": "/home/mkoenig/git/sbmlsim-core/.venv/bin/python",
+      "samples": 3,
+      "sbml_sha256": {
+        "decay": "1031f57874ceb7da85b9b45b3432874e13021526480995046a33e51c90272fcb",
+        "large": "0ee991885fc48535af3e790cd9f4fe73b239b6afecab6e8bf1475bb62cce8869",
+        "additional": "6f82b0cc5cdd9796cca7ff6fde758ae62826927eeb0ff00b5eca41e39d064617"
+      },
+      "raw": {
+        "runtime_disabled": [
+          1828.175611,
+          1708.163112,
+          1629.342385
+        ],
+        "runtime_cold": [
+          1835.137689,
+          1819.038339,
+          1843.361029
+        ],
+        "runtime_warm": [
+          13.232753,
+          13.780258,
+          13.576905
+        ],
+        "decay_compile": [
+          0.169677,
+          0.152584,
+          0.154742
+        ],
+        "decay_legacy": [
+          0.48754,
+          0.474371,
+          0.45136
+        ],
+        "large_compile": [
+          1.624466,
+          1.637692,
+          1.619237
+        ],
+        "large_legacy": [
+          0.841212,
+          0.810416,
+          0.77741
+        ],
+        "additional_compile": [
+          513.365992,
+          536.874465,
+          536.028436
+        ],
+        "additional_legacy": [
+          14.571039,
+          14.024885,
+          13.983327
+        ],
+        "fit_1": [
+          0.559063,
+          0.546315,
+          0.432936
+        ],
+        "fit_64": [
+          5.98686,
+          8.1494,
+          7.04885
+        ]
+      },
+      "medians": {
+        "runtime_disabled": 1708.163112,
+        "runtime_cold": 1835.137689,
+        "runtime_warm": 13.576905,
+        "decay_compile": 0.154742,
+        "decay_legacy": 0.474371,
+        "large_compile": 1.624466,
+        "large_legacy": 0.810416,
+        "additional_compile": 536.028436,
+        "additional_legacy": 14.024885,
+        "fit_1": 0.546315,
+        "fit_64": 7.04885
+      }
+    }
+  ],
+  "medians": {
+    "baseline": {
+      "runtime_disabled": 1272.820541,
+      "runtime_cold": 1327.7289,
+      "runtime_warm": 10.329727,
+      "decay_compile": 0.135418,
+      "decay_legacy": 0.35977,
+      "large_compile": 1.619237,
+      "large_legacy": 0.802694,
+      "additional_compile": 346.491888,
+      "additional_legacy": 10.230404,
+      "fit_1": 0.378566,
+      "fit_64": 3.760346
+    },
+    "candidate": {
+      "runtime_disabled": 47.590486,
+      "runtime_cold": 65.979404,
+      "runtime_warm": 1.734159,
+      "decay_compile": 0.098746,
+      "decay_artifact_miss": 0.242191,
+      "decay_artifact_hit": 0.076085,
+      "decay_legacy": 0.34748,
+      "decay_direct": 0.266803,
+      "large_compile": 1.000095,
+      "large_artifact_miss": 1.224229,
+      "large_artifact_hit": 0.252156,
+      "large_legacy": 0.57333,
+      "large_direct": 0.323134,
+      "additional_compile": 290.848779,
+      "additional_artifact_miss": 432.727753,
+      "additional_artifact_hit": 6.513678,
+      "additional_legacy": 13.751453,
+      "additional_direct": 7.251243,
+      "fit_1": 0.43937,
+      "fit_64": 1.949164
+    }
+  },
+  "process_balanced_medians": {
+    "baseline": {
+      "runtime_disabled": 1478.3992252500002,
+      "runtime_cold": 1557.63158875,
+      "runtime_warm": 11.737216,
+      "decay_compile": 0.1337235,
+      "decay_legacy": 0.40110275,
+      "large_compile": 1.45934075,
+      "large_legacy": 0.76097875,
+      "additional_compile": 436.7822805,
+      "additional_legacy": 11.733753499999999,
+      "fit_1": 0.43856925,
+      "fit_64": 5.2908075
+    },
+    "candidate": {
+      "runtime_disabled": 58.75834325,
+      "runtime_cold": 61.4645235,
+      "runtime_warm": 1.767617,
+      "decay_compile": 0.10788149999999999,
+      "decay_artifact_miss": 0.26321125,
+      "decay_artifact_hit": 0.07624225,
+      "decay_legacy": 0.33420125,
+      "decay_direct": 0.26905375,
+      "large_compile": 1.24498775,
+      "large_artifact_miss": 1.533111,
+      "large_artifact_hit": 0.25639124999999996,
+      "large_legacy": 0.6858795,
+      "large_direct": 0.336743,
+      "additional_compile": 352.348171,
+      "additional_artifact_miss": 434.62900725,
+      "additional_artifact_hit": 6.52823575,
+      "additional_legacy": 13.73823075,
+      "additional_direct": 7.212137,
+      "fit_1": 0.438978,
+      "fit_64": 1.92946375
+    }
+  },
+  "paired_speedups": {
+    "runtime_disabled": {
+      "pairs": [
+        26.37695937675582,
+        24.340235102224
+      ],
+      "geometric_mean": 25.33814106267562
+    },
+    "runtime_cold": {
+      "pairs": [
+        25.359943432663183,
+        25.32943306354105
+      ],
+      "geometric_mean": 25.344683656988682
+    },
+    "runtime_warm": {
+      "pairs": [
+        6.1321713992217015,
+        7.066884204203516
+      ],
+      "geometric_mean": 6.582958696409116
+    },
+    "decay_compile": {
+      "pairs": [
+        1.3396847660707494,
+        1.1755384206328103
+      ],
+      "geometric_mean": 1.2549306411322678
+    },
+    "decay_legacy": {
+      "pairs": [
+        1.0731132886086185,
+        1.3071528558516852
+      ],
+      "geometric_mean": 1.1843661173206321
+    },
+    "large_compile": {
+      "pairs": [
+        1.389711618427686,
+        1.0421982020822587
+      ],
+      "geometric_mean": 1.2034761942548595
+    },
+    "large_legacy": {
+      "pairs": [
+        1.3191547149383007,
+        0.9736282192830807
+      ],
+      "geometric_mean": 1.1332988379347513
+    },
+    "additional_compile": {
+      "pairs": [
+        1.2142144545915128,
+        1.2561917087955627
+      ],
+      "geometric_mean": 1.2350247489656168
+    },
+    "additional_legacy": {
+      "pairs": [
+        0.6861875198182457,
+        1.0225597114148783
+      ],
+      "geometric_mean": 0.8376560823165056
+    },
+    "fit_1": {
+      "pairs": [
+        0.8318920427684848,
+        1.137492712584326
+      ],
+      "geometric_mean": 0.9727646870163615
+    },
+    "fit_64": {
+      "pairs": [
+        1.8061960274848414,
+        3.7040472135503015
+      ],
+      "geometric_mean": 2.5865489291198127
+    }
+  },
+  "analysis_note": "Each process contributes equally to process_balanced_medians. paired_speedups uses the geometric mean of the B4/C4 and B3/C3 process-median ratios. Original pooled medians remain in medians; they can favor the first process when samples form separate clusters.",
+  "within_candidate_speedups": {
+    "direct_perfusion": {
+      "pairs": [
+        1.892411195114411,
+        1.917549445642299
+      ],
+      "geometric_mean": 1.904938854168007
+    },
+    "cached_perfusion": {
+      "pairs": [
+        42.724342873671304,
+        65.14701460669646
+      ],
+      "geometric_mean": 52.757590821156455
+    }
+  }
+}

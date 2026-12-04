@@ -125,6 +125,39 @@ fn spt_matches_wasm_model() {
     }
 }
 
+#[test]
+fn the_library_carries_the_algebraic_root_certificate() {
+    let independent =
+        include_str!("../../../bench/performance-review/solver/models/independent_root.xml");
+    let dependent =
+        include_str!("../../../bench/performance-review/solver/models/dependent_root.xml");
+    let (source, model) = native(independent);
+    assert!(model.roots_independent_of_algebraic());
+    let json = serde_json::to_value(&source.description).unwrap();
+    assert!(json.get("roots_independent_of_algebraic").is_none());
+    assert_eq!(source.description, wasm(independent).description);
+
+    // State and root vector sizes alone do not identify the algebraic suffix.
+    let mut changed = source.description.clone();
+    changed.n_algebraic += 1;
+    let library = Library::build(&source.code).unwrap();
+    assert!(
+        !CModel::new(library, &changed)
+            .unwrap()
+            .roots_independent_of_algebraic()
+    );
+
+    // An older library of the very same model and description has no certificate symbol.
+    let old = source
+        .code
+        .replace("roots_independent_of_algebraic", "unrecognized_certificate");
+    let library = Library::build(&old).unwrap();
+    let legacy = CModel::new(library, &source.description).unwrap();
+    assert!(!legacy.roots_independent_of_algebraic());
+    let (_, dependent) = native(dependent);
+    assert!(!dependent.roots_independent_of_algebraic());
+}
+
 /// A model of three states whose rates apply every operator of the math to them, each in a
 /// domain where it is defined at states in `(0, 1)`.
 fn operators() -> String {

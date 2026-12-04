@@ -468,6 +468,28 @@ fn a_delayed_event_executes_between_outputs_and_inside_a_step() {
 }
 
 #[test]
+fn a_delayed_event_reuses_the_segment_until_its_boundary_has_been_crossed() {
+    // At the trigger t=1, the solver has stepped to 1.2 in increments of 0.4.
+    // Keeping its history is valid for an execution at 1.5, but not at 1.1.
+    for (lag, expected_integrations) in [(0.5, 2), (0.1, 3)] {
+        let mut event = after_one();
+        event.delay = Some(|_, _, p| p[1]);
+        event.use_values_from_trigger_time = false;
+        event.assignments = vec![(X, |t, _, _| t)];
+        let mut model = ramp(vec![event]);
+        model.parameters[1].1 = lag;
+        let desc = model.description();
+        let mut engine = Engine::new(Box::new(model), desc).unwrap();
+        let mut req = request(0.0, 2.0, Output::Times(vec![0.9, 1.0, 1.75, 2.0]), 1);
+        req.settings.initial_time_step = 0.4;
+        req.settings.maximum_time_step = 0.4;
+        let result = engine.simulate(&req).unwrap();
+        assert_eq!(column(&result, "x"), [0.0, 0.0, 1.0 + lag, 1.0 + lag]);
+        assert_eq!(engine.stats().integrations, expected_integrations);
+    }
+}
+
+#[test]
 fn a_negative_or_nan_delay_is_an_error() {
     for delay in [(|_, _, _| -0.5) as Fun, |_, _, _| f64::NAN] {
         let mut event = after_one();

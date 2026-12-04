@@ -6,7 +6,7 @@ use std::sync::Arc;
 use sbmlsim_abi::{ModelDescription, ModelSizes};
 use sbmlsim_engine::ModelFns;
 
-use crate::emit::symbol_prefix;
+use crate::emit::{ROOTS_INDEPENDENT, symbol_prefix};
 use crate::{CError, Library};
 
 type Defaults = unsafe extern "C" fn(*mut f64, *mut f64);
@@ -51,6 +51,7 @@ struct Lengths {
 
 struct Inner {
     functions: Functions,
+    roots_independent_of_algebraic: bool,
     lengths: Lengths,
     sizes: ModelSizes,
     /// Holds the library of the functions.
@@ -123,6 +124,16 @@ impl CModel {
                 description.id
             )));
         }
+        // SAFETY: this optional function has the signature emitted by the C target.
+        // Libraries without a certificate retain the normal algebraic projection.
+        let roots_independent_of_algebraic = description.n_algebraic > 0
+            && description.n_discontinuity_roots > 0
+            && description.n_delays == 0
+            && unsafe {
+                library
+                    .symbol::<unsafe extern "C" fn() -> u32>(&name(ROOTS_INDEPENDENT))
+                    .is_ok_and(|certified| certified() == description.n_algebraic)
+            };
         let lengths = Lengths {
             states: sizes.states as usize,
             parameters: sizes.parameters as usize,
@@ -135,6 +146,7 @@ impl CModel {
         Ok(CModel {
             inner: Arc::new(Inner {
                 functions,
+                roots_independent_of_algebraic,
                 lengths,
                 sizes,
                 _library: library,
@@ -186,6 +198,10 @@ impl CModel {
 // first; the vectors of one call do not overlap (Rust references), as the `restrict` of the C
 // requires; the library is held by `Inner`.
 impl ModelFns for CModel {
+    fn roots_independent_of_algebraic(&self) -> bool {
+        self.inner.roots_independent_of_algebraic
+    }
+
     fn defaults(&self, p: &mut [f64], y: &mut [f64]) {
         let n = self.lengths();
         assert!(

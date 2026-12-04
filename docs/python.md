@@ -13,7 +13,7 @@ import sbmlsim_core
 
 compiled = sbmlsim_core.compile_sbml(open("model.xml").read())
 runtime = sbmlsim_core.Runtime()
-model = runtime.load(compiled.wasm, compiled.description)
+model = runtime.load_compiled(compiled)
 instance = model.instance()
 
 request = {
@@ -28,6 +28,8 @@ out = instance.simulate(request)
 print(out.columns)
 print(out.values)  # a float64 array, (rows, columns)
 ```
+
+`load_compiled` takes the compiler output directly and avoids copying its bytes and building a Python description dictionary. Use `runtime.load(wasm, description)` for previously saved artifacts. Both methods validate the model against its description.
 
 A `Runtime` and a model are shared between threads, an instance is one simulation at a time, and `model.simulate_many(requests)` runs a batch on rayon threads. The same `compiled.wasm` and `compiled.description` run unchanged in a browser, see [JavaScript](javascript.md), and the same request is the one the [Rust](rust.md) host takes.
 
@@ -52,12 +54,9 @@ Within one platform and one wheel a result is reproducible as before: the C sour
 import sbmlsim_core
 
 compiled = sbmlsim_core.compile_sbml(sbml_text)  # optimize=True, jacobian="auto"
-compiled.wasm  # the bytes of model.wasm
-compiled.description  # the dict of model.json (model/2)
-
-# engine.wasm and mathlib.wasm, loaded from the compilation cache or compiled on a miss
+# Load the math library from Wasmtime’s cache or compile it on a miss
 runtime = sbmlsim_core.Runtime(max_memory_bytes=None)
-model = runtime.load(compiled.wasm, compiled.description)  # compiled once, shared
+model = runtime.load_compiled(compiled)  # compiled once, shared
 model.initial_values()  # selection id -> value as loaded
 instance = model.instance()  # one per thread
 out = instance.simulate(request)  # request: a dict of simulation/1
@@ -90,7 +89,7 @@ A request which asks for [forward sensitivities](simulating.md#forward-sensitivi
 
 `description` and `initial_values()` of a model, `description` of a compiled model and `columns` of an output are computed anew by every access, so read them once. The parallelism of `simulate_many` is `min(threads, len(requests))`, and its pool and its per-thread instances live only for the duration of the call (an instance costs about 0.3 s to make for a model of 700 kB of description), so give it as many points as you can rather than many small batches: 320 points in one call on 20 threads took 2.09 s against 22.0 s serially.
 
-The allocator of the extension is mimalloc on every target but macOS, where the wheel links none and the system allocator does the work, because mimalloc keeps the heap of a thread in two slots of the pthread TLS block which it claims by compiled in number there, so two extension modules which each link a copy of it corrupt each other's heaps (`sbmlsim_core.__allocator__` is `"mimalloc"` or `"system"`, so which of the two a build is comes from the artifact). Where it is linked it is in the wheel and needs nothing of the machine that installs it. A simulation allocates inside the linear memory of the engine and is unchanged by it; the compiler of a model and Cranelift do allocate, so `compile_sbml` of a model of 919 states takes 21 % less time (124.6 to 98.4 ms), a PBPK model 17 % less, `load` of the large model 7 % less and an uncached `Runtime()` 5 % less, and the peak resident set size of such a process falls by 23 %, measured on linux against glibc malloc; what the macOS build gives up is not measured, since it allocates through libmalloc, which is another design. A cold start of a PBPK model spends about 560 ms in `Runtime()`, 3 ms in `compile_sbml`, 10 ms in `load` and 0.74 ms in a simulation of 201 points, and a scan of 512 of them takes 445 ms on one thread and 67 ms on eight ([bench/RESULTS.md](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/RESULTS.md) has the numbers).
+The allocator of the extension is mimalloc on every target but macOS, where the wheel links none and the system allocator does the work, because mimalloc keeps the heap of a thread in two slots of the pthread TLS block which it claims by compiled in number there, so two extension modules which each link a copy of it corrupt each other's heaps (`sbmlsim_core.__allocator__` is `"mimalloc"` or `"system"`, so which of the two a build is comes from the artifact). Where it is linked it is in the wheel and needs nothing of the machine that installs it. A simulation allocates inside the linear memory of the engine and is unchanged by it; the compiler of a model and Cranelift do allocate, so `compile_sbml` of a model of 919 states takes 21 % less time (124.6 to 98.4 ms), a PBPK model 17 % less, `load` of the large model 7 % less and an uncached `Runtime()` 5 % less, and the peak resident set size of such a process falls by 23 %, measured on linux against glibc malloc; what the macOS build gives up is not measured, since it allocates through libmalloc, which is another design. The original PBPK benchmark used a runtime that also compiled the WebAssembly integrator at startup. [Historical timings](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/RESULTS.md).
 
 ## A stepper
 
@@ -131,7 +130,14 @@ The steppers run on the native engine of the wheel: their chain of the droplet i
 
 ## Compilation cache
 
-`Runtime()` enables Wasmtime's persistent compilation cache for `engine.wasm`, `mathlib.wasm` and every model passed to `load`. Later runtimes, including those in another process, reuse the compiled machine code. The SBML-to-Wasm compiler (`compile_sbml`) still runs when called. Keep sharing a runtime and loaded models within a process to avoid repeated setup.
+Use `compile_sbml(sbml, cache_dir=...)` to retain portable compiler output across runs. Repeated calls with the same SBML, options and compiler build can reuse the Wasm bytes and model description. Omitting `cache_dir` compiles the source on each call.
+
+```python
+compiled = sbmlsim_core.compile_sbml(sbml, cache_dir=".cache/sbml-artifacts")
+model = runtime.load_compiled(compiled)
+```
+
+`Runtime()` enables Wasmtime's persistent machine-code cache for `mathlib.wasm` and each model. Python uses the native integrator, so constructing its runtime, reading initial values and simulating leave `engine.wasm` uncompiled. Later runtimes, including those in another process, reuse the compiled model and math library. Sharing a runtime and loaded models within one process also avoids repeated setup.
 
 ```python
 from pathlib import Path

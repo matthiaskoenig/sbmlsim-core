@@ -59,6 +59,16 @@ def test_compile_gives_a_module_and_a_description(decay_sbml: str) -> None:
     assert [s["id"] for s in compiled.description["states"]] == ["y"]
 
 
+def test_compile_reuses_portable_artifacts(tmp_path: Path, decay_sbml: str) -> None:
+    directory = tmp_path / "compiler"
+    first = sbmlsim_core.compile_sbml(decay_sbml, cache_dir=directory)
+    second = sbmlsim_core.compile_sbml(decay_sbml, cache_dir=str(directory))
+    assert any(p.is_file() for p in directory.rglob("*"))
+    assert (second.wasm, second.description) == (first.wasm, first.description)
+    with pytest.raises(sbmlsim_core.CompileError):
+        sbmlsim_core.compile_sbml("invalid SBML", cache_dir=directory)
+
+
 def test_compile_options_do_not_change_the_description(decay_sbml: str) -> None:
     plain = sbmlsim_core.compile_sbml(
         decay_sbml, optimize=False, jacobian="difference_quotient"

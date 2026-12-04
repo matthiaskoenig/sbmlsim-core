@@ -222,6 +222,11 @@ pub const KERNEL_ASSIGN: &str = "sbmlsim_kernel_assign";
 /// version of its output.
 pub const ENGINE_SECTION: &str = "sbmlsim.engine";
 
+/// Optional model.wasm section certifying that no root reads an algebraic unknown.
+/// Version 1 contains a version byte (1) followed by the little-endian u32 count
+/// of trailing algebraic states to which the proof applies.
+pub const ROOTS_SECTION: &str = "sbmlsim.roots";
+
 /// The version of the output of `engine.wasm`: the layout of `engine_output_ptr` (the length of
 /// the JSON header, the header, the values) and of `engine_stats_ptr` (the words of
 /// [`SimulationStats`]), as `crates/engine/src/exports.rs` documents them. A host refuses an
