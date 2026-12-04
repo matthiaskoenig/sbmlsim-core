@@ -657,6 +657,10 @@ class PetabProblem:
         """The bounds of the estimated parameters."""
 
     @property
+    def simulation_metadata(self) -> dict[str, tuple[str, ...] | tuple[float, ...]]:
+        """The immutable columns shared by every simulation table, in row order."""
+
+    @property
     def n_measurements(self) -> int:
         """The number of measurements."""
 
@@ -671,7 +675,9 @@ class PetabProblem:
     def requests(self, x: Sequence[float] | None = None) -> list[dict[str, Any]]:
         """The requests of `simulation/1` of every simulation at a point."""
 
-    def evaluate(self, x: Sequence[float] | None = None) -> dict[str, Any]:
+    def evaluate(
+        self, x: Sequence[float] | None = None, *, simulation_table: bool = True
+    ) -> dict[str, Any]:
         """The log-likelihood, chi2, the log priors and the simulations at a point."""
 
     def llh(self, x: Sequence[float] | None = None) -> float:

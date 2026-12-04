@@ -17,6 +17,8 @@ sbmlsim-core petab problem.yaml --fit --threads 8
 
 The command is part of the build with the native engine (`cargo build -p sbmlsim-cli --features native`). In python, `sbmlsim_core.petab.Problem` is the same problem:
 
+Evaluations use the native integrator, as fits and ordinary Python simulations do. Each problem keeps its engine instances across evaluations, with at most one worker per experiment and no more workers than available CPUs. The workers start on the first evaluation, and every request resets its instance, so evaluating another parameter vector cannot change a later result.
+
 ```python
 from sbmlsim_core import petab
 
@@ -35,10 +37,13 @@ print(dict(zip(problem.parameters, answer["x"])), answer["objective"])
 | `parameters`, `nominal`, `bounds` | the estimated parameters, in the order of a point, their nominal values and their bounds |
 | `n_measurements`, `n_simulations` | the measurements and the simulations of an evaluation, one simulation per experiment of a model |
 | `requests(x=None)` | the requests of [`simulation/1`](simulating.md#the-request-simulation1) of the simulations at a point |
-| `evaluate(x=None)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated` and `sigma` (per measurement), `simulation_table` and `failures` |
+| `simulation_metadata` | a fresh dictionary of immutable tuples in measurement order, containing `observableId`, `experimentId` and `time`, with `modelId` first for problems with multiple models |
+| `evaluate(x=None, *, simulation_table=True)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated` and `sigma` (per measurement), `simulation_table` and `failures` |
 | `llh(x=None)` | the log-likelihood alone |
 | `fit(settings=None, threads=None)` | a fit from the nominal values with an optimizer of the engine; `settings` is the `optimizer` of [`fit/1`](fitting.md#the-optimizer); gives `x`, the `objective` of PEtab, the `status` and the counts of the optimizer |
 | `fit_problem(threads=None)`, `cost_offset` | the [`FitProblem`](fitting.md#python) of an optimizer of python, whose cost is the objective plus `cost_offset` |
+
+By default, `evaluate()` includes the simulation table as TSV. When using the numerical arrays directly, pass `simulation_table=False` to skip formatting and omit the `simulation_table` entry. Each evaluation returns its own `simulated` and `sigma` arrays. Their rows align with `problem.simulation_metadata`, whose column tuples are shared across evaluations. Editing the returned dictionary leaves the cached columns intact.
 
 In Rust:
 

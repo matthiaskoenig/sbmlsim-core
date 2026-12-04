@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use numpy::PyArray1;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyDict, PyTuple};
 use sbmlsim_abi::{IntegratorSettings, Tolerance};
 use sbmlsim_petab::{
     DataAtChange, Evaluation, Executor, ExtensionPolicy, Options, PetabError, PetabProblem, Plan,
@@ -75,6 +76,7 @@ fn options(
 #[pyclass(frozen, module = "sbmlsim_core", name = "PetabProblem")]
 pub(crate) struct PetabProblemPy {
     executor: Executor,
+    simulation_metadata: PyOnceLock<Py<PyDict>>,
 }
 
 impl PetabProblemPy {
@@ -108,7 +110,10 @@ impl PetabProblemPy {
             None => Executor::new(plan),
         }
         .map_err(petab_error)?;
-        Ok(PetabProblemPy { executor })
+        Ok(PetabProblemPy {
+            executor,
+            simulation_metadata: PyOnceLock::new(),
+        })
     }
 }
 
@@ -116,6 +121,7 @@ fn evaluation_dict<'py>(
     py: Python<'py>,
     plan: &Plan,
     evaluation: Evaluation,
+    simulation_table: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let out = PyDict::new(py);
     out.set_item("llh", evaluation.llh)?;
@@ -127,7 +133,9 @@ fn evaluation_dict<'py>(
         priors.set_item(id, value)?;
     }
     out.set_item("log_priors", priors)?;
-    out.set_item("simulation_table", plan.simulation_table(&evaluation))?;
+    if simulation_table {
+        out.set_item("simulation_table", plan.simulation_table(&evaluation))?;
+    }
     out.set_item("simulated", PyArray1::from_vec(py, evaluation.simulated))?;
     out.set_item("sigma", PyArray1::from_vec(py, evaluation.sigma))?;
     out.set_item("failures", evaluation.failures)?;
@@ -229,6 +237,42 @@ impl PetabProblemPy {
             .unzip()
     }
 
+    /// Columns shared by every simulation table, in measurement order.
+    #[getter]
+    fn simulation_metadata<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let metadata = self
+            .simulation_metadata
+            .get_or_try_init(py, || -> PyResult<_> {
+                let plan = self.plan();
+                let rows = &plan.measurements;
+                let columns = PyDict::new(py);
+                if plan.models.len() > 1 {
+                    columns.set_item(
+                        "modelId",
+                        PyTuple::new(
+                            py,
+                            rows.iter()
+                                .map(|m| &plan.models[plan.simulations[m.simulation].model].id),
+                        )?,
+                    )?;
+                }
+                columns.set_item(
+                    "observableId",
+                    PyTuple::new(py, rows.iter().map(|m| &m.observable))?,
+                )?;
+                columns.set_item(
+                    "experimentId",
+                    PyTuple::new(
+                        py,
+                        rows.iter().map(|m| m.experiment.as_deref().unwrap_or("")),
+                    )?,
+                )?;
+                columns.set_item("time", PyTuple::new(py, rows.iter().map(|m| m.time))?)?;
+                Ok(columns.unbind())
+            })?;
+        metadata.bind(py).copy()
+    }
+
     /// The number of measurements.
     #[getter]
     fn n_measurements(&self) -> usize {
@@ -254,12 +298,17 @@ impl PetabProblemPy {
     /// `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated` and
     /// `sigma` (one per measurement, in the order of the measurement table),
     /// `simulation_table` (the TSV of PEtab) and `failures` (the simulations which failed,
-    /// with their messages).
-    #[pyo3(signature = (x=None))]
-    fn evaluate<'py>(&self, py: Python<'py>, x: Option<Vec<f64>>) -> PyResult<Bound<'py, PyDict>> {
+    /// with their messages). Pass `simulation_table=False` to omit the TSV.
+    #[pyo3(signature = (x=None, *, simulation_table=true))]
+    fn evaluate<'py>(
+        &self,
+        py: Python<'py>,
+        x: Option<Vec<f64>>,
+        simulation_table: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
         let x = self.point(x)?;
         let evaluation = py.detach(|| self.executor.evaluate(&x));
-        evaluation_dict(py, self.plan(), evaluation)
+        evaluation_dict(py, self.plan(), evaluation, simulation_table)
     }
 
     /// The log-likelihood of PEtab at a point, the nominal values without.
