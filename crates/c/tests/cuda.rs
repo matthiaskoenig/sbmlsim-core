@@ -10,9 +10,10 @@
 
 mod common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use common::{
     ALGEBRAIC_CASES, CELL_INTERVALS, CELL_POINT_PARAMETERS, Case, CudaPoints, EVENT_CASES, MATH,
@@ -92,14 +93,47 @@ fn unknown_point_parameter_is_invalid() {
     ));
 }
 
+/// The floating literals of `code` after its comments, each checked to be cast to `REAL`
+/// (`((REAL)1e0)`, `((REAL)(-2e0))`), and every line which names `double` checked to be the
+/// default of `REAL`: their number, or the first which is not.
+fn check_real_literals(name: &str, code: &str) -> Result<usize, String> {
+    static PATTERNS: OnceLock<[regex::Regex; 3]> = OnceLock::new();
+    let [comments, literal, double] = PATTERNS.get_or_init(|| {
+        [
+            regex::Regex::new(r"(?s)/\*.*?\*/").unwrap(),
+            regex::Regex::new(r"\b[0-9]+(\.[0-9]*)?([eE][-+]?[0-9]+)?[fFlL]?\b|\.[0-9]+").unwrap(),
+            regex::Regex::new(r"\bdouble\b").unwrap(),
+        ]
+    });
+    let code = comments.replace_all(code, "");
+    let mut checked = 0;
+    for m in literal.find_iter(&code) {
+        let text = m.as_str();
+        if !text.contains(['.', 'e', 'E']) {
+            continue;
+        }
+        let before = &code[..m.start()];
+        if !(before.ends_with("((REAL)") || before.ends_with("((REAL)(-")) {
+            return Err(format!(
+                "{name}: the literal {text} is not cast to REAL: {}",
+                &code[m.start().saturating_sub(60)..m.end()]
+            ));
+        }
+        checked += 1;
+    }
+    if let Some(line) = code
+        .lines()
+        .find(|l| double.is_match(l) && l.trim() != "#define REAL double")
+    {
+        return Err(format!("{name}: a line names double: {line}"));
+    }
+    Ok(checked)
+}
+
 /// Every floating literal of the source is cast to `REAL` (`((REAL)1e0)`, `((REAL)(-2e0))`), and
 /// no code but the default of `REAL` names `double`.
 #[test]
 fn float_build_has_no_double_literals() {
-    let comments = regex::Regex::new(r"(?s)/\*.*?\*/").unwrap();
-    let literal =
-        regex::Regex::new(r"\b[0-9]+(\.[0-9]*)?([eE][-+]?[0-9]+)?[fFlL]?\b|\.[0-9]+").unwrap();
-    let double = regex::Regex::new(r"\bdouble\b").unwrap();
     for (name, source) in [
         ("cell", generate_cuda(&cell_model(), &[]).unwrap()),
         ("linear", generate_cuda(&linear(), &[]).unwrap()),
@@ -108,25 +142,8 @@ fn float_build_has_no_double_literals() {
             generate_cuda(&decay(), &["V".to_string()]).unwrap(),
         ),
     ] {
-        let code = comments.replace_all(&source.code, "");
-        let mut checked = 0;
-        for m in literal.find_iter(&code) {
-            let text = m.as_str();
-            if !text.contains(['.', 'e', 'E']) {
-                continue;
-            }
-            let before = &code[..m.start()];
-            assert!(
-                before.ends_with("((REAL)") || before.ends_with("((REAL)(-"),
-                "{name}: the literal {text} is not cast to REAL: {}",
-                &code[m.start().saturating_sub(60)..m.end()]
-            );
-            checked += 1;
-        }
+        let checked = check_real_literals(name, &source.code).unwrap_or_else(|e| panic!("{e}"));
         assert!(checked > 0, "{name}: no literal");
-        for line in code.lines().filter(|l| double.is_match(l)) {
-            assert_eq!(line.trim(), "#define REAL double", "{name}");
-        }
     }
 }
 
@@ -220,8 +237,21 @@ fn refuses_a_model_without_states() {
 /// Compiles `code` with the C++ compiler as C++17 into an object, optimized (so the warnings of
 /// the backend show too), without a warning, `REAL` defined as `real`.
 fn compile_strictly(name: &str, code: &str, real: &str, dir: &Path) {
+    if let Err(error) = try_compile_strictly(name, code, real, dir, false) {
+        panic!("{error}");
+    }
+}
+
+/// [`compile_strictly`], only the syntax where `syntax_only` (no object, no optimization), the
+/// failure as an error: the name and the diagnostics.
+fn try_compile_strictly(
+    name: &str,
+    code: &str,
+    real: &str,
+    dir: &Path,
+    syntax_only: bool,
+) -> Result<(), String> {
     let file = dir.join(format!("{name}_{real}.cpp"));
-    let object = dir.join(format!("{name}_{real}.o"));
     std::fs::write(&file, code).unwrap();
     let compiler = cxx();
     let mut words = compiler.split_whitespace();
@@ -232,21 +262,28 @@ fn compile_strictly(name: &str, code: &str, real: &str, dir: &Path) {
         "-Wextra",
         "-Werror",
         "-Wshadow",
-        "-c",
-        "-O2",
         &format!("-DREAL={real}"),
     ]);
-    command.arg("-o").arg(&object);
+    if syntax_only {
+        command.arg("-fsyntax-only");
+    } else {
+        command
+            .args(["-c", "-O2", "-o"])
+            .arg(dir.join(format!("{name}_{real}.o")));
+    }
     if real == "float" {
         // an implicit promotion of a float to a double would be f64 arithmetic
         command.arg("-Wdouble-promotion");
     }
     let output = command.arg(&file).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{name} with REAL {real}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} with REAL {real}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ))
+    }
 }
 
 /// The sources of models with and without rates of the time and point parameters compile on
