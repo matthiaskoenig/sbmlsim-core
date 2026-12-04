@@ -1,5 +1,7 @@
 //! The compiler: SBML to `model.wasm` and its description.
 
+use std::path::PathBuf;
+
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -11,7 +13,7 @@ use crate::errors::CompileError;
 /// A model compiled to `model.wasm` and its description (`model/2`).
 #[pyclass(frozen, module = "sbmlsim_core")]
 pub(crate) struct CompiledModel {
-    compiled: Compiled,
+    pub(crate) compiled: Compiled,
 }
 
 impl CompiledModel {
@@ -65,8 +67,9 @@ fn jacobian_choice(name: &str) -> PyResult<JacobianChoice> {
 /// `X__value + X__slope * (time - driven__t_ref)` of three parameters instead of its rate, the
 /// state `X__exchange` accumulates the amount the model exchanged with it, and the description
 /// lists them (`driven`, `t_ref`).
+/// `cache_dir` reuses portable compiler output for the same SBML and compiler options.
 #[pyfunction]
-#[pyo3(signature = (sbml, *, optimize=true, jacobian="auto", parameter_jacobian=true, driven=Vec::new()))]
+#[pyo3(signature = (sbml, *, optimize=true, jacobian="auto", parameter_jacobian=true, driven=Vec::new(), cache_dir=None))]
 pub(crate) fn compile_sbml(
     py: Python<'_>,
     sbml: &str,
@@ -74,6 +77,7 @@ pub(crate) fn compile_sbml(
     jacobian: &str,
     parameter_jacobian: bool,
     driven: Vec<String>,
+    cache_dir: Option<PathBuf>,
 ) -> PyResult<CompiledModel> {
     let options = CompileOptions {
         optimize,
@@ -82,7 +86,10 @@ pub(crate) fn compile_sbml(
         driven,
     };
     let compiled = py
-        .detach(|| sbmlsim_compiler::compile(sbml, &options))
+        .detach(|| match cache_dir {
+            Some(directory) => sbmlsim_host::ArtifactCache::new(directory).compile(sbml, &options),
+            None => sbmlsim_compiler::compile(sbml, &options),
+        })
         .map_err(|error| CompileError::new_err(error.to_string()))?;
     Ok(CompiledModel { compiled })
 }

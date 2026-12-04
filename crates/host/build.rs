@@ -23,12 +23,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sbmlsim_abi::{ENGINE_OUTPUT_FORMAT, ENGINE_SECTION};
+use sha2::{Digest, Sha256};
 
 /// The variable of a directory with a prebuilt `engine.wasm`, `mathlib.wasm`, `compiler.wasm`
 /// and `plot.wasm`.
 const WASM_DIR: &str = "SBMLSIM_CORE_WASM_DIR";
 
 fn main() {
+    compiler_fingerprint();
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
     println!("cargo:rerun-if-env-changed={WASM_DIR}");
     println!("cargo:rerun-if-env-changed=WASI_SDK_PATH");
@@ -194,6 +196,78 @@ fn main() {
     std::fs::copy(compiler, out.join("compiler.wasm")).unwrap();
     std::fs::copy(plot, out.join("plot.wasm")).unwrap();
     add_engine_section(&out.join("engine.wasm"));
+}
+
+/// Invalidate portable model artifacts when compiler sources or dependencies change,
+/// including local builds that retain the same package version.
+fn compiler_fingerprint() {
+    let workspace = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    let mut files = vec![
+        workspace.join("Cargo.toml"),
+        workspace.join("Cargo.lock"),
+        workspace.join("rust-toolchain.toml"),
+    ];
+    fn sources(directory: &Path, files: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(directory).expect("compiler source directory") {
+            let path = entry.expect("compiler source entry").path();
+            if path.is_dir() {
+                sources(&path, files);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    for name in [
+        "abi",
+        "sbml",
+        "ir",
+        "codegen",
+        "compiler",
+        "mathlib",
+        "structural",
+        "units",
+    ] {
+        let directory = workspace.join("crates").join(name);
+        files.push(directory.join("Cargo.toml"));
+        let build = directory.join("build.rs");
+        if build.is_file() {
+            files.push(build);
+        }
+        let src = directory.join("src");
+        println!("cargo:rerun-if-changed={}", src.display());
+        sources(&src, &mut files);
+    }
+    files.sort();
+    let mut hash = Sha256::new();
+    let version = Command::new(env::var_os("RUSTC").expect("RUSTC is set by cargo"))
+        .args(["--version", "--verbose"])
+        .output()
+        .expect("rustc version");
+    assert!(version.status.success(), "rustc version failed");
+    hash.update(version.stdout);
+    for name in [
+        "TARGET",
+        "CARGO_CFG_TARGET_FEATURE",
+        "CARGO_ENCODED_RUSTFLAGS",
+    ] {
+        println!("cargo:rerun-if-env-changed={name}");
+        let value = env::var(name).unwrap_or_default();
+        hash.update((value.len() as u64).to_le_bytes());
+        hash.update(value.as_bytes());
+    }
+    for file in files {
+        println!("cargo:rerun-if-changed={}", file.display());
+        let path = file.strip_prefix(&workspace).unwrap().to_string_lossy();
+        let bytes = std::fs::read(&file).expect("compiler fingerprint source");
+        hash.update((path.len() as u64).to_le_bytes());
+        hash.update(path.as_bytes());
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    }
+    println!(
+        "cargo:rustc-env=SBMLSIM_COMPILER_FINGERPRINT={:x}",
+        hash.finalize()
+    );
 }
 
 /// Reads an unsigned LEB128 at `*at`.

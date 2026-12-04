@@ -62,6 +62,8 @@ mod probes;
 mod split;
 mod wasm;
 
+use std::collections::HashSet;
+
 use sbmlsim_abi::{
     self as abi, Entity, EventInfo, JacobianChoice, JacobianKind, MODEL_CONTRACT, ModelDescription,
     ModelSizes, Selection,
@@ -69,6 +71,7 @@ use sbmlsim_abi::{
 use sbmlsim_ir::derive::{self, JacobianIr};
 use sbmlsim_ir::optimize::{self, Plan, Program, Statement};
 use sbmlsim_ir::{CompileError, EntityKind, Event, Expr, Model, Op, SpeciesValue, Symbol};
+use wasm_encoder::Section;
 use wasm_encoder::ValType::{F64, I32};
 
 pub use kernel::emit_kernel;
@@ -162,8 +165,9 @@ fn emit_limited(
     let discontinuities = model.try_discontinuity_roots()?;
     let d = &discontinuities;
     let history = probes::HistoryPlan::build(model, root_functions(model, d))?;
+    let analysis = derive::JacobianAnalysis::new(model);
     let jacobian = if history.sites.is_empty() {
-        choose_jacobian(model, choice, limits)?
+        choose_jacobian(model, &analysis, choice, limits)?
     } else {
         if choice == JacobianChoice::Analytic {
             return Err(CompileError::Unsupported {
@@ -171,7 +175,7 @@ fn emit_limited(
                 element: model.id.clone().unwrap_or_default(),
             });
         }
-        let pattern = derive::pattern(model);
+        let pattern = analysis.pattern();
         JacobianIr::ColoredDifference {
             colors: pattern.greedy_colors(),
             pattern,
@@ -183,7 +187,7 @@ fn emit_limited(
     // the right hand side without it, so a model which has none (an operator without a
     // derivative, a budget, a history) carries the export not at all
     let parameters = if parameter_jacobian && history.sites.is_empty() {
-        derive::parameter_jacobian(model).ok()
+        analysis.parameter_jacobian().ok()
     } else {
         None
     };
@@ -235,7 +239,17 @@ fn emit_limited(
         }
         other => (other?, parameters),
     };
-    let (wasm, n_constants) = wasm;
+    let (mut wasm, n_constants) = wasm;
+    let n_delays = history.queries.len() as u32;
+    if roots_independent_of_algebraic(model, d, n_delays) {
+        let mut certificate = [1, 0, 0, 0, 0];
+        certificate[1..].copy_from_slice(&model.n_algebraic.to_le_bytes());
+        wasm_encoder::CustomSection {
+            name: abi::ROOTS_SECTION.into(),
+            data: certificate.as_slice().into(),
+        }
+        .append_to(&mut wasm);
+    }
     Ok((
         wasm,
         description(
@@ -244,7 +258,7 @@ fn emit_limited(
             parameters.map(|parameters| parameters.pattern),
             d,
             n_constants,
-            history.queries.len() as u32,
+            n_delays,
             history.max_delay,
         ),
     ))
@@ -371,6 +385,67 @@ fn rule_lets(model: &Model) -> impl Iterator<Item = Stmt<'_>> {
         .map(|a| Stmt::Let(a.target, &a.expr))
 }
 
+/// A conservative bound for an unsplit arithmetic Jacobian. Every supported expression node
+/// emits a literal, a local or vector read, or operations on its children without temporary
+/// locals. Sixteen bytes cover a node (including its parent's n-ary add/multiply instruction),
+/// and sixteen more cover the local write or vector store of a statement. For other operators
+/// or near either limit, the ordinary emitter determines the exact size after splitting.
+fn arithmetic_jac_fits(
+    model: &Model,
+    derivatives: &[Expr],
+    entries: &[Expr],
+    limits: Limits,
+) -> bool {
+    fn fits(e: &Expr, units: &mut usize) -> bool {
+        if *units == 0 {
+            return false;
+        }
+        *units -= 1;
+        match e {
+            Expr::Number(_) | Expr::Bool(_) | Expr::Symbol(_) => true,
+            Expr::Apply {
+                op:
+                    Op::Plus
+                    | Op::Times
+                    | Op::Minus
+                    | Op::Divide
+                    | Op::Power
+                    | Op::Root
+                    | Op::Abs
+                    | Op::Exp
+                    | Op::Ln
+                    | Op::Floor
+                    | Op::Ceiling,
+                args,
+            } => args.iter().all(|arg| fits(arg, units)),
+            _ => false,
+        }
+    }
+
+    let rules = if entries.is_empty() {
+        &[]
+    } else {
+        model.assignment_rules.as_slice()
+    };
+    let lets = rules.len().saturating_add(derivatives.len());
+    if lets.saturating_add(4) > limits.locals {
+        return false;
+    }
+    // Eight bytes cover the local declarations (one f64 group with a u32 count) and end.
+    let Some(bytes) = limits.bytes.checked_sub(8) else {
+        return false;
+    };
+    let Some(mut units) = (bytes / 16).checked_sub(lets.saturating_add(entries.len())) else {
+        return false;
+    };
+    rules
+        .iter()
+        .map(|a| &a.expr)
+        .chain(derivatives)
+        .chain(entries)
+        .all(|e| fits(e, &mut units))
+}
+
 /// The Jacobian of a model for `choice`, decided from the model as written: the analytic one
 /// where the model has one, unless the difference quotient is asked for or `model_jac` as
 /// written is above the limits also when it is split, i.e. one of its entries or derivatives
@@ -382,18 +457,19 @@ fn rule_lets(model: &Model) -> impl Iterator<Item = Stmt<'_>> {
 /// function is padded to five bytes.
 fn choose_jacobian(
     model: &Model,
+    analysis: &derive::JacobianAnalysis<'_>,
     choice: JacobianChoice,
     limits: Limits,
 ) -> Result<JacobianIr, CompileError> {
     if choice == JacobianChoice::DifferenceQuotient {
-        let pattern = derive::pattern(model);
+        let pattern = analysis.pattern();
         return Ok(JacobianIr::ColoredDifference {
             colors: pattern.greedy_colors(),
             pattern,
             reason: DIFFERENCE_REQUESTED.into(),
         });
     }
-    let jacobian = match (derive::jacobian(model), choice) {
+    let jacobian = match (analysis.jacobian(), choice) {
         (JacobianIr::ColoredDifference { reason, .. }, JacobianChoice::Analytic) => {
             return Err(CompileError::Unsupported {
                 feature: format!("an analytic Jacobian: {reason}"),
@@ -402,7 +478,15 @@ fn choose_jacobian(
         }
         (jacobian, _) => jacobian,
     };
-    if matches!(jacobian, JacobianIr::ColoredDifference { .. }) {
+    let JacobianIr::Analytic {
+        derivatives,
+        entries,
+        ..
+    } = &jacobian
+    else {
+        return Ok(jacobian);
+    };
+    if arithmetic_jac_fits(model, derivatives, entries, limits) {
         return Ok(jacobian);
     }
     let mut m = ModuleBuilder::default();
@@ -935,6 +1019,48 @@ fn root_functions(model: &Model, discontinuities: &[Expr]) -> Vec<Expr> {
         .collect()
 }
 
+/// IDA's consistent-state projection holds differential states and parameters fixed. A root
+/// that reads only those values and time has the same value before and after projection.
+/// Returns false when history or the absence of mathematical discontinuities makes the
+/// certificate inapplicable. Both code generators attach the proof to the compiled module.
+pub fn roots_independent_of_algebraic(
+    model: &Model,
+    discontinuities: &[Expr],
+    n_delays: u32,
+) -> bool {
+    if model.n_algebraic == 0 || discontinuities.is_empty() || n_delays != 0 {
+        return false;
+    }
+    let Some(first_algebraic) = model.states.len().checked_sub(model.n_algebraic as usize) else {
+        return false;
+    };
+    let depends = |expr: &Expr, assigned: &HashSet<Symbol>| {
+        let mut dependent = false;
+        expr.visit_symbols(&mut |s| {
+            dependent |= match s {
+                Symbol::State(i) => i as usize >= first_algebraic || assigned.contains(&s),
+                Symbol::Param(i) => i as usize >= model.parameters.len() || assigned.contains(&s),
+                Symbol::Time => false,
+                Symbol::Derivative(_) | Symbol::Common(_) | Symbol::Constant(_) => true,
+            }
+        });
+        dependent
+    };
+    let mut assigned = HashSet::new();
+    for rule in &model.assignment_rules {
+        // Rules are in dependency order, and IR construction has already expanded rateOf.
+        if depends(&rule.expr, &assigned) {
+            assigned.insert(rule.target);
+        }
+    }
+    discontinuities.iter().all(|e| !depends(e, &assigned))
+        && model
+            .events
+            .iter()
+            .flat_map(Event::root_functions)
+            .all(|e| !depends(&e, &assigned))
+}
+
 /// The sizes of the module of a model; the entries of the Jacobian are those of its pattern.
 fn sizes(
     model: &Model,
@@ -1347,6 +1473,81 @@ mod tests {
 </listOfRules></model></sbml>"#
         );
         sbmlsim_ir::build(&sbmlsim_sbml::read(&xml).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn algebraic_projection_checks_every_root_and_transitive_rule() {
+        let mut model = product();
+        model.n_algebraic = 1;
+        let time = Expr::Symbol(Symbol::Time);
+        let differential = Expr::Symbol(Symbol::State(0));
+        let algebraic = Expr::Symbol(Symbol::State(1));
+        model.assignment_rules[0].expr = algebraic.clone();
+        model.assignment_rules[1].expr = Expr::Symbol(model.assignment_rules[0].target);
+        let rule_value = Expr::Symbol(model.assignment_rules[1].target);
+        model.events.push(Event {
+            id: None,
+            trigger: differential.clone(),
+            initial_value: false,
+            persistent: true,
+            use_values_from_trigger_time: true,
+            delay: None,
+            priority: None,
+            assignments: vec![],
+        });
+        let eligible = |model: &Model, root: &Expr| {
+            roots_independent_of_algebraic(model, std::slice::from_ref(root), 0)
+        };
+        assert!(eligible(&model, &time));
+        assert!(!eligible(&model, &algebraic));
+        assert!(!eligible(&model, &rule_value));
+        model.events[0].trigger = rule_value;
+        assert!(!eligible(&model, &time));
+        model.assignment_rules[0].expr = differential;
+        assert!(eligible(&model, &time));
+        assert!(!roots_independent_of_algebraic(&model, &[], 0));
+        assert!(!roots_independent_of_algebraic(
+            &model,
+            std::slice::from_ref(&time),
+            1
+        ));
+        model.n_algebraic = 0;
+        assert!(!eligible(&model, &time));
+    }
+
+    #[test]
+    fn arithmetic_size_bound_preserves_the_written_limit_check() {
+        let model = product();
+        let jac = derive::jacobian(&model);
+        let JacobianIr::Analytic {
+            derivatives,
+            entries,
+            ..
+        } = &jac
+        else {
+            panic!()
+        };
+        let fits = |limits| arithmetic_jac_fits(&model, derivatives, entries, limits);
+        assert!(fits(Limits::default()));
+        assert!(!fits(Limits {
+            bytes: 100,
+            ..Limits::default()
+        }));
+        assert!(!fits(Limits {
+            locals: 4,
+            ..Limits::default()
+        }));
+        // Find the tightest bounds accepted by the fast path. The actual function must fit.
+        let mut limits = Limits {
+            bytes: 0,
+            locals: 4 + model.assignment_rules.len() + derivatives.len(),
+        };
+        while !fits(limits) {
+            limits.bytes += 1;
+        }
+        let mut module = ModuleBuilder::default();
+        module.limits = limits;
+        written_jac(&mut module, &model, &jac).unwrap();
     }
 
     #[test]

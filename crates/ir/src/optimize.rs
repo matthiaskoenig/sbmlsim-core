@@ -279,37 +279,35 @@ fn columns(
 ) -> Branches {
     let mut commons = 0;
     let mut symbols = HashMap::new();
-    // every expression any column reads, for the rules the prefix keeps
-    let all: Vec<Expr> = parameters
-        .columns
-        .iter()
-        .flat_map(|column| column.derivatives.iter().chain(&column.entries))
-        .map(fold)
-        .collect();
-    let prefix = constants.hoist_roots(live(rules, &all), &mut symbols);
-    let prefix = common_subexpressions(prefix, cse, &mut commons, true);
-    let branches = parameters
+    let columns: Vec<Vec<Root>> = parameters
         .columns
         .iter()
         .map(|column| {
-            if column.entries.is_empty() {
-                return None;
-            }
-            let roots: Vec<Root> = column
+            column
                 .derivatives
                 .iter()
                 .enumerate()
                 .map(|(k, d)| Root::Let(Symbol::Derivative(index(k)), fold(d)))
                 .chain(column.entries.iter().map(|e| Root::Output(fold(e))))
-                .collect();
-            // the derivative of a rule is a let of this column alone: the one of the same rule
-            // in another parameter is another value, and a column whose let is a constant must
-            // not reach the column after it (which may keep its own, a value of a state)
-            // the derivative of a rule is a let of this column alone: the one of the same rule
-            // in another parameter is another value, and a column whose let is a constant must
-            // not reach the column after it (which may keep its own, a value of a state)
-            let mut of_the_column = symbols.clone();
-            let roots = constants.hoist_roots(roots, &mut of_the_column);
+                .collect()
+        })
+        .collect();
+    let prefix = live(rules, columns.iter().flatten().map(Root::expr));
+    let prefix = constants.hoist_roots(prefix, &mut symbols);
+    let prefix = common_subexpressions(prefix, cse, &mut commons, true);
+    let branches = columns
+        .into_iter()
+        .zip(&parameters.columns)
+        .map(|(roots, column)| {
+            if column.entries.is_empty() {
+                return None;
+            }
+            // Derivative lets belong to this column. The same index in the next column can
+            // hold a different value, even when this column's let is a constant.
+            let roots = constants.hoist_roots(roots, &mut symbols);
+            for k in 0..column.derivatives.len() {
+                symbols.remove(&Symbol::Derivative(index(k)));
+            }
             Some(common_subexpressions(roots, cse, &mut commons, true))
         })
         .collect();
@@ -327,11 +325,10 @@ fn branches_with(
         .iter()
         .map(|o| o.as_ref().map(|o| o.iter().map(fold).collect()))
         .collect();
-    let all: Vec<Expr> = outputs.iter().flatten().flatten().cloned().collect();
     let mut commons = 0;
     // the lets the prefix keeps; the branches read the constants of the others
     let mut symbols = HashMap::new();
-    let mut prefix = live(lets, &all);
+    let mut prefix = live(lets, outputs.iter().flatten().flatten());
     if let Some(c) = constants.as_deref_mut() {
         prefix = c.hoist_roots(prefix, &mut symbols);
     }
@@ -360,8 +357,9 @@ fn branches_with(
 pub struct Constants {
     /// The expression of every constant.
     pub exprs: Vec<Expr>,
-    /// The constant of a tree, by [`tree_key`].
-    index: HashMap<String, u32>,
+    /// The constant of each tree, keyed by its prefix traversal.
+    index: HashMap<Vec<TreeToken>, u32>,
+    scratch: Vec<TreeToken>,
     /// Whether each parameter is assigned by no assignment rule.
     free: Vec<bool>,
 }
@@ -492,17 +490,52 @@ impl Constants {
                 _ => unreachable!("a literal or a symbol is no boolean tree"),
             },
             _ => {
-                let key = tree_key(&e);
-                let k = match self.index.get(&key) {
+                self.scratch.clear();
+                tree_tokens(&e, &mut self.scratch);
+                let k = match self.index.get(&self.scratch) {
                     Some(&k) => k,
                     None => {
                         let k = index(self.exprs.len());
                         self.exprs.push(e);
-                        self.index.insert(key, k);
+                        self.index.insert(std::mem::take(&mut self.scratch), k);
                         k
                     }
                 };
                 Expr::Symbol(Symbol::Constant(k))
+            }
+        }
+    }
+}
+
+/// A prefix key is unambiguous because every operator carries its arity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum TreeToken {
+    Number(u64),
+    Bool(bool),
+    Symbol(Symbol),
+    Apply(Op, usize),
+    Piecewise(usize, bool),
+}
+
+fn tree_tokens(e: &Expr, out: &mut Vec<TreeToken>) {
+    match e {
+        Expr::Number(x) => out.push(TreeToken::Number(x.to_bits())),
+        Expr::Bool(b) => out.push(TreeToken::Bool(*b)),
+        Expr::Symbol(s) => out.push(TreeToken::Symbol(*s)),
+        Expr::Apply { op, args } => {
+            out.push(TreeToken::Apply(*op, args.len()));
+            for a in args {
+                tree_tokens(a, out);
+            }
+        }
+        Expr::Piecewise { pieces, otherwise } => {
+            out.push(TreeToken::Piecewise(pieces.len(), otherwise.is_some()));
+            for (v, c) in pieces {
+                tree_tokens(v, out);
+                tree_tokens(c, out);
+            }
+            if let Some(o) = otherwise {
+                tree_tokens(o, out);
             }
         }
     }
@@ -561,7 +594,7 @@ impl Root {
 }
 
 /// The folded lets the outputs read, directly or through later lets, in their order.
-fn live(lets: &[Assignment], outputs: &[Expr]) -> Vec<Root> {
+fn live<'a>(lets: &[Assignment], outputs: impl IntoIterator<Item = &'a Expr>) -> Vec<Root> {
     let mut read: HashSet<Symbol> = HashSet::new();
     for o in outputs {
         o.visit_symbols(&mut |s| {
@@ -941,5 +974,44 @@ impl Emitter<'_> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod constant_tests {
+    use super::*;
+
+    #[test]
+    fn constant_slots_preserve_binary64_bits_and_operand_order() {
+        let mut constants = Constants::default();
+        let term = |x| {
+            Expr::apply(
+                Op::Times,
+                vec![Expr::Number(x), Expr::Symbol(Symbol::Param(0))],
+            )
+        };
+        let cases = [
+            0.0,
+            -0.0,
+            f64::from_bits(0x7ff8_0000_0000_0001),
+            f64::from_bits(0x7ff8_0000_0000_0002),
+        ];
+        for _ in 0..2 {
+            for (i, x) in cases.into_iter().enumerate() {
+                assert_eq!(
+                    constants.materialize(term(x)),
+                    Expr::Symbol(Symbol::Constant(index(i)))
+                );
+            }
+        }
+        let reversed = Expr::apply(
+            Op::Times,
+            vec![Expr::Symbol(Symbol::Param(0)), Expr::Number(0.0)],
+        );
+        assert_eq!(
+            constants.materialize(reversed),
+            Expr::Symbol(Symbol::Constant(4))
+        );
+        assert_eq!(constants.exprs.len(), 5);
     }
 }

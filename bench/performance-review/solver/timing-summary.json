@@ -1,0 +1,360 @@
+{
+  "fixtures": {
+    "delay_feedback-native": {
+      "rounds": 4,
+      "baseline_us": 517.7221748768474,
+      "candidate_us": 496.7506534839926,
+      "median_paired_ratio": 0.9610397971568052,
+      "paired_ratios": [
+        0.9344208909343176,
+        0.9540203600431422,
+        0.9680592342704682,
+        0.9741848262801007
+      ]
+    },
+    "delay_feedback-wasm": {
+      "rounds": 4,
+      "baseline_us": 1089.4230925925867,
+      "candidate_us": 980.5721166666663,
+      "median_paired_ratio": 0.9055446932354223,
+      "paired_ratios": [
+        0.8998923747496735,
+        0.9169043411003243,
+        0.8778498450899027,
+        0.911197011721171
+      ]
+    },
+    "delay_algebraic-native": {
+      "rounds": 4,
+      "baseline_us": 1119.000096153846,
+      "candidate_us": 1279.8751175889306,
+      "median_paired_ratio": null,
+      "comparison": "different accuracy; corrected engine projects interior DAE outputs"
+    },
+    "delay_algebraic-wasm": {
+      "rounds": 4,
+      "baseline_us": 1827.1360312500026,
+      "candidate_us": 2128.767892857138,
+      "median_paired_ratio": null,
+      "comparison": "different accuracy; corrected engine projects interior DAE outputs"
+    },
+    "ida_difference-native": {
+      "rounds": 4,
+      "baseline_us": 30.81364539593539,
+      "candidate_us": 28.969256134583667,
+      "median_paired_ratio": 0.9434894890945993,
+      "paired_ratios": [
+        0.9284145546902075,
+        0.9585644234989911,
+        1.002799884729686,
+        0.9086443636243445
+      ]
+    },
+    "ida_difference-wasm": {
+      "rounds": 4,
+      "baseline_us": 59.29817020094795,
+      "candidate_us": 58.255058623859796,
+      "median_paired_ratio": 0.9892510815732006,
+      "paired_ratios": [
+        0.9830879278796258,
+        0.9954142352667754,
+        1.0298342154855362,
+        0.9541083046003099
+      ]
+    },
+    "delayed_event-native": {
+      "rounds": 4,
+      "baseline_us": 25.974080137260177,
+      "candidate_us": 25.789728059573758,
+      "median_paired_ratio": 0.9863291378654279,
+      "paired_ratios": [
+        0.981770187600259,
+        0.9867868701201914,
+        1.011976086057969,
+        0.9858714056106643
+      ]
+    },
+    "delayed_event-wasm": {
+      "rounds": 4,
+      "baseline_us": 35.84278663756945,
+      "candidate_us": 33.691080071419776,
+      "median_paired_ratio": 0.9448868166928732,
+      "paired_ratios": [
+        0.9305584821067387,
+        0.9551433779989972,
+        0.9402666611295869,
+        0.9495069722561597
+      ]
+    },
+    "independent_root-native": {
+      "rounds": 4,
+      "baseline_us": 434.1243932177365,
+      "candidate_us": 208.250010844227,
+      "median_paired_ratio": 0.47983798943267963,
+      "paired_ratios": [
+        0.46500356421234973,
+        0.48854656347465214,
+        0.47112941539070713,
+        0.4940568932710664
+      ]
+    },
+    "independent_root-wasm": {
+      "rounds": 4,
+      "baseline_us": 815.1243149399389,
+      "candidate_us": 396.5464392105283,
+      "median_paired_ratio": 0.49186104947903997,
+      "paired_ratios": [
+        0.4634599366083594,
+        0.4967062431482428,
+        0.4870158558098372,
+        0.5114390780703573
+      ]
+    },
+    "dependent_root-native": {
+      "rounds": 4,
+      "baseline_us": 357.160216501053,
+      "candidate_us": 365.060782219212,
+      "median_paired_ratio": 1.0221327427259812,
+      "paired_ratios": [
+        0.9914717226305929,
+        1.0261887229595275,
+        1.0180767624924347,
+        1.0315636770365164
+      ]
+    },
+    "dependent_root-wasm": {
+      "rounds": 4,
+      "baseline_us": 690.9340238095225,
+      "candidate_us": 694.6521666666692,
+      "median_paired_ratio": 1.0056649866987855,
+      "paired_ratios": [
+        0.9934084027489885,
+        1.058703116287525,
+        1.0179215706485825,
+        0.9698988072951761
+      ]
+    }
+  },
+  "sweep": {
+    "repressilator-dense": {
+      "control": {
+        "rounds": 3,
+        "us": 333.34087640449457,
+        "median_paired_ratio": 1.0,
+        "paired_ratios": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "fused": {
+        "rounds": 3,
+        "us": 327.15038461538467,
+        "median_paired_ratio": 0.9814289448810413,
+        "paired_ratios": [
+          0.9813896984847476,
+          0.9983292986563621,
+          0.9814289448810413
+        ]
+      },
+      "setup40": {
+        "rounds": 3,
+        "us": 306.2631047619047,
+        "median_paired_ratio": 0.9187685232766588,
+        "paired_ratios": [
+          0.7315077906333435,
+          0.9990992015843151,
+          0.9187685232766588
+        ]
+      },
+      "jac102": {
+        "rounds": 3,
+        "us": 332.04415909090915,
+        "median_paired_ratio": 1.0001651449140159,
+        "paired_ratios": [
+          0.9814647212271594,
+          1.0001651449140159,
+          1.0058233064254019
+        ]
+      }
+    },
+    "hctz-klu": {
+      "control": {
+        "rounds": 3,
+        "us": 650.9997608695653,
+        "median_paired_ratio": 1.0,
+        "paired_ratios": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "fused": {
+        "rounds": 3,
+        "us": 639.6967173913046,
+        "median_paired_ratio": 0.9826374076341244,
+        "paired_ratios": [
+          0.9888434544804375,
+          0.9810373546056659,
+          0.9826374076341244
+        ]
+      },
+      "setup40": {
+        "rounds": 3,
+        "us": 631.9420425531927,
+        "median_paired_ratio": 0.9707254603428478,
+        "paired_ratios": [
+          0.8335434831824745,
+          1.0288198737647822,
+          0.9707254603428478
+        ]
+      },
+      "jac102": {
+        "rounds": 3,
+        "us": 660.2866888888892,
+        "median_paired_ratio": 1.0043127947683794,
+        "paired_ratios": [
+          1.0043127947683794,
+          0.9932394761531895,
+          1.0142656396784524
+        ]
+      }
+    },
+    "midazolam-klu": {
+      "control": {
+        "rounds": 3,
+        "us": 538.1981851851841,
+        "median_paired_ratio": 1.0,
+        "paired_ratios": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "fused": {
+        "rounds": 3,
+        "us": 536.554727272726,
+        "median_paired_ratio": 0.9930500217777943,
+        "paired_ratios": [
+          0.9930500217777943,
+          0.9885081645157586,
+          0.9969463703934778
+        ]
+      },
+      "setup40": {
+        "rounds": 3,
+        "us": 529.7283750000005,
+        "median_paired_ratio": 0.9842626556195665,
+        "paired_ratios": [
+          0.6587513298391511,
+          1.0055101548177934,
+          0.9842626556195665
+        ]
+      },
+      "jac102": {
+        "rounds": 3,
+        "us": 735.5965500000005,
+        "median_paired_ratio": 1.3667763479114954,
+        "paired_ratios": [
+          1.3442381057998904,
+          1.367372103026001,
+          1.3667763479114954
+        ]
+      }
+    },
+    "perfusion-klu": {
+      "control": {
+        "rounds": 3,
+        "us": 52417.28212499996,
+        "median_paired_ratio": 1.0,
+        "paired_ratios": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "fused": {
+        "rounds": 3,
+        "us": 52887.13524999999,
+        "median_paired_ratio": 1.0016484776594718,
+        "paired_ratios": [
+          1.0016484776594718,
+          0.6664286515877985,
+          1.0089637063569905
+        ]
+      },
+      "setup40": {
+        "rounds": 3,
+        "us": 44599.085250000004,
+        "median_paired_ratio": 0.8475668900095847,
+        "paired_ratios": [
+          0.8455112371188713,
+          0.8475668900095847,
+          0.8508469619551079
+        ]
+      },
+      "jac102": {
+        "rounds": 3,
+        "us": 51343.97687499992,
+        "median_paired_ratio": 0.958055243254808,
+        "paired_ratios": [
+          0.9560249549457034,
+          0.958055243254808,
+          0.9895281293163769
+        ]
+      }
+    },
+    "perfusion-gmres": {
+      "control": {
+        "rounds": 3,
+        "us": 76728.76837499999,
+        "median_paired_ratio": 1.0,
+        "paired_ratios": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "fused": {
+        "rounds": 3,
+        "us": 76036.1865000001,
+        "median_paired_ratio": 0.9909736349264074,
+        "paired_ratios": [
+          1.0102147560496981,
+          0.6603904570986754,
+          0.9909736349264074
+        ]
+      },
+      "setup40": {
+        "rounds": 3,
+        "us": 83266.16737500015,
+        "median_paired_ratio": 1.094764432207303,
+        "paired_ratios": [
+          1.1025981696777436,
+          1.094764432207303,
+          1.085201406701195
+        ]
+      },
+      "jac102": {
+        "rounds": 3,
+        "us": 91002.76349999991,
+        "median_paired_ratio": 1.1860318551607396,
+        "paired_ratios": [
+          1.1642595209818631,
+          1.205763665153908,
+          1.1860318551607396
+        ]
+      },
+      "analytic-jv": {
+        "rounds": 3,
+        "us": 95012.34150000004,
+        "median_paired_ratio": 1.240128128761553,
+        "paired_ratios": [
+          1.2424908805816288,
+          1.240128128761553,
+          1.2382883696978157
+        ]
+      }
+    }
+  }
+}

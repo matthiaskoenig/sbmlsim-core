@@ -148,7 +148,17 @@ pub(crate) struct Checkpoint {
 }
 
 #[derive(Default)]
+pub(crate) struct StepWorkspace {
+    pub initial: Vec<f64>,
+    pub derivative: Vec<f64>,
+    pub coefficients: Vec<f64>,
+    pub previous: Vec<f64>,
+    pub current: Vec<f64>,
+}
+
+#[derive(Default)]
 pub(crate) struct History {
+    pub step: StepWorkspace,
     pub data: Vec<u8>,
     pub records: Vec<Record>,
     dirty: Vec<(usize, usize)>,
@@ -185,6 +195,8 @@ pub(crate) struct History {
     /// Reused buffers of the steps and of the compaction.
     staging: Vec<u8>,
     probe: Vec<f64>,
+    /// Time of the projected DAE output in `probe`, until history changes.
+    projected_time: Option<f64>,
     queries: Vec<f64>,
     current_parameters: Vec<f64>,
     parameter_offset: usize,
@@ -242,6 +254,7 @@ impl History {
         self.initialized = false;
         self.error = None;
         self.pending = None;
+        self.projected_time = None;
         self.committed = 0.0;
         self.stage_shift = 0.0;
         self.fixed_end = 0;
@@ -516,6 +529,7 @@ impl History {
         p: &[f64],
     ) -> Result<(), EngineError> {
         let end = end + self.stage_shift;
+        self.projected_time = None;
         self.put_number(abi::HISTORY_START, self.number(abi::HISTORY_START).min(end));
         while self.records.last().is_some_and(|r| r.end > end) {
             self.records.pop();
@@ -659,6 +673,7 @@ impl History {
     }
 
     pub fn rebase(&mut self, start: f64) {
+        self.projected_time = None;
         self.stage_shift += self.committed - start;
         self.committed = start;
         self.pending = None;
@@ -737,14 +752,28 @@ impl History {
         )
     }
 
+    pub fn remember_projection(&mut self, t: f64, y: &[f64]) {
+        self.probe.clear();
+        self.probe.extend_from_slice(y);
+        self.projected_time = Some(t);
+    }
+
     fn changed(&mut self, t: f64, y: &[f64], p: &[f64]) -> bool {
         if !self.same_parameters(p) || self.records.is_empty() {
             return true;
         }
         let mut expected = std::mem::take(&mut self.probe);
-        expected.clear();
-        expected.resize(self.n, 0.0);
-        let changed = match self.evaluate(t, &mut expected) {
+        // Event processing refreshes assignments after every output. Compare the
+        // returned state against its projection, so sampling a nonlinear
+        // constraint does not create a spurious jump or truncate an accepted step.
+        let sampled = if self.projected_time == Some(t) {
+            Ok(())
+        } else {
+            self.projected_time = None;
+            expected.resize(self.n, 0.0);
+            self.evaluate(t, &mut expected)
+        };
+        let changed = match sampled {
             Err(_) => true,
             Ok(()) => expected.iter().zip(y).any(|(a, b)| {
                 (a - b).abs() > 8.0 * f64::EPSILON * (a.abs() + b.abs()).max(f64::MIN_POSITIVE)

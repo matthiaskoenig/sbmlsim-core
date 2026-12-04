@@ -1,0 +1,36 @@
+{
+  "parallel-one-core.csv": {
+    "/tmp/sbmlsim-perf-round/corrected/runtime/mathlib.wasm": {
+      "serial_ms": 57.103748,
+      "parallel_ms": 56.96416,
+      "speedup": 1.0024504530567993
+    },
+    "/tmp/sbmlsim-perf-round/artifacts/hctz/model.wasm": {
+      "serial_ms": 39.846356,
+      "parallel_ms": 39.500176,
+      "speedup": 1.0087640115831382
+    },
+    "/tmp/sbmlsim-perf-round/artifacts/perfusion/model.wasm": {
+      "serial_ms": 1392.51677,
+      "parallel_ms": 1373.349621,
+      "speedup": 1.0139564963698344
+    }
+  },
+  "parallel-four-cores.csv": {
+    "/tmp/sbmlsim-perf-round/corrected/runtime/mathlib.wasm": {
+      "serial_ms": 56.628895,
+      "parallel_ms": 21.132365,
+      "speedup": 2.6797234952169338
+    },
+    "/tmp/sbmlsim-perf-round/artifacts/hctz/model.wasm": {
+      "serial_ms": 39.933273,
+      "parallel_ms": 14.797742,
+      "speedup": 2.6986058413506604
+    },
+    "/tmp/sbmlsim-perf-round/artifacts/perfusion/model.wasm": {
+      "serial_ms": 1385.081711,
+      "parallel_ms": 593.303395,
+      "speedup": 2.3345251732463117
+    }
+  }
+}

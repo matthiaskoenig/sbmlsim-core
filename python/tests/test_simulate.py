@@ -73,7 +73,22 @@ def runtime() -> sbmlsim_core.Runtime:
 def loaded(runtime: sbmlsim_core.Runtime, sbml: str) -> sbmlsim_core.LoadedModel:
     """Compiles and loads an SBML model."""
     compiled = sbmlsim_core.compile_sbml(sbml)
-    return runtime.load(compiled.wasm, compiled.description)
+    return runtime.load_compiled(compiled)
+
+
+def test_direct_and_portable_loads_agree(runtime):
+    compiled = sbmlsim_core.compile_sbml(
+        (ROOT / "crates/host/tests/decay.xml").read_text()
+    )
+    direct = runtime.load_compiled(compiled)
+    portable = runtime.load(compiled.wasm, compiled.description)
+    del compiled
+    assert direct.description == portable.description
+    assert direct.initial_values() == portable.initial_values()
+    req = request(end=2.0, steps=8)
+    numpy.testing.assert_array_equal(
+        direct.instance().simulate(req).values, portable.instance().simulate(req).values
+    )
 
 
 def test_algebraic_rules_have_consistent_initial_values_and_trajectories(runtime):

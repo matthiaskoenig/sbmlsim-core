@@ -19,14 +19,20 @@ default = []
 # `Robertson` through the dev-dependency on the engine below, which enables `test-models` for
 # a test build alone.
 native = ["dep:sbmlsim-engine"]
+# Optional parallel Wasmtime compilation for applications loading large model catalogs.
+parallel-compilation = ["wasmtime/parallel-compilation"]
 
 [dependencies]
 anyhow = "1"
 sbmlsim-abi = { path = "../abi" }
+# Portable compiler artifacts, including the optional filesystem cache.
+sbmlsim-compiler = { path = "../compiler" }
 # Optional adapter for benchmarking the engine compiled for the native machine
 sbmlsim-engine = { path = "../engine", optional = true }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
+tempfile = "3"
 # the call hook counts the calls of the engine into the host (its WASI imports), wasmparser
 # checks the sections of a model
 wasmtime = { version = "50.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "cache", "call-hook", "demangle", "reexport-wasmparser"] }
@@ -34,15 +40,13 @@ wasmtime = { version = "50.0.1", default-features = false, features = ["anyhow",
 [build-dependencies]
 # the name of the custom section of `engine.wasm` and the version of its output
 sbmlsim-abi = { path = "../abi" }
+sha2 = "0.10"
 
 [dev-dependencies]
-# compiled models, whose description is compared with what their module computes
-sbmlsim-compiler = { path = "../compiler" }
 # `Decay` and `Robertson` of `golden.rs` and `wat_model.rs`; a dev-dependency, so the feature
 # `native` of a build which is not a test build carries no test model
 sbmlsim-engine = { path = "../engine", features = ["test-models"] }
 serde_json.workspace = true
-tempfile = "3"
 wat = "1"
 
 [[test]]
@@ -52,6 +56,10 @@ required-features = ["native"]
 [[test]]
 name = "compiled_model"
 required-features = ["native"]
+
+[[example]]
+name = "compilation_parallelism"
+required-features = ["parallel-compilation"]
 
 [[test]]
 name = "golden"

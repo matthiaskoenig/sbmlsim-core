@@ -76,6 +76,44 @@ fn an_algebraic_species_reference_contributes_residual_sparsity_and_discontinuit
     }
 }
 
+#[test]
+fn the_module_carries_an_algebraic_root_certificate_only_when_proven() {
+    let fixtures = [
+        (
+            include_str!("../../../bench/performance-review/solver/models/independent_root.xml"),
+            true,
+        ),
+        (
+            include_str!("../../../bench/performance-review/solver/models/dependent_root.xml"),
+            false,
+        ),
+        (
+            include_str!("../../../bench/performance-review/solver/models/delay_algebraic.xml"),
+            false,
+        ),
+    ];
+    for (xml, certified) in fixtures {
+        let model = build(&sbmlsim_sbml::read(xml).unwrap()).unwrap();
+        for emit_model in [emit_with, emit_optimized] {
+            let (wasm, _) = emit_model(&model, JacobianChoice::Auto).unwrap();
+            let payloads: Vec<_> = Parser::new(0)
+                .parse_all(&wasm)
+                .filter_map(|item| match item.unwrap() {
+                    Payload::CustomSection(section) if section.name() == abi::ROOTS_SECTION => {
+                        Some(section.data())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if certified {
+                assert_eq!(payloads, [[1, 1, 0, 0, 0].as_slice()]);
+            } else {
+                assert!(payloads.is_empty());
+            }
+        }
+    }
+}
+
 /// The function types, the imports, the exports and the code of the functions of a module.
 struct Parsed {
     types: Vec<FuncType>,

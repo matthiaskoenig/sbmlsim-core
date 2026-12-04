@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { EngineError, MAX_MEMORY_PAGES, WasiExit, formatNumber, toCsv, trapError, wasiImports } from "../loader.mjs";
-import { DECAY, ROOT, loaderRuntime, readModel, request, runCli, runtimeDir } from "./helpers.mjs";
+import { DECAY, ROOT, compileSbml, loaderRuntime, readModel, request, runCli, runtimeBytes, runtimeDir } from "./helpers.mjs";
 
 test("numbers are written as the CSV of the command line", () => {
   // the strings of Rust's `{}` of f64 (`sbmlsim_cli::csv`)
@@ -68,6 +68,66 @@ test("the engine calls nothing of WASI while it loads and simulates", async () =
   for (let i = 0; i < 3; i += 1) instance.simulate(request({ selections: ["time", "y"] }));
   assert.throws(() => instance.simulate(request({ selections: ["nope"] })), EngineError);
   assert.equal(instance.wasiCalls(), 0);
+});
+
+test("IDA projection uses the module certificate across engine versions", async () => {
+  const sbml = `<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+    <model id="dae"><listOfParameters>
+    <parameter id="x" constant="false" value="0"/><parameter id="z" constant="false"/>
+    </listOfParameters><listOfRules>
+    <rateRule variable="x"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>z</ci></math></rateRule>
+    <algebraicRule><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><minus/><ci>z</ci><piecewise>
+    <piece><cn>1</cn><apply><lt/><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">t</csymbol><cn>1</cn></apply></piece>
+    <otherwise><cn>2</cn></otherwise></piecewise></apply></math></algebraicRule></listOfRules></model></sbml>`;
+  const { wasm, json } = readModel(compileSbml(sbml));
+  const req = request({ end: 2, selections: ["x", "z"] });
+  const sectionName = "sbmlsim.roots";
+  const section = WebAssembly.Module.customSections(new WebAssembly.Module(wasm), sectionName);
+  assert.deepEqual(section.map((bytes) => Array.from(new Uint8Array(bytes))), [[1, 1, 0, 0, 0]]);
+  const desc = JSON.parse(json);
+  assert.ok(!Object.hasOwn(desc, "roots_independent_of_algebraic"));
+  const runtime = await loaderRuntime();
+  const run = async (runtime, model) => {
+    const instance = await runtime.instantiate(model, desc);
+    return { table: instance.simulate(req), rhs: instance.stats().rhs_evals };
+  };
+  const certified = await run(runtime, wasm);
+  const noSection = Buffer.from(wasm);
+  const sectionAt = noSection.indexOf(sectionName);
+  assert.ok(sectionAt >= 0);
+  noSection[sectionAt] = 0x78;
+  const ordinary = await run(runtime, noSection);
+  assert.deepEqual(certified.table, ordinary.table);
+  assert.ok(certified.rhs < ordinary.rhs);
+  const duplicate = Buffer.concat([
+    wasm, Buffer.from([0, sectionName.length + 6, sectionName.length]), Buffer.from(sectionName), Buffer.from(section[0]),
+  ]);
+  assert.deepEqual(await run(runtime, duplicate), ordinary);
+  const differentCount = Buffer.from(wasm);
+  differentCount.writeUInt32LE(2, sectionAt + sectionName.length + 1);
+  assert.deepEqual(await run(runtime, differentCount), ordinary);
+  await assert.rejects(runtime.instantiate(noSection, { ...desc, roots_independent_of_algebraic: true }), /unknown field/);
+
+  // Reload the same module with a different algebraic suffix. The guest resets the
+  // proof at each load, so only the matching description should receive the setter.
+  const instance = await runtime.instantiate(wasm, desc);
+  const setCertificate = instance.exports.engine_set_root_certificate;
+  const received = [];
+  instance.exports = { ...instance.exports, engine_set_root_certificate: (flag) => {
+    received.push(flag);
+    setCertificate(flag);
+  } };
+  instance.load(JSON.stringify({ ...desc, n_algebraic: 2 }), desc.id);
+  instance.load(json, desc.id);
+  assert.deepEqual(received, [1]);
+
+  // Hide the optional export to exercise the interface of a guest predating the certificate.
+  const olderEngine = Buffer.from(runtimeBytes().engine);
+  const setter = olderEngine.indexOf("engine_set_root_certificate");
+  assert.ok(setter >= 0);
+  olderEngine[setter] = 0x78;
+  const older = await loaderRuntime({ engine: olderEngine });
+  assert.deepEqual(await run(older, wasm), ordinary);
 });
 
 test("the WASI stubs: fd_write to the console, the others throw", async () => {

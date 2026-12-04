@@ -71,6 +71,7 @@
 //!
 //! The crate does no file system or OS access.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap};
 
 use sbmlsim_abi::{ParameterPattern, SparsityPattern};
@@ -126,25 +127,12 @@ impl JacobianIr {
 
 /// The Jacobian of the right hand side of a model with respect to its states.
 pub fn jacobian(model: &Model) -> JacobianIr {
-    let rules = Rules::of(model);
-    let pattern = pattern_of(model, &rules);
-    match analytic(model, &rules, &pattern) {
-        Ok((derivatives, entries)) => JacobianIr::Analytic {
-            pattern,
-            derivatives,
-            entries,
-        },
-        Err(reason) => JacobianIr::ColoredDifference {
-            colors: pattern.greedy_colors(),
-            pattern,
-            reason,
-        },
-    }
+    JacobianAnalysis::new(model).jacobian()
 }
 
 /// The conservative pattern of the Jacobian of a model.
 pub fn pattern(model: &Model) -> SparsityPattern {
-    pattern_of(model, &Rules::of(model))
+    JacobianAnalysis::new(model).pattern()
 }
 
 /// The Jacobian of the right hand side of a model in its parameters, `d rate_i / d p_j`.
@@ -175,12 +163,17 @@ pub struct ParameterColumn {
 
 /// The Jacobian of the right hand side of a model in its parameters, or why it has none.
 pub fn parameter_jacobian(model: &Model) -> Result<ParameterJacobianIr, String> {
-    let rules = Rules::of(model);
+    JacobianAnalysis::new(model).parameter_jacobian()
+}
+
+fn parameter_jacobian_of(rules: &JacobianAnalysis<'_>) -> Result<ParameterJacobianIr, String> {
+    let model = rules.model;
+    let param_deps = rules.dependencies(params_read);
     let n_params = model.parameters.len();
     // the pattern: the rows of the column of a parameter are the rates which depend on it
     let mut columns: Vec<Vec<u32>> = vec![Vec::new(); n_params];
     for (i, rate) in model.rates.iter().enumerate() {
-        for j in params_read(rate, &rules.position, &rules.param_deps) {
+        for j in params_read(rate, &rules.position, &param_deps) {
             columns[j as usize].push(index(i));
         }
     }
@@ -197,22 +190,16 @@ pub fn parameter_jacobian(model: &Model) -> Result<ParameterJacobianIr, String> 
         row_idx,
     };
 
-    // the rules a rate reads, directly or through other rules, which are the ones to
-    // differentiate (the same closure as the Jacobian of the states)
-    let mut needed = vec![false; model.assignment_rules.len()];
-    let mark = |e: &Expr, needed: &mut Vec<bool>| {
-        e.visit_symbols(&mut |s| {
-            if let Some(&r) = rules.position.get(&s) {
-                needed[r] = true;
-            }
-        })
-    };
-    for rate in &model.rates {
-        mark(rate, &mut needed);
-    }
-    for r in (0..model.assignment_rules.len()).rev() {
+    // Per parameter, visit only its dependent rules in their original dependency order.
+    let needed = rules.needed();
+    let mut rule_columns = vec![Vec::new(); n_params];
+    for (r, deps) in param_deps.into_iter().enumerate() {
         if needed[r] {
-            mark(&model.assignment_rules[r].expr, &mut needed);
+            for j in deps {
+                if !columns[j as usize].is_empty() {
+                    rule_columns[j as usize].push(r);
+                }
+            }
         }
     }
 
@@ -227,33 +214,29 @@ pub fn parameter_jacobian(model: &Model) -> Result<ParameterJacobianIr, String> 
         // rules, which is their order of dependency
         let mut known: HashMap<usize, Expr> = HashMap::new();
         let mut derivatives: Vec<Expr> = Vec::new();
-        if !rows.is_empty() {
-            for (r, a) in model.assignment_rules.iter().enumerate() {
-                if !needed[r] || !rules.param_deps[r].contains(&parameter) {
-                    continue;
+        for &r in &rule_columns[j] {
+            let a = &model.assignment_rules[r];
+            let wrt = |s: Symbol| param_derivative(s, parameter, rules, &known);
+            budget.entry.set(MAX_DERIVATIVE_ENTRY_NODES);
+            let d = derivative_bounded(&a.expr, &wrt, Some(&budget)).map_err(|error| {
+                error.reason(&format!(
+                    "the assignment rule of {}",
+                    model.entity(a.target).id
+                ))
+            })?;
+            let Some(d) = d else { continue };
+            let d = match d {
+                Expr::Number(_) | Expr::Symbol(_) => d,
+                _ => {
+                    derivatives.push(d);
+                    Expr::Symbol(Symbol::Derivative(index(derivatives.len() - 1)))
                 }
-                let wrt = |s: Symbol| param_derivative(s, parameter, &rules, &known);
-                budget.entry.set(MAX_DERIVATIVE_ENTRY_NODES);
-                let d = derivative_bounded(&a.expr, &wrt, Some(&budget)).map_err(|error| {
-                    error.reason(&format!(
-                        "the assignment rule of {}",
-                        model.entity(a.target).id
-                    ))
-                })?;
-                let Some(d) = d else { continue };
-                let d = match d {
-                    Expr::Number(_) | Expr::Symbol(_) => d,
-                    _ => {
-                        derivatives.push(d);
-                        Expr::Symbol(Symbol::Derivative(index(derivatives.len() - 1)))
-                    }
-                };
-                known.insert(r, d);
-            }
+            };
+            known.insert(r, d);
         }
         let mut entries = Vec::with_capacity(rows.len());
         for &i in rows {
-            let wrt = |s: Symbol| param_derivative(s, parameter, &rules, &known);
+            let wrt = |s: Symbol| param_derivative(s, parameter, rules, &known);
             budget.entry.set(MAX_DERIVATIVE_ENTRY_NODES);
             let d = derivative_bounded(&model.rates[i as usize], &wrt, Some(&budget)).map_err(
                 |error| error.reason(&format!("the rate of {}", model.states[i as usize].id)),
@@ -277,7 +260,7 @@ pub fn parameter_jacobian(model: &Model) -> Result<ParameterJacobianIr, String> 
 fn param_derivative(
     s: Symbol,
     j: u32,
-    rules: &Rules,
+    rules: &JacobianAnalysis<'_>,
     known: &HashMap<usize, Expr>,
 ) -> Option<Expr> {
     match s {
@@ -290,37 +273,89 @@ fn param_derivative(
     }
 }
 
-/// The assignment rules by target, with the states and the parameters each depends on.
-struct Rules {
-    /// The position of the rule of a target.
+/// Dependency information shared by the state and parameter Jacobians of one model.
+pub struct JacobianAnalysis<'a> {
+    model: &'a Model,
     position: HashMap<Symbol, usize>,
-    /// The states every rule depends on, ascending.
-    deps: Vec<Vec<u32>>,
-    /// The parameters every rule depends on, ascending, the targets of the rules excluded
-    /// (what their own rules read stands for them).
-    param_deps: Vec<Vec<u32>>,
+    needed: OnceCell<Vec<bool>>,
 }
 
-impl Rules {
-    fn of(model: &Model) -> Rules {
-        let position: HashMap<Symbol, usize> = model
-            .assignment_rules
-            .iter()
-            .enumerate()
-            .map(|(r, a)| (a.target, r))
-            .collect();
-        let mut deps: Vec<Vec<u32>> = Vec::with_capacity(model.assignment_rules.len());
-        let mut param_deps: Vec<Vec<u32>> = Vec::with_capacity(model.assignment_rules.len());
-        for a in &model.assignment_rules {
-            // the rules come in their order of dependency: a rule reads only those before it
-            deps.push(states_read(&a.expr, &position, &deps));
-            param_deps.push(params_read(&a.expr, &position, &param_deps));
+impl<'a> JacobianAnalysis<'a> {
+    /// Index the assignment rules by their targets.
+    pub fn new(model: &'a Model) -> Self {
+        Self {
+            model,
+            position: model
+                .assignment_rules
+                .iter()
+                .enumerate()
+                .map(|(r, a)| (a.target, r))
+                .collect(),
+            needed: OnceCell::new(),
         }
-        Rules {
-            position,
-            deps,
-            param_deps,
+    }
+
+    /// The conservative pattern of the state Jacobian.
+    pub fn pattern(&self) -> SparsityPattern {
+        pattern_of(self.model, self, &self.dependencies(states_read))
+    }
+
+    /// The Jacobian with respect to the states.
+    pub fn jacobian(&self) -> JacobianIr {
+        let deps = self.dependencies(states_read);
+        let pattern = pattern_of(self.model, self, &deps);
+        match analytic(self.model, self, &deps, &pattern) {
+            Ok((derivatives, entries)) => JacobianIr::Analytic {
+                pattern,
+                derivatives,
+                entries,
+            },
+            Err(reason) => JacobianIr::ColoredDifference {
+                colors: pattern.greedy_colors(),
+                pattern,
+                reason,
+            },
         }
+    }
+
+    /// The Jacobian with respect to the parameters.
+    pub fn parameter_jacobian(&self) -> Result<ParameterJacobianIr, String> {
+        parameter_jacobian_of(self)
+    }
+
+    fn dependencies(
+        &self,
+        read: impl Fn(&Expr, &HashMap<Symbol, usize>, &[Vec<u32>]) -> Vec<u32>,
+    ) -> Vec<Vec<u32>> {
+        let mut deps = Vec::with_capacity(self.model.assignment_rules.len());
+        for a in &self.model.assignment_rules {
+            deps.push(read(&a.expr, &self.position, &deps));
+        }
+        deps
+    }
+
+    // A rate's direct and transitive reads in the topologically ordered assignment rules.
+    fn needed(&self) -> &[bool] {
+        self.needed.get_or_init(|| {
+            let mut needed = vec![false; self.model.assignment_rules.len()];
+            let mark = |e: &Expr, needed: &mut [bool]| {
+                e.visit_symbols(&mut |s| {
+                    if let Some(&r) = self.position.get(&s) {
+                        needed[r] = true;
+                    }
+                })
+            };
+            for rate in &self.model.rates {
+                mark(rate, &mut needed);
+            }
+            for r in (0..self.model.assignment_rules.len()).rev() {
+                if needed[r] {
+                    mark(&self.model.assignment_rules[r].expr, &mut needed);
+                }
+            }
+
+            needed
+        })
     }
 }
 
@@ -370,11 +405,11 @@ fn params_read(e: &Expr, position: &HashMap<Symbol, usize>, deps: &[Vec<u32>]) -
 }
 
 /// The conservative pattern: the rows of a column are the rates which depend on its state.
-fn pattern_of(model: &Model, rules: &Rules) -> SparsityPattern {
+fn pattern_of(model: &Model, rules: &JacobianAnalysis<'_>, deps: &[Vec<u32>]) -> SparsityPattern {
     let n = model.states.len();
     let mut columns: Vec<Vec<u32>> = vec![Vec::new(); n];
     for (i, rate) in model.rates.iter().enumerate() {
-        for j in states_read(rate, &rules.position, &rules.deps) {
+        for j in states_read(rate, &rules.position, deps) {
             // the rates in ascending order: every column gets its rows ascending
             columns[j as usize].push(index(i));
         }
@@ -402,15 +437,19 @@ struct DerivativeBudget {
     entry: std::cell::Cell<usize>,
 }
 impl DerivativeBudget {
-    fn charge(&self) -> Result<(), DeriveError> {
-        self.remaining.set(
-            self.remaining
-                .get()
-                .checked_sub(1)
-                .ok_or(DeriveError::Limit)?,
-        );
-        self.entry
-            .set(self.entry.get().checked_sub(1).ok_or(DeriveError::Limit)?);
+    fn charge(&self, nodes: usize) -> Result<(), DeriveError> {
+        let remaining = self
+            .remaining
+            .get()
+            .checked_sub(nodes)
+            .ok_or(DeriveError::Limit)?;
+        let entry = self
+            .entry
+            .get()
+            .checked_sub(nodes)
+            .ok_or(DeriveError::Limit)?;
+        self.remaining.set(remaining);
+        self.entry.set(entry);
         Ok(())
     }
 }
@@ -436,26 +475,48 @@ impl DeriveError {
     }
 }
 
-fn charge_expression(e: &Expr, budget: Option<&DerivativeBudget>) -> Result<(), DeriveError> {
+fn charge_expression<'e>(
+    e: &'e Expr,
+    budget: Option<&DerivativeBudget>,
+) -> Result<(), DeriveError> {
     let Some(budget) = budget else {
         return Ok(());
     };
-    let mut pending = vec![(e, 1)];
-    while let Some((e, depth)) = pending.pop() {
-        if depth > crate::expr::MAX_EXPR_DEPTH {
-            return Err(DeriveError::Limit);
-        }
-        budget.charge()?;
+    budget.charge(1)?;
+    // Charge siblings in a batch. Only children with children of their own need a visit,
+    // so leaves and flat expressions require no traversal stack allocation.
+    let mut pending = Vec::new();
+    let mut next = Some((e, 1));
+    while let Some((e, depth)) = next {
+        let children = |count: usize| {
+            if count > 0 && depth >= crate::expr::MAX_EXPR_DEPTH {
+                return Err(DeriveError::Limit);
+            }
+            budget.charge(count)
+        };
+        let mut descend = |child: &'e Expr| {
+            if matches!(child, Expr::Apply { .. } | Expr::Piecewise { .. }) {
+                pending.push((child, depth + 1));
+            }
+        };
         match e {
-            Expr::Apply { args, .. } => pending.extend(args.iter().map(|e| (e, depth + 1))),
+            Expr::Apply { args, .. } => {
+                children(args.len())?;
+                args.iter().for_each(&mut descend);
+            }
             Expr::Piecewise { pieces, otherwise } => {
-                for (v, c) in pieces {
-                    pending.extend([(v, depth + 1), (c, depth + 1)]);
+                children(2 * pieces.len() + usize::from(otherwise.is_some()))?;
+                for (value, condition) in pieces {
+                    descend(value);
+                    descend(condition);
                 }
-                pending.extend(otherwise.as_deref().map(|e| (e, depth + 1)));
+                if let Some(otherwise) = otherwise {
+                    descend(otherwise);
+                }
             }
             _ => {}
         }
+        next = pending.pop();
     }
     Ok(())
 }
@@ -463,30 +524,15 @@ fn charge_expression(e: &Expr, budget: Option<&DerivativeBudget>) -> Result<(), 
 /// The derivatives of the rules and the entries of the analytic Jacobian, or why there is none.
 fn analytic(
     model: &Model,
-    rules: &Rules,
+    rules: &JacobianAnalysis<'_>,
+    deps: &[Vec<u32>],
     pattern: &SparsityPattern,
 ) -> Result<(Vec<Expr>, Vec<Expr>), String> {
     let budget = DerivativeBudget {
         remaining: std::cell::Cell::new(MAX_DERIVATIVE_NODES),
         entry: std::cell::Cell::new(MAX_DERIVATIVE_ENTRY_NODES),
     };
-    // the rules a rate reads, directly or through other rules
-    let mut needed = vec![false; model.assignment_rules.len()];
-    let mark = |e: &Expr, needed: &mut Vec<bool>| {
-        e.visit_symbols(&mut |s| {
-            if let Some(&r) = rules.position.get(&s) {
-                needed[r] = true;
-            }
-        })
-    };
-    for rate in &model.rates {
-        mark(rate, &mut needed);
-    }
-    for r in (0..model.assignment_rules.len()).rev() {
-        if needed[r] {
-            mark(&model.assignment_rules[r].expr, &mut needed);
-        }
-    }
+    let needed = rules.needed();
 
     // the derivative of the target of rule `r` with respect to `y_j`, where it is not zero
     let mut known: HashMap<(usize, u32), Expr> = HashMap::new();
@@ -495,7 +541,7 @@ fn analytic(
         if !needed[r] {
             continue;
         }
-        for &j in &rules.deps[r] {
+        for &j in &deps[r] {
             let wrt = |s: Symbol| symbol_derivative(s, j, rules, &known);
             budget.entry.set(MAX_DERIVATIVE_ENTRY_NODES);
             let d = derivative_bounded(&a.expr, &wrt, Some(&budget)).map_err(|error| {
@@ -537,7 +583,7 @@ fn analytic(
 fn symbol_derivative(
     s: Symbol,
     j: u32,
-    rules: &Rules,
+    rules: &JacobianAnalysis<'_>,
     known: &HashMap<(usize, u32), Expr>,
 ) -> Option<Expr> {
     match s {
@@ -658,7 +704,7 @@ fn derivative_bounded(
     budget: Option<&DerivativeBudget>,
 ) -> Result<Option<Expr>, DeriveError> {
     if let Some(budget) = budget {
-        budget.charge()?;
+        budget.charge(1)?;
     }
     let d = |e: &Expr| derivative_bounded(e, wrt, budget);
     let result = match e {
@@ -706,13 +752,12 @@ fn apply(
     Ok(match op {
         Op::Delay | Op::HistoryQuery => return Err(op.into()),
         Op::Plus => {
-            let terms: Vec<Expr> = args
-                .iter()
-                .map(d)
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .flatten()
-                .collect();
+            let mut terms = Vec::new();
+            for a in args {
+                if let Some(term) = d(a)? {
+                    terms.push(term);
+                }
+            }
             match terms.len() {
                 0 => None,
                 1 => terms.into_iter().next(),
@@ -731,14 +776,18 @@ fn apply(
             for (k, a) in args.iter().enumerate() {
                 let Some(da) = d(a)? else { continue };
                 let mut factors: Vec<Expr> = Vec::with_capacity(args.len());
-                for (m, b) in args.iter().enumerate() {
-                    if m != k {
-                        charge_expression(b, budget)?;
-                        factors.push(b.clone());
-                    } else if !matches!(da, Expr::Number(x) if x == 1.0) {
-                        charge_expression(&da, budget)?;
-                        factors.push(da.clone());
-                    }
+                for b in &args[..k] {
+                    charge_expression(b, budget)?;
+                    factors.push(b.clone());
+                }
+                if !matches!(da, Expr::Number(x) if x == 1.0) {
+                    // Preserve the construction budget even though the derivative can be moved.
+                    charge_expression(&da, budget)?;
+                    factors.push(da);
+                }
+                for b in &args[k + 1..] {
+                    charge_expression(b, budget)?;
+                    factors.push(b.clone());
                 }
                 terms.push(match factors.len() {
                     0 => num(1.0),
@@ -932,4 +981,51 @@ fn apply(
         | Op::Implies
         | Op::XorSign => None,
     })
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    fn budget(total: usize, entry: usize) -> DerivativeBudget {
+        DerivativeBudget {
+            remaining: total.into(),
+            entry: entry.into(),
+        }
+    }
+
+    #[test]
+    fn copied_nodes_count_toward_both_limits() {
+        let expr = Expr::Piecewise {
+            pieces: vec![(
+                Expr::apply(Op::Plus, vec![num(1.0), num(2.0)]),
+                Expr::Bool(true),
+            )],
+            otherwise: Some(Box::new(Expr::apply(Op::Times, vec![]))),
+        };
+        let exact = budget(6, 6);
+        charge_expression(&expr, Some(&exact)).unwrap();
+        assert_eq!((exact.remaining.get(), exact.entry.get()), (0, 0));
+        for limit in [budget(5, 6), budget(6, 5)] {
+            assert!(matches!(
+                charge_expression(&expr, Some(&limit)),
+                Err(DeriveError::Limit)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_leaf_at_the_depth_limit_is_allowed() {
+        let mut expr = num(1.0);
+        let limit = crate::expr::MAX_EXPR_DEPTH;
+        for _ in 1..limit {
+            expr = Expr::apply(Op::Exp, vec![expr]);
+        }
+        charge_expression(&expr, Some(&budget(limit, limit))).unwrap();
+        let beyond = Expr::apply(Op::Exp, vec![expr]);
+        assert!(matches!(
+            charge_expression(&beyond, Some(&budget(limit + 1, limit + 1))),
+            Err(DeriveError::Limit)
+        ));
+    }
 }

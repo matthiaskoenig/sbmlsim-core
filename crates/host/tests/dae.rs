@@ -139,6 +139,31 @@ fn klu_handles_a_differential_equation_without_a_diagonal_derivative() {
 }
 
 #[test]
+fn purely_algebraic_difference_jacobian_uses_one_rhs_per_color() {
+    let loaded = load(
+        &format!(
+            r#"<listOfParameters><parameter id="z" value="0" constant="false"/></listOfParameters>
+<listOfRules><algebraicRule><math {MATH}><apply><minus/><ci>z</ci>
+<apply><plus/>{TIME}<cn>1</cn></apply></apply></math></algebraicRule></listOfRules>"#
+        ),
+        CompileOptions::default(),
+    );
+    for linear in [LinearSolver::Dense, LinearSolver::Klu] {
+        let mut req = request(2.0, Output::Uniform { steps: 5 }, &["time", "z"]);
+        req.settings.linear_solver = linear;
+        req.settings.jacobian = JacobianChoice::DifferenceQuotient;
+        let mut instance = loaded.instantiate().unwrap();
+        let result = instance.simulate(&req).unwrap();
+        for &[t, z] in result.values.as_chunks::<2>().0 {
+            close(z, 1.0 + t);
+        }
+        let stats = instance.stats().unwrap();
+        assert!(stats.jacobian_evals > 0);
+        assert_eq!(stats.jacobian_rhs_evals, stats.jacobian_evals);
+    }
+}
+
+#[test]
 fn the_dae_trajectory_agrees_with_the_analytic_solution() {
     for optimize in [false, true] {
         for jacobian in [JacobianChoice::Analytic, JacobianChoice::DifferenceQuotient] {
@@ -578,6 +603,58 @@ fn a_differential_state_integrates_the_algebraic_jump() {
         let result = wasm.simulate(&req).unwrap();
         assert_eq!(result.columns, ["time", "z", "x"]);
         assert_jump_rows(&result, sampled);
+        #[cfg(feature = "native")]
+        {
+            let native = loaded.instantiate_native().unwrap().simulate(&req).unwrap();
+            assert_jump_rows(&native, sampled);
+        }
+    }
+}
+
+#[test]
+fn the_module_certificate_controls_root_projections_on_both_hosts() {
+    use wasmtime::wasmparser::{Parser, Payload};
+
+    let xml = include_str!("../../../bench/performance-review/solver/models/independent_root.xml");
+    let compiled = compile(xml, &CompileOptions::default()).unwrap();
+    let runtime = Runtime::embedded().unwrap();
+    let certified = runtime.load(&compiled.wasm, &compiled.description).unwrap();
+    let mut legacy_module = compiled.wasm.clone();
+    let offset = Parser::new(0)
+        .parse_all(&legacy_module)
+        .find_map(|payload| match payload.unwrap() {
+            Payload::CustomSection(section) if section.name() == sbmlsim_abi::ROOTS_SECTION => {
+                assert_eq!(section.data(), [1, 1, 0, 0, 0]);
+                Some(usize::try_from(section.data_offset()).unwrap())
+            }
+            _ => None,
+        })
+        .unwrap();
+    // An unrecognized version exercises the conservative path using the same
+    // model code, root functions and model/2 description.
+    legacy_module[offset] = 0;
+    let legacy = runtime.load(&legacy_module, &compiled.description).unwrap();
+    let req = request(
+        2.0,
+        Output::Uniform { steps: 20 },
+        &["time", "x", "z", "observed"],
+    );
+    let mut fewer = certified.instantiate().unwrap();
+    let mut full = legacy.instantiate().unwrap();
+    same_bits(
+        &fewer.simulate(&req).unwrap(),
+        &full.simulate(&req).unwrap(),
+    );
+    assert!(fewer.stats().unwrap().integrations < full.stats().unwrap().integrations);
+    #[cfg(feature = "native")]
+    {
+        let mut fewer = certified.instantiate_native().unwrap();
+        let mut full = legacy.instantiate_native().unwrap();
+        same_bits(
+            &fewer.simulate(&req).unwrap(),
+            &full.simulate(&req).unwrap(),
+        );
+        assert!(fewer.stats().integrations < full.stats().integrations);
     }
 }
 

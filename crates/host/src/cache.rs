@@ -83,8 +83,8 @@ mod tests {
                 Runtime::embedded_with_cache(ModuleCache::Directory(path.into())).unwrap();
             let cache = runtime.cache.as_ref().unwrap();
             let warm = std::env::var_os(WARM).is_some();
-            assert_eq!(cache.cache_hits(), if warm { 2 } else { 0 });
-            assert_eq!(cache.cache_misses(), if warm { 0 } else { 2 });
+            assert_eq!(cache.cache_hits(), if warm { 1 } else { 0 });
+            assert_eq!(cache.cache_misses(), if warm { 0 } else { 1 });
             let actual = simulate(&runtime);
             assert_eq!(cache.cache_hits(), if warm { 3 } else { 0 });
             assert_eq!(cache.cache_misses(), if warm { 0 } else { 3 });
@@ -127,6 +127,33 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+    }
+
+    #[test]
+    fn only_guest_instances_compile_the_embedded_engine() {
+        let directory = TempDir::new().unwrap();
+        let runtime =
+            Runtime::embedded_with_cache(ModuleCache::Directory(directory.path().to_path_buf()))
+                .unwrap();
+        let (wasm, desc) = model();
+        let first = runtime.load(&wasm, &desc).unwrap();
+        let second = runtime.load(&wasm, &desc).unwrap();
+        assert!(!first.initial_selections().unwrap().is_empty());
+        #[cfg(feature = "native")]
+        first.instantiate_native().unwrap();
+        assert!(runtime.engine_module.get().is_none());
+        let cache = runtime.cache.as_ref().unwrap();
+        let misses = cache.cache_misses();
+        let hits = cache.cache_hits();
+        std::thread::scope(|scope| {
+            for model in [&first, &second] {
+                scope.spawn(move || {
+                    model.instantiate().unwrap();
+                });
+            }
+        });
+        assert_eq!(cache.cache_misses(), misses + 1);
+        assert_eq!(cache.cache_hits(), hits);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # sbmlsim-core
 
-Compile SBML models to WebAssembly and simulate them. [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/) compiles an SBML model into a WebAssembly module (`model.wasm` with its description `model.json`) and simulates it with its engine (`engine.wasm`: CVODE and IDA of SUNDIALS with the sparse solver KLU), with the semantics of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/) and bitwise the same results on every host. This package is its python host: the compiler and the engine in one extension, run on wasmtime, so a model compiled here runs unchanged in a browser with the JavaScript host of the npm package [`sbmlsim-core`](https://www.npmjs.com/package/sbmlsim-core).
+[sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/) compiles an SBML model to WebAssembly (`model.wasm` with its description `model.json`). Python simulates it with the native SUNDIALS integrator and uses Wasmtime for the model and its math library. The same compiled model runs in a browser with the [JavaScript host](https://www.npmjs.com/package/sbmlsim-core).
 
 ## Install
 
@@ -18,18 +18,16 @@ The compiler reads SBML Level 3 (version 1 or 2) core, flat and without a requir
 import sbmlsim_core
 
 compiled = sbmlsim_core.compile_sbml(sbml_text)  # optimize=True, jacobian="auto"
-compiled.wasm  # the bytes of model.wasm
-compiled.description  # the dict of model.json (model/2)
-
-# engine.wasm and mathlib.wasm, compiled once per runtime: share it
-runtime = sbmlsim_core.Runtime(max_memory_bytes=None)
-model = runtime.load(compiled.wasm, compiled.description)
+runtime = sbmlsim_core.Runtime()
+model = runtime.load_compiled(compiled)
 instance = model.instance()  # one per thread
 out = instance.simulate(request)  # request: a dict of simulation/1
 out.columns, out.values  # names, float64 array (rows, columns)
 # a batch on rayon threads, the results in the order of the requests
 results = model.simulate_many(requests, threads=None)
 ```
+
+Pass `cache_dir` to `compile_sbml` to reuse portable compiler output across runs. To load saved artifacts, pass their Wasm bytes and description dictionary to `runtime.load(wasm, description)`.
 
 `model.wasm` and `model.json` written from `compiled.wasm` and `compiled.description` are what the JavaScript host loads, so a model compiled in python is simulated in a page without a server. The request and its fields, the errors and the semantics are documented on the [pages of sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/python/).
 

@@ -9,6 +9,12 @@ use sbmlsim_abi::ModelSizes;
 
 /// The functions of a compiled model, one per export of the contract `model/2`.
 pub trait ModelFns {
+    /// Whether this implementation guarantees that its roots are independent
+    /// of the algebraic unknowns, including through assignment rules.
+    fn roots_independent_of_algebraic(&self) -> bool {
+        false
+    }
+
     /// Begins a scope in which the supplied parameter buffer is unchanged except through
     /// `defaults`, `init`, `assign`, or `event_apply`. Bridges may retain its synchronized
     /// values until `end_parameters`; nested scopes may use different parameter buffers.

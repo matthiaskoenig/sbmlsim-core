@@ -71,6 +71,9 @@ enum Command {
         /// Omit analytic parameter derivatives and their cached constants.
         #[arg(long)]
         no_parameter_jacobian: bool,
+        /// Reuse portable compiler artifacts in this directory.
+        #[arg(long)]
+        cache_dir: Option<PathBuf>,
         /// Drive these species (separated by commas, or the flag repeated): each follows the
         /// path `ID__value + ID__slope * (time - driven__t_ref)` of three parameters instead of
         /// its rate, and the state `ID__exchange` accumulates the amount the model exchanged
@@ -80,7 +83,7 @@ enum Command {
         /// Write the batched kernel instead: the model with its RODAS4 integrator in one
         /// module, `kernel.wasm` and `kernel.json` (`kernel/2`), with the species of `--driven`
         /// driven.
-        #[arg(long, conflicts_with_all = ["no_optimize", "no_parameter_jacobian"])]
+        #[arg(long, conflicts_with_all = ["no_optimize", "no_parameter_jacobian", "cache_dir"])]
         kernel: bool,
     },
     /// Export standalone Python, Diffrax, Julia, R, Markdown, LaTeX or Typst from SBML.
@@ -179,6 +182,7 @@ fn main() -> ExitCode {
             output,
             no_optimize,
             no_parameter_jacobian,
+            cache_dir,
             driven,
             kernel: false,
         } => {
@@ -188,7 +192,7 @@ fn main() -> ExitCode {
                 driven,
                 ..CompileOptions::default()
             };
-            compile(&model, &output, &options).map(|()| true)
+            compile(&model, &output, &options, cache_dir).map(|()| true)
         }
         Command::Export {
             model,
@@ -256,7 +260,12 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
 }
 
 /// The command `compile`, with `options`.
-fn compile(model: &Path, output: &Path, options: &CompileOptions) -> anyhow::Result<()> {
+fn compile(
+    model: &Path,
+    output: &Path,
+    options: &CompileOptions,
+    cache_dir: Option<PathBuf>,
+) -> anyhow::Result<()> {
     let sbml =
         fs::read_to_string(model).with_context(|| format!("cannot read {}", model.display()))?;
     // a composed model reads the documents of its external model definitions beside it
@@ -266,8 +275,11 @@ fn compile(model: &Path, output: &Path, options: &CompileOptions) -> anyhow::Res
     };
     let sbml = sbmlsim_sbml::flatten_comp(&sbml, &sources)
         .with_context(|| format!("cannot compile {}", model.display()))?;
-    let compiled = sbmlsim_compiler::compile(&sbml, options)
-        .with_context(|| format!("cannot compile {}", model.display()))?;
+    let compiled = match cache_dir {
+        Some(directory) => sbmlsim_host::ArtifactCache::new(directory).compile(&sbml, options),
+        None => sbmlsim_compiler::compile(&sbml, options),
+    }
+    .with_context(|| format!("cannot compile {}", model.display()))?;
     fs::create_dir_all(output).with_context(|| format!("cannot create {}", output.display()))?;
     let write = |name: &str, bytes: &[u8]| {
         let path = output.join(name);

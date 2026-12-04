@@ -1,0 +1,1800 @@
+[
+  {
+    "name": "decay/wasm/ordinary/dense/analytic/times",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "decay/wasm/ordinary/klu/difference_quotient/steps",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "decay/wasm/prepared/dense/analytic/times",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "decay/wasm/prepared/klu/difference_quotient/steps",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "decay/native/ordinary/dense/analytic/times",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "decay/native/ordinary/klu/difference_quotient/steps",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "decay/native/prepared/dense/analytic/times",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "decay/native/prepared/klu/difference_quotient/steps",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "robertson/wasm/ordinary/dense/analytic/times",
+    "directory": "models/robertson",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 400.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "robertson/wasm/ordinary/klu/difference_quotient/steps",
+    "directory": "models/robertson",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 400.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "robertson/wasm/prepared/dense/analytic/times",
+    "directory": "models/robertson",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 400.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "robertson/wasm/prepared/klu/difference_quotient/steps",
+    "directory": "models/robertson",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 400.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "robertson/native/ordinary/dense/analytic/times",
+    "directory": "models/robertson",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 400.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "robertson/native/ordinary/klu/difference_quotient/steps",
+    "directory": "models/robertson",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 400.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "robertson/native/prepared/dense/analytic/times",
+    "directory": "models/robertson",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 400.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "robertson/native/prepared/klu/difference_quotient/steps",
+    "directory": "models/robertson",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 400.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "events/wasm/ordinary/dense/analytic/times",
+    "directory": "models/events",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 168.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "events/wasm/ordinary/klu/difference_quotient/steps",
+    "directory": "models/events",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 168.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "events/wasm/prepared/dense/analytic/times",
+    "directory": "models/events",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 168.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "events/wasm/prepared/klu/difference_quotient/steps",
+    "directory": "models/events",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 168.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "events/native/ordinary/dense/analytic/times",
+    "directory": "models/events",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 168.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "events/native/ordinary/klu/difference_quotient/steps",
+    "directory": "models/events",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 168.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "events/native/prepared/dense/analytic/times",
+    "directory": "models/events",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 168.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "events/native/prepared/klu/difference_quotient/steps",
+    "directory": "models/events",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 168.0,
+      "output": "integrator_steps",
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "hctz/wasm/ordinary/dense/analytic/times",
+    "directory": "models/hctz",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [
+        [
+          "PODOSE_hctz",
+          25.0
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "hctz/wasm/ordinary/klu/difference_quotient/steps",
+    "directory": "models/hctz",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": "integrator_steps",
+      "preinit": [
+        [
+          "PODOSE_hctz",
+          25.0
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "hctz/wasm/prepared/dense/analytic/times",
+    "directory": "models/hctz",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [
+        [
+          "PODOSE_hctz",
+          25.0
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "hctz/wasm/prepared/klu/difference_quotient/steps",
+    "directory": "models/hctz",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": "integrator_steps",
+      "preinit": [
+        [
+          "PODOSE_hctz",
+          25.0
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "hctz/native/ordinary/dense/analytic/times",
+    "directory": "models/hctz",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [
+        [
+          "PODOSE_hctz",
+          25.0
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "hctz/native/ordinary/klu/difference_quotient/steps",
+    "directory": "models/hctz",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": "integrator_steps",
+      "preinit": [
+        [
+          "PODOSE_hctz",
+          25.0
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "hctz/native/prepared/dense/analytic/times",
+    "directory": "models/hctz",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [
+        [
+          "PODOSE_hctz",
+          25.0
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "hctz/native/prepared/klu/difference_quotient/steps",
+    "directory": "models/hctz",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": "integrator_steps",
+      "preinit": [
+        [
+          "PODOSE_hctz",
+          25.0
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "midazolam/wasm/ordinary/dense/analytic/times",
+    "directory": "models/midazolam",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [
+        [
+          "PODOSE_mid",
+          7.5
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "midazolam/wasm/ordinary/klu/difference_quotient/steps",
+    "directory": "models/midazolam",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": "integrator_steps",
+      "preinit": [
+        [
+          "PODOSE_mid",
+          7.5
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "midazolam/wasm/prepared/dense/analytic/times",
+    "directory": "models/midazolam",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [
+        [
+          "PODOSE_mid",
+          7.5
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "midazolam/wasm/prepared/klu/difference_quotient/steps",
+    "directory": "models/midazolam",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": "integrator_steps",
+      "preinit": [
+        [
+          "PODOSE_mid",
+          7.5
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "midazolam/native/ordinary/dense/analytic/times",
+    "directory": "models/midazolam",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [
+        [
+          "PODOSE_mid",
+          7.5
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "midazolam/native/ordinary/klu/difference_quotient/steps",
+    "directory": "models/midazolam",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": "integrator_steps",
+      "preinit": [
+        [
+          "PODOSE_mid",
+          7.5
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "midazolam/native/prepared/dense/analytic/times",
+    "directory": "models/midazolam",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [
+        [
+          "PODOSE_mid",
+          7.5
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "midazolam/native/prepared/klu/difference_quotient/steps",
+    "directory": "models/midazolam",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 1440.0,
+      "output": "integrator_steps",
+      "preinit": [
+        [
+          "PODOSE_mid",
+          7.5
+        ]
+      ],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "difference_quotient"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "adams/wasm/ordinary",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [
+        "y"
+      ],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": false,
+        "linear_solver": "dense",
+        "jacobian": "auto"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "initial-only/wasm/ordinary",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 0.0,
+      "output": {
+        "times": [
+          0.0
+        ]
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [
+        "y"
+      ],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": false,
+        "linear_solver": "dense",
+        "jacobian": "auto"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": false
+  },
+  {
+    "name": "adams/wasm/prepared",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [
+        "y"
+      ],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": false,
+        "linear_solver": "dense",
+        "jacobian": "auto"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "initial-only/wasm/prepared",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 0.0,
+      "output": {
+        "times": [
+          0.0
+        ]
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [
+        "y"
+      ],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": false,
+        "linear_solver": "dense",
+        "jacobian": "auto"
+      },
+      "seed": 1
+    },
+    "native": false,
+    "prepared": true
+  },
+  {
+    "name": "adams/native/ordinary",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [
+        "y"
+      ],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": false,
+        "linear_solver": "dense",
+        "jacobian": "auto"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "initial-only/native/ordinary",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 0.0,
+      "output": {
+        "times": [
+          0.0
+        ]
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [
+        "y"
+      ],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": false,
+        "linear_solver": "dense",
+        "jacobian": "auto"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": false
+  },
+  {
+    "name": "adams/native/prepared",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 10.0,
+      "output": {
+        "uniform": {
+          "steps": 200
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [
+        "y"
+      ],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": false,
+        "linear_solver": "dense",
+        "jacobian": "auto"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "initial-only/native/prepared",
+    "directory": "models/decay",
+    "request": {
+      "contract": "simulation/1",
+      "start": 0.0,
+      "end": 0.0,
+      "output": {
+        "times": [
+          0.0
+        ]
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [
+        "y"
+      ],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-12
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": false,
+        "linear_solver": "dense",
+        "jacobian": "auto"
+      },
+      "seed": 1
+    },
+    "native": true,
+    "prepared": true
+  },
+  {
+    "name": "perfusion/native/ordinary/klu/analytic/times",
+    "directory": "models/perfusion",
+    "native": true,
+    "prepared": false,
+    "request": {
+      "contract": "simulation/1",
+      "start": 0,
+      "end": 60,
+      "output": {
+        "uniform": {
+          "steps": 100
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-10
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    }
+  },
+  {
+    "name": "perfusion/wasm/ordinary/klu/analytic/times",
+    "directory": "models/perfusion",
+    "native": false,
+    "prepared": false,
+    "request": {
+      "contract": "simulation/1",
+      "start": 0,
+      "end": 60,
+      "output": {
+        "uniform": {
+          "steps": 100
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-10
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    }
+  },
+  {
+    "name": "repressilator/native/ordinary/klu/analytic/times",
+    "directory": "models/repressilator",
+    "native": true,
+    "prepared": false,
+    "request": {
+      "contract": "simulation/1",
+      "start": 0,
+      "end": 100,
+      "output": {
+        "uniform": {
+          "steps": 100
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-10
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    }
+  },
+  {
+    "name": "repressilator/wasm/ordinary/klu/analytic/times",
+    "directory": "models/repressilator",
+    "native": false,
+    "prepared": false,
+    "request": {
+      "contract": "simulation/1",
+      "start": 0,
+      "end": 100,
+      "output": {
+        "uniform": {
+          "steps": 100
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-10
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    }
+  },
+  {
+    "name": "cell/native/ordinary/klu/analytic/times",
+    "directory": "models/cell",
+    "native": true,
+    "prepared": false,
+    "request": {
+      "contract": "simulation/1",
+      "start": 0,
+      "end": 10,
+      "output": {
+        "uniform": {
+          "steps": 100
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-10
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    }
+  },
+  {
+    "name": "cell/wasm/ordinary/klu/analytic/times",
+    "directory": "models/cell",
+    "native": false,
+    "prepared": false,
+    "request": {
+      "contract": "simulation/1",
+      "start": 0,
+      "end": 10,
+      "output": {
+        "uniform": {
+          "steps": 100
+        }
+      },
+      "preinit": [],
+      "changes": [],
+      "steady_state": null,
+      "selections": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "absolute_tolerance": {
+          "scalar": 1e-10
+        },
+        "maximum_num_steps": 20000,
+        "maximum_time_step": 0.0,
+        "initial_time_step": 0.0,
+        "stiff": true,
+        "linear_solver": "klu",
+        "jacobian": "analytic"
+      },
+      "seed": 1
+    }
+  }
+]

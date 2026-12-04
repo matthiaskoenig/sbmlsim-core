@@ -1,0 +1,164 @@
+{
+  "request": {
+    "contract": "simulation/1",
+    "start": 0.0,
+    "end": 8,
+    "output": {
+      "uniform": {
+        "steps": 20
+      }
+    },
+    "preinit": [],
+    "changes": [],
+    "steady_state": null,
+    "selections": [
+      "time",
+      "x"
+    ],
+    "settings": {
+      "relative_tolerance": 1e-08,
+      "absolute_tolerance": {
+        "scalar": 1e-10
+      },
+      "maximum_num_steps": 20000,
+      "maximum_time_step": 0.0,
+      "initial_time_step": 0.0,
+      "stiff": true,
+      "linear_solver": "auto",
+      "jacobian": "auto",
+      "maximum_bdf_order": 0,
+      "maximum_adams_order": 0,
+      "minimum_time_step": 0.0,
+      "maximum_error_test_failures": 0,
+      "maximum_nonlinear_iterations": 0,
+      "maximum_convergence_failures": 0,
+      "nonlinear_convergence_coefficient": 0.0,
+      "stability_limit_detection": false,
+      "suppress_algebraic": false
+    },
+    "seed": 1
+  },
+  "fixtures": {
+    "delay_feedback": {
+      "end": 8,
+      "selections": [
+        "time",
+        "x"
+      ],
+      "settings": {}
+    },
+    "delay_algebraic": {
+      "end": 3,
+      "selections": [
+        "time",
+        "x",
+        "z"
+      ],
+      "settings": {}
+    },
+    "ida_difference": {
+      "end": 3,
+      "selections": [
+        "time",
+        "z"
+      ],
+      "settings": {
+        "jacobian": "difference_quotient"
+      }
+    },
+    "delayed_event": {
+      "end": 2,
+      "selections": [
+        "time",
+        "x",
+        "z"
+      ],
+      "settings": {
+        "maximum_time_step": 0.4,
+        "initial_time_step": 0.4
+      }
+    },
+    "independent_root": {
+      "end": 2,
+      "selections": [
+        "time",
+        "x",
+        "z",
+        "observed"
+      ],
+      "settings": {}
+    },
+    "dependent_root": {
+      "end": 2,
+      "selections": [
+        "time",
+        "x",
+        "z",
+        "observed"
+      ],
+      "settings": {}
+    }
+  },
+  "sweep": {
+    "repressilator-dense": {
+      "model": "repressilator",
+      "end": 100,
+      "preinit": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "linear_solver": "dense",
+        "jacobian": "analytic"
+      }
+    },
+    "hctz-klu": {
+      "model": "hctz",
+      "end": 1440,
+      "preinit": [
+        [
+          "PODOSE_hctz",
+          25.0
+        ]
+      ],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "linear_solver": "klu",
+        "jacobian": "analytic"
+      }
+    },
+    "midazolam-klu": {
+      "model": "midazolam",
+      "end": 1440,
+      "preinit": [
+        [
+          "PODOSE_mid",
+          10.0
+        ]
+      ],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "linear_solver": "klu",
+        "jacobian": "analytic"
+      }
+    },
+    "perfusion-klu": {
+      "model": "perfusion",
+      "end": 60,
+      "preinit": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "linear_solver": "klu",
+        "jacobian": "analytic"
+      }
+    },
+    "perfusion-gmres": {
+      "model": "perfusion",
+      "end": 60,
+      "preinit": [],
+      "settings": {
+        "relative_tolerance": 1e-06,
+        "linear_solver": "gmres",
+        "jacobian": "analytic"
+      }
+    }
+  }
+}

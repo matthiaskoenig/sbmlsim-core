@@ -1,0 +1,58 @@
+{
+  "baseline_commit": "57672b47046616fa51960be9493268c81ae74f60",
+  "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "models": {
+    "hctz": {
+      "source": "/home/mkoenig/git/sbmlsim/src/sbmlsim/resources/models/hctz_body_flat.xml",
+      "source_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
+      "wasm_sha256": "d5ac726484ced3d7e338dab396856df81b8ecc8897e37a13245bc67d0f66c4aa",
+      "description_sha256": "2c13df02bc96062f90da940678c1aed71f929483cf381eb7e2c2f0082c55c55e"
+    },
+    "midazolam": {
+      "source": "/home/mkoenig/git/sbmlsim/src/sbmlsim/resources/models/midazolam_body_flat.xml",
+      "source_sha256": "0f441a94147c0cb06f8c2819ff25554666ee4dd7419e9e19fc79934773e91531",
+      "wasm_sha256": "82b39c531af72f9c17e8b0f5cc9ef8a48559d05c9703304d21799e7c234c9312",
+      "description_sha256": "cd8dac8670a4df4f7b836c7320dbe6cb09e7d0753223a79c0e055e0af30279c9"
+    },
+    "repressilator": {
+      "source": "/home/mkoenig/git/sbmlsim/src/sbmlsim/resources/models/repressilator.xml",
+      "source_sha256": "958a538646151a91b1105b54418d6c20d1e25590e236ab9f1e45752ef105caa9",
+      "wasm_sha256": "5a59e7c6006d82a14df859b5edb8881c391c97a4db262015df3ab702d6607a52",
+      "description_sha256": "7dd19ab7d48c8431a7d1568dfa53958351ac93467947758d760b347fcee08f39"
+    },
+    "perfusion": {
+      "source": "/home/mkoenig/git/pkdb_models/pkdb_models/misc/machine_perfusion/models/output/models/machine_perfusion_liver_flat.xml",
+      "source_sha256": "6f82b0cc5cdd9796cca7ff6fde758ae62826927eeb0ff00b5eca41e39d064617",
+      "wasm_sha256": "7ee578dfb30f6415881a0da5c87861d777676b3e98898dc3aeb75b6195d19d04",
+      "description_sha256": "56ea891afaaffc43286d378c797c2a2f31676f686a7b4231b44e01bce08e30f7"
+    },
+    "events": {
+      "source": "/home/mkoenig/git/sbmlsim-core/bench/models/repeated_dose.xml",
+      "source_sha256": "e92d26325d4c5afd913eb0caeae611f642afbf2211ea2440bbf6db5a74e154be",
+      "wasm_sha256": "ceebda42ad79d0c1742ea06f2c83757878862d0770dfa6e8656fcda2347d4f66",
+      "description_sha256": "3f17b97064e702d345e72e8585b1a1f107846beaf7070449c72f743da23bbe8b"
+    },
+    "cell": {
+      "source": "/home/mkoenig/git/sbmlsim-core/testdata/models/spt_liver_cell.xml",
+      "source_sha256": "b9275158dc42fff7101ca8728472257b46d84894da00c2ed0841952ce2f64159",
+      "wasm_sha256": "5812dd1e08445e0d0236eb56964b5bf74057ae63bd0a66436e8a43fbfab1728e",
+      "description_sha256": "58a640fc97db70a26421597a6a6fb98ac703a312551412bf0f888c1ab84ff898"
+    },
+    "decay": {
+      "source": "/home/mkoenig/git/sbmlsim-core/crates/host/tests/decay.xml",
+      "source_sha256": "1031f57874ceb7da85b9b45b3432874e13021526480995046a33e51c90272fcb",
+      "wasm_sha256": "319627ec9810882ecbd1f045d00424ac21b1fcff2555cbbdde9c794caac3655b",
+      "description_sha256": "21d67708d9b1d32dbf866113c3a7022e37f37ce6be31b3096e866216b5186aa0"
+    },
+    "robertson": {
+      "source": "/tmp/sbmlsim-perf-round/models/robertson.xml",
+      "source_sha256": "de15df93722b9a2d8bc47771e105da4f6d78c79c6a75bcda51111f455c83d4dc",
+      "wasm_sha256": "4ffe81bf0c78f112d0b3d7d8f95589d5cd3425efab3d7231b2a3856430d2469d",
+      "description_sha256": "3ae2b715c928237f40f1c934124dbcea9cb0f7926c56adfa768c4276cef578ae"
+    }
+  },
+  "cpu_model": "12th Gen Intel Core i7-12700",
+  "node": "v24.21.0",
+  "python": "Python 3.14.10"
+}

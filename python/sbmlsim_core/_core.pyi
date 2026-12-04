@@ -734,6 +734,9 @@ class Runtime:
     def load(self, wasm: bytes, description: dict[str, Any]) -> LoadedModel:
         """Loads `model.wasm` with its description."""
 
+    def load_compiled(self, compiled: CompiledModel) -> LoadedModel:
+        """Loads compiler output directly from its Rust representation."""
+
 def compile_sbml(
     sbml: str,
     *,
@@ -741,12 +744,13 @@ def compile_sbml(
     jacobian: str = "auto",
     parameter_jacobian: bool = True,
     driven: Sequence[str] = (),
+    cache_dir: str | PathLike[str] | None = None,
 ) -> CompiledModel:
     """Compiles the text of an SBML Level 3 document into `model.wasm` and its description.
 
     `driven` are the ids of the species to drive: each follows the path
     `X__value + X__slope * (time - driven__t_ref)` of three parameters, with the accumulator
-    state `X__exchange`.
+    state `X__exchange`. `cache_dir` optionally reuses portable compiler artifacts.
     """
 
 def model_info(

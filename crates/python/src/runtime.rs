@@ -9,11 +9,11 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use sbmlsim_abi::{HostObservables, HostObserved, ModelDescription};
 
+use crate::compile::CompiledModel;
 use crate::errors::{InternalError, LoadError, fit_error};
 use crate::simulate::{BatchExecutor, Instance, PreparedSimulation, batch, request_of};
 
-/// `engine.wasm` and `mathlib.wasm`, compiled once per runtime or loaded from the persistent
-/// Wasmtime compilation cache, which load models.
+/// Loads models and their math library for the native engine.
 #[pyclass(frozen, module = "sbmlsim_core")]
 pub(crate) struct Runtime {
     runtime: sbmlsim_host::Runtime,
@@ -82,8 +82,24 @@ impl Runtime {
     ) -> PyResult<LoadedModel> {
         let description: ModelDescription = pythonize::depythonize(description)
             .map_err(|error| PyValueError::new_err(format!("description: {error}")))?;
+        self.load_parts(py, wasm, &description)
+    }
+
+    /// Loads the compiler output directly, using the same validation as `load`.
+    fn load_compiled(&self, py: Python<'_>, compiled: &CompiledModel) -> PyResult<LoadedModel> {
+        self.load_parts(py, &compiled.compiled.wasm, &compiled.compiled.description)
+    }
+}
+
+impl Runtime {
+    fn load_parts(
+        &self,
+        py: Python<'_>,
+        wasm: &[u8],
+        description: &ModelDescription,
+    ) -> PyResult<LoadedModel> {
         let model = py
-            .detach(|| self.runtime.load(wasm, &description))
+            .detach(|| self.runtime.load(wasm, description))
             .map_err(|error| LoadError::new_err(format!("{error:#}")))?;
         Ok(LoadedModel {
             model: Arc::new(model),

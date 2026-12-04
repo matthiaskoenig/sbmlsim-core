@@ -179,35 +179,20 @@ impl crate::LoadedModel {
     /// compiled, see [`Runtime::instantiate_native`]. Every instance is independent, and the
     /// result of a simulation does not depend on the ones before it.
     pub fn instantiate_native(&self) -> anyhow::Result<NativeInstance> {
-        native_instance(
-            self.wasmtime_engine(),
-            self.mathlib(),
-            self.model_module(),
-            self.description(),
-            self.max_memory(),
-            self.execution(),
-            self.identity(),
-        )
+        native_instance(self)
     }
 }
 
 /// Instantiates `model_wasm` into the native engine, see [`Runtime::instantiate_native`].
-fn native_instance(
-    wasmtime_engine: &wasmtime::Engine,
-    mathlib_module: &wasmtime::Module,
-    module: &wasmtime::Module,
-    desc: &ModelDescription,
-    max_memory: usize,
-    execution: &crate::Execution,
-    identity: &Arc<()>,
-) -> anyhow::Result<NativeInstance> {
+fn native_instance(loaded: &crate::LoadedModel) -> anyhow::Result<NativeInstance> {
+    let desc = loaded.description();
+    let max_memory = loaded.max_memory();
+    let execution = loaded.execution();
     let NativeModel { model, store } = native_model(
-        wasmtime_engine,
-        mathlib_module,
-        module,
-        desc,
-        max_memory,
-        execution,
+        loaded.wasmtime_engine(),
+        loaded.mathlib(),
+        loaded.model_module(),
+        loaded,
     )?;
     // an instance of `engine.wasm` is bounded by the memory of its guest, which bounds its
     // result with it; the native engine allocates its result in the memory of the host, so the
@@ -218,7 +203,7 @@ fn native_instance(
     Ok(NativeInstance {
         engine,
         inner: store.0,
-        identity: identity.clone(),
+        identity: loaded.identity().clone(),
         prepared: BTreeMap::new(),
         execution: execution.clone(),
     })
@@ -262,10 +247,11 @@ pub(crate) fn native_model(
     wasmtime_engine: &wasmtime::Engine,
     mathlib_module: &wasmtime::Module,
     module: &wasmtime::Module,
-    desc: &ModelDescription,
-    max_memory: usize,
-    execution: &crate::Execution,
+    loaded: &crate::LoadedModel,
 ) -> anyhow::Result<NativeModel> {
+    let desc = loaded.description();
+    let max_memory = loaded.max_memory();
+    let execution = loaded.execution();
     let mut store = Store::new(
         wasmtime_engine,
         MemoryLimit {
@@ -361,6 +347,7 @@ pub(crate) fn native_model(
             functions,
             layout,
             desc.events.len(),
+            loaded.roots_independent_of_algebraic,
         ))
     } else {
         Box::new(WasmModel::<false>::new(
@@ -368,6 +355,7 @@ pub(crate) fn native_model(
             functions,
             layout,
             desc.events.len(),
+            loaded.roots_independent_of_algebraic,
         ))
     };
     Ok(NativeModel {
@@ -500,6 +488,7 @@ struct WasmModel<const CACHE_PARAMETERS: bool> {
     functions: Functions,
     layout: Layout,
     events: usize,
+    roots_independent_of_algebraic: bool,
     error: RefCell<Option<String>>,
 }
 
@@ -517,12 +506,19 @@ fn ptr(at: usize) -> i32 {
 }
 
 impl<const CACHE_PARAMETERS: bool> WasmModel<CACHE_PARAMETERS> {
-    fn new(inner: Rc<RefCell<Inner>>, functions: Functions, layout: Layout, events: usize) -> Self {
+    fn new(
+        inner: Rc<RefCell<Inner>>,
+        functions: Functions,
+        layout: Layout,
+        events: usize,
+        roots_independent_of_algebraic: bool,
+    ) -> Self {
         Self {
             inner,
             functions,
             layout,
             events,
+            roots_independent_of_algebraic,
             error: RefCell::new(None),
         }
     }
@@ -579,6 +575,10 @@ impl<const CACHE_PARAMETERS: bool> WasmModel<CACHE_PARAMETERS> {
 }
 
 impl<const CACHE_PARAMETERS: bool> ModelFns for WasmModel<CACHE_PARAMETERS> {
+    fn roots_independent_of_algebraic(&self) -> bool {
+        self.roots_independent_of_algebraic
+    }
+
     fn begin_parameters(&self, p: &[f64]) {
         if !CACHE_PARAMETERS {
             return;

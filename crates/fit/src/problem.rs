@@ -3002,6 +3002,9 @@ impl Problem {
             models.into_iter().map(|(_, model)| model).collect(),
             threads,
         )?;
+        // Reuse one validator per model for ordinary and sensitivity requests.
+        let mut validators: Vec<Option<NativeInstance>> =
+            workers.models().iter().map(|_| None).collect();
         let mut prepared = Vec::with_capacity(opening.conditions.len());
         for (at, ((condition, varying), model)) in opening
             .conditions
@@ -3010,8 +3013,17 @@ impl Problem {
             .zip(opening.models.iter())
             .enumerate()
         {
+            let validator = match &mut validators[*model] {
+                Some(instance) => instance,
+                slot => slot.insert(workers.models()[*model].instantiate_native().map_err(
+                    |err| FitError::Condition {
+                        at,
+                        message: format!("cannot be prepared: {err}"),
+                    },
+                )?),
+            };
             prepared.push(
-                workers.models()[*model]
+                validator
                     .prepare(&condition.request, varying)
                     .map_err(|err| FitError::Condition {
                         at,
@@ -3025,7 +3037,7 @@ impl Problem {
         let (sensitive, jacobian) = if opening.jacobian.resolved() == JacobianChoice::Sensitivities
         {
             let prepared = sensitive_conditions(
-                &workers,
+                &mut validators,
                 &opening.conditions,
                 &opening.models,
                 &opening.varyings,
@@ -3037,6 +3049,7 @@ impl Problem {
                 JacobianChoice::DifferenceQuotient,
             )
         };
+        drop(validators);
         // the table of every condition at the start, which the curves are resolved against,
         // with the values the host derives there
         let start = opening.start();
@@ -4110,14 +4123,11 @@ fn models_of(models: &[String], conditions: &[Condition]) -> Result<Vec<usize>, 
 /// sensitivities do not carry, which the fit would otherwise have to difference.
 #[cfg(feature = "native")]
 fn sensitive_conditions(
-    workers: &Workers,
+    validators: &mut [Option<NativeInstance>],
     conditions: &[Condition],
     ats: &[usize],
     varyings: &[Vec<String>],
 ) -> Result<Vec<Option<PreparedSimulation>>, FitError> {
-    // an instance per model of the conditions, made at the first condition of that model
-    let mut instances: Vec<Option<NativeInstance>> =
-        workers.models().iter().map(|_| None).collect();
     let mut prepared = Vec::with_capacity(conditions.len());
     for (((at, condition), model), varying) in conditions
         .iter()
@@ -4125,17 +4135,9 @@ fn sensitive_conditions(
         .zip(ats.iter())
         .zip(varyings.iter())
     {
-        let instance = match &mut instances[*model] {
-            Some(instance) => instance,
-            none => {
-                let made = workers.models()[*model]
-                    .instantiate_native()
-                    .map_err(|error| {
-                        FitError::Request(format!("cannot be instantiated: {error}"))
-                    })?;
-                none.insert(made)
-            }
-        };
+        let instance = validators[*model]
+            .as_mut()
+            .expect("this condition already prepared its ordinary request");
         let mut request = condition.request.clone();
         request.sensitivities = varying.to_vec();
         match instance.prepare(&request, varying) {

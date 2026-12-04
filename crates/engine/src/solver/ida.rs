@@ -39,7 +39,13 @@ pub(super) unsafe extern "C" fn roots(
     // vector belongs to IDA, so project a scratch copy before evaluating roots.
     unsafe {
         let p = problem(data);
-        if p.interpolation.is_none() {
+        if p.interpolation
+            .as_ref()
+            .is_none_or(|projection| projection.roots_independent_of_algebraic)
+        {
+            // IDA_YA_YDP_INIT holds the differential states fixed. A root
+            // reading only these states, time and parameters has the same value
+            // before and after projection. Outputs still use the projected state.
             return super::roots(t, y, g, data);
         }
         callback(p, |p| {
@@ -80,6 +86,7 @@ unsafe fn jacobian<'a>(
     t: f64,
     y: N_Vector,
     yp: N_Vector,
+    residual: N_Vector,
     weights: N_Vector,
     base: N_Vector,
 ) -> Option<&'a SparsityPattern> {
@@ -125,9 +132,18 @@ unsafe fn jacobian<'a>(
             };
             dq.increments[j] = (y[j] + inc) - y[j];
         }
-        let base = values(base, n);
-        p.model.rhs(t, y, &p.p, base);
-        p.counts.jacobian_rhs += 1;
+        // Algebraic residuals equal the model RHS. The differential residuals
+        // do too when their derivatives are +0 (as at the start of CalcIC).
+        // With any other derivative, recompute the model value: adding y' back
+        // to a rounded residual can lose bits needed by the difference quotient.
+        let base = if yp[..n - p.n_algebraic].iter().all(|v| v.to_bits() == 0) {
+            values(residual, n)
+        } else {
+            let base = values(base, n);
+            p.model.rhs(t, y, &p.p, base);
+            p.counts.jacobian_rhs += 1;
+            base
+        };
         dq.evaluate(
             p.model,
             t,
@@ -148,7 +164,7 @@ pub(super) unsafe extern "C" fn dense(
     cj: f64,
     y: N_Vector,
     yp: N_Vector,
-    _res: N_Vector,
+    res: N_Vector,
     jac: SUNMatrix,
     data: *mut c_void,
     w: N_Vector,
@@ -158,7 +174,7 @@ pub(super) unsafe extern "C" fn dense(
     // SAFETY: IDA supplies a dense matrix of n*n values and its Jacobian work vectors.
     unsafe {
         callback(problem(data), |p| {
-            let Some(pattern) = jacobian(p, t, y, yp, w, base) else {
+            let Some(pattern) = jacobian(p, t, y, yp, res, w, base) else {
                 return -1;
             };
             let n = p.n;
@@ -182,7 +198,7 @@ pub(super) unsafe extern "C" fn sparse(
     cj: f64,
     y: N_Vector,
     yp: N_Vector,
-    _res: N_Vector,
+    res: N_Vector,
     jac: SUNMatrix,
     data: *mut c_void,
     w: N_Vector,
@@ -192,7 +208,7 @@ pub(super) unsafe extern "C" fn sparse(
     // SAFETY: new reserves capacity for all model entries plus the differential diagonal.
     unsafe {
         callback(problem(data), |p| {
-            let Some(pattern) = jacobian(p, t, y, yp, w, base) else {
+            let Some(pattern) = jacobian(p, t, y, yp, res, w, base) else {
                 return -1;
             };
             sbmlsim_SUNSparseMatrix_SetJacobian(
@@ -263,6 +279,7 @@ fn ic_horizon(t: f64) -> f64 {
 pub(crate) struct Constraints<'a> {
     model: &'a dyn ModelFns,
     desc: &'a ModelDescription,
+    roots_independent_of_algebraic: bool,
     workspace: ConstraintWorkspace,
 }
 
@@ -338,6 +355,8 @@ impl<'a> Constraints<'a> {
         Ok(Self {
             model,
             desc,
+            roots_independent_of_algebraic: desc.n_delays == 0
+                && model.roots_independent_of_algebraic(),
             workspace,
         })
     }
