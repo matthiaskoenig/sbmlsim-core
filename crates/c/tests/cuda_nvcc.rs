@@ -7,9 +7,8 @@
 //! 1e-5 in float, and a failing point leaves the others bit for bit as they are; NVRTC (`nvrtc.h`
 //! and `libnvrtc` next to nvcc, or under `SBMLSIM_NVRTC_DIR`) compiles the sources in float and
 //! in double without a warning, and its PTX of the cell model in float runs as the one of nvcc
-//! does. A measurement
-//! (`time_per_interval_at_a_million_points`) gives the time per interval of 5 s of the cell
-//! model at 1e6 points in float.
+//! does. A measurement (`time_per_interval_at_a_million_points`) gives the time per interval of
+//! 5 s of the cell model at 1e6 points in float.
 //!
 //! The PTX runs through `tests/cuda/run_points.cu` (built with nvcc against the driver API) and
 //! NVRTC compiles through `tests/cuda/nvrtc_compile.c` (built with the host C compiler, `$CC`

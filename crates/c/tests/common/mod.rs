@@ -716,9 +716,12 @@ pub fn nvcc() -> PathBuf {
         .into()
 }
 
-/// A file of the drivers of the tests on a GPU, `crates/c/tests/cuda`.
+/// A file of the drivers of the tests on a GPU, `crates/c/tests/cuda`: from the manifest of
+/// any crate under `crates` which includes this module by path.
 pub fn driver_source(name: &str) -> PathBuf {
-    testdata().join("../crates/c/tests/cuda").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../c/tests/cuda")
+        .join(name)
 }
 
 /// Runs `command`, which must succeed: its standard output and its standard error.

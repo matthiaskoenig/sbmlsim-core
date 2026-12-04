@@ -602,7 +602,10 @@ fn sources_compile_in_the_jit_pass() {
 /// `backends/cuda-ref/ceed-cuda-ref-qfunction-load.cpp`) for the QFunction of `q` in the file
 /// `path`, after the preamble of its compilation (`ceed-cuda-compile.cpp`): `cuda-jit.h`, the
 /// helpers of the reference QFunction, the source of the QFunction as an include and the
-/// kernel, which copies the fields of a point in and out around a call of the QFunction.
+/// kernel, which copies the fields of a point in and out around a call of the QFunction. The
+/// includes stay `#include` lines, which NVRTC resolves, not a loader of libCEED: the headers
+/// of libCEED through `-I` of its include directory (libCEED passes its JIT source roots,
+/// `CeedGetJitSourceRoots`, as `-I` in the same way) and the source by its absolute path.
 fn libceed_cuda_ref_kernel(q: &QSource, path: &Path) -> String {
     let n = q.state_ids.len();
     let inputs = [n, q.parameter_ids.len(), CONTROL, COUNTS];
