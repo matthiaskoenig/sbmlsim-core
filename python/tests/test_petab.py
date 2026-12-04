@@ -235,3 +235,34 @@ def test_the_models_of_a_problem_run_on_the_runtime_it_is_given(tmp_path: Path) 
     evaluation = unbounded.evaluate()
     assert evaluation["failures"] == []
     assert evaluation["llh"] == petab.Problem.from_files(files(), "problem.yaml").llh()
+
+
+def test_evaluations_share_only_immutable_measurement_metadata() -> None:
+    content = files()
+    content["problem.yaml"] = YAML.replace(
+        "  decay: {location: model.xml, language: sbml}",
+        "  slow: {location: model.xml, language: sbml}\n"
+        "  fast: {location: model.xml, language: sbml}",
+    ).encode()
+    content["measurements.tsv"] = (
+        b"modelId\tobservableId\ttime\tmeasurement\n"
+        b"fast\tobs_a\t1\t1\nslow\tobs_a\t2\t1\nfast\tobs_a\t4\t1\n"
+    )
+    problem = petab.Problem.from_files(content, "problem.yaml")
+    metadata = problem.simulation_metadata
+    assert metadata == {
+        "modelId": ("fast", "slow", "fast"),
+        "observableId": ("obs_a",) * 3,
+        "experimentId": ("",) * 3,
+        "time": tuple(TIMES),
+    }
+    assert problem.simulation_metadata["time"] is metadata["time"]
+    metadata.clear()
+    assert problem.simulation_metadata["time"] == tuple(TIMES)
+    default = problem.evaluate()
+    first = problem.evaluate(simulation_table=False)
+    assert first.keys() == default.keys() - {"simulation_table"}
+    assert first["simulated"] == pytest.approx(default["simulated"])
+    second = problem.evaluate([1.0], simulation_table=False)
+    assert second["simulated"][0] != first["simulated"][0]
+    assert first["simulated"] == pytest.approx(default["simulated"])

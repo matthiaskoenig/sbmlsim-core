@@ -8,9 +8,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 #[cfg(feature = "native")]
-use rayon::prelude::*;
-#[cfg(feature = "native")]
 use sbmlsim_abi::SimulationResult;
+#[cfg(feature = "native")]
+use sbmlsim_batch::Workers;
 use sbmlsim_fit::{
     Condition, Curve, Definition, Derived, Form, JacobianChoice, Likelihood, NoiseKind, Parameter,
     Scale, Settings, Term,
@@ -20,6 +20,8 @@ use sbmlsim_fit::{Fit, Problem};
 #[cfg(feature = "native")]
 use sbmlsim_host::{LoadedModel, Runtime};
 use sbmlsim_sbml::math::{Node, Op};
+#[cfg(feature = "native")]
+use std::sync::{Mutex, PoisonError};
 
 use crate::PetabError;
 use crate::likelihood::{NoiseDistribution, PriorKind};
@@ -33,6 +35,7 @@ use crate::plan::{Noise, ParameterScale, Plan};
 pub struct Executor {
     plan: Plan,
     models: Vec<Arc<LoadedModel>>,
+    workers: Mutex<Option<Arc<Workers>>>,
 }
 
 /// The answer of a fit of a problem.
@@ -75,7 +78,11 @@ impl Executor {
                 .map_err(|err| PetabError::Engine(err.to_string()))?;
             models.push(Arc::new(loaded));
         }
-        Ok(Executor { plan, models })
+        Ok(Executor {
+            plan,
+            models,
+            workers: Mutex::new(None),
+        })
     }
 
     /// The plan.
@@ -85,20 +92,63 @@ impl Executor {
     }
 
     /// Simulates every simulation of the plan at the values of the estimated parameters, next
-    /// to each other on the threads of rayon.
+    /// to each other on at most one thread per simulation. The native instances are kept
+    /// across evaluations, as in a fit, and reset by each request.
     #[must_use]
     pub fn simulate(&self, x: &[f64]) -> Vec<Result<SimulationResult, String>> {
         let requests = self.plan.requests(x);
-        requests
-            .par_iter()
-            .zip(self.plan.simulations.par_iter())
-            .map(|(request, simulation)| {
-                let mut instance = self.models[simulation.model]
-                    .instantiate()
-                    .map_err(|err| err.to_string())?;
-                instance.simulate(request).map_err(|err| err.to_string())
-            })
+        if requests.is_empty() {
+            return Vec::new();
+        }
+        let workers = match self.workers(requests.len()) {
+            Ok(workers) => workers,
+            Err(message) => return vec![Err(message.clone()); requests.len()],
+        };
+        let items: Vec<_> = requests.iter().zip(&self.plan.simulations).collect();
+        let results = if items.len() == 1 {
+            workers.map_at_serial(
+                &items,
+                |(_, simulation)| simulation.model,
+                |instance, (request, _)| instance.simulate(request),
+            )
+        } else {
+            workers.map_at(
+                &items,
+                |(_, simulation)| simulation.model,
+                |instance, (request, _)| instance.simulate(request),
+            )
+        };
+        results
+            .into_iter()
+            .map(|result| result.map_err(|err| err.to_string()))
             .collect()
+    }
+
+    /// Keeps only successfully created workers, so a temporary failure to start threads can
+    /// recover at the next evaluation. No lock is held while a simulation runs.
+    fn workers(&self, points: usize) -> Result<Arc<Workers>, String> {
+        let mut cached = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(workers) = cached.as_ref() {
+            return Ok(Arc::clone(workers));
+        }
+        let available = sbmlsim_batch::thread_count(None).map_err(|err| err.to_string())?;
+        // Respect a caller's Rayon pool or environment without starting the global pool
+        // just to evaluate a problem with one or two experiments.
+        let limit = if rayon::current_thread_index().is_some() {
+            rayon::current_num_threads()
+        } else {
+            std::env::var("RAYON_NUM_THREADS")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|&threads| threads > 0)
+                .unwrap_or(available)
+        };
+        let workers = Arc::new(
+            Workers::of_models(self.models.clone(), points.min(available).min(limit))
+                .map_err(|err| err.to_string())?,
+        );
+        *cached = Some(Arc::clone(&workers));
+        Ok(workers)
     }
 
     /// Evaluates the problem at the values of the estimated parameters.
@@ -736,5 +786,61 @@ fn linear_form(
             _ => None,
         },
         _ => None,
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod execution_tests {
+    use super::*;
+    use crate::{InMemory, Options, PetabProblem};
+
+    fn executor(points: usize) -> Executor {
+        let files: InMemory = [
+            ("problem.yaml", "format_version: 2.0.0\nparameter_files: [parameters.tsv]\nmodel_files:\n  model: {location: model.xml, language: sbml}\nobservable_files: [observables.tsv]\nmeasurement_files: [measurements.tsv]\n"),
+            ("model.xml", r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="model"><listOfParameters><parameter id="k" value="1" constant="true"/></listOfParameters></model></sbml>"#),
+            ("parameters.tsv", "parameterId\tlowerBound\tupperBound\tnominalValue\testimate\nk\t0\t10\t1\ttrue\n"),
+            ("observables.tsv", "observableId\tobservableFormula\tnoiseFormula\nobs\tk\t1\n"),
+            ("measurements.tsv", "observableId\ttime\tmeasurement\nobs\t0\t1\n"),
+        ].into_iter().map(|(name, text)| (name.to_string(), text.as_bytes().to_vec())).collect();
+        let problem = PetabProblem::read("problem.yaml", &files).unwrap();
+        let mut plan = Plan::new(&problem, &Options::default()).unwrap();
+        let simulation = plan.simulations[0].clone();
+        plan.simulations.resize(points, simulation);
+        Executor::new(plan).unwrap()
+    }
+
+    #[test]
+    fn a_single_experiment_keeps_one_native_instance() {
+        let executor = executor(1);
+        assert!(executor.workers.lock().unwrap().is_none());
+        for value in [1.0, 2.0, 1.0] {
+            let evaluation = executor.evaluate(&[value]);
+            assert!(evaluation.failures.is_empty(), "{:?}", evaluation.failures);
+            assert_eq!(evaluation.simulated, [value]);
+        }
+        let workers = executor.workers(1).unwrap();
+        assert_eq!(workers.threads(), 1);
+        assert_eq!(workers.instances_made(), 1);
+        assert_eq!(workers.instances_held(), 1);
+    }
+
+    #[test]
+    fn evaluations_respect_the_callers_thread_limit() {
+        let executor = executor(8);
+        let caller = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        assert_eq!(caller.install(|| executor.workers(8).unwrap().threads()), 1);
+    }
+
+    #[test]
+    fn failed_worker_creation_is_retried() {
+        let mut executor = executor(1);
+        let models = std::mem::take(&mut executor.models);
+        assert!(executor.workers(1).is_err());
+        assert!(executor.workers.lock().unwrap().is_none());
+        executor.models = models;
+        assert!(executor.workers(1).is_ok());
     }
 }

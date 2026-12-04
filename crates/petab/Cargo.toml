@@ -14,7 +14,7 @@ default = ["native"]
 # the execution of a problem on the engine of `sbmlsim-host` and its fit with the optimizers of
 # `sbmlsim-fit` on the batch; without it the crate builds for `wasm32-unknown-unknown`, where a
 # host of JavaScript simulates the requests of the plan and of its fit (`sbmlsim_fit::Asking`)
-native = ["dep:sbmlsim-host", "sbmlsim-fit/native", "dep:rayon"]
+native = ["dep:sbmlsim-host", "sbmlsim-fit/native", "dep:sbmlsim-batch", "dep:rayon"]
 
 [dependencies]
 sbmlsim-abi = { path = "../abi" }
@@ -31,6 +31,7 @@ serde_json.workspace = true
 # the YAML file of a problem
 serde_norway = "0.9"
 thiserror.workspace = true
+sbmlsim-batch = { path = "../batch", optional = true }
 rayon = { version = "1.10", optional = true }
 # the definition of the fit of a plan, whose optimizers a host drives ask/tell without the
 # feature `native`

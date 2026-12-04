@@ -239,6 +239,32 @@ fn the_threads_reuse_their_instances_across_batches() {
 }
 
 #[test]
+fn serial_batches_run_on_the_caller_and_reuse_one_instance() {
+    let workers = Workers::new(model(), 2).unwrap();
+    let caller = std::thread::current().id();
+    let requests = requests(1..=4);
+    let simulate = || {
+        workers
+            .map_at_serial(
+                &requests,
+                |_| 0,
+                |instance, request| {
+                    assert_eq!(std::thread::current().id(), caller);
+                    instance.simulate(request)
+                },
+            )
+            .into_iter()
+            .map(Result::unwrap)
+            .map(|table| table.values)
+            .collect::<Vec<_>>()
+    };
+    let first = simulate();
+    assert_eq!(first, simulate());
+    assert_eq!(workers.instances_made(), 1);
+    assert_eq!(workers.instances_held(), 1);
+}
+
+#[test]
 fn a_batch_without_points_makes_no_instance() {
     let workers = Workers::new(model(), 2).unwrap();
     assert!(workers.simulate(&[]).is_empty());
@@ -286,18 +312,25 @@ fn a_point_which_panics_fails_alone() {
 
 #[test]
 fn an_instance_which_fails_internally_is_not_used_again() {
-    let workers = Workers::new(model(), 1).unwrap();
-    let failed = AtomicBool::new(false);
-    let points = workers.map(&[0_usize, 1], |_instance, &item| {
-        if failed.swap(true, Ordering::SeqCst) {
-            Ok(item)
+    for serial in [false, true] {
+        let workers = Workers::new(model(), 1).unwrap();
+        let failed = AtomicBool::new(false);
+        let work = |_instance: &mut sbmlsim_host::NativeInstance, &item: &usize| {
+            if failed.swap(true, Ordering::SeqCst) {
+                Ok(item)
+            } else {
+                Err(EngineError::Internal("the engine trapped".into()))
+            }
+        };
+        let points = if serial {
+            workers.map_at_serial(&[0_usize, 1], |_| 0, work)
         } else {
-            Err(EngineError::Internal("the engine trapped".into()))
-        }
-    });
-    assert_eq!(points.iter().filter(|point| point.is_ok()).count(), 1);
-    assert_eq!(workers.instances_made(), 2);
-    assert_eq!(workers.instances_held(), 1);
+            workers.map(&[0_usize, 1], work)
+        };
+        assert_eq!(points.iter().filter(|point| point.is_ok()).count(), 1);
+        assert_eq!(workers.instances_made(), 2);
+        assert_eq!(workers.instances_held(), 1);
+    }
 }
 
 #[test]

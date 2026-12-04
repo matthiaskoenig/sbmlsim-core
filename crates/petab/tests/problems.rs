@@ -204,6 +204,35 @@ fn the_simulations_are_the_analytic_solution() {
 }
 
 #[test]
+fn repeated_and_concurrent_evaluations_reset_every_experiment() {
+    let executor = executor(PARAMETERS, &exact(0.8, 0.6, 2.0));
+    let nominal = executor.plan().nominal();
+    let first = executor.evaluate(&nominal);
+    assert!(first.failures.is_empty(), "{:?}", first.failures);
+    let mut changed = nominal.clone();
+    changed[0] = 1.4;
+    let other = executor.evaluate(&changed);
+    assert!(other.failures.is_empty(), "{:?}", other.failures);
+    assert_ne!(first.simulated, other.simulated);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..4)
+            .map(|k| {
+                let (executor, nominal, changed) = (&executor, &nominal, &changed);
+                scope.spawn(move || executor.evaluate(if k % 2 == 0 { nominal } else { changed }))
+            })
+            .collect();
+        for (k, handle) in handles.into_iter().enumerate() {
+            let evaluation = handle.join().unwrap();
+            let expected = if k % 2 == 0 { &first } else { &other };
+            assert!(evaluation.failures.is_empty(), "{:?}", evaluation.failures);
+            assert_eq!(evaluation.simulated, expected.simulated);
+            assert_eq!(evaluation.sigma, expected.sigma);
+            assert_eq!(evaluation.llh, expected.llh);
+        }
+    });
+}
+
+#[test]
 fn the_cost_of_the_fit_is_the_negative_log_posterior() {
     let mut data = exact(0.8, 0.6, 2.0);
     // data which is not the simulation, so that the residuals are not zero

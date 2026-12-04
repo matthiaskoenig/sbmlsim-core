@@ -288,9 +288,30 @@ impl Workers {
         self.pool.install(|| {
             items
                 .par_iter()
-                .map(|item| self.point(&work, item, at(item)))
+                .map(|item| self.point(&work, item, at(item), rayon::current_thread_index()))
                 .collect()
         })
+    }
+
+    /// Runs a batch on the calling thread, using the cached instances of worker zero.
+    ///
+    /// This avoids a thread hand-off for work shorter than the dispatch itself, such as a
+    /// PEtab problem with one experiment. The instances retain the same reset and failure
+    /// handling as [`Workers::map_at`]. Their locks serialize concurrent callers and any
+    /// work of worker zero on the pool.
+    pub fn map_at_serial<T, R, F>(
+        &self,
+        items: &[T],
+        at: impl Fn(&T) -> usize,
+        work: F,
+    ) -> Vec<Outcome<R>>
+    where
+        F: Fn(&mut NativeInstance, &T) -> Result<R, EngineError> + Sync,
+    {
+        items
+            .iter()
+            .map(|item| self.point(&work, item, at(item), Some(0)))
+            .collect()
     }
 
     /// Runs `work` on `len` items which the calling thread reads while the pool simulates the
@@ -355,7 +376,8 @@ impl Workers {
                         .zip(slots.par_iter_mut())
                         .for_each(|(item, slot)| {
                             if !stopped.load(Ordering::Relaxed) {
-                                *slot = Some(self.point(work, item, 0));
+                                *slot =
+                                    Some(self.point(work, item, 0, rayon::current_thread_index()));
                             }
                         });
                     if left.fetch_sub(points, Ordering::AcqRel) == points {
@@ -430,12 +452,12 @@ impl Workers {
     /// One point of a batch, whose panic fails the point and no other one: the instance of the
     /// point is dropped while it unwinds, so its thread gets a fresh one for its next point
     /// and the poisoned lock of its slot is read as the empty slot it is.
-    fn point<T, R, F>(&self, work: &F, item: &T, at: usize) -> Outcome<R>
+    fn point<T, R, F>(&self, work: &F, item: &T, at: usize, thread: Option<usize>) -> Outcome<R>
     where
         F: Fn(&mut NativeInstance, &T) -> Result<R, EngineError> + Sync,
     {
         catch_unwind(AssertUnwindSafe(|| {
-            self.on_instance(at, |instance| work(instance, item))
+            self.on_instance(at, thread, |instance| work(instance, item))
         }))
         .unwrap_or_else(|payload| {
             Err(PointFailure::Internal(format!(
@@ -451,6 +473,7 @@ impl Workers {
     fn on_instance<R>(
         &self,
         at: usize,
+        thread: Option<usize>,
         work: impl FnOnce(&mut NativeInstance) -> Result<R, EngineError>,
     ) -> Outcome<R> {
         let Some(model) = self.models.get(at) else {
@@ -459,11 +482,9 @@ impl Workers {
                 self.models.len()
             )));
         };
-        // the slot of the thread which runs the point and of its model, which no other thread
-        // reads, so that its lock is never contended; a point outside of the pool, which
-        // rayon does not run, and one whose slot a panic left empty work on an instance of
-        // their own
-        let slot = rayon::current_thread_index().and_then(|thread| self.instances.slot(thread, at));
+        // A pool thread owns its slot, except that serial callers share worker zero. A
+        // point without a slot, or one whose slot a panic left empty, makes its own instance.
+        let slot = thread.and_then(|thread| self.instances.slot(thread, at));
         let mut slot = slot.map(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner));
         let mut instance = match slot.as_mut().and_then(|slot| slot.take()) {
             Some(instance) => instance,
