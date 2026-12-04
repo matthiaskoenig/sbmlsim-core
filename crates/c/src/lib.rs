@@ -40,11 +40,16 @@
 //! as one libCEED QFunction which advances any number of points (the cells of a tissue) by up to
 //! a number of step attempts each per application, for libCEED's CPU backends and its JIT backends
 //! (`qfunction.rs`); [`run_points`] runs it as libCEED calls it, without libCEED.
+//!
+//! [`SymbolicLu`] is the sparse LU of the Jacobian for the CUDA target (`sparse.rs`): the
+//! states in the order of [`min_degree_order`], the fill of the elimination, and the
+//! factorization and the solve as straight-line C over `REAL`.
 
 mod build;
 mod emit;
 mod model;
 mod qfunction;
+mod sparse;
 
 pub use build::{BuildOptions, FLAGS, Library};
 pub use emit::{CSource, MAX_NESTING, generate, generate_model, generate_with, symbol_prefix};
@@ -54,6 +59,7 @@ pub use qfunction::{
     QSource, ROSENBROCK_ORDER, RosenbrockContext, apply_points, generate_qfunction,
     generate_qfunction_model, generate_qfunction_with, run_points,
 };
+pub use sparse::{SymbolicLu, min_degree_order};
 
 /// A failure of the C target.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
