@@ -142,7 +142,7 @@ The pool is the one the [Python](python.md) bindings run `simulate_many` and `ba
 | `sbmlsim-abi` | the contracts `model/2`, `simulation/1` and (since 0.41.0) `kernel/2` (`kernel/1` before 0.44.0) as Rust types |
 | `sbmlsim-compiler` | SBML to `model.wasm` and `model.json` (over `sbml`, `ir` and `codegen`), or (since 0.41.0) to the batched kernel `kernel.wasm` and `kernel.json` |
 | `sbmlsim-engine` | the integrator, compiled to `engine.wasm` (CVODE, KLU) |
-| `sbmlsim-c` | the C target: the model as native code for the engine, compiled with the C compiler of the machine; and the QFunction target: the model with a Rosenbrock integrator as a libCEED QFunction |
+| `sbmlsim-c` | the C target: the model as native code for the engine, compiled with the C compiler of the machine; the QFunction target: the model with a Rosenbrock integrator as a libCEED QFunction; and (since 0.69.0) the CUDA target: the model with Rodas3 as a CUDA kernel of one thread per point |
 | `sbmlsim-host` | the wasmtime host: `Runtime`, `LoadedModel`, `Instance` |
 | `sbmlsim-batch` | the pool of a batch of simulations: a thread per point, an instance per thread |
 | `sbmlsim-fit` | the fit of a model on the batch, the contract `fit/1`: its objective, the optimizers of basin, the profiles and the Fisher information (feature `native`, the default); without it (since 0.40.0) the objective of the tables of a host and the optimizers driven ask/tell, which build for `wasm32-unknown-unknown`, see [Fitting](fitting.md#a-fit-whose-host-simulates) |
@@ -268,3 +268,83 @@ A point is a few dozen numbers (its states, parameters, control and counts) agai
 Refused (`CError::Unsupported`, naming the feature): events, delays, algebraic rules, a model without states and a model without an analytic Jacobian; the engine (a `Stepper` per point) integrates those. The discontinuities of the math (a `piecewise` of a state) need no root search: the step control steps across them, at the cost of rejected attempts there.
 
 The same model and integrator as one WebAssembly module, for a page, is the [batched kernel](compiling.md#a-batched-kernel) (since 0.41.0; `sbmlsim-core compile --kernel`, `sbmlsim_compiler::compile_kernel(&sbml, &KernelOptions { driven })`, the driven species since 0.44.0): it advances the points of the arrays of its caller by the same steps as the QFunction, within the tolerances of the integration, the driven ones included (`kernel_driven_matches_qfunction`), and at 1e-6 and 1e-9 its accumulators are within `4e-6 s + 4e-9` of a stepper at tight tolerances, `s` the amounts of the cell they balance (`kernel_driven_accumulators_at_1e_6`, the same bound as the QFunction's `driven_accumulators_at_1e_6`).
+
+## The CUDA target
+
+`sbmlsim_c::generate_cuda(&sbml, &point_parameters)` (since 0.69.0) writes a model with the Rosenbrock integrator Rodas3 as one CUDA C source: a kernel which advances any number of points (the voxels of a tissue) from `t0` to `t1`, one thread per point, for nvcc or NVRTC. sbmlsim-c depends on no part of CUDA: the target writes text, which the caller compiles and launches. `generate_cuda_model(&model, &point_parameters)` writes the source of a model representation of `sbmlsim_ir`. `CudaSource` holds the source (`code`), the names of the kernel (`kernel`, `sbmlsim_model_<id>_rodas3`) and of its loop on the host (`host_function`, `<kernel>_host`), the ids of the states in the order of `y` (`state_ids`) and of the parameters of a point in the order of `p` (`parameter_ids`, the `point_parameters` of the call), the description of the model (`description`, whose parameters are those of the model and not those of a point: `parameter_ids` defines the layout of `p`), and the entries of the sparsity pattern of the Jacobian (`jacobian_nnz`) and the slots of its sparse LU with the fill (`lu_nnz`).
+
+The parameters of a point are the point parameters of the call, each a parameter or a constant compartment of the model which no assignment rule assigns. They stay inputs of the kernel, and the constants of the optimizer behind them are computed once per point and launch. Every other parameter which no assignment rule assigns is a number of the source, its value after the initialization of the model at its defaults, so the optimizer folds it (`k * V` of two such parameters is one literal). A point parameter which is no parameter or compartment of the model, a state, the target of an assignment rule or listed twice is a `CError::Invalid`, and so is a parameter not per point whose initial value reads a point parameter, directly or through other initial values and assignment rules: the source would fix it at the value the default of the point parameter gives, so it is to be listed as a point parameter as well. The states of a point are the caller's, for instance the `state()` of a `Stepper::new` per point.
+
+```c
+extern "C" __global__ void sbmlsim_model_<id>_rodas3(long long n, REAL t0, REAL t1, REAL *y, const REAL *p,
+                                                     REAL *h, int *status, int *steps, REAL rtol, REAL atol,
+                                                     int max_steps);
+```
+
+| argument | values per point | |
+|---|---|---|
+| `n` | | the number of points; it, the index of a point and every index of the arrays are 64-bit, as `n` points of `N` states may hold more than 2^31 values |
+| `t0`, `t1` | | the interval, in the time unit of the model |
+| `y` | `N` | the states, `state_ids`, a structure of arrays: the state `k` of the point `i` at `y[k * n + i]`; on return the state at `t1` |
+| `p` | `parameter_ids.len()` | the parameters of the point, `p[k * n + i]` |
+| `h` | 1 | the step the point starts with, `0` (or any value which is not positive and finite) for the estimate of Hairer and Wanner (`HINIT`, one explicit Euler step); on return the step its next interval starts with |
+| `status` | 1 | on return 0 at `t1`, 1 where the step fell below `h_min`, 2 where the point made `max_steps` step attempts |
+| `steps` | 2 | the accepted (`steps[2 i]`) and rejected (`steps[2 i + 1]`) step attempts of the call, added to the values of the array |
+| `rtol`, `atol` | | the tolerances of every state of every point |
+| `max_steps` | | the step attempts of a point in the call, accepted and rejected |
+
+A thread `i = blockIdx.x * blockDim.x + threadIdx.x` (in 64 bits) integrates the point `i` and a thread past `n` returns, so any grid of at least `n` threads runs a batch (the tests launch blocks of 128). A point fails with status 1 where its next step, which is not the last one of the interval, is below `h_min = 1e-10 (t1 - t0)` or no longer moves `t`, and with status 2 when it has made `max_steps` attempts; it keeps the state of its last accepted step, at a time the kernel does not return, and changes no other point. The step `h` a point returns is the one its step control proposes after the last accepted step, and after a step shortened to end at `t1` at least the step before the shortening, so a short last step does not shrink the first step of the next interval; a caller which advances interval after interval passes `h` on and starts with `0`.
+
+`REAL` is the only floating type of the source, `double` unless the compilation defines it (`-DREAL=float`): `y`, `p`, `h`, `t0`, `t1` and the tolerances are `REAL`, every literal of the source is `((REAL)<literal>)`, and the helpers and temporaries are `REAL`, so a `float` build computes nothing in `double` (its PTX has no instruction of `.f64`, with nvcc and with NVRTC). Under NVRTC (`__CUDACC_RTC__`) the source includes no header and defines `INFINITY` and `NAN` as the [QFunction target](#the-qfunction-target) does; elsewhere it includes `<math.h>`. It compiles with nvcc and NVRTC, and on the host as C++17 under `-Wall -Wextra -Werror -Wshadow` in double and in float (the latter without an implicit promotion to double, `-Wdouble-promotion`).
+
+The method is **Rodas3** with the coefficients of KPP (the Rosenbrock integrators of the Kinetic PreProcessor; Sandu et al., *Benchmarking stiff ODE solvers for atmospheric chemistry problems II: Rosenbrock solvers*, 1997): 4 stages, order 3 with an embedded solution of order 2, stiffly accurate, `gamma = 1/2`, one LU of `I/(gamma h) - J` per step attempt and three evaluations of the right hand side (the second stage reuses the rates of the first). For a model whose rates depend on the time the source has the derivative of the right hand side in the time and the method its non-autonomous terms; the order 3 is measured with and without them (the error falls by 7.5 to 8.0 per halving of a fixed step, `order_three_on_an_autonomous_problem`, `order_three_on_a_non_autonomous_problem`). The error of a step is the root mean square of the last stage `K_4` scaled by `atol + rtol max(|y|, |y_new|)`, a step is accepted at an error of at most 1, and the next step is `h 0.9 / err^(1/3)` bounded by `0.2 h` and `6 h` (`h` right after a rejection), the step control of the GPU spike of slidesim. An error or a candidate which is not finite (a stage whose overshoot gives the `log` of a negative number) counts as an error of `1e30`, so the step is rejected and divided by 5, never accepted (`a_nan_stage_is_rejected_not_accepted`).
+
+The matrix of a stage is a sparse LU in straight-line code, without a loop over the pattern and without pivoting: `min_degree_order` orders the states by minimum degree on the pattern of the Jacobian made symmetric (ties to the lowest index), `SymbolicLu` adds the fill of the elimination in that order, and the source writes `I/(gamma h) - J` into the slots of the LU, factors it in place and solves with the factors, the factor leaving the reciprocal of every pivot on the diagonal so the solve multiplies and never divides. A pivot of 0 gives a candidate which is not finite and so a rejected step, after which the diagonal `1/(gamma h)` grows. Every work array of a point has a size the model fixes at compile time: no allocation, no shared memory, no function pointer.
+
+Outside a CUDA compiler (neither `__CUDACC__` nor `__CUDACC_RTC__`) the source defines two functions of the host: `<kernel>_host`, with the arguments of the kernel, a loop over the points, and `<kernel>_step_host(REAL t, REAL h, const REAL *y, const REAL *p, REAL *y_new, REAL rtol, REAL atol)`, one step attempt of one point (`y` its states, `p` its parameters) at the step `h`, which writes the candidate into `y_new` and returns its scaled error whatever it is (`1e30` where it is not finite), for steps of a fixed size. `Library::build_with` compiles it with a C++ compiler, the flags and the cache of the [C target](#the-c-target):
+
+```rust
+use sbmlsim_c::{BuildOptions, Library, generate_cuda};
+
+let point_parameters = ["pattern", "protein_ext", "position"].map(String::from);
+let source = generate_cuda(&sbml, &point_parameters)?;
+std::fs::write("model.cu", &source.code)?; // nvcc -ptx -DREAL=float, or NVRTC with -DREAL=float
+
+// the same source on the host, in float
+let options = BuildOptions { compiler: "c++ -x c++ -std=c++17".into(), ..BuildOptions::from_env()? };
+let library = Library::build_with(&format!("#define REAL float\n{}", source.code), &options)?;
+type Rodas3 = unsafe extern "C" fn(i64, f32, f32, *mut f32, *const f32, *mut f32, *mut i32, *mut i32, f32, f32, i32);
+let rodas3: Rodas3 = unsafe { library.symbol(&source.host_function)? };
+// y, p, h, status and steps of n points as in the table above
+unsafe {
+    rodas3(n as i64, t0, t1, y.as_mut_ptr(), p.as_ptr(), h.as_mut_ptr(), status.as_mut_ptr(), steps.as_mut_ptr(), 1e-4, 1e-7, 100_000)
+};
+```
+
+Refused (`CError::Unsupported`, naming the feature): events, delays, algebraic rules, a model without states, a model without an analytic Jacobian, and a model whose rates depend on the time through an operator without a derivative; the engine (a `Stepper` per point) integrates those.
+
+A point holds `N + P + 1` values of `REAL` and 3 `int`s on the device (`P` the parameters of a point), 56 bytes in float for the cell model of `testdata/models` (7 states, the point parameters `pattern`, `protein_ext` and `position`), and 124 MB for a million points of a model of 27 states without point parameters. On that cell model, 50 parameter sets over 720 intervals of 5 s (one hour) are within `1.24e-6` (double, 1e-6 and 1e-9) and `9.4e-5` (float, 1e-4 and 1e-7) of a stepper at 1e-12 and 1e-14, relative to `max(|y|, atol / rtol)`, with 836.9 and 738.7 accepted and no rejected step attempts per point in the hour. On an RTX 4090 (CUDA 12.0) the kernel gives the states of the host build of the same source within `2.7e-15` in double and `1.4e-6` in float, by the same steps (not to the bit: nvcc contracts into fused multiply adds by default, the host build does not), and the same point copied 200 times ends with the same bits. nvcc and NVRTC compile a source to PTX in about a second (in double and in float alike); the driver compiles the PTX for the GPU at its first load (2.15 s for a model of 27 states) and caches it (`~/.nv/ComputeCache`):
+
+| model | states | Jacobian nnz | LU slots | source | nvcc -ptx | NVRTC |
+|---|---:|---:|---:|---:|---:|---:|
+| cell of `testdata/models` | 7 | 18 | 20 | 23 KiB | 0.40 s | 0.20 s |
+| `stepper/droplets_iri_liver` of `testdata` | 31 | 145 | 175 | 64 KiB | 0.86 s | 0.67 s |
+| `Hepatic_glucose_3` of sbmlutils (through `SBMLSIM_CUDA_SBML`) | 27 | 112 | 132 | 63 KiB | 0.85 s | 0.67 s |
+| case 01563 of the SBML Test Suite | 104 | 52 | 156 | 31 KiB | 1.00 s | 0.80 s |
+
+A million points in float at 1e-4 and 1e-7 over 720 intervals on the RTX 4090 (`time_per_interval_at_a_million_points`): the cell model in intervals of 5 s with its 50 parameter sets repeated, `Hepatic_glucose_3` in intervals of 5 time units of the model with its states perturbed by up to 10% per point:
+
+| model | first interval | mean of intervals 2-12 | mean of intervals 2-720 | step attempts per point and interval |
+|---|---:|---:|---:|---:|
+| cell (7 states) | 6.5e-4 s | 1.0e-4 s | 6.1e-5 s | 1.03 |
+| `Hepatic_glucose_3` (27 states) | 8.5e-2 s | 3.3e-3 s | 1.19e-3 s | 1.12 |
+
+The time of an interval grows with the step attempts a point takes in it: a point close to a steady state takes one, the first interval of a point without a step takes several.
+
+`cargo test -p sbmlsim-c --test cuda` runs the source on the host (with `$CXX`, else `c++`) and needs no CUDA. The tests with nvcc, NVRTC and a GPU are ignored by default and run with `SBMLSIM_NVCC` naming nvcc on a machine whose GPU is of compute capability 8.9 (the PTX is of `sm_89`, the RTX 4090; another GPU fails at the load of the PTX):
+
+```bash
+SBMLSIM_NVCC=/usr/local/cuda/bin/nvcc cargo test -p sbmlsim-c --test cuda_nvcc -- --ignored --nocapture
+```
+
+They compile the cell model and the models of `testdata` with the most states and the most slots of the LU (the cases of the SBML Test Suite included where they are prepared) with nvcc and NVRTC in double and in float within 120 s each, check that the float PTX has no `.f64`, run the cell model at 1e4 points against the host build, a failing point against the others, and the measurement above. NVRTC (`nvrtc.h` and `libnvrtc.so`) is looked for next to nvcc, or under `SBMLSIM_NVRTC_DIR`, and the tests fail without it. `SBMLSIM_CUDA_SBML` adds SBML files (separated by `:`) to the compiled models and to the measurement, which runs them in intervals of 5 time units of the model. `SBMLSIM_LIBCEED_INCLUDE` is the include directory of libCEED for the test of the QFunction target in libCEED's JIT (`cargo test -p sbmlsim-c --test qfunction -- --ignored`), which needs `SBMLSIM_NVCC` as well.
