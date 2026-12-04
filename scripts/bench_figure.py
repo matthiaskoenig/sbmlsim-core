@@ -85,6 +85,7 @@ ENGINE_COLORS: dict[str, dict[str, str]] = {
     "roadrunner": {"light": "#a95117", "dark": "#cc6320"},
     "copasi": {"light": "#219d7e", "dark": "#43be9c"},
     "amici": {"light": "#be7e09", "dark": "#f3a129"},
+    "opencor": {"light": "#6c2c74", "dark": "#e4acfc"},
 }
 
 #: The engine of the palette every row of the figure is, the four hosts all sbmlsim-core.
