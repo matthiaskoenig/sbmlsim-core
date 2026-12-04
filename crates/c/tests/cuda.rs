@@ -1,6 +1,10 @@
 //! The CUDA target: the source of a model with the batched Rodas3 integrator, its `REAL`
 //! literals, its per-point parameters, its refusals, and the source compiled on the host as
-//! C++17, strictly, in double and in float, and run there (`<prefix>rodas3_host`).
+//! C++17, strictly, in double and in float, and run there (`<prefix>rodas3_host` through
+//! `common::CudaPoints`): the cell model against the stepper of the engine in double and in
+//! float, the order of the method on rates with and without the time (fixed steps of
+//! `<prefix>rodas3_step_host`), a stage of a domain error rejected, and a failing point which
+//! leaves the others as they are.
 //!
 //! The cases of `testdata/cases` skip with a note when the directory is absent, see `common`.
 
@@ -8,13 +12,14 @@ mod common;
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::OnceLock;
 
 use common::{
-    ALGEBRAIC_CASES, Case, EVENT_CASES, MATH, blow_up, cases, cell_model, linear, uptake,
+    ALGEBRAIC_CASES, Case, CudaPoints, EVENT_CASES, MATH, Real, blow_up, cases, cell_model,
+    cell_parameter_sets, cell_steppers, cuda_host_library, cuda_step, cxx, linear, uptake,
     with_event,
 };
-use sbmlsim_c::{BuildOptions, CError, CudaSource, Library, generate_cuda, symbol_prefix};
+use sbmlsim_c::{CError, CudaSource, generate_cuda, symbol_prefix};
 
 /// `S -> ` of the rate `k / V * S` (`S` a concentration) in the compartment `V` of size 2: the
 /// amount of `S` decays as `exp(-k t / V^2)`, so the size of `V` changes the right hand side, and
@@ -29,86 +34,6 @@ fn decay() -> String {
 <listOfReactions><reaction id="R" reversible="false"><listOfReactants><speciesReference species="S" stoichiometry="1" constant="true"/></listOfReactants><kineticLaw><math {MATH}><apply><times/><apply><divide/><ci>k</ci><ci>V</ci></apply><ci>S</ci></apply></math></kineticLaw></reaction></listOfReactions>
 </model></sbml>"#
     )
-}
-
-/// The C++ compiler of the tests: `$CXX`, else `c++`.
-fn cxx() -> String {
-    std::env::var("CXX").unwrap_or_else(|_| "c++".to_string())
-}
-
-/// The library of the source compiled on the host as C++17 (in double), with the flags and the
-/// cache of the C target.
-fn host_library(source: &CudaSource) -> Arc<Library> {
-    let options = BuildOptions {
-        compiler: format!("{} -x c++ -std=c++17", cxx()),
-        ..BuildOptions::from_env().unwrap()
-    };
-    Library::build_with(&source.code, &options).unwrap()
-}
-
-/// `<prefix>rodas3_host`, as the source declares it with `REAL` double.
-type Rodas3Host = unsafe extern "C" fn(
-    i64,
-    f64,
-    f64,
-    *mut f64,
-    *const f64,
-    *mut f64,
-    *mut i32,
-    *mut i32,
-    f64,
-    f64,
-    i32,
-) -> ();
-/// `<prefix>rodas3_step_host`: one attempt of one point at a given step, the scaled error.
-type StepHost = unsafe extern "C" fn(f64, f64, *const f64, *const f64, *mut f64, f64, f64) -> f64;
-
-/// The points after `rodas3_host` from `t0` to `t1`: states and parameters point by point in
-/// the structure of arrays of the kernel (`y[k * n + i]`), the step of every point, its status
-/// and its counts.
-struct Run {
-    y: Vec<f64>,
-    h: Vec<f64>,
-    status: Vec<i32>,
-    steps: Vec<i32>,
-}
-
-fn run_host(
-    library: &Library,
-    source: &CudaSource,
-    (t0, t1): (f64, f64),
-    mut y: Vec<f64>,
-    p: &[f64],
-    (rtol, atol): (f64, f64),
-) -> Run {
-    let n = y.len() / source.state_ids.len();
-    assert_eq!(p.len(), n * source.parameter_ids.len());
-    let mut h = vec![0.0; n];
-    let mut status = vec![-1; n];
-    let mut steps = vec![0; 2 * n];
-    // SAFETY: the signature the source writes for the host function, every array of its size
-    unsafe {
-        let host: Rodas3Host = library.symbol(&source.host_function).unwrap();
-        host(
-            n as i64,
-            t0,
-            t1,
-            y.as_mut_ptr(),
-            p.as_ptr(),
-            h.as_mut_ptr(),
-            status.as_mut_ptr(),
-            steps.as_mut_ptr(),
-            rtol,
-            atol,
-            100_000,
-        );
-    }
-    Run {
-        y,
-        h,
-        status,
-        steps,
-    }
 }
 
 /// A compartment listed as a point parameter is an input of every point, not a number of the
@@ -126,45 +51,23 @@ fn point_parameters_stay_inputs() {
     assert_eq!(source.lu_nnz, 1);
     assert!(source.description.n_constants > 0);
 
-    let library = host_library(&source);
+    let library = cuda_host_library::<f64>(&source);
     let volumes = [1.0, 2.0, 0.5];
-    let run = run_host(
-        &library,
-        &source,
-        (0.0, 2.0),
-        vec![1.0; volumes.len()],
-        &volumes,
-        (1e-8, 1e-12),
-    );
-    assert_eq!(run.status, [0, 0, 0]);
+    let mut points = CudaPoints::<f64>::new(&source, &[1.0; 3], &volumes);
+    points.advance(&library, &source, (0.0, 2.0), (1e-8, 1e-12), 100_000);
+    assert_eq!(points.status, [0, 0, 0]);
     for (i, v) in volumes.iter().enumerate() {
         let exact = (-0.7 * 2.0 / (v * v)).exp();
-        let error = (run.y[i] - exact).abs() / exact;
-        assert!(error < 1e-6, "V = {v}: {} against {exact}", run.y[i]);
-        assert!(run.steps[2 * i] > 0 && run.h[i] > 0.0, "V = {v}");
+        let error = (points.y[i] - exact).abs() / exact;
+        assert!(error < 1e-6, "V = {v}: {} against {exact}", points.y[i]);
+        assert!(points.steps[2 * i] > 0 && points.h[i] > 0.0, "V = {v}");
     }
 
     // one step attempt of one point at a given step: the candidate and its scaled error
-    // SAFETY: the signature the source writes, one point of one state and one parameter
-    let (y_new, error) = unsafe {
-        let step: StepHost = library
-            .symbol(&format!("{prefix}rodas3_step_host"))
-            .unwrap();
-        let mut y_new = [0.0];
-        let error = step(
-            0.0,
-            0.01,
-            [1.0].as_ptr(),
-            [2.0].as_ptr(),
-            y_new.as_mut_ptr(),
-            1e-6,
-            1e-9,
-        );
-        (y_new[0], error)
-    };
+    let (y_new, error) = cuda_step(&library, &source, (0.0, 0.01), &[1.0], &[2.0], (1e-6, 1e-9));
     assert!(
-        (y_new - (-0.7 * 0.01 / 4.0f64).exp()).abs() < 1e-9,
-        "{y_new}"
+        (y_new[0] - (-0.7 * 0.01 / 4.0f64).exp()).abs() < 1e-9,
+        "{y_new:?}"
     );
     assert!(error.is_finite() && error >= 0.0, "{error}");
 
@@ -371,6 +274,308 @@ fn source_compiles_on_the_host_without_warnings() {
     for (name, source) in &sources {
         for real in ["double", "float"] {
             compile_strictly(name, &source.code, real, dir.path());
+        }
+    }
+}
+
+/// The parameters of the cell model which its 50 parameter sets change, per point.
+const CELL_POINT_PARAMETERS: [&str; 3] = ["pattern", "protein_ext", "position"];
+/// The intervals of the runs of the cell model against the stepper: one hour in intervals of 5 s
+/// (its time is in minutes), as the GPU spike of slidesim ran it.
+const CELL_INTERVALS: usize = 720;
+const CELL_INTERVAL: f64 = 5.0 / 60.0;
+
+/// The stepper of the engine on the cell model, its 50 parameter sets at 1e-12 and 1e-14, each
+/// started again at every interval from its state at its end: the states and the parameters of
+/// the points (point by point, the parameters of [`CELL_POINT_PARAMETERS`]) and the states at
+/// the end of every interval, and the ids of the states.
+struct CellReference {
+    state_ids: Vec<String>,
+    states: Vec<f64>,
+    parameters: Vec<f64>,
+    ends: Vec<Vec<f64>>,
+}
+
+/// The reference of the cell model, computed once per process.
+fn cell_reference() -> &'static CellReference {
+    static REFERENCE: OnceLock<CellReference> = OnceLock::new();
+    REFERENCE.get_or_init(|| {
+        let mut steppers = cell_steppers(&cell_parameter_sets());
+        let description = steppers[0].description().clone();
+        let slots: Vec<usize> = CELL_POINT_PARAMETERS
+            .iter()
+            .map(|id| {
+                description
+                    .parameters
+                    .iter()
+                    .position(|p| p.id == *id)
+                    .unwrap()
+            })
+            .collect();
+        let states = steppers.iter().flat_map(|s| s.state().to_vec()).collect();
+        let parameters = steppers
+            .iter()
+            .flat_map(|s| slots.iter().map(|&k| s.parameters()[k]).collect::<Vec<_>>())
+            .collect();
+        let ends = (0..CELL_INTERVALS)
+            .map(|k| {
+                let (t0, t1) = cell_bounds(k);
+                steppers
+                    .iter_mut()
+                    .flat_map(|stepper| {
+                        let y = stepper.state().to_vec();
+                        stepper.advance(&y, t0, t1).unwrap();
+                        stepper.state().to_vec()
+                    })
+                    .collect()
+            })
+            .collect();
+        CellReference {
+            state_ids: description.states.iter().map(|s| s.id.clone()).collect(),
+            states,
+            parameters,
+            ends,
+        }
+    })
+}
+
+/// The interval `k` of the runs of the cell model.
+fn cell_bounds(k: usize) -> (f64, f64) {
+    (k as f64 * CELL_INTERVAL, (k + 1) as f64 * CELL_INTERVAL)
+}
+
+/// The cell model of the CUDA target in `R`, its 50 points run over the intervals of the
+/// reference at `rtol` and `atol`, each starting with its step of the interval before: every
+/// point at status 0 after every interval. Gives the largest relative difference of a state
+/// to the reference over all intervals, `|a - b| / max(|b|, atol / rtol)` (below `atol / rtol`
+/// the absolute tolerance rules).
+fn cell_against_stepper<R: Real>(rtol: f64, atol: f64) -> f64 {
+    let reference = cell_reference();
+    let point_parameters = CELL_POINT_PARAMETERS.map(String::from);
+    let source = generate_cuda(&cell_model(), &point_parameters).unwrap();
+    let ids = &reference.state_ids;
+    assert_eq!(&source.state_ids, ids);
+    let n = ids.len();
+    let library = cuda_host_library::<R>(&source);
+    let mut points = CudaPoints::<R>::new(&source, &reference.states, &reference.parameters);
+    let mut worst = (0.0f64, String::new());
+    for (k, ends) in reference.ends.iter().enumerate() {
+        points.advance(&library, &source, cell_bounds(k), (rtol, atol), 100_000);
+        for i in 0..points.n {
+            assert_eq!(points.status[i], 0, "point {i}, interval {k}");
+            for (s, (a, b)) in points.state(i).iter().zip(&ends[i * n..]).enumerate() {
+                let error = (a - b).abs() / b.abs().max(atol / rtol);
+                if error.is_nan() || error > worst.0 {
+                    worst = (
+                        error,
+                        format!(
+                            "point {i}, {} at {}: {a} against {b}",
+                            ids[s],
+                            cell_bounds(k).1
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    let per_point =
+        |j: usize| points.steps.chunks(2).map(|c| c[j] as f64).sum::<f64>() / points.n as f64;
+    let (accepted, rejected) = (per_point(0), per_point(1));
+    eprintln!(
+        "REAL {}: the worst relative difference {:.3e} ({}); {accepted:.1} accepted and \
+         {rejected:.1} rejected step attempts per point in {CELL_INTERVALS} intervals",
+        R::C,
+        worst.0,
+        worst.1
+    );
+    worst.0
+}
+
+/// The cell model in double at 1e-6 and 1e-9 against the stepper of the engine at 1e-12 and
+/// 1e-14: within 2e-5 relative.
+#[test]
+fn rodas3_matches_stepper_in_double() {
+    let worst = cell_against_stepper::<f64>(1e-6, 1e-9);
+    assert!(worst < 2e-5, "{worst:e}");
+}
+
+/// The cell model in float at 1e-4 and 1e-7 against the stepper: within 1e-3 relative, as the
+/// float runs of the spike.
+#[test]
+fn rodas3_in_float_stays_within_1e_3() {
+    let worst = cell_against_stepper::<f32>(1e-4, 1e-7);
+    assert!(worst < 1e-3, "{worst:e}");
+}
+
+/// The largest error of the states after `steps` fixed steps of Rodas3 (`rodas3_step_host`, the
+/// step accepted whatever its error) from `y0` at 0 to `t1` against `exact`.
+fn fixed_steps_error(
+    source: &CudaSource,
+    p: &[f64],
+    y0: &[f64],
+    t1: f64,
+    exact: &[f64],
+    steps: u32,
+) -> f64 {
+    let library = cuda_host_library::<f64>(source);
+    let h = t1 / steps as f64;
+    let mut y = y0.to_vec();
+    for j in 0..steps {
+        let (y_new, error) = cuda_step(&library, source, (j as f64 * h, h), &y, p, (1e-6, 1e-9));
+        assert!(error < 1e30, "step {j} of {steps}: {y:?}");
+        y = y_new;
+    }
+    y.iter()
+        .zip(exact)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max)
+}
+
+/// The ratios of the errors of 10, 20, 40, 80 and 160 fixed steps, each between 6.5 and 9.5:
+/// order 3, a ratio of 8 for a halved step.
+fn assert_order_three(name: &str, error: impl Fn(u32) -> f64) {
+    let errors: Vec<f64> = [10, 20, 40, 80, 160].map(error).to_vec();
+    let ratios: Vec<f64> = errors.windows(2).map(|e| e[0] / e[1]).collect();
+    eprintln!("{name}: errors {errors:?}, ratios {ratios:.3?}");
+    for ratio in &ratios {
+        assert!(
+            (6.5..=9.5).contains(ratio),
+            "{name}: ratios {ratios:?} of the errors {errors:?}"
+        );
+    }
+}
+
+/// `y' = a y^3` with `y(0) = 1`: `y = 1 / sqrt(1 - 2 a t)`, which grows without bound at
+/// `t = 1 / (2 a)` for `a > 0`. (Not `blow_up`, `y' = a y^2`, whose solution Rodas3 gives to
+/// the rounding at every step, and past the pole too.)
+fn cubic() -> String {
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="cubic"><listOfParameters><parameter id="a" value="-1" constant="true"/><parameter id="y" value="1" constant="false"/></listOfParameters><listOfRules><rateRule variable="y"><math {MATH}><apply><times/><ci>a</ci><ci>y</ci><ci>y</ci><ci>y</ci></apply></math></rateRule></listOfRules></model></sbml>"#
+    )
+}
+
+/// `cubic` with `a = -1` from `y(0) = 1` to 1, `y = 1 / sqrt(3)`: an autonomous problem,
+/// order 3.
+#[test]
+fn order_three_on_an_autonomous_problem() {
+    let source = generate_cuda(&cubic(), &["a".to_string()]).unwrap();
+    assert!(!source.code.contains("#define SBMLSIM_RODAS3_DFDT"));
+    let exact = 1.0 / 3.0f64.sqrt();
+    assert_order_three("cubic", |steps| {
+        fixed_steps_error(&source, &[-1.0], &[1.0], 1.0, &[exact], steps)
+    });
+}
+
+/// `linear` from `(1, 2)` to 1, `x = exp(-t)` and `y = (cos t + sin t) / 2 + 3/2 exp(-t)`: rates
+/// of the time, with the terms of the derivative in the time, order 3.
+#[test]
+fn order_three_on_a_non_autonomous_problem() {
+    let source = generate_cuda(&linear(), &[]).unwrap();
+    assert_eq!(source.state_ids, ["x", "y"]);
+    assert!(source.code.contains("#define SBMLSIM_RODAS3_DFDT"));
+    let exact = [
+        (-1.0f64).exp(),
+        (1.0f64.cos() + 1.0f64.sin()) / 2.0 + 1.5 * (-1.0f64).exp(),
+    ];
+    assert_order_three("linear", |steps| {
+        fixed_steps_error(&source, &[], &[1.0, 2.0], 1.0, &exact, steps)
+    });
+}
+
+/// `x' = -k x` from `x(0) = 1` (`x = exp(-k t)`, towards 0) and `z' = <rate>` of `x`, `z(0) =
+/// 0`, `k` per point.
+fn towards_zero(rate: &str) -> String {
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="towards_zero"><listOfParameters><parameter id="k" value="100" constant="true"/><parameter id="x" value="1" constant="false"/><parameter id="z" value="0" constant="false"/></listOfParameters><listOfRules><rateRule variable="x"><math {MATH}><apply><times/><apply><minus/><ci>k</ci></apply><ci>x</ci></apply></math></rateRule><rateRule variable="z"><math {MATH}>{rate}</math></rateRule></listOfRules></model></sbml>"#
+    )
+}
+
+/// A step whose stage overshoots `x` below 0, where the rate of `z` (`log x`, `x^1.5`) is NaN, is
+/// rejected (its error is 1e30) and retried smaller, never accepted: from a first step of the
+/// whole interval, `k h = 100`, every point ends at status 0, finite, with at least one rejected
+/// attempt, `x` within 1e-9 and `z` within 1e-3 relative of their closed forms (`z = -k t^2 / 2`
+/// for `log x`, `2/3 (1 - exp(-1.5 k t)) / k` for `x^1.5`).
+#[test]
+fn a_nan_stage_is_rejected_not_accepted() {
+    let k = 100.0;
+    let log = "<apply><ln/><ci>x</ci></apply>";
+    let pow = "<apply><power/><ci>x</ci><cn>1.5</cn></apply>";
+    let z_log = |t: f64| -k * t * t / 2.0;
+    let z_pow = |t: f64| 2.0 / 3.0 * (1.0 - (-1.5 * k * t).exp()) / k;
+    for (name, rate, z) in [
+        ("log", log, &z_log as &dyn Fn(f64) -> f64),
+        ("pow", pow, &z_pow),
+    ] {
+        let source = generate_cuda(&towards_zero(rate), &["k".to_string()]).unwrap();
+        assert_eq!(source.state_ids, ["x", "z"]);
+        let library = cuda_host_library::<f64>(&source);
+        // a stage of the whole interval: 2 K_1 = -4 x / (1 + 2 / (k h)) overshoots x below 0
+        let (_, error) = cuda_step(
+            &library,
+            &source,
+            (0.0, 1.0),
+            &[1.0, 0.0],
+            &[k],
+            (1e-6, 1e-9),
+        );
+        assert_eq!(error, 1e30, "{name}");
+
+        let t1 = 1.0;
+        let mut points = CudaPoints::<f64>::new(&source, &[1.0, 0.0], &[k]);
+        points.h[0] = t1;
+        points.advance(&library, &source, (0.0, t1), (1e-6, 1e-9), 100_000);
+        let state = points.state(0);
+        eprintln!("{name}: {state:?}, steps {:?}", points.steps);
+        assert_eq!(points.status, [0], "{name}");
+        assert!(state.iter().all(|v| v.is_finite()), "{name}: {state:?}");
+        assert!(points.steps[1] > 0, "{name}: no rejected attempt");
+        let x = (-k * t1).exp();
+        assert!(
+            state[0] >= 0.0 && (state[0] - x).abs() <= 1e-4 * x + 1e-9,
+            "{name}: {state:?}"
+        );
+        assert!(
+            (state[1] - z(t1)).abs() <= 1e-3 * z(t1).abs(),
+            "{name}: {state:?}"
+        );
+    }
+}
+
+/// A point whose integration fails (`cubic` with `a = 5` grows without bound at 0.1) ends at
+/// status 1 where its step falls below the smallest (a budget of 10000 attempts) and at status 2
+/// where it runs out of attempts first (a budget of 100, which the other points stay within),
+/// with a finite state, and the other points are bit for bit those of a run without it.
+#[test]
+fn a_failing_point_does_not_touch_the_others() {
+    let source = generate_cuda(&cubic(), &["a".to_string()]).unwrap();
+    let library = cuda_host_library::<f64>(&source);
+    for (max_steps, failure) in [(10_000, 1), (100, 2)] {
+        let run = |a: &[f64]| {
+            let mut points = CudaPoints::<f64>::new(&source, &vec![1.0; a.len()], a);
+            points.advance(&library, &source, (0.0, 1.0), (1e-6, 1e-9), max_steps);
+            points
+        };
+        let with = run(&[-1.0, 0.2, 5.0, 0.4]);
+        let without = run(&[-1.0, 0.2, 0.4]);
+        eprintln!(
+            "{max_steps} attempts: status {:?}, steps {:?}, y {:?}",
+            with.status, with.steps, with.y
+        );
+        assert_eq!(with.status[2], failure, "{max_steps}");
+        assert!(
+            with.y[2].is_finite() && with.h[2].is_finite(),
+            "{:?}",
+            with.y
+        );
+        assert_eq!(without.status, [0, 0, 0], "{max_steps}");
+        for (i, j) in [(0, 0), (1, 1), (3, 2)] {
+            assert_eq!(with.status[i], 0, "{max_steps}");
+            assert_eq!(with.y[i].to_bits(), without.y[j].to_bits(), "point {i}");
+            assert_eq!(with.h[i].to_bits(), without.h[j].to_bits(), "point {i}");
+            assert_eq!(
+                with.steps[2 * i..2 * i + 2],
+                without.steps[2 * j..2 * j + 2]
+            );
         }
     }
 }

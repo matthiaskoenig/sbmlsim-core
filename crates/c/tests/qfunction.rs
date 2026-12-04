@@ -13,13 +13,12 @@ use std::sync::Arc;
 
 use common::{
     ALGEBRAIC_CASES, Accumulators, Case, EVENT_CASES, MATH, Random, blow_up, cases, cell_model,
-    cell_parameter_sets, driven_against_steppers, driven_models, linear, path_integral, uptake,
-    with_event,
+    cell_parameter_sets, cell_steppers, driven_against_steppers, driven_models, linear,
+    path_integral, uptake, with_event,
 };
-use sbmlsim_abi::{IntegratorSettings, Tolerance};
 use sbmlsim_c::{
-    BuildOptions, CError, CModel, CONTROL, CONTROL_DONE, CONTROL_FAILED, CONTROL_H, CONTROL_T,
-    COUNTS, Library, Points, QSource, ROSENBROCK_ORDER, RosenbrockContext, apply_points, generate,
+    BuildOptions, CError, CONTROL, CONTROL_DONE, CONTROL_FAILED, CONTROL_H, CONTROL_T, COUNTS,
+    Library, Points, QSource, ROSENBROCK_ORDER, RosenbrockContext, apply_points,
     generate_qfunction, generate_qfunction_with, generate_with, run_points,
 };
 use sbmlsim_engine::Stepper;
@@ -35,31 +34,6 @@ fn qfunction(sbml: &str) -> (QSource, Arc<Library>) {
     let q = generate_qfunction(sbml).unwrap();
     let library = Library::build(&q.host_code()).unwrap();
     (q, library)
-}
-
-/// A stepper of the cell model per parameter set, at tight tolerances: the reference, and the
-/// initial states and parameters of the points.
-fn cell_steppers(sets: &[Vec<(String, f64)>]) -> Vec<Stepper> {
-    let source = generate(&cell_model()).unwrap();
-    let library = Library::build(&source.code).unwrap();
-    let model = CModel::new(library, &source.description).unwrap();
-    let description = Arc::new(source.description);
-    let settings = IntegratorSettings {
-        relative_tolerance: 1e-12,
-        absolute_tolerance: Tolerance::Scalar(1e-14),
-        ..IntegratorSettings::default()
-    };
-    sets.iter()
-        .map(|set| {
-            Stepper::new(
-                Box::new(model.clone()),
-                description.clone(),
-                settings.clone(),
-                set,
-            )
-            .unwrap()
-        })
-        .collect()
 }
 
 /// The points of the initial states and parameters of `steppers`.
