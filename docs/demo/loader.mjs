@@ -426,6 +426,10 @@ export async function createRuntime({
         }
       }
       checkModel(modelModule, mathlibModule);
+      const certificates = WebAssembly.Module.customSections(modelModule, "sbmlsim.roots");
+      const certificate = certificates.length === 1 && certificates[0].byteLength === 5
+        ? new DataView(certificates[0]) : null;
+      const certifiedAlgebraicCount = certificate?.getUint8(0) === 1 ? certificate.getUint32(1, true) : 0;
       const memory = new WebAssembly.Memory({ initial: minimum, maximum: maxMemoryPages });
       const wasi = wasiImports(engineModule, () => memory, out);
       const math = await WebAssembly.instantiate(mathlibModule, {});
@@ -447,7 +451,7 @@ export async function createRuntime({
         }
         throw error;
       }
-      const instance = new Instance(engineInstance.exports, memory, wasi.calls);
+      const instance = new Instance(engineInstance.exports, memory, wasi.calls, certifiedAlgebraicCount);
       instance.description = desc;
       if (engineInstance.exports._initialize) {
         instance.guard(() => engineInstance.exports._initialize());
@@ -479,10 +483,13 @@ export class PreparedSimulation {
 }
 
 class Instance {
-  constructor(exports, memory, calls) {
+  #certifiedAlgebraicCount;
+
+  constructor(exports, memory, calls, certifiedAlgebraicCount) {
     this.exports = exports;
     this.memory = memory;
     this.calls = calls;
+    this.#certifiedAlgebraicCount = certifiedAlgebraicCount;
     this.trapped = false;
     this.encoder = new TextEncoder();
     this.decoder = new TextDecoder();
@@ -623,12 +630,16 @@ class Instance {
   load(descText, id) {
     const before = this.calls();
     const code = this.call(this.exports.engine_load, descText);
-    this.loadCalls = this.calls() - before;
     if (code !== 0) {
       const { error } = this.output();
       const message = error?.kind === "load" ? error.detail : `engine_load failed: ${error?.message}`;
       throw new Error(`the engine refuses the description of model ${id}: ${message}`);
     }
+    if (this.#certifiedAlgebraicCount > 0 && typeof this.exports.engine_set_root_certificate === "function"
+        && JSON.parse(descText).n_algebraic === this.#certifiedAlgebraicCount) {
+      this.guard(() => this.exports.engine_set_root_certificate(1));
+    }
+    this.loadCalls = this.calls() - before;
   }
 
   /** Calls `engine_load` or `engine_simulate` with `text` in a buffer of the engine. */
