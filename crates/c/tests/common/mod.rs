@@ -4,8 +4,10 @@
 //! path: the cell model of `testdata/models` with its 50 seeded parameter sets, the small models
 //! of the integrator (`linear`, `blow_up`, `with_event`), the model of a driven species of a
 //! closed form (`uptake`), and the cases of the SBML Test Suite with events and with an algebraic
-//! rule; the steppers of the engine on the cell model (`cell_steppers`), and the host build of
-//! the CUDA target with its points (`cuda_host_library`, `CudaPoints`, `cuda_step`).
+//! rule; the steppers of the engine on a model (`steppers`, `cell_steppers`), the cell model as
+//! points of the CUDA target (`CELL_POINT_PARAMETERS`, `cell_points`), the model of a failing
+//! point (`cubic`), and the host build of the CUDA target with its points (`cuda_host_library`,
+//! `CudaPoints`, `cuda_step`).
 //!
 //! The tests over `testdata/cases` need `uv run scripts/prepare_testsuite.py` and skip with a
 //! note when the directory is absent, unless `SBMLSIM_CORE_REQUIRE_CASES` is set (the jobs of
@@ -469,11 +471,63 @@ pub fn driven_against_steppers(
 /// the native model of the C target: the reference of the integrators of the C and CUDA
 /// targets, and the initial states and parameters of their points.
 pub fn cell_steppers(sets: &[Vec<(String, f64)>]) -> Vec<sbmlsim_engine::Stepper> {
+    steppers(&cell_model(), sets)
+}
+
+/// The parameters of the cell model which its 50 parameter sets change, the parameters of a
+/// point of its CUDA source.
+pub const CELL_POINT_PARAMETERS: [&str; 3] = ["pattern", "protein_ext", "position"];
+
+/// The intervals of the runs of the cell model of the CUDA target: one hour in intervals of 5 s
+/// (its time is in minutes), as the GPU spike of slidesim ran it.
+pub const CELL_INTERVALS: usize = 720;
+pub const CELL_INTERVAL: f64 = 5.0 / 60.0;
+
+/// The interval `k` of the runs of the cell model, `k` intervals of [`CELL_INTERVAL`] from 0.
+pub fn cell_bounds(k: usize) -> (f64, f64) {
+    (k as f64 * CELL_INTERVAL, (k + 1) as f64 * CELL_INTERVAL)
+}
+
+/// The points of the cell model of the CUDA target (its source with the point parameters
+/// [`CELL_POINT_PARAMETERS`]) at the start of `steppers` of it, one per stepper: their states
+/// and parameters, point by point.
+pub fn cell_points(steppers: &[sbmlsim_engine::Stepper]) -> (Vec<f64>, Vec<f64>) {
+    let description = steppers[0].description();
+    let slots: Vec<usize> = CELL_POINT_PARAMETERS
+        .iter()
+        .map(|id| {
+            description
+                .parameters
+                .iter()
+                .position(|p| p.id == *id)
+                .unwrap()
+        })
+        .collect();
+    let states = steppers.iter().flat_map(|s| s.state().to_vec()).collect();
+    let parameters = steppers
+        .iter()
+        .flat_map(|s| slots.iter().map(|&k| s.parameters()[k]).collect::<Vec<_>>())
+        .collect();
+    (states, parameters)
+}
+
+/// `y' = a y^3` with `y(0) = 1`: `y = 1 / sqrt(1 - 2 a t)`, which grows without bound at
+/// `t = 1 / (2 a)` for `a > 0`. (Not `blow_up`, `y' = a y^2`, whose solution Rodas3 gives to
+/// the rounding at every step, and past the pole too.)
+pub fn cubic() -> String {
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="cubic"><listOfParameters><parameter id="a" value="-1" constant="true"/><parameter id="y" value="1" constant="false"/></listOfParameters><listOfRules><rateRule variable="y"><math {MATH}><apply><times/><ci>a</ci><ci>y</ci><ci>y</ci><ci>y</ci></apply></math></rateRule></listOfRules></model></sbml>"#
+    )
+}
+
+/// A stepper of the model `sbml` per parameter set (pre-initialization values), at 1e-12 and
+/// 1e-14, on the native model of the C target.
+pub fn steppers(sbml: &str, sets: &[Vec<(String, f64)>]) -> Vec<sbmlsim_engine::Stepper> {
     use sbmlsim_abi::{IntegratorSettings, Tolerance};
     use sbmlsim_c::{CModel, Library, generate};
     use std::sync::Arc;
 
-    let source = generate(&cell_model()).unwrap();
+    let source = generate(sbml).unwrap();
     let library = Library::build(&source.code).unwrap();
     let model = CModel::new(library, &source.description).unwrap();
     let description = Arc::new(source.description);
@@ -502,7 +556,7 @@ pub fn cxx() -> String {
 
 /// The floating type `REAL` of a host build of the CUDA target, `f64` (`double`, the default of
 /// the source) or `f32` (`float`).
-pub trait Real: Copy + Default + std::fmt::Debug + PartialEq + Into<f64> {
+pub trait Real: Copy + Default + Into<f64> {
     /// Its name in C.
     const C: &'static str;
     /// The value nearest `value`.

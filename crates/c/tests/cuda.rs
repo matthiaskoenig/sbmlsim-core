@@ -15,11 +15,11 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use common::{
-    ALGEBRAIC_CASES, Case, CudaPoints, EVENT_CASES, MATH, Real, blow_up, cases, cell_model,
-    cell_parameter_sets, cell_steppers, cuda_host_library, cuda_step, cxx, linear, uptake,
-    with_event,
+    ALGEBRAIC_CASES, CELL_INTERVALS, CELL_POINT_PARAMETERS, Case, CudaPoints, EVENT_CASES, MATH,
+    Real, blow_up, cases, cell_bounds, cell_model, cell_parameter_sets, cell_points, cell_steppers,
+    cubic, cuda_host_library, cuda_step, cxx, linear, uptake, with_event,
 };
-use sbmlsim_c::{CError, CudaSource, generate_cuda, symbol_prefix};
+use sbmlsim_c::{CError, CudaSource, Library, generate_cuda, symbol_prefix};
 
 /// `S -> ` of the rate `k / V * S` (`S` a concentration) in the compartment `V` of size 2: the
 /// amount of `S` decays as `exp(-k t / V^2)`, so the size of `V` changes the right hand side, and
@@ -278,13 +278,6 @@ fn source_compiles_on_the_host_without_warnings() {
     }
 }
 
-/// The parameters of the cell model which its 50 parameter sets change, per point.
-const CELL_POINT_PARAMETERS: [&str; 3] = ["pattern", "protein_ext", "position"];
-/// The intervals of the runs of the cell model against the stepper: one hour in intervals of 5 s
-/// (its time is in minutes), as the GPU spike of slidesim ran it.
-const CELL_INTERVALS: usize = 720;
-const CELL_INTERVAL: f64 = 5.0 / 60.0;
-
 /// The stepper of the engine on the cell model, its 50 parameter sets at 1e-12 and 1e-14, each
 /// started again at every interval from its state at its end: the states and the parameters of
 /// the points (point by point, the parameters of [`CELL_POINT_PARAMETERS`]) and the states at
@@ -302,21 +295,7 @@ fn cell_reference() -> &'static CellReference {
     REFERENCE.get_or_init(|| {
         let mut steppers = cell_steppers(&cell_parameter_sets());
         let description = steppers[0].description().clone();
-        let slots: Vec<usize> = CELL_POINT_PARAMETERS
-            .iter()
-            .map(|id| {
-                description
-                    .parameters
-                    .iter()
-                    .position(|p| p.id == *id)
-                    .unwrap()
-            })
-            .collect();
-        let states = steppers.iter().flat_map(|s| s.state().to_vec()).collect();
-        let parameters = steppers
-            .iter()
-            .flat_map(|s| slots.iter().map(|&k| s.parameters()[k]).collect::<Vec<_>>())
-            .collect();
+        let (states, parameters) = cell_points(&steppers);
         let ends = (0..CELL_INTERVALS)
             .map(|k| {
                 let (t0, t1) = cell_bounds(k);
@@ -337,11 +316,6 @@ fn cell_reference() -> &'static CellReference {
             ends,
         }
     })
-}
-
-/// The interval `k` of the runs of the cell model.
-fn cell_bounds(k: usize) -> (f64, f64) {
-    (k as f64 * CELL_INTERVAL, (k + 1) as f64 * CELL_INTERVAL)
 }
 
 /// The cell model of the CUDA target in `R`, its 50 points run over the intervals of the
@@ -407,9 +381,11 @@ fn rodas3_in_float_stays_within_1e_3() {
     assert!(worst < 1e-3, "{worst:e}");
 }
 
-/// The largest error of the states after `steps` fixed steps of Rodas3 (`rodas3_step_host`, the
-/// step accepted whatever its error) from `y0` at 0 to `t1` against `exact`.
+/// The largest error of the states after `steps` fixed steps of Rodas3 (`rodas3_step_host` of
+/// `library`, the host build of `source`, the step accepted whatever its error) from `y0` at 0
+/// to `t1` against `exact`.
 fn fixed_steps_error(
+    library: &Library,
     source: &CudaSource,
     p: &[f64],
     y0: &[f64],
@@ -417,11 +393,10 @@ fn fixed_steps_error(
     exact: &[f64],
     steps: u32,
 ) -> f64 {
-    let library = cuda_host_library::<f64>(source);
     let h = t1 / steps as f64;
     let mut y = y0.to_vec();
     for j in 0..steps {
-        let (y_new, error) = cuda_step(&library, source, (j as f64 * h, h), &y, p, (1e-6, 1e-9));
+        let (y_new, error) = cuda_step(library, source, (j as f64 * h, h), &y, p, (1e-6, 1e-9));
         assert!(error < 1e30, "step {j} of {steps}: {y:?}");
         y = y_new;
     }
@@ -445,24 +420,16 @@ fn assert_order_three(name: &str, error: impl Fn(u32) -> f64) {
     }
 }
 
-/// `y' = a y^3` with `y(0) = 1`: `y = 1 / sqrt(1 - 2 a t)`, which grows without bound at
-/// `t = 1 / (2 a)` for `a > 0`. (Not `blow_up`, `y' = a y^2`, whose solution Rodas3 gives to
-/// the rounding at every step, and past the pole too.)
-fn cubic() -> String {
-    format!(
-        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="cubic"><listOfParameters><parameter id="a" value="-1" constant="true"/><parameter id="y" value="1" constant="false"/></listOfParameters><listOfRules><rateRule variable="y"><math {MATH}><apply><times/><ci>a</ci><ci>y</ci><ci>y</ci><ci>y</ci></apply></math></rateRule></listOfRules></model></sbml>"#
-    )
-}
-
 /// `cubic` with `a = -1` from `y(0) = 1` to 1, `y = 1 / sqrt(3)`: an autonomous problem,
 /// order 3.
 #[test]
 fn order_three_on_an_autonomous_problem() {
     let source = generate_cuda(&cubic(), &["a".to_string()]).unwrap();
     assert!(!source.code.contains("#define SBMLSIM_RODAS3_DFDT"));
+    let library = cuda_host_library::<f64>(&source);
     let exact = 1.0 / 3.0f64.sqrt();
     assert_order_three("cubic", |steps| {
-        fixed_steps_error(&source, &[-1.0], &[1.0], 1.0, &[exact], steps)
+        fixed_steps_error(&library, &source, &[-1.0], &[1.0], 1.0, &[exact], steps)
     });
 }
 
@@ -473,12 +440,13 @@ fn order_three_on_a_non_autonomous_problem() {
     let source = generate_cuda(&linear(), &[]).unwrap();
     assert_eq!(source.state_ids, ["x", "y"]);
     assert!(source.code.contains("#define SBMLSIM_RODAS3_DFDT"));
+    let library = cuda_host_library::<f64>(&source);
     let exact = [
         (-1.0f64).exp(),
         (1.0f64.cos() + 1.0f64.sin()) / 2.0 + 1.5 * (-1.0f64).exp(),
     ];
     assert_order_three("linear", |steps| {
-        fixed_steps_error(&source, &[], &[1.0, 2.0], 1.0, &exact, steps)
+        fixed_steps_error(&library, &source, &[], &[1.0, 2.0], 1.0, &exact, steps)
     });
 }
 
