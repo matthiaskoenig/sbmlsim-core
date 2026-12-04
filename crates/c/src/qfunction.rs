@@ -80,19 +80,23 @@ const ROSENBROCK: &str = include_str!("../include/sbmlsim_rosenbrock.h");
 
 /// `<math.h>` outside the JIT pass of libCEED; inside it (where libCEED's loader drops the
 /// include, and NVRTC and HIPRTC define no `INFINITY` and `NAN`) the two constants the math of
-/// the model writes, as the builtins of GCC, Clang and the CUDA compilers.
-const MATH_H: &str = "#ifndef CEED_RUNNING_JIT_PASS
-#include <math.h>
-#else
+/// the model writes, each only where libCEED's preamble did not define it: under NVRTC
+/// (`__CUDACC_RTC__`, which knows no builtins of GCC for them) as the `float`s of their bits
+/// ([`emit::nvrtc_infinity_nan`]), elsewhere (HIPRTC) as the builtins of GCC and Clang.
+const MATH_H: &str = concat!(
+    "#ifndef CEED_RUNNING_JIT_PASS\n#include <math.h>\n#elif defined(__CUDACC_RTC__)\n",
+    emit::nvrtc_infinity_nan!(),
+    r#"#else
 #ifndef INFINITY
 #define INFINITY __builtin_huge_val()
 #endif
 #ifndef NAN
-#define NAN __builtin_nan(\"\")
+#define NAN __builtin_nan("")
 #endif
 #endif
 
-";
+"#
+);
 
 /// The include of libCEED's types, which [`QSource::host_code`] replaces.
 const CEED_TYPES: &str = "#include <ceed/types.h>\n";
@@ -286,18 +290,10 @@ pub fn generate_qfunction_model(model: &Model) -> Result<QSource, CError> {
         });
     });
     if let Some(dfdt) = &dfdt {
+        let program = emit::dfdt_program(model, dfdt);
         unit.function("void", "dfdt", VECTORS, |b| {
             b.line(UNUSED);
-            b.assign_locals(model);
-            for (j, d) in &dfdt.rules {
-                b.let_(Symbol::Derivative(*j), d);
-            }
-            for (k, d) in dfdt.rates.iter().enumerate() {
-                match d {
-                    Some(d) => b.store(&format!("out[{k}]"), d),
-                    None => b.line(&format!("out[{k}] = 0.0;")),
-                }
-            }
+            b.program(&program, |b, k, e| b.store(&format!("out[{k}]"), e));
         });
     }
 

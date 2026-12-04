@@ -1,9 +1,14 @@
-//! The test data which the tests of the C target (`c_target.rs`, `qfunction.rs`), of the stepper
-//! of the engine (`crates/engine/tests/stepper.rs`, `driven.rs`) and of the batched kernel
-//! (`crates/codegen/tests/kernel.rs`) share, the latter three including this file by its path:
-//! the cell model of `testdata/models` with its 50 seeded parameter sets, the small models of the
-//! integrator (`linear`, `blow_up`, `with_event`), the model of a driven species of a closed form
-//! (`uptake`), and the cases of the SBML Test Suite with events and with an algebraic rule.
+//! The test data which the tests of the C target (`c_target.rs`, `qfunction.rs`, `cuda.rs`), of
+//! the stepper of the engine (`crates/engine/tests/stepper.rs`, `driven.rs`) and of the batched
+//! kernel (`crates/codegen/tests/kernel.rs`) share, the latter three including this file by its
+//! path: the cell model of `testdata/models` with its 50 seeded parameter sets, the small models
+//! of the integrator (`linear`, `blow_up`, `with_event`), the model of a driven species of a
+//! closed form (`uptake`), and the cases of the SBML Test Suite with events and with an algebraic
+//! rule; the steppers of the engine on a model (`steppers`, `cell_steppers`), the cell model as
+//! points of the CUDA target (`CELL_POINT_PARAMETERS`, `cell_points`), the model of a failing
+//! point (`cubic`), the host build of the CUDA target with its points (`cuda_host_library`,
+//! `CudaPoints`, `cuda_step`), and NVRTC for the tests on a GPU (`nvcc`, `nvrtc_dirs`,
+//! `nvrtc_driver`, `run`).
 //!
 //! The tests over `testdata/cases` need `uv run scripts/prepare_testsuite.py` and skip with a
 //! note when the directory is absent, unless `SBMLSIM_CORE_REQUIRE_CASES` is set (the jobs of
@@ -14,6 +19,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The cases with events: a delay (00071), priorities (00934), an event which assigns a
 /// compartment of a species of a concentration (01506).
@@ -461,4 +467,362 @@ pub fn driven_against_steppers(
         }
     }
     worst
+}
+
+/// A stepper of the cell model per parameter set, at tight tolerances (1e-12 and 1e-14), on
+/// the native model of the C target: the reference of the integrators of the C and CUDA
+/// targets, and the initial states and parameters of their points.
+pub fn cell_steppers(sets: &[Vec<(String, f64)>]) -> Vec<sbmlsim_engine::Stepper> {
+    steppers(&cell_model(), sets)
+}
+
+/// The parameters of the cell model which its 50 parameter sets change, the parameters of a
+/// point of its CUDA source.
+pub const CELL_POINT_PARAMETERS: [&str; 3] = ["pattern", "protein_ext", "position"];
+
+/// The intervals of the runs of the cell model of the CUDA target: one hour in intervals of 5 s
+/// (its time is in minutes), the intervals of a simulation of tissue which couples the cells to
+/// transport every 5 s.
+pub const CELL_INTERVALS: usize = 720;
+pub const CELL_INTERVAL: f64 = 5.0 / 60.0;
+
+/// The interval `k` of the runs of the cell model, `k` intervals of [`CELL_INTERVAL`] from 0.
+pub fn cell_bounds(k: usize) -> (f64, f64) {
+    (k as f64 * CELL_INTERVAL, (k + 1) as f64 * CELL_INTERVAL)
+}
+
+/// The points of the cell model of the CUDA target (its source with the point parameters
+/// [`CELL_POINT_PARAMETERS`]) at the start of `steppers` of it, one per stepper: their states
+/// and parameters, point by point.
+pub fn cell_points(steppers: &[sbmlsim_engine::Stepper]) -> (Vec<f64>, Vec<f64>) {
+    let description = steppers[0].description();
+    let slots: Vec<usize> = CELL_POINT_PARAMETERS
+        .iter()
+        .map(|id| {
+            description
+                .parameters
+                .iter()
+                .position(|p| p.id == *id)
+                .unwrap()
+        })
+        .collect();
+    let states = steppers.iter().flat_map(|s| s.state().to_vec()).collect();
+    let parameters = steppers
+        .iter()
+        .flat_map(|s| slots.iter().map(|&k| s.parameters()[k]).collect::<Vec<_>>())
+        .collect();
+    (states, parameters)
+}
+
+/// `y' = a y^3` with `y(0) = 1`: `y = 1 / sqrt(1 - 2 a t)`, which grows without bound at
+/// `t = 1 / (2 a)` for `a > 0`. (Not `blow_up`, `y' = a y^2`, whose solution Rodas3 gives to
+/// the rounding at every step, and past the pole too.)
+pub fn cubic() -> String {
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="cubic"><listOfParameters><parameter id="a" value="-1" constant="true"/><parameter id="y" value="1" constant="false"/></listOfParameters><listOfRules><rateRule variable="y"><math {MATH}><apply><times/><ci>a</ci><ci>y</ci><ci>y</ci><ci>y</ci></apply></math></rateRule></listOfRules></model></sbml>"#
+    )
+}
+
+/// A stepper of the model `sbml` per parameter set (pre-initialization values), at 1e-12 and
+/// 1e-14, on the native model of the C target.
+pub fn steppers(sbml: &str, sets: &[Vec<(String, f64)>]) -> Vec<sbmlsim_engine::Stepper> {
+    use sbmlsim_abi::{IntegratorSettings, Tolerance};
+    use sbmlsim_c::{CModel, Library, generate};
+    use std::sync::Arc;
+
+    let source = generate(sbml).unwrap();
+    let library = Library::build(&source.code).unwrap();
+    let model = CModel::new(library, &source.description).unwrap();
+    let description = Arc::new(source.description);
+    let settings = IntegratorSettings {
+        relative_tolerance: 1e-12,
+        absolute_tolerance: Tolerance::Scalar(1e-14),
+        ..IntegratorSettings::default()
+    };
+    sets.iter()
+        .map(|set| {
+            sbmlsim_engine::Stepper::new(
+                Box::new(model.clone()),
+                description.clone(),
+                settings.clone(),
+                set,
+            )
+            .unwrap()
+        })
+        .collect()
+}
+
+/// The C++ compiler of the tests of the CUDA target: `$CXX`, else `c++`.
+pub fn cxx() -> String {
+    std::env::var("CXX").unwrap_or_else(|_| "c++".to_string())
+}
+
+/// The floating type `REAL` of a host build of the CUDA target, `f64` (`double`, the default of
+/// the source) or `f32` (`float`).
+pub trait Real: Copy + Default + Into<f64> {
+    /// Its name in C.
+    const C: &'static str;
+    /// The value nearest `value`.
+    fn of(value: f64) -> Self;
+}
+
+impl Real for f64 {
+    const C: &'static str = "double";
+    fn of(value: f64) -> f64 {
+        value
+    }
+}
+
+impl Real for f32 {
+    const C: &'static str = "float";
+    fn of(value: f64) -> f32 {
+        value as f32
+    }
+}
+
+/// The library of the source of the CUDA target compiled on the host as C++17 with `REAL`
+/// defined as `R`, with the flags and the cache of the C target: the loop over the points
+/// `<prefix>rodas3_host` and the step attempt `<prefix>rodas3_step_host`.
+pub fn cuda_host_library<R: Real>(
+    source: &sbmlsim_c::CudaSource,
+) -> std::sync::Arc<sbmlsim_c::Library> {
+    cuda_host_library_of::<R>(&source.code)
+}
+
+/// [`cuda_host_library`] of the code `code`, for instance the sources of several models as one
+/// translation unit.
+pub fn cuda_host_library_of<R: Real>(code: &str) -> std::sync::Arc<sbmlsim_c::Library> {
+    let options = sbmlsim_c::BuildOptions {
+        compiler: format!("{} -x c++ -std=c++17", cxx()),
+        ..sbmlsim_c::BuildOptions::from_env().unwrap()
+    };
+    let code = format!("#define REAL {}\n{code}", R::C);
+    sbmlsim_c::Library::build_with(&code, &options).unwrap()
+}
+
+/// `<prefix>rodas3_host` of a host build, as the source declares it.
+type Rodas3Host<R> =
+    unsafe extern "C" fn(i64, R, R, *mut R, *const R, *mut R, *mut i32, *mut i32, R, R, i32);
+/// `<prefix>rodas3_step_host` of a host build, as the source declares it.
+type Rodas3StepHost<R> = unsafe extern "C" fn(R, R, *const R, *const R, *mut R, R, R) -> R;
+
+/// The points of a host build of the CUDA target, every array in the structure of arrays of the
+/// kernel (`y[k * n + i]`, `p[k * n + i]`): the states, the parameters, the step each starts the
+/// next interval with (0 at first: the estimate of the integrator), the status of the last
+/// interval (-1 before the first) and the accepted and rejected step attempts (`steps[2 i]`,
+/// `steps[2 i + 1]`) of all intervals.
+pub struct CudaPoints<R> {
+    pub n: usize,
+    pub y: Vec<R>,
+    pub p: Vec<R>,
+    pub h: Vec<R>,
+    pub status: Vec<i32>,
+    pub steps: Vec<i32>,
+}
+
+impl<R: Real> CudaPoints<R> {
+    /// The points of the states `states` and the parameters `parameters` of `source`, each
+    /// given point by point (`states[i * N + k]`), rounded to `R`.
+    pub fn new(source: &sbmlsim_c::CudaSource, states: &[f64], parameters: &[f64]) -> Self {
+        let (n_states, n_parameters) = (source.state_ids.len(), source.parameter_ids.len());
+        let n = states.len() / n_states;
+        assert_eq!(states.len(), n * n_states);
+        assert_eq!(parameters.len(), n * n_parameters);
+        let transpose = |values: &[f64], m: usize| {
+            let mut out = vec![R::default(); values.len()];
+            for i in 0..n {
+                for k in 0..m {
+                    out[k * n + i] = R::of(values[i * m + k]);
+                }
+            }
+            out
+        };
+        CudaPoints {
+            n,
+            y: transpose(states, n_states),
+            p: transpose(parameters, n_parameters),
+            h: vec![R::default(); n],
+            status: vec![-1; n],
+            steps: vec![0; 2 * n],
+        }
+    }
+
+    /// The states of the point `i`.
+    pub fn state(&self, i: usize) -> Vec<f64> {
+        let n_states = self.y.len() / self.n;
+        (0..n_states)
+            .map(|k| self.y[k * self.n + i].into())
+            .collect()
+    }
+
+    /// Integrates every point from `t0` to `t1` with `<prefix>rodas3_host` of `library` at the
+    /// tolerances `rtol` and `atol`, with at most `max_steps` step attempts per point; each
+    /// starts with its step of the interval before.
+    pub fn advance(
+        &mut self,
+        library: &sbmlsim_c::Library,
+        source: &sbmlsim_c::CudaSource,
+        (t0, t1): (f64, f64),
+        (rtol, atol): (f64, f64),
+        max_steps: i32,
+    ) {
+        assert_eq!(self.y.len(), self.n * source.state_ids.len());
+        assert_eq!(self.p.len(), self.n * source.parameter_ids.len());
+        // SAFETY: the signature the source writes for the host function with `REAL` `R` (the
+        // library is built with it, `cuda_host_library`), every array of its size
+        unsafe {
+            let host: Rodas3Host<R> = library.symbol(&source.host_function).unwrap();
+            host(
+                self.n as i64,
+                R::of(t0),
+                R::of(t1),
+                self.y.as_mut_ptr(),
+                self.p.as_ptr(),
+                self.h.as_mut_ptr(),
+                self.status.as_mut_ptr(),
+                self.steps.as_mut_ptr(),
+                R::of(rtol),
+                R::of(atol),
+                max_steps,
+            );
+        }
+    }
+}
+
+/// One Rodas3 step attempt of one point of the parameters `p` from `(t, y)` with the step `h`
+/// (`<prefix>rodas3_step_host` of `library`): the candidate and its scaled error at `rtol` and
+/// `atol`.
+pub fn cuda_step<R: Real>(
+    library: &sbmlsim_c::Library,
+    source: &sbmlsim_c::CudaSource,
+    (t, h): (R, R),
+    y: &[R],
+    p: &[R],
+    (rtol, atol): (R, R),
+) -> (Vec<R>, R) {
+    assert_eq!(y.len(), source.state_ids.len());
+    assert_eq!(p.len(), source.parameter_ids.len());
+    let mut y_new = vec![R::default(); y.len()];
+    // SAFETY: the signature the source writes for the step attempt with `REAL` `R`, `y` and
+    // `y_new` of the states, `p` of the parameters of a point
+    let error = unsafe {
+        let step: Rodas3StepHost<R> = library.symbol(&source.step_host_function).unwrap();
+        step(t, h, y.as_ptr(), p.as_ptr(), y_new.as_mut_ptr(), rtol, atol)
+    };
+    (y_new, error)
+}
+
+/// The compute capability of the PTX of the tests on a GPU, its digits: `SBMLSIM_CUDA_ARCH`
+/// (`sm_<digits>`), else `sm_89` (the RTX 4090). The driver compiles a PTX of `sm_89` for any GPU
+/// of compute capability 8.9 or newer; a GPU older than the PTX fails at its load.
+///
+/// # Panics
+///
+/// For a value which is not `sm_` and the digits.
+pub fn cuda_arch() -> String {
+    let arch = std::env::var("SBMLSIM_CUDA_ARCH").unwrap_or_else(|_| "sm_89".to_string());
+    match arch.strip_prefix("sm_") {
+        Some(digits) if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_alphanumeric()) => {
+            digits.to_string()
+        }
+        _ => panic!("SBMLSIM_CUDA_ARCH is `{arch}`, not `sm_` and the compute capability (sm_89)"),
+    }
+}
+
+/// nvcc, `$SBMLSIM_NVCC`: the tests on a GPU (ignored by default) fail without it.
+pub fn nvcc() -> PathBuf {
+    std::env::var_os("SBMLSIM_NVCC")
+        .expect("SBMLSIM_NVCC names nvcc: the tests on a GPU need nvcc, NVRTC and a GPU")
+        .into()
+}
+
+/// A file of the drivers of the tests on a GPU, `crates/c/tests/cuda`: from the manifest of
+/// any crate under `crates` which includes this module by path.
+pub fn driver_source(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../c/tests/cuda")
+        .join(name)
+}
+
+/// Runs `command`, which must succeed: its standard output and its standard error.
+pub fn run(command: &mut Command) -> (String, String) {
+    let output = command
+        .output()
+        .unwrap_or_else(|e| panic!("{command:?}: {e}"));
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}\n{stderr}\n{stdout}",
+        output.status
+    );
+    (stdout, stderr)
+}
+
+/// The directories of `nvrtc.h` and of `libnvrtc`: under `$SBMLSIM_NVRTC_DIR` where it is set,
+/// else next to nvcc (the CUDA install of nvcc as named and as resolved), each install searched
+/// in `include` and `targets/<arch>-linux/include` for the header, in `lib64`, `lib`,
+/// `lib/<arch>-linux-gnu` and `targets/<arch>-linux/lib` for the library. A failure where they
+/// are not found, naming the directories searched: NVRTC is part of every CUDA toolkit.
+pub fn nvrtc_dirs() -> (PathBuf, PathBuf) {
+    let roots: Vec<PathBuf> = match std::env::var_os("SBMLSIM_NVRTC_DIR") {
+        Some(dir) => vec![dir.into()],
+        None => {
+            let nvcc = nvcc();
+            let resolved = fs::canonicalize(&nvcc).unwrap_or_else(|_| nvcc.clone());
+            [nvcc, resolved]
+                .iter()
+                .filter_map(|nvcc| Some(nvcc.parent()?.parent()?.to_path_buf()))
+                .collect()
+        }
+    };
+    let arch = std::env::consts::ARCH;
+    let mut searched = Vec::new();
+    for root in &roots {
+        let includes = [
+            root.join("include"),
+            root.join(format!("targets/{arch}-linux/include")),
+        ];
+        let libs = [
+            root.join("lib64"),
+            root.join("lib"),
+            root.join(format!("lib/{arch}-linux-gnu")),
+            root.join(format!("targets/{arch}-linux/lib")),
+        ];
+        let include = includes.iter().find(|d| d.join("nvrtc.h").is_file());
+        let lib = libs.iter().find(|d| d.join("libnvrtc.so").exists());
+        if let (Some(include), Some(lib)) = (include, lib) {
+            return (include.clone(), lib.clone());
+        }
+        searched.extend(
+            includes
+                .iter()
+                .chain(&libs)
+                .map(|d| d.display().to_string()),
+        );
+    }
+    panic!(
+        "no nvrtc.h with a libnvrtc.so in {}: set SBMLSIM_NVRTC_DIR to the CUDA install with \
+         include/nvrtc.h and lib64/libnvrtc.so (or lib, lib/<arch>-linux-gnu, \
+         targets/<arch>-linux)",
+        searched.join(", ")
+    );
+}
+
+/// The driver `tests/cuda/nvrtc_compile.c` built in `dir` with the host C compiler (`$CC`, else
+/// `cc`) against the NVRTC of [`nvrtc_dirs`]: `<driver> <source> <ptx> [option...]`.
+pub fn nvrtc_driver(dir: &Path) -> PathBuf {
+    let (include, lib) = nvrtc_dirs();
+    let driver = dir.join("nvrtc_compile");
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+    run(Command::new(cc)
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+        .arg(driver_source("nvrtc_compile.c"))
+        .arg(format!("-I{}", include.display()))
+        .arg(format!("-L{}", lib.display()))
+        .arg(format!("-Wl,-rpath,{}", lib.display()))
+        .arg("-lnvrtc")
+        .arg("-o")
+        .arg(&driver));
+    driver
 }

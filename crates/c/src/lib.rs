@@ -1,5 +1,7 @@
-//! The C target of sbmlsim-core: the functions of a model as native code for the engine,
-//! without WebAssembly.
+//! The C, QFunction and CUDA targets of sbmlsim-core: the functions of a model as native code
+//! for the engine, without WebAssembly (the C target), a model with a Rosenbrock integrator as a
+//! libCEED QFunction (the QFunction target), and a model with the integrator Rodas3 as a CUDA
+//! kernel of one thread per point (the CUDA target).
 //!
 //! [`generate`] translates an SBML document into C (`emit.rs`): the functions of the contract
 //! `model/2` (`defaults`, `init`, `rhs`, `jac`, `roots`, `trigger`, `priority`, `delay`,
@@ -40,13 +42,25 @@
 //! as one libCEED QFunction which advances any number of points (the cells of a tissue) by up to
 //! a number of step attempts each per application, for libCEED's CPU backends and its JIT backends
 //! (`qfunction.rs`); [`run_points`] runs it as libCEED calls it, without libCEED.
+//!
+//! [`SymbolicLu`] is the sparse LU of the Jacobian for the CUDA target (`sparse.rs`): the
+//! states in the order of [`min_degree_order`], the fill of the elimination, and the
+//! factorization and the solve as straight-line C over `REAL`.
+//!
+//! [`generate_cuda`] is the third target (`cuda.rs`): the model with the integrator Rodas3 as one
+//! CUDA C source over the floating type `REAL` (double or float), a kernel which advances any
+//! number of points by an interval each, one thread per point, with the sparse LU of
+//! [`SymbolicLu`]; the source compiles on the host as C++ too, a loop over the points.
 
 mod build;
+mod cuda;
 mod emit;
 mod model;
 mod qfunction;
+mod sparse;
 
 pub use build::{BuildOptions, FLAGS, Library};
+pub use cuda::{CudaSource, generate_cuda, generate_cuda_model};
 pub use emit::{CSource, MAX_NESTING, generate, generate_model, generate_with, symbol_prefix};
 pub use model::CModel;
 pub use qfunction::{
@@ -54,6 +68,7 @@ pub use qfunction::{
     QSource, ROSENBROCK_ORDER, RosenbrockContext, apply_points, generate_qfunction,
     generate_qfunction_model, generate_qfunction_with, run_points,
 };
+pub use sparse::{SymbolicLu, min_degree_order};
 
 /// A failure of the C target.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -85,7 +100,11 @@ pub enum CError {
     #[error("{0}")]
     Model(String),
     /// An input of the harness of a QFunction ([`run_points`], [`apply_points`]) which does not
-    /// fit its model, or points which do not finish.
+    /// fit its model, or points which do not finish; or a point parameter of the CUDA target
+    /// ([`generate_cuda`]) which is no parameter or constant compartment of its model (a state, a
+    /// species, or no symbol of the model), which is listed twice, or which an assignment rule
+    /// assigns, and a parameter not per point fixed at an initial value which reads a point
+    /// parameter.
     #[error("{0}")]
     Invalid(String),
 }
