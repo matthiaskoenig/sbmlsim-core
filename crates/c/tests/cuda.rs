@@ -48,7 +48,7 @@ fn host_library(source: &CudaSource) -> Arc<Library> {
 
 /// `<prefix>rodas3_host`, as the source declares it with `REAL` double.
 type Rodas3Host = unsafe extern "C" fn(
-    i32,
+    i64,
     f64,
     f64,
     *mut f64,
@@ -90,7 +90,7 @@ fn run_host(
     unsafe {
         let host: Rodas3Host = library.symbol(&source.host_function).unwrap();
         host(
-            n as i32,
+            n as i64,
             t0,
             t1,
             y.as_mut_ptr(),
@@ -227,6 +227,54 @@ fn float_build_has_no_double_literals() {
     }
 }
 
+/// `decay` with the parameter `k2` (and `k`), fixed at its initial value `init`, of the rate
+/// `k2 * S`, and the assignment rule `r = 2 V`.
+fn decay_reading(init: &str) -> String {
+    decay()
+        .replace(
+            r#"<parameter id="k" value="0.7" constant="true"/>"#,
+            r#"<parameter id="k" value="0.7" constant="true"/><parameter id="k2" constant="true"/><parameter id="r" constant="false"/>"#,
+        )
+        .replace(
+            "</listOfParameters>",
+            &format!(
+                r#"</listOfParameters><listOfInitialAssignments><initialAssignment symbol="k2"><math {MATH}>{init}</math></initialAssignment></listOfInitialAssignments><listOfRules><assignmentRule variable="r"><math {MATH}><apply><times/><cn>2</cn><ci>V</ci></apply></math></assignmentRule></listOfRules>"#
+            ),
+        )
+        .replace(
+            "<apply><times/><apply><divide/><ci>k</ci><ci>V</ci></apply><ci>S</ci></apply>",
+            "<apply><times/><ci>k2</ci><ci>S</ci></apply>",
+        )
+}
+
+/// A parameter fixed at its initial value which reads a point parameter, directly or through
+/// an assignment rule, is refused, naming both: the source would fix it at the default of the
+/// point parameter. Fixed at a value of other parameters, it is a number of the source.
+#[test]
+fn a_fixed_parameter_reading_a_point_parameter_is_invalid() {
+    let point = ["V".to_string()];
+    for init in [
+        "<apply><times/><cn>2</cn><ci>V</ci></apply>",
+        "<apply><plus/><ci>r</ci><cn>1</cn></apply>",
+    ] {
+        match generate_cuda(&decay_reading(init), &point) {
+            Err(CError::Invalid(message)) => {
+                assert!(
+                    message.contains("`k2`") && message.contains("`V`"),
+                    "{message}"
+                )
+            }
+            other => panic!("{init}: {:?}", other.map(|s| s.parameter_ids)),
+        }
+    }
+    let fixed = decay_reading("<apply><times/><cn>2</cn><ci>k</ci></apply>");
+    assert_eq!(generate_cuda(&fixed, &point).unwrap().parameter_ids, ["V"]);
+    // with k2 per point too, it is an input
+    let both = ["V".to_string(), "k2".to_string()];
+    let source = generate_cuda(&decay_reading("<ci>V</ci>"), &both).unwrap();
+    assert_eq!(source.parameter_ids, both);
+}
+
 fn refused(sbml: &str) -> String {
     match generate_cuda(sbml, &[]) {
         Err(CError::Unsupported { feature }) => feature,
@@ -266,9 +314,11 @@ fn refuses_a_model_without_states() {
     assert!(feature.contains("without states"), "{feature}");
 }
 
-/// Compiles `code` with the C++ compiler as C++17 without a warning, `REAL` defined as `real`.
+/// Compiles `code` with the C++ compiler as C++17 into an object, optimized (so the warnings of
+/// the backend show too), without a warning, `REAL` defined as `real`.
 fn compile_strictly(name: &str, code: &str, real: &str, dir: &Path) {
     let file = dir.join(format!("{name}_{real}.cpp"));
+    let object = dir.join(format!("{name}_{real}.o"));
     std::fs::write(&file, code).unwrap();
     let compiler = cxx();
     let mut words = compiler.split_whitespace();
@@ -278,9 +328,12 @@ fn compile_strictly(name: &str, code: &str, real: &str, dir: &Path) {
         "-Wall",
         "-Wextra",
         "-Werror",
-        "-fsyntax-only",
+        "-Wshadow",
+        "-c",
+        "-O2",
         &format!("-DREAL={real}"),
     ]);
+    command.arg("-o").arg(&object);
     if real == "float" {
         // an implicit promotion of a float to a double would be f64 arithmetic
         command.arg("-Wdouble-promotion");
@@ -294,8 +347,8 @@ fn compile_strictly(name: &str, code: &str, real: &str, dir: &Path) {
 }
 
 /// The sources of models with and without rates of the time and point parameters compile on
-/// the host as C++17 with `-Wall -Wextra -Werror`, with `REAL` double and float (the latter
-/// also without an implicit promotion to double).
+/// the host as C++17 with `-Wall -Wextra -Werror -Wshadow -O2`, with `REAL` double and float
+/// (the latter also without an implicit promotion to double).
 #[test]
 fn source_compiles_on_the_host_without_warnings() {
     let dir = tempfile::tempdir().unwrap();

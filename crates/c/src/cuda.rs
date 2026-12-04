@@ -11,10 +11,12 @@
 //! ([`SymbolicLu`] in the order of [`min_degree_order`]), then the integrator
 //! (`include/sbmlsim_rodas3.h`, written once for every model) and the entry points:
 //!
-//! - the kernel [`CudaSource::kernel`], `extern "C" __global__ void <prefix>rodas3(int n,
+//! - the kernel [`CudaSource::kernel`], `extern "C" __global__ void <prefix>rodas3(long long n,
 //!   REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps, REAL rtol,
 //!   REAL atol, int max_steps)`, compiled under a CUDA compiler (`__CUDACC__`, nvcc and NVRTC):
-//!   every array a structure of arrays over the `n` points, the states `y[k * n + i]`
+//!   every array a structure of arrays over the `n` points, the number of points, the point of
+//!   a thread and every index of the arrays 64-bit (a batch of `n` points of `N` states may hold
+//!   more than 2^31 values), the states `y[k * n + i]`
 //!   ([`CudaSource::state_ids`]), the parameters `p[k * n + i]` ([`CudaSource::parameter_ids`]),
 //!   `h[i]` the step a point starts with (`0` for an estimate) and on return the step its next
 //!   interval starts with, `status[i]` 0 at `t1`, 1 where its step fell below `h_min`, 2 where
@@ -41,9 +43,11 @@
 //!
 //! Refused ([`CError::Unsupported`], naming the feature): events, delays, algebraic rules, a
 //! model without states and a model without an analytic Jacobian. A point parameter which is no
-//! parameter or constant compartment of the model is a [`CError::Invalid`].
+//! parameter or constant compartment of the model is a [`CError::Invalid`], and so is a parameter
+//! fixed at its initial value which reads a point parameter (the source would fix it at the
+//! value of the default of the point parameter).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use sbmlsim_abi::ModelDescription;
@@ -96,7 +100,9 @@ pub struct CudaSource {
     /// The parameters of a point, in the order of the array `p`: the point parameters of the
     /// call.
     pub parameter_ids: Vec<String>,
-    /// The description of the model with its other parameters folded into the code.
+    /// The description of the model with its other parameters folded into the code. Its
+    /// parameters are those of the model, not those of a point: [`parameter_ids`](Self::parameter_ids)
+    /// defines the layout of `p`.
     pub description: ModelDescription,
     /// The entries of the sparsity pattern of the Jacobian.
     pub jacobian_nnz: usize,
@@ -106,8 +112,9 @@ pub struct CudaSource {
 
 /// The CUDA source of the SBML document `sbml` with the parameters `point_parameters` (SBML
 /// ids) per point; refuses a model the CUDA target does not support ([`CError::Unsupported`]),
-/// a point parameter which is no parameter or constant compartment of the model
-/// ([`CError::Invalid`]), and a model the reader or the model representation refuses
+/// a point parameter which is no parameter or constant compartment of the model, or a parameter
+/// fixed at an initial value which reads one ([`CError::Invalid`]), and a model the reader or
+/// the model representation refuses
 /// ([`CError::Model`]).
 pub fn generate_cuda(sbml: &str, point_parameters: &[String]) -> Result<CudaSource, CError> {
     generate_cuda_model(&emit::model_of(sbml, &[])?, point_parameters)
@@ -134,6 +141,7 @@ pub fn generate_cuda_model(
         return Err(unsupported("a model without states"));
     }
     let slots = point_slots(model, point_parameters)?;
+    refuse_fixed_readers(model, &slots)?;
     let model = &folded(model, &slots);
     let (plan, description, _) = emit::prepare(model)?;
     let dfdt = derive::time_derivatives(model).map_err(|op| CError::Unsupported {
@@ -288,16 +296,16 @@ pub fn generate_cuda_model(
         r#"
 #ifdef __CUDACC__
 /* The kernel: one thread per point. */
-extern "C" __global__ void {kernel}(int n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps, REAL rtol, REAL atol, int max_steps) {{
-    const int i = (int)(blockIdx.x * blockDim.x + threadIdx.x);
+extern "C" __global__ void {kernel}(long long n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps, REAL rtol, REAL atol, int max_steps) {{
+    const long long i = (long long)blockIdx.x * (long long)blockDim.x + (long long)threadIdx.x;
     if (i < n) sbmlsim_rodas3_point(i, n, t0, t1, y, p, h, status, steps, rtol, atol, max_steps);
 }}
 #endif
 
 #if !defined(__CUDACC__) && !defined(__CUDACC_RTC__)
 /* The kernel on the host: a loop over the points. */
-extern "C" void {host_function}(int n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps, REAL rtol, REAL atol, int max_steps) {{
-    for (int i = 0; i < n; i++) sbmlsim_rodas3_point(i, n, t0, t1, y, p, h, status, steps, rtol, atol, max_steps);
+extern "C" void {host_function}(long long n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps, REAL rtol, REAL atol, int max_steps) {{
+    for (long long i = 0; i < n; i++) sbmlsim_rodas3_point(i, n, t0, t1, y, p, h, status, steps, rtol, atol, max_steps);
 }}
 
 /* One step attempt of one point (y of the states, p of its parameters) at the step h: the
@@ -353,6 +361,55 @@ fn point_slots(model: &Model, point_parameters: &[String]) -> Result<Vec<Option<
         slots[i] = Some(k as u32);
     }
     Ok(slots)
+}
+
+/// Refuses ([`CError::Invalid`], naming both) a parameter which is not per point and which no
+/// assignment rule assigns, so the source fixes it at its initial value, where that value reads
+/// a point parameter, directly or through other initial values and assignment rules: the source
+/// would fix it at the value of the default of the point parameter.
+fn refuse_fixed_readers(model: &Model, slots: &[Option<u32>]) -> Result<(), CError> {
+    // the point parameter which every symbol reads, directly or through others
+    let mut reads: HashMap<Symbol, u32> = slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.is_some())
+        .map(|(i, _)| (Symbol::Param(i as u32), i as u32))
+        .collect();
+    let definitions: Vec<&Assignment> = model
+        .initial
+        .iter()
+        .chain(&model.assignment_rules)
+        .collect();
+    loop {
+        let mut changed = false;
+        for a in &definitions {
+            if reads.contains_key(&a.target) {
+                continue;
+            }
+            if let Some(&source) = a.expr.symbols().iter().find_map(|s| reads.get(s)) {
+                reads.insert(a.target, source);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let assigned: HashSet<Symbol> = model.assignment_rules.iter().map(|a| a.target).collect();
+    for a in &model.initial {
+        let Symbol::Param(i) = a.target else { continue };
+        if slots[i as usize].is_some() || assigned.contains(&a.target) {
+            continue;
+        }
+        if let Some(&source) = reads.get(&a.target) {
+            return Err(CError::Invalid(format!(
+                "the parameter `{}` is fixed at its initial value, which reads the point \
+                 parameter `{}`: list it as a point parameter too",
+                model.parameters[i as usize].id, model.parameters[source as usize].id
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The model with every parameter which is neither per point (`slots`) nor assigned by a rule

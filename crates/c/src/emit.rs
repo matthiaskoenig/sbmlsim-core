@@ -162,100 +162,106 @@ fn reads_history(model: &Model, discontinuities: &[Expr]) -> bool {
 /// The operators of the model representation which are more than an expression of
 /// `<math.h>`, as `model.wasm` computes them, each argument evaluated once; guarded, so the
 /// C of several models may be one translation unit.
-const MATH: &str = r#"#ifndef SBMLSIM_C_MATH
-#define SBMLSIM_C_MATH
-static inline int sbmlsim_math_eq(double a, double b) { return !(a < b || a > b); }
-static inline int sbmlsim_math_neq(double a, double b) { return a != b; }
-static inline int sbmlsim_math_gt(double a, double b) { return !(a <= b); }
-static inline int sbmlsim_math_lt(double a, double b) { return !(a >= b); }
-static inline int sbmlsim_math_geq(double a, double b) { return !(a < b); }
-static inline int sbmlsim_math_leq(double a, double b) { return !(a > b); }
-static inline double sbmlsim_math_max(double a, double b) { return a > b ? a : b; }
-static inline double sbmlsim_math_min(double a, double b) { return a < b ? a : b; }
-static inline double sbmlsim_math_xorsign(double a, double b) {
-    double left = (a < 0.0 - b) ? a : 0.0 - b;
-    double right = (0.0 - a < b) ? 0.0 - a : b;
+///
+/// A template of [`render_math`]: `$Q` the qualifier of the functions, `$G` the guard, `$F` the
+/// floating type, `$I` the integer type of the quotient, and `$(x)` a literal (`x` a number as
+/// written, or a name of a number of `sbmlsim_ir::eval`).
+const MATH: &str = r#"#ifndef $G
+#define $G
+$Q int sbmlsim_math_eq($F a, $F b) { return !(a < b || a > b); }
+$Q int sbmlsim_math_neq($F a, $F b) { return a != b; }
+$Q int sbmlsim_math_gt($F a, $F b) { return !(a <= b); }
+$Q int sbmlsim_math_lt($F a, $F b) { return !(a >= b); }
+$Q int sbmlsim_math_geq($F a, $F b) { return !(a < b); }
+$Q int sbmlsim_math_leq($F a, $F b) { return !(a > b); }
+$Q $F sbmlsim_math_max($F a, $F b) { return a > b ? a : b; }
+$Q $F sbmlsim_math_min($F a, $F b) { return a < b ? a : b; }
+$Q $F sbmlsim_math_xorsign($F a, $F b) {
+    $F left = (a < $(0.0) - b) ? a : $(0.0) - b;
+    $F right = ($(0.0) - a < b) ? $(0.0) - a : b;
     return left > right ? left : right;
 }
-static inline double sbmlsim_math_quotient(double a, double b) {
-    double q = a / b;
-    return (q > QUOTIENT_LOW && q < QUOTIENT_HIGH) ? (double)(int32_t)q : QUOTIENT_INVALID;
+$Q $F sbmlsim_math_quotient($F a, $F b) {
+    $F q = a / b;
+    return (q > $(QUOTIENT_LOW) && q < $(QUOTIENT_HIGH)) ? ($F)($I)q : $(QUOTIENT_INVALID);
 }
-static inline double sbmlsim_math_factorial(double x) {
+$Q $F sbmlsim_math_factorial($F x) {
     if (x != x) return NAN;
-    if (x <= 0.0 || x == INFINITY) return 1.0;
-    if (x >= 171.0) return INFINITY;
-    double terms[172];
+    if (x <= $(0.0) || x == INFINITY) return $(1.0);
+    if (x >= $(171.0)) return INFINITY;
+    $F terms[172];
     int n = 0;
-    for (double a = x; a > 0.0; a -= 1.0) terms[n++] = a;
-    double r = 1.0;
+    for ($F a = x; a > $(0.0); a -= $(1.0)) terms[n++] = a;
+    $F r = $(1.0);
     while (n > 0) r *= terms[--n];
     return r;
 }
-static inline double sbmlsim_math_coth(double x) { return cosh(x) / sinh(x); }
-static inline double sbmlsim_math_arccot(double x) { return x == 0.0 ? HALF_PI : atan(1.0 / x); }
-static inline double sbmlsim_math_arcsinh(double x) { return log(x + sqrt(x * x + 1.0)); }
-static inline double sbmlsim_math_arccosh(double x) { return log(x + sqrt(x * x - 1.0)); }
-static inline double sbmlsim_math_half_log_ratio(double r) {
-    return (log(1.0 + r) - log(1.0 - r)) * 0.5;
+$Q $F sbmlsim_math_coth($F x) { return cosh(x) / sinh(x); }
+$Q $F sbmlsim_math_arccot($F x) { return x == $(0.0) ? $(HALF_PI) : atan($(1.0) / x); }
+$Q $F sbmlsim_math_arcsinh($F x) { return log(x + sqrt(x * x + $(1.0))); }
+$Q $F sbmlsim_math_arccosh($F x) { return log(x + sqrt(x * x - $(1.0))); }
+$Q $F sbmlsim_math_half_log_ratio($F r) {
+    return (log($(1.0) + r) - log($(1.0) - r)) * $(0.5);
 }
-static inline double sbmlsim_math_arcsech(double x) {
-    double r = 1.0 / x;
-    return log(r + sqrt(r - 1.0) * sqrt(r + 1.0));
+$Q $F sbmlsim_math_arcsech($F x) {
+    $F r = $(1.0) / x;
+    return log(r + sqrt(r - $(1.0)) * sqrt(r + $(1.0)));
 }
-static inline double sbmlsim_math_arccsch(double x) {
-    return log(1.0 / x + sqrt(1.0 / (x * x) + 1.0));
+$Q $F sbmlsim_math_arccsch($F x) {
+    return log($(1.0) / x + sqrt($(1.0) / (x * x) + $(1.0)));
 }
 #endif
 "#;
 
-/// The operators of [`MATH`] with the numbers of `sbmlsim_ir::eval`, each function declared
-/// `qualifier` (`static inline`, or `CEED_QFUNCTION_HELPER` in a QFunction).
+/// The operators of [`MATH`] in `double` with the numbers of `sbmlsim_ir::eval`, each function
+/// declared `qualifier` (`static inline`, or `CEED_QFUNCTION_HELPER` in a QFunction).
 pub(crate) fn math(qualifier: &str) -> String {
-    MATH.replace("static inline", qualifier)
-        .replace("QUOTIENT_LOW", &number(QUOTIENT_LOW))
-        .replace("QUOTIENT_HIGH", &number(QUOTIENT_HIGH))
-        .replace("QUOTIENT_INVALID", &number(QUOTIENT_INVALID))
-        .replace("HALF_PI", &number(HALF_PI))
+    render_math(MATH, Flavour::Double, qualifier)
 }
 
 /// The operators of [`MATH`] in `REAL` (see [`Flavour::Real`]), each function declared
-/// `qualifier`: every `double` a `REAL`, every literal cast to it, the quotient truncated through
-/// an `int` (no `<stdint.h>` under NVRTC), guarded on its own.
+/// `qualifier`: every literal cast to `REAL`, the quotient truncated through an `int` (no
+/// `<stdint.h>` under NVRTC), guarded on its own.
 pub(crate) fn math_real(qualifier: &str) -> String {
-    let real = Flavour::Real;
-    let code = MATH
-        .replace("SBMLSIM_C_MATH", "SBMLSIM_C_MATH_REAL")
-        .replace("(double)(int32_t)", "(double)(int)")
-        .replace("double", "REAL");
-    // the literals of the text: digits with a point, not part of an identifier
-    let mut wrapped = String::with_capacity(code.len());
-    let mut rest = code.as_str();
-    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
-        let (before, from) = rest.split_at(start);
-        wrapped.push_str(before);
-        let end = from
-            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-            .unwrap_or(from.len());
-        let token = &from[..end];
-        let in_identifier = before
-            .chars()
-            .last()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-        if token.contains('.') && !in_identifier {
-            wrapped.push_str(&real.literal(token));
-        } else {
-            wrapped.push_str(token);
-        }
-        rest = &from[end..];
+    render_math(MATH, Flavour::Real, qualifier)
+}
+
+/// The text of a template of the math ([`MATH`]) in `flavour`, its functions declared
+/// `qualifier`.
+///
+/// # Panics
+///
+/// For a literal `$(` without its `)`.
+fn render_math(template: &str, flavour: Flavour, qualifier: &str) -> String {
+    let (guard, int) = match flavour {
+        Flavour::Double => ("SBMLSIM_C_MATH", "int32_t"),
+        Flavour::Real => ("SBMLSIM_C_MATH_REAL", "int"),
+    };
+    let text = template
+        .replace("$Q", qualifier)
+        .replace("$G", guard)
+        .replace("$F", flavour.float())
+        .replace("$I", int);
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find("$(") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = after
+            .find(')')
+            .expect("a literal of the template ends with `)`");
+        let value = match &after[..end] {
+            "QUOTIENT_LOW" => number(QUOTIENT_LOW),
+            "QUOTIENT_HIGH" => number(QUOTIENT_HIGH),
+            "QUOTIENT_INVALID" => number(QUOTIENT_INVALID),
+            "HALF_PI" => number(HALF_PI),
+            written => written.to_string(),
+        };
+        out.push_str(&flavour.literal(&value));
+        rest = &after[end + 1..];
     }
-    wrapped.push_str(rest);
-    wrapped
-        .replace("static inline", qualifier)
-        .replace("QUOTIENT_LOW", &real.literal(&number(QUOTIENT_LOW)))
-        .replace("QUOTIENT_HIGH", &real.literal(&number(QUOTIENT_HIGH)))
-        .replace("QUOTIENT_INVALID", &real.literal(&number(QUOTIENT_INVALID)))
-        .replace("HALF_PI", &real.literal(&number(HALF_PI)))
+    out.push_str(rest);
+    out
 }
 
 /// A double as a C literal of its bits: the shortest decimal which reads back as it (a
@@ -1122,6 +1128,33 @@ fn event_apply(model: &Model, e: &Event, f: &mut Body) {
                 f.line(&format!("{target} = {target} * {from} / {to};"));
                 f.close("");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A literal of a template, with an exponent or a name of a number, is cast to `REAL` whole in
+    /// [`Flavour::Real`] and written as it is in [`Flavour::Double`].
+    #[test]
+    fn literals_of_the_math_template() {
+        let template = "$Q $F f($F x) { return x * $(2.5e-3) + $(1e10) - $(HALF_PI); }";
+        let half_pi = number(HALF_PI);
+        assert_eq!(
+            render_math(template, Flavour::Real, "static inline"),
+            format!(
+                "static inline REAL f(REAL x) {{ return x * ((REAL)2.5e-3) + ((REAL)1e10) - \
+                 ((REAL){half_pi}); }}"
+            )
+        );
+        assert_eq!(
+            render_math(template, Flavour::Double, "static inline"),
+            format!("static inline double f(double x) {{ return x * 2.5e-3 + 1e10 - {half_pi}; }}")
+        );
+        for flavour in [math("static inline"), math_real("static inline")] {
+            assert!(!flavour.contains('$'), "{flavour}");
         }
     }
 }

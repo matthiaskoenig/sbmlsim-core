@@ -53,7 +53,10 @@
    The integration of a point ends with a status: 0 at t1; 1 where its next step (not the last
    one of the interval) is below h_min = 1e-10 (t1 - t0) or no longer advances t; 2 where it
    made max_steps step attempts in the call. A point which fails keeps the state of its last
-   accepted step and touches no other point. */
+   accepted step and touches no other point.
+
+   The points and every index of their arrays are 64-bit (long long): the arrays of a batch of
+   n points and N states hold n N values, which may pass 2^31; the state of a point is an int. */
 
 #ifndef SBMLSIM_RODAS3_H
 #define SBMLSIM_RODAS3_H
@@ -67,21 +70,21 @@
 SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_step(REAL t, REAL h, const REAL *y, const REAL *p, REAL *y_new, REAL rtol,
                                          REAL atol) {
   enum { N = SBMLSIM_RODAS3_N };
-  const REAL gamma = ((REAL)0.5);
+  const REAL ros_gamma = ((REAL)0.5);
   const REAL c21 = ((REAL)4.0), c31 = ((REAL)1.0), c32 = ((REAL)(-1.0)), c41 = ((REAL)1.0), c42 = ((REAL)(-1.0)),
              c43 = ((REAL)(-2.6666666666666665));
 #ifdef SBMLSIM_RODAS3_DFDT
-  const REAL gamma1 = ((REAL)0.5), gamma2 = ((REAL)1.5);
+  const REAL ros_gamma1 = ((REAL)0.5), ros_gamma2 = ((REAL)1.5);
 #endif
   REAL a[SBMLSIM_RODAS3_LU_NNZ], f[N], k1[N], k2[N], k3[N], k4[N];
   SBMLSIM_RODAS3_RHS(t, y, p, f);
-  SBMLSIM_RODAS3_JAC_INTO_LU(t, y, p, ((REAL)1.0) / (gamma * h), a);
+  SBMLSIM_RODAS3_JAC_INTO_LU(t, y, p, ((REAL)1.0) / (ros_gamma * h), a);
   SBMLSIM_RODAS3_LU_FACTOR(a);
   const REAL hc21 = c21 / h, hc31 = c31 / h, hc32 = c32 / h, hc41 = c41 / h, hc42 = c42 / h, hc43 = c43 / h;
 #ifdef SBMLSIM_RODAS3_DFDT
   REAL ft[N];
   SBMLSIM_RODAS3_DFDT(t, y, p, ft);
-  const REAL hg1 = h * gamma1, hg2 = h * gamma2;
+  const REAL hg1 = h * ros_gamma1, hg2 = h * ros_gamma2;
 #endif
   /* stage 1, at (t, y) */
   for (int k = 0; k < N; k++) {
@@ -111,17 +114,17 @@ SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_step(REAL t, REAL h, const REAL *y, const RE
   SBMLSIM_RODAS3_LU_SOLVE(a, k4);
   /* the solution, the argument of stage 4 plus K_4, and the error K_4 */
   REAL sum    = ((REAL)0.0);
-  int  finite = 1;
+  int  all_finite = 1;
   for (int k = 0; k < N; k++) {
-    const REAL yn    = y_new[k] + k4[k];
-    const REAL scale = atol + rtol * fmax(fabs(y[k]), fabs(yn));
+    const REAL y_next = y_new[k] + k4[k];
+    const REAL scale  = atol + rtol * fmax(fabs(y[k]), fabs(y_next));
     const REAL e     = k4[k] / scale;
-    y_new[k]         = yn;
-    finite           = finite && isfinite(yn);
+    y_new[k]          = y_next;
+    all_finite        = all_finite && isfinite(y_next);
     sum += e * e;
   }
   const REAL err = sqrt(sum / ((REAL)N));
-  return (finite && err <= SBMLSIM_RODAS3_HUGE) ? err : SBMLSIM_RODAS3_HUGE;
+  return (all_finite && err <= SBMLSIM_RODAS3_HUGE) ? err : SBMLSIM_RODAS3_HUGE;
 }
 
 /* The first step at (t, y), at most rest: HINIT of Hairer and Wanner for a method of order 3,
@@ -129,7 +132,7 @@ SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_step(REAL t, REAL h, const REAL *y, const RE
 SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_first_step(REAL t, REAL rest, const REAL *y, const REAL *p, REAL rtol,
                                                REAL atol) {
   enum { N = SBMLSIM_RODAS3_N };
-  REAL f0[N], y1[N], f1[N];
+  REAL f0[N], y_euler[N], f1[N];
   SBMLSIM_RODAS3_RHS(t, y, p, f0);
   REAL d0 = ((REAL)0.0), d1 = ((REAL)0.0);
   for (int k = 0; k < N; k++) {
@@ -141,8 +144,8 @@ SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_first_step(REAL t, REAL rest, const REAL *y,
   d1      = sqrt(d1 / ((REAL)N));
   REAL h0 = (d0 < ((REAL)1e-5) || d1 < ((REAL)1e-5)) ? ((REAL)1e-6) : ((REAL)0.01) * d0 / d1;
   h0      = fmin(h0, rest);
-  for (int k = 0; k < N; k++) y1[k] = y[k] + h0 * f0[k];
-  SBMLSIM_RODAS3_RHS(t + h0, y1, p, f1);
+  for (int k = 0; k < N; k++) y_euler[k] = y[k] + h0 * f0[k];
+  SBMLSIM_RODAS3_RHS(t + h0, y_euler, p, f1);
   REAL d2 = ((REAL)0.0);
   for (int k = 0; k < N; k++) {
     const REAL x = (f1[k] - f0[k]) / (atol + rtol * fabs(y[k]));
@@ -202,24 +205,26 @@ SBMLSIM_CUDA_FN int sbmlsim_rodas3_integrate(REAL t0, REAL t1, REAL *y, const RE
   return status;
 }
 
-/* The parameters of the point i of n (p[k * n + i]) and the constants behind them into m. */
-SBMLSIM_CUDA_FN void sbmlsim_rodas3_memory(const REAL *p, int i, int n, REAL *m) {
-  for (int k = 0; k < SBMLSIM_RODAS3_N_PARAMETERS; k++) m[k] = p[k * n + i];
+/* The parameters of the point i of n (p[k * n + i], the index in 64 bits) and the constants
+   behind them into m. */
+SBMLSIM_CUDA_FN void sbmlsim_rodas3_memory(const REAL *p, long long i, long long n, REAL *m) {
+  for (int k = 0; k < SBMLSIM_RODAS3_N_PARAMETERS; k++) m[k] = p[(long long)k * n + i];
   SBMLSIM_RODAS3_CONSTANTS(m);
 }
 
-/* The point i of n of the kernel, every array a structure of arrays (y[k * n + i]): integrates
+/* The point i of n of the kernel, every array a structure of arrays (y[k * n + i], the index in
+   64 bits): integrates
    it from t0 to t1, writes its state, step and status and adds its step attempts to
    steps[2 i] (accepted) and steps[2 i + 1] (rejected). */
-SBMLSIM_CUDA_FN void sbmlsim_rodas3_point(int i, int n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h,
+SBMLSIM_CUDA_FN void sbmlsim_rodas3_point(long long i, long long n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h,
                                           int *status, int *steps, REAL rtol, REAL atol, int max_steps) {
   REAL yi[SBMLSIM_RODAS3_N], m[SBMLSIM_RODAS3_N_MEMORY];
-  for (int k = 0; k < SBMLSIM_RODAS3_N; k++) yi[k] = y[k * n + i];
+  for (int k = 0; k < SBMLSIM_RODAS3_N; k++) yi[k] = y[(long long)k * n + i];
   sbmlsim_rodas3_memory(p, i, n, m);
   REAL hi = h[i];
   int  accepted = 0, rejected = 0;
   status[i] = sbmlsim_rodas3_integrate(t0, t1, yi, m, &hi, rtol, atol, max_steps, &accepted, &rejected);
-  for (int k = 0; k < SBMLSIM_RODAS3_N; k++) y[k * n + i] = yi[k];
+  for (int k = 0; k < SBMLSIM_RODAS3_N; k++) y[(long long)k * n + i] = yi[k];
   h[i] = hi;
   steps[2 * i] += accepted;
   steps[2 * i + 1] += rejected;
