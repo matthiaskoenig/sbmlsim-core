@@ -405,14 +405,36 @@ fn initializer_recomputes_consistent_algebraic_states() {
     }
 }
 
-/// Serial startup of 216,000 cells, cycling the 50 SPT parameter sets. Both paths
-/// copy each result into the same flat output buffers used by a batch solver.
+/// Serial startup of 216,000 SPT liver cells, with the two species driven and 50
+/// zonation values. Set `SBMLSIM_SPT_MODEL` to benchmark another copy of this model.
 #[test]
 #[ignore = "a measurement, not a test"]
 fn report_initializer_timing() {
-    let (model, desc) = native(&cell_model());
-    let desc = std::sync::Arc::new(desc);
-    let sets = cell_parameter_sets();
+    let sbml = std::env::var_os("SBMLSIM_SPT_MODEL")
+        .map_or_else(cell_model, |path| std::fs::read_to_string(path).unwrap());
+    let source = sbmlsim_c::generate_with(&sbml, &["S_ext".into(), "P_ext".into()]).unwrap();
+    let model = CModel::new(Library::build(&source.code).unwrap(), &source.description).unwrap();
+    let desc = std::sync::Arc::new(source.description);
+    let sets: Vec<_> = (0..50)
+        .map(|i| {
+            let zone = f64::from(i) / 49.0;
+            vec![
+                ("pattern".to_string(), 7.0),
+                ("position".into(), zone),
+                ("protein_ext".into(), 0.1 + 0.9 * zone),
+                ("Vext".into(), 0.15),
+                ("Vli".into(), 0.85),
+            ]
+        })
+        .collect();
+    let expected: Vec<_> = sets
+        .iter()
+        .map(|changes| {
+            let fresh =
+                Stepper::new(Box::new(model.clone()), desc.clone(), settings(), changes).unwrap();
+            (bits(fresh.state()), bits(fresh.parameters()))
+        })
+        .collect();
     let n = 216_000;
     let mut states = vec![0.0; n * desc.states.len()];
     let mut parameters = vec![0.0; n * desc.parameters.len()];
@@ -443,7 +465,15 @@ fn report_initializer_timing() {
             dst_p.copy_from_slice(p);
         }
         let seconds = start.elapsed().as_secs_f64();
-        std::hint::black_box((&states, &parameters));
+        // Check every output after timing, including the initialized drive paths.
+        for ((y, p), (expected_y, expected_p)) in states
+            .chunks_exact(desc.states.len())
+            .zip(parameters.chunks_exact(desc.parameters.len()))
+            .zip(expected.iter().cycle())
+        {
+            assert!(y.iter().map(|v| v.to_bits()).eq(expected_y.iter().copied()));
+            assert!(p.iter().map(|v| v.to_bits()).eq(expected_p.iter().copied()));
+        }
         let path = if reuse {
             "initializer"
         } else {
