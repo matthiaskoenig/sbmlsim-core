@@ -356,8 +356,22 @@ pub(crate) fn prepare(figure: &Figure, plot: &Plot, panel: (f64, f64)) -> Prepar
         })
         .collect();
     let (x_room, y_room) = (TickRoom::x(fonts.tick), TickRoom::y(fonts.y_tick()));
-    let xa = axis::resolve(x_axis, &ext.xs, &ext.x_sticky, panel_width, x_room);
-    let ya = axis::resolve(y_axis, &ext.ys, &ext.y_sticky, panel_height, y_room);
+    let xa = axis::resolve(
+        x_axis,
+        &ext.xs,
+        (None, false),
+        &ext.x_sticky,
+        panel_width,
+        x_room,
+    );
+    let ya = axis::resolve(
+        y_axis,
+        &ext.ys,
+        (Some(&ext.y_errors), ext.floorable()),
+        &ext.y_sticky,
+        panel_height,
+        y_room,
+    );
     // an aspect widens the limits of one axis for this panel
     let (xa, ya) = match plot.aspect {
         Some(aspect) => axis::with_aspect(
@@ -369,10 +383,16 @@ pub(crate) fn prepare(figure: &Figure, plot: &Plot, panel: (f64, f64)) -> Prepar
         ),
         None => (xa, ya),
     };
-    let y2a = plot
-        .y2
-        .as_ref()
-        .map(|a| axis::resolve(a, &ext2.ys, &ext2.y_sticky, panel_height, y_room));
+    let y2a = plot.y2.as_ref().map(|a| {
+        axis::resolve(
+            a,
+            &ext2.ys,
+            (Some(&ext2.y_errors), ext2.floorable()),
+            &ext2.y_sticky,
+            panel_height,
+            y_room,
+        )
+    });
     let right = plot
         .y2
         .as_ref()
@@ -830,6 +850,7 @@ pub(crate) fn render_plot(
         inset: plot.inset.is_some(),
         own_title: prep.top.is_some(),
         capture,
+        mark_room: 0.0,
     };
     let built = marks::build(
         &plot.elements,
@@ -849,13 +870,17 @@ pub(crate) fn render_plot(
             size,
             margins,
         );
-        (chart, layers.info)
+        (chart, layers.info, layers.mark_room)
     });
-    let (chart, layers, failed) = match built {
-        Ok((chart, layers)) => (Some(chart), layers, None),
-        Err(e) => (None, Vec::new(), Some(e)),
+    let (chart, (layers, mark_room), failed) = match built {
+        Ok((chart, layers, room)) => (Some(chart), (layers, room), None),
+        Err(e) => (None, (Vec::new(), 0.0), Some(e)),
     };
-    let hooks = PlotHooks { layers, ..hooks };
+    let hooks = PlotHooks {
+        layers,
+        mark_room,
+        ..hooks
+    };
     let mut writer = PlotWriter::new(prefix.clone(), &hooks);
     let failed = match chart {
         Some(mut chart) => chart.render(&mut writer).err(),
@@ -1048,13 +1073,17 @@ fn overlay(
                     .with_show_legend(false)
                     .with_background_color("none")
             });
-        (chart, layers.info)
+        (chart, layers.info, layers.mark_room)
     });
-    let (chart, layers) = match built {
-        Ok((chart, layers)) => (Some(chart), layers),
-        Err(_) => (None, Vec::new()),
+    let (chart, layers, mark_room) = match built {
+        Ok((chart, layers, room)) => (Some(chart), layers, room),
+        Err(_) => (None, Vec::new(), 0.0),
     };
-    let hooks = PlotHooks { layers, ..hooks };
+    let hooks = PlotHooks {
+        layers,
+        mark_room,
+        ..hooks
+    };
     let mut writer = PlotWriter::new(format!("{prefix}-o"), &hooks);
     if let Some(mut chart) = chart {
         let _ = chart.render(&mut writer);

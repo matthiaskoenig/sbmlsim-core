@@ -11,6 +11,10 @@
 //!   decade above it, and no positive value gives `[0.1, 1]`; a value which is not positive is
 //!   no point of it,
 //! - a category axis spans its categories from `-0.5` to `n - 0.5`,
+//! - a linear value axis (y) of a quantity which is not negative, every value drawn against it
+//!   at 0 or above it (a value [`ZERO_NOISE`] of the largest magnitude below 0 counted as 0),
+//!   starts at 0 at the lowest and not at the margin below it, and the ends of its error bars
+//!   below 0 hold no part of it (since 0.67.1; the rule of the panels of sbmlsim-web 0.14.2),
 //! - `min` and `max` are the ends exactly, and with one of them the other end is derived from
 //!   the values cut at it,
 //! - a `frame` is the values the axis is derived from instead of the drawn ones.
@@ -24,6 +28,11 @@ use crate::spec::{Axis, AxisScale};
 
 /// The margin of the limits of an axis, a share of its span on both sides (matplotlib's).
 pub(crate) const AXIS_MARGIN: f64 = 0.05;
+/// The share of the largest magnitude of the values of a linear value axis which a value below
+/// 0 may reach and still count as 0 (since 0.67.1, `ZERO_NOISE` of sbmlsim-web): an integrator
+/// leaves a quantity which starts at 0, or decays to it, a few of its tolerances below it, which
+/// is no value a reader can see.
+pub(crate) const ZERO_NOISE: f64 = 1e-6;
 /// The decades of data a logarithmic axis shows when its spec gives none.
 pub(crate) const LOG_DECADES: f64 = 6.0;
 /// The fewest ticks of an axis.
@@ -220,10 +229,14 @@ pub(crate) fn axis_title(axis: &Axis) -> String {
 ///
 /// `length` is the pixels the axis is expected to be long, `room` the pixels one tick is given.
 /// `sticky` are the values an end the axis derives sticks to instead of its margin when no
-/// value lies beyond them (the base of bars, matplotlib's sticky edges).
+/// value lies beyond them (the base of bars, matplotlib's sticky edges). `errors` are the ends
+/// of the error bars of a value axis (y), `None` for an axis of positions (x), whose error bars
+/// are among its `values`; with `floorable` a value axis of a quantity which is not negative
+/// starts at 0 and cuts them there (see [`non_negative`]).
 pub(crate) fn resolve(
     axis: &Axis,
     values: &[f64],
+    (errors, floorable): (Option<&[f64]>, bool),
     sticky: &[f64],
     length: f64,
     room: TickRoom,
@@ -254,13 +267,22 @@ pub(crate) fn resolve(
         AxisScale::Linear | AxisScale::Log => {
             let log = axis.scale == AxisScale::Log;
             let decades = axis.max_decades.unwrap_or(LOG_DECADES);
-            let framed;
-            let values = match axis.frame {
-                Some(r) => {
-                    framed = [r.low, r.high];
-                    &framed[..]
-                }
-                None => values,
+            // the frame is the values the axis is derived from instead of the drawn ones
+            let framed = axis.frame.map(|r| [r.low, r.high]);
+            let drawn = framed.as_ref().map_or(values, |f| &f[..]);
+            let floor = floorable && !log && non_negative(drawn);
+            let held = match framed {
+                Some(f) => f.to_vec(),
+                None => [values, errors.unwrap_or(&[])].concat(),
+            };
+            // a quantity which is not negative: what an integrator left below 0 is 0, and an
+            // error bar which reaches below 0 is cut there, so neither holds the axis below 0
+            let held = if floor {
+                held.into_iter()
+                    .map(|v| if v < 0.0 { 0.0 } else { v })
+                    .collect()
+            } else {
+                held
             };
             let derive = |v: &[f64]| {
                 if log {
@@ -269,9 +291,12 @@ pub(crate) fn resolve(
                     linear_limits(v)
                 }
             };
-            let (mut low, mut high) = limits_of(values, log, axis.min, axis.max, derive);
+            let (mut low, mut high) = limits_of(&held, log, axis.min, axis.max, derive);
+            if floor && axis.min.is_none() && low < 0.0 && 0.0 < high {
+                low = 0.0;
+            }
             if axis.frame.is_none() {
-                (low, high) = stick(values, sticky, log, (axis.min, axis.max), (low, high));
+                (low, high) = stick(&held, sticky, log, (axis.min, axis.max), (low, high));
             }
             // a log axis has decades, a ladder of round values or round linear values (since
             // 0.50.0, matplotlib's `LogLocator` from 0.33.0)
@@ -390,7 +415,7 @@ fn widened(
         frame: None,
         ..axis.clone()
     };
-    resolve(&ends, &[], &[], length, room)
+    resolve(&ends, &[], (None, false), &[], length, room)
 }
 
 /// The coordinate of one unit of the value of a linear axis from `low` to `high`: 1, or for a
@@ -446,6 +471,18 @@ fn stick(
         }
     }
     (low, high)
+}
+
+/// Whether the values of a linear value axis are a quantity which does not go below 0 (since
+/// 0.67.1, `nonNegative` of sbmlsim-web): its smallest finite value is 0 or above, or below it
+/// by no more than [`ZERO_NOISE`] of the largest magnitude; no finite value is no quantity.
+pub(crate) fn non_negative(values: &[f64]) -> bool {
+    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+    for v in values.iter().filter(|v| v.is_finite()) {
+        low = low.min(*v);
+        high = high.max(*v);
+    }
+    low.is_finite() && low >= -ZERO_NOISE * low.abs().max(high.abs())
 }
 
 /// The ends of a category axis: the given ones, else the span of the categories.
@@ -1125,7 +1162,14 @@ mod tests {
         let scale = coordinate_scale(0.25e-25, 2.75e-25);
         assert_eq!(scale, 1e25);
         let tiny: Axis = serde_json::from_str("{}").unwrap();
-        let r = resolve(&tiny, &[1e-25, 3e-25], &[], 300.0, TickRoom::y(10.0));
+        let r = resolve(
+            &tiny,
+            &[1e-25, 3e-25],
+            (None, false),
+            &[],
+            300.0,
+            TickRoom::y(10.0),
+        );
         assert_eq!(r.scale, 1e25);
         let (lo, hi) = r.domain();
         assert!(hi - lo > 1.0 && hi - lo < 10.0, "{lo} {hi}");
@@ -1140,7 +1184,14 @@ mod tests {
         );
         assert_eq!(r.multiplier.as_deref(), Some("\u{d7}10^{\u{2212}25}"));
         // exact zeros keep the axis of 0 they had
-        let zeros = resolve(&tiny, &[0.0, 0.0], &[], 300.0, TickRoom::y(10.0));
+        let zeros = resolve(
+            &tiny,
+            &[0.0, 0.0],
+            (None, false),
+            &[],
+            300.0,
+            TickRoom::y(10.0),
+        );
         assert_eq!((zeros.low, zeros.high, zeros.scale), (-1.0, 1.0, 1.0));
     }
 

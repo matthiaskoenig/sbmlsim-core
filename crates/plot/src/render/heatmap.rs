@@ -380,7 +380,7 @@ pub(crate) fn colorbar_layout(bar: &ColorBar, fonts: &Fonts, along: f64) -> Colo
         linear: room,
         log: if horizontal { 3.0 * size } else { 2.0 * size },
     };
-    let resolved = || axis::resolve(&scale_axis, &[], &[], along * length, room);
+    let resolved = || axis::resolve(&scale_axis, &[], (None, false), &[], along * length, room);
     // the shares of the ticks from the low end of the bar with their labels
     let n = bands(s);
     // a categorical bar with labels and no ticks has a tick per band

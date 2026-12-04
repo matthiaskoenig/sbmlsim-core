@@ -1919,6 +1919,13 @@ mod tests {
                     .unwrap()
                     .trim_start_matches("url(#")
                     .trim_end_matches(')');
+                // a plot whose markers reach beyond its panel clips its layers to the panel
+                let panel = format!("{}-clip-panel", id.rsplit_once("-clip-").unwrap().0);
+                let has = |i: &str| {
+                    doc.descendants()
+                        .any(|n| n.has_tag_name("clipPath") && n.attribute("id") == Some(i))
+                };
+                let id = if has(&panel) { panel.as_str() } else { id };
                 let rect = doc
                     .descendants()
                     .find(|n| n.has_tag_name("clipPath") && n.attribute("id") == Some(id))

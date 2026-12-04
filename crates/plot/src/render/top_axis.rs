@@ -32,7 +32,14 @@ pub(crate) fn layout(axis: &Axis, xa: &ResolvedAxis, length: f64, fonts: &Fonts)
         max: Some(axis.max.unwrap_or(xa.high)),
         ..axis.clone()
     };
-    let resolved = super::axis::resolve(&ends, &[], &[], length, TickRoom::x(fonts.tick));
+    let resolved = super::axis::resolve(
+        &ends,
+        &[],
+        (None, false),
+        &[],
+        length,
+        TickRoom::x(fonts.tick),
+    );
     let (labels, marks) = (axis.ticks_visible, axis.marks_visible());
     // the room of the tick labels, a label of its width on one line (since 0.66.0)
     let room = axis

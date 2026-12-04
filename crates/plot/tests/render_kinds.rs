@@ -65,10 +65,10 @@ fn panel_of(doc: &Document, node: Node) -> Rect {
         .ancestors()
         .find_map(|a| a.attribute("clip-path"))
         .expect("a clipped plot group");
-    let id = clip.trim_start_matches("url(#").trim_end_matches(')');
+    let id = support::panel_clip_id(doc, clip);
     let rect = doc
         .descendants()
-        .find(|n| n.has_tag_name("clipPath") && n.attribute("id") == Some(id))
+        .find(|n| n.has_tag_name("clipPath") && n.attribute("id") == Some(id.as_str()))
         .and_then(|c| c.children().find(|n| n.has_tag_name("rect")))
         .expect("the clip rectangle");
     let a = |name: &str| rect.attribute(name).unwrap().parse::<f64>().unwrap();
