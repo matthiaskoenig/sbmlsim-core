@@ -113,7 +113,8 @@ fn the_ticks_of_tiny_values_are_distinct() {
     let scaled_svg = render_svg(&scaled);
     let order_one = y_ticks(&Document::parse(&scaled_svg).unwrap());
     assert_eq!(axes[0], order_one[0]);
-    // exact zeros keep their axis from -1 to 1
+    // exact zeros keep their axis from -1 to 1, of which a quantity which is not negative
+    // starts at 0 (since 0.67.1)
     let zeros: Vec<&str> = axes[3].iter().map(|(_, t)| t.as_str()).collect();
-    assert_eq!(zeros, ["-1", "-0.5", "0", "0.5", "1"]);
+    assert_eq!(zeros, ["0", "0.5", "1"]);
 }

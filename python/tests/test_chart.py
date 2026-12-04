@@ -1727,3 +1727,37 @@ def test_a_value_which_is_not_positive_is_a_gap_of_a_log_axis(value: float) -> N
     assert len(paths) == 2, paths
     # on a linear axis the same values are points
     assert _log_svg(y, low, "linear") != _log_svg(gap_y, gap_low, "linear")
+
+
+def _y_limits(chart: Chart) -> tuple[float, float]:
+    """The limits of the y axis of the one plot of a chart."""
+    (panel,) = sbmlsim_core.figure_geometry(chart.to_json())["plots"]
+    return panel["y"]["low"], panel["y"]["high"]
+
+
+def test_a_quantity_which_is_not_negative_starts_at_0() -> None:
+    """A linear y axis of values at 0 or above starts at 0 and cuts the bars below 0."""
+    chart = Chart()
+    plot = chart.plot()
+    plot.curve([0, 12, 24, 36], [0.0, 4.6, 9.0, 3.0], yerr=[0.0, 5.2, 1.0, 0.5])
+    plot.curve([0, 12, 24, 36], [0.0, 3.0, 5.0, 2.0], marker="circle", line="none")
+    low, high = _y_limits(chart)
+    assert low == 0.0
+    assert high > 10.0
+    # the marker of the point at 0 on the lower edge is drawn whole
+    assert "-clip-panel" in chart.svg()
+
+
+def test_a_given_minimum_a_negative_value_and_a_log_axis_keep_their_limits() -> None:
+    """A given lower end wins, a value below 0 keeps the margin, a log axis its decades."""
+    given = Chart()
+    given.plot(y=ChartAxis(min=-2.0)).curve([0, 1], [0.0, 4.0], yerr=[1.0, 1.0])
+    assert _y_limits(given)[0] == -2.0
+    negative = Chart()
+    negative.plot().curve([0, 1], [-1.0, 4.0])
+    assert _y_limits(negative)[0] < -1.0
+    log = Chart()
+    log.plot(y=ChartAxis(scale="log")).curve([0, 1, 2], [0.1, 1.0, 10.0])
+    low, high = _y_limits(log)
+    assert 0.0 < low < 0.1
+    assert high > 10.0

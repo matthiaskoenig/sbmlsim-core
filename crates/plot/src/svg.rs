@@ -512,6 +512,10 @@ pub(crate) struct PlotHooks {
     /// written, and a [`GROUPS_SLOT`] written where they go, so the plot puts them in the order
     /// of their `z` (since 0.34.0).
     pub capture: bool,
+    /// The pixels the markers reach beyond the panel (since 0.67.1), 0 for none: the plot group
+    /// is clipped to the panel widened by them, so a marker at an edge is drawn whole, and every
+    /// other layer to the panel itself.
+    pub mark_room: f64,
 }
 
 /// Where the writer of a plot whose groups it keeps apart puts them: after the grid in the plot
@@ -629,6 +633,20 @@ impl<'a> PlotWriter<'a> {
                 format!("{}-marker-{k}", self.prefix)
             })
             .collect()
+    }
+
+    /// The id of the clip of the panel of a plot whose markers reach beyond it (since 0.67.1).
+    fn panel_clip_id(&self) -> String {
+        format!("{}-clip-panel", self.prefix)
+    }
+
+    /// Writes the attribute which clips a group to the panel of a plot whose markers reach
+    /// beyond it (since 0.67.1).
+    fn panel_clip_path(&mut self) {
+        let id = self.panel_clip_id();
+        self.body.push_str(" clip-path=\"url(#");
+        self.body.push_str(&id);
+        self.body.push_str(")\"");
     }
 
     /// Writes SVG in pixels of the panel, moved onto the panel.
@@ -1598,6 +1616,9 @@ impl RenderBackend for PlotWriter<'_> {
             title: parent_title || g.role == Role::Title,
             slot: false,
         };
+        // a layer clipped to the panel inside a plot group clipped to the panel widened by the
+        // room of its markers (since 0.67.1): every layer but the markers
+        let mut panel_clip = false;
         match g.role {
             Role::Plot => {
                 if let Some(clip) = g.clip {
@@ -1655,13 +1676,23 @@ impl RenderBackend for PlotWriter<'_> {
                             };
                             if !raw.clipped.is_empty() {
                                 let svg = resolve(&raw.clipped);
+                                let room = self.hooks.mark_room > 0.0;
+                                if room {
+                                    self.body.push_str("<g");
+                                    self.panel_clip_path();
+                                    self.body.push('>');
+                                }
                                 self.panel_svg(&svg);
+                                if room {
+                                    self.body.push_str("</g>");
+                                }
                             }
                             if !raw.unclipped.is_empty() {
                                 self.unclipped.push((e, resolve(&raw.unclipped)));
                             }
                             frame.suppress = true;
                         }
+                        panel_clip = self.hooks.mark_room > 0.0 && info.marker.is_none();
                     }
                     None => frame.suppress = true,
                 }
@@ -1709,19 +1740,24 @@ impl RenderBackend for PlotWriter<'_> {
             if let Some(clip) = g.clip {
                 let id = format!("{}-clip-{}", self.prefix, self.clips);
                 self.clips += 1;
-                let d = &mut self.defs;
-                d.push_str("<clipPath id=\"");
-                d.push_str(&id);
-                d.push_str("\"><rect");
-                attr_num(d, "x", clip.x);
-                attr_num(d, "y", clip.y);
-                attr_num(d, "width", clip.width);
-                attr_num(d, "height", clip.height);
-                d.push_str("/></clipPath>");
+                // the plot group of markers which reach beyond the panel holds them whole
+                let room = if g.role == Role::Plot {
+                    self.hooks.mark_room
+                } else {
+                    0.0
+                };
+                clip_path(&mut self.defs, &id, &clip, room);
+                if room > 0.0 {
+                    let panel = self.panel_clip_id();
+                    clip_path(&mut self.defs, &panel, &clip, 0.0);
+                }
                 let b = &mut self.body;
                 b.push_str(" clip-path=\"url(#");
                 b.push_str(&id);
                 b.push_str(")\"");
+            }
+            if panel_clip {
+                self.panel_clip_path();
             }
             self.body.push('>');
             frame.wrote = true;
@@ -1760,6 +1796,18 @@ impl RenderBackend for PlotWriter<'_> {
     }
 
     fn begin_element(&mut self, _element: ChartonElement<'_>) {}
+}
+
+/// Writes a `<clipPath>` of the rectangle `clip` widened by `room` pixels on every side.
+fn clip_path(defs: &mut String, id: &str, clip: &Rect, room: f64) {
+    defs.push_str("<clipPath id=\"");
+    defs.push_str(id);
+    defs.push_str("\"><rect");
+    attr_num(defs, "x", clip.x - room);
+    attr_num(defs, "y", clip.y - room);
+    attr_num(defs, "width", clip.width + 2.0 * room);
+    attr_num(defs, "height", clip.height + 2.0 * room);
+    defs.push_str("/></clipPath>");
 }
 
 /// A backend which draws nothing and records the panel of a chart: the clip of its first plot

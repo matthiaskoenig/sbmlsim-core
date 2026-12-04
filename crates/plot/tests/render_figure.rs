@@ -84,10 +84,10 @@ fn offset(n: Node) -> (f64, f64) {
 
 /// The rectangle of a clip path, by its reference `url(#id)`.
 fn clip_rect(doc: &Document, reference: &str) -> Rect {
-    let id = reference.trim_start_matches("url(#").trim_end_matches(')');
+    let id = support::panel_clip_id(doc, reference);
     let rect = doc
         .descendants()
-        .find(|n| n.has_tag_name("clipPath") && n.attribute("id") == Some(id))
+        .find(|n| n.has_tag_name("clipPath") && n.attribute("id") == Some(id.as_str()))
         .and_then(|c| c.children().find(|n| n.has_tag_name("rect")))
         .expect("the clip rectangle");
     Rect {

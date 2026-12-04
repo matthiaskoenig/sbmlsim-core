@@ -15,6 +15,26 @@ pub fn spec_text(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// The id of the clip of the panel a `clip-path` reference of a plot names (since 0.67.1): the
+/// clip itself, or for the plot group of a plot whose markers reach beyond its panel, which is
+/// clipped to the panel widened by their reach, the clip `<prefix>-clip-panel` of the panel.
+pub fn panel_clip_id(doc: &roxmltree::Document, reference: &str) -> String {
+    let id = reference.trim_start_matches("url(#").trim_end_matches(')');
+    let panel = id
+        .rsplit_once("-clip-")
+        .map(|(prefix, _)| format!("{prefix}-clip-panel"));
+    match panel {
+        Some(p)
+            if doc
+                .descendants()
+                .any(|n| n.has_tag_name("clipPath") && n.attribute("id") == Some(p.as_str())) =>
+        {
+            p
+        }
+        _ => id.to_string(),
+    }
+}
+
 /// Compares an SVG with the golden file `tests/golden/<name>.svg`.
 ///
 /// With `SBMLSIM_PLOT_BLESS=1` the golden file is written instead, which is how a change of

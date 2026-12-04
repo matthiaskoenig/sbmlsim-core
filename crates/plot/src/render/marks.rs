@@ -16,7 +16,7 @@
 use charton::error::ChartonError;
 use charton::prelude::*;
 
-use super::axis::ResolvedAxis;
+use super::axis::{ResolvedAxis, Transform};
 use super::cut::{Span, XEnds, cut_runs, linear};
 use super::{Part, heatmap, stats_marks};
 use crate::spec::{
@@ -36,6 +36,9 @@ pub(crate) struct Layers {
     pub chart: LayeredChart,
     /// What each layer draws, in the order of the layers.
     pub info: Vec<LayerInfo>,
+    /// The pixels the markers of the plot reach beyond its panel (since 0.67.1, see
+    /// [`mark_room`]), 0 when every marker lies inside it.
+    pub mark_room: f64,
 }
 
 impl Layers {
@@ -282,6 +285,9 @@ pub(crate) fn fill_of(style: &Style, color: &str) -> (String, f64) {
 /// side which is not drawn (a gap of errors of two sides, since 0.33.0) leaves its half of the
 /// bar out, and its cap: the bar runs from the value to the other end, a one-sided error bar.
 /// A symmetric error of 0 has no caps; a side of 0 has its cap at the value, as matplotlib.
+/// On a linear axis an end beyond a limit of the axis is drawn to that limit and has no cap
+/// there (since 0.67.1), as an axis of a quantity which is not negative starts at 0 and cuts
+/// the bars which reach below it; a bar both of whose ends are beyond one limit is not drawn.
 /// `keep` says which points have error bars at all.
 pub(crate) fn error_runs(
     values: &[f64],
@@ -311,19 +317,34 @@ pub(crate) fn error_runs(
         {
             continue;
         }
-        let end = |w: f64| along.u(w);
-        let (a, b) = (
-            if lo.is_nan() { end(v) } else { end(v - lo) },
-            if hi.is_nan() { end(v) } else { end(v + hi) },
+        // an end and the limit of a linear axis it is beyond: below it -1, above it 1
+        let beyond = |w: f64| match along.transform {
+            Transform::Linear if w < along.low => -1,
+            Transform::Linear if w > along.high => 1,
+            _ => 0,
+        };
+        let (wa, wb) = (
+            if lo.is_nan() { v } else { v - lo },
+            if hi.is_nan() { v } else { v + hi },
         );
+        let (sa, sb) = (beyond(wa), beyond(wb));
+        if sa != 0 && sa == sb {
+            continue;
+        }
+        let end = |w: f64, side: i32| match side {
+            -1 => start,
+            1 => along.u(along.high),
+            _ => along.u(w),
+        };
+        let (a, b) = (end(wa, sa), end(wb, sb));
         segment(
             (if a.is_finite() { a } else { start }, c),
             (if b.is_finite() { b } else { start }, c),
         );
         let capped = |e: f64| !e.is_nan() && (sides || e != 0.0);
         if cap > 0.0 {
-            for (u, e) in [(a, lo), (b, hi)] {
-                if u.is_finite() && capped(e) {
+            for (u, e, side) in [(a, lo, sa), (b, hi, sb)] {
+                if u.is_finite() && capped(e) && side == 0 {
                     segment((u, c - cap), (u, c + cap));
                 }
             }
@@ -364,6 +385,11 @@ struct ErrorCaps {
 
 /// The layers of a curve: its error bars, its line and its markers, as matplotlib draws the line
 /// and markers of `errorbar` over its error bars (since 0.60.0; the line was drawn first before).
+///
+/// With `whole` the markers of the plot are drawn whole at the edges of its panel (see
+/// [`mark_room`]), and a marker whose point lies beyond the y axis is not drawn, as one beyond
+/// the x axis is not.
+#[allow(clippy::too_many_arguments)]
 fn curve_layers(
     layers: &mut Layers,
     index: usize,
@@ -372,6 +398,7 @@ fn curve_layers(
     style: &Style,
     color: &str,
     axes: (&ResolvedAxis, &ResolvedAxis),
+    whole: bool,
 ) -> Result<(), ChartonError> {
     let (x, y, xerr, yerr) = data;
     let (xa, ya) = axes;
@@ -422,10 +449,13 @@ fn curve_layers(
     }
     let m = &style.marker;
     if m.kind != MarkerType::None && m.size > 0.0 {
+        let y_span = domain_span(ya);
         let (px, py): (Vec<f64>, Vec<f64>) = xu
             .iter()
             .zip(&yu)
-            .filter(|(a, b)| a.is_finite() && b.is_finite() && span.holds(**a))
+            .filter(|(a, b)| {
+                a.is_finite() && b.is_finite() && span.holds(**a) && (!whole || y_span.holds(**b))
+            })
             .map(|(a, b)| (*a, *b))
             .unzip();
         if !px.is_empty() {
@@ -448,6 +478,60 @@ fn curve_layers(
         }
     }
     Ok(())
+}
+
+/// The pixels a marker reaches beyond its point: half the diagonal of a square of the side of
+/// its size (the diamond, the widest of the glyphs) and the width of its edge, which a miter of
+/// a triangle reaches at most.
+fn marker_reach(m: &crate::spec::Marker) -> f64 {
+    m.size * std::f64::consts::FRAC_1_SQRT_2 + m.edge_width
+}
+
+/// The pixels the markers of the curves of a plot reach beyond its panel (since 0.67.1): the
+/// largest reach of a marker whose point lies inside the panel, on its edges included, and
+/// which reaches past an edge, 0 when there is none.
+///
+/// A marker at an edge of the panel, a point at 0 on the lower edge of an axis which starts at
+/// 0 or a point at a given end of the x axis, is drawn whole, as matplotlib draws one with
+/// `clip_on=False` and as the panels of sbmlsim-web draw one: the writer clips the plot to its
+/// panel widened by this room and every layer but the markers to the panel itself. A plot whose
+/// markers all lie inside its panel has no room, and its drawing is the one of before.
+fn mark_room(
+    elements: &[Element],
+    which: crate::spec::YAxisRef,
+    (xa, ya): (&ResolvedAxis, &ResolvedAxis),
+    (width, height): (f64, f64),
+) -> f64 {
+    let ((x0, x1), (y0, y1)) = (xa.domain(), ya.domain());
+    if !(x1 > x0 && y1 > y0) {
+        return 0.0;
+    }
+    let mut room: f64 = 0.0;
+    for e in elements {
+        let m = &e.style.marker;
+        let ElementKind::Curve { x, y, .. } = &e.kind else {
+            continue;
+        };
+        if e.axis != which
+            || m.kind == MarkerType::None
+            || m.size <= 0.0
+            || super::annot::raw_marks(e)
+        {
+            continue;
+        }
+        let reach = marker_reach(m);
+        for (a, b) in x.iter().zip(y) {
+            let (u, w) = (xa.u(*a), ya.u(*b));
+            if !(u >= x0 && u <= x1 && w >= y0 && w <= y1) {
+                continue;
+            }
+            let (px, py) = ((u - x0) / (x1 - x0) * width, (w - y0) / (y1 - y0) * height);
+            if px.min(width - px) < reach || py.min(height - py) < reach {
+                room = room.max(reach);
+            }
+        }
+    }
+    room
 }
 
 /// Builds the layers of the elements of a plot.
@@ -481,7 +565,9 @@ pub(crate) fn build(
             raw: None,
             part: Part::Element,
         }],
+        mark_room: mark_room(elements, which, (xa, ya), panel),
     };
+    let whole = layers.mark_room > 0.0;
     for (index, e) in elements.iter().enumerate() {
         if e.axis != which {
             continue;
@@ -525,6 +611,7 @@ pub(crate) fn build(
                     style,
                     color,
                     (xa, ya),
+                    whole,
                 )?;
             }
             ElementKind::Band {
@@ -909,10 +996,26 @@ pub(crate) struct Extent {
     pub xs: Vec<f64>,
     /// Values on the y axis.
     pub ys: Vec<f64>,
+    /// The ends of the error bars of y (since 0.67.1), apart from `ys`: an axis of a quantity
+    /// which is not negative cuts those below 0 ([`super::axis::non_negative`]).
+    pub y_errors: Vec<f64>,
+    /// Whether an element of the y axis keeps it from starting at 0 (since 0.67.1): a box, a
+    /// violin, a polygon, a heatmap, contours or an image, whose outlines and edges at 0 the
+    /// lower edge of the panel would hide, keep the margin of the axis.
+    pub unfloored: bool,
     /// Values the x axis sticks to: the base of horizontal bars.
     pub x_sticky: Vec<f64>,
     /// Values the y axis sticks to: the base of vertical bars and of a histogram.
     pub y_sticky: Vec<f64>,
+}
+
+impl Extent {
+    /// Whether the y axis of these values may start at 0 for a quantity which is not negative
+    /// (since 0.67.1, see [`super::axis::non_negative`]): it holds curves, bands, areas, bars,
+    /// histograms, rules, texts and arrows only.
+    pub(crate) fn floorable(&self) -> bool {
+        !self.unfloored
+    }
 }
 
 /// Adds the values an element puts on the x axis and on its y axis.
@@ -929,6 +1032,16 @@ pub(crate) fn extent(e: &Element, out: &mut Extent, ends: Option<(XEnds, bool)>)
     {
         return;
     }
+    out.unfloored |= matches!(
+        e.kind,
+        ElementKind::Box { .. }
+            | ElementKind::Violin { .. }
+            | ElementKind::Polygon { .. }
+            | ElementKind::Polygons { .. }
+            | ElementKind::Heatmap { .. }
+            | ElementKind::Contour { .. }
+            | ElementKind::Image { .. }
+    );
     if let Some((ends, log_y)) = ends
         && cut_extent(e, out, ends, log_y)
     {
@@ -946,7 +1059,10 @@ pub(crate) fn extent(e: &Element, out: &mut Extent, ends: Option<(XEnds, bool)>)
             x, y, xerr, yerr, ..
         } => {
             with_errors(xs, x, xerr.as_ref());
-            with_errors(ys, y, yerr.as_ref());
+            ys.extend_from_slice(y);
+            if let Some(err) = yerr {
+                push_errors(&mut out.y_errors, y, err, |_| true);
+            }
         }
         ElementKind::Band {
             x,
@@ -1018,18 +1134,30 @@ pub(crate) fn extent(e: &Element, out: &mut Extent, ends: Option<(XEnds, bool)>)
             ..
         } => {
             let w = width.unwrap_or(stats_marks::BAR_WIDTH * stats_marks::spacing(x));
-            let (positions, values, sticky) = if *horizontal {
-                (&mut out.ys, &mut out.xs, &mut out.x_sticky)
+            let (positions, values, sticky, errors) = if *horizontal {
+                (&mut out.ys, &mut out.xs, &mut out.x_sticky, None)
             } else {
-                (&mut out.xs, &mut out.ys, &mut out.y_sticky)
+                (
+                    &mut out.xs,
+                    &mut out.ys,
+                    &mut out.y_sticky,
+                    Some(&mut out.y_errors),
+                )
             };
             for p in x {
                 positions.push(p - w / 2.0);
                 positions.push(p + w / 2.0);
             }
-            // a bar from its base (0 by default) to its top, the axis sticking to its base
+            // a bar from its base (0 by default) to its top, the axis sticking to its base; the
+            // error bars of a vertical bar are ends of errors of y
             let tops = stats_marks::tops(height, base.as_deref());
-            with_errors(values, &tops, err.as_ref());
+            match (err, errors) {
+                (Some(err), Some(errors)) => {
+                    values.extend_from_slice(&tops);
+                    push_errors(errors, &tops, err, |_| true);
+                }
+                (err, _) => with_errors(values, &tops, err.as_ref()),
+            }
             let bases = stats_marks::bases(base.as_deref(), height.len());
             values.extend_from_slice(&bases);
             sticky.extend_from_slice(&bases);
@@ -1153,7 +1281,7 @@ fn cut_extent(e: &Element, out: &mut Extent, ends: XEnds, log_y: bool) -> bool {
             }
             out.ys.extend(ends.values(x, &[y], log_y));
             if let Some(err) = yerr {
-                push_errors(&mut out.ys, y, err, holds);
+                push_errors(&mut out.y_errors, y, err, holds);
             }
         }
         ElementKind::Band {
@@ -1220,7 +1348,7 @@ fn cut_extent(e: &Element, out: &mut Extent, ends: XEnds, log_y: bool) -> bool {
                 out.ys.extend([tops[k], bases[k]]);
                 out.y_sticky.push(bases[k]);
                 if let Some(e) = err {
-                    push_errors(&mut out.ys, &tops, e, |i| i == k);
+                    push_errors(&mut out.y_errors, &tops, e, |i| i == k);
                 }
             }
             if base.is_none() {

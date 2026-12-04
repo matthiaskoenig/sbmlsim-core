@@ -189,7 +189,10 @@ class ChartAxis:
             on the axis in the order of their first use, which depends on
             the order the elements are added in, so give the categories for
             an order which is reproducible.
-        min: the lower end of the axis.
+        min: the lower end of the axis; `None` derives it from the values,
+            with a margin below the smallest, except on a linear y axis of
+            values which are not negative, which starts at 0 at the lowest
+            and cuts the error bars below 0 there (since 0.67.1).
         max: the upper end of the axis.
         reverse: whether the axis is reversed.
         grid: whether the plot draws grid lines of the axis.
