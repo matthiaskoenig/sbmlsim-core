@@ -39,7 +39,7 @@ use crate::changes::{self, Changes};
 use crate::events::{self, Events};
 use crate::model::ModelFns;
 use crate::segments::{self, Recorder, SegmentOutput};
-use crate::solver::{ConstraintWorkspace, Constraints, Difference, Integrator, Problem};
+use crate::solver::{Config, ConstraintWorkspace, Constraints, Difference, Integrator, Problem};
 mod readout;
 
 pub use readout::{ELASTICITY_STEP, Readout};
@@ -48,6 +48,93 @@ use crate::{
     EngineError, EventLimits, INIT_TIME, Scratch, check_description, check_settings, check_sizes,
     configure, initial, initial_values, jacobian_of, n_integrated, request, resolve_preinit,
 };
+
+/// Initializes successive instances of one model with different pre-initialization values.
+///
+/// Each call starts from the model defaults. The initializer retains the lookup tables and
+/// scratch arrays between calls and allocates no time integrator.
+pub struct Initializer {
+    model: Box<dyn ModelFns + Send>,
+    desc: Arc<ModelDescription>,
+    settings: IntegratorSettings,
+    metadata: changes::Metadata,
+    scratch: Scratch,
+}
+
+impl Initializer {
+    /// Validates the model and settings as for [`Stepper::new`]. The tolerances are used
+    /// when a model's algebraic rules require consistent initial states.
+    pub fn new(
+        model: Box<dyn ModelFns + Send>,
+        desc: impl Into<Arc<ModelDescription>>,
+        settings: IntegratorSettings,
+    ) -> Result<Self, EngineError> {
+        Self::prepare(model, desc.into(), settings).map(|(initializer, _)| initializer)
+    }
+
+    fn prepare(
+        model: Box<dyn ModelFns + Send>,
+        desc: Arc<ModelDescription>,
+        mut settings: IntegratorSettings,
+    ) -> Result<(Self, Option<Config>), EngineError> {
+        check_description(&desc)?;
+        check_sizes(&*model, &desc)?;
+        if desc.n_delays > 0 {
+            return Err(request(format!(
+                "model {} has delays, whose history a stepper does not keep",
+                desc.id
+            )));
+        }
+        check_settings(&settings, desc.states.len(), desc.n_algebraic > 0)?;
+        let config = configure(&desc, &mut settings, 0)?;
+        let metadata = changes::Metadata::new(&desc);
+        Ok((
+            Self {
+                model,
+                desc,
+                settings,
+                metadata,
+                scratch: Scratch::default(),
+            },
+            config,
+        ))
+    }
+
+    /// Returns the initial states and parameters in the order and units of [`Stepper::state`]
+    /// and [`Stepper::parameters`]. The slices borrow this initializer until its next use.
+    /// The changes have the same meaning as in [`Stepper::new`], including amount and
+    /// concentration overrides on species.
+    pub fn initialize(
+        &mut self,
+        changes: &[(String, f64)],
+    ) -> Result<(&[f64], &[f64]), EngineError> {
+        let preinit = resolve_preinit(&self.metadata, changes)?;
+        let model = &*self.model;
+        let mut initialize = || {
+            initial_values(model, &self.desc, &preinit, &mut self.scratch)?;
+            if self.desc.n_algebraic > 0 {
+                initial::consistent(
+                    model,
+                    &self.desc,
+                    &preinit,
+                    &mut self.scratch,
+                    &self.settings,
+                )?;
+            }
+            Ok(())
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut initialize))
+            .unwrap_or_else(|error| Err(EngineError::Internal(crate::panic_message(&*error))));
+        #[cfg(target_arch = "wasm32")]
+        let outcome = initialize();
+        model.check_error().and(outcome)?;
+        Ok((
+            &self.scratch.y,
+            &self.scratch.p[..self.desc.parameters.len()],
+        ))
+    }
+}
 
 /// The counters of the integrator of one [`Stepper::advance`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -151,40 +238,21 @@ impl Stepper {
         changes: &[(String, f64)],
         given: Arc<(IntegratorSettings, Vec<(String, f64)>)>,
     ) -> Result<Stepper, EngineError> {
-        check_description(&desc)?;
-        check_sizes(&*model, &desc)?;
-        if desc.n_delays > 0 {
-            return Err(request(format!(
-                "model {} has delays, whose history a stepper does not keep",
-                desc.id
-            )));
-        }
-        let dae = desc.n_algebraic > 0;
-        check_settings(&settings, desc.states.len(), dae)?;
-        let mut settings = settings;
-        let config = configure(&desc, &mut settings, 0)?;
-        let metadata = changes::Metadata::new(&desc);
-        let preinit = resolve_preinit(&metadata, changes)?;
+        let (mut initializer, config) = Initializer::prepare(model, desc, settings)?;
+        initializer.initialize(changes)?;
+        let Initializer {
+            model,
+            desc,
+            settings,
+            metadata,
+            scratch,
+        } = initializer;
         let no_changes = Changes::with_metadata(&metadata, &[], INIT_TIME, INIT_TIME)?;
-
-        let mut scratch = Scratch::default();
-        let mut initialize = || {
-            initial_values(&*model, &desc, &preinit, &mut scratch)?;
-            if dae {
-                initial::consistent(&*model, &desc, &preinit, &mut scratch, &settings)?;
-            }
-            Ok(())
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut initialize))
-            .unwrap_or_else(|error| Err(EngineError::Internal(crate::panic_message(&*error))));
-        #[cfg(target_arch = "wasm32")]
-        let outcome = initialize();
-        model.check_error().and(outcome)?;
-
         let solver = match config {
             None => Solver::None,
-            Some(config) if dae => Solver::Dae(Integrator::new(config)?, Box::default()),
+            Some(config) if desc.n_algebraic > 0 => {
+                Solver::Dae(Integrator::new(config)?, Box::default())
+            }
             Some(config) => Solver::Ode(Integrator::new(config)?),
         };
         let mut work = Vec::with_capacity(n_integrated(&desc));
