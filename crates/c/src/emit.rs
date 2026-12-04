@@ -219,6 +219,45 @@ pub(crate) fn math(qualifier: &str) -> String {
         .replace("HALF_PI", &number(HALF_PI))
 }
 
+/// The operators of [`MATH`] in `REAL` (see [`Flavour::Real`]), each function declared
+/// `qualifier`: every `double` a `REAL`, every literal cast to it, the quotient truncated through
+/// an `int` (no `<stdint.h>` under NVRTC), guarded on its own.
+pub(crate) fn math_real(qualifier: &str) -> String {
+    let real = Flavour::Real;
+    let code = MATH
+        .replace("SBMLSIM_C_MATH", "SBMLSIM_C_MATH_REAL")
+        .replace("(double)(int32_t)", "(double)(int)")
+        .replace("double", "REAL");
+    // the literals of the text: digits with a point, not part of an identifier
+    let mut wrapped = String::with_capacity(code.len());
+    let mut rest = code.as_str();
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let (before, from) = rest.split_at(start);
+        wrapped.push_str(before);
+        let end = from
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(from.len());
+        let token = &from[..end];
+        let in_identifier = before
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        if token.contains('.') && !in_identifier {
+            wrapped.push_str(&real.literal(token));
+        } else {
+            wrapped.push_str(token);
+        }
+        rest = &from[end..];
+    }
+    wrapped.push_str(rest);
+    wrapped
+        .replace("static inline", qualifier)
+        .replace("QUOTIENT_LOW", &real.literal(&number(QUOTIENT_LOW)))
+        .replace("QUOTIENT_HIGH", &real.literal(&number(QUOTIENT_HIGH)))
+        .replace("QUOTIENT_INVALID", &real.literal(&number(QUOTIENT_INVALID)))
+        .replace("HALF_PI", &real.literal(&number(HALF_PI)))
+}
+
 /// A double as a C literal of its bits: the shortest decimal which reads back as it (a
 /// negative one in parentheses), `NAN` and `INFINITY` of `<math.h>`.
 pub(crate) fn number(x: f64) -> String {
@@ -230,6 +269,34 @@ pub(crate) fn number(x: f64) -> String {
         format!("({x:e})")
     } else {
         format!("{x:e}")
+    }
+}
+
+/// The floating type of the arithmetic of a printed function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flavour {
+    /// `double`, every literal as [`number`] writes it: the C and the QFunction targets.
+    Double,
+    /// `REAL`, a macro of the source (`double` or `float`), every literal cast to it,
+    /// `((REAL)1e0)`, so a `float` build computes nothing in `double`: the CUDA target.
+    Real,
+}
+
+impl Flavour {
+    /// The floating type.
+    pub(crate) fn float(self) -> &'static str {
+        match self {
+            Flavour::Double => "double",
+            Flavour::Real => "REAL",
+        }
+    }
+
+    /// A literal of the C (`1.0`, `NAN`, a [`number`]) in the floating type.
+    pub(crate) fn literal(self, text: &str) -> String {
+        match self {
+            Flavour::Double => text.to_string(),
+            Flavour::Real => format!("((REAL){text})"),
+        }
     }
 }
 
@@ -264,6 +331,7 @@ pub(crate) struct Body {
     locals: u32,
     n_params: u32,
     access: Access,
+    flavour: Flavour,
 }
 
 impl Body {
@@ -277,7 +345,19 @@ impl Body {
             locals: 0,
             n_params,
             access,
+            flavour: Flavour::Double,
         }
+    }
+
+    /// The body in the floating type of `flavour` (a new body is [`Flavour::Double`]).
+    pub(crate) fn with_flavour(mut self, flavour: Flavour) -> Body {
+        self.flavour = flavour;
+        self
+    }
+
+    /// A number as a literal of the floating type.
+    fn number(&self, x: f64) -> String {
+        self.flavour.literal(&number(x))
     }
 
     /// The lines written.
@@ -353,7 +433,8 @@ impl Body {
     /// The value of a C expression in a new local.
     fn keep_text(&mut self, value: &str) -> String {
         let local = self.fresh("v");
-        self.line(&format!("const double {local} = {value};"));
+        let float = self.flavour.float();
+        self.line(&format!("const {float} {local} = {value};"));
         local
     }
 
@@ -411,11 +492,12 @@ impl Body {
             return self.hoist_value(e);
         }
         match e {
-            Expr::Number(x) => number(*x),
-            Expr::Bool(b) => if *b { "1.0" } else { "0.0" }.to_string(),
+            Expr::Number(x) => self.number(*x),
+            Expr::Bool(b) => self.flavour.literal(if *b { "1.0" } else { "0.0" }),
             Expr::Symbol(s) => self.read(*s),
             Expr::Apply { op, .. } if is_boolean(*op) => {
-                format!("((double){})", self.boolean(e, level + 1))
+                let float = self.flavour.float();
+                format!("(({float}){})", self.boolean(e, level + 1))
             }
             Expr::Apply { op, args } => self.apply(*op, args, level),
             Expr::Piecewise { pieces, otherwise } => {
@@ -429,7 +511,7 @@ impl Body {
                 }
                 match otherwise {
                     Some(o) => text.push_str(&self.value(o, level + 1)),
-                    None => text.push_str("NAN"),
+                    None => text.push_str(&self.flavour.literal("NAN")),
                 }
                 text.push(')');
                 text
@@ -443,7 +525,8 @@ impl Body {
         match e {
             Expr::Piecewise { pieces, otherwise } => {
                 let local = self.fresh("v");
-                self.line(&format!("double {local};"));
+                let float = self.flavour.float();
+                self.line(&format!("{float} {local};"));
                 self.open("do");
                 for (value, condition) in pieces {
                     let condition = self.boolean(condition, 0);
@@ -454,7 +537,10 @@ impl Body {
                 }
                 match otherwise {
                     Some(o) => self.store(&local, o),
-                    None => self.line(&format!("{local} = NAN;")),
+                    None => {
+                        let nan = self.flavour.literal("NAN");
+                        self.line(&format!("{local} = {nan};"));
+                    }
                 }
                 self.close(" while (0);");
                 local
@@ -498,7 +584,10 @@ impl Body {
                 }
                 _ => self.relation(*op, args, level),
             },
-            _ => format!("(fabs({}) > 0.0)", self.value(e, next)),
+            _ => {
+                let zero = self.flavour.literal("0.0");
+                format!("(fabs({}) > {zero})", self.value(e, next))
+            }
         }
     }
 
@@ -554,11 +643,11 @@ impl Body {
     /// An arithmetic operator or a function.
     fn apply(&mut self, op: Op, args: &[Expr], level: usize) -> String {
         let next = level + 1;
-        let one = number(1.0);
+        let one = self.number(1.0);
         match op {
             Op::Delay | Op::HistoryQuery => unreachable!("a model which reads its history"),
             Op::Plus | Op::Times => match args {
-                [] => number(if op == Op::Plus { 0.0 } else { 1.0 }),
+                [] => self.number(if op == Op::Plus { 0.0 } else { 1.0 }),
                 [a] => self.value(a, level),
                 _ => {
                     let join = if op == Op::Plus { " + " } else { " * " };
@@ -567,7 +656,7 @@ impl Body {
                 }
             },
             Op::Minus if args.len() == 1 => {
-                format!("({} - {})", number(0.0), self.value(&args[0], next))
+                format!("({} - {})", self.number(0.0), self.value(&args[0], next))
             }
             Op::Minus | Op::Divide => {
                 let a = self.value(&args[0], next);
@@ -581,7 +670,7 @@ impl Body {
                 format!("pow({a}, {b})")
             }
             Op::Root if args.len() == 1 => {
-                format!("pow({}, {})", self.value(&args[0], next), number(0.5))
+                format!("pow({}, {})", self.value(&args[0], next), self.number(0.5))
             }
             Op::Root => {
                 let x = self.value(&args[1], next);
@@ -593,7 +682,7 @@ impl Body {
             Op::Ceiling => self.call("ceil", &args[0], level),
             Op::Log if args.len() == 1 => {
                 let x = self.value(&args[0], next);
-                format!("(log({x}) / log({}))", number(10.0))
+                format!("(log({x}) / log({}))", self.number(10.0))
             }
             Op::Log => {
                 let x = self.value(&args[1], next);
@@ -639,11 +728,11 @@ impl Body {
             Op::Arcsech => self.call("sbmlsim_math_arcsech", &args[0], level),
             Op::Arccsch => self.call("sbmlsim_math_arccsch", &args[0], level),
             Op::XorSign => match args.split_first() {
-                None => number(-1.0),
+                None => self.number(-1.0),
                 Some((first, rest)) => self.fold("sbmlsim_math_xorsign", first, rest, level),
             },
             Op::Max | Op::Min => match args.split_first() {
-                None => number(if op == Op::Max {
+                None => self.number(if op == Op::Max {
                     f64::NEG_INFINITY
                 } else {
                     f64::INFINITY

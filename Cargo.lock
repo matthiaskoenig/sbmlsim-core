@@ -2608,6 +2608,7 @@ name = "sbmlsim-c"
 version = "0.68.0"
 dependencies = [
  "libloading",
+ "regex",
  "sbmlsim-abi",
  "sbmlsim-codegen",
  "sbmlsim-compiler",

@@ -23,6 +23,8 @@ sha2 = "0.10"
 thiserror.workspace = true
 
 [dev-dependencies]
+# the literals of the source of the CUDA target
+regex = "1"
 # the WebAssembly model, which the tests compare the native one with
 sbmlsim-compiler = { path = "../compiler" }
 sbmlsim-host = { path = "../host" }

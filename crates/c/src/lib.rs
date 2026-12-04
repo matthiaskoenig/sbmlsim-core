@@ -44,14 +44,21 @@
 //! [`SymbolicLu`] is the sparse LU of the Jacobian for the CUDA target (`sparse.rs`): the
 //! states in the order of [`min_degree_order`], the fill of the elimination, and the
 //! factorization and the solve as straight-line C over `REAL`.
+//!
+//! [`generate_cuda`] is the third target (`cuda.rs`): the model with the integrator Rodas3 as one
+//! CUDA C source over the floating type `REAL` (double or float), a kernel which advances any
+//! number of points by an interval each, one thread per point, with the sparse LU of
+//! [`SymbolicLu`]; the source compiles on the host as C++ too, a loop over the points.
 
 mod build;
+mod cuda;
 mod emit;
 mod model;
 mod qfunction;
 mod sparse;
 
 pub use build::{BuildOptions, FLAGS, Library};
+pub use cuda::{CudaSource, generate_cuda, generate_cuda_model};
 pub use emit::{CSource, MAX_NESTING, generate, generate_model, generate_with, symbol_prefix};
 pub use model::CModel;
 pub use qfunction::{
@@ -91,7 +98,8 @@ pub enum CError {
     #[error("{0}")]
     Model(String),
     /// An input of the harness of a QFunction ([`run_points`], [`apply_points`]) which does not
-    /// fit its model, or points which do not finish.
+    /// fit its model, points which do not finish, or a point parameter of the CUDA target
+    /// ([`generate_cuda`]) which is no parameter or constant compartment of its model.
     #[error("{0}")]
     Invalid(String),
 }
