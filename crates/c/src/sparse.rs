@@ -6,8 +6,10 @@
 //! pattern, and [`SymbolicLu::new`] takes the pattern in that order, `P A P^T`, the diagonal
 //! always present, and adds the fill of the elimination: the slots of `L` (below the diagonal,
 //! the unit diagonal not stored) and `U` (on and above it), numbered row by row with the columns
-//! ascending. Both follow the generator of the GPU spike of slidesim (`gen.py` of
-//! `spike-gpu-ode-2026-12-04`, `min_degree_order` and `symbolic_lu`) rule for rule.
+//! ascending. The order is the minimum degree ordering without its refinements (no
+//! supervariables, no approximate degrees): the exact degree of every state at every step, which
+//! is cheap at the sizes of a model (George and Liu, *The evolution of the minimum degree
+//! ordering algorithm*, SIAM Review 31, 1989).
 //!
 //! [`SymbolicLu::emit_factor`] and [`SymbolicLu::emit_solve`] write the factorization and the
 //! solve as C statements over an array `A` of the [`nnz`](SymbolicLu::nnz) slots and a vector

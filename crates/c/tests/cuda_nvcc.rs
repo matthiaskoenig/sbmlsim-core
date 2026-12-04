@@ -7,14 +7,16 @@
 //! 1e-5 in float, and a failing point leaves the others bit for bit as they are; NVRTC (`nvrtc.h`
 //! and `libnvrtc` next to nvcc, or under `SBMLSIM_NVRTC_DIR`) compiles the sources in float and
 //! in double without a warning, and its PTX of the cell model in float runs as the one of nvcc
-//! does, also as one program with the source of another model. A measurement (`time_per_interval_at_a_million_points`) gives the time per interval of
-//! 5 s of the cell model at 1e6 points in float.
+//! does, also as one program with the source of another model. A measurement
+//! (`time_per_interval_at_a_million_points`) gives the time per interval of 5 s of the cell
+//! model at 1e6 points in float.
 //!
 //! The PTX runs through `tests/cuda/run_points.cu` (built with nvcc against the driver API) and
 //! NVRTC compiles through `tests/cuda/nvrtc_compile.c` (built with the host C compiler, `$CC`
 //! else `cc`, against `libnvrtc`), every file of the tests in `CARGO_TARGET_TMPDIR`. Every test
-//! is ignored: they need nvcc (`SBMLSIM_NVCC`, its path) and a GPU of compute capability 8.9
-//! (the PTX is of `sm_89`, the RTX 4090):
+//! is ignored: they need nvcc (`SBMLSIM_NVCC`, its path) and a GPU of compute capability 8.9 or
+//! newer, which runs the PTX of `sm_89` (the RTX 4090); `SBMLSIM_CUDA_ARCH` (`sm_80`) makes the
+//! PTX of another compute capability, for an older GPU:
 //!
 //! ```text
 //! SBMLSIM_NVCC=/usr/local/cuda/bin/nvcc cargo test -p sbmlsim-c --test cuda_nvcc -- --ignored
@@ -34,16 +36,15 @@ use std::time::Instant;
 
 use common::{
     CELL_INTERVAL, CELL_INTERVALS, CELL_POINT_PARAMETERS, CudaPoints, Random, Real, cases,
-    cell_bounds, cell_model, cell_parameter_sets, cell_points, cell_steppers, cubic,
+    cell_bounds, cell_model, cell_parameter_sets, cell_points, cell_steppers, cubic, cuda_arch,
     cuda_host_library, driver_source, nvcc, nvrtc_driver, run, steppers, testdata,
 };
 use sbmlsim_c::{CudaSource, generate_cuda};
 
-/// The compute capability of the PTX, the one of the RTX 4090.
-const ARCH: &str = "89";
 /// The step attempts of a point per interval, as in the host tests.
 const MAX_STEPS: i32 = 100_000;
-/// The longest a compilation of a source to PTX may take (Review Focus 3 of the plan).
+/// The longest a compilation of a source to PTX may take (the models of the tests compile in
+/// about a second).
 const COMPILE_SECONDS: f64 = 120.0;
 
 /// The directory of the files of the tests.
@@ -84,13 +85,13 @@ fn file_name(name: &str) -> String {
         .collect()
 }
 
-/// The PTX of the source `file` compiled with nvcc as C++17 for `sm_89` with `REAL` defined as
-/// `real`, every warning an error.
+/// The PTX of the source `file` compiled with nvcc as C++17 for `sm_<cuda_arch>` with `REAL`
+/// defined as `real`, every warning an error.
 fn nvcc_ptx(file: &Path, real: &str) -> Ptx {
     let path = file.with_extension(format!("{real}.ptx"));
     let start = Instant::now();
     run(Command::new(nvcc())
-        .args(["-std=c++17", &format!("-arch=sm_{ARCH}"), "-ptx"])
+        .args(["-std=c++17", &format!("-arch=sm_{}", cuda_arch()), "-ptx"])
         .args(["-Werror", "all-warnings", &format!("-DREAL={real}")])
         .arg(file)
         .arg("-o")
@@ -196,7 +197,8 @@ fn f64_lines(ptx: &Path) -> usize {
         .count()
 }
 
-/// The sources compile with nvcc to PTX for `sm_89` within 120 s, in double and in float.
+/// The sources compile with nvcc to PTX for `sm_<cuda_arch>` within 120 s, in double and in
+/// float.
 #[test]
 #[ignore = "needs nvcc (SBMLSIM_NVCC) and a GPU, see the module"]
 fn sources_compile_with_nvcc() {
@@ -550,13 +552,13 @@ fn a_failing_point_does_not_touch_the_others_on_the_gpu() {
 }
 
 /// The PTX of the source `file` compiled with NVRTC through the driver `driver` as C++17 for
-/// `compute_89` with `REAL` defined as `real`, without a line of log (no warning).
+/// `compute_<cuda_arch>` with `REAL` defined as `real`, without a line of log (no warning).
 fn nvrtc_ptx(driver: &Path, file: &Path, real: &str) -> Ptx {
     let path = file.with_extension(format!("nvrtc.{real}.ptx"));
     let start = Instant::now();
     let (_, log) = run(Command::new(driver).arg(file).arg(&path).args([
         "-std=c++17".to_string(),
-        format!("--gpu-architecture=compute_{ARCH}"),
+        format!("--gpu-architecture=compute_{}", cuda_arch()),
         format!("-DREAL={real}"),
     ]));
     let seconds = start.elapsed().as_secs_f64();
@@ -661,9 +663,8 @@ fn measured_points(model: &Model, n: usize) -> CudaPoints<f32> {
 
 /// A measurement, not a test: the wall time per interval of the cell model (and of the models
 /// of `SBMLSIM_CUDA_SBML`) at 1e6 points in float at 1e-4 and 1e-7 over an hour of intervals of
-/// 5 s, the first interval, the mean of the intervals 2 to 12 and of the intervals 2 to 720 (the
-/// columns of the spike of slidesim, which measured 0.013 s and 0.0022 s for a model of 27
-/// states on an RTX 4090), and the step attempts per point and interval.
+/// 5 s, the first interval, the mean of the intervals 2 to 12 and of the intervals 2 to 720, and
+/// the step attempts per point and interval.
 #[test]
 #[ignore = "a measurement on a GPU, see the module"]
 fn time_per_interval_at_a_million_points() {

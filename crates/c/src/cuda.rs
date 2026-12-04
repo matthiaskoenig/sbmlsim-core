@@ -28,9 +28,10 @@
 //!   rejected step attempts, added;
 //! - on the host (neither `__CUDACC__` nor `__CUDACC_RTC__`), [`CudaSource::host_function`]
 //!   `<prefix>rodas3_host` of the same arguments, a loop over the points, and
-//!   `<prefix>rodas3_step_host(REAL t, REAL h, const REAL *y, const REAL *p, REAL *y_new,
-//!   REAL rtol, REAL atol)`, one step attempt of one point at the step `h`, which writes the
-//!   candidate and returns its scaled error (`1e30` where it is not finite).
+//!   [`CudaSource::step_host_function`] `<prefix>rodas3_step_host(REAL t, REAL h, const REAL *y,
+//!   const REAL *p, REAL *y_new, REAL rtol, REAL atol)`, one step attempt of one point at the
+//!   step `h`, which writes the candidate and returns its scaled error (`1e30` where it is not
+//!   finite).
 //!
 //! The parameters of a point are the `point_parameters` of the call, each a parameter or a
 //! constant compartment of the model, in that order; they stay inputs. Every other parameter
@@ -46,10 +47,12 @@
 //! C++17 under `-Wall -Wextra -Werror`, with `REAL` double and float.
 //!
 //! Refused ([`CError::Unsupported`], naming the feature): events, delays, algebraic rules, a
-//! model without states and a model without an analytic Jacobian. A point parameter which is no
-//! parameter or constant compartment of the model is a [`CError::Invalid`], and so is a parameter
-//! fixed at its initial value which reads a point parameter (the source would fix it at the
-//! value of the default of the point parameter).
+//! model without states, a model without an analytic Jacobian and a model whose rates depend on
+//! the time through an operator without a derivative. A point parameter which is no parameter
+//! or constant compartment of the model (a state, a species, or no symbol of the model), which
+//! an assignment rule assigns or which is listed twice is a [`CError::Invalid`], and so is a
+//! parameter fixed at its initial value which reads a point parameter (the source would fix it
+//! at the value of the default of the point parameter).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -86,7 +89,7 @@ const PRELUDE: &str = concat!(
 "#
 );
 
-/// The CUDA source of a model: its code, the names of its kernel and of its host function, the
+/// The CUDA source of a model: its code, the names of its kernel and of its host functions, the
 /// ids of the states and of the parameters of a point in the order of the arrays, the
 /// description of the model, and the sizes of its Jacobian and of its sparse LU.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,6 +100,8 @@ pub struct CudaSource {
     pub kernel: String,
     /// The name of the loop over the points of a host build: `<prefix>rodas3_host`.
     pub host_function: String,
+    /// The name of the step attempt of one point of a host build: `<prefix>rodas3_step_host`.
+    pub step_host_function: String,
     /// The states, in the order of the array `y`.
     pub state_ids: Vec<String>,
     /// The parameters of a point, in the order of the array `p`: the point parameters of the
@@ -116,8 +121,7 @@ pub struct CudaSource {
 /// ids) per point; refuses a model the CUDA target does not support ([`CError::Unsupported`]),
 /// a point parameter which is no parameter or constant compartment of the model, or a parameter
 /// fixed at an initial value which reads one ([`CError::Invalid`]), and a model the reader or
-/// the model representation refuses
-/// ([`CError::Model`]).
+/// the model representation refuses ([`CError::Model`]).
 pub fn generate_cuda(sbml: &str, point_parameters: &[String]) -> Result<CudaSource, CError> {
     generate_cuda_model(&emit::model_of(sbml, &[])?, point_parameters)
 }
@@ -284,6 +288,7 @@ pub fn generate_cuda_model(
             .replace("SBMLSIM_RODAS3_", &format!("{macros}_")),
     );
     let host_function = format!("{kernel}_host");
+    let step_host_function = format!("{kernel}_step_host");
     write!(
         code,
         r#"
@@ -303,7 +308,7 @@ extern "C" void {host_function}(long long n, REAL t0, REAL t1, REAL *y, const RE
 
 /* One step attempt of one point (y of the states, p of its parameters) at the step h: the
    candidate into y_new, its scaled error the result. */
-extern "C" REAL {kernel}_step_host(REAL t, REAL h, const REAL *y, const REAL *p, REAL *y_new, REAL rtol, REAL atol) {{
+extern "C" REAL {step_host_function}(REAL t, REAL h, const REAL *y, const REAL *p, REAL *y_new, REAL rtol, REAL atol) {{
     return {kernel}_point_step(t, h, y, p, y_new, rtol, atol);
 }}
 #endif
@@ -315,6 +320,7 @@ extern "C" REAL {kernel}_step_host(REAL t, REAL h, const REAL *y, const REAL *p,
         code,
         kernel,
         host_function,
+        step_host_function,
         state_ids: description.states.iter().map(|e| e.id.clone()).collect(),
         parameter_ids: point_parameters.to_vec(),
         jacobian_nnz: pattern.row_idx.len(),
@@ -325,7 +331,8 @@ extern "C" REAL {kernel}_step_host(REAL t, REAL h, const REAL *y, const REAL *p,
 
 /// The slot of every parameter of the model in the parameters of a point, `None` for one which
 /// is not per point; a point parameter which is no parameter or constant compartment of the
-/// model, or which is listed twice, is a [`CError::Invalid`].
+/// model (a state, a species, or no symbol of the model), which an assignment rule assigns, or
+/// which is listed twice, is a [`CError::Invalid`].
 fn point_slots(model: &Model, point_parameters: &[String]) -> Result<Vec<Option<u32>>, CError> {
     let mut slots = vec![None; model.parameters.len()];
     for (k, id) in point_parameters.iter().enumerate() {
@@ -335,11 +342,14 @@ fn point_slots(model: &Model, point_parameters: &[String]) -> Result<Vec<Option<
             Some(_) => return Err(invalid("is a state of the model")),
             None => return Err(invalid("is no parameter or compartment of the model")),
         };
-        if !matches!(
-            model.parameters[i].kind,
-            EntityKind::Parameter | EntityKind::Compartment
-        ) {
-            return Err(invalid("is no parameter or compartment of the model"));
+        match model.parameters[i].kind {
+            EntityKind::Parameter | EntityKind::Compartment => {}
+            EntityKind::Species { .. } => {
+                return Err(invalid(
+                    "is a species; the CUDA target takes parameters and compartments per point",
+                ));
+            }
+            _ => return Err(invalid("is no parameter or compartment of the model")),
         }
         if model
             .assignment_rules

@@ -7,7 +7,7 @@ publish = false
 # the license of sbmlsim-engine, whose `ModelFns` it implements
 license.workspace = true
 authors.workspace = true
-description = "The C target of sbmlsim-core: native model code for the engine"
+description = "The C, QFunction and CUDA targets of sbmlsim-core: native model code for the engine, a model with a Rosenbrock integrator as a libCEED QFunction, and a model with Rodas3 as a CUDA kernel"
 
 [dependencies]
 # the loader of the compiled library (dlopen, dlsym)

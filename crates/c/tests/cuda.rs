@@ -48,6 +48,10 @@ fn point_parameters_stay_inputs() {
     let prefix = symbol_prefix(&source.description.id);
     assert_eq!(source.kernel, format!("{prefix}rodas3"));
     assert_eq!(source.host_function, format!("{prefix}rodas3_host"));
+    assert_eq!(
+        source.step_host_function,
+        format!("{prefix}rodas3_step_host")
+    );
     assert_eq!(source.jacobian_nnz, 1);
     assert_eq!(source.lu_nnz, 1);
     assert!(source.description.n_constants > 0);
@@ -91,6 +95,25 @@ fn unknown_point_parameter_is_invalid() {
         generate_cuda(&decay(), &twice),
         Err(CError::Invalid(_))
     ));
+}
+
+/// A constant species listed as a point parameter is refused as a species: the CUDA target
+/// takes parameters and compartments per point.
+#[test]
+fn a_constant_species_is_no_point_parameter() {
+    let sbml = decay().replace(
+        "</listOfSpecies>",
+        r#"<species id="C" compartment="V" initialConcentration="3" hasOnlySubstanceUnits="false" boundaryCondition="true" constant="true"/></listOfSpecies>"#,
+    );
+    assert_eq!(generate_cuda(&sbml, &[]).unwrap().state_ids, ["S"]);
+    match generate_cuda(&sbml, &["C".to_string()]) {
+        Err(CError::Invalid(message)) => assert_eq!(
+            message,
+            "the point parameter `C` is a species; the CUDA target takes parameters and \
+             compartments per point"
+        ),
+        other => panic!("{:?}", other.map(|s| s.parameter_ids)),
+    }
 }
 
 /// The floating literals of `code` after its comments, each checked to be cast to `REAL`
@@ -232,6 +255,32 @@ fn refuses_a_model_without_states() {
     let constant = r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="m"><listOfParameters><parameter id="k" value="1" constant="true"/></listOfParameters></model></sbml>"#;
     let feature = refused(constant);
     assert!(feature.contains("without states"), "{feature}");
+}
+
+/// `x' = <rate>` from `x(0) = 1`.
+fn rate_of_x(rate: &str) -> String {
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="m"><listOfParameters><parameter id="x" value="1" constant="false"/></listOfParameters><listOfRules><rateRule variable="x"><math {MATH}>{rate}</math></rateRule></listOfRules></model></sbml>"#
+    )
+}
+
+/// A rate of an operator without a derivative (`factorial`) of a state has no analytic
+/// Jacobian; of the time, no derivative in the time: both refused, naming the operator.
+#[test]
+fn refuses_a_model_without_derivatives() {
+    let feature = refused(&rate_of_x("<apply><factorial/><ci>x</ci></apply>"));
+    assert!(
+        feature.contains("without an analytic Jacobian") && feature.contains("factorial"),
+        "{feature}"
+    );
+    let time = r#"<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">t</csymbol>"#;
+    let feature = refused(&rate_of_x(&format!(
+        "<apply><minus/><apply><factorial/>{time}</apply><ci>x</ci></apply>"
+    )));
+    assert!(
+        feature.contains("depend on the time") && feature.contains("Factorial"),
+        "{feature}"
+    );
 }
 
 /// Compiles `code` with the C++ compiler as C++17 into an object, optimized (so the warnings of
@@ -514,15 +563,15 @@ fn rodas3_matches_stepper_in_double() {
     assert!(worst < 2e-5, "{worst:e}");
 }
 
-/// The cell model in float at 1e-4 and 1e-7 against the stepper: within 1e-3 relative, as the
-/// float runs of the spike.
+/// The cell model in float at 1e-4 and 1e-7 against the stepper: within 1e-3 relative, the
+/// accuracy of a float run at these tolerances.
 #[test]
 fn rodas3_in_float_stays_within_1e_3() {
     let worst = cell_against_stepper::<f32>(1e-4, 1e-7);
     assert!(worst < 1e-3, "{worst:e}");
 }
 
-/// The largest error of the states after `steps` fixed steps of Rodas3 (`rodas3_step_host` of
+/// The largest error of the states after `steps` fixed steps of Rodas3 (`step_host_function` of
 /// `library`, the host build of `source`, the step accepted whatever its error) from `y0` at 0
 /// to `t1` against `exact`.
 fn fixed_steps_error(
@@ -579,26 +628,51 @@ fn order_three_on_an_autonomous_problem() {
     });
 }
 
-/// `linear` from `(1, 2)` to 1, `x = exp(-t)` and `y = (cos t + sin t) / 2 + 3/2 exp(-t)`: rates
-/// of the time, with the terms of the derivative in the time, order 3.
+/// `linear` with `cos t` through the assignment rule `g = cos(time)`, `y' = k (g - y)`: the same
+/// solution, the derivative of its rate in the time through the one of the rule.
+fn linear_through_a_rule() -> String {
+    let time = r#"<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">t</csymbol>"#;
+    let cos = format!("<apply><cos/>{time}</apply>");
+    let sbml = linear();
+    assert!(sbml.contains(&cos));
+    sbml.replace(&cos, "<ci>g</ci>")
+        .replace(
+            "</listOfParameters>",
+            r#"<parameter id="g" constant="false"/></listOfParameters>"#,
+        )
+        .replace(
+            "<listOfRules>",
+            &format!(r#"<listOfRules><assignmentRule variable="g"><math {MATH}>{cos}</math></assignmentRule>"#),
+        )
+}
+
+/// `linear` from `(1, 2)` to 1, `x = exp(-t)` and `y = (cos t + sin t) / 2 + 3/2 exp(-t)`, with
+/// `cos t` in the rate and through an assignment rule: rates of the time, with the terms of the
+/// derivative in the time, order 3.
 #[test]
 fn order_three_on_a_non_autonomous_problem() {
-    let source = generate_cuda(&linear(), &[]).unwrap();
-    assert_eq!(source.state_ids, ["x", "y"]);
-    let prefix = symbol_prefix(&source.description.id);
-    assert!(
-        source
-            .code
-            .contains(&format!("#define {prefix}RODAS3_DFDT"))
-    );
-    let library = cuda_host_library::<f64>(&source);
     let exact = [
         (-1.0f64).exp(),
         (1.0f64.cos() + 1.0f64.sin()) / 2.0 + 1.5 * (-1.0f64).exp(),
     ];
-    assert_order_three("linear", |steps| {
-        fixed_steps_error(&library, &source, &[], &[1.0, 2.0], 1.0, &exact, steps)
-    });
+    for (name, sbml) in [
+        ("linear", linear()),
+        ("linear through a rule", linear_through_a_rule()),
+    ] {
+        let source = generate_cuda(&sbml, &[]).unwrap();
+        assert_eq!(source.state_ids, ["x", "y"], "{name}");
+        let prefix = symbol_prefix(&source.description.id);
+        assert!(
+            source
+                .code
+                .contains(&format!("#define {prefix}RODAS3_DFDT")),
+            "{name}"
+        );
+        let library = cuda_host_library::<f64>(&source);
+        assert_order_three(name, |steps| {
+            fixed_steps_error(&library, &source, &[], &[1.0, 2.0], 1.0, &exact, steps)
+        });
+    }
 }
 
 /// `x' = -k x` from `x(0) = 1` (`x = exp(-k t)`, towards 0) and `z' = <rate>` of `x`, `z(0) =

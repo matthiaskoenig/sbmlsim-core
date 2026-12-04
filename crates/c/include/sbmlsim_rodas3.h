@@ -44,12 +44,13 @@
 
    One step attempt (sbmlsim_rodas3_step) gives the candidate and the root mean square of K_4
    scaled by atol + rtol max(|y|, |y_new|); an error which is not finite, or a candidate which
-   is not, is 1e30 and rejects the step hard. The step control is the one of the GPU spike of
-   slidesim (spike-gpu-ode-2026-12-04, rodas3.h): a step is accepted at an error of at most 1,
-   the next step is h times 0.9 / err^(1/3) bounded by 0.2 and 6 (by 0.2 and 1 right after a
-   rejection). A step which would pass t1 is shortened to end at t1; after it the next step is
-   at least the one before the shortening, so a short last step of an interval does not shrink
-   the first one of the next. A point without a step (h <= 0 or not finite) starts with the
+   is not, is 1e30 and rejects the step hard. The step control is the standard one of an
+   embedded pair of orders 3 and 2 (Hairer, Norsett and Wanner, Solving Ordinary Differential
+   Equations I, section II.4): a step is accepted at an error of at most 1, the next step is
+   h times 0.9 / err^(1/3) bounded by 0.2 and 6 (by 0.2 and 1 right after a rejection). A step
+   which would pass t1 is shortened to end at t1; after it the next step is at least the one
+   before the shortening, so a short last step of an interval does not shrink the first one of
+   the next. A point without a step (h <= 0 or not finite) starts with the
    estimate of Hairer and Wanner (HINIT, one explicit Euler step) for a method of order 3.
 
    A point integrates in the time tau from t0, from 0 to t1 - t0 (computed once), and the model
@@ -63,7 +64,7 @@
    accepted step and touches no other point.
 
    The points and every index of their arrays are 64-bit (long long): the arrays of a batch of
-   n points and N states hold n N values, which may pass 2^31; the state of a point is an int. */
+   n points and N states hold n N values, which may pass 2^31; the status of a point is an int. */
 
 /* The error of a step which is not finite: it rejects the step and divides it by 5. */
 #define SBMLSIM_RODAS3_HUGE ((REAL)1e30)

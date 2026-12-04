@@ -80,12 +80,22 @@ const ROSENBROCK: &str = include_str!("../include/sbmlsim_rosenbrock.h");
 
 /// `<math.h>` outside the JIT pass of libCEED; inside it (where libCEED's loader drops the
 /// include, and NVRTC and HIPRTC define no `INFINITY` and `NAN`) the two constants the math of
-/// the model writes, as the `float`s of their bits ([`emit::nvrtc_infinity_nan`]), each only
-/// where libCEED's preamble did not define it.
+/// the model writes, each only where libCEED's preamble did not define it: under NVRTC
+/// (`__CUDACC_RTC__`, which knows no builtins of GCC for them) as the `float`s of their bits
+/// ([`emit::nvrtc_infinity_nan`]), elsewhere (HIPRTC) as the builtins of GCC and Clang.
 const MATH_H: &str = concat!(
-    "#ifndef CEED_RUNNING_JIT_PASS\n#include <math.h>\n#else\n",
+    "#ifndef CEED_RUNNING_JIT_PASS\n#include <math.h>\n#elif defined(__CUDACC_RTC__)\n",
     emit::nvrtc_infinity_nan!(),
-    "#endif\n\n"
+    r#"#else
+#ifndef INFINITY
+#define INFINITY __builtin_huge_val()
+#endif
+#ifndef NAN
+#define NAN __builtin_nan("")
+#endif
+#endif
+
+"#
 );
 
 /// The include of libCEED's types, which [`QSource::host_code`] replaces.

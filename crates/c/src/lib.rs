@@ -1,5 +1,7 @@
-//! The C target of sbmlsim-core: the functions of a model as native code for the engine,
-//! without WebAssembly.
+//! The C, QFunction and CUDA targets of sbmlsim-core: the functions of a model as native code
+//! for the engine, without WebAssembly (the C target), a model with a Rosenbrock integrator as a
+//! libCEED QFunction (the QFunction target), and a model with the integrator Rodas3 as a CUDA
+//! kernel of one thread per point (the CUDA target).
 //!
 //! [`generate`] translates an SBML document into C (`emit.rs`): the functions of the contract
 //! `model/2` (`defaults`, `init`, `rhs`, `jac`, `roots`, `trigger`, `priority`, `delay`,
@@ -98,8 +100,11 @@ pub enum CError {
     #[error("{0}")]
     Model(String),
     /// An input of the harness of a QFunction ([`run_points`], [`apply_points`]) which does not
-    /// fit its model, points which do not finish, or a point parameter of the CUDA target
-    /// ([`generate_cuda`]) which is no parameter or constant compartment of its model.
+    /// fit its model, or points which do not finish; or a point parameter of the CUDA target
+    /// ([`generate_cuda`]) which is no parameter or constant compartment of its model (a state, a
+    /// species, or no symbol of the model), which is listed twice, or which an assignment rule
+    /// assigns, and a parameter not per point fixed at an initial value which reads a point
+    /// parameter.
     #[error("{0}")]
     Invalid(String),
 }

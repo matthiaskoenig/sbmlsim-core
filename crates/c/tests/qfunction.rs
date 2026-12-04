@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use common::{
     ALGEBRAIC_CASES, Accumulators, Case, EVENT_CASES, MATH, Random, blow_up, cases, cell_model,
-    cell_parameter_sets, cell_steppers, driven_against_steppers, driven_models, linear,
+    cell_parameter_sets, cell_steppers, cuda_arch, driven_against_steppers, driven_models, linear,
     nvrtc_driver, path_integral, run, testdata, uptake, with_event,
 };
 use sbmlsim_c::{
@@ -555,11 +555,17 @@ float __int_as_float(int);
 
 /// The source of a model as a JIT backend compiles it: C++17 (as NVRTC and HIPRTC read it)
 /// with `CEED_RUNNING_JIT_PASS`, the environment of [`JIT_PASS`] and no include of libCEED's
-/// types (which only repeats the definitions there). Skipped with a note without `c++`.
+/// types (which only repeats the definitions there), as NVRTC (`__CUDACC_RTC__`, the builtins of
+/// GCC for `INFINITY` and `NAN` poisoned: the source takes the `float`s of their bits) and as
+/// HIPRTC (without `__int_as_float`: the source takes the builtins). Skipped with a note
+/// without `c++`.
 #[test]
 fn sources_compile_in_the_jit_pass() {
     let compiler = std::env::var("CXX").unwrap_or_else(|_| "c++".to_string());
     let dir = tempfile::tempdir().unwrap();
+    let nvrtc = format!("{JIT_PASS}#pragma GCC poison __builtin_huge_val __builtin_nan\n");
+    let hiprtc = JIT_PASS.replace("float __int_as_float(int);\n", "");
+    assert_ne!(hiprtc, JIT_PASS);
     for (name, sbml) in [
         ("cell", cell_model()),
         ("linear", linear()),
@@ -567,34 +573,40 @@ fn sources_compile_in_the_jit_pass() {
     ] {
         let q = generate_qfunction(&sbml).unwrap();
         let code = q.code.replacen("#include <ceed/types.h>\n", "", 1);
-        let file = dir.path().join(format!("{name}.cpp"));
-        std::fs::write(&file, format!("{JIT_PASS}{code}")).unwrap();
-        let mut words = compiler.split_whitespace();
-        let output = match Command::new(words.next().unwrap())
-            .args(words)
-            .args([
-                "-x",
-                "c++",
-                "-std=c++17",
-                "-fsyntax-only",
-                "-nostdinc",
-                "-DCEED_RUNNING_JIT_PASS=1",
-            ])
-            .arg(&file)
-            .output()
-        {
-            Ok(output) => output,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("note: no C++ compiler `{compiler}`; the JIT pass is skipped");
-                return;
-            }
-            Err(e) => panic!("{compiler}: {e}"),
-        };
-        assert!(
-            output.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        for (jit, prelude, defines) in [
+            ("nvrtc", &nvrtc, &["-D__CUDACC_RTC__"][..]),
+            ("hiprtc", &hiprtc, &[][..]),
+        ] {
+            let file = dir.path().join(format!("{name}_{jit}.cpp"));
+            std::fs::write(&file, format!("{prelude}{code}")).unwrap();
+            let mut words = compiler.split_whitespace();
+            let output = match Command::new(words.next().unwrap())
+                .args(words)
+                .args([
+                    "-x",
+                    "c++",
+                    "-std=c++17",
+                    "-fsyntax-only",
+                    "-nostdinc",
+                    "-DCEED_RUNNING_JIT_PASS=1",
+                ])
+                .args(defines)
+                .arg(&file)
+                .output()
+            {
+                Ok(output) => output,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    eprintln!("note: no C++ compiler `{compiler}`; the JIT pass is skipped");
+                    return;
+                }
+                Err(e) => panic!("{compiler}: {e}"),
+            };
+            assert!(
+                output.status.success(),
+                "{name} as {jit}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
     }
 }
 
@@ -649,11 +661,11 @@ fn libceed_cuda_ref_kernel(q: &QSource, path: &Path) -> String {
 /// The sources of the cell model, of a model whose rates depend on the time (`linear`) and of
 /// the case 00898 (a rate of the time through assignment rules) compile with NVRTC as the CUDA
 /// backends of libCEED compile them ([`libceed_cuda_ref_kernel`], the options of
-/// `CeedJitGetOpts_Cuda` with the virtual architecture `compute_89` for the PTX of the driver
-/// in place of `sm_89`), with the headers of libCEED under `SBMLSIM_LIBCEED_INCLUDE`, and
-/// without a line of log (no warning). Ignored: it needs NVRTC ([`common::nvrtc_dirs`], next to
-/// `SBMLSIM_NVCC` or under `SBMLSIM_NVRTC_DIR`) and fails without NVRTC, libCEED's headers or
-/// the case:
+/// `CeedJitGetOpts_Cuda` with the virtual architecture `compute_<cuda_arch>` for the PTX of the
+/// driver in place of `sm_<cuda_arch>`, `compute_89` by default), with the headers of libCEED
+/// under `SBMLSIM_LIBCEED_INCLUDE`, and without a line of log (no warning). Ignored: it needs
+/// NVRTC ([`common::nvrtc_dirs`], next to `SBMLSIM_NVCC` or under `SBMLSIM_NVRTC_DIR`) and fails
+/// without NVRTC, libCEED's headers or the case:
 ///
 /// ```text
 /// SBMLSIM_NVCC=/usr/bin/nvcc SBMLSIM_LIBCEED_INCLUDE=<libCEED>/include \
@@ -695,7 +707,7 @@ fn sources_compile_with_nvrtc_in_libceeds_jit() {
             .arg(kernel.with_extension("ptx"))
             .args([
                 "-default-device",
-                "-arch=compute_89",
+                &format!("-arch=compute_{}", cuda_arch()),
                 "-Dint32_t=int",
                 "-DCEED_RUNNING_JIT_PASS=1",
             ])

@@ -481,7 +481,8 @@ pub fn cell_steppers(sets: &[Vec<(String, f64)>]) -> Vec<sbmlsim_engine::Stepper
 pub const CELL_POINT_PARAMETERS: [&str; 3] = ["pattern", "protein_ext", "position"];
 
 /// The intervals of the runs of the cell model of the CUDA target: one hour in intervals of 5 s
-/// (its time is in minutes), as the GPU spike of slidesim ran it.
+/// (its time is in minutes), the intervals of a simulation of tissue which couples the cells to
+/// transport every 5 s.
 pub const CELL_INTERVALS: usize = 720;
 pub const CELL_INTERVAL: f64 = 5.0 / 60.0;
 
@@ -701,18 +702,31 @@ pub fn cuda_step<R: Real>(
 ) -> (Vec<R>, R) {
     assert_eq!(y.len(), source.state_ids.len());
     assert_eq!(p.len(), source.parameter_ids.len());
-    let name = format!(
-        "{}rodas3_step_host",
-        sbmlsim_c::symbol_prefix(&source.description.id)
-    );
     let mut y_new = vec![R::default(); y.len()];
     // SAFETY: the signature the source writes for the step attempt with `REAL` `R`, `y` and
     // `y_new` of the states, `p` of the parameters of a point
     let error = unsafe {
-        let step: Rodas3StepHost<R> = library.symbol(&name).unwrap();
+        let step: Rodas3StepHost<R> = library.symbol(&source.step_host_function).unwrap();
         step(t, h, y.as_ptr(), p.as_ptr(), y_new.as_mut_ptr(), rtol, atol)
     };
     (y_new, error)
+}
+
+/// The compute capability of the PTX of the tests on a GPU, its digits: `SBMLSIM_CUDA_ARCH`
+/// (`sm_<digits>`), else `sm_89` (the RTX 4090). The driver compiles a PTX of `sm_89` for any GPU
+/// of compute capability 8.9 or newer; a GPU older than the PTX fails at its load.
+///
+/// # Panics
+///
+/// For a value which is not `sm_` and the digits.
+pub fn cuda_arch() -> String {
+    let arch = std::env::var("SBMLSIM_CUDA_ARCH").unwrap_or_else(|_| "sm_89".to_string());
+    match arch.strip_prefix("sm_") {
+        Some(digits) if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_alphanumeric()) => {
+            digits.to_string()
+        }
+        _ => panic!("SBMLSIM_CUDA_ARCH is `{arch}`, not `sm_` and the compute capability (sm_89)"),
+    }
 }
 
 /// nvcc, `$SBMLSIM_NVCC`: the tests on a GPU (ignored by default) fail without it.
