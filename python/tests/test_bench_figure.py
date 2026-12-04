@@ -109,4 +109,10 @@ def test_the_hosts_take_the_engine_colours_of_sbmlsim_compare() -> None:
         assert (
             bench.COLORS[mode]["roadrunner"] == bench.ENGINE_COLORS["roadrunner"][mode]
         )
-    assert set(bench.ENGINE_COLORS) == {"core", "roadrunner", "copasi", "amici", "opencor"}
+    assert set(bench.ENGINE_COLORS) == {
+        "core",
+        "roadrunner",
+        "copasi",
+        "amici",
+        "opencor",
+    }
