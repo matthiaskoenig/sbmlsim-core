@@ -52,8 +52,13 @@
    the first one of the next. A point without a step (h <= 0 or not finite) starts with the
    estimate of Hairer and Wanner (HINIT, one explicit Euler step) for a method of order 3.
 
+   A point integrates in the time tau from t0, from 0 to t1 - t0 (computed once), and the model
+   reads the time t0 + tau: far from 0 a step stays far larger than the rounding of tau (a float
+   at t0 = 86400, a day in seconds, has an ulp of 7.8e-3), only the time the model reads is
+   rounded to REAL.
+
    The integration of a point ends with a status: 0 at t1; 1 where its next step (not the last
-   one of the interval) is below h_min = 1e-10 (t1 - t0) or no longer advances t; 2 where it
+   one of the interval) is below h_min = 1e-10 (t1 - t0) or no longer advances tau; 2 where it
    made max_steps step attempts in the call. A point which fails keeps the state of its last
    accepted step and touches no other point.
 
@@ -63,12 +68,14 @@
 /* The error of a step which is not finite: it rejects the step and divides it by 5. */
 #define SBMLSIM_RODAS3_HUGE ((REAL)1e30)
 
-/* One step attempt of Rodas3 from (t, y) with the step h: the candidate into y_new and the
-   scaled error of K_4, SBMLSIM_RODAS3_HUGE where it or the candidate is not finite. p holds the
-   parameters of the point and the constants. */
-SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_step(REAL t, REAL h, const REAL *y, const REAL *p, REAL *y_new, REAL rtol,
-                                         REAL atol) {
+/* One step attempt of Rodas3 from (t0 + tau, y) with the step h: the candidate into y_new and
+   the scaled error of K_4, SBMLSIM_RODAS3_HUGE where it or the candidate is not finite. p holds
+   the parameters of the point and the constants. The model reads the time t0 + tau and, at
+   stages 3 and 4, t0 + (tau + h). */
+SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_step(REAL t0, REAL tau, REAL h, const REAL *y, const REAL *p, REAL *y_new,
+                                         REAL rtol, REAL atol) {
   enum { N = SBMLSIM_RODAS3_N };
+  const REAL t = t0 + tau, t_next = t0 + (tau + h);
   const REAL ros_gamma = ((REAL)0.5);
   const REAL c21 = ((REAL)4.0), c31 = ((REAL)1.0), c32 = ((REAL)(-1.0)), c41 = ((REAL)1.0), c42 = ((REAL)(-1.0)),
              c43 = ((REAL)(-2.6666666666666665));
@@ -103,12 +110,12 @@ SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_step(REAL t, REAL h, const REAL *y, const RE
   SBMLSIM_RODAS3_LU_SOLVE(a, k2);
   /* stage 3, at (t + h, y + 2 K_1) */
   for (int k = 0; k < N; k++) y_new[k] = y[k] + ((REAL)2.0) * k1[k];
-  SBMLSIM_RODAS3_RHS(t + h, y_new, p, k3);
+  SBMLSIM_RODAS3_RHS(t_next, y_new, p, k3);
   for (int k = 0; k < N; k++) k3[k] += hc31 * k1[k] + hc32 * k2[k];
   SBMLSIM_RODAS3_LU_SOLVE(a, k3);
   /* stage 4, at (t + h, y + 2 K_1 + K_3) */
   for (int k = 0; k < N; k++) y_new[k] = y[k] + ((REAL)2.0) * k1[k] + k3[k];
-  SBMLSIM_RODAS3_RHS(t + h, y_new, p, k4);
+  SBMLSIM_RODAS3_RHS(t_next, y_new, p, k4);
   for (int k = 0; k < N; k++) k4[k] += hc41 * k1[k] + hc42 * k2[k] + hc43 * k3[k];
   SBMLSIM_RODAS3_LU_SOLVE(a, k4);
   /* the solution, the argument of stage 4 plus K_4, and the error K_4 */
@@ -160,36 +167,38 @@ SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_first_step(REAL t, REAL rest, const REAL *y,
 
 /* Integrates y from t0 to t1 with the step *h to start with (an estimate where it is not
    positive and finite), see the top of the file: the status; *h becomes the step the next
-   interval starts with, the accepted and rejected step attempts are added. */
+   interval starts with, the accepted and rejected step attempts are added. The integration runs
+   in the time tau from t0, from 0 to span = t1 - t0. */
 SBMLSIM_CUDA_FN int sbmlsim_rodas3_integrate(REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h_io, REAL rtol,
                                              REAL atol, int max_steps, int *accepted, int *rejected) {
   enum { N = SBMLSIM_RODAS3_N };
   if (!(t1 > t0)) return 0;
-  const REAL h_min = ((REAL)1e-10) * (t1 - t0);
+  const REAL span  = t1 - t0;
+  const REAL h_min = ((REAL)1e-10) * span;
   REAL       y_new[N];
-  REAL       t = t0, h = *h_io;
-  if (!(h > ((REAL)0.0)) || !isfinite(h)) h = sbmlsim_rodas3_first_step(t, t1 - t, y, p, rtol, atol);
+  REAL       tau = ((REAL)0.0), h = *h_io;
+  if (!(h > ((REAL)0.0)) || !isfinite(h)) h = sbmlsim_rodas3_first_step(t0, span, y, p, rtol, atol);
   int status = 0, attempts = 0, rejected_last = 0;
-  while (t < t1) {
+  while (tau < span) {
     if (attempts >= max_steps) {
       status = 2;
       break;
     }
     /* the step before it is shortened to t1 */
     const REAL proposal = h;
-    const int  last     = !(t + h < t1);
-    if (last) h = t1 - t;
-    if (!last && (h < h_min || !(t + h > t))) {
+    const int  last     = !(tau + h < span);
+    if (last) h = span - tau;
+    if (!last && (h < h_min || !(tau + h > tau))) {
       status = 1;
       break;
     }
     attempts++;
-    const REAL err = sbmlsim_rodas3_step(t, h, y, p, y_new, rtol, atol);
+    const REAL err = sbmlsim_rodas3_step(t0, tau, h, y, p, y_new, rtol, atol);
     REAL       fac = ((REAL)0.9) / pow(fmax(err, ((REAL)1e-10)), ((REAL)0.3333333333333333));
     fac            = fmin(rejected_last ? ((REAL)1.0) : ((REAL)6.0), fmax(((REAL)0.2), fac));
     if (err <= ((REAL)1.0)) {
       for (int k = 0; k < N; k++) y[k] = y_new[k];
-      t = last ? t1 : t + h;
+      tau = last ? span : tau + h;
       (*accepted)++;
       rejected_last = 0;
       h             = h * fac;
@@ -235,5 +244,5 @@ SBMLSIM_CUDA_FN REAL sbmlsim_rodas3_point_step(REAL t, REAL h, const REAL *y, co
                                                REAL atol) {
   REAL m[SBMLSIM_RODAS3_N_MEMORY];
   sbmlsim_rodas3_memory(p, 0, 1, m);
-  return sbmlsim_rodas3_step(t, h, y, m, y_new, rtol, atol);
+  return sbmlsim_rodas3_step(t, ((REAL)0.0), h, y, m, y_new, rtol, atol);
 }

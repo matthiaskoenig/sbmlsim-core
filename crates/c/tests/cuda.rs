@@ -660,6 +660,96 @@ fn a_nan_stage_is_rejected_not_accepted() {
     }
 }
 
+/// The rate constant `k` of [`forced`].
+const FORCED_K: f64 = 1000.0;
+/// The frequency `w` of the forcing of [`forced`].
+const FORCED_W: f64 = 0.01;
+
+/// `x' = k (cos(w t) - x)` with `k = 1000` and `w = 0.01`, `x(0) = 2`: a stiff transient towards
+/// a slow forcing of the time.
+fn forced() -> String {
+    let time = r#"<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">t</csymbol>"#;
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="forced"><listOfParameters><parameter id="k" value="{FORCED_K}" constant="true"/><parameter id="w" value="{FORCED_W}" constant="true"/><parameter id="x" value="2" constant="false"/></listOfParameters><listOfRules><rateRule variable="x"><math {MATH}><apply><times/><ci>k</ci><apply><minus/><apply><cos/><apply><times/><ci>w</ci>{time}</apply></apply><ci>x</ci></apply></apply></math></rateRule></listOfRules></model></sbml>"#
+    )
+}
+
+/// `x` of [`forced`] at `t` from `x0` at `t0`: the forced solution
+/// `(k^2 cos(w t) + k w sin(w t)) / (k^2 + w^2)` and the transient from `x0` to it.
+fn forced_exact(x0: f64, t0: f64, t: f64) -> f64 {
+    let (k, w) = (FORCED_K, FORCED_W);
+    let forced = |t: f64| (k * k * (w * t).cos() + k * w * (w * t).sin()) / (k * k + w * w);
+    forced(t) + (x0 - forced(t0)) * (-k * (t - t0)).exp()
+}
+
+/// The points of `source` of the states `y0` and the parameters `p`, one point, integrated
+/// from `t0` to `t1` in `R` (the host build) from the estimate of the first step.
+fn one_point<R: Real>(
+    source: &CudaSource,
+    y0: &[f64],
+    p: &[f64],
+    bounds: (f64, f64),
+    tolerances: (f64, f64),
+) -> CudaPoints<R> {
+    let library = cuda_host_library::<R>(source);
+    let mut points = CudaPoints::<R>::new(source, y0, p);
+    points.advance(&library, source, bounds, tolerances, 100_000);
+    points
+}
+
+/// A day into a run (`t0` = 86400 s, where one ulp of a float is 7.8e-3 s), an interval of 5 s
+/// whose stiff transient needs steps of 1e-5 s: the integrator runs in the time from `t0`, so in
+/// float every point ends at status 0 within 1e-3 (relative to `max(|y|, atol / rtol)`) of the
+/// run in double, which is within 1e-6 of the closed form. `towards_zero` of `z' = x` is
+/// autonomous (`x = exp(-k (t - t0))`, `z = (1 - x) / k`), `forced` reads the time, at `t0` plus
+/// the time from it.
+#[test]
+fn float_integrates_a_day_into_a_run() {
+    let (t0, t1) = (86400.0f64, 86405.0);
+    let k = 1000.0;
+    let decayed = (-k * (t1 - t0)).exp();
+    let cases = [
+        (
+            "towards_zero",
+            generate_cuda(&towards_zero("<ci>x</ci>"), &["k".to_string()]).unwrap(),
+            vec![1.0, 0.0],
+            vec![k],
+            vec![decayed, (1.0 - decayed) / k],
+        ),
+        (
+            "forced",
+            generate_cuda(&forced(), &[]).unwrap(),
+            vec![2.0],
+            vec![],
+            vec![forced_exact(2.0, t0, t1)],
+        ),
+    ];
+    for (name, source, y0, p, exact) in &cases {
+        let double = one_point::<f64>(source, y0, p, (t0, t1), (1e-8, 1e-12));
+        assert_eq!(double.status, [0], "{name} in double");
+        for (a, b) in double.state(0).iter().zip(exact) {
+            assert!(
+                (a - b).abs() <= 1e-6 * b.abs().max(1e-4),
+                "{name} in double: {a} against {b}"
+            );
+        }
+        let (rtol, atol) = (1e-4, 1e-7);
+        let float = one_point::<f32>(source, y0, p, (t0, t1), (rtol, atol));
+        eprintln!(
+            "{name}: float {:?}, double {:?}, steps {:?} and {:?}",
+            float.state(0),
+            double.state(0),
+            float.steps,
+            double.steps
+        );
+        assert_eq!(float.status, [0], "{name} in float");
+        for (a, b) in float.state(0).iter().zip(double.state(0)) {
+            let error = (a - b).abs() / b.abs().max(atol / rtol);
+            assert!(error < 1e-3, "{name} in float: {a} against {b}");
+        }
+    }
+}
+
 /// A point whose integration fails (`cubic` with `a = 5` grows without bound at 0.1) ends at
 /// status 1 where its step falls below the smallest (a budget of 10000 attempts) and at status 2
 /// where it runs out of attempts first (a budget of 100, which the other points stay within),
