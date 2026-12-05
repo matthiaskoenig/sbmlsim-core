@@ -101,7 +101,7 @@ use std::sync::Arc;
 
 pub use roots::STILL_ROOTS;
 pub use solver::{KLU_THRESHOLD, MAX_ROOT_EVALUATIONS};
-pub use stepper::{ELASTICITY_STEP, Readout, StepStats, Stepper};
+pub use stepper::{ELASTICITY_STEP, Initializer, Readout, StepStats, Stepper};
 
 /// The most `f64` values a result may hold (rows times columns, 1 GiB).
 ///

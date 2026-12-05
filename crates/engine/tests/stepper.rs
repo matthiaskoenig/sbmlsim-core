@@ -22,7 +22,7 @@ use sbmlsim_abi::{
 use sbmlsim_c::{CModel, Library, generate};
 use sbmlsim_compiler::{CompileOptions, CompiledModel, compile};
 use sbmlsim_engine::model::{EventModel, Fun, Target as TestTarget, TestEvent};
-use sbmlsim_engine::{EngineError, Stepper};
+use sbmlsim_engine::{EngineError, Initializer, Stepper};
 use sbmlsim_host::Runtime;
 
 fn runtime() -> &'static Runtime {
@@ -337,6 +337,150 @@ fn parameters_after_initialization() {
     assert_eq!(stepper.parameters().len(), n);
     assert_eq!(stepper.parameters()[k], 3.0);
     assert_eq!(stepper.parameters()[k2], 6.0);
+}
+
+#[test]
+fn initializer_reuses_buffers_across_distinct_cells() {
+    // Vb sets the blood volume by initial assignment. X's initial amount sets its
+    // driven path concentration, and the optimizer hoists the k * blood product.
+    let source = sbmlsim_c::generate_with(&common::uptake(), &["X".to_string()]).unwrap();
+    let model = CModel::new(Library::build(&source.code).unwrap(), &source.description).unwrap();
+    let desc = std::sync::Arc::new(source.description);
+    assert!(desc.n_constants > 0);
+    let path = desc
+        .parameters
+        .iter()
+        .position(|p| p.id == "X__value")
+        .unwrap();
+    let state_c = desc.states.iter().position(|s| s.id == "C").unwrap();
+    let mut initializer =
+        Initializer::new(Box::new(model.clone()), desc.clone(), settings()).unwrap();
+    // Changing the volume of C checks that its concentration override uses the initialized volume.
+    let changes = |vb, volume, concentration| {
+        vec![
+            ("[C]".to_string(), concentration),
+            ("Vb".to_string(), vb),
+            ("cell".to_string(), volume),
+        ]
+    };
+    let a = changes(0.5, 2.0, 0.75);
+    let b = changes(2.0, 0.25, 3.0);
+    for values in [&a, &b, &a] {
+        let fresh =
+            Stepper::new(Box::new(model.clone()), desc.clone(), settings(), values).unwrap();
+        let (states, parameters) = initializer.initialize(values).unwrap();
+        assert_eq!(bits(states), bits(fresh.state()));
+        assert_eq!(bits(parameters), bits(fresh.parameters()));
+        assert_eq!(parameters.len(), desc.parameters.len());
+        assert_eq!(parameters[path], 0.3 / values[1].1);
+        assert_eq!(states[state_c], values[0].1 * values[2].1);
+    }
+    let invalid = [("missing".to_string(), 1.0)];
+    let error = initializer.initialize(&invalid).unwrap_err();
+    let fresh_error = Stepper::new(Box::new(model.clone()), desc.clone(), settings(), &invalid)
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), fresh_error.to_string());
+    let defaults = Stepper::new(Box::new(model), desc, settings(), &[]).unwrap();
+    let (states, parameters) = initializer.initialize(&[]).unwrap();
+    assert_eq!(bits(states), bits(defaults.state()));
+    assert_eq!(bits(parameters), bits(defaults.parameters()));
+}
+
+#[test]
+fn initializer_recomputes_consistent_algebraic_states() {
+    let (model, desc) = native(&dae_model());
+    let desc = std::sync::Arc::new(desc);
+    let z = desc.states.iter().position(|s| s.id == "z").unwrap();
+    let mut initializer =
+        Initializer::new(Box::new(model.clone()), desc.clone(), settings()).unwrap();
+    for x in [2.0, 4.0, 2.0] {
+        let changes = [("x".into(), x)];
+        let fresh =
+            Stepper::new(Box::new(model.clone()), desc.clone(), settings(), &changes).unwrap();
+        let (states, parameters) = initializer.initialize(&changes).unwrap();
+        assert_eq!(bits(states), bits(fresh.state()));
+        assert_eq!(bits(parameters), bits(fresh.parameters()));
+        assert!((states[z] - 0.5 * x * x).abs() < 1e-10);
+    }
+}
+
+/// Serial startup of 216,000 SPT liver cells, with the two species driven and 50
+/// zonation values. Set `SBMLSIM_SPT_MODEL` to benchmark another copy of this model.
+#[test]
+#[ignore = "a measurement, not a test"]
+fn report_initializer_timing() {
+    let sbml = std::env::var_os("SBMLSIM_SPT_MODEL")
+        .map_or_else(cell_model, |path| std::fs::read_to_string(path).unwrap());
+    let source = sbmlsim_c::generate_with(&sbml, &["S_ext".into(), "P_ext".into()]).unwrap();
+    let model = CModel::new(Library::build(&source.code).unwrap(), &source.description).unwrap();
+    let desc = std::sync::Arc::new(source.description);
+    let sets: Vec<_> = (0..50)
+        .map(|i| {
+            let zone = f64::from(i) / 49.0;
+            vec![
+                ("pattern".to_string(), 7.0),
+                ("position".into(), zone),
+                ("protein_ext".into(), 0.1 + 0.9 * zone),
+                ("Vext".into(), 0.15),
+                ("Vli".into(), 0.85),
+            ]
+        })
+        .collect();
+    let expected: Vec<_> = sets
+        .iter()
+        .map(|changes| {
+            let fresh =
+                Stepper::new(Box::new(model.clone()), desc.clone(), settings(), changes).unwrap();
+            (bits(fresh.state()), bits(fresh.parameters()))
+        })
+        .collect();
+    let n = 216_000;
+    let mut states = vec![0.0; n * desc.states.len()];
+    let mut parameters = vec![0.0; n * desc.parameters.len()];
+    // Touch both buffers before timing so both runs overwrite resident output storage.
+    states.fill(f64::NAN);
+    parameters.fill(f64::NAN);
+    for reuse in [false, true] {
+        let start = Instant::now();
+        let mut initializer = reuse
+            .then(|| Initializer::new(Box::new(model.clone()), desc.clone(), settings()).unwrap());
+        for ((changes, dst_y), dst_p) in sets
+            .iter()
+            .cycle()
+            .zip(states.chunks_exact_mut(desc.states.len()))
+            .zip(parameters.chunks_exact_mut(desc.parameters.len()))
+        {
+            let fresh;
+            let (y, p) = match &mut initializer {
+                Some(initializer) => initializer.initialize(changes).unwrap(),
+                None => {
+                    fresh =
+                        Stepper::new(Box::new(model.clone()), desc.clone(), settings(), changes)
+                            .unwrap();
+                    (fresh.state(), fresh.parameters())
+                }
+            };
+            dst_y.copy_from_slice(y);
+            dst_p.copy_from_slice(p);
+        }
+        let seconds = start.elapsed().as_secs_f64();
+        // Check every output after timing, including the initialized drive paths.
+        for ((y, p), (expected_y, expected_p)) in states
+            .chunks_exact(desc.states.len())
+            .zip(parameters.chunks_exact(desc.parameters.len()))
+            .zip(expected.iter().cycle())
+        {
+            assert!(y.iter().map(|v| v.to_bits()).eq(expected_y.iter().copied()));
+            assert!(p.iter().map(|v| v.to_bits()).eq(expected_p.iter().copied()));
+        }
+        let path = if reuse {
+            "initializer"
+        } else {
+            "fresh steppers"
+        };
+        eprintln!("{n} cells, {path}: {seconds:.3} s");
+    }
 }
 
 #[test]
