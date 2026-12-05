@@ -975,6 +975,11 @@ impl Outputs<'_> {
         }
         let first = events.execute_at(t, &mut y[..m], p, Probe::Exact)?;
         self.write(t, y, p, false, recorder)?;
+        // A piecewise root can bring an event-free model here. The exact round synchronized
+        // its assignment rules, and an ordinary output only reads the model.
+        if events.n_events() == 0 && recorder.sensitivities.is_none() {
+            return Ok(first);
+        }
         let second = events.execute_at(t, &mut y[..m], p, Probe::After)?;
         Ok(first || second)
     }
