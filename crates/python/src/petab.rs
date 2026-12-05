@@ -18,7 +18,7 @@ use sbmlsim_petab::{
 };
 
 use crate::errors::{CompileError, SbmlsimCoreError, UnsupportedError};
-use crate::runtime::Runtime;
+use crate::runtime::{BackendRuntime, Runtime};
 
 fn petab_error(error: PetabError) -> PyErr {
     match error {
@@ -102,11 +102,14 @@ impl PetabProblemPy {
     fn of(
         problem: &PetabProblem,
         options: &Options,
-        runtime: Option<&sbmlsim_host::Runtime>,
+        runtime: Option<&BackendRuntime>,
     ) -> PyResult<Self> {
         let plan = Plan::new(problem, options).map_err(petab_error)?;
         let executor = match runtime {
-            Some(runtime) => Executor::with_runtime(plan, runtime),
+            Some(BackendRuntime::Wasmtime(runtime)) => Executor::with_runtime(plan, runtime),
+            Some(BackendRuntime::NativeC(runtime)) => {
+                Executor::with_native_c_runtime(plan, runtime)
+            }
             None => Executor::new(plan),
         }
         .map_err(petab_error)?;
@@ -144,6 +147,22 @@ fn evaluation_dict<'py>(
 
 #[pymethods]
 impl PetabProblemPy {
+    /// Execution backend and native-C artifact metadata for each edited PEtab model.
+    #[getter]
+    fn model_provenance<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let out = PyDict::new(py);
+        for (planned, loaded) in self.plan().models.iter().zip(self.executor.loaded_models()) {
+            let item = PyDict::new(py);
+            item.set_item("backend", loaded.backend())?;
+            item.set_item(
+                "native_c",
+                pythonize::pythonize(py, &loaded.native_c_provenance())?,
+            )?;
+            out.set_item(&planned.id, item)?;
+        }
+        Ok(out)
+    }
+
     /// Reads a problem from its YAML file, with the files it names next to it.
     ///
     /// `relative_tolerance` and `absolute_tolerance` are the ones of the integrator (the ones

@@ -185,10 +185,23 @@ def _text(document: Mapping[str, Any] | str) -> str:
     return request_text(document)
 
 
+def _inputs_for(
+    models: Mapping[str, ModelOf], runtime: Runtime | None
+) -> Mapping[str, ModelOf]:
+    """Supply native descriptions for raw SBML when planning with a C runtime."""
+    if runtime is None or runtime.backend != "native-c":
+        return models
+    return {
+        key: (value, runtime.load_sbml(value)) if isinstance(value, str) else value
+        for key, value in models.items()
+    }
+
+
 def build(
     document: Mapping[str, Any] | str,
     models: Mapping[str, ModelOf],
     *,
+    runtime: Runtime | None = None,
     fit: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The requests `fit/1` of a document `fitproblem/1` (a mapping or its JSON text).
@@ -215,7 +228,9 @@ def build(
     `FitProblemError` for a document which cannot be planned.
     """
     options = None if fit is None else json.dumps(_texts(dict(fit)), allow_nan=False)
-    built = fitproblem_build(_text(document), dict(models), options)
+    built = fitproblem_build(
+        _text(document), dict(_inputs_for(models, runtime)), options
+    )
     for name in ("cost", "evaluation"):
         planned = built[name]
         if planned is not None:
@@ -289,7 +304,10 @@ def fit(
 
 
 def plans(
-    document: Mapping[str, Any] | str, models: Mapping[str, ModelOf]
+    document: Mapping[str, Any] | str,
+    models: Mapping[str, ModelOf],
+    *,
+    runtime: Runtime | None = None,
 ) -> list[dict[str, Any]]:
     """The plan every group of a document simulates, before the values of the parameters.
 
@@ -298,7 +316,7 @@ def plans(
     ends at, none for a group which simulates to the end of its plan.
     """
     planned: list[dict[str, Any]] = json.loads(
-        fitproblem_plans(_text(document), dict(models))
+        fitproblem_plans(_text(document), dict(_inputs_for(models, runtime)))
     )
     return planned
 
@@ -317,11 +335,10 @@ def loaded_models(
     """
     runtime = runtime or Runtime()
     models: Mapping[str, FitModel] = planned["models"]
-    loaded = {}
-    for name, model in models.items():
-        compiled = model.compile(parameter_jacobian=parameter_jacobian)
-        loaded[name] = runtime.load(compiled.wasm, compiled.description)
-    return loaded
+    return {
+        name: model.load(runtime, parameter_jacobian=parameter_jacobian)
+        for name, model in models.items()
+    }
 
 
 def problem(
@@ -523,6 +540,7 @@ def analyses(
     asked for, shaped as sbmlsim 0.57's `to_dict()` and tables: an infinity is the float, a
     `NaN` of a table `None`. Raises `FitProblemError` for what the analyses refuse.
     """
+    models = _inputs_for(models, runtime)
     cost, evaluation = _loaded_of(document, models, runtime, _needs_evaluation(request))
     answer = fitproblem_analyses(
         _text(document),
@@ -763,6 +781,7 @@ def document_problem(
     refused.
     """
     runtime = runtime or Runtime()
+    models = _inputs_for(models, runtime)
     built = build(document, models)
     cost = loaded_models(built["cost"], runtime)
     planned = built["evaluation"]

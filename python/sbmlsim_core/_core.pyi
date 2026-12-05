@@ -110,6 +110,9 @@ class FitModel:
     @property
     def observables(self) -> list[str]:
         """The observables of an assignment rule the model of the fit adds."""
+    def load(self, runtime: Runtime, *, parameter_jacobian: bool = True) -> LoadedModel:
+        """Compile and load the edited fit model with the selected runtime."""
+
     def compile(self, *, parameter_jacobian: bool = True) -> CompiledModel:
         """Compiles the model of the fit, without `model_jac_p` unless `parameter_jacobian`."""
 
@@ -485,6 +488,14 @@ class LoadedModel:
     """A model compiled for an engine, which makes the instances that simulate it."""
 
     @property
+    def backend(self) -> Literal["wasmtime-jit", "native-c"]:
+        """The execution backend of this model."""
+
+    @property
+    def native_c_provenance(self) -> dict[str, Any] | None:
+        """Actual compiler, flags, source and library hashes for native C."""
+
+    @property
     def description(self) -> dict[str, Any]:
         """The description of the model, `model/2`, as a dict."""
 
@@ -615,6 +626,10 @@ class PetabProblem:
     The class of `sbmlsim_core.petab.Problem`.
     """
 
+    @property
+    def model_provenance(self) -> dict[str, dict[str, Any]]:
+        """Report the execution backend and native-C provenance of every edited model."""
+
     @staticmethod
     def from_yaml(
         yaml: str | PathLike[str],
@@ -721,17 +736,27 @@ class BatchExecutor:
     def __exit__(self, exc_type: Any, exc_value: Any, traceback: Any) -> None: ...
 
 class Runtime:
-    """Runtime and model modules use a persistent Wasmtime compilation cache."""
+    """Load models using the selected compilation backend."""
 
     def __init__(
         self,
         max_memory_bytes: int | None = None,
         *,
-        timeout_ms: int = 30_000,
+        timeout_ms: int | None = None,
         cache: bool = True,
         cache_dir: str | PathLike[str] | None = None,
+        backend: Literal["wasmtime-jit", "native-c"] = "wasmtime-jit",
     ) -> None:
-        """Bounds instance memory and execution time; timeout_ms=0 disables deadlines."""
+        """Wasmtime defaults to a 30 s timeout. Native C accepts only None or zero."""
+
+    @property
+    def backend(self) -> Literal["wasmtime-jit", "native-c"]:
+        """The chosen execution backend."""
+
+    def load_sbml(
+        self, sbml: str, *, driven: Sequence[str] = (), parameter_jacobian: bool = False
+    ) -> LoadedModel:
+        """Compile and load SBML with this backend."""
 
     @property
     def cache_dir(self) -> Path | None:

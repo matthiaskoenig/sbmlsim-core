@@ -70,19 +70,58 @@ impl Executor {
     ///
     /// As [`Executor::new`].
     pub fn with_runtime(plan: Plan, runtime: &Runtime) -> Result<Executor, PetabError> {
-        let mut models = Vec::with_capacity(plan.models.len());
-        for k in 0..plan.models.len() {
+        Self::with_loader(plan, |plan, k| {
             let compiled = plan.compile(k)?;
-            let loaded = runtime
+            runtime
                 .load(&compiled.wasm, &compiled.description)
-                .map_err(|err| PetabError::Engine(err.to_string()))?;
-            models.push(Arc::new(loaded));
-        }
+                .map_err(|err| PetabError::Engine(err.to_string()))
+        })
+    }
+
+    /// Load the edited PEtab model documents directly into a native-C runtime.
+    ///
+    /// # Errors
+    ///
+    /// A model or toolchain the native compiler cannot load.
+    pub fn with_native_c_runtime(
+        plan: Plan,
+        runtime: &sbmlsim_host::NativeCRuntime,
+    ) -> Result<Executor, PetabError> {
+        Self::with_loader(plan, |plan, k| {
+            let model = &plan.models[k];
+            runtime.load_document(&model.document, &[]).map_err(|err| {
+                if matches!(
+                    err.downcast_ref::<sbmlsim_host::NativeCError>(),
+                    Some(sbmlsim_host::NativeCError::Unsupported { .. })
+                ) {
+                    PetabError::Unsupported(format!("{}: {err:#}", model.id))
+                } else {
+                    PetabError::Compile {
+                        model: model.id.clone(),
+                        message: format!("{err:#}"),
+                    }
+                }
+            })
+        })
+    }
+
+    fn with_loader(
+        plan: Plan,
+        mut load: impl FnMut(&Plan, usize) -> Result<LoadedModel, PetabError>,
+    ) -> Result<Executor, PetabError> {
+        let models = (0..plan.models.len())
+            .map(|k| load(&plan, k).map(Arc::new))
+            .collect::<Result<_, _>>()?;
         Ok(Executor {
             plan,
             models,
             workers: Mutex::new(None),
         })
+    }
+
+    /// The model artifacts actually used for each model of the plan, in plan order.
+    pub fn loaded_models(&self) -> impl Iterator<Item = &LoadedModel> {
+        self.models.iter().map(Arc::as_ref)
     }
 
     /// The plan.
