@@ -1315,6 +1315,7 @@ pub fn description(
         initial,
         settable: e.settable,
     };
+    let time_dependent = time_dependent(model);
     ModelDescription {
         jacobian_p,
         contract: MODEL_CONTRACT.to_string(),
@@ -1378,7 +1379,8 @@ pub fn description(
         unit_definitions: model.unit_definitions.clone(),
         time_unit: model.time_unit.clone(),
         initial_assignments: initial_assignments(model),
-        time_dependent: time_dependent(model),
+        time_dependent,
+        autonomous: !time_dependent && model.driven.is_empty(),
     }
 }
 

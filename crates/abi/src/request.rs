@@ -523,7 +523,7 @@ pub struct Sensitivities {
 /// steady state, the segments between the changes and the events). The calls of the right hand
 /// side or residual are counted where they are made: by the integrator (its nonlinear iteration, its error
 /// estimates, its own difference quotient), by the sparse difference quotient, by the probes of
-/// the triggers of the events and by the criterion of the steady state.
+/// the triggers of the events or of an autonomous equilibrium, and by the criterion of the steady state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SimulationStats {
@@ -553,7 +553,7 @@ pub struct SimulationStats {
     pub root_evals: u64,
     /// The (re)initializations of the integrator and IDA consistency projections.
     pub integrations: u64,
-    /// The calls of the right hand side by the probes of the triggers right after a time.
+    /// The calls of the right hand side to probe triggers or an autonomous equilibrium.
     pub probe_rhs_evals: u64,
     /// The calls of the right hand side by the criterion of the steady state.
     pub steady_state_rhs_evals: u64,
