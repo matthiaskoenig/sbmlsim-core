@@ -24,8 +24,8 @@
 //! statement (a `piecewise` into a lazy chain of `if`s), so no expression is nested deeper than
 //! the parsers of the C compilers take (clang refuses 256 nested brackets).
 //!
-//! Refused ([`CError::Unsupported`]): a model which reads its history (`delay`), and a model
-//! without an analytic Jacobian (`JacobianIr::ColoredDifference`).
+//! Delay-enabled kernels receive a separate native history context. Generated kernels
+//! for ordinary models keep the original function signatures.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -137,9 +137,20 @@ fn generate_model_options(
     jacobian: JacobianChoice,
     parameter_jacobian: bool,
 ) -> Result<CSource, CError> {
-    let (plan, description, independent_roots) =
-        prepare(model, optimize, jacobian, parameter_jacobian)?;
-    let code = source(model, &plan, &description, independent_roots);
+    let discontinuities = model
+        .try_discontinuity_roots()
+        .map_err(|e| CError::Model(e.to_string()))?;
+    if reads_history(model, &discontinuities) {
+        return crate::history_emit::generate(model, &discontinuities, jacobian);
+    }
+    let (plan, description, independent_roots) = prepare_ordinary(
+        model,
+        optimize,
+        jacobian,
+        parameter_jacobian,
+        &discontinuities,
+    )?;
+    let code = source(model, &plan, &description, independent_roots, None);
     Ok(CSource { code, description })
 }
 
@@ -159,6 +170,22 @@ pub(crate) fn prepare(
             feature: "a model which reads its history (delay)".to_string(),
         });
     }
+    prepare_ordinary(
+        model,
+        optimized,
+        choice,
+        parameter_jacobian,
+        &discontinuities,
+    )
+}
+
+fn prepare_ordinary(
+    model: &Model,
+    optimized: bool,
+    choice: JacobianChoice,
+    parameter_jacobian: bool,
+    discontinuities: &[Expr],
+) -> Result<(Plan, ModelDescription, bool), CError> {
     let analysis = derive::JacobianAnalysis::new(model);
     let jacobian = if choice == JacobianChoice::DifferenceQuotient {
         let pattern = analysis.pattern();
@@ -181,27 +208,21 @@ pub(crate) fn prepare(
         .then(|| analysis.parameter_jacobian().ok())
         .flatten();
     let plan = if optimized {
-        optimize::plan(
-            model,
-            &jacobian,
-            parameters.as_ref(),
-            &discontinuities,
-            true,
-        )
+        optimize::plan(model, &jacobian, parameters.as_ref(), discontinuities, true)
     } else {
-        crate::written::plan(model, &jacobian, parameters.as_ref(), &discontinuities)
+        crate::written::plan(model, &jacobian, parameters.as_ref(), discontinuities)
     };
     let description = sbmlsim_codegen::description(
         model,
         jacobian,
         parameters.map(|p| p.pattern),
-        &discontinuities,
+        discontinuities,
         plan.n_constants(),
         0,
         None,
     );
     let independent_roots =
-        sbmlsim_codegen::roots_independent_of_algebraic(model, &discontinuities, 0);
+        sbmlsim_codegen::roots_independent_of_algebraic(model, discontinuities, 0);
     Ok((plan, description, independent_roots))
 }
 
@@ -463,6 +484,7 @@ pub(crate) struct Body {
     n_params: u32,
     access: Access,
     flavour: Flavour,
+    pub(crate) sites: Option<std::sync::Arc<HashMap<String, usize>>>,
 }
 
 impl Body {
@@ -477,6 +499,7 @@ impl Body {
             n_params,
             access,
             flavour: Flavour::Double,
+            sites: None,
         }
     }
 
@@ -776,7 +799,30 @@ impl Body {
         let next = level + 1;
         let one = self.number(1.0);
         match op {
-            Op::Delay | Op::HistoryQuery => unreachable!("a model which reads its history"),
+            Op::HistoryQuery => {
+                let lag = self.f64(&args[0]);
+                format!("hist_clock(ctx, t, {lag})")
+            }
+            Op::Delay => {
+                if matches!(args[1], Expr::Number(v) if v == 0.0) {
+                    return self.f64(&args[0]);
+                }
+                let index =
+                    self.sites.as_ref().expect("history operand")[&optimize::tree_key(&args[0])];
+                let lag = self.keep(&args[1]);
+                if matches!(args[1], Expr::Number(_)) {
+                    return format!("hist_operand_{index}(ctx,t,{lag})");
+                }
+                let result = self.fresh("delayed");
+                self.line(&format!("double {result};"));
+                self.open(&format!("if ({lag} == 0.0)"));
+                self.store(&result, &args[0]);
+                self.close("");
+                self.open("else");
+                self.line(&format!("{result} = hist_operand_{index}(ctx,t,{lag});"));
+                self.close("");
+                result
+            }
             Op::Plus | Op::Times => match args {
                 [] => self.number(if op == Op::Plus { 0.0 } else { 1.0 }),
                 [a] => self.value(a, level),
@@ -906,6 +952,7 @@ pub(crate) struct Unit {
     pub prefix: String,
     pub n_params: u32,
     pub qualifier: &'static str,
+    pub(crate) sites: Option<std::sync::Arc<HashMap<String, usize>>>,
 }
 
 impl Unit {
@@ -919,11 +966,15 @@ impl Unit {
         body: impl FnOnce(&mut Body),
     ) {
         let mut b = Body::new(self.n_params, Access::vectors());
+        b.sites = self.sites.clone();
+        let context = self.sites.is_some() && !matches!(name, "event_sizes" | "sizes" | "defaults");
+        let extra = if context { "History *ctx, " } else { "" };
+        let suffix = if context { "_history" } else { "" };
         body(&mut b);
         let (qualifier, prefix) = (self.qualifier, &self.prefix);
         writeln!(
             self.code,
-            "{qualifier}{result} {prefix}{name}({arguments}) {{"
+            "{qualifier}{result} {prefix}{name}{suffix}({extra}{arguments}) {{"
         )
         .unwrap();
         self.code.push_str(&b.finish());
@@ -938,17 +989,27 @@ const VECTORS: &str =
 const INDEXED: &str = "uint32_t i, double t, const double *restrict y, const double *restrict p";
 
 /// The C of the model: the functions of `model/2` from the programs of `plan`.
-fn source(
+pub(crate) fn source(
     model: &Model,
     plan: &Plan,
     description: &ModelDescription,
     independent_roots: bool,
+    history: Option<&sbmlsim_codegen::probes::HistoryPlan>,
 ) -> String {
     let mut unit = Unit {
         code: String::new(),
         prefix: symbol_prefix(&description.id),
         n_params: model.parameters.len() as u32,
         qualifier: "",
+        sites: history.map(|h| {
+            std::sync::Arc::new(
+                h.sites
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| (optimize::tree_key(e), i))
+                    .collect(),
+            )
+        }),
     };
     writeln!(
         unit.code,
@@ -962,6 +1023,10 @@ fn source(
         .push_str("#include <math.h>\n#include <stdint.h>\n\n");
     unit.code.push_str(&math("static inline"));
     unit.code.push('\n');
+
+    if let Some(h) = history {
+        crate::history_emit::helpers(&mut unit, model, h);
+    }
 
     if independent_roots {
         unit.function("uint32_t", ROOTS_INDEPENDENT, "void", |b| {
@@ -1022,6 +1087,17 @@ fn source(
     for (name, program) in [("rhs", &plan.rhs), ("jac", jac), ("roots", &plan.roots)] {
         unit.function("void", name, VECTORS, |b| {
             b.program(program, |b, k, e| b.store(&format!("out[{k}]"), e));
+            if name == "roots"
+                && let Some(h) = history
+            {
+                let regular = ModelSizes::of(description).roots as usize
+                    - h.queries.len() * sbmlsim_abi::history::ROOTS_PER_QUERY;
+                for (i, q) in h.queries.iter().enumerate() {
+                    let value = b.f64(q);
+                    let at = regular + i * sbmlsim_abi::history::ROOTS_PER_QUERY;
+                    b.line(&format!("hist_roots(ctx, {i}, {value}, out + {at});"));
+                }
+            }
         });
     }
 
@@ -1144,6 +1220,9 @@ fn source(
             b.line(&format!("out[{k}] = {x};"));
         }
     });
+    if let Some(h) = history {
+        crate::history_emit::finish(&mut unit, h.sites.len());
+    }
     unit.code
 }
 

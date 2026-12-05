@@ -1,28 +1,22 @@
 //! Request start times and solver work limits on retarded trajectories.
 
-use std::sync::OnceLock;
+mod dde_support;
+use dde_support::Models;
 
 use sbmlsim_abi::{
     EngineError, IntegratorSettings, Output, SIMULATION_CONTRACT, SimulationRequest, Tolerance,
 };
-use sbmlsim_compiler::{CompileOptions, compile};
-use sbmlsim_host::{LoadedModel, Runtime};
 
 const MATH: &str = r#"xmlns="http://www.w3.org/1998/Math/MathML""#;
 const DELAY: &str = r#"<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/delay">delay</csymbol>"#;
 const TIME: &str = r#"<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol>"#;
 
-fn load(parameters: &str, rules: &str) -> LoadedModel {
+fn load(parameters: &str, rules: &str) -> Models {
     let xml = format!(
         r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
 <model id="dde"><listOfParameters>{parameters}</listOfParameters><listOfRules>{rules}</listOfRules></model></sbml>"#
     );
-    let compiled = compile(&xml, &CompileOptions::default()).unwrap();
-    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
-    RUNTIME
-        .get_or_init(|| Runtime::embedded().unwrap())
-        .load(&compiled.wasm, &compiled.description)
-        .unwrap()
+    dde_support::load(&xml)
 }
 
 fn request(start: f64, end: f64, steps: u32, selections: &[&str]) -> SimulationRequest {
@@ -64,7 +58,17 @@ fn a_request_started_before_zero_reads_its_integrated_negative_time_history() {
     };
     verify(model.instantiate().unwrap().simulate(&req).unwrap());
     #[cfg(feature = "native")]
-    verify(model.instantiate_native().unwrap().simulate(&req).unwrap());
+    {
+        verify(model.instantiate_native().unwrap().simulate(&req).unwrap());
+        verify(
+            model
+                .native_c
+                .instantiate_native()
+                .unwrap()
+                .simulate(&req)
+                .unwrap(),
+        );
+    }
 }
 
 #[test]
@@ -88,7 +92,10 @@ fn overlapping_history_retries_spend_the_output_intervals_step_budget() {
     };
     verify(model.instantiate().unwrap().simulate(&req));
     #[cfg(feature = "native")]
-    verify(model.instantiate_native().unwrap().simulate(&req));
+    {
+        verify(model.instantiate_native().unwrap().simulate(&req));
+        verify(model.native_c.instantiate_native().unwrap().simulate(&req));
+    }
 }
 
 #[test]
@@ -108,7 +115,17 @@ fn historical_algebraic_state_satisfies_the_constraint_at_query_time() {
     };
     verify(model.instantiate().unwrap().simulate(&req).unwrap());
     #[cfg(feature = "native")]
-    verify(model.instantiate_native().unwrap().simulate(&req).unwrap());
+    {
+        verify(model.instantiate_native().unwrap().simulate(&req).unwrap());
+        verify(
+            model
+                .native_c
+                .instantiate_native()
+                .unwrap()
+                .simulate(&req)
+                .unwrap(),
+        );
+    }
 }
 
 #[test]
@@ -131,7 +148,17 @@ fn historical_assignment_uses_the_coupled_algebraic_solution() {
     };
     verify(model.instantiate().unwrap().simulate(&req).unwrap());
     #[cfg(feature = "native")]
-    verify(model.instantiate_native().unwrap().simulate(&req).unwrap());
+    {
+        verify(model.instantiate_native().unwrap().simulate(&req).unwrap());
+        verify(
+            model
+                .native_c
+                .instantiate_native()
+                .unwrap()
+                .simulate(&req)
+                .unwrap(),
+        );
+    }
 }
 
 #[test]
@@ -152,5 +179,8 @@ fn infeasible_historical_algebraic_constraint_reports_a_history_error() {
     };
     verify(model.instantiate().unwrap().simulate(&req));
     #[cfg(feature = "native")]
-    verify(model.instantiate_native().unwrap().simulate(&req));
+    {
+        verify(model.instantiate_native().unwrap().simulate(&req));
+        verify(model.native_c.instantiate_native().unwrap().simulate(&req));
+    }
 }

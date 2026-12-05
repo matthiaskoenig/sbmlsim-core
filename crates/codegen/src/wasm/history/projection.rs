@@ -258,30 +258,3 @@ impl Body<'_> {
         }
     }
 }
-
-/// Follow equations matched to the unknowns read at this time, including reads
-/// through initial assignments. The IR appends matched unknowns and equations in
-/// the same order after the differential states.
-fn algebraic_dependencies(model: &Model, operand: &Expr) -> Vec<u32> {
-    let first = model.states.len() as u32 - model.n_algebraic;
-    let mut indices = HashSet::new();
-    let mut expressions = vec![operand];
-    while let Some(expr) = expressions.pop() {
-        let mut needed = HashSet::new();
-        reads(expr, &mut needed);
-        for assignment in closure(&model.initial, expr) {
-            reads(&assignment.expr, &mut needed);
-        }
-        for symbol in needed {
-            if let Symbol::State(i) = symbol
-                && i >= first
-                && indices.insert(i)
-            {
-                expressions.push(&model.rates[i as usize]);
-            }
-        }
-    }
-    let mut indices: Vec<_> = indices.into_iter().collect();
-    indices.sort_unstable();
-    indices
-}

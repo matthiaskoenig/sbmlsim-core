@@ -573,21 +573,55 @@ fn missing_compiler_is_an_error() {
     }
 }
 
+fn rate_model(math: &str) -> String {
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="m"><listOfParameters><parameter id="x" value="1" constant="false"/></listOfParameters><listOfRules><rateRule variable="x"><math {MATH}>{math}</math></rateRule></listOfRules></model></sbml>"#
+    )
+}
+
 #[test]
-fn refusals_name_their_feature() {
-    let model = |math: &str| {
-        format!(
-            r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="m"><listOfParameters><parameter id="x" value="1" constant="false"/></listOfParameters><listOfRules><rateRule variable="x"><math {MATH}>{math}</math></rateRule></listOfRules></model></sbml>"#
-        )
-    };
-    let delay = model(
+fn native_history_callback_checks_bounds_and_integrates_delayed_feedback() {
+    let delay = rate_model(
         r#"<apply><minus/><apply><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/delay">delay</csymbol><ci>x</ci><cn>1</cn></apply></apply>"#,
     );
-    match generate(&delay) {
-        Err(CError::Unsupported { feature }) => assert!(feature.contains("delay"), "{feature}"),
-        other => panic!("{other:?}"),
+    let (source, delayed) = native(&delay);
+    let mut engine = Engine::new(Box::new(delayed), source.description).unwrap();
+    let result = engine
+        .simulate(&request(0., 2., 4, &["x".into()], vec![], (1e-10, 1e-12)))
+        .unwrap();
+    // x'=-x(t-1), with constant prehistory 1: x(1)=0, x(2)=-1/2.
+    assert!(result.values[5].abs() < 1e-7, "{result:?}");
+    assert!((result.values[9] + 0.5).abs() < 1e-7);
+    // A forged table pointer is rejected inside the actual compiled callback,
+    // before dereferencing outside the history view.
+    let (source, bad) = native(&delay);
+    let mut arena = vec![0u8; 256];
+    use sbmlsim_abi::history as h;
+    for (field, word) in [
+        (h::SCRATCH, 112u32),
+        (h::CAPACITY, 1),
+        (h::FIXED, 104),
+        (h::N_RECORDS, 1),
+        (h::RECORDS, u32::MAX),
+    ] {
+        let at = field as usize;
+        arena[at..at + 4].copy_from_slice(&word.to_le_bytes());
     }
-    let factorial = model("<apply><factorial/><ci>x</ci></apply>");
+    bad.set_history(&arena, &[(0, arena.len())], 0).unwrap();
+    let mut derivative = [0.0];
+    bad.rhs(
+        2.,
+        &[1.],
+        &vec![0.; source.description.parameters.len() + source.description.n_constants as usize],
+        &mut derivative,
+    );
+    assert!(bad.check_error().is_err());
+    assert!(derivative[0].is_nan());
+}
+
+#[test]
+fn state_dependent_factorial_uses_colored_rhs_differences() {
+    let factorial = rate_model("<apply><factorial/><ci>x</ci></apply>");
     let (source, model) = native(&factorial);
     let reference = wasm(&factorial);
     assert_eq!(source.description.jacobian, reference.description.jacobian);
@@ -608,7 +642,10 @@ fn refusals_name_their_feature() {
     for (a, b) in native.values.iter().zip(expected.values) {
         assert!((a - b).abs() < 1e-8);
     }
-    // a refusal of the reader or of the model representation is one of the model
+}
+
+#[test]
+fn invalid_sbml_is_a_model_error() {
     assert!(matches!(generate("<sbml"), Err(CError::Model(_))));
 }
 
@@ -703,4 +740,67 @@ fn explicit_native_compile_options_retain_unoptimized_expressions_and_jacobian_c
             assert!((a - b).abs() < 1e-9);
         }
     }
+}
+
+#[test]
+fn native_delay_semantic_suite_matches_reference_values() {
+    let Some(dir) = cases() else { return };
+    let baseline: serde_json::Value = serde_json::from_slice(
+        &fs::read(common::testdata().join("testsuite_baseline.json")).unwrap(),
+    )
+    .unwrap();
+    let mut count = 0;
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let settings: serde_json::Value =
+            serde_json::from_slice(&fs::read(path.join("case.json")).unwrap()).unwrap();
+        let cid = settings["cid"].as_str().unwrap();
+        if !baseline["expected_failures"][cid].is_null()
+            || !["test_tags", "component_tags"].iter().any(|k| {
+                settings[k]
+                    .as_array()
+                    .is_some_and(|tags| tags.iter().any(|t| t == "CSymbolDelay"))
+            })
+        {
+            continue;
+        }
+        let case = Case::read(&path);
+        let source = generate(&case.sbml).unwrap_or_else(|e| panic!("{cid}: {e}"));
+        let model = CModel::new(
+            Library::build(&source.code).unwrap_or_else(|e| panic!("{cid}: {e}")),
+            &source.description,
+        )
+        .unwrap();
+        let mut engine = Engine::new(Box::new(model), source.description).unwrap();
+        let req = request(
+            case.start,
+            case.start + case.duration,
+            case.steps,
+            &case.selections,
+            vec![],
+            (1e-12, 1e-12),
+        );
+        let result = engine
+            .simulate(&req)
+            .unwrap_or_else(|e| panic!("{cid}: {e}"));
+        let csv = fs::read_to_string(path.join("expected.csv")).unwrap();
+        let mut values = vec![];
+        for line in csv.lines().skip(1).filter(|s| !s.trim().is_empty()) {
+            values.extend(line.split(',').map(|s| s.trim().parse::<f64>().unwrap()));
+        }
+        assert_eq!(values.len(), result.values.len(), "{cid}");
+        for (i, (a, b)) in result.values.into_iter().zip(values).enumerate() {
+            assert!(
+                a == b
+                    || (a.is_nan() && b.is_nan())
+                    || (a - b).abs() <= case.absolute_tolerance + case.relative_tolerance * b.abs(),
+                "{cid} value {i}: observed {a}, expected {b}"
+            );
+        }
+        count += 1;
+    }
+    assert_eq!(count, 53);
 }

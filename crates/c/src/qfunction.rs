@@ -237,6 +237,7 @@ pub fn generate_qfunction_model(model: &Model) -> Result<QSource, CError> {
     let n = model.states.len();
     let n_parameters = model.parameters.len();
     let mut unit = Unit {
+        sites: None,
         code: String::new(),
         prefix,
         n_params: n_parameters as u32,

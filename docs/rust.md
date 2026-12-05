@@ -192,7 +192,9 @@ The compiler is `$CC`, else `cc`, with `-O3 -march=native -ffp-contract=off -fno
 
 The C reads the math functions of `<math.h>` and not those of mathlib, so its right hand side and Jacobian agree with those of `model.wasm` to the last bits of the math library (within `1e-13` relative in the tests) and a simulation within the tolerances of the integration, not bitwise. The cell model of `testdata/models` (7 states, 8 reactions) takes 0.23 ms a simulation of 1440 min on the native engine with its C, against 0.59 ms on `engine.wasm` in wasmtime; its C compiles in 0.12 s once, after which the cache loads it.
 
-Refused (`CError::Unsupported` with the feature): a model which reads its history (`delay`), and a model without an analytic Jacobian (`factorial` of a state), a known limitation: the engine would take the colored difference quotient of its right hand side, which needs no `jac`, but the C target asks for the analytic Jacobian of every model it compiles. Of the SBML Test Suite (`sbmlsim-core testsuite testdata/cases --model-code c`, [Test suite](testsuite.md)) every case of the baseline passes but the 53 delay models it refuses, pinned in `testdata/testsuite_refused_c.json`: 00937-00943, 00981-00985, 01142, 01173-01174, 01176, 01318-01320, 01400-01401, 01403-01404, 01406-01407, 01409-01419, 01454, 01480-01481, 01518-01524, 01534-01538 and 01592-01593. No model of the suite lacks an analytic Jacobian but those.
+The native engine uses colored finite differences over the model's sparsity pattern when the C compiler cannot provide analytic state derivatives. Delay models use this solver path and evaluate historical operands in generated C. Each engine instance owns its delay history. The model receives a checked view for the duration of a callback. It reconstructs historical state and parameters, including negative-time initial assignments and algebraic constraints, at the requested time. Ordinary models retain their original C function signatures.
+
+The native C model passes all 53 previously supported delay cases against the SBML Test Suite reference values with the suite's tolerances.
 
 ## A stepper
 

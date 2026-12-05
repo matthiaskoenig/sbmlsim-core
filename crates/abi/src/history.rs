@@ -68,3 +68,6 @@ pub const DEPTH_EXCEEDED: u32 = 2;
 pub const MISSING_RECORD: u32 = 3;
 /// Historical algebraic constraints could not be resolved.
 pub const PROJECTION_FAILED: u32 = 4;
+
+/// Largest serialized history table accepted by the engine and its native model bridge.
+pub const MAX_BYTES: usize = 1 << 30;

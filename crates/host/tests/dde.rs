@@ -1,29 +1,23 @@
 //! Delay semantics through the public SBML compiler and simulation requests.
 
-use std::sync::OnceLock;
+mod dde_support;
+use dde_support::Models;
 
 use sbmlsim_abi::{
     Change, IntegratorSettings, LinearSolver, Output, SIMULATION_CONTRACT, SimulationRequest,
     SimulationResult, Tolerance,
 };
-use sbmlsim_compiler::{CompileOptions, compile};
-use sbmlsim_host::{LoadedModel, Runtime};
 
 const MATH: &str = r#"xmlns="http://www.w3.org/1998/Math/MathML""#;
 const TIME: &str = r#"<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol>"#;
 const DELAY: &str = r#"<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/delay">delay</csymbol>"#;
 const RATE_OF: &str = r#"<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/rateOf">rateOf</csymbol>"#;
 
-fn load(body: &str) -> LoadedModel {
-    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+fn load(body: &str) -> Models {
     let sbml = format!(
         r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="dde">{body}</model></sbml>"#
     );
-    let compiled = compile(&sbml, &CompileOptions::default()).unwrap();
-    RUNTIME
-        .get_or_init(|| Runtime::embedded().unwrap())
-        .load(&compiled.wasm, &compiled.description)
-        .unwrap()
+    dde_support::load(&sbml)
 }
 
 fn request(end: f64, steps: u32, selections: &[&str]) -> SimulationRequest {
@@ -50,10 +44,20 @@ fn request(end: f64, steps: u32, selections: &[&str]) -> SimulationRequest {
     }
 }
 
-fn each_host(model: &LoadedModel, req: &SimulationRequest, check: impl Fn(&SimulationResult)) {
+fn each_host(model: &Models, req: &SimulationRequest, check: impl Fn(&SimulationResult)) {
     check(&model.instantiate().unwrap().simulate(req).unwrap());
     #[cfg(feature = "native")]
-    check(&model.instantiate_native().unwrap().simulate(req).unwrap());
+    {
+        check(&model.instantiate_native().unwrap().simulate(req).unwrap());
+        check(
+            &model
+                .native_c
+                .instantiate_native()
+                .unwrap()
+                .simulate(req)
+                .unwrap(),
+        );
+    }
 }
 
 fn close(actual: f64, expected: f64) {
@@ -195,7 +199,21 @@ fn historical_parameter_values_survive_events_and_request_changes_on_prepared_re
     let mut wasm = model.instantiate().unwrap();
     #[cfg(feature = "native")]
     let mut native = model.instantiate_native().unwrap();
+    #[cfg(feature = "native")]
+    let (mut c1, mut c2, c_plan) = (
+        model.native_c.instantiate_native().unwrap(),
+        model.native_c.instantiate_native().unwrap(),
+        model.native_c.prepare(&req, &["p".into()]).unwrap(),
+    );
     for initial in [2., 7., 2.] {
+        #[cfg(feature = "native")]
+        {
+            verify(c1.simulate_prepared(&c_plan, &[initial]).unwrap(), initial);
+            verify(
+                c2.simulate_prepared(&c_plan, &[initial + 3.]).unwrap(),
+                initial + 3.,
+            );
+        }
         verify(wasm.simulate_prepared(&plan, &[initial]).unwrap(), initial);
         #[cfg(feature = "native")]
         verify(
