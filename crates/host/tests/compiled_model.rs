@@ -994,3 +994,64 @@ fn native_c_instances_keep_their_private_library_and_prepared_identity() {
     drop(instance);
     assert!(!path.exists());
 }
+
+#[test]
+fn native_c_parameter_jacobian_uses_sparse_rule_chains_for_forward_sensitivities() {
+    use sbmlsim_host::{ModuleCache, NativeCRuntime};
+    let xml = include_str!("decay.xml")
+        .replace("<listOfParameters>", r#"<listOfParameters><parameter id="q" constant="false"/><parameter id="unused" value="17" constant="true"/>"#)
+        .replace("<listOfRules>", &format!(r#"<listOfRules><assignmentRule variable="q"><math {MATH}><apply><times/><ci>k</ci><ci>k</ci></apply></math></assignmentRule>"#))
+        .replace("<minus/><ci>k</ci>", "<minus/><ci>q</ci>");
+    let native = NativeCRuntime::new(None, ModuleCache::Disabled).unwrap();
+    let analytic = native
+        .load_sbml_with_parameter_jacobian(&xml, &[], true)
+        .unwrap();
+    let numerical = native.load_sbml(&xml, &[]).unwrap();
+    let wasm = compile(&xml, &CompileOptions::default()).unwrap();
+    assert_eq!(
+        analytic.description().jacobian_p,
+        wasm.description.jacobian_p
+    );
+    let params = &analytic.description().parameters;
+    let pattern = analytic.description().jacobian_p.as_ref().unwrap();
+    assert!(
+        pattern
+            .rows(params.iter().position(|p| p.id == "unused").unwrap())
+            .is_empty()
+    );
+    assert!(numerical.description().jacobian_p.is_none());
+    let mut req = request(2.0, 10, &["y"]);
+    req.sensitivities = vec!["k".into()];
+    let execute = |mut instance: sbmlsim_host::NativeInstance| {
+        let out = instance.simulate(&req).unwrap();
+        (out.sensitivities.unwrap().values, instance.stats())
+    };
+    let (a, stats) = execute(analytic.instantiate_native().unwrap());
+    assert!(stats.sensitivity_jac_p_evals > 0);
+    assert_eq!(stats.sensitivity_model_rhs_evals, 0);
+    let (b, stats) = execute(numerical.instantiate_native().unwrap());
+    assert_eq!(stats.sensitivity_jac_p_evals, 0);
+    assert!(stats.sensitivity_model_rhs_evals > 0);
+    let (jit, _) = execute(
+        runtime()
+            .instantiate_native(&wasm.wasm, &wasm.description)
+            .unwrap(),
+    );
+    assert_eq!(a.len(), 22);
+    for (i, ((a, b), jit)) in a
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .zip(b.into_iter().skip(1).step_by(2))
+        .zip(jit.into_iter().skip(1).step_by(2))
+        .enumerate()
+    {
+        let t = i as f64 / 5.0;
+        let expected = -t * (-0.25 * t).exp();
+        assert!(
+            (a - expected).abs() < 1e-6 && (b - expected).abs() < 1e-6,
+            "t={t} a={a} b={b} jit={jit} expected={expected}"
+        );
+        assert!((a - jit).abs() < 1e-8);
+    }
+}

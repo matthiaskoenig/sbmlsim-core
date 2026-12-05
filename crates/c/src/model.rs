@@ -12,6 +12,8 @@ use crate::{CError, Library};
 type Defaults = unsafe extern "C" fn(*mut f64, *mut f64);
 type Init = unsafe extern "C" fn(f64, *mut f64, *mut f64, *const u8);
 type Vectors = unsafe extern "C" fn(f64, *const f64, *const f64, *mut f64);
+type ParameterColumn =
+    unsafe extern "C" fn(u32, f64, *const f64, *const f64, *mut f64, u32) -> c_int;
 type Trigger = unsafe extern "C" fn(u32, f64, *const f64, *const f64) -> c_int;
 type Scalar = unsafe extern "C" fn(u32, f64, *const f64, *const f64) -> f64;
 type EventValues = unsafe extern "C" fn(u32, f64, *const f64, *const f64, *mut f64);
@@ -27,6 +29,7 @@ struct Functions {
     init: Init,
     rhs: Vectors,
     jac: Vectors,
+    jac_p: Option<ParameterColumn>,
     roots: Vectors,
     trigger: Trigger,
     priority: Scalar,
@@ -92,6 +95,11 @@ impl CModel {
                 init: library.symbol(&name("init"))?,
                 rhs: library.symbol(&name("rhs"))?,
                 jac: library.symbol(&name("jac"))?,
+                jac_p: if description.jacobian_p.is_some() {
+                    Some(library.symbol(&name("jac_p_checked"))?)
+                } else {
+                    None
+                },
                 roots: library.symbol(&name("roots"))?,
                 trigger: library.symbol(&name("trigger"))?,
                 priority: library.symbol(&name("priority"))?,
@@ -229,6 +237,19 @@ impl ModelFns for CModel {
         self.check(y, p);
         assert!(values.len() >= self.lengths().entries);
         unsafe { (self.functions().jac)(t, y.as_ptr(), p.as_ptr(), values.as_mut_ptr()) }
+    }
+
+    fn jac_p(&self, at: usize, t: f64, y: &[f64], p: &[f64], values: &mut [f64]) -> bool {
+        let Some(column) = self.functions().jac_p else {
+            return false;
+        };
+        let (Ok(at), Ok(len)) = (u32::try_from(at), u32::try_from(values.len())) else {
+            return false;
+        };
+        self.check(y, p);
+        // SAFETY: the generated function returns false before writing if this
+        // buffer does not match the compiled column, even for an inconsistent description.
+        unsafe { column(at, t, y.as_ptr(), p.as_ptr(), values.as_mut_ptr(), len) != 0 }
     }
 
     fn roots(&self, t: f64, y: &[f64], p: &[f64], g: &mut [f64]) {

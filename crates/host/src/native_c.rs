@@ -71,7 +71,18 @@ impl NativeCRuntime {
     /// Lower SBML to C and load its compiled model. Unsupported models raise an
     /// error from the C target without switching to another execution backend.
     pub fn load_sbml(&self, sbml: &str, driven: &[String]) -> anyhow::Result<LoadedModel> {
-        self.load_source(sbmlsim_c::generate_with(sbml, driven)?)
+        self.load_sbml_with_parameter_jacobian(sbml, driven, false)
+    }
+
+    /// Load SBML, optionally generating analytic parameter derivatives for forward sensitivities.
+    pub fn load_sbml_with_parameter_jacobian(
+        &self,
+        sbml: &str,
+        driven: &[String],
+        parameter_jacobian: bool,
+    ) -> anyhow::Result<LoadedModel> {
+        let doc = sbmlsim_sbml::read(sbml).map_err(|e| sbmlsim_c::CError::Model(e.to_string()))?;
+        self.load_document_with_parameter_jacobian(&doc, driven, parameter_jacobian)
     }
 
     /// Lower a parsed (possibly modified) SBML document, retaining the native backend.
@@ -80,7 +91,21 @@ impl NativeCRuntime {
         document: &sbmlsim_sbml::Document,
         driven: &[String],
     ) -> anyhow::Result<LoadedModel> {
-        self.load_source(sbmlsim_c::generate_document(document, driven)?)
+        self.load_document_with_parameter_jacobian(document, driven, false)
+    }
+
+    /// Load an edited document with the same optional parameter derivative policy as SBML text.
+    pub fn load_document_with_parameter_jacobian(
+        &self,
+        document: &sbmlsim_sbml::Document,
+        driven: &[String],
+        parameter_jacobian: bool,
+    ) -> anyhow::Result<LoadedModel> {
+        self.load_source(sbmlsim_c::generate_document_with_parameter_jacobian(
+            document,
+            driven,
+            parameter_jacobian,
+        )?)
     }
 
     fn load_source(&self, source: CSource) -> anyhow::Result<LoadedModel> {

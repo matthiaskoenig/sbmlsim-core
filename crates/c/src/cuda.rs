@@ -149,7 +149,7 @@ pub fn generate_cuda_model(
     let slots = point_slots(model, point_parameters)?;
     refuse_fixed_readers(model, &slots)?;
     let model = &folded(model, &slots);
-    let (plan, description, _) = emit::prepare(model)?;
+    let (plan, description, _) = emit::prepare(model, false)?;
     let dfdt = derive::time_derivatives(model).map_err(|op| CError::Unsupported {
         feature: format!(
             "a model whose rates depend on the time through an operator without a derivative \
