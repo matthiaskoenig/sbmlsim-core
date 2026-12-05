@@ -394,11 +394,7 @@ fn compile_separates_an_unsolvable_from_an_overdetermined_algebraic_system() {
 #[cfg(feature = "browser")]
 fn runtime_writes_the_modules_and_the_notices_of_the_engine() {
     let dir = std::env::temp_dir().join(format!("sbmlsim-core-runtime-{}", std::process::id()));
-    let output = run(&[
-        "runtime".as_ref(),
-        "-o".as_ref(),
-        dir.as_os_str(),
-    ]);
+    let output = run(&["runtime".as_ref(), "-o".as_ref(), dir.as_os_str()]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         std::fs::read(dir.join("engine.wasm")).unwrap(),
