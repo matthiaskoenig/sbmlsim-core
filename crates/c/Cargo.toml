@@ -21,6 +21,7 @@ sbmlsim-sbml = { path = "../sbml" }
 # the key of the cache of the compiled libraries
 sha2 = "0.10"
 thiserror.workspace = true
+tempfile = "3.27"
 
 [dev-dependencies]
 # the literals of the source of the CUDA target
@@ -29,4 +30,3 @@ regex = "1"
 sbmlsim-compiler = { path = "../compiler" }
 sbmlsim-host = { path = "../host", default-features = false, features = ["wasm-runtime"] }
 serde_json.workspace = true
-tempfile = "3"
