@@ -2,6 +2,8 @@
 //! of the functions so low that its functions are split into helper functions gives the bits of
 //! the module as one, with and without the optimizer.
 
+#![cfg(feature = "browser")]
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

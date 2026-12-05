@@ -2,6 +2,8 @@
 //! threads, with the default limits and with limits which split its functions) gives the same
 //! bytes of `model.wasm` and `model.json`.
 
+#![cfg(feature = "browser")]
+
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;

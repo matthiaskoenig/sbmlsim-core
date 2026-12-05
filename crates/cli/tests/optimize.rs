@@ -2,6 +2,8 @@
 //! without it gives bitwise equal results, with the default Jacobian and with the colored
 //! difference quotient.
 
+#![cfg(feature = "browser")]
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

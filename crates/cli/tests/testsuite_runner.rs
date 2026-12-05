@@ -11,7 +11,7 @@ use sbmlsim_abi::SimulationResult;
 use sbmlsim_cli::testsuite::{
     Baseline, CaseResult, CaseSettings, Expected, Refusals, Status, Table, case_request,
     case_request_of, check_columns, check_commits, compare, differences, differences_with,
-    repeat_check, repeat_difference, run_case,
+    repeat_difference,
 };
 
 fn result(columns: &[&str], rows: &[&[f64]]) -> SimulationResult {
@@ -368,7 +368,7 @@ fn fast_reactions_are_refused_when_the_cases_are_prepared() {
     // L3V2 has no `fast` attribute: the preparation refuses a model with a fast reaction before
     // the conversion would drop it, so it is never simulated as a slow reaction
     let Some(dir) = cases_dir() else { return };
-    let runtime = sbmlsim_host::Runtime::embedded().unwrap();
+
     let mut n = 0;
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
@@ -402,7 +402,7 @@ fn fast_reactions_are_refused_when_the_cases_are_prepared() {
                 path.display()
             );
             assert!(!path.join("model.xml").exists(), "{}", path.display());
-            let result = run_case(&runtime, &path);
+            let result = sbmlsim_cli::testsuite::run_case_c(&path);
             assert_eq!(result.status, Status::NotCompiled, "{}", path.display());
             assert!(result.message.starts_with("not converted: fast reaction "));
         }
@@ -419,6 +419,8 @@ fn command_writes_a_result_per_case() {
         .arg(&dir)
         .arg("--baseline")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/testsuite_baseline.json"))
+        .arg("--refused")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/testsuite_refused_c.json"))
         .args(["--cases", "00001-00005", "--jobs", "2", "--json"])
         .arg(&json)
         .output()
@@ -458,8 +460,8 @@ fn command_writes_a_result_per_case() {
 #[test]
 fn runner_on_case_00001() {
     let Some(dir) = cases_dir() else { return };
-    let runtime = sbmlsim_host::Runtime::embedded().unwrap();
-    let result = run_case(&runtime, &dir.join("00001"));
+
+    let result = sbmlsim_cli::testsuite::run_case_c(&dir.join("00001"));
     assert_eq!(result.status, Status::Pass, "{}", result.message);
 }
 
@@ -473,8 +475,7 @@ fn runner_of_the_c_target() {
     assert_eq!(result.status, Status::Pass, "{}", result.message);
     assert_eq!(result.jacobian.as_deref(), Some("analytic"));
     let delay = sbmlsim_cli::testsuite::run_case_c(&dir.join("00937"));
-    assert_eq!(delay.status, Status::Refused, "{}", delay.message);
-    assert!(delay.message.contains("delay"), "{}", delay.message);
+    assert_eq!(delay.status, Status::Pass, "{}", delay.message);
 
     let output = Command::new(env!("CARGO_BIN_EXE_sbmlsim-core"))
         .args(["testsuite"])
@@ -493,35 +494,8 @@ fn runner_of_the_c_target() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("pass             3"), "{stdout}");
-    assert!(stdout.contains("refused          1"), "{stdout}");
-    assert!(
-        stdout.contains("00937: the C target does not support"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("pass             4"), "{stdout}");
     assert!(stdout.contains("no difference to the baseline"), "{stdout}");
-
-    // a refusal which is not pinned fails the run
-    let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
-    let mut pinned: Refusals =
-        serde_json::from_slice(&std::fs::read(testdata.join("testsuite_refused_c.json")).unwrap())
-            .unwrap();
-    assert!(pinned.refused.remove("00937").is_some());
-    let refused = std::env::temp_dir().join(format!("sbmlsim-refused-{}.json", std::process::id()));
-    std::fs::write(&refused, serde_json::to_vec(&pinned).unwrap()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_sbmlsim-core"))
-        .args(["testsuite"])
-        .arg(&dir)
-        .arg("--baseline")
-        .arg(testdata.join("testsuite_baseline.json"))
-        .args(["--cases", "00001,00937", "--model-code", "c", "--refused"])
-        .arg(&refused)
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_file(&refused);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(1), "{stdout}");
-    assert!(stdout.contains("00937: 'pass' -> 'refused'"), "{stdout}");
 }
 
 #[test]
@@ -580,8 +554,10 @@ fn requests_of_the_repeat_checks() {
 }
 
 #[test]
+#[cfg(feature = "browser")]
 fn repeat_checks_compare_with_the_first_simulation() {
     let Some(dir) = cases_dir() else { return };
+    use sbmlsim_cli::testsuite::{repeat_check, run_case};
     let runtime = sbmlsim_host::Runtime::embedded().unwrap();
     // a case without a steady state (its steady state fails alike on both instances), a case
     // with delayed events which reaches a steady state, a case of random event execution

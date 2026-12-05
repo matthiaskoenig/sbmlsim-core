@@ -2,6 +2,8 @@
 //! differences of their right hand sides along the trajectories, the conservative patterns, and
 //! the linear solvers with both Jacobians.
 
+#![cfg(feature = "browser")]
+
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;

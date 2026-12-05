@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use sbmlsim_abi::{ModelDescription, SimulationRequest};
-use sbmlsim_host::Runtime;
+use sbmlsim_host::{ModuleCache, NativeCRuntime};
 
 /// The model directory of the decay model.
 fn model_dir() -> PathBuf {
@@ -22,14 +22,16 @@ fn run(args: &[&std::ffi::OsStr]) -> Output {
 /// The CSV of the result of the request of the model directory, through the host.
 fn expected_rows() -> (Vec<String>, Vec<Vec<f64>>) {
     let dir = model_dir();
-    let desc: ModelDescription =
-        serde_json::from_slice(&std::fs::read(dir.join("model.json")).unwrap()).unwrap();
     let req: SimulationRequest =
         serde_json::from_slice(&std::fs::read(dir.join("request.json")).unwrap()).unwrap();
-    let wasm = std::fs::read(dir.join("model.wasm")).unwrap();
-    let result = Runtime::embedded()
+    let result = NativeCRuntime::new(None, ModuleCache::Default)
         .unwrap()
-        .instantiate(&wasm, &desc)
+        .load_sbml(
+            &std::fs::read_to_string(dir.with_file_name("decay.xml")).unwrap(),
+            &[],
+        )
+        .unwrap()
+        .instantiate_native()
         .unwrap()
         .simulate(&req)
         .unwrap();
@@ -60,7 +62,7 @@ fn simulate_writes_the_csv() {
     let _ = std::fs::remove_file(&out);
     let output = run(&[
         "simulate".as_ref(),
-        dir.as_os_str(),
+        dir.with_file_name("decay.xml").as_os_str(),
         dir.join("request.json").as_os_str(),
         "-o".as_ref(),
         out.as_os_str(),
@@ -73,7 +75,7 @@ fn simulate_writes_the_csv() {
     // without -o the CSV goes to stdout
     let output = run(&[
         "simulate".as_ref(),
-        dir.as_os_str(),
+        dir.with_file_name("decay.xml").as_os_str(),
         dir.join("request.json").as_os_str(),
     ]);
     assert!(output.status.success(), "{output:?}");
@@ -87,7 +89,11 @@ fn errors_are_reported() {
     let request = std::fs::read_to_string(dir.join("request.json")).unwrap();
     let bad = tmp.join("no-steps.json");
     std::fs::write(&bad, request.replace("\"steps\": 10", "\"steps\": 0")).unwrap();
-    let output = run(&["simulate".as_ref(), dir.as_os_str(), bad.as_os_str()]);
+    let output = run(&[
+        "simulate".as_ref(),
+        dir.with_file_name("decay.xml").as_os_str(),
+        bad.as_os_str(),
+    ]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("invalid request"), "{stderr}");
@@ -99,7 +105,7 @@ fn errors_are_reported() {
     ]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("model.wasm"), "{stderr}");
+    assert!(stderr.contains("model.c"), "{stderr}");
     // a usage error
     let output = run(&["simulate".as_ref()]);
     assert_eq!(output.status.code(), Some(2));
@@ -131,6 +137,7 @@ fn compile_writes_a_model_which_simulates() {
 }
 
 #[test]
+#[cfg(feature = "browser")]
 fn compile_writes_a_kernel() {
     let sbml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host/tests/decay.xml");
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("compiled-decay-kernel");
@@ -189,12 +196,19 @@ fn compile_drives_species() {
         driven: vec!["S_ext".into(), "P_ext".into()],
         ..sbmlsim_compiler::CompileOptions::default()
     };
-    let compiled =
-        sbmlsim_compiler::compile(&std::fs::read_to_string(&sbml).unwrap(), &options).unwrap();
+    let document = sbmlsim_sbml::read(&std::fs::read_to_string(&sbml).unwrap()).unwrap();
+    let compiled = sbmlsim_c::generate_document_with_options(
+        &document,
+        &options.driven,
+        options.optimize,
+        options.jacobian,
+        options.parameter_jacobian,
+    )
+    .unwrap();
     assert_eq!(description, compiled.description);
     assert_eq!(
-        std::fs::read(out.join("model.wasm")).unwrap(),
-        compiled.wasm
+        std::fs::read_to_string(out.join("model.c")).unwrap(),
+        compiled.code
     );
     let driven: Vec<&str> = description.driven.iter().map(|d| d.id.as_str()).collect();
     assert_eq!(driven, ["S_ext", "P_ext"]);
@@ -242,56 +256,59 @@ fn compile_drives_species() {
         String::from_utf8_lossy(&output.stderr).contains(&refused),
         "{output:?}"
     );
-    // the kernel drives the same species: the kernel of the compiler, whose description names
-    // them
-    let _ = std::fs::remove_dir_all(&out);
-    let output = run(&[
-        "compile".as_ref(),
-        sbml.as_os_str(),
-        "--kernel".as_ref(),
-        "--driven".as_ref(),
-        "S_ext,P_ext".as_ref(),
-        "-o".as_ref(),
-        out.as_os_str(),
-    ]);
-    assert!(output.status.success(), "{output:?}");
-    let kernel = sbmlsim_compiler::compile_kernel(
-        &std::fs::read_to_string(&sbml).unwrap(),
-        &sbmlsim_compiler::KernelOptions {
-            driven: vec!["S_ext".into(), "P_ext".into()],
-        },
-    )
-    .unwrap();
-    assert_eq!(std::fs::read(out.join("kernel.wasm")).unwrap(), kernel.wasm);
-    let description: sbmlsim_abi::KernelDescription =
-        serde_json::from_slice(&std::fs::read(out.join("kernel.json")).unwrap()).unwrap();
-    assert_eq!(description, kernel.description);
-    assert_eq!(description.model.driven, compiled.description.driven);
-    assert!(!out.join("model.wasm").exists());
-    // an unknown species of a kernel is the error of the compiler
-    let output = run(&[
-        "compile".as_ref(),
-        sbml.as_os_str(),
-        "--kernel".as_ref(),
-        "--driven".as_ref(),
-        "Q".as_ref(),
-        "-o".as_ref(),
-        out.as_os_str(),
-    ]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let refused = sbmlsim_compiler::compile_kernel(
-        &std::fs::read_to_string(&sbml).unwrap(),
-        &sbmlsim_compiler::KernelOptions {
-            driven: vec!["Q".into()],
-        },
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(refused.contains('Q'), "{refused}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains(&refused),
-        "{output:?}"
-    );
+    #[cfg(feature = "browser")]
+    {
+        // the kernel drives the same species: the kernel of the compiler, whose description names
+        // them
+        let _ = std::fs::remove_dir_all(&out);
+        let output = run(&[
+            "compile".as_ref(),
+            sbml.as_os_str(),
+            "--kernel".as_ref(),
+            "--driven".as_ref(),
+            "S_ext,P_ext".as_ref(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ]);
+        assert!(output.status.success(), "{output:?}");
+        let kernel = sbmlsim_compiler::compile_kernel(
+            &std::fs::read_to_string(&sbml).unwrap(),
+            &sbmlsim_compiler::KernelOptions {
+                driven: vec!["S_ext".into(), "P_ext".into()],
+            },
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(out.join("kernel.wasm")).unwrap(), kernel.wasm);
+        let description: sbmlsim_abi::KernelDescription =
+            serde_json::from_slice(&std::fs::read(out.join("kernel.json")).unwrap()).unwrap();
+        assert_eq!(description, kernel.description);
+        assert_eq!(description.model.driven, compiled.description.driven);
+        assert!(!out.join("model.wasm").exists());
+        // an unknown species of a kernel is the error of the compiler
+        let output = run(&[
+            "compile".as_ref(),
+            sbml.as_os_str(),
+            "--kernel".as_ref(),
+            "--driven".as_ref(),
+            "Q".as_ref(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let refused = sbmlsim_compiler::compile_kernel(
+            &std::fs::read_to_string(&sbml).unwrap(),
+            &sbmlsim_compiler::KernelOptions {
+                driven: vec!["Q".into()],
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains('Q'), "{refused}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(&refused),
+            "{output:?}"
+        );
+    }
 }
 
 #[test]
@@ -374,9 +391,14 @@ fn compile_separates_an_unsolvable_from_an_overdetermined_algebraic_system() {
 }
 
 #[test]
+#[cfg(feature = "browser")]
 fn runtime_writes_the_modules_and_the_notices_of_the_engine() {
     let dir = std::env::temp_dir().join(format!("sbmlsim-core-runtime-{}", std::process::id()));
-    let output = run(&["runtime".as_ref(), "-o".as_ref(), dir.as_os_str()]);
+    let output = run(&[
+        "runtime".as_ref(),
+        "-o".as_ref(),
+        dir.with_file_name("decay.xml").as_os_str(),
+    ]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         std::fs::read(dir.join("engine.wasm")).unwrap(),
