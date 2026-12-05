@@ -1,6 +1,6 @@
 # Python
 
-The python package `sbmlsim-core` is the compiler and the engine in one extension. It simulates on the native engine: the integrator compiled for the machine of the wheel, with CVODE and SuiteSparse KLU built from their sources, and the model itself as the `model.wasm` and `mathlib.wasm` wasmtime compiles. A model compiled from python is the `model.wasm` and `model.json` the command line writes, so it runs unchanged in a browser with the [JavaScript host](javascript.md).
+The `sbmlsim-core` extension exposes Rust compilation and simulation through PyO3. Native model callbacks and the native SUNDIALS solver execute locally. The same SBML can also be exported for the [JavaScript host](javascript.md).
 
 ```bash
 pip install sbmlsim-core
@@ -29,24 +29,17 @@ print(out.columns)
 print(out.values)  # a float64 array, (rows, columns)
 ```
 
-`load_compiled` takes the compiler output directly and avoids copying its bytes and building a Python description dictionary. Use `runtime.load(wasm, description)` for previously saved artifacts. Both methods validate the model against its description.
+`load_compiled` accepts native compiler output directly. Use `runtime.load_sbml(sbml)` for a source document.
 
-A `Runtime` and a model are shared between threads, an instance is one simulation at a time, and `model.simulate_many(requests)` runs a batch on rayon threads. The same `compiled.wasm` and `compiled.description` run unchanged in a browser, see [JavaScript](javascript.md), and the same request is the one the [Rust](rust.md) host takes.
+A `Runtime` and a model are shared between threads, an instance is one simulation at a time, and `model.simulate_many(requests)` runs a batch on rayon threads. Export `compiled.wasm` and `compiled.wasm_description` together for a browser, see [JavaScript](javascript.md), and the same request is the one the [Rust](rust.md) host takes.
 
-PyPI has one abi3 wheel for python 3.14 or newer per platform: linux x86_64 and aarch64 (manylinux_2_28), macOS arm64 and x86_64, windows x86_64. Every wheel carries the same `model.wasm` compiler and the same `mathlib.wasm` as the npm package of the release, so the math of a model is the same everywhere. There is no source distribution; a build from a checkout needs the toolchain of [Installation](installation.md).
+PyPI publishes abi3 wheels for Python 3.14 and newer on Linux x86_64 and aarch64, macOS arm64 and x86_64, and Windows x86_64. The wheel includes the browser runtime libraries distributed by the corresponding npm release. Native simulation uses the platform math library.
 
 ## The engine of the wheel
 
-A wheel simulates on the native engine and not on `engine.wasm`, which is 1.9 to 2.3 times as fast: on the five models of the benchmark of [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) one simulation takes 0.0097 to 37 ms natively against 0.020 to 69 ms with `engine.wasm` in wasmtime ([Benchmarks](benchmarks.md), one performance core). The model is `model.wasm` in both, so only the integrator changes.
+Python calls the Rust solver directly through PyO3. Native compilation generates model callbacks in C and links them into a shared library. A working C compiler is required on the machine that prepares the model. Reuse a loaded model, its instances and prepared requests across evaluations. The module records the compiler, flags and hashes in `model.native_c_provenance`.
 
-What this costs is the last bits. CVODE calls the `pow` and `sqrt` of the C library of the platform where the step size is chosen (`SUNRpowerR`), `engine.wasm` calls those of wasi-libc, so:
-
-- a result of a wheel is **not** bitwise a result of `engine.wasm`, i.e. not bitwise a result of the same model in the browser or under `node`;
-- a result of a wheel is not guaranteed bitwise across platforms either, since the C library is the platform's.
-
-How large those differences are, measured: on the five models of the benchmark of sbmlsim the integrator took the **identical path** in the native engine, in wasmtime and under Node, all eighteen configurations of a model, a solver and a Jacobian agreeing on every counter (steps, right hand side evaluations, Jacobian evaluations, nonlinear iterations, error test failures), so nothing of those results moved. On the golden model of `crates/host/tests/native.rs`, which has events, root functions and a steady state in its request, 3 of 30 values differ and the largest relative difference is 1.0e-14, against an integration at a relative tolerance of 1e-6. So the two engines can differ, and where they do it is near the last bits of a double and far below the error of the integration.
-
-Within one platform and one wheel a result is reproducible as before: the C sources are compiled with `-O3 -DNDEBUG -ffp-contract=off -fno-fast-math`, so no fused multiply-add and no fast math enter a result, every instance of a model integrates the same way, and a batch gives the results of a serial run bitwise whatever its threads. The differences are those of an integration at the given tolerances, which is what [Simulating](simulating.md) compares engines at; `sbmlsim-core bench --host wasmtime` and the [JavaScript host](javascript.md) are the way to a result of `engine.wasm`.
+The browser uses WebAssembly modules. Its math library and native platform libraries can differ in rounding. Compare trajectories using the model's numerical tolerances.
 
 ## Compile and simulate
 
@@ -54,7 +47,7 @@ Within one platform and one wheel a result is reproducible as before: the C sour
 import sbmlsim_core
 
 compiled = sbmlsim_core.compile_sbml(sbml_text)  # optimize=True, jacobian="auto"
-# Load the math library from Wasmtime’s cache or compile it on a miss
+# Load native model libraries from the configured cache
 runtime = sbmlsim_core.Runtime(max_memory_bytes=None)
 model = runtime.load_compiled(compiled)  # compiled once, shared
 model.initial_values()  # selection id -> value as loaded
@@ -122,7 +115,7 @@ copies = [stepper.copy() for _ in range(10)]  # copies by the state, each of its
 
 `advance(t1, state=None, t0=None)` integrates from `state` at `t0` (the state and the time of the stepper when they are none) to `t1` with the events and the discontinuities of the interval, as a simulation does, and answers an `AdvanceResult`: the state at `t1`, which the stepper holds afterwards, `t1` and the steps and rejected steps of the integrator. The integrator starts again for every advance, so a chain of advances is one simulation within the tolerances of the integrator and not to the bit; the triggers of the events, the executions pending and the parameters the events assign carry from one advance to the next ([Rust](rust.md#a-stepper) has the semantics). `set_state(state, time=None)` sets the state without integrating, and an advance from it is the advance from that state to the bit. `values(selections)` reads the selections of a simulation (`S` the amount of a species, `[S]` its concentration, a reaction its rate, a parameter, a compartment, `time`) at the time and the state of the stepper, resolved once and kept for the reads of the same selections, and with the names of libroadrunner the rate of change of a state `X'` (the right hand side: the amount per time of a species, the rate of a state of a rate rule, 0 for an entity which is no state; a species which stores its concentration is refused) and the unscaled elasticity `uec(R, S)`, `d R / d [S]` of a selection (a reaction rate) in the concentration of a species which is a state, with the size of its compartment held: a central difference with the step 6.06e-6 (the cube root of the machine epsilon) times the concentration or, where it is larger, `atol / rtol` of the state in concentration (the magnitude below which the integrator controls its error absolutely, so the step near 0 does not depend on the unit of the concentration), and below that step (a concentration of 0 included) the one-sided difference of second order. A model of algebraic rules refuses both (`UnsupportedError`). `set_values(values)` sets values by selection one after the other, as libroadrunner's `setValue` does: `S` an amount, `[S]` a concentration converted with the size its compartment has at that point, any other id the value of its entity, and a compartment which is set keeps the amounts of the species which store their amount, a species which stores its concentration keeps it (unlike the `changes` of `stepper()`, which are the simultaneous pre-initialization of PEtab v2 and keep the concentrations). `state_ids` names the value of every state: `[S]` of a species which stores its concentration and the id of every other state, the amount of a species among them; `parameters` and `parameter_ids` are the parameters of the model in their order, and `set_parameters` sets some of them by id for the advances after it (the targets of the assignment rules and the constants are computed again, the initial assignments are not). `copy()` is a new instance with the state, time, parameters and state of the events of its source, which advances from there with the bits of its source (a model of algebraic rules included); `memory_bytes` estimates the memory of a stepper: the stepper with its integrator and the linear memories of the store of its model, not the description and the code of the model, which the steppers of a model share.
 
-A stepper has a store of wasmtime of its own, whose linear memories (the one of the model and the one of mathlib) reserve their size and no more: about 1.2 MB of address space per stepper, of which 20 to 45 kB are resident for a cell model, and no memory map of its own, so tens of thousands of steppers fit into a process (40000 of the droplet ischemia-reperfusion model, 20000 in `crates/host/tests/stepper.rs`); the address space and the memory of the machine are the limit. (The default of wasmtime reserves 4 GiB and a guard per linear memory, so that compiled code needs no bounds checks: 8.5 GB per stepper, which ran out of address space at about 16000 steppers.) The code of a stepper therefore checks the bounds of its accesses, which costs about 5 % of an advance (the droplet model 88 to 92 µs per advance of 6 min, the cell model of `testdata/models` 9.6 to 10.0 µs per advance of 1 min); a simulation of `instance()` keeps the reserved memories.
+Each native stepper owns an independent solver and model instance and shares the compiled library with the loaded model. Use `stepper.copy()` for an independent trajectory.
 
 A stepper advances without the GIL, so the steppers of one model advance on several threads, each with the bits of one thread; a stepper is locked while it runs, so a second thread which calls it waits. A refused call (a state of the wrong length or with a value which is not finite, an interval which ends before it starts, an id which is no parameter or selection) is a `RequestError` and changes nothing; an advance which fails is the error of a simulation, after which the stepper raises `InternalError`.
 
@@ -130,40 +123,17 @@ The steppers run on the native engine of the wheel: their chain of the droplet i
 
 ## Compilation cache
 
-Use `compile_sbml(sbml, cache_dir=...)` to retain portable compiler output across runs. Repeated calls with the same SBML, options and compiler build can reuse the Wasm bytes and model description. Omitting `cache_dir` compiles the source on each call.
+`Runtime(cache_dir=directory)` retains native model libraries across processes. Library reuse depends on the generated source, C compiler and compilation options. Use `cache=False` for a private temporary directory.
 
 ```python
-compiled = sbmlsim_core.compile_sbml(sbml, cache_dir=".cache/sbml-artifacts")
+runtime = sbmlsim_core.Runtime(cache_dir=".cache/sbml-native")
+compiled = sbmlsim_core.compile_sbml(sbml, parameter_jacobian=True)
 model = runtime.load_compiled(compiled)
 ```
 
-For a fully native model and solver, select the C backend and load SBML directly:
+`runtime.load_sbml(sbml)` compiles and loads directly. Its optional `parameter_jacobian=True` enables analytic parameter derivatives when available. `Runtime(timeout_ms=...)` sets a wall-clock deadline per native execution. The default has no deadline.
 
-```python
-runtime = sbmlsim_core.Runtime(backend="native-c")
-model = runtime.load_sbml(sbml)
-result = model.instance().simulate(request)
-print(model.backend, model.native_c_provenance)
-```
-
-This path compiles the model functions into a shared library and runs the native Rust solver. It requires a working C compiler; unsupported model features and compiler errors are reported explicitly. Model artifacts can be reused with `cache_dir`. Native C accepts `timeout_ms=None` or `0`; a positive timeout is rejected. The default `wasmtime-jit` backend uses Wasmtime-compiled model functions with the native Rust solver and retains its default 30 s deadline. Prepared simulations, steppers and batches keep the backend of their loaded model. Pass the same runtime to `petab.Problem.from_yaml(..., runtime=runtime)` or `from_files` to compile the edited PEtab models with that backend; `problem.model_provenance` records their artifact identities.
-
-Pass `parameter_jacobian=True` to `load_sbml` when preparing a model for forward sensitivities. The returned model description reports whether the compiler could generate this derivative. The solver uses numerical parameter derivatives when the analytic form is unavailable.
-
-`Runtime()` enables Wasmtime's persistent machine-code cache for `mathlib.wasm` and each model. Python uses the native integrator, so constructing its runtime, reading initial values and simulating leave `engine.wasm` uncompiled. Later runtimes, including those in another process, reuse the compiled model and math library. Sharing a runtime and loaded models within one process also avoids repeated setup.
-
-```python
-from pathlib import Path
-
-runtime = sbmlsim_core.Runtime()  # Wasmtime's platform cache directory
-runtime = sbmlsim_core.Runtime(cache_dir=Path(".cache/sbmlsim-core"))
-runtime.cache_dir  # resolved pathlib.Path, or None if disabled or unavailable
-uncached = sbmlsim_core.Runtime(cache=False)
-```
-
-The default directory is Wasmtime's platform cache location, for example `$XDG_CACHE_HOME/wasmtime` or `~/.cache/wasmtime` on Linux. `cache_dir` accepts a string or a path; relative paths are resolved against the current directory. Passing it with `cache=False` raises `ValueError`. The constructor releases the GIL during cache initialization and compilation.
-
-Wasmtime keys entries by the Wasm bytes, its compiler version, CPU features and compilation settings. A changed module or incompatible configuration is compiled again. Missing, unreadable or corrupt entries are treated as misses; an unavailable cache directory also falls back to compilation. Cache files can be deleted to reclaim disk space, and Wasmtime applies its default size and age cleanup policy. The cache contains executable machine code, so choose a local directory writable only by trusted users. It does not contain simulation results or share mutable model state. Memory limits and execution deadlines apply to each instance as before, and the wheels remain portable.
+For browser exports, access `compiled.wasm` and `compiled.wasm_description`. Supplying `compile_sbml(..., cache_dir=directory)` caches those portable artifacts when first requested.
 
 ## Polynomial chaos
 

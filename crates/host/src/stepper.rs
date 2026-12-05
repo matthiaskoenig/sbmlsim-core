@@ -6,7 +6,7 @@
 //! thread at a time, with the bits of one thread. The steppers of a model share its description.
 //!
 //! The stores of the steppers belong to a wasmtime engine of their own ([`StepperEngine`]),
-//! whose linear memories reserve no address space beyond their size ([`stepper_config`]): the
+//! whose linear memories reserve no address space beyond their size (the browser parity configuration): the
 //! engine of the runtime reserves 4 GiB and a guard for every linear memory, so that the
 //! compiled code needs no bounds checks, which is 8.5 GB of address space per store of a model
 //! and mathlib, and a process reached its limit of address space at about 16000 steppers (and
@@ -17,115 +17,38 @@
 //! accesses instead, which costs about 5 % of an advance (measured on the cell model of
 //! `testdata/models` and the droplet ischemia-reperfusion model of `testdata/stepper`).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+#[cfg(feature = "wasm-runtime")]
+use std::sync::OnceLock;
 
 use sbmlsim_abi::{IntegratorSettings, ModelDescription};
 use sbmlsim_engine::{EngineError, Readout, StepStats, Stepper};
+#[cfg(feature = "wasm-runtime")]
 use wasmtime::{Config, Engine, Module};
 
 use crate::LoadedModel;
+#[cfg(feature = "wasm-runtime")]
 use crate::execution::Execution;
-use crate::native::{NativeModel, StoreHandle, native_model};
+#[cfg(feature = "wasm-runtime")]
+use crate::native::native_model;
+use crate::native::{NativeModel, StoreHandle};
 
 /// The configuration of the engine of the steppers: the features of the engine of the runtime,
 /// and linear memories which reserve no address space beyond their size, no guard regions and
 /// no copy-on-write images, so a store maps one region per memory, and memories which may move
 /// when they grow.
-pub(crate) fn stepper_config(cache: Option<wasmtime::Cache>) -> Config {
-    let mut config = Config::new();
-    config
-        .epoch_interruption(true)
-        .wasm_gc(false)
-        .wasm_memory64(false)
-        .wasm_multi_memory(false)
-        .wasm_relaxed_simd(false)
-        .memory_reservation(0)
-        .memory_reservation_for_growth(0)
-        .memory_guard_size(0)
-        .guard_before_linear_memory(false)
-        .memory_may_move(true)
-        .memory_init_cow(false)
-        .cache(cache);
-    config
-}
+#[cfg(feature = "wasm-runtime")]
+mod wasm_stepper;
+#[cfg(feature = "wasm-runtime")]
+pub(crate) use wasm_stepper::{ModelOfSteppers, StepperEngine};
 
-/// The wasmtime engine of the steppers of a runtime and its `mathlib.wasm`, made at the first
-/// stepper, so a runtime which makes none compiles nothing for it.
-pub(crate) struct StepperEngine {
-    mathlib_wasm: Arc<[u8]>,
-    cache: Option<wasmtime::Cache>,
-    execution: Execution,
-    built: OnceLock<Result<(Engine, Module), String>>,
-}
-
-impl StepperEngine {
-    pub(crate) fn new(
-        mathlib_wasm: &[u8],
-        cache: Option<wasmtime::Cache>,
-        execution: Execution,
-    ) -> StepperEngine {
-        StepperEngine {
-            mathlib_wasm: mathlib_wasm.into(),
-            cache,
-            execution,
-            built: OnceLock::new(),
-        }
-    }
-
-    /// The engine and mathlib, made once.
-    fn get(&self) -> Result<&(Engine, Module), EngineError> {
-        self.built
-            .get_or_init(|| {
-                let engine = Engine::new(&stepper_config(self.cache.clone()))
-                    .map_err(|e| format!("{e:#}"))?;
-                let mathlib = Module::new(&engine, &*self.mathlib_wasm)
-                    .map_err(|e| format!("mathlib.wasm does not compile: {e:#}"))?;
-                self.execution.register(&engine);
-                Ok((engine, mathlib))
-            })
-            .as_ref()
-            .map_err(|message| EngineError::Internal(message.clone()))
-    }
-}
-
-/// The model of a [`LoadedModel`] for its steppers: its `model.wasm`, compiled for the engine of
-/// the steppers at the first one.
-pub(crate) struct ModelOfSteppers {
-    engine: Arc<StepperEngine>,
-    wasm: Arc<[u8]>,
-    module: OnceLock<Result<Module, String>>,
-}
-
-impl ModelOfSteppers {
-    pub(crate) fn new(engine: &Arc<StepperEngine>, wasm: &[u8]) -> ModelOfSteppers {
-        ModelOfSteppers {
-            engine: Arc::clone(engine),
-            wasm: wasm.into(),
-            module: OnceLock::new(),
-        }
-    }
-}
-
+#[cfg(not(feature = "wasm-runtime"))]
 impl LoadedModel {
-    /// The functions of this model in a store of the engine of the steppers.
     fn stepper_model(&self) -> Result<NativeModel, EngineError> {
-        let steppers = match &self.code {
-            crate::ModelCode::Wasm(code) => &code.steppers,
-            crate::ModelCode::C(code) => return Ok(NativeModel::of_c(code)),
-        };
-        let (engine, mathlib) = steppers.engine.get()?;
-        let module = steppers
-            .module
-            .get_or_init(|| {
-                Module::new(engine, &*steppers.wasm)
-                    .map_err(|e| format!("model.wasm does not compile: {e:#}"))
-            })
-            .as_ref()
-            .map_err(|message| EngineError::Internal(message.clone()))?;
-        native_model(engine, mathlib, module, self).map_err(instantiation)
+        let crate::ModelCode::C(code) = &self.code;
+        Ok(NativeModel::of_c(code))
     }
 }
-
 /// A stepper of a loaded model in the native engine ([`LoadedModel::stepper`]), see the
 /// module documentation and [`Stepper`].
 pub struct NativeStepper {
@@ -142,6 +65,7 @@ pub struct NativeStepper {
 unsafe impl Send for NativeStepper {}
 
 /// An error of the native model which is no error of a request: the model does not instantiate.
+#[cfg(feature = "wasm-runtime")]
 fn instantiation(error: anyhow::Error) -> EngineError {
     EngineError::Internal(format!("the model does not instantiate: {error:#}"))
 }

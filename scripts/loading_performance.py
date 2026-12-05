@@ -7,7 +7,6 @@ Set CPU affinity before launching Python to apply the same affinity to each proc
 import argparse
 import gc
 import hashlib
-import inspect
 import json
 import statistics
 import struct
@@ -69,45 +68,31 @@ def _decays(count):
     )
 
 
-def _model_samples(runtime, sbml, directory, count):
+def _model_samples(runtime, sbml, count):
     compiled = core.compile_sbml(sbml)
-    wasm, description = compiled.wasm, compiled.description
+    description = compiled.description
 
     def check_compiled(item):
-        assert item.wasm == wasm
         assert item.description == description
 
     results = {
         "compile": _samples(count, lambda _: core.compile_sbml(sbml), check_compiled),
     }
-    if "cache_dir" in inspect.signature(core.compile_sbml).parameters:
 
-        def cached(index):
-            return core.compile_sbml(sbml, cache_dir=directory / str(index))
-
-        results["artifact_miss"] = _samples(count, cached, check_compiled)
-        results["artifact_hit"] = _samples(count, cached, check_compiled)
-
-    # Prime Wasmtime's machine-code cache outside the timed loads.
     def initial_values(model):
         return {
             key: struct.pack("<d", value)
             for key, value in model.initial_values().items()
         }
 
-    expected = initial_values(runtime.load(wasm, description))
+    expected = initial_values(runtime.load_compiled(compiled))
 
     def check_loaded(item):
         assert initial_values(item) == expected
 
-    # Include access to both properties in the legacy end-to-end Python path.
-    results["legacy"] = _samples(
-        count, lambda _: runtime.load(compiled.wasm, compiled.description), check_loaded
+    results["direct"] = _samples(
+        count, lambda _: runtime.load_compiled(compiled), check_loaded
     )
-    if hasattr(runtime, "load_compiled"):
-        results["direct"] = _samples(
-            count, lambda _: runtime.load_compiled(compiled), check_loaded
-        )
     return results
 
 
@@ -179,13 +164,13 @@ def main():
 
         runtime = core.Runtime(cache_dir=cache / "loads")
         for name, sbml in models.items():
-            timings = _model_samples(runtime, sbml, cache / name, args.samples)
+            timings = _model_samples(runtime, sbml, args.samples)
             results.update(
                 {f"{name}_{step}": values for step, values in timings.items()}
             )
 
         compiled = core.compile_sbml(decay)
-        model = runtime.load(compiled.wasm, compiled.description)
+        model = runtime.load_compiled(compiled)
         simulation = json.loads((fixtures / "decay-model/request.json").read_text())
         simulation.update(end=0.1, output={"uniform": {"steps": 1}})
         for conditions in (1, 64):

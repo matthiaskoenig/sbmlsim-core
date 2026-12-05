@@ -272,7 +272,7 @@ impl History {
         let start = self.data.len().next_multiple_of(8);
         let end = start
             .checked_add(len)
-            .filter(|&n| n <= 1 << 30)
+            .filter(|&n| n <= abi::MAX_BYTES)
             .ok_or_else(|| self.failure(&self.overflow("exceeds 1 GiB")))?;
         self.data
             .try_reserve(end - self.data.len())

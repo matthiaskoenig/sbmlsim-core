@@ -55,7 +55,7 @@ def decay() -> sbmlsim_core.LoadedModel:
     """The decay model of the host tests: y' = -k y, y(0) = 1, k = 0.5."""
     sbml = (ROOT / "crates/host/tests/decay.xml").read_text(encoding="utf-8")
     compiled = sbmlsim_core.compile_sbml(sbml)
-    return sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    return sbmlsim_core.Runtime().load_compiled(compiled)
 
 
 def simulate(
@@ -422,7 +422,7 @@ def fast(decay: sbmlsim_core.LoadedModel) -> sbmlsim_core.LoadedModel:
     )
     assert doubled != sbml, "the rate rule of the decay model was not doubled"
     compiled = sbmlsim_core.compile_sbml(doubled)
-    return sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    return sbmlsim_core.Runtime().load_compiled(compiled)
 
 
 def models_request(

@@ -261,6 +261,11 @@ pub struct Settings {
     /// step is [`crate::DIFF_STEP`]` * sign(x) * max(1, |x|)`, see `scaling::forward_steps`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diff_step: Option<f64>,
+    /// Base step of automatic forward differences, multiplied by `max(1, |x|)`
+    /// in optimizer coordinates. Fits of simulation residuals supply `sqrt(rtol)`.
+    /// Mutually exclusive with the explicit relative `diff_step`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automatic_diff_step: Option<f64>,
 }
 
 impl Default for Settings {
@@ -277,6 +282,7 @@ impl Default for Settings {
             f_scale: 1.0,
             x_scale: XScale::default(),
             diff_step: None,
+            automatic_diff_step: None,
         }
     }
 }
@@ -794,6 +800,8 @@ fn refuse_ignored(settings: &Settings) -> Result<(), FitError> {
                 Some("f_scale")
             } else if !settings.x_scale.is_one() {
                 Some("x_scale")
+            } else if settings.automatic_diff_step.is_some() {
+                Some("automatic_diff_step")
             } else if settings.diff_step.is_some() {
                 Some("diff_step")
             } else if settings.max_evaluations.is_some() {

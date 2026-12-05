@@ -67,16 +67,28 @@ def model() -> sbmlsim_core.LoadedModel:
     """The model of the record, loaded."""
     sbml = (RECORD / record()["model"]).read_text(encoding="utf-8")
     compiled = sbmlsim_core.compile_sbml(sbml)
-    return sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    return sbmlsim_core.Runtime().load_compiled(compiled)
 
 
 def stepper(changes: dict[str, float] | None = None) -> sbmlsim_core.Stepper:
     """A stepper of the model with the tolerances and the changes of the record, `changes`
     replacing some of them."""
     integrator = record()["integrator"]
+    # RoadRunner records amount-coordinate species weights, matching the native states of this model.
+    states = model().description["states"]
+    assert len(states) == 31 and {s["id"] for s in states} == set(
+        integrator["absolute_tolerances"]
+    )
+    assert all(
+        not state["kind"]["species"]["stores_concentration"]
+        for state in states
+        if isinstance(state["kind"], dict)
+    )
     settings = {
         "relative_tolerance": integrator["relative_tolerance"],
-        "absolute_tolerance": {"scalar": integrator["absolute_tolerance"]},
+        "absolute_tolerance": {
+            "per_state": [integrator["absolute_tolerances"][s["id"]] for s in states]
+        },
         "maximum_num_steps": integrator["maximum_num_steps"],
     }
     given = dict(record()["changes"]) | (changes or {})
@@ -143,7 +155,10 @@ def test_the_chain_is_the_one_of_roadrunner() -> None:
     for j, (_, species) in enumerate(pairs):
         rate, c = readouts[:, k + j], readouts[:, k + e + j]
         h = ELASTICITY_STEP * numpy.maximum(
-            numpy.abs(c), atol / sized[compartment[species]] / rtol
+            numpy.abs(c),
+            integrator["absolute_tolerances"][species]
+            / sized[compartment[species]]
+            / rtol,
         )
         rounding = 4 * numpy.finfo(float).eps * numpy.abs(rate) / h
         peak = numpy.abs(reference[:, j]).max()
@@ -180,7 +195,7 @@ def test_the_chain_is_the_one_of_roadrunner() -> None:
         "x86_64",
         "glibc",
     ):
-        assert fnv1a(found) == 0xF13EBB721FFFE8C8
+        assert fnv1a(found) == 0x5AFE8EEBA00F3FCE
 
 
 def test_steppers_of_the_model_on_threads_have_the_bits_of_one_thread() -> None:

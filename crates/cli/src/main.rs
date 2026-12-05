@@ -1,37 +1,10 @@
-//! The command line of sbmlsim-core.
+//! Native sbmlsim-core command line.
 //!
-//! `sbmlsim-core compile <model.xml> -o <dir>` compiles an SBML file into the directory `dir`
-//! (created when missing): `model.wasm` and `model.json`, the description of the model. With
-//! `--kernel` it compiles the batched kernel of the model instead (`kernel/2`, the model with its
-//! RODAS4 integrator in one module): `kernel.wasm` and `kernel.json`. `--driven ID,...` drives
-//! the species of the ids, separated by commas or the flag repeated (`sbmlsim_ir::driven`), in
-//! the model and in the kernel: each follows the path of its parameters `ID__value`,
-//! `ID__slope` and `driven__t_ref`, with the accumulator state `ID__exchange`.
-//!
-//! `sbmlsim-core simulate <model-dir> <request.json> [-o out.csv]` simulates a compiled model
-//! (the directory holds `model.wasm` and `model.json`) with a request of the contract
-//! `simulation/1`, in the wasmtime host with the embedded `engine.wasm` and `mathlib.wasm`, and
-//! writes the result as CSV, to `out.csv` or else to stdout. Errors go to stderr with the exit
-//! code 1; a usage error has the exit code 2.
-//!
-//! The CSV has a header of the columns (ids of SBML, which hold no comma or quote) and a line
-//! per row; every number is written in the shortest decimal which reads back as the same
-//! double (Rust's `{}` of `f64`, which writes no exponent: `0.5`, `1`, `0.000001`), and the
-//! values which are not finite as `NaN`, `inf` and `-inf` (`sbmlsim_cli::csv`, which
-//! `js/simulate.mjs` writes byte for byte alike).
-//!
-//! `sbmlsim-core petab <problem.yaml> [--simulations FILE] [--fit]` (with the feature `native`)
-//! evaluates a PEtab v2 problem at the nominal values of its parameter table, writes its
-//! simulation table and fits it (`sbmlsim_petab`).
-//!
-//! `sbmlsim-core bench <models.toml> [--json FILE]` measures the compilation, the instantiation
-//! and the simulations of the models of a benchmark file in wasmtime (`sbmlsim_cli::bench`).
-//!
-//! `sbmlsim-core runtime -o <dir>` writes the `engine.wasm` and `mathlib.wasm` of this build
-//! (the ones `simulate` embeds), which the JavaScript loader `js/loader.mjs` runs,
-//! `compiler.wasm`, the compiler of `js/compile.mjs` which compiles a document in a page,
-//! `plot.wasm`, the renderer of the figures in a page (`crates/plot-wasm`), and next to them
-//! `THIRD_PARTY.md`, the notices of the libraries `engine.wasm` links statically.
+//! `compile` writes trusted model.c and model.json artifacts. `simulate` and `fit`
+//! load these artifacts or compile SBML directly. Solver requests use native Rust
+//! integration and generated native C callbacks. PEtab reads SBML through the same
+//! native backend. Browser builds additionally support portable compile/export and
+//! explicit Wasmtime parity checks.
 
 use std::fs;
 use std::io::Write as _;
@@ -40,12 +13,12 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use sbmlsim_abi::{ModelDescription, SimulationRequest};
+use sbmlsim_abi::SimulationRequest;
 use sbmlsim_cli::bench::{self, BenchArgs};
 use sbmlsim_cli::csv::to_csv;
 use sbmlsim_cli::testsuite::{self, TestsuiteArgs};
 use sbmlsim_compiler::{CompileOptions, KernelOptions};
-use sbmlsim_host::Runtime;
+use sbmlsim_host::{ModuleCache, NativeCRuntime};
 
 /// The command line of sbmlsim-core.
 #[derive(Parser)]
@@ -58,11 +31,14 @@ struct Cli {
 /// The commands.
 #[derive(Subcommand)]
 enum Command {
-    /// Compiles an SBML file into `model.wasm` and `model.json` (or a batched kernel).
+    /// Build a native C model and JSON description from SBML.
     Compile {
+        /// Export a portable browser module instead of native C.
+        #[arg(long)]
+        browser: bool,
         /// The SBML file.
         model: PathBuf,
-        /// The directory to write `model.wasm` and `model.json` into.
+        /// The directory for generated artifacts.
         #[arg(short, long)]
         output: PathBuf,
         /// Without the optimizer (the same results, a larger and slower module).
@@ -71,7 +47,7 @@ enum Command {
         /// Omit analytic parameter derivatives and their cached constants.
         #[arg(long)]
         no_parameter_jacobian: bool,
-        /// Reuse portable compiler artifacts in this directory.
+        /// Use this directory for compiler artifacts.
         #[arg(long)]
         cache_dir: Option<PathBuf>,
         /// Drive these species (separated by commas, or the flag repeated): each follows the
@@ -108,7 +84,11 @@ enum Command {
     },
     /// Simulates a compiled model with a request and writes the result as CSV.
     Simulate {
-        /// The directory of the model, with `model.wasm` and `model.json`.
+        /// Check a browser module using the Wasmtime parity host.
+        #[cfg(feature = "browser")]
+        #[arg(long)]
+        browser: bool,
+        /// The SBML file or trusted native compile directory containing model.c and model.json.
         model_dir: PathBuf,
         /// The request, a JSON file of the contract `simulation/1`.
         request: PathBuf,
@@ -120,9 +100,8 @@ enum Command {
         timeout_ms: u64,
     },
     /// Fits the parameters of a compiled model to data with a request of the contract `fit/1`.
-    #[cfg(feature = "native")]
     Fit {
-        /// The directory of the model, with `model.wasm` and `model.json`.
+        /// The SBML file or trusted native compile directory containing model.c and model.json.
         model_dir: PathBuf,
         /// The fit, a JSON file of the contract `fit/1`.
         request: PathBuf,
@@ -135,7 +114,6 @@ enum Command {
         threads: Option<usize>,
     },
     /// Evaluates a PEtab v2 problem at the nominal values of its parameters, or fits it.
-    #[cfg(feature = "native")]
     Petab {
         /// The YAML file of the problem.
         problem: PathBuf,
@@ -157,10 +135,11 @@ enum Command {
     },
     /// Runs the prepared cases of the SBML Test Suite and compares them with the baseline.
     Testsuite(TestsuiteArgs),
-    /// Measures the models of a benchmark file (`bench/models.toml`) in wasmtime.
+    /// Measures the models of a benchmark file with the native engine.
     Bench(BenchArgs),
     /// Writes the `engine.wasm`, `mathlib.wasm`, `compiler.wasm` and `plot.wasm` of this build
     /// and the notices of the libraries of the engine (`THIRD_PARTY.md`) into a directory.
+    #[cfg(feature = "browser")]
     Runtime {
         /// The directory (created when missing).
         #[arg(short, long)]
@@ -185,6 +164,7 @@ fn main() -> ExitCode {
             cache_dir,
             driven,
             kernel: false,
+            browser,
         } => {
             let options = CompileOptions {
                 optimize: !no_optimize,
@@ -192,7 +172,7 @@ fn main() -> ExitCode {
                 driven,
                 ..CompileOptions::default()
             };
-            compile(&model, &output, &options, cache_dir).map(|()| true)
+            compile(&model, &output, &options, cache_dir, browser).map(|()| true)
         }
         Command::Export {
             model,
@@ -211,19 +191,29 @@ fn main() -> ExitCode {
         )
         .map(|()| true),
         Command::Simulate {
+            #[cfg(feature = "browser")]
+            browser,
             model_dir,
             request,
             output,
             timeout_ms,
-        } => simulate(&model_dir, &request, output.as_deref(), timeout_ms).map(|()| true),
-        #[cfg(feature = "native")]
+        } => {
+            #[cfg(feature = "browser")]
+            if browser {
+                simulate_browser(&model_dir, &request, output.as_deref(), timeout_ms)
+            } else {
+                simulate(&model_dir, &request, output.as_deref(), timeout_ms)
+            }
+            #[cfg(not(feature = "browser"))]
+            simulate(&model_dir, &request, output.as_deref(), timeout_ms)
+        }
+        .map(|()| true),
         Command::Fit {
             model_dir,
             request,
             output,
             threads,
         } => fit(&model_dir, &request, output.as_deref(), threads).map(|()| true),
-        #[cfg(feature = "native")]
         Command::Petab {
             problem,
             simulations,
@@ -241,6 +231,7 @@ fn main() -> ExitCode {
         .map(|()| true),
         Command::Testsuite(args) => testsuite::run(&args),
         Command::Bench(args) => bench::run(&args),
+        #[cfg(feature = "browser")]
         Command::Runtime { output } => testsuite::write_runtime(&output).map(|()| true),
     };
     match result {
@@ -265,6 +256,7 @@ fn compile(
     output: &Path,
     options: &CompileOptions,
     cache_dir: Option<PathBuf>,
+    browser: bool,
 ) -> anyhow::Result<()> {
     let sbml =
         fs::read_to_string(model).with_context(|| format!("cannot read {}", model.display()))?;
@@ -275,6 +267,29 @@ fn compile(
     };
     let sbml = sbmlsim_sbml::flatten_comp(&sbml, &sources)
         .with_context(|| format!("cannot compile {}", model.display()))?;
+    if !browser {
+        let doc = sbmlsim_sbml::read(&sbml)?;
+        let source = sbmlsim_c::generate_document_with_options(
+            &doc,
+            &options.driven,
+            options.optimize,
+            options.jacobian,
+            options.parameter_jacobian,
+        )?;
+        let cache = cache_dir.map_or(ModuleCache::Default, ModuleCache::Directory);
+        NativeCRuntime::new(None, cache)?.load_generated(&source)?;
+        fs::create_dir_all(output)?;
+        fs::write(output.join("model.c"), source.code)?;
+        fs::write(
+            output.join("model.json"),
+            testsuite::description_json(&source.description)?,
+        )?;
+        return Ok(());
+    }
+    anyhow::ensure!(
+        cfg!(feature = "browser"),
+        "--browser requires a build with the browser feature"
+    );
     let compiled = match cache_dir {
         Some(directory) => sbmlsim_host::ArtifactCache::new(directory).compile(&sbml, options),
         None => sbmlsim_compiler::compile(&sbml, options),
@@ -294,6 +309,10 @@ fn compile(
 
 /// The command `compile --kernel`: `kernel.wasm` and `kernel.json`.
 fn compile_kernel(model: &Path, output: &Path, options: &KernelOptions) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        cfg!(feature = "browser"),
+        "--kernel requires a build with the browser feature"
+    );
     let sbml =
         fs::read_to_string(model).with_context(|| format!("cannot read {}", model.display()))?;
     let compiled = sbmlsim_compiler::compile_kernel(&sbml, options)
@@ -311,19 +330,14 @@ fn compile_kernel(model: &Path, output: &Path, options: &KernelOptions) -> anyho
 
 /// The command `fit`: the fit of the request against the model of the directory, and its
 /// answer as JSON.
-#[cfg(feature = "native")]
 fn fit(
     model_dir: &Path,
     request: &Path,
     output: Option<&Path>,
     threads: Option<usize>,
 ) -> anyhow::Result<()> {
-    let wasm_path = model_dir.join("model.wasm");
-    let wasm =
-        fs::read(&wasm_path).with_context(|| format!("cannot read {}", wasm_path.display()))?;
-    let desc: ModelDescription = read_json(&model_dir.join("model.json"))?;
     let fit: sbmlsim_fit::FitRequest = read_json(request)?;
-    let model = std::sync::Arc::new(Runtime::embedded()?.load(&wasm, &desc)?);
+    let model = std::sync::Arc::new(load_native(model_dir)?);
     let answer = sbmlsim_fit::fit(&fit, model, threads)?;
     let json = serde_json::to_string_pretty(&answer).context("cannot write the answer")?;
     match output {
@@ -374,6 +388,25 @@ fn fit(
     Ok(())
 }
 
+/// Load trusted generated C or compile an SBML source directly.
+fn load_native(path: &Path) -> anyhow::Result<sbmlsim_host::LoadedModel> {
+    let runtime = NativeCRuntime::new(None, ModuleCache::Default)?;
+    if path.is_file() {
+        let text = fs::read_to_string(path)?;
+        let base = path.parent().unwrap_or(Path::new("."));
+        let flattened = sbmlsim_sbml::flatten_comp(&text, &|name: &str| {
+            fs::read_to_string(base.join(name)).map_err(|e| e.to_string())
+        })?;
+        return runtime.load_sbml_with_parameter_jacobian(&flattened, &[], true);
+    }
+    let code = fs::read_to_string(path.join("model.c"))
+        .context("expected a native compile directory containing model.c or an SBML source file")?;
+    runtime.load_generated(&sbmlsim_c::CSource {
+        code,
+        description: read_json(&path.join("model.json"))?,
+    })
+}
+
 /// The command `simulate`.
 fn simulate(
     model_dir: &Path,
@@ -381,17 +414,48 @@ fn simulate(
     output: Option<&Path>,
     timeout_ms: u64,
 ) -> anyhow::Result<()> {
-    let wasm_path = model_dir.join("model.wasm");
-    let wasm =
-        fs::read(&wasm_path).with_context(|| format!("cannot read {}", wasm_path.display()))?;
-    let desc: ModelDescription = read_json(&model_dir.join("model.json"))?;
     let req: SimulationRequest = read_json(request)?;
-    let mut instance = Runtime::embedded()?
-        .with_execution_timeout(
-            (timeout_ms != 0).then(|| std::time::Duration::from_millis(timeout_ms)),
-        )
-        .instantiate(&wasm, &desc)?;
-    let csv = to_csv(&instance.simulate(&req)?);
+    let mut instance = load_native(model_dir)?.instantiate_native()?;
+    // A native model cannot be interrupted inside a C solver callback.
+    // The CLI process owns the deadline and exits even if that callback stalls.
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    if timeout_ms != 0 {
+        std::thread::spawn(move || {
+            if wait.recv_timeout(std::time::Duration::from_millis(timeout_ms))
+                == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                eprintln!("simulation exceeded its {timeout_ms} ms deadline");
+                std::process::exit(1);
+            }
+        });
+    }
+    let result = instance.simulate(&req)?;
+    drop(done);
+    write_result(&result, output)
+}
+
+#[cfg(feature = "browser")]
+fn simulate_browser(
+    dir: &Path,
+    request: &Path,
+    output: Option<&Path>,
+    timeout_ms: u64,
+) -> anyhow::Result<()> {
+    let runtime = sbmlsim_host::Runtime::embedded()?.with_execution_timeout(
+        (timeout_ms != 0).then(|| std::time::Duration::from_millis(timeout_ms)),
+    );
+    let mut instance = runtime.instantiate(
+        &fs::read(dir.join("model.wasm"))?,
+        &read_json(&dir.join("model.json"))?,
+    )?;
+    write_result(&instance.simulate(&read_json(request)?)?, output)
+}
+
+fn write_result(
+    result: &sbmlsim_abi::SimulationResult,
+    output: Option<&Path>,
+) -> anyhow::Result<()> {
+    let csv = to_csv(result);
     match output {
         Some(path) => {
             fs::write(path, csv).with_context(|| format!("cannot write {}", path.display()))?
@@ -433,7 +497,6 @@ fn export_ode(
 }
 
 /// The command `petab`: the evaluation of a problem at its nominal values, and its fit.
-#[cfg(feature = "native")]
 fn petab(
     problem: &Path,
     simulations: Option<&Path>,

@@ -47,7 +47,7 @@ test("the decay model gives the CSV of the wasmtime host byte for byte", async (
   const instance = await runtime.instantiate(wasm, json);
   const req = readFileSync(path.join(DECAY, "request.json"), "utf8");
   const csv = toCsv(instance.simulate(req));
-  const expected = runCli(["simulate", DECAY, path.join(DECAY, "request.json")]).toString();
+  const expected = runCli(["simulate", "--browser", DECAY, path.join(DECAY, "request.json")]).toString();
   assert.equal(csv, expected);
   // simulate.mjs writes the same
   const node = execFileSync(process.execPath, [path.join(ROOT, "js", "simulate.mjs"), DECAY, path.join(DECAY, "request.json")], {

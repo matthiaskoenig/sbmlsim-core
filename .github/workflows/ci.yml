@@ -101,7 +101,7 @@ jobs:
         run: uv run scripts/petab_benchmark.py download
       # the tests of sbmlsim-cli build engine.wasm and mathlib.wasm (WASI_SDK_PATH)
       - run: cargo test --all-features --workspace --exclude sbmlsim-host
-      - run: cargo run -p sbmlsim-cli -- simulate crates/host/tests/decay-model crates/host/tests/decay-model/request.json
+      - run: cargo run -p sbmlsim-cli -- simulate crates/host/tests/decay.xml crates/host/tests/decay-model/request.json
       - run: cargo build -p sbmlsim-mathlib --target wasm32-unknown-unknown --release
       - run: cargo test -p sbmlsim-mathlib wasm_has_no_imports
   test-host:
@@ -229,11 +229,11 @@ jobs:
       - name: The prepared cases are present
         run: test -f testdata/cases/00001/case.json
       # with the feature native for its command petab, which js/test/petab.test.mjs compares with
-      - run: cargo build --release -p sbmlsim-cli --features native
+      - run: cargo build --release -p sbmlsim-cli --features browser
       # the cases of the PEtab test suite, which js/test/petab.test.mjs runs in the JavaScript host
       - run: python3 scripts/petab_testsuite.py download
       - name: Export every passing case with the outputs of the wasmtime host (the parity is the job testsuite-parity)
-        run: target/release/sbmlsim-core testsuite testdata/cases --export "$RUNNER_TEMP/export"
+        run: target/release/sbmlsim-core testsuite testdata/cases --model-code wasm --export "$RUNNER_TEMP/export"
       - name: The build tools of the JavaScript host (esbuild of the inline build)
         run: npm ci --prefix js --no-audit --no-fund
       - name: The tests of the loader in Node
@@ -363,7 +363,7 @@ jobs:
       # and of the C target over the cases; `--skip` takes every test whose name contains
       # optimized_bits_equal, which the job testsuite-cases-optimizer runs with the same filter, so
       # the two jobs together run every test once
-      - run: cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native -- --skip optimized_bits_equal
+      - run: cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native,sbmlsim-cli/browser -- --skip optimized_bits_equal
   testsuite-cases-optimizer:
     # the test optimized_bits_equal of sbmlsim-cli, the longest of the job testsuite-cases (a minute
     # and a half on every core): every passing case of the SBML Test Suite compiled with and
@@ -403,7 +403,7 @@ jobs:
       - name: cargo test ... -- optimized_bits_equal
         run: |
           set -o pipefail
-          cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native -- optimized_bits_equal 2>&1 | tee "$RUNNER_TEMP/test.log"
+          cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native,sbmlsim-cli/browser -- optimized_bits_equal 2>&1 | tee "$RUNNER_TEMP/test.log"
           grep -q '^test optimized_bits_equal \.\.\. ok$' "$RUNNER_TEMP/test.log"
   python-bindings:
     # the python package sbmlsim_core (crates/python, built with maturin): the lint, the tests and
@@ -415,6 +415,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
+      - name: Check that the Python runtime has no WebAssembly execution engine
+        run: |
+          cargo tree -p sbmlsim-python -e normal --prefix none > "$RUNNER_TEMP/python-dependencies"
+          if grep -Eq '^(wasmtime|cranelift-codegen) v' "$RUNNER_TEMP/python-dependencies"; then
+            echo "Python simulation dependencies include a WebAssembly execution engine"
+            exit 1
+          fi
       - name: Install the toolchain of rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: ./.github/actions/wasi-sdk

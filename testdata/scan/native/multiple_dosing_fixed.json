@@ -1,0 +1,3847 @@
+{
+ "case": "multiple_dosing_fixed",
+ "model": "hctz_body_flat.xml",
+ "core_version": "0.70.0",
+ "description": {
+  "contract": "model/2",
+  "compiler": "sbmlsim-compiler 0.70.0",
+  "id": "hctz_body",
+  "states": [
+   {
+    "id": "ECF",
+    "kind": "compartment",
+    "initial": 13.612500000000002,
+    "settable": true
+   },
+   {
+    "id": "Vloop",
+    "kind": "compartment",
+    "initial": 0.6806250000000001,
+    "settable": true
+   },
+   {
+    "id": "Vurine",
+    "kind": "compartment",
+    "initial": 1e-12,
+    "settable": true
+   },
+   {
+    "id": "IVDOSE_hctz",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "cum_dose_hctz",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "PODOSE_hctz",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "GU__POSTOMACH_hctz",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "na",
+    "kind": {
+     "species": {
+      "compartment": "ECF",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 1905.7500000000005,
+    "settable": true
+   },
+   {
+    "id": "na_loop",
+    "kind": {
+     "species": {
+      "compartment": "Vloop",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 95.28750000000002,
+    "settable": true
+   },
+   {
+    "id": "na_urine",
+    "kind": {
+     "species": {
+      "compartment": "Vurine",
+      "has_only_substance_units": true,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "cl",
+    "kind": {
+     "species": {
+      "compartment": "ECF",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 1388.4750000000004,
+    "settable": true
+   },
+   {
+    "id": "cl_loop",
+    "kind": {
+     "species": {
+      "compartment": "Vloop",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 69.42375000000001,
+    "settable": true
+   },
+   {
+    "id": "cl_urine",
+    "kind": {
+     "species": {
+      "compartment": "Vurine",
+      "has_only_substance_units": true,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cki_plasma_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vki_plasma",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cli_plasma_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vli_plasma",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Clu_plasma_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vlu_plasma",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cgu_plasma_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vgu_plasma",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cre_plasma_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vre_plasma",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Car_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Var",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cve_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vve",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cpo_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vpo",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Chv_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vhv",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cli_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vli_tissue",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Clu_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vlu_tissue",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cre_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vre_tissue",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Aurine_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vurine",
+      "has_only_substance_units": true,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Afeces_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vfeces",
+      "has_only_substance_units": true,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cgu_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vgu",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   }
+  ],
+  "parameters": [
+   {
+    "id": "Vre",
+    "kind": "compartment",
+    "initial": 65.46000000000001,
+    "settable": false
+   },
+   {
+    "id": "Vgu",
+    "kind": "compartment",
+    "initial": 1.2825,
+    "settable": false
+   },
+   {
+    "id": "Vki",
+    "kind": "compartment",
+    "initial": 0.33,
+    "settable": false
+   },
+   {
+    "id": "Vli",
+    "kind": "compartment",
+    "initial": 1.5750000000000002,
+    "settable": false
+   },
+   {
+    "id": "Vlu",
+    "kind": "compartment",
+    "initial": 0.57,
+    "settable": false
+   },
+   {
+    "id": "Vve",
+    "kind": "compartment",
+    "initial": 2.9321,
+    "settable": false
+   },
+   {
+    "id": "Var",
+    "kind": "compartment",
+    "initial": 1.46605,
+    "settable": false
+   },
+   {
+    "id": "Vfeces",
+    "kind": "compartment",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "Vstomach",
+    "kind": "compartment",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "Vpo",
+    "kind": "compartment",
+    "initial": 0.028192964601769906,
+    "settable": false
+   },
+   {
+    "id": "Vhv",
+    "kind": "compartment",
+    "initial": 0.028192964601769906,
+    "settable": false
+   },
+   {
+    "id": "Vki_tissue",
+    "kind": "compartment",
+    "initial": 0.3234,
+    "settable": false
+   },
+   {
+    "id": "Vki_plasma",
+    "kind": "compartment",
+    "initial": 0.0032340000000000003,
+    "settable": false
+   },
+   {
+    "id": "Vli_tissue",
+    "kind": "compartment",
+    "initial": 1.5435,
+    "settable": false
+   },
+   {
+    "id": "Vli_plasma",
+    "kind": "compartment",
+    "initial": 0.015435000000000003,
+    "settable": false
+   },
+   {
+    "id": "Vlu_tissue",
+    "kind": "compartment",
+    "initial": 0.5586,
+    "settable": false
+   },
+   {
+    "id": "Vlu_plasma",
+    "kind": "compartment",
+    "initial": 0.005585999999999999,
+    "settable": false
+   },
+   {
+    "id": "Vgu_tissue",
+    "kind": "compartment",
+    "initial": 1.25685,
+    "settable": false
+   },
+   {
+    "id": "Vgu_plasma",
+    "kind": "compartment",
+    "initial": 0.0125685,
+    "settable": false
+   },
+   {
+    "id": "Vre_tissue",
+    "kind": "compartment",
+    "initial": 64.1508,
+    "settable": false
+   },
+   {
+    "id": "Vre_plasma",
+    "kind": "compartment",
+    "initial": 0.6415080000000001,
+    "settable": false
+   },
+   {
+    "id": "GU__Vlumen",
+    "kind": "compartment",
+    "initial": 1.15425,
+    "settable": true
+   },
+   {
+    "id": "GU__Ventero",
+    "kind": "compartment",
+    "initial": "NaN",
+    "settable": true
+   },
+   {
+    "id": "GU__Vapical",
+    "kind": "compartment",
+    "initial": "NaN",
+    "settable": true
+   },
+   {
+    "id": "GU__Vbaso",
+    "kind": "compartment",
+    "initial": "NaN",
+    "settable": true
+   },
+   {
+    "id": "hctz",
+    "kind": {
+     "species": {
+      "compartment": "ECF",
+      "has_only_substance_units": false,
+      "stores_concentration": true
+     }
+    },
+    "initial": 0.0,
+    "settable": false
+   },
+   {
+    "id": "GU__hctz_stomach",
+    "kind": {
+     "species": {
+      "compartment": "Vstomach",
+      "has_only_substance_units": true,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "f_TBW",
+    "kind": "parameter",
+    "initial": 0.55,
+    "settable": true
+   },
+   {
+    "id": "f_ECF",
+    "kind": "parameter",
+    "initial": 0.33,
+    "settable": true
+   },
+   {
+    "id": "ECF_ref",
+    "kind": "parameter",
+    "initial": 13.612500000000002,
+    "settable": false
+   },
+   {
+    "id": "Psys_ref",
+    "kind": "parameter",
+    "initial": 120.0,
+    "settable": true
+   },
+   {
+    "id": "Pdia_ref",
+    "kind": "parameter",
+    "initial": 80.0,
+    "settable": true
+   },
+   {
+    "id": "bp_systolic",
+    "kind": "parameter",
+    "initial": 120.0,
+    "settable": false
+   },
+   {
+    "id": "bp_diastolic",
+    "kind": "parameter",
+    "initial": 80.0,
+    "settable": false
+   },
+   {
+    "id": "Mr_nacl",
+    "kind": "parameter",
+    "initial": 58.44,
+    "settable": true
+   },
+   {
+    "id": "Mr_na",
+    "kind": "parameter",
+    "initial": 22.99,
+    "settable": true
+   },
+   {
+    "id": "Mr_cl",
+    "kind": "parameter",
+    "initial": 35.45,
+    "settable": true
+   },
+   {
+    "id": "vin_na",
+    "kind": "parameter",
+    "initial": 0.09043955758937204,
+    "settable": false
+   },
+   {
+    "id": "vin_cl",
+    "kind": "parameter",
+    "initial": 0.30625257587360893,
+    "settable": false
+   },
+   {
+    "id": "vin_h2o",
+    "kind": "parameter",
+    "initial": 0.00159722222222222,
+    "settable": true
+   },
+   {
+    "id": "k_na",
+    "kind": "parameter",
+    "initial": 0.000645996839924086,
+    "settable": true
+   },
+   {
+    "id": "k_cl",
+    "kind": "parameter",
+    "initial": 0.00300247623405499,
+    "settable": true
+   },
+   {
+    "id": "k_h2o",
+    "kind": "parameter",
+    "initial": 7.991923637172415e-06,
+    "settable": true
+   },
+   {
+    "id": "h2o_reabsorption",
+    "kind": "parameter",
+    "initial": 0.1982573177777778,
+    "settable": false
+   },
+   {
+    "id": "diuresis",
+    "kind": "parameter",
+    "initial": 0.00159722222222222,
+    "settable": false
+   },
+   {
+    "id": "counter_gamma",
+    "kind": "parameter",
+    "initial": 5.0,
+    "settable": true
+   },
+   {
+    "id": "E50_hctz_nacl",
+    "kind": "parameter",
+    "initial": 0.000157686102092078,
+    "settable": true
+   },
+   {
+    "id": "gamma_hctz_nacl",
+    "kind": "parameter",
+    "initial": 3.13952015458646,
+    "settable": true
+   },
+   {
+    "id": "Emax_hctz_na",
+    "kind": "parameter",
+    "initial": 1.85461290255277,
+    "settable": true
+   },
+   {
+    "id": "Emax_hctz_cl",
+    "kind": "parameter",
+    "initial": 1.00729843318831,
+    "settable": true
+   },
+   {
+    "id": "na_ref",
+    "kind": "parameter",
+    "initial": 140.0,
+    "settable": true
+   },
+   {
+    "id": "cl_ref",
+    "kind": "parameter",
+    "initial": 102.0,
+    "settable": true
+   },
+   {
+    "id": "BW",
+    "kind": "parameter",
+    "initial": 75.0,
+    "settable": true
+   },
+   {
+    "id": "HEIGHT",
+    "kind": "parameter",
+    "initial": 170.0,
+    "settable": true
+   },
+   {
+    "id": "HR",
+    "kind": "parameter",
+    "initial": 70.0,
+    "settable": true
+   },
+   {
+    "id": "map",
+    "kind": "parameter",
+    "initial": 100.0,
+    "settable": true
+   },
+   {
+    "id": "f_renal_function",
+    "kind": "parameter",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "f_GFR_Qki",
+    "kind": "parameter",
+    "initial": 151.0,
+    "settable": true
+   },
+   {
+    "id": "GFR_base",
+    "kind": "parameter",
+    "initial": 199.85454000000001,
+    "settable": false
+   },
+   {
+    "id": "BSA",
+    "kind": "parameter",
+    "initial": 1.8946901421391666,
+    "settable": false
+   },
+   {
+    "id": "f_cardiac_function",
+    "kind": "parameter",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "COBW",
+    "kind": "parameter",
+    "initial": 1.548,
+    "settable": true
+   },
+   {
+    "id": "CO",
+    "kind": "parameter",
+    "initial": 116.10000000000001,
+    "settable": false
+   },
+   {
+    "id": "QC",
+    "kind": "parameter",
+    "initial": 6.966,
+    "settable": false
+   },
+   {
+    "id": "Fblood",
+    "kind": "parameter",
+    "initial": 0.02,
+    "settable": true
+   },
+   {
+    "id": "HCT",
+    "kind": "parameter",
+    "initial": 0.51,
+    "settable": true
+   },
+   {
+    "id": "FVgu",
+    "kind": "parameter",
+    "initial": 0.0171,
+    "settable": true
+   },
+   {
+    "id": "FVki",
+    "kind": "parameter",
+    "initial": 0.0044,
+    "settable": true
+   },
+   {
+    "id": "FVli",
+    "kind": "parameter",
+    "initial": 0.021,
+    "settable": true
+   },
+   {
+    "id": "FVlu",
+    "kind": "parameter",
+    "initial": 0.0076,
+    "settable": true
+   },
+   {
+    "id": "FVre",
+    "kind": "parameter",
+    "initial": 0.8728,
+    "settable": false
+   },
+   {
+    "id": "FVve",
+    "kind": "parameter",
+    "initial": 0.0514,
+    "settable": true
+   },
+   {
+    "id": "FVar",
+    "kind": "parameter",
+    "initial": 0.0257,
+    "settable": true
+   },
+   {
+    "id": "FVpo",
+    "kind": "parameter",
+    "initial": 0.001,
+    "settable": true
+   },
+   {
+    "id": "FVhv",
+    "kind": "parameter",
+    "initial": 0.001,
+    "settable": true
+   },
+   {
+    "id": "FQgu",
+    "kind": "parameter",
+    "initial": 0.18,
+    "settable": true
+   },
+   {
+    "id": "FQki",
+    "kind": "parameter",
+    "initial": 0.19,
+    "settable": true
+   },
+   {
+    "id": "FQh",
+    "kind": "parameter",
+    "initial": 0.215,
+    "settable": true
+   },
+   {
+    "id": "FQlu",
+    "kind": "parameter",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "FQre",
+    "kind": "parameter",
+    "initial": 0.595,
+    "settable": false
+   },
+   {
+    "id": "conversion_min_per_day",
+    "kind": "parameter",
+    "initial": 1440.0,
+    "settable": true
+   },
+   {
+    "id": "f_cirrhosis",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "f_shunts",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": false
+   },
+   {
+    "id": "f_tissue_loss",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": false
+   },
+   {
+    "id": "Ka_dis_hctz",
+    "kind": "parameter",
+    "initial": 0.351813311553606,
+    "settable": true
+   },
+   {
+    "id": "v_HCTZEX",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": false
+   },
+   {
+    "id": "Mr_hctz",
+    "kind": "parameter",
+    "initial": 297.7,
+    "settable": true
+   },
+   {
+    "id": "ftissue_hctz",
+    "kind": "parameter",
+    "initial": 0.246143876877742,
+    "settable": true
+   },
+   {
+    "id": "Kp_hctz",
+    "kind": "parameter",
+    "initial": 0.999728003670081,
+    "settable": true
+   },
+   {
+    "id": "ti_hctz",
+    "kind": "parameter",
+    "initial": 10.0,
+    "settable": true
+   },
+   {
+    "id": "Ki_hctz",
+    "kind": "parameter",
+    "initial": 4.158,
+    "settable": false
+   },
+   {
+    "id": "Ri_hctz",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "GFR",
+    "kind": "parameter",
+    "initial": 199.85454000000001,
+    "settable": false
+   },
+   {
+    "id": "vout_na",
+    "kind": "parameter",
+    "initial": 2.079205428979663,
+    "settable": false
+   },
+   {
+    "id": "vout_cl",
+    "kind": "parameter",
+    "initial": 10.856653814719438,
+    "settable": false
+   },
+   {
+    "id": "H2O_UPTAKE",
+    "kind": "parameter",
+    "initial": 0.00159722222222222,
+    "settable": false
+   },
+   {
+    "id": "Qgu",
+    "kind": "parameter",
+    "initial": 1.2538799999999999,
+    "settable": false
+   },
+   {
+    "id": "Qki",
+    "kind": "parameter",
+    "initial": 1.3235400000000002,
+    "settable": false
+   },
+   {
+    "id": "Qh",
+    "kind": "parameter",
+    "initial": 1.49769,
+    "settable": false
+   },
+   {
+    "id": "Qha",
+    "kind": "parameter",
+    "initial": 0.24381000000000008,
+    "settable": false
+   },
+   {
+    "id": "Qlu",
+    "kind": "parameter",
+    "initial": 6.966,
+    "settable": false
+   },
+   {
+    "id": "Qre",
+    "kind": "parameter",
+    "initial": 4.14477,
+    "settable": false
+   },
+   {
+    "id": "Qpo",
+    "kind": "parameter",
+    "initial": 1.2538799999999999,
+    "settable": false
+   },
+   {
+    "id": "hctz_urine_excretion",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": false
+   },
+   {
+    "id": "KI__urine_volume",
+    "kind": "parameter",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "KI__HCTZEX_k",
+    "kind": "parameter",
+    "initial": 0.00371089047925543,
+    "settable": true
+   },
+   {
+    "id": "KI__GFR",
+    "kind": "parameter",
+    "initial": 199.85454000000001,
+    "settable": false
+   },
+   {
+    "id": "GU__F_hctz_abs",
+    "kind": "parameter",
+    "initial": 0.61213115217988,
+    "settable": true
+   },
+   {
+    "id": "GU__HCTZABS_k",
+    "kind": "parameter",
+    "initial": 0.0204137687168812,
+    "settable": true
+   },
+   {
+    "id": "GU__Ka_application_hctz",
+    "kind": "parameter",
+    "initial": 1000.0,
+    "settable": true
+   },
+   {
+    "id": "GU__absorption",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": false
+   }
+  ],
+  "selections": [
+   {
+    "id": "ECF",
+    "index": 0
+   },
+   {
+    "id": "Vloop",
+    "index": 1
+   },
+   {
+    "id": "Vre",
+    "index": 2
+   },
+   {
+    "id": "Vgu",
+    "index": 3
+   },
+   {
+    "id": "Vki",
+    "index": 4
+   },
+   {
+    "id": "Vli",
+    "index": 5
+   },
+   {
+    "id": "Vlu",
+    "index": 6
+   },
+   {
+    "id": "Vve",
+    "index": 7
+   },
+   {
+    "id": "Var",
+    "index": 8
+   },
+   {
+    "id": "Vurine",
+    "index": 9
+   },
+   {
+    "id": "Vfeces",
+    "index": 10
+   },
+   {
+    "id": "Vstomach",
+    "index": 11
+   },
+   {
+    "id": "Vpo",
+    "index": 12
+   },
+   {
+    "id": "Vhv",
+    "index": 13
+   },
+   {
+    "id": "Vki_tissue",
+    "index": 14
+   },
+   {
+    "id": "Vki_plasma",
+    "index": 15
+   },
+   {
+    "id": "Vli_tissue",
+    "index": 16
+   },
+   {
+    "id": "Vli_plasma",
+    "index": 17
+   },
+   {
+    "id": "Vlu_tissue",
+    "index": 18
+   },
+   {
+    "id": "Vlu_plasma",
+    "index": 19
+   },
+   {
+    "id": "Vgu_tissue",
+    "index": 20
+   },
+   {
+    "id": "Vgu_plasma",
+    "index": 21
+   },
+   {
+    "id": "Vre_tissue",
+    "index": 22
+   },
+   {
+    "id": "Vre_plasma",
+    "index": 23
+   },
+   {
+    "id": "GU__Vlumen",
+    "index": 24
+   },
+   {
+    "id": "GU__Ventero",
+    "index": 25
+   },
+   {
+    "id": "GU__Vapical",
+    "index": 26
+   },
+   {
+    "id": "GU__Vbaso",
+    "index": 27
+   },
+   {
+    "id": "hctz",
+    "index": 28
+   },
+   {
+    "id": "na",
+    "index": 29
+   },
+   {
+    "id": "na_loop",
+    "index": 30
+   },
+   {
+    "id": "na_urine",
+    "index": 31
+   },
+   {
+    "id": "cl",
+    "index": 32
+   },
+   {
+    "id": "cl_loop",
+    "index": 33
+   },
+   {
+    "id": "cl_urine",
+    "index": 34
+   },
+   {
+    "id": "Cki_plasma_hctz",
+    "index": 35
+   },
+   {
+    "id": "Cli_plasma_hctz",
+    "index": 36
+   },
+   {
+    "id": "Clu_plasma_hctz",
+    "index": 37
+   },
+   {
+    "id": "Cgu_plasma_hctz",
+    "index": 38
+   },
+   {
+    "id": "Cre_plasma_hctz",
+    "index": 39
+   },
+   {
+    "id": "Car_hctz",
+    "index": 40
+   },
+   {
+    "id": "Cve_hctz",
+    "index": 41
+   },
+   {
+    "id": "Cpo_hctz",
+    "index": 42
+   },
+   {
+    "id": "Chv_hctz",
+    "index": 43
+   },
+   {
+    "id": "Cli_hctz",
+    "index": 44
+   },
+   {
+    "id": "Clu_hctz",
+    "index": 45
+   },
+   {
+    "id": "Cre_hctz",
+    "index": 46
+   },
+   {
+    "id": "Aurine_hctz",
+    "index": 47
+   },
+   {
+    "id": "Afeces_hctz",
+    "index": 48
+   },
+   {
+    "id": "Cgu_hctz",
+    "index": 49
+   },
+   {
+    "id": "GU__hctz_stomach",
+    "index": 50
+   },
+   {
+    "id": "[hctz]",
+    "index": 51
+   },
+   {
+    "id": "[na]",
+    "index": 52
+   },
+   {
+    "id": "[na_loop]",
+    "index": 53
+   },
+   {
+    "id": "[na_urine]",
+    "index": 54
+   },
+   {
+    "id": "[cl]",
+    "index": 55
+   },
+   {
+    "id": "[cl_loop]",
+    "index": 56
+   },
+   {
+    "id": "[cl_urine]",
+    "index": 57
+   },
+   {
+    "id": "[Cki_plasma_hctz]",
+    "index": 58
+   },
+   {
+    "id": "[Cli_plasma_hctz]",
+    "index": 59
+   },
+   {
+    "id": "[Clu_plasma_hctz]",
+    "index": 60
+   },
+   {
+    "id": "[Cgu_plasma_hctz]",
+    "index": 61
+   },
+   {
+    "id": "[Cre_plasma_hctz]",
+    "index": 62
+   },
+   {
+    "id": "[Car_hctz]",
+    "index": 63
+   },
+   {
+    "id": "[Cve_hctz]",
+    "index": 64
+   },
+   {
+    "id": "[Cpo_hctz]",
+    "index": 65
+   },
+   {
+    "id": "[Chv_hctz]",
+    "index": 66
+   },
+   {
+    "id": "[Cli_hctz]",
+    "index": 67
+   },
+   {
+    "id": "[Clu_hctz]",
+    "index": 68
+   },
+   {
+    "id": "[Cre_hctz]",
+    "index": 69
+   },
+   {
+    "id": "[Aurine_hctz]",
+    "index": 70
+   },
+   {
+    "id": "[Afeces_hctz]",
+    "index": 71
+   },
+   {
+    "id": "[Cgu_hctz]",
+    "index": 72
+   },
+   {
+    "id": "[GU__hctz_stomach]",
+    "index": 73
+   },
+   {
+    "id": "f_TBW",
+    "index": 74
+   },
+   {
+    "id": "f_ECF",
+    "index": 75
+   },
+   {
+    "id": "ECF_ref",
+    "index": 76
+   },
+   {
+    "id": "Psys_ref",
+    "index": 77
+   },
+   {
+    "id": "Pdia_ref",
+    "index": 78
+   },
+   {
+    "id": "bp_systolic",
+    "index": 79
+   },
+   {
+    "id": "bp_diastolic",
+    "index": 80
+   },
+   {
+    "id": "Mr_nacl",
+    "index": 81
+   },
+   {
+    "id": "Mr_na",
+    "index": 82
+   },
+   {
+    "id": "Mr_cl",
+    "index": 83
+   },
+   {
+    "id": "vin_na",
+    "index": 84
+   },
+   {
+    "id": "vin_cl",
+    "index": 85
+   },
+   {
+    "id": "vin_h2o",
+    "index": 86
+   },
+   {
+    "id": "k_na",
+    "index": 87
+   },
+   {
+    "id": "k_cl",
+    "index": 88
+   },
+   {
+    "id": "k_h2o",
+    "index": 89
+   },
+   {
+    "id": "h2o_reabsorption",
+    "index": 90
+   },
+   {
+    "id": "diuresis",
+    "index": 91
+   },
+   {
+    "id": "counter_gamma",
+    "index": 92
+   },
+   {
+    "id": "E50_hctz_nacl",
+    "index": 93
+   },
+   {
+    "id": "gamma_hctz_nacl",
+    "index": 94
+   },
+   {
+    "id": "Emax_hctz_na",
+    "index": 95
+   },
+   {
+    "id": "Emax_hctz_cl",
+    "index": 96
+   },
+   {
+    "id": "na_ref",
+    "index": 97
+   },
+   {
+    "id": "cl_ref",
+    "index": 98
+   },
+   {
+    "id": "BW",
+    "index": 99
+   },
+   {
+    "id": "HEIGHT",
+    "index": 100
+   },
+   {
+    "id": "HR",
+    "index": 101
+   },
+   {
+    "id": "map",
+    "index": 102
+   },
+   {
+    "id": "f_renal_function",
+    "index": 103
+   },
+   {
+    "id": "f_GFR_Qki",
+    "index": 104
+   },
+   {
+    "id": "GFR_base",
+    "index": 105
+   },
+   {
+    "id": "BSA",
+    "index": 106
+   },
+   {
+    "id": "f_cardiac_function",
+    "index": 107
+   },
+   {
+    "id": "COBW",
+    "index": 108
+   },
+   {
+    "id": "CO",
+    "index": 109
+   },
+   {
+    "id": "QC",
+    "index": 110
+   },
+   {
+    "id": "Fblood",
+    "index": 111
+   },
+   {
+    "id": "HCT",
+    "index": 112
+   },
+   {
+    "id": "FVgu",
+    "index": 113
+   },
+   {
+    "id": "FVki",
+    "index": 114
+   },
+   {
+    "id": "FVli",
+    "index": 115
+   },
+   {
+    "id": "FVlu",
+    "index": 116
+   },
+   {
+    "id": "FVre",
+    "index": 117
+   },
+   {
+    "id": "FVve",
+    "index": 118
+   },
+   {
+    "id": "FVar",
+    "index": 119
+   },
+   {
+    "id": "FVpo",
+    "index": 120
+   },
+   {
+    "id": "FVhv",
+    "index": 121
+   },
+   {
+    "id": "FQgu",
+    "index": 122
+   },
+   {
+    "id": "FQki",
+    "index": 123
+   },
+   {
+    "id": "FQh",
+    "index": 124
+   },
+   {
+    "id": "FQlu",
+    "index": 125
+   },
+   {
+    "id": "FQre",
+    "index": 126
+   },
+   {
+    "id": "conversion_min_per_day",
+    "index": 127
+   },
+   {
+    "id": "f_cirrhosis",
+    "index": 128
+   },
+   {
+    "id": "f_shunts",
+    "index": 129
+   },
+   {
+    "id": "f_tissue_loss",
+    "index": 130
+   },
+   {
+    "id": "PODOSE_hctz",
+    "index": 131
+   },
+   {
+    "id": "Ka_dis_hctz",
+    "index": 132
+   },
+   {
+    "id": "v_HCTZEX",
+    "index": 133
+   },
+   {
+    "id": "Mr_hctz",
+    "index": 134
+   },
+   {
+    "id": "ftissue_hctz",
+    "index": 135
+   },
+   {
+    "id": "Kp_hctz",
+    "index": 136
+   },
+   {
+    "id": "IVDOSE_hctz",
+    "index": 137
+   },
+   {
+    "id": "ti_hctz",
+    "index": 138
+   },
+   {
+    "id": "Ki_hctz",
+    "index": 139
+   },
+   {
+    "id": "Ri_hctz",
+    "index": 140
+   },
+   {
+    "id": "cum_dose_hctz",
+    "index": 141
+   },
+   {
+    "id": "GFR",
+    "index": 142
+   },
+   {
+    "id": "vout_na",
+    "index": 143
+   },
+   {
+    "id": "vout_cl",
+    "index": 144
+   },
+   {
+    "id": "H2O_UPTAKE",
+    "index": 145
+   },
+   {
+    "id": "Qgu",
+    "index": 146
+   },
+   {
+    "id": "Qki",
+    "index": 147
+   },
+   {
+    "id": "Qh",
+    "index": 148
+   },
+   {
+    "id": "Qha",
+    "index": 149
+   },
+   {
+    "id": "Qlu",
+    "index": 150
+   },
+   {
+    "id": "Qre",
+    "index": 151
+   },
+   {
+    "id": "Qpo",
+    "index": 152
+   },
+   {
+    "id": "hctz_urine_excretion",
+    "index": 153
+   },
+   {
+    "id": "KI__urine_volume",
+    "index": 154
+   },
+   {
+    "id": "KI__HCTZEX_k",
+    "index": 155
+   },
+   {
+    "id": "KI__GFR",
+    "index": 156
+   },
+   {
+    "id": "GU__F_hctz_abs",
+    "index": 157
+   },
+   {
+    "id": "GU__HCTZABS_k",
+    "index": 158
+   },
+   {
+    "id": "GU__POSTOMACH_hctz",
+    "index": 159
+   },
+   {
+    "id": "GU__Ka_application_hctz",
+    "index": 160
+   },
+   {
+    "id": "GU__absorption",
+    "index": 161
+   },
+   {
+    "id": "NA_UPTAKE",
+    "index": 162
+   },
+   {
+    "id": "CL_UPTAKE",
+    "index": 163
+   },
+   {
+    "id": "NA_FILTRATION",
+    "index": 164
+   },
+   {
+    "id": "NA_EXCRETION",
+    "index": 165
+   },
+   {
+    "id": "NA_REABSORPTION",
+    "index": 166
+   },
+   {
+    "id": "CL_FILTRATION",
+    "index": 167
+   },
+   {
+    "id": "CL_EXCRETION",
+    "index": 168
+   },
+   {
+    "id": "CL_REABSORPTION",
+    "index": 169
+   },
+   {
+    "id": "transport_li_hctz",
+    "index": 170
+   },
+   {
+    "id": "transport_lu_hctz",
+    "index": 171
+   },
+   {
+    "id": "transport_re_hctz",
+    "index": 172
+   },
+   {
+    "id": "iv_hctz",
+    "index": 173
+   },
+   {
+    "id": "Flow_ar_ki_hctz",
+    "index": 174
+   },
+   {
+    "id": "Flow_ki_ve_hctz",
+    "index": 175
+   },
+   {
+    "id": "Flow_arli_li_hctz",
+    "index": 176
+   },
+   {
+    "id": "Flow_arli_hv_hctz",
+    "index": 177
+   },
+   {
+    "id": "Flow_po_li_hctz",
+    "index": 178
+   },
+   {
+    "id": "Flow_po_hv_hctz",
+    "index": 179
+   },
+   {
+    "id": "Flow_li_hv_hctz",
+    "index": 180
+   },
+   {
+    "id": "Flow_hv_ve_hctz",
+    "index": 181
+   },
+   {
+    "id": "Flow_ve_lu_hctz",
+    "index": 182
+   },
+   {
+    "id": "Flow_lu_ar_hctz",
+    "index": 183
+   },
+   {
+    "id": "Flow_ar_gu_hctz",
+    "index": 184
+   },
+   {
+    "id": "Flow_gu_po_hctz",
+    "index": 185
+   },
+   {
+    "id": "Flow_ar_re_hctz",
+    "index": 186
+   },
+   {
+    "id": "Flow_re_ve_hctz",
+    "index": 187
+   },
+   {
+    "id": "KI__HCTZEX",
+    "index": 188
+   },
+   {
+    "id": "GU__HCTZABS",
+    "index": 189
+   },
+   {
+    "id": "GU__HCTZEXC",
+    "index": 190
+   },
+   {
+    "id": "GU__application_hctz",
+    "index": 191
+   },
+   {
+    "id": "GU__dissolution_hctz",
+    "index": 192
+   }
+  ],
+  "jacobian": {
+   "analytic": {
+    "n": 28,
+    "col_ptr": [
+     0,
+     7,
+     16,
+     16,
+     18,
+     18,
+     20,
+     22,
+     24,
+     32,
+     32,
+     34,
+     37,
+     37,
+     49,
+     52,
+     55,
+     57,
+     60,
+     66,
+     68,
+     71,
+     73,
+     75,
+     77,
+     79,
+     79,
+     79,
+     82
+    ],
+    "row_idx": [
+     0,
+     1,
+     2,
+     7,
+     8,
+     10,
+     11,
+     0,
+     1,
+     2,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     3,
+     19,
+     5,
+     6,
+     6,
+     27,
+     7,
+     8,
+     0,
+     1,
+     2,
+     7,
+     8,
+     9,
+     10,
+     11,
+     10,
+     11,
+     10,
+     11,
+     12,
+     0,
+     1,
+     2,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     19,
+     25,
+     14,
+     21,
+     22,
+     15,
+     18,
+     23,
+     16,
+     20,
+     17,
+     19,
+     24,
+     13,
+     14,
+     16,
+     17,
+     18,
+     21,
+     15,
+     19,
+     14,
+     20,
+     21,
+     19,
+     21,
+     14,
+     22,
+     15,
+     23,
+     17,
+     24,
+     16,
+     26,
+     27
+    ]
+   }
+  },
+  "events": [],
+  "n_roots": 0,
+  "n_discontinuity_roots": 0,
+  "n_constants": 100,
+  "units": {
+   "Afeces_hctz": "mmol",
+   "Aurine_hctz": "mmol",
+   "BSA": "m^2",
+   "BW": "kg",
+   "CL_EXCRETION": "mmol/min",
+   "CL_FILTRATION": "mmol/min",
+   "CL_REABSORPTION": "mmol/min",
+   "CL_UPTAKE": "mmol/min",
+   "CO": "ml/s",
+   "COBW": "ml/(kg * s)",
+   "Car_hctz": "mmol",
+   "Cgu_hctz": "mmol",
+   "Cgu_plasma_hctz": "mmol",
+   "Chv_hctz": "mmol",
+   "Cki_plasma_hctz": "mmol",
+   "Cli_hctz": "mmol",
+   "Cli_plasma_hctz": "mmol",
+   "Clu_hctz": "mmol",
+   "Clu_plasma_hctz": "mmol",
+   "Cpo_hctz": "mmol",
+   "Cre_hctz": "mmol",
+   "Cre_plasma_hctz": "mmol",
+   "Cve_hctz": "mmol",
+   "E50_hctz_nacl": "mmol/l",
+   "ECF": "litre",
+   "ECF_ref": "litre",
+   "Emax_hctz_cl": "dimensionless",
+   "Emax_hctz_na": "dimensionless",
+   "FQgu": "dimensionless",
+   "FQh": "dimensionless",
+   "FQki": "dimensionless",
+   "FQlu": "dimensionless",
+   "FQre": "dimensionless",
+   "FVar": "l/kg",
+   "FVgu": "l/kg",
+   "FVhv": "l/kg",
+   "FVki": "l/kg",
+   "FVli": "l/kg",
+   "FVlu": "l/kg",
+   "FVpo": "l/kg",
+   "FVre": "l/kg",
+   "FVve": "l/kg",
+   "Fblood": "dimensionless",
+   "Flow_ar_gu_hctz": "mmol/min",
+   "Flow_ar_ki_hctz": "mmol/min",
+   "Flow_ar_re_hctz": "mmol/min",
+   "Flow_arli_hv_hctz": "mmol/min",
+   "Flow_arli_li_hctz": "mmol/min",
+   "Flow_gu_po_hctz": "mmol/min",
+   "Flow_hv_ve_hctz": "mmol/min",
+   "Flow_ki_ve_hctz": "mmol/min",
+   "Flow_li_hv_hctz": "mmol/min",
+   "Flow_lu_ar_hctz": "mmol/min",
+   "Flow_po_hv_hctz": "mmol/min",
+   "Flow_po_li_hctz": "mmol/min",
+   "Flow_re_ve_hctz": "mmol/min",
+   "Flow_ve_lu_hctz": "mmol/min",
+   "GFR": "ml/min",
+   "GFR_base": "ml/min",
+   "GU__F_hctz_abs": "dimensionless",
+   "GU__HCTZABS": "mmol/min",
+   "GU__HCTZABS_k": "1/min",
+   "GU__HCTZEXC": "mmol/min",
+   "GU__Ka_application_hctz": "1/hr",
+   "GU__POSTOMACH_hctz": "mg",
+   "GU__Vapical": "m^2",
+   "GU__Vbaso": "m^2",
+   "GU__Ventero": "litre",
+   "GU__Vlumen": "litre",
+   "GU__absorption": "mmol/min",
+   "GU__application_hctz": "mmol/min",
+   "GU__dissolution_hctz": "mmol/min",
+   "GU__hctz_stomach": "mmol",
+   "H2O_UPTAKE": "l/min",
+   "HCT": "dimensionless",
+   "HEIGHT": "cm",
+   "HR": "1/min",
+   "IVDOSE_hctz": "mg",
+   "KI__GFR": "ml/min",
+   "KI__HCTZEX": "mmol/min",
+   "KI__HCTZEX_k": "1/ml",
+   "KI__urine_volume": "ml",
+   "Ka_dis_hctz": "1/hr",
+   "Ki_hctz": "1/min",
+   "Kp_hctz": "dimensionless",
+   "Mr_cl": "g/mol",
+   "Mr_hctz": "g/mol",
+   "Mr_na": "g/mol",
+   "Mr_nacl": "g/mol",
+   "NA_EXCRETION": "mmol/min",
+   "NA_FILTRATION": "mmol/min",
+   "NA_REABSORPTION": "mmol/min",
+   "NA_UPTAKE": "mmol/min",
+   "PODOSE_hctz": "mg",
+   "Pdia_ref": "mmHg",
+   "Psys_ref": "mmHg",
+   "QC": "l/min",
+   "Qgu": "l/min",
+   "Qh": "l/min",
+   "Qha": "l/min",
+   "Qki": "l/min",
+   "Qlu": "l/min",
+   "Qpo": "l/min",
+   "Qre": "l/min",
+   "Ri_hctz": "mg/min",
+   "Var": "litre",
+   "Vfeces": "litre",
+   "Vgu": "litre",
+   "Vgu_plasma": "litre",
+   "Vgu_tissue": "litre",
+   "Vhv": "litre",
+   "Vki": "litre",
+   "Vki_plasma": "litre",
+   "Vki_tissue": "litre",
+   "Vli": "litre",
+   "Vli_plasma": "litre",
+   "Vli_tissue": "litre",
+   "Vloop": "litre",
+   "Vlu": "litre",
+   "Vlu_plasma": "litre",
+   "Vlu_tissue": "litre",
+   "Vpo": "litre",
+   "Vre": "litre",
+   "Vre_plasma": "litre",
+   "Vre_tissue": "litre",
+   "Vstomach": "litre",
+   "Vurine": "litre",
+   "Vve": "litre",
+   "[Afeces_hctz]": "mmol/litre",
+   "[Aurine_hctz]": "mmol/litre",
+   "[Car_hctz]": "mmol/litre",
+   "[Cgu_hctz]": "mmol/litre",
+   "[Cgu_plasma_hctz]": "mmol/litre",
+   "[Chv_hctz]": "mmol/litre",
+   "[Cki_plasma_hctz]": "mmol/litre",
+   "[Cli_hctz]": "mmol/litre",
+   "[Cli_plasma_hctz]": "mmol/litre",
+   "[Clu_hctz]": "mmol/litre",
+   "[Clu_plasma_hctz]": "mmol/litre",
+   "[Cpo_hctz]": "mmol/litre",
+   "[Cre_hctz]": "mmol/litre",
+   "[Cre_plasma_hctz]": "mmol/litre",
+   "[Cve_hctz]": "mmol/litre",
+   "[GU__hctz_stomach]": "mmol/litre",
+   "[cl]": "mmol/litre",
+   "[cl_loop]": "mmol/litre",
+   "[cl_urine]": "mmol/litre",
+   "[hctz]": "mmol/litre",
+   "[na]": "mmol/litre",
+   "[na_loop]": "mmol/litre",
+   "[na_urine]": "mmol/litre",
+   "bp_diastolic": "mmHg",
+   "bp_systolic": "mmHg",
+   "cl": "mmol",
+   "cl_loop": "mmol",
+   "cl_ref": "mmol/l",
+   "cl_urine": "mmol",
+   "conversion_min_per_day": "min/day",
+   "counter_gamma": "dimensionless",
+   "cum_dose_hctz": "mg",
+   "diuresis": "l/min",
+   "f_ECF": "dimensionless",
+   "f_GFR_Qki": "ml/l",
+   "f_TBW": "l/kg",
+   "f_cardiac_function": "dimensionless",
+   "f_cirrhosis": "dimensionless",
+   "f_renal_function": "dimensionless",
+   "f_shunts": "dimensionless",
+   "f_tissue_loss": "dimensionless",
+   "ftissue_hctz": "l/min",
+   "gamma_hctz_nacl": "dimensionless",
+   "h2o_reabsorption": "l/min",
+   "hctz": "mmol",
+   "hctz_urine_excretion": "mmol/l",
+   "iv_hctz": "mmol/min",
+   "k_cl": "l/min",
+   "k_h2o": "l/ml",
+   "k_na": "l/min",
+   "map": "mmHg",
+   "na": "mmol",
+   "na_loop": "mmol",
+   "na_ref": "mmol/l",
+   "na_urine": "mmol",
+   "ti_hctz": "second",
+   "time": "min",
+   "transport_li_hctz": "mmol/min",
+   "transport_lu_hctz": "mmol/min",
+   "transport_re_hctz": "mmol/min",
+   "v_HCTZEX": "mmol/min",
+   "vin_cl": "mmol/min",
+   "vin_h2o": "l/min",
+   "vin_na": "mmol/min",
+   "vout_cl": "mg/min",
+   "vout_na": "mg/min"
+  },
+  "time_unit": "min",
+  "initial_assignments": [
+   "ECF",
+   "Vloop",
+   "k_h2o"
+  ],
+  "autonomous": true
+ },
+ "request": {
+  "contract": "scan/1",
+  "scan": {
+   "type": "Scan",
+   "simulation": {
+    "type": "Simulation",
+    "time_unit": "hr",
+    "start": 0.0,
+    "end": 72,
+    "preinit_changes": {},
+    "changes": [
+     {
+      "times": [
+       0,
+       24,
+       48
+      ],
+      "values": {
+       "PODOSE_hctz": {
+        "value": 25,
+        "unit": "milligram"
+       }
+      }
+     }
+    ],
+    "presimulation": null,
+    "times": null,
+    "steps": 288,
+    "time_shift": 0.0
+   },
+   "dimensions": []
+  },
+  "observables": [],
+  "keep": null,
+  "time": null,
+  "on_error": "raise",
+  "points": null,
+  "settings": {
+   "relative_tolerance": 1e-10,
+   "maximum_num_steps": 20000,
+   "maximum_time_step": 0.0,
+   "initial_time_step": 0.0,
+   "stiff": true,
+   "linear_solver": "auto",
+   "jacobian": "auto",
+   "absolute_tolerance": {
+    "per_state": [
+     1e-10,
+     1e-10,
+     1e-10,
+     1e-10,
+     1e-10,
+     1e-10,
+     1e-10,
+     1.3612500000000002e-09,
+     6.806250000000002e-11,
+     1e-10,
+     1.3612500000000002e-09,
+     6.806250000000002e-11,
+     1e-10,
+     3.2340000000000007e-13,
+     1.5435000000000002e-12,
+     5.586e-13,
+     1.25685e-12,
+     6.415080000000002e-11,
+     1.46605e-10,
+     2.9321e-10,
+     2.8192964601769908e-12,
+     2.8192964601769908e-12,
+     1.5435000000000002e-10,
+     5.586e-11,
+     6.4150800000000006e-09,
+     1e-10,
+     1e-10,
+     1.2825e-10
+    ]
+   }
+  },
+  "selections": [
+   "time",
+   "[Cve_hctz]",
+   "Aurine_hctz",
+   "PODOSE_hctz"
+  ]
+ },
+ "engine_rounds": [
+  [
+   {
+    "contract": "simulation/1",
+    "start": 0.0,
+    "end": 4320.0,
+    "output": {
+     "times": [
+      0.0,
+      15.0,
+      30.0,
+      45.0,
+      60.0,
+      75.0,
+      90.0,
+      105.0,
+      120.0,
+      135.0,
+      150.0,
+      165.0,
+      180.0,
+      195.0,
+      210.0,
+      225.0,
+      240.0,
+      255.0,
+      270.0,
+      285.0,
+      300.0,
+      315.0,
+      330.0,
+      345.0,
+      360.0,
+      375.0,
+      390.0,
+      405.0,
+      420.0,
+      435.0,
+      450.0,
+      465.0,
+      480.0,
+      495.0,
+      510.0,
+      525.0,
+      540.0,
+      555.0,
+      570.0,
+      585.0,
+      600.0,
+      615.0,
+      630.0,
+      645.0,
+      660.0,
+      675.0,
+      690.0,
+      705.0,
+      720.0,
+      735.0,
+      750.0,
+      765.0,
+      780.0,
+      795.0,
+      810.0,
+      825.0,
+      840.0,
+      855.0,
+      870.0,
+      885.0,
+      900.0,
+      915.0,
+      930.0,
+      945.0,
+      960.0,
+      975.0,
+      990.0,
+      1005.0,
+      1020.0,
+      1035.0,
+      1050.0,
+      1065.0,
+      1080.0,
+      1095.0,
+      1110.0,
+      1125.0,
+      1140.0,
+      1155.0,
+      1170.0,
+      1185.0,
+      1200.0,
+      1215.0,
+      1230.0,
+      1245.0,
+      1260.0,
+      1275.0,
+      1290.0,
+      1305.0,
+      1320.0,
+      1335.0,
+      1350.0,
+      1365.0,
+      1380.0,
+      1395.0,
+      1410.0,
+      1425.0,
+      1440.0,
+      1455.0,
+      1470.0,
+      1485.0,
+      1500.0,
+      1515.0,
+      1530.0,
+      1545.0,
+      1560.0,
+      1575.0,
+      1590.0,
+      1605.0,
+      1620.0,
+      1635.0,
+      1650.0,
+      1665.0,
+      1680.0,
+      1695.0,
+      1710.0,
+      1725.0,
+      1740.0,
+      1755.0,
+      1770.0,
+      1785.0,
+      1800.0,
+      1815.0,
+      1830.0,
+      1845.0,
+      1860.0,
+      1875.0,
+      1890.0,
+      1905.0,
+      1920.0,
+      1935.0,
+      1950.0,
+      1965.0,
+      1980.0,
+      1995.0,
+      2010.0,
+      2025.0,
+      2040.0,
+      2055.0,
+      2070.0,
+      2085.0,
+      2100.0,
+      2115.0,
+      2130.0,
+      2145.0,
+      2160.0,
+      2175.0,
+      2190.0,
+      2205.0,
+      2220.0,
+      2235.0,
+      2250.0,
+      2265.0,
+      2280.0,
+      2295.0,
+      2310.0,
+      2325.0,
+      2340.0,
+      2355.0,
+      2370.0,
+      2385.0,
+      2400.0,
+      2415.0,
+      2430.0,
+      2445.0,
+      2460.0,
+      2475.0,
+      2490.0,
+      2505.0,
+      2520.0,
+      2535.0,
+      2550.0,
+      2565.0,
+      2580.0,
+      2595.0,
+      2610.0,
+      2625.0,
+      2640.0,
+      2655.0,
+      2670.0,
+      2685.0,
+      2700.0,
+      2715.0,
+      2730.0,
+      2745.0,
+      2760.0,
+      2775.0,
+      2790.0,
+      2805.0,
+      2820.0,
+      2835.0,
+      2850.0,
+      2865.0,
+      2880.0,
+      2895.0,
+      2910.0,
+      2925.0,
+      2940.0,
+      2955.0,
+      2970.0,
+      2985.0,
+      3000.0,
+      3015.0,
+      3030.0,
+      3045.0,
+      3060.0,
+      3075.0,
+      3090.0,
+      3105.0,
+      3120.0,
+      3135.0,
+      3150.0,
+      3165.0,
+      3180.0,
+      3195.0,
+      3210.0,
+      3225.0,
+      3240.0,
+      3255.0,
+      3270.0,
+      3285.0,
+      3300.0,
+      3315.0,
+      3330.0,
+      3345.0,
+      3360.0,
+      3375.0,
+      3390.0,
+      3405.0,
+      3420.0,
+      3435.0,
+      3450.0,
+      3465.0,
+      3480.0,
+      3495.0,
+      3510.0,
+      3525.0,
+      3540.0,
+      3555.0,
+      3570.0,
+      3585.0,
+      3600.0,
+      3615.0,
+      3630.0,
+      3645.0,
+      3660.0,
+      3675.0,
+      3690.0,
+      3705.0,
+      3720.0,
+      3735.0,
+      3750.0,
+      3765.0,
+      3780.0,
+      3795.0,
+      3810.0,
+      3825.0,
+      3840.0,
+      3855.0,
+      3870.0,
+      3885.0,
+      3900.0,
+      3915.0,
+      3930.0,
+      3945.0,
+      3960.0,
+      3975.0,
+      3990.0,
+      4005.0,
+      4020.0,
+      4035.0,
+      4050.0,
+      4065.0,
+      4080.0,
+      4095.0,
+      4110.0,
+      4125.0,
+      4140.0,
+      4155.0,
+      4170.0,
+      4185.0,
+      4200.0,
+      4215.0,
+      4230.0,
+      4245.0,
+      4260.0,
+      4275.0,
+      4290.0,
+      4305.0,
+      4320.0
+     ]
+    },
+    "preinit": [],
+    "changes": [
+     {
+      "time": 0.0,
+      "values": [
+       [
+        "PODOSE_hctz",
+        25.0
+       ]
+      ]
+     },
+     {
+      "time": 1440.0,
+      "values": [
+       [
+        "PODOSE_hctz",
+        25.0
+       ]
+      ]
+     },
+     {
+      "time": 2880.0,
+      "values": [
+       [
+        "PODOSE_hctz",
+        25.0
+       ]
+      ]
+     }
+    ],
+    "steady_state": null,
+    "selections": [
+     "time",
+     "[Cve_hctz]",
+     "Aurine_hctz",
+     "PODOSE_hctz"
+    ],
+    "settings": {
+     "relative_tolerance": 1e-10,
+     "absolute_tolerance": {
+      "per_state": [
+       1e-10,
+       1e-10,
+       1e-10,
+       1e-10,
+       1e-10,
+       1e-10,
+       1e-10,
+       1.3612500000000002e-09,
+       6.806250000000002e-11,
+       1e-10,
+       1.3612500000000002e-09,
+       6.806250000000002e-11,
+       1e-10,
+       3.2340000000000007e-13,
+       1.5435000000000002e-12,
+       5.586e-13,
+       1.25685e-12,
+       6.415080000000002e-11,
+       1.46605e-10,
+       2.9321e-10,
+       2.8192964601769908e-12,
+       2.8192964601769908e-12,
+       1.5435000000000002e-10,
+       5.586e-11,
+       6.4150800000000006e-09,
+       1e-10,
+       1e-10,
+       1.2825e-10
+      ]
+     },
+     "maximum_num_steps": 20000,
+     "maximum_time_step": 0.0,
+     "initial_time_step": 0.0,
+     "stiff": true,
+     "linear_solver": "auto",
+     "jacobian": "auto",
+     "maximum_bdf_order": 0,
+     "maximum_adams_order": 0,
+     "minimum_time_step": 0.0,
+     "maximum_error_test_failures": 0,
+     "maximum_nonlinear_iterations": 0,
+     "maximum_convergence_failures": 0,
+     "nonlinear_convergence_coefficient": 0.0,
+     "stability_limit_detection": false,
+     "suppress_algebraic": false
+    },
+    "seed": 1
+   }
+  ]
+ ],
+ "result": {
+  "sizes": [
+   [
+    "time",
+    291
+   ]
+  ],
+  "dims": [],
+  "coords": {
+   "time": {
+    "dims": [
+     "time"
+    ],
+    "values": [
+     0.0,
+     15.0,
+     30.0,
+     45.0,
+     60.0,
+     75.0,
+     90.0,
+     105.0,
+     120.0,
+     135.0,
+     150.0,
+     165.0,
+     180.0,
+     195.0,
+     210.0,
+     225.0,
+     240.0,
+     255.0,
+     270.0,
+     285.0,
+     300.0,
+     315.0,
+     330.0,
+     345.0,
+     360.0,
+     375.0,
+     390.0,
+     405.0,
+     420.0,
+     435.0,
+     450.0,
+     465.0,
+     480.0,
+     495.0,
+     510.0,
+     525.0,
+     540.0,
+     555.0,
+     570.0,
+     585.0,
+     600.0,
+     615.0,
+     630.0,
+     645.0,
+     660.0,
+     675.0,
+     690.0,
+     705.0,
+     720.0,
+     735.0,
+     750.0,
+     765.0,
+     780.0,
+     795.0,
+     810.0,
+     825.0,
+     840.0,
+     855.0,
+     870.0,
+     885.0,
+     900.0,
+     915.0,
+     930.0,
+     945.0,
+     960.0,
+     975.0,
+     990.0,
+     1005.0,
+     1020.0,
+     1035.0,
+     1050.0,
+     1065.0,
+     1080.0,
+     1095.0,
+     1110.0,
+     1125.0,
+     1140.0,
+     1155.0,
+     1170.0,
+     1185.0,
+     1200.0,
+     1215.0,
+     1230.0,
+     1245.0,
+     1260.0,
+     1275.0,
+     1290.0,
+     1305.0,
+     1320.0,
+     1335.0,
+     1350.0,
+     1365.0,
+     1380.0,
+     1395.0,
+     1410.0,
+     1425.0,
+     1440.0,
+     1440.0,
+     1455.0,
+     1470.0,
+     1485.0,
+     1500.0,
+     1515.0,
+     1530.0,
+     1545.0,
+     1560.0,
+     1575.0,
+     1590.0,
+     1605.0,
+     1620.0,
+     1635.0,
+     1650.0,
+     1665.0,
+     1680.0,
+     1695.0,
+     1710.0,
+     1725.0,
+     1740.0,
+     1755.0,
+     1770.0,
+     1785.0,
+     1800.0,
+     1815.0,
+     1830.0,
+     1845.0,
+     1860.0,
+     1875.0,
+     1890.0,
+     1905.0,
+     1920.0,
+     1935.0,
+     1950.0,
+     1965.0,
+     1980.0,
+     1995.0,
+     2010.0,
+     2025.0,
+     2040.0,
+     2055.0,
+     2070.0,
+     2085.0,
+     2100.0,
+     2115.0,
+     2130.0,
+     2145.0,
+     2160.0,
+     2175.0,
+     2190.0,
+     2205.0,
+     2220.0,
+     2235.0,
+     2250.0,
+     2265.0,
+     2280.0,
+     2295.0,
+     2310.0,
+     2325.0,
+     2340.0,
+     2355.0,
+     2370.0,
+     2385.0,
+     2400.0,
+     2415.0,
+     2430.0,
+     2445.0,
+     2460.0,
+     2475.0,
+     2490.0,
+     2505.0,
+     2520.0,
+     2535.0,
+     2550.0,
+     2565.0,
+     2580.0,
+     2595.0,
+     2610.0,
+     2625.0,
+     2640.0,
+     2655.0,
+     2670.0,
+     2685.0,
+     2700.0,
+     2715.0,
+     2730.0,
+     2745.0,
+     2760.0,
+     2775.0,
+     2790.0,
+     2805.0,
+     2820.0,
+     2835.0,
+     2850.0,
+     2865.0,
+     2880.0,
+     2880.0,
+     2895.0,
+     2910.0,
+     2925.0,
+     2940.0,
+     2955.0,
+     2970.0,
+     2985.0,
+     3000.0,
+     3015.0,
+     3030.0,
+     3045.0,
+     3060.0,
+     3075.0,
+     3090.0,
+     3105.0,
+     3120.0,
+     3135.0,
+     3150.0,
+     3165.0,
+     3180.0,
+     3195.0,
+     3210.0,
+     3225.0,
+     3240.0,
+     3255.0,
+     3270.0,
+     3285.0,
+     3300.0,
+     3315.0,
+     3330.0,
+     3345.0,
+     3360.0,
+     3375.0,
+     3390.0,
+     3405.0,
+     3420.0,
+     3435.0,
+     3450.0,
+     3465.0,
+     3480.0,
+     3495.0,
+     3510.0,
+     3525.0,
+     3540.0,
+     3555.0,
+     3570.0,
+     3585.0,
+     3600.0,
+     3615.0,
+     3630.0,
+     3645.0,
+     3660.0,
+     3675.0,
+     3690.0,
+     3705.0,
+     3720.0,
+     3735.0,
+     3750.0,
+     3765.0,
+     3780.0,
+     3795.0,
+     3810.0,
+     3825.0,
+     3840.0,
+     3855.0,
+     3870.0,
+     3885.0,
+     3900.0,
+     3915.0,
+     3930.0,
+     3945.0,
+     3960.0,
+     3975.0,
+     3990.0,
+     4005.0,
+     4020.0,
+     4035.0,
+     4050.0,
+     4065.0,
+     4080.0,
+     4095.0,
+     4110.0,
+     4125.0,
+     4140.0,
+     4155.0,
+     4170.0,
+     4185.0,
+     4200.0,
+     4215.0,
+     4230.0,
+     4245.0,
+     4260.0,
+     4275.0,
+     4290.0,
+     4305.0,
+     4320.0
+    ],
+    "unit": "min"
+   }
+  },
+  "variables": {
+   "[Cve_hctz]": {
+    "dims": [
+     "time"
+    ],
+    "shape": [
+     291
+    ],
+    "unit": "mmol/litre",
+    "values": [
+     0.0,
+     6.511519141524208e-05,
+     0.0001710784102760683,
+     0.00026761153091299484,
+     0.00034200579566436587,
+     0.0003938441003324517,
+     0.0004266408810889165,
+     0.00044463259494572233,
+     0.0004516395143874454,
+     0.0004507615626925124,
+     0.0004443883355322332,
+     0.00043430901225773445,
+     0.0004218381504950991,
+     0.0004079278719763939,
+     0.00039325895697946736,
+     0.00037831151158784066,
+     0.00036341851253154163,
+     0.000348805797649483,
+     0.0003346216847550451,
+     0.0003209587851509459,
+     0.0003078700024604675,
+     0.0002953802258705769,
+     0.0002834948461024089,
+     0.00027220594432505064,
+     0.00026149674928958736,
+     0.00025134485200808526,
+     0.00024172449639266888,
+     0.00023260819992226918,
+     0.00022396788498579235,
+     0.00021577565670719988,
+     0.00020800432377098864,
+     0.000200627735184881,
+     0.00019362098511642832,
+     0.00018696052417186584,
+     0.00018062420526444376,
+     0.0001745912842148873,
+     0.00016884238983091892,
+     0.00016335947407592697,
+     0.000158125749862187,
+     0.00015312562188905435,
+     0.0001483446142975219,
+     0.0001437692977678066,
+     0.00013938721784491256,
+     0.00013518682566325362,
+     0.0001311574118147514,
+     0.00012728904378249745,
+     0.00012357250715758588,
+     0.00011999925069344911,
+     0.00011656133515051392,
+     0.0001132513858234737,
+     0.00011006254858481114,
+     0.00010698844926346812,
+     0.00010402315616307027,
+     0.00010116114551002509,
+     9.83972696363843e-05,
+     9.57267276977748e-05,
+     9.314503873708672e-05,
+     9.06480169192041e-05,
+     8.823174876393695e-05,
+     8.589257222108918e-05,
+     8.362705744282707e-05,
+     8.143198911270892e-05,
+     7.93043502086957e-05,
+     7.724130708183419e-05,
+     7.524019574219363e-05,
+     7.329850925507974e-05,
+     7.141388615413469e-05,
+     6.958409978950948e-05,
+     6.78070485354497e-05,
+     6.608074675976014e-05,
+     6.440331655822074e-05,
+     6.277298012535277e-05,
+     6.118805272086703e-05,
+     5.9646936214367374e-05,
+     5.814811313070541e-05,
+     5.6690141164016445e-05,
+     5.527164812299839e-05,
+     5.389132727236106e-05,
+     5.2547933034208926e-05,
+     5.124027702288616e-05,
+     4.9967224383703984e-05,
+     4.872769041420314e-05,
+     4.752063744081784e-05,
+     4.6345071932403004e-05,
+     4.520004183003321e-05,
+     4.408463407790533e-05,
+     4.299797233598404e-05,
+     4.193921486158422e-05,
+     4.0907552545150876e-05,
+     3.9902207089661797e-05,
+     3.892242931981592e-05,
+     3.796749761209814e-05,
+     3.7036716435205475e-05,
+     3.6129414993445924e-05,
+     3.524494596320278e-05,
+     3.438268431626741e-05,
+     3.354202622229062e-05,
+     3.354202622229062e-05,
+     9.783758885346475e-05,
+     0.00020300161947209343,
+     0.00029875546444706907,
+     0.00037238983609401855,
+     0.0004234871180115182,
+     0.0004555612475957037,
+     0.000472848204038611,
+     0.00047916779012229844,
+     0.0004776194783326356,
+     0.00047059242635930207,
+     0.00045987538690609803,
+     0.00044678250734658017,
+     0.00043226551168023495,
+     0.0004170047847412572,
+     0.0004014800435530966,
+     0.0003860239128137721,
+     0.00037086187095028406,
+     0.00035614188695955504,
+     0.00034195623216328277,
+     0.0003283574810703066,
+     0.00031537020232766107,
+     0.0003029994771514663,
+     0.00029123708000494225,
+     0.0002800659452036961,
+     0.0002694633767909337,
+     0.0002594033393302657,
+     0.0002498580779452276,
+     0.00024079924998929956,
+     0.00023219870226801276,
+     0.00022402899188601612,
+     0.00021626372274436177,
+     0.00020887775016613738,
+     0.0002018472920576264,
+     0.00019514997455739112,
+     0.0001887648324800154,
+     0.00018267227924044456,
+     0.00017685405685317193,
+     0.0001712931735838171,
+     0.0001659738346376598,
+     0.00016088136967290227,
+     0.00015600215976283125,
+     0.0001513235655883148,
+     0.00014683385803644926,
+     0.00014252215194332523,
+     0.00013837834341023383,
+     0.00013439305090361624,
+     0.00013055756019699136,
+     0.0001268637731088992,
+     0.00012330415992253517,
+     0.00011987171532850341,
+     0.00011655991770514502,
+     0.00011336269153866485,
+     0.00011027437277977941,
+     0.00010728967693515677,
+     0.0001044036696967817,
+     0.00010161173992170567,
+     9.890957478226372e-05,
+     9.629313691869702e-05,
+     9.375864343638491e-05,
+     9.130254660063075e-05,
+     8.892151609506235e-05,
+     8.661242271171199e-05,
+     8.437232334026895e-05,
+     8.219844721628899e-05,
+     8.008818323691877e-05,
+     7.803906830555409e-05,
+     7.604877662204058e-05,
+     7.411510982142354e-05,
+     7.223598790522433e-05,
+     7.040944089416926e-05,
+     6.863360114348886e-05,
+     6.690669626715138e-05,
+     6.522704261997353e-05,
+     6.359303929152847e-05,
+     6.200316257067114e-05,
+     6.045596084109554e-05,
+     5.895004987265396e-05,
+     5.7484108476163484e-05,
+     5.605687449182918e-05,
+     5.4667141083991925e-05,
+     5.33137533171763e-05,
+     5.1995604990522366e-05,
+     5.071163570955353e-05,
+     4.946082817586182e-05,
+     4.8242205677578494e-05,
+     4.7054829763708224e-05,
+     4.589779808792849e-05,
+     4.477024240812709e-05,
+     4.367132672918986e-05,
+     4.260024557766462e-05,
+     4.155622240057776e-05,
+     4.053850806740524e-05,
+     3.9546379477026974e-05,
+     3.85791382733506e-05,
+     3.763610963690544e-05,
+     3.6716641149702176e-05,
+     3.6716641149702176e-05,
+     0.00010093538251575693,
+     0.00020602431977850515,
+     0.0003017049284541393,
+     0.0003752678474897494,
+     0.0004262954111799349,
+     0.0004583015135416567,
+     0.00047552208945184467,
+     0.0004817769057353765,
+     0.0004801653908970792,
+     0.000473076667241965,
+     0.00046229944818754914,
+     0.00044914784762571235,
+     0.0004345735543533256,
+     0.00041925691837220994,
+     0.00040367763361915597,
+     0.0003881682756854231,
+     0.0003729542925927116,
+     0.0003581836231299241,
+     0.0003439485099061037,
+     0.00033030149779906637,
+     0.0003172671270126934,
+     0.0003048504504640993,
+     0.0002930432144409473,
+     0.0002818283264177758,
+     0.00027118306592243264,
+     0.00026108137080900555,
+     0.0002514954612640768,
+     0.00024239696993172438,
+     0.00023375771978863122,
+     0.0002255502445699804,
+     0.00021774812545307873,
+     0.00021032619558085982,
+     0.00020326065121049143,
+     0.00019652909738276513,
+     0.00019011054831004576,
+     0.00018398539731450043,
+     0.00017813536680631663,
+     0.0001725434459202345,
+     0.00016719382119679754,
+     0.0001620718040807219,
+     0.00015716375787388974,
+     0.0001524570259159974,
+     0.0001479398621740822,
+     0.00014360136497296077,
+     0.00013943141430330867,
+     0.0001354206129116801,
+     0.00013156023123105822,
+     0.00012784215611275085,
+     0.00012425884323419455,
+     0.0001208032730343725,
+     0.00011746890998573331,
+     0.00011424966500423607,
+     0.00011113986080029924,
+     0.00010813419996019705,
+     0.0001052277355688669,
+     0.00010241584418203173,
+     9.969420096782624e-05,
+     9.70587568538418e-05,
+     9.450571751616073e-05,
+     9.203152406760308e-05,
+     8.963283530721528e-05,
+     8.73065114031744e-05,
+     8.504959889553858e-05,
+     8.285931690761911e-05,
+     8.073304446889042e-05,
+     7.86683088579779e-05,
+     7.666277488022683e-05,
+     7.471423500813108e-05,
+     7.282060030220031e-05,
+     7.097989204752069e-05,
+     6.919023408302036e-05,
+     6.744984571647231e-05,
+     6.575703519340489e-05,
+     6.41101936922096e-05,
+     6.250778978143254e-05,
+     6.094836431174508e-05,
+     5.9430525702897784e-05,
+     5.7952945592840896e-05,
+     5.6514354822855526e-05,
+     5.511353972825831e-05,
+     5.3749338710065146e-05,
+     5.242063906453371e-05,
+     5.112637405239019e-05,
+     4.986552018426904e-05,
+     4.8637094707193966e-05,
+     4.7440153274958006e-05,
+     4.62737877892877e-05,
+     4.513712439545807e-05,
+     4.4029321621461195e-05,
+     4.294956864956462e-05,
+     4.189708370912337e-05,
+     4.087111258087553e-05,
+     3.987092720394803e-05,
+     3.8895824378458644e-05,
+     3.794512455483832e-05,
+     3.701817070378355e-05
+    ]
+   },
+   "Aurine_hctz": {
+    "dims": [
+     "time"
+    ],
+    "shape": [
+     291
+    ],
+    "unit": "mmol",
+    "values": [
+     0.0,
+     7.181412483494155e-05,
+     0.0004240883405946763,
+     0.0010912405010085916,
+     0.0020210757623935786,
+     0.003143879384450751,
+     0.004395652555908022,
+     0.005724617921200318,
+     0.007091437771364151,
+     0.008467378097724345,
+     0.009832086188232328,
+     0.011171577159630639,
+     0.012476590574539254,
+     0.013741313987829316,
+     0.014962417604739995,
+     0.016138336169003748,
+     0.017268739860197474,
+     0.018354147669335213,
+     0.019395646667315396,
+     0.020394689497144788,
+     0.02135294936336013,
+     0.022272217125210794,
+     0.023154329130381974,
+     0.024001117307839055,
+     0.024814375607030127,
+     0.0255958379688142,
+     0.026347164705595474,
+     0.027069934816651122,
+     0.02776564249389788,
+     0.028435696519025156,
+     0.02908142163848233,
+     0.02970406123717449,
+     0.030304780834361143,
+     0.030884672058745805,
+     0.03144475686033253,
+     0.03198599179172144,
+     0.0325092722433439,
+     0.033015436556311846,
+     0.033505269963677566,
+     0.033979508330950675,
+     0.03443884168066427,
+     0.034883917494973986,
+     0.0353153437978765,
+     0.035733692022360285,
+     0.03613949967087151,
+     0.03653327277973127,
+     0.03691548819830679,
+     0.03728659569481753,
+     0.03764701990045358,
+     0.03799716210292988,
+     0.03833740190078079,
+     0.038668098728691876,
+     0.03898959326364588,
+     0.03930220872139098,
+     0.03960625205162208,
+     0.03990201504003456,
+     0.0401897753247276,
+     0.040469797333692735,
+     0.04074233314990312,
+     0.04100762330980244,
+     0.04126589754051055,
+     0.04151737544085849,
+     0.04176226711068099,
+     0.04200077373261298,
+     0.04223308811026503,
+     0.042459395166230374,
+     0.042679872403243294,
+     0.0428946903313886,
+     0.04310401286404015,
+     0.04330799768601065,
+     0.04350679659373051,
+     0.04370055581207557,
+     0.043889416289273134,
+     0.04407351397046523,
+     0.044252980052710715,
+     0.04442794122254958,
+     0.044598519877457714,
+     0.04476483433243253,
+     0.04492699901300646,
+     0.04508512463562527,
+     0.04523931837645026,
+     0.04538968402933806,
+     0.045536322153978445,
+     0.04567933021484914,
+     0.04581880271173101,
+     0.04595483130232156,
+     0.04608750491765442,
+     0.0462169098707824,
+     0.0463431299592623,
+     0.046466246561818345,
+     0.046586338729697696,
+     0.046703483273038256,
+     0.0468177548426386,
+     0.04692922600739473,
+     0.047037967327778464,
+     0.047144047425581856,
+     0.04724753305022179,
+     0.04724753305022179,
+     0.04742030323850831,
+     0.047871067223581504,
+     0.048634304296220315,
+     0.04965787948100911,
+     0.05087213631516087,
+     0.05221313273697664,
+     0.05362914663670467,
+     0.05508089412492244,
+     0.05653969359764044,
+     0.05798524342949755,
+     0.059403608418636275,
+     0.0607855765954471,
+     0.0621253826978973,
+     0.06341974301208972,
+     0.0646671372258577,
+     0.06586727905121983,
+     0.06702073010150347,
+     0.06812861898152109,
+     0.06919243883114494,
+     0.07021390231742693,
+     0.0711948387771184,
+     0.07213712205016952,
+     0.07304262067422244,
+     0.07391316425550422,
+     0.07475052150817489,
+     0.0755563866536823,
+     0.07633237176262599,
+     0.07708000327739574,
+     0.07780072143413448,
+     0.07849588165638058,
+     0.0791667572495056,
+     0.07981454291608292,
+     0.08044035874956766,
+     0.08104525446474645,
+     0.08163021369677358,
+     0.08219615825379836,
+     0.08274395224658594,
+     0.0832744060462018,
+     0.08378828004048225,
+     0.08428628817396727,
+     0.08476910126570261,
+     0.08523735010606485,
+     0.08569162833809957,
+     0.08613249513199102,
+     0.08656047766286767,
+     0.0869760734031932,
+     0.08737975224138218,
+     0.08777195843830798,
+     0.08815311243309515,
+     0.0885236125091828,
+     0.08888383633114985,
+     0.08923414236215656,
+     0.08957487117127474,
+     0.08990634663935206,
+     0.09022887707146587,
+     0.09054275622338515,
+     0.09084826424896977,
+     0.09114566857485237,
+     0.09143522470826877,
+     0.09171717698343837,
+     0.09199175925136846,
+     0.09225919551784884,
+     0.09251970053440167,
+     0.09277348034359588,
+     0.09302073278560069,
+     0.0932616479673185,
+     0.09349640869705732,
+     0.09372519088819686,
+     0.09394816393382266,
+     0.09416549105485066,
+     0.0943773296237278,
+     0.09458383146560802,
+     0.09478514313881455,
+     0.09498140619622379,
+     0.095172757429031,
+     0.09535932909430624,
+     0.09554124912759546,
+     0.09571864134171676,
+     0.09589162561281718,
+     0.09606031805466628,
+     0.09622483118208179,
+     0.09638527406431004,
+     0.09654175246911725,
+     0.09669436899829216,
+     0.09684322321517648,
+     0.0969884117648382,
+     0.09713002848740888,
+     0.09726816452508484,
+     0.09740290842324803,
+     0.09753434622612273,
+     0.0976625615672358,
+     0.09778763575551601,
+     0.0979096478569145,
+     0.09802867477134136,
+     0.09814479130626212,
+     0.09825807024704898,
+     0.09825807024704898,
+     0.09844039632383066,
+     0.09890048504672685,
+     0.099672820890696,
+     0.10070527441013913,
+     0.10192819450155885,
+     0.10327764431893506,
+     0.1047019068452424,
+     0.10616170314672158,
+     0.10762835646335008,
+     0.10908156990919521,
+     0.11050741287138538,
+     0.1118966778686839,
+     0.1132436040292726,
+     0.11454491192442327,
+     0.11579908530985529,
+     0.11700584214805733,
+     0.11816574800705701,
+     0.11927993536277265,
+     0.1203499011239992,
+     0.12137736165297816,
+     0.1223641498870358,
+     0.12331214318492874,
+     0.12422321352297912,
+     0.1250991938564714,
+     0.12594185615239742,
+     0.12675289783218496,
+     0.1275339340783722,
+     0.12828649437329198,
+     0.12901202191687833,
+     0.1297118750256123,
+     0.13038732982706971,
+     0.13103958377772107,
+     0.13166975965817002,
+     0.13227890980515508,
+     0.13286802041227375,
+     0.13343801578409334,
+     0.13398976246734648,
+     0.1345240732099884,
+     0.13504171071923987,
+     0.13554339120277828,
+     0.13602978768797402,
+     0.13650153312006116,
+     0.1369592232446815,
+     0.13740341928375568,
+     0.13783465041440582,
+     0.13825341606257863,
+     0.1386601880229134,
+     0.13905541241626113,
+     0.13943951149671432,
+     0.13981288531870148,
+     0.1401759132748728,
+     0.1405289555146451,
+     0.14087235425245379,
+     0.14120643497468444,
+     0.14153150755304708,
+     0.14184786727198215,
+     0.1421557957770223,
+     0.14245556195031187,
+     0.14274742271935414,
+     0.14303162380423406,
+     0.14330840040833553,
+     0.1435779778571725,
+     0.1438405721894122,
+     0.14409639070407132,
+     0.14434563246734522,
+     0.14458848878232372,
+     0.1448251436246308,
+     0.14505577404652545,
+     0.14528055055239902,
+     0.1454996374479654,
+     0.14571319316391013,
+     0.14592137055785084,
+     0.14612431719572222,
+     0.1463221756135433,
+     0.14651508356186546,
+     0.14670317423386534,
+     0.1468865764785033,
+     0.14706541499991646,
+     0.147239810543973,
+     0.14740988007308223,
+     0.1475757369301409,
+     0.14773749099244618,
+     0.1478952488162196,
+     0.14804911377260035,
+     0.14819918617564865,
+     0.1483455634029838,
+     0.14848834000952574,
+     0.14862760783494383,
+     0.14876345610520783,
+     0.14889597152864623,
+     0.14902523838692447,
+     0.1491513386213041,
+     0.14927435191450883,
+     0.14939435576845503,
+     0.14951142557818634,
+     0.14962563470223722
+    ]
+   },
+   "PODOSE_hctz": {
+    "dims": [
+     "time"
+    ],
+    "shape": [
+     291
+    ],
+    "unit": "mg",
+    "values": [
+     25.0,
+     1.8493953438458992e-19,
+     -4.652275842131297e-25,
+     2.8447400053977297e-29,
+     -1.2292721453152722e-33,
+     -1.7920449102398867e-38,
+     1.5734662477946581e-41,
+     -2.807270861498542e-43,
+     -1.0405134162663614e-46,
+     -4.6547203859650665e-49,
+     -3.4292496992161434e-51,
+     -3.3331397770211433e-53,
+     -1.9134905554089547e-55,
+     -8.229551207162332e-57,
+     5.491574334882175e-58,
+     -1.7183683842783636e-59,
+     -2.396211498362916e-60,
+     1.7575343005232816e-61,
+     -4.7866943594856227e-63,
+     -3.1546118048134883e-65,
+     7.838974336833941e-66,
+     4.3224224862598395e-67,
+     1.7716711740717128e-68,
+     -7.059228888717991e-70,
+     5.054746574143788e-71,
+     3.1889563814979803e-71,
+     3.649912310748306e-72,
+     7.06558061411486e-74,
+     6.920484163584455e-76,
+     2.4168164450205093e-76,
+     -1.4451397734970935e-77,
+     -1.8504910877739324e-77,
+     -6.380161332966148e-79,
+     -1.1838536298113003e-80,
+     -3.2202992714762774e-81,
+     -4.439497884088759e-83,
+     7.167459014639675e-83,
+     4.099313544267996e-84,
+     5.020992597404555e-86,
+     2.35051811676861e-86,
+     9.893484884927845e-88,
+     -1.2879943089774593e-88,
+     -2.1358032219332006e-89,
+     -5.276677506462546e-91,
+     -1.1409341701338107e-91,
+     -8.873359508946705e-93,
+     -2.673067799886326e-95,
+     9.017707699204486e-95,
+     3.3133138227012163e-96,
+     1.858040320715884e-97,
+     5.874132993242383e-98,
+     1.4502208688798195e-99,
+     -2.716418600135344e-100,
+     -1.582560521594908e-101,
+     -3.898982687353768e-103,
+     -3.048416338354864e-103,
+     -1.3743264548468325e-104,
+     1.5615239429512303e-106,
+     5.709511734136917e-107,
+     1.6408783556153886e-108,
+     1.0883788126454127e-108,
+     9.347211397980457e-110,
+     1.2962771427480163e-111,
+     -1.267501373002549e-112,
+     -1.6988853585101282e-114,
+     -5.250468974222108e-115,
+     -5.140061361436935e-115,
+     4.8983875627013e-115,
+     1.6836143036631586e-115,
+     5.437566691422502e-118,
+     -7.865592641911093e-119,
+     9.917066840579054e-119,
+     -1.3769080764309158e-119,
+     3.361574512829679e-122,
+     1.3012610179045555e-122,
+     -3.6345275413838933e-122,
+     1.2173951944200984e-122,
+     -2.3970990921754583e-124,
+     -1.1119125596624397e-126,
+     1.802998858943035e-125,
+     -8.290189526013311e-126,
+     2.552577315142293e-127,
+     -4.654606560241492e-129,
+     -5.978604296597459e-129,
+     5.4977914524433624e-129,
+     -2.2817203104086103e-130,
+     6.3626387786352e-132,
+     -5.943047159485973e-133,
+     -3.534016005616075e-132,
+     1.8427354518079674e-133,
+     -6.043127272551567e-135,
+     3.7545229038746254e-135,
+     2.1944611039222914e-135,
+     -1.3927571310699225e-136,
+     4.8941425786960295e-138,
+     -4.8725496737183945e-138,
+     -2.63008029029623e-139,
+     25.0,
+     2.071549869523347e-20,
+     6.046322736891791e-26,
+     1.2127612856991239e-30,
+     1.97029649551311e-34,
+     4.746693496204184e-37,
+     -8.257390978043628e-40,
+     -3.5716015955066994e-41,
+     1.9539792147914795e-44,
+     -1.4209691008537986e-45,
+     -2.8905284924744064e-47,
+     1.6731077395222842e-49,
+     -1.942074110004159e-50,
+     1.1143346601956413e-52,
+     1.433438904934193e-53,
+     1.590172007981836e-53,
+     -3.331039254794619e-56,
+     1.511652754742024e-57,
+     -2.7711133610990446e-58,
+     -8.907507222322348e-60,
+     8.052237911530783e-61,
+     6.583690146169927e-61,
+     5.835192989377235e-62,
+     3.0860440753439745e-63,
+     1.2239418596130486e-64,
+     4.0422300024266833e-66,
+     1.7333338334558722e-67,
+     3.304097403990436e-68,
+     1.0572976689786607e-68,
+     8.254052707658155e-70,
+     4.581114642109892e-71,
+     2.023999164169413e-72,
+     7.30396573356727e-74,
+     2.335317376773311e-75,
+     8.444068420998379e-76,
+     1.1530593153944185e-76,
+     8.515696685102745e-78,
+     4.7402144713483516e-79,
+     2.0725541905507774e-80,
+     6.567576277726748e-82,
+     8.369624011556479e-84,
+     7.13840389506404e-84,
+     8.612267240149674e-85,
+     6.480441164860608e-86,
+     3.625884787539561e-87,
+     1.4739128821980474e-88,
+     2.8404065981916707e-90,
+     -2.791958699780135e-91,
+     -1.8085698236252463e-93,
+     2.684550637155375e-93,
+     2.887437243867906e-94,
+     1.7535943411918507e-95,
+     5.633830244409076e-97,
+     -1.723785579339839e-98,
+     -1.456171696728565e-98,
+     -1.0380789012903916e-99,
+     -4.1915489403168795e-101,
+     -9.94263859598099e-103,
+     -1.3387261881405782e-104,
+     -2.3634317215439324e-105,
+     -1.328841968573624e-105,
+     2.4871519499713192e-105,
+     1.0522727648102782e-106,
+     7.329095207823217e-109,
+     -3.8743337543477456e-108,
+     3.7382203516077615e-109,
+     8.025924774289569e-110,
+     -9.768455459736167e-111,
+     -4.47344079628223e-112,
+     1.4217724636787211e-112,
+     -4.793302270343023e-114,
+     -5.692390777979093e-115,
+     4.346419510349035e-116,
+     -6.291470239766478e-116,
+     5.196077644233758e-117,
+     2.1179141039409827e-117,
+     -2.864987068085622e-118,
+     -1.2554909348551036e-119,
+     4.5647173382948266e-120,
+     -1.7039719542698707e-121,
+     -2.3727170445345276e-122,
+     2.0806232442334366e-123,
+     -6.820801800011018e-124,
+     1.4486465190508474e-124,
+     5.474762472138319e-125,
+     -8.595491020298651e-126,
+     -3.1540760755712685e-127,
+     1.4388704593782747e-127,
+     -6.09200342936817e-129,
+     -8.766709560945858e-130,
+     2.3381973308415464e-130,
+     7.201172361787411e-130,
+     4.081495691433707e-130,
+     2.326926786357479e-131,
+     1.7810985982630992e-133,
+     -5.5782627397265856e-133,
+     2.498528407160608e-134,
+     25.0,
+     -1.5202594661046318e-20,
+     3.863842400594328e-26,
+     1.697337112607848e-29,
+     -7.425965287646795e-33,
+     -7.884183792630776e-35,
+     -2.1845268527149416e-38,
+     -1.2862066191488357e-39,
+     -1.603298925101471e-42,
+     -1.315160937520793e-44,
+     -4.298373435130671e-45,
+     -1.4127286030382253e-47,
+     -1.2704648493406719e-48,
+     4.697314567883874e-50,
+     -3.8402928522468675e-52,
+     -2.0482252239386345e-53,
+     3.9198882450716305e-55,
+     5.328814394613558e-56,
+     -6.176337121046155e-57,
+     1.7633470213900094e-58,
+     2.2628060165600863e-60,
+     -3.35370387275208e-61,
+     1.101671883717108e-62,
+     -8.878841933191714e-63,
+     5.303642683408011e-67,
+     7.575753067775491e-66,
+     2.971457997338528e-67,
+     5.1909734371453385e-70,
+     -2.3460815528792187e-69,
+     -6.6268479190794034e-71,
+     -2.533006761920466e-71,
+     -2.182417359473767e-72,
+     -1.5813717276000025e-74,
+     7.839340444983925e-75,
+     2.3548508598761584e-76,
+     1.0076952177387798e-76,
+     1.147466671503195e-77,
+     1.4921557342028e-79,
+     -2.234936094423966e-80,
+     -5.71849803730472e-82,
+     -3.308558370684865e-82,
+     -5.834948808284162e-83,
+     -1.0507515702490708e-84,
+     3.6208063134371525e-86,
+     -5.996133731409587e-88,
+     6.173754460209547e-88,
+     2.87203273503786e-88,
+     6.474932408557089e-90,
+     1.2925772009176068e-91,
+     2.146547012260269e-92,
+     -1.2739257089976842e-93,
+     -1.3682844126301667e-93,
+     -3.6698553679700565e-95,
+     -1.7554747779133368e-96,
+     -2.0045954210142995e-97,
+     3.729353110960695e-99,
+     6.300261234032162e-99,
+     1.9535673879926273e-100,
+     1.1678410670176351e-101,
+     1.4470059185101886e-102,
+     -2.318925867783645e-105,
+     -2.7950628817228106e-104,
+     -9.857410596108874e-106,
+     -5.808010927229435e-107,
+     -9.237135024042238e-108,
+     -8.028395062615896e-110,
+     1.1885080882377785e-109,
+     4.7268556985278264e-111,
+     6.363664555066761e-111,
+     1.2338717819949165e-112,
+     9.938676286780799e-113,
+     -1.351114748478981e-113,
+     3.84625387354467e-116,
+     -8.315794442137646e-116,
+     -6.617672386191721e-116,
+     7.838728779610156e-117,
+     -7.289291431884821e-119,
+     1.9092481619858594e-118,
+     3.417406871059247e-119,
+     -4.547783423837877e-120,
+     9.738321762599718e-122,
+     -2.063326690057172e-121,
+     -1.540325333432243e-122,
+     2.2978103898801854e-123,
+     -2.647488476281991e-124,
+     1.7905205380546807e-124,
+     5.0177439284293506e-126,
+     -9.237256075821776e-127,
+     4.602647848962722e-127,
+     -1.3525727923299483e-127,
+     -2.651981912814443e-130,
+     1.8706051926248395e-130,
+     -3.5148779792828104e-130,
+     9.181601394037453e-131,
+     -1.2972772870462155e-132,
+     1.4022903624957151e-133,
+     3.5373131586266505e-132
+    ]
+   }
+  },
+  "order": {
+   "coords": [
+    "time"
+   ],
+   "variables": [
+    "[Cve_hctz]",
+    "Aurine_hctz",
+    "PODOSE_hctz"
+   ]
+  },
+  "attrs": {
+   "dims": [],
+   "units": {
+    "time": "min",
+    "[Cve_hctz]": "mmol/litre",
+    "Aurine_hctz": "mmol",
+    "PODOSE_hctz": "mg"
+   },
+   "scan": {
+    "type": "Scan",
+    "simulation": {
+     "type": "Simulation",
+     "time_unit": "hr",
+     "start": 0.0,
+     "end": 72,
+     "preinit_changes": {},
+     "changes": [
+      {
+       "times": [
+        0,
+        24,
+        48
+       ],
+       "values": {
+        "PODOSE_hctz": {
+         "value": 25,
+         "unit": "milligram"
+        }
+       }
+      }
+     ],
+     "presimulation": null,
+     "times": null,
+     "steps": 288,
+     "time_shift": 0.0
+    },
+    "dimensions": []
+   },
+   "engine": "core",
+   "integrator_settings": {
+    "absolute_tolerance": {
+     "amount": 1e-10,
+     "concentration": 1e-10,
+     "other": 1e-10,
+     "ids": {},
+     "relative": null,
+     "scales": {}
+    },
+    "relative_tolerance": 1e-10
+   },
+   "changes": [
+    1440.0,
+    2880.0
+   ]
+  }
+ },
+ "error": null,
+ "repr": "ScanResult(time: 291; [Cve_hctz], Aurine_hctz, PODOSE_hctz)"
+}

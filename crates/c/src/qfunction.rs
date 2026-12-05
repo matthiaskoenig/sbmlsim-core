@@ -224,7 +224,8 @@ pub fn generate_qfunction_model(model: &Model) -> Result<QSource, CError> {
     if model.states.is_empty() {
         return Err(unsupported("a model without states"));
     }
-    let (plan, description, _) = emit::prepare(model, false)?;
+    let (plan, description, _) =
+        emit::prepare(model, true, sbmlsim_abi::JacobianChoice::Analytic, false)?;
     let dfdt = derive::time_derivatives(model).map_err(|op| CError::Unsupported {
         feature: format!(
             "a model whose rates depend on the time through an operator without a derivative \
@@ -236,6 +237,7 @@ pub fn generate_qfunction_model(model: &Model) -> Result<QSource, CError> {
     let n = model.states.len();
     let n_parameters = model.parameters.len();
     let mut unit = Unit {
+        sites: None,
         code: String::new(),
         prefix,
         n_params: n_parameters as u32,

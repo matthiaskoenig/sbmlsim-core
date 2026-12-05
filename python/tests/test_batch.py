@@ -63,7 +63,7 @@ def decay() -> sbmlsim_core.LoadedModel:
     """The decay model of the host tests: y' = -k y, y(0) = 1, k = 0.5."""
     sbml = (ROOT / "crates/host/tests/decay.xml").read_text(encoding="utf-8")
     compiled = sbmlsim_core.compile_sbml(sbml)
-    return sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    return sbmlsim_core.Runtime().load_compiled(compiled)
 
 
 def test_a_batch_gives_one_result_per_request_in_order(decay):
@@ -427,7 +427,7 @@ def test_prepared_default_values_and_model_identity(decay):
     compiled = sbmlsim_core.compile_sbml(
         (ROOT / "crates/host/tests/decay.xml").read_text(encoding="utf-8")
     )
-    other = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    other = sbmlsim_core.Runtime().load_compiled(compiled)
     with pytest.raises(sbmlsim_core.RequestError):
         other.instance().simulate_prepared(prepared)
     with (
@@ -485,7 +485,7 @@ def test_prepared_concentration_values_follow_preinit_semantics():
           hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/></listOfSpecies>
       </model>
     </sbml>""")
-    model = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    model = sbmlsim_core.Runtime().load_compiled(compiled)
     base = request(end=1.0, steps=1) | {"selections": ["S", "[S]", "C"]}
     prepared = model.prepare(base, varying=["C", "[S]"])
     rows = [[3.0, 4.0], [5.0, 2.0]]
@@ -532,7 +532,7 @@ def test_plans_refuse_a_plan_which_is_none_before_simulating(decay):
 def test_plans_refuse_the_prepared_request_of_another_model(decay):
     sbml = (ROOT / "crates/host/tests/decay.xml").read_text(encoding="utf-8")
     compiled = sbmlsim_core.compile_sbml(sbml)
-    other = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    other = sbmlsim_core.Runtime().load_compiled(compiled)
     foreign = other.prepare(request(end=1.0, steps=1), varying=["k"])
     with (
         decay.batch_executor(threads=1) as executor,

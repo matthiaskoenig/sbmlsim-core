@@ -29,9 +29,9 @@
 //! right hand side agrees with the one of `model.wasm` to the last bits of the math functions,
 //! and a simulation within the tolerances of the integration, not bitwise.
 //!
-//! Refused ([`CError::Unsupported`], naming the feature): a model which reads its history (a
-//! `delay`), and a model without an analytic Jacobian (a rate which reads `factorial` of a
-//! state).
+//! Native models support history reads through a separate per-instance context, and
+//! colored RHS differences when analytic state derivatives are unavailable. The QFunction
+//! and CUDA kernels retain their restrictions on delay models and Jacobians.
 //!
 //! [`generate_with`] and [`generate_qfunction_with`] drive species ([`sbmlsim_ir::driven`]): each
 //! follows a path of three parameters, which a caller sets per interval (and per point for the
@@ -55,15 +55,18 @@
 mod build;
 mod cuda;
 mod emit;
+mod history;
+mod history_emit;
 mod model;
 mod qfunction;
 mod sparse;
+mod written;
 
 pub use build::{BuildOptions, FLAGS, Library};
 pub use cuda::{CudaSource, generate_cuda, generate_cuda_model};
 pub use emit::{
-    CSource, MAX_NESTING, generate, generate_document, generate_document_with_parameter_jacobian,
-    generate_model, generate_with, symbol_prefix,
+    CSource, MAX_NESTING, generate, generate_document, generate_document_with_options,
+    generate_document_with_parameter_jacobian, generate_model, generate_with, symbol_prefix,
 };
 pub use model::CModel;
 pub use qfunction::{

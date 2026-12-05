@@ -15,7 +15,7 @@ test("delay feedback and prepared replay match Wasmtime bitwise", async () => {
   const req = request({end: 3, output: {uniform: {steps: 6}}, selections: ["time", "x"]});
   const file = path.join(dir, "request.json");
   writeFileSync(file, JSON.stringify(req));
-  const expected = runCli(["simulate", dir, file]).toString();
+  const expected = runCli(["simulate", "--browser", dir, file]).toString();
   const { wasm, json } = readModel(dir);
   const instance = await (await loaderRuntime()).instantiate(wasm, json);
   const plan = instance.prepare(req);

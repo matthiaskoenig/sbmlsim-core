@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use sbmlsim_abi::{IntegratorSettings, Tolerance};
 use sbmlsim_fit::{JacobianChoice, Problem, Settings};
-use sbmlsim_host::Runtime;
+use sbmlsim_host::{ModuleCache, NativeCRuntime};
 use sbmlsim_petab::math::{Formula, parse};
 use sbmlsim_petab::{Executor, InMemory, Options, PetabProblem, Plan};
 use serde::{Deserialize, Serialize};
@@ -108,7 +108,7 @@ fn difference(value: f64, expected: f64) -> f64 {
 }
 
 /// Runs a case of a model: `Ok` when it passes, the reason when it does not.
-fn run_case(directory: &Path, runtime: &Runtime) -> Result<(), String> {
+fn run_case(directory: &Path, runtime: &NativeCRuntime) -> Result<(), String> {
     let id = directory
         .file_name()
         .and_then(|name| name.to_str())
@@ -138,7 +138,7 @@ fn run_case(directory: &Path, runtime: &Runtime) -> Result<(), String> {
     };
     let plan = Plan::new(&problem, &options).map_err(|err| format!("plan: {err}"))?;
     let executor =
-        Executor::with_runtime(plan, runtime).map_err(|err| format!("compile: {err}"))?;
+        Executor::with_native_c_runtime(plan, runtime).map_err(|err| format!("compile: {err}"))?;
     let x = executor.plan().nominal();
     let evaluation = executor.evaluate(&x);
     if let Some((simulation, message)) = evaluation.failures.first() {
@@ -409,7 +409,7 @@ fn the_cases_of_every_prior_are_fitted() {
         eprintln!("the PEtab test suite {COMMIT} is not downloaded");
         return;
     };
-    let runtime = Runtime::embedded().expect("the embedded engine");
+    let runtime = NativeCRuntime::new(None, ModuleCache::Default).expect("the native engine");
     let modes: HashMap<&str, f64> = [
         ("p_normal", 4.0),
         ("p_log_normal", 1f64.exp()),
@@ -429,9 +429,11 @@ fn the_cases_of_every_prior_are_fitted() {
         let directory = suite.join("v2.0.0/sbml").join(case);
         let yaml = format!("_{case}.yaml");
         let problem = PetabProblem::read(&yaml, &bounded_case(&directory)).expect("the case");
-        let executor =
-            Executor::with_runtime(Plan::new(&problem, &options()).expect("a plan"), &runtime)
-                .expect("the models");
+        let executor = Executor::with_native_c_runtime(
+            Plan::new(&problem, &options()).expect("a plan"),
+            &runtime,
+        )
+        .expect("the models");
         let plan = executor.plan();
         let ids: Vec<&str> = plan
             .estimated()
@@ -571,7 +573,7 @@ fn the_petab_test_suite_passes_its_baseline() {
         );
         return;
     };
-    let runtime = Runtime::embedded().expect("the embedded engine");
+    let runtime = NativeCRuntime::new(None, ModuleCache::Default).expect("the native engine");
     let mut outcomes: BTreeMap<String, Result<(), String>> = BTreeMap::new();
     let mut groups_run = Vec::new();
     for (group, directory) in GROUPS {

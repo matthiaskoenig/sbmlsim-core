@@ -1,4 +1,4 @@
-//! The compiler: SBML to `model.wasm` and its description.
+//! Native model compilation and explicit browser export.
 
 use std::path::PathBuf;
 
@@ -10,37 +10,77 @@ use sbmlsim_compiler::{CompileOptions, CompiledModel as Compiled};
 
 use crate::errors::CompileError;
 
-/// A model compiled to `model.wasm` and its description (`model/2`).
+/// Native C model source; browser bytecode is generated only on explicit export.
 #[pyclass(frozen, module = "sbmlsim_core")]
 pub(crate) struct CompiledModel {
-    pub(crate) compiled: Compiled,
+    pub(crate) source: sbmlsim_c::CSource,
+    document: sbmlsim_sbml::Document,
+    options: CompileOptions,
+    browser: std::sync::OnceLock<Compiled>,
+    browser_cache: Option<(String, PathBuf)>,
 }
 
 impl CompiledModel {
-    /// The compiled model of a model compiled in Rust.
-    pub(crate) fn of(compiled: Compiled) -> CompiledModel {
-        CompiledModel { compiled }
+    pub(crate) fn from_document(
+        document: sbmlsim_sbml::Document,
+        options: CompileOptions,
+    ) -> PyResult<Self> {
+        let source = sbmlsim_c::generate_document_with_options(
+            &document,
+            &options.driven,
+            options.optimize,
+            options.jacobian,
+            options.parameter_jacobian,
+        )
+        .map_err(|e| crate::runtime::native_error(e.into()))?;
+        Ok(Self {
+            source,
+            document,
+            options,
+            browser: Default::default(),
+            browser_cache: None,
+        })
     }
 
-    /// The description of the model.
     pub(crate) fn model_description(&self) -> &sbmlsim_abi::ModelDescription {
-        &self.compiled.description
+        &self.source.description
+    }
+
+    fn browser_model(&self) -> PyResult<&Compiled> {
+        if let Some(model) = self.browser.get() {
+            return Ok(model);
+        }
+        let compiled = match &self.browser_cache {
+            Some((sbml, path)) => {
+                sbmlsim_host::ArtifactCache::new(path.clone()).compile(sbml, &self.options)
+            }
+            None => sbmlsim_compiler::compile_document(&self.document, &self.options),
+        }
+        .map_err(|e| CompileError::new_err(e.to_string()))?;
+        Ok(self.browser.get_or_init(|| compiled))
     }
 }
 
 #[pymethods]
 impl CompiledModel {
-    /// The module `model.wasm`.
+    /// Explicit browser export, cached on first access.
     #[getter]
-    fn wasm<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        PyBytes::new(py, &self.compiled.wasm)
+    fn wasm<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let model = py.detach(|| self.browser_model())?;
+        Ok(PyBytes::new(py, &model.wasm))
     }
 
-    /// The description of the model, `model.json` of `model/2`, as a dict, built anew
-    /// by every access.
+    /// The matching model description for the browser WebAssembly export.
+    #[getter]
+    fn wasm_description<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let model = py.detach(|| self.browser_model())?;
+        pythonize::pythonize(py, &model.description).map_err(Into::into)
+    }
+
+    /// Description of the native model.
     #[getter]
     fn description<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        pythonize::pythonize(py, &self.compiled.description).map_err(Into::into)
+        pythonize::pythonize(py, self.model_description()).map_err(Into::into)
     }
 }
 
@@ -56,7 +96,7 @@ fn jacobian_choice(name: &str) -> PyResult<JacobianChoice> {
     }
 }
 
-/// Compiles the text of an SBML Level 3 document into `model.wasm` and its description.
+/// Generate native model code and its description from an SBML Level 3 document.
 ///
 /// `optimize` runs the optimizer of the compiler, whose results are bitwise those without it.
 /// `jacobian` is `"auto"`, `"analytic"` or `"difference_quotient"`. Raises `CompileError` for
@@ -67,7 +107,7 @@ fn jacobian_choice(name: &str) -> PyResult<JacobianChoice> {
 /// `X__value + X__slope * (time - driven__t_ref)` of three parameters instead of its rate, the
 /// state `X__exchange` accumulates the amount the model exchanged with it, and the description
 /// lists them (`driven`, `t_ref`).
-/// `cache_dir` reuses portable compiler output for the same SBML and compiler options.
+/// `cache_dir` caches explicit browser exports. Native libraries use the runtime cache.
 #[pyfunction]
 #[pyo3(signature = (sbml, *, optimize=true, jacobian="auto", parameter_jacobian=true, driven=Vec::new(), cache_dir=None))]
 pub(crate) fn compile_sbml(
@@ -85,11 +125,11 @@ pub(crate) fn compile_sbml(
         parameter_jacobian,
         driven,
     };
-    let compiled = py
-        .detach(|| match cache_dir {
-            Some(directory) => sbmlsim_host::ArtifactCache::new(directory).compile(sbml, &options),
-            None => sbmlsim_compiler::compile(sbml, &options),
-        })
-        .map_err(|error| CompileError::new_err(error.to_string()))?;
-    Ok(CompiledModel { compiled })
+    py.detach(|| {
+        let document =
+            sbmlsim_sbml::read(sbml).map_err(|e| CompileError::new_err(e.to_string()))?;
+        let mut compiled = CompiledModel::from_document(document, options)?;
+        compiled.browser_cache = cache_dir.map(|dir| (sbml.to_owned(), dir));
+        Ok(compiled)
+    })
 }

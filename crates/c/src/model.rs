@@ -10,34 +10,41 @@ use crate::emit::{ROOTS_INDEPENDENT, symbol_prefix};
 use crate::{CError, Library};
 
 type Defaults = unsafe extern "C" fn(*mut f64, *mut f64);
-type Init = unsafe extern "C" fn(f64, *mut f64, *mut f64, *const u8);
-type Vectors = unsafe extern "C" fn(f64, *const f64, *const f64, *mut f64);
 type ParameterColumn =
     unsafe extern "C" fn(u32, f64, *const f64, *const f64, *mut f64, u32) -> c_int;
-type Trigger = unsafe extern "C" fn(u32, f64, *const f64, *const f64) -> c_int;
-type Scalar = unsafe extern "C" fn(u32, f64, *const f64, *const f64) -> f64;
-type EventValues = unsafe extern "C" fn(u32, f64, *const f64, *const f64, *mut f64);
-type EventApply = unsafe extern "C" fn(u32, f64, *const f64, *mut f64, *mut f64);
-type Selections = unsafe extern "C" fn(f64, *const f64, *const f64, *const u8, *mut f64);
-type Assign = unsafe extern "C" fn(f64, *mut f64, *mut f64);
 type Sizes = unsafe extern "C" fn(*mut u32);
-
-/// The functions of a library.
-#[derive(Clone, Copy)]
+enum Callback<P, H> {
+    Plain(P),
+    History(H),
+}
+macro_rules! callback {
+    (($($arg:ty),*) $(-> $ret:ty)?) => {
+        Callback<unsafe extern "C" fn($($arg),*) $(-> $ret)?,
+                 unsafe extern "C" fn(*mut crate::history::View,$($arg),*) $(-> $ret)?>
+    }
+}
+macro_rules! invoke {
+    ($model:expr,$field:ident,$($arg:expr),+ $(,)?) => {
+        match $model.functions().$field {
+            Callback::Plain(f)=> f($($arg),+),
+            Callback::History(f)=>$model.history.as_ref().expect("history model").lock().unwrap().call(|h| f(h,$($arg),+)),
+        }
+    };
+}
 struct Functions {
     defaults: Defaults,
-    init: Init,
-    rhs: Vectors,
-    jac: Vectors,
+    init: callback!((f64, *mut f64, *mut f64, *const u8)),
+    rhs: callback!((f64, *const f64, *const f64, *mut f64)),
+    jac: callback!((f64, *const f64, *const f64, *mut f64)),
     jac_p: Option<ParameterColumn>,
-    roots: Vectors,
-    trigger: Trigger,
-    priority: Scalar,
-    delay: Scalar,
-    event_values: EventValues,
-    event_apply: EventApply,
-    selections: Selections,
-    assign: Assign,
+    roots: callback!((f64, *const f64, *const f64, *mut f64)),
+    trigger: callback!((u32,f64,*const f64,*const f64)->c_int),
+    priority: callback!((u32,f64,*const f64,*const f64)->f64),
+    delay: callback!((u32,f64,*const f64,*const f64)->f64),
+    event_values: callback!((u32, f64, *const f64, *const f64, *mut f64)),
+    event_apply: callback!((u32, f64, *const f64, *mut f64, *mut f64)),
+    selections: callback!((f64, *const f64, *const f64, *const u8, *mut f64)),
+    assign: callback!((f64, *mut f64, *mut f64)),
 }
 
 /// The lengths of the vectors the functions read and write.
@@ -66,9 +73,17 @@ struct Inner {
 ///
 /// Every call checks the lengths of its vectors against the description, so the C never reads
 /// or writes outside them.
-#[derive(Clone)]
 pub struct CModel {
     inner: Arc<Inner>,
+    history: Option<Box<std::sync::Mutex<crate::history::Mirror>>>,
+}
+impl Clone for CModel {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            history: self.history.as_ref().map(|_| Default::default()),
+        }
+    }
 }
 
 impl std::fmt::Debug for CModel {
@@ -89,25 +104,35 @@ impl CModel {
         let name = |function: &str| format!("{prefix}{function}");
         // SAFETY: the types are the signatures the C of `emit.rs` defines for these names, and
         // the functions are only called while `Inner` holds the library.
+        let has_history = description.n_delays != 0;
+        macro_rules! load {
+            ($n:literal) => {
+                if has_history {
+                    Callback::History(library.symbol(&name(concat!($n, "_history")))?)
+                } else {
+                    Callback::Plain(library.symbol(&name($n))?)
+                }
+            };
+        }
         let functions = unsafe {
             Functions {
                 defaults: library.symbol(&name("defaults"))?,
-                init: library.symbol(&name("init"))?,
-                rhs: library.symbol(&name("rhs"))?,
-                jac: library.symbol(&name("jac"))?,
+                init: load!("init"),
+                rhs: load!("rhs"),
+                jac: load!("jac"),
                 jac_p: if description.jacobian_p.is_some() {
                     Some(library.symbol(&name("jac_p_checked"))?)
                 } else {
                     None
                 },
-                roots: library.symbol(&name("roots"))?,
-                trigger: library.symbol(&name("trigger"))?,
-                priority: library.symbol(&name("priority"))?,
-                delay: library.symbol(&name("delay"))?,
-                event_values: library.symbol(&name("event_values"))?,
-                event_apply: library.symbol(&name("event_apply"))?,
-                selections: library.symbol(&name("selections"))?,
-                assign: library.symbol(&name("assign"))?,
+                roots: load!("roots"),
+                trigger: load!("trigger"),
+                priority: load!("priority"),
+                delay: load!("delay"),
+                event_values: load!("event_values"),
+                event_apply: load!("event_apply"),
+                selections: load!("selections"),
+                assign: load!("assign"),
             }
         };
         let (words, event_sizes): (Sizes, Sizes) = unsafe {
@@ -152,6 +177,7 @@ impl CModel {
             assignments: sizes.assignments.iter().map(|&n| n as usize).collect(),
         };
         Ok(CModel {
+            history: has_history.then(Default::default),
             inner: Arc::new(Inner {
                 functions,
                 roots_independent_of_algebraic,
@@ -206,6 +232,42 @@ impl CModel {
 // first; the vectors of one call do not overlap (Rust references), as the `restrict` of the C
 // requires; the library is held by `Inner`.
 impl ModelFns for CModel {
+    fn check_error(&self) -> Result<(), sbmlsim_engine::EngineError> {
+        self.history
+            .as_ref()
+            .map_or(Ok(()), |h| h.lock().unwrap().check())
+    }
+    fn set_history(
+        &self,
+        data: &[u8],
+        updates: &[(usize, usize)],
+        _address: usize,
+    ) -> Result<u32, sbmlsim_engine::EngineError> {
+        let h = self.history.as_ref().ok_or_else(|| {
+            sbmlsim_engine::EngineError::Internal(
+                "history supplied to ordinary native model".into(),
+            )
+        })?;
+        h.lock().unwrap().update(
+            data,
+            updates,
+            self.lengths().states + self.lengths().parameters + 1,
+        )
+    }
+    fn read_history_status(&self, data: &mut [u8]) -> Result<bool, sbmlsim_engine::EngineError> {
+        self.history
+            .as_ref()
+            .map_or(Ok(false), |h| h.lock().unwrap().status(data))
+    }
+    fn read_history_queries(
+        &self,
+        at: usize,
+        out: &mut [f64],
+    ) -> Result<bool, sbmlsim_engine::EngineError> {
+        self.history
+            .as_ref()
+            .map_or(Ok(false), |h| h.lock().unwrap().queries(at, out))
+    }
     fn roots_independent_of_algebraic(&self) -> bool {
         self.inner.roots_independent_of_algebraic
     }
@@ -224,19 +286,28 @@ impl ModelFns for CModel {
         self.check(y, p);
         let n = self.lengths();
         assert!(fixed.len() >= n.parameters + n.states);
-        unsafe { (self.functions().init)(t, p.as_mut_ptr(), y.as_mut_ptr(), fixed.as_ptr()) }
+        unsafe {
+            invoke!(
+                self,
+                init,
+                t,
+                p.as_mut_ptr(),
+                y.as_mut_ptr(),
+                fixed.as_ptr()
+            )
+        }
     }
 
     fn rhs(&self, t: f64, y: &[f64], p: &[f64], ydot: &mut [f64]) {
         self.check(y, p);
         assert!(ydot.len() >= self.lengths().states);
-        unsafe { (self.functions().rhs)(t, y.as_ptr(), p.as_ptr(), ydot.as_mut_ptr()) }
+        unsafe { invoke!(self, rhs, t, y.as_ptr(), p.as_ptr(), ydot.as_mut_ptr()) }
     }
 
     fn jac(&self, t: f64, y: &[f64], p: &[f64], values: &mut [f64]) {
         self.check(y, p);
         assert!(values.len() >= self.lengths().entries);
-        unsafe { (self.functions().jac)(t, y.as_ptr(), p.as_ptr(), values.as_mut_ptr()) }
+        unsafe { invoke!(self, jac, t, y.as_ptr(), p.as_ptr(), values.as_mut_ptr()) }
     }
 
     fn jac_p(&self, at: usize, t: f64, y: &[f64], p: &[f64], values: &mut [f64]) -> bool {
@@ -255,35 +326,53 @@ impl ModelFns for CModel {
     fn roots(&self, t: f64, y: &[f64], p: &[f64], g: &mut [f64]) {
         self.check(y, p);
         assert!(g.len() >= self.lengths().roots);
-        unsafe { (self.functions().roots)(t, y.as_ptr(), p.as_ptr(), g.as_mut_ptr()) }
+        unsafe { invoke!(self, roots, t, y.as_ptr(), p.as_ptr(), g.as_mut_ptr()) }
     }
 
     fn trigger(&self, i: u32, t: f64, y: &[f64], p: &[f64]) -> bool {
         self.check(y, p);
-        unsafe { (self.functions().trigger)(i, t, y.as_ptr(), p.as_ptr()) != 0 }
+        unsafe { invoke!(self, trigger, i, t, y.as_ptr(), p.as_ptr()) != 0 }
     }
 
     fn priority(&self, i: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
         self.check(y, p);
-        unsafe { (self.functions().priority)(i, t, y.as_ptr(), p.as_ptr()) }
+        unsafe { invoke!(self, priority, i, t, y.as_ptr(), p.as_ptr()) }
     }
 
     fn delay(&self, i: u32, t: f64, y: &[f64], p: &[f64]) -> f64 {
         self.check(y, p);
-        unsafe { (self.functions().delay)(i, t, y.as_ptr(), p.as_ptr()) }
+        unsafe { invoke!(self, delay, i, t, y.as_ptr(), p.as_ptr()) }
     }
 
     fn event_values(&self, i: u32, t: f64, y: &[f64], p: &[f64], out: &mut [f64]) {
         self.check(y, p);
         assert!(out.len() >= self.assignments(i));
-        unsafe { (self.functions().event_values)(i, t, y.as_ptr(), p.as_ptr(), out.as_mut_ptr()) }
+        unsafe {
+            invoke!(
+                self,
+                event_values,
+                i,
+                t,
+                y.as_ptr(),
+                p.as_ptr(),
+                out.as_mut_ptr()
+            )
+        }
     }
 
     fn event_apply(&self, i: u32, t: f64, values: &[f64], y: &mut [f64], p: &mut [f64]) {
         self.check(y, p);
         assert!(values.len() >= self.assignments(i));
         unsafe {
-            (self.functions().event_apply)(i, t, values.as_ptr(), y.as_mut_ptr(), p.as_mut_ptr())
+            invoke!(
+                self,
+                event_apply,
+                i,
+                t,
+                values.as_ptr(),
+                y.as_mut_ptr(),
+                p.as_mut_ptr()
+            )
         }
     }
 
@@ -292,7 +381,9 @@ impl ModelFns for CModel {
         let n = self.lengths().selections;
         assert!(mask.len() >= n && out.len() >= n);
         unsafe {
-            (self.functions().selections)(
+            invoke!(
+                self,
+                selections,
                 t,
                 y.as_ptr(),
                 p.as_ptr(),
@@ -304,7 +395,7 @@ impl ModelFns for CModel {
 
     fn assign(&self, t: f64, y: &mut [f64], p: &mut [f64]) {
         self.check(y, p);
-        unsafe { (self.functions().assign)(t, y.as_mut_ptr(), p.as_mut_ptr()) }
+        unsafe { invoke!(self, assign, t, y.as_mut_ptr(), p.as_mut_ptr()) }
     }
 
     fn sizes(&self) -> ModelSizes {

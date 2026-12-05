@@ -44,8 +44,11 @@ class LoadError(SbmlsimCoreError):
     """A model or a runtime which cannot be loaded, or an instance which cannot be made."""
 
 class CompiledModel:
-    """A model compiled to `model.wasm` and its description (`model/2`)."""
+    """Native model code and its description, with an explicit browser export."""
 
+    @property
+    def wasm_description(self) -> dict[str, Any]:
+        """Description of the explicit browser export."""
     @property
     def wasm(self) -> bytes:
         """The module `model.wasm`."""
@@ -488,7 +491,7 @@ class LoadedModel:
     """A model compiled for an engine, which makes the instances that simulate it."""
 
     @property
-    def backend(self) -> Literal["wasmtime-jit", "native-c"]:
+    def backend(self) -> Literal["native-c"]:
         """The execution backend of this model."""
 
     @property
@@ -745,12 +748,12 @@ class Runtime:
         timeout_ms: int | None = None,
         cache: bool = True,
         cache_dir: str | PathLike[str] | None = None,
-        backend: Literal["wasmtime-jit", "native-c"] = "wasmtime-jit",
+        backend: Literal["native-c"] = "native-c",
     ) -> None:
-        """Wasmtime defaults to a 30 s timeout. Native C accepts only None or zero."""
+        """A positive timeout bounds each native execution. None or zero disables it."""
 
     @property
-    def backend(self) -> Literal["wasmtime-jit", "native-c"]:
+    def backend(self) -> Literal["native-c"]:
         """The chosen execution backend."""
 
     def load_sbml(
@@ -763,7 +766,7 @@ class Runtime:
         """The active cache directory, or None if disabled or unavailable."""
 
     def load(self, wasm: bytes, description: dict[str, Any]) -> LoadedModel:
-        """Loads `model.wasm` with its description."""
+        """Raises LoadError for portable bytecode. Use load_compiled or load_sbml."""
 
     def load_compiled(self, compiled: CompiledModel) -> LoadedModel:
         """Loads compiler output directly from its Rust representation."""
@@ -777,7 +780,7 @@ def compile_sbml(
     driven: Sequence[str] = (),
     cache_dir: str | PathLike[str] | None = None,
 ) -> CompiledModel:
-    """Compiles the text of an SBML Level 3 document into `model.wasm` and its description.
+    """Generates native model code and its description from an SBML Level 3 document.
 
     `driven` are the ids of the species to drive: each follows the path
     `X__value + X__slope * (time - driven__t_ref)` of three parameters, with the accumulator

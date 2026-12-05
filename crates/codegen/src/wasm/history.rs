@@ -4,7 +4,6 @@ use super::*;
 use crate::{VECTORS, fixed_index};
 use sbmlsim_abi::history as h;
 use sbmlsim_ir::{Model, optimize::tree_key};
-use std::collections::HashSet;
 use wasm_encoder::ValType::{F64, I32};
 
 mod projection;
@@ -13,114 +12,8 @@ const LOCATE: u32 = 0;
 const INTERPOLATE: u32 = 1;
 const FIRST_OPERAND: u32 = 2;
 
-fn walk(e: &Expr, visit: &mut impl FnMut(&Expr)) {
-    visit(e);
-    match e {
-        Expr::Apply { args, .. } => args.iter().for_each(|a| walk(a, visit)),
-        Expr::Piecewise { pieces, otherwise } => {
-            for (v, c) in pieces {
-                walk(v, visit);
-                walk(c, visit);
-            }
-            if let Some(o) = otherwise {
-                walk(o, visit);
-            }
-        }
-        _ => {}
-    }
-}
-
-pub(crate) fn delay_sites(model: &Model, roots: &[Expr]) -> Vec<Expr> {
-    let mut keys = HashSet::new();
-    let mut sites = Vec::new();
-    let mut collect = |e: &Expr| {
-        walk(e, &mut |e| {
-            if let Expr::Apply {
-                op: Op::Delay,
-                args,
-            } = e
-                && keys.insert(tree_key(&args[0]))
-            {
-                sites.push(args[0].clone());
-            }
-        })
-    };
-    for a in model.initial.iter().chain(&model.assignment_rules) {
-        collect(&a.expr);
-    }
-    for e in &model.rates {
-        collect(e);
-    }
-    for s in &model.selections {
-        collect(&s.expr);
-    }
-    for e in &model.events {
-        collect(&e.trigger);
-        for a in &e.assignments {
-            collect(&a.value);
-        }
-        for x in e.delay.iter().chain(&e.priority) {
-            collect(x);
-        }
-    }
-    for e in roots {
-        collect(e);
-    }
-    sites
-}
-
-// Dependencies at this time. Every nested delay recomputes its own historical operands.
-fn reads(e: &Expr, needed: &mut HashSet<Symbol>) {
-    match e {
-        Expr::Symbol(s) => {
-            needed.insert(*s);
-        }
-        Expr::Apply {
-            op: Op::Delay,
-            args,
-        } => {
-            reads(&args[1], needed);
-            if !matches!(&args[1], Expr::Number(n) if *n > 0.0) {
-                reads(&args[0], needed);
-            }
-        }
-        Expr::Apply { args, .. } => args.iter().for_each(|a| reads(a, needed)),
-        Expr::Piecewise { pieces, otherwise } => {
-            for (v, c) in pieces {
-                reads(v, needed);
-                reads(c, needed);
-            }
-            if let Some(o) = otherwise {
-                reads(o, needed);
-            }
-        }
-        _ => {}
-    }
-}
-
-pub(crate) fn closure<'a>(assignments: &'a [Assignment], operand: &Expr) -> Vec<&'a Assignment> {
-    live_assignments(assignments, std::iter::once(operand))
-}
-
-pub(crate) fn live_assignments<'a, 'e>(
-    assignments: &'a [Assignment],
-    operands: impl Iterator<Item = &'e Expr>,
-) -> Vec<&'a Assignment> {
-    let mut needed = HashSet::new();
-    for operand in operands {
-        reads(operand, &mut needed);
-    }
-    let mut result = Vec::new();
-    for a in assignments.iter().rev() {
-        if needed.remove(&a.target) {
-            reads(&a.expr, &mut needed);
-            result.push(a);
-        }
-    }
-    result.reverse();
-    result
-}
-
+use crate::probes::algebraic_dependencies;
+pub(crate) use crate::probes::{closure, delay_sites, live_assignments};
 impl ModuleBuilder {
     pub(crate) fn history(&mut self, model: &Model, sites: &[Expr]) -> Result<(), CompileError> {
         if sites.is_empty() {
@@ -402,14 +295,7 @@ impl Body<'_> {
         self.call_defined(LOCATE);
         self.sink().local_tee(RECORD).if_(BlockType::Result(F64));
         let rules = closure(&model.assignment_rules, operand);
-        let mut used = HashSet::new();
-        reads(operand, &mut used);
-        for a in rules.iter().rev() {
-            used.remove(&a.target);
-            reads(&a.expr, &mut used);
-        }
-        let mut used: Vec<_> = used.into_iter().collect();
-        used.sort_unstable();
+        let used = crate::probes::record_symbols(operand, &rules);
         let x = self.local();
         if used.iter().any(|s| matches!(s, Symbol::State(_))) {
             self.sink()

@@ -19,7 +19,7 @@ native = ["sbmlsim-fit/native", "dep:sbmlsim-host"]
 # builds for every target
 sbmlsim-fit = { path = "../fit", default-features = false }
 # the models of the problems of the analyses on the batch of the engine (`native`)
-sbmlsim-host = { path = "../host", features = ["native"], optional = true }
+sbmlsim-host = { path = "../host", default-features = false, features = ["native"], optional = true }
 # the plans of the simulations of the groups, their points, the observables of a run and the
 # formulas of the math of PEtab, planned by the rules of the scans
 sbmlsim-scan = { path = "../scan" }
@@ -55,5 +55,5 @@ sbmlsim-sbml = { path = "../sbml" }
 sbmlsim-fitproblem = { path = ".", features = ["native"] }
 sbmlsim-scan = { path = "../scan" }
 sbmlsim-fit = { path = "../fit" }
-sbmlsim-host = { path = "../host", features = ["native"] }
+sbmlsim-host = { path = "../host", features = ["native", "wasm-runtime"] }
 libm = "0.2"

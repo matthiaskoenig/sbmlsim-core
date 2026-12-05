@@ -357,7 +357,7 @@ def test_the_references_of_the_engine_core_agree_with_roadrunner(
     compiled = sbmlsim_core.compile_sbml(
         (MODELS / data["model"]).read_text(encoding="utf-8")
     )
-    model = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    model = sbmlsim_core.Runtime().load_compiled(compiled)
     references_request = {
         "contract": scan.REFERENCES_CONTRACT,
         "targets": data["targets"],
@@ -382,7 +382,7 @@ def test_the_references_convert_a_change_with_the_units_of_the_host() -> None:
     compiled = sbmlsim_core.compile_sbml(
         (MODELS / "pk.xml").read_text(encoding="utf-8")
     )
-    model = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    model = sbmlsim_core.Runtime().load_compiled(compiled)
     found = scan.references(
         {
             "contract": scan.REFERENCES_CONTRACT,
@@ -402,7 +402,7 @@ def test_a_relative_design_of_the_references_of_the_engine_gives_the_values_of_s
     compiled = sbmlsim_core.compile_sbml(
         (MODELS / "pk.xml").read_text(encoding="utf-8")
     )
-    model = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    model = sbmlsim_core.Runtime().load_compiled(compiled)
     relative = [
         t for t, d in case["input"]["distributions"].items() if sampling.is_relative(d)
     ]

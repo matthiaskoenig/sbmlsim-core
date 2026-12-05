@@ -39,5 +39,5 @@ sbmlsim-compiler = { path = "../compiler" }
 # fixture, the exceptions of its recorded units
 sbmlsim-sbml = { path = "../sbml" }
 # the engine which answers the rounds of a scan in the tests, as a host does
-sbmlsim-host = { path = "../host" }
+sbmlsim-host = { path = "../host", default-features = false, features = ["wasm-runtime"] }
 serde_json.workspace = true

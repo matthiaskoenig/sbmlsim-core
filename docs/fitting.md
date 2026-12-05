@@ -378,6 +378,7 @@ The optimizers are the ones of scipy which sbmlsim runs, with scipy's semantics 
 | `loss` | `"linear"` | the robust loss of the trust region, scipy's `loss`: `"linear"`, `"soft_l1"`, `"huber"`, `"cauchy"` or `"arctan"`. It changes the steps of the optimizer (the residuals and the jacobian scaled by `ρ'` and `ρ''` as scipy scales them), not the residuals of the fit, whose cost a fit answers; the loss of the residuals themselves is the `loss` of the request (see [The request](#the-request-fit1)) |
 | `f_scale` | 1 | the scale of the residuals of the robust loss, scipy's `f_scale`: the cost is `0.5 C² Σ ρ(r² / C²)` |
 | `x_scale` | 1 | the scale of the parameters, scipy's `x_scale`: a number, one per parameter, or `"jac"`, the inverse norms of the columns of the jacobian, never smaller than they were |
+| `automatic_diff_step` | none | base perturbation scaled by `max(1, abs(x))`; a fit problem supplies `sqrt(rtol)` here unless the caller specifies `diff_step` |
 | `diff_step` | none | the relative step of the forward differences of the jacobian, scipy's `diff_step`, see below |
 
 A residual which is not finite, e.g. the half-life of a `PK` analysis without a terminal phase or an observable of the host which answers `NaN`, is the failure residual `FAILED_RESIDUAL` (`1e3`) for the optimizers, the failure of its point as a failed integration is, as sbmlsim scores it (since 0.48.0): a run which starts there, or a member of a population which lands there, goes on where scipy would refuse the start of the run. The trust region takes the row of the jacobian of the sensitivities of every failure residual as zero (since 0.48.0), the derivative of the constant, as the rows of a failed integration are and as the difference quotients of such a row are, and not the derivative of the formula where it has no value; the jacobian a problem answers keeps the derivatives, so an analysis of such a point is refused for its rows which are no numbers.
@@ -559,7 +560,7 @@ the information of the fit cannot be inverted (matrix is not positive definite):
 import sbmlsim_core
 
 compiled = sbmlsim_core.compile_sbml(sbml)
-model = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+model = sbmlsim_core.Runtime().load_compiled(compiled)
 
 answer = model.fit(request, threads=8)
 print(answer["status"], answer["cost"])

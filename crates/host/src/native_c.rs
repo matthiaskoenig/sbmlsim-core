@@ -11,6 +11,7 @@ use crate::{LoadedModel, MAX_MEMORY_BYTES, ModelCode, ModuleCache};
 /// A runtime that generates C from SBML and calls the compiled functions in the
 /// native engine. It does not initialize Wasmtime or accept WebAssembly modules.
 pub struct NativeCRuntime {
+    timeout: Option<std::time::Duration>,
     options: BuildOptions,
     max_memory: usize,
     private_cache: Option<Arc<tempfile::TempDir>>,
@@ -32,6 +33,7 @@ pub struct NativeCProvenance {
 }
 
 pub(crate) struct CompiledC {
+    pub(crate) timeout: Option<std::time::Duration>,
     pub(crate) model: CModel,
     provenance: NativeCProvenance,
     // Preserve temporary files while the loaded model can supply new instances.
@@ -42,7 +44,7 @@ impl NativeCRuntime {
     /// Configure the result memory bound and the compiled library cache.
     /// Disabled persistent caching creates a private temporary directory.
     pub fn new(max_memory_bytes: Option<usize>, cache: ModuleCache) -> anyhow::Result<Self> {
-        let (mut options, private_cache) = match cache {
+        let (mut options, mut private_cache) = match cache {
             ModuleCache::Default => (BuildOptions::from_env()?, None),
             ModuleCache::Directory(dir) => (BuildOptions::with_cache_directory(dir), None),
             ModuleCache::Disabled => {
@@ -54,11 +56,27 @@ impl NativeCRuntime {
             }
         };
         options.cache_dir = std::path::absolute(options.cache_dir)?;
+        if private_cache.is_none()
+            && std::fs::create_dir_all(&options.cache_dir)
+                .and_then(|()| tempfile::tempfile_in(&options.cache_dir))
+                .is_err()
+        {
+            let temporary = Arc::new(tempfile::TempDir::new()?);
+            options.cache_dir = temporary.path().to_owned();
+            private_cache = Some(temporary);
+        }
         Ok(Self {
+            timeout: None,
             options,
             max_memory: max_memory_bytes.unwrap_or(MAX_MEMORY_BYTES),
             private_cache,
         })
+    }
+
+    /// Set a fresh wall-clock deadline for each simulation or stepper operation.
+    pub fn with_execution_timeout(mut self, timeout: Option<std::time::Duration>) -> Self {
+        self.timeout = timeout.filter(|limit| !limit.is_zero());
+        self
     }
 
     /// The persistent native library directory, or none for private temporary builds.
@@ -101,14 +119,15 @@ impl NativeCRuntime {
         driven: &[String],
         parameter_jacobian: bool,
     ) -> anyhow::Result<LoadedModel> {
-        self.load_source(sbmlsim_c::generate_document_with_parameter_jacobian(
+        self.load_generated(&sbmlsim_c::generate_document_with_parameter_jacobian(
             document,
             driven,
             parameter_jacobian,
         )?)
     }
 
-    fn load_source(&self, source: CSource) -> anyhow::Result<LoadedModel> {
+    /// Build or reuse the native library for already generated C.
+    pub fn load_generated(&self, source: &CSource) -> anyhow::Result<LoadedModel> {
         let library = Library::build_with(&source.code, &self.options)?;
         let path = library.path().to_path_buf();
         let mut file = std::fs::File::open(&path)
@@ -129,10 +148,11 @@ impl NativeCRuntime {
         };
         let model = CModel::new(library, &source.description)?;
         Ok(LoadedModel {
-            desc: Arc::new(source.description),
+            desc: Arc::new(source.description.clone()),
             identity: Arc::new(()),
             max_memory: self.max_memory,
             code: ModelCode::C(CompiledC {
+                timeout: self.timeout,
                 model,
                 provenance,
                 private_cache: self.private_cache.clone(),
@@ -146,6 +166,7 @@ impl LoadedModel {
     pub fn native_c_provenance(&self) -> Option<&NativeCProvenance> {
         match &self.code {
             ModelCode::C(code) => Some(&code.provenance),
+            #[cfg(feature = "wasm-runtime")]
             ModelCode::Wasm(_) => None,
         }
     }

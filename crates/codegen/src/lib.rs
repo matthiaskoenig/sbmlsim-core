@@ -58,7 +58,7 @@
 
 mod kernel;
 mod math;
-mod probes;
+pub mod probes;
 mod split;
 mod wasm;
 

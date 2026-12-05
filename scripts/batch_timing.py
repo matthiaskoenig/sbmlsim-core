@@ -78,7 +78,7 @@ KINDS: dict[str, Callable[[int], dict[str, Any]]] = {
 def model() -> sbmlsim_core.LoadedModel:
     """The decay model of the host tests, compiled and loaded."""
     compiled = sbmlsim_core.compile_sbml(DECAY.read_text(encoding="utf-8"))
-    return sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    return sbmlsim_core.Runtime().load_compiled(compiled)
 
 
 def check(serial: list[Any], results: list[Any], what: str) -> None:

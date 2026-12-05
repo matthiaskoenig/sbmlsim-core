@@ -24,13 +24,13 @@
 //! statement (a `piecewise` into a lazy chain of `if`s), so no expression is nested deeper than
 //! the parsers of the C compilers take (clang refuses 256 nested brackets).
 //!
-//! Refused ([`CError::Unsupported`]): a model which reads its history (`delay`), and a model
-//! without an analytic Jacobian (`JacobianIr::ColoredDifference`).
+//! Delay-enabled kernels receive a separate native history context. Generated kernels
+//! for ordinary models keep the original function signatures.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use sbmlsim_abi::{ModelDescription, ModelSizes};
+use sbmlsim_abi::{JacobianChoice, ModelDescription, ModelSizes};
 use sbmlsim_ir::derive::{self, JacobianIr, TimeDerivatives};
 use sbmlsim_ir::eval::{HALF_PI, QUOTIENT_HIGH, QUOTIENT_INVALID, QUOTIENT_LOW, is_boolean};
 use sbmlsim_ir::optimize::{self, Branches, Plan, Program, Statement};
@@ -90,7 +90,29 @@ pub fn generate_document_with_parameter_jacobian(
     driven: &[String],
     parameter_jacobian: bool,
 ) -> Result<CSource, CError> {
-    generate_model_options(&document_model(document, driven)?, parameter_jacobian)
+    generate_document_with_options(
+        document,
+        driven,
+        true,
+        JacobianChoice::Auto,
+        parameter_jacobian,
+    )
+}
+
+/// Generate native C with the requested symbolic optimization and state and parameter Jacobians.
+pub fn generate_document_with_options(
+    document: &sbmlsim_sbml::Document,
+    driven: &[String],
+    optimize: bool,
+    jacobian: JacobianChoice,
+    parameter_jacobian: bool,
+) -> Result<CSource, CError> {
+    generate_model_options(
+        &document_model(document, driven)?,
+        optimize,
+        jacobian,
+        parameter_jacobian,
+    )
 }
 
 /// The model representation of the SBML document `sbml` with the species `driven` driven.
@@ -106,12 +128,29 @@ fn document_model(doc: &sbmlsim_sbml::Document, driven: &[String]) -> Result<Mod
 
 /// The C of a model representation and its description (see [`generate`]).
 pub fn generate_model(model: &Model) -> Result<CSource, CError> {
-    generate_model_options(model, false)
+    generate_model_options(model, true, JacobianChoice::Auto, false)
 }
 
-fn generate_model_options(model: &Model, parameter_jacobian: bool) -> Result<CSource, CError> {
-    let (plan, description, independent_roots) = prepare(model, parameter_jacobian)?;
-    let code = source(model, &plan, &description, independent_roots);
+fn generate_model_options(
+    model: &Model,
+    optimize: bool,
+    jacobian: JacobianChoice,
+    parameter_jacobian: bool,
+) -> Result<CSource, CError> {
+    let discontinuities = model
+        .try_discontinuity_roots()
+        .map_err(|e| CError::Model(e.to_string()))?;
+    if reads_history(model, &discontinuities) {
+        return crate::history_emit::generate(model, &discontinuities, jacobian);
+    }
+    let (plan, description, independent_roots) = prepare_ordinary(
+        model,
+        optimize,
+        jacobian,
+        parameter_jacobian,
+        &discontinuities,
+    )?;
+    let code = source(model, &plan, &description, independent_roots, None);
     Ok(CSource { code, description })
 }
 
@@ -119,6 +158,8 @@ fn generate_model_options(model: &Model, parameter_jacobian: bool) -> Result<CSo
 /// its history and a model without an analytic Jacobian.
 pub(crate) fn prepare(
     model: &Model,
+    optimized: bool,
+    choice: JacobianChoice,
     parameter_jacobian: bool,
 ) -> Result<(Plan, ModelDescription, bool), CError> {
     let discontinuities = model
@@ -129,9 +170,36 @@ pub(crate) fn prepare(
             feature: "a model which reads its history (delay)".to_string(),
         });
     }
+    prepare_ordinary(
+        model,
+        optimized,
+        choice,
+        parameter_jacobian,
+        &discontinuities,
+    )
+}
+
+fn prepare_ordinary(
+    model: &Model,
+    optimized: bool,
+    choice: JacobianChoice,
+    parameter_jacobian: bool,
+    discontinuities: &[Expr],
+) -> Result<(Plan, ModelDescription, bool), CError> {
     let analysis = derive::JacobianAnalysis::new(model);
-    let jacobian = analysis.jacobian();
-    if let JacobianIr::ColoredDifference { reason, .. } = &jacobian {
+    let jacobian = if choice == JacobianChoice::DifferenceQuotient {
+        let pattern = analysis.pattern();
+        JacobianIr::ColoredDifference {
+            colors: pattern.greedy_colors(),
+            pattern,
+            reason: sbmlsim_codegen::DIFFERENCE_REQUESTED.into(),
+        }
+    } else {
+        analysis.jacobian()
+    };
+    if choice == JacobianChoice::Analytic
+        && let JacobianIr::ColoredDifference { reason, .. } = &jacobian
+    {
         return Err(CError::Unsupported {
             feature: format!("a model without an analytic Jacobian: {reason}"),
         });
@@ -139,24 +207,22 @@ pub(crate) fn prepare(
     let parameters = parameter_jacobian
         .then(|| analysis.parameter_jacobian().ok())
         .flatten();
-    let plan = optimize::plan(
-        model,
-        &jacobian,
-        parameters.as_ref(),
-        &discontinuities,
-        true,
-    );
+    let plan = if optimized {
+        optimize::plan(model, &jacobian, parameters.as_ref(), discontinuities, true)
+    } else {
+        crate::written::plan(model, &jacobian, parameters.as_ref(), discontinuities)
+    };
     let description = sbmlsim_codegen::description(
         model,
         jacobian,
         parameters.map(|p| p.pattern),
-        &discontinuities,
+        discontinuities,
         plan.n_constants(),
         0,
         None,
     );
     let independent_roots =
-        sbmlsim_codegen::roots_independent_of_algebraic(model, &discontinuities, 0);
+        sbmlsim_codegen::roots_independent_of_algebraic(model, discontinuities, 0);
     Ok((plan, description, independent_roots))
 }
 
@@ -418,6 +484,7 @@ pub(crate) struct Body {
     n_params: u32,
     access: Access,
     flavour: Flavour,
+    pub(crate) sites: Option<std::sync::Arc<HashMap<String, usize>>>,
 }
 
 impl Body {
@@ -432,6 +499,7 @@ impl Body {
             n_params,
             access,
             flavour: Flavour::Double,
+            sites: None,
         }
     }
 
@@ -731,7 +799,30 @@ impl Body {
         let next = level + 1;
         let one = self.number(1.0);
         match op {
-            Op::Delay | Op::HistoryQuery => unreachable!("a model which reads its history"),
+            Op::HistoryQuery => {
+                let lag = self.f64(&args[0]);
+                format!("hist_clock(ctx, t, {lag})")
+            }
+            Op::Delay => {
+                if matches!(args[1], Expr::Number(v) if v == 0.0) {
+                    return self.f64(&args[0]);
+                }
+                let index =
+                    self.sites.as_ref().expect("history operand")[&optimize::tree_key(&args[0])];
+                let lag = self.keep(&args[1]);
+                if matches!(args[1], Expr::Number(_)) {
+                    return format!("hist_operand_{index}(ctx,t,{lag})");
+                }
+                let result = self.fresh("delayed");
+                self.line(&format!("double {result};"));
+                self.open(&format!("if ({lag} == 0.0)"));
+                self.store(&result, &args[0]);
+                self.close("");
+                self.open("else");
+                self.line(&format!("{result} = hist_operand_{index}(ctx,t,{lag});"));
+                self.close("");
+                result
+            }
             Op::Plus | Op::Times => match args {
                 [] => self.number(if op == Op::Plus { 0.0 } else { 1.0 }),
                 [a] => self.value(a, level),
@@ -861,6 +952,7 @@ pub(crate) struct Unit {
     pub prefix: String,
     pub n_params: u32,
     pub qualifier: &'static str,
+    pub(crate) sites: Option<std::sync::Arc<HashMap<String, usize>>>,
 }
 
 impl Unit {
@@ -874,11 +966,15 @@ impl Unit {
         body: impl FnOnce(&mut Body),
     ) {
         let mut b = Body::new(self.n_params, Access::vectors());
+        b.sites = self.sites.clone();
+        let context = self.sites.is_some() && !matches!(name, "event_sizes" | "sizes" | "defaults");
+        let extra = if context { "History *ctx, " } else { "" };
+        let suffix = if context { "_history" } else { "" };
         body(&mut b);
         let (qualifier, prefix) = (self.qualifier, &self.prefix);
         writeln!(
             self.code,
-            "{qualifier}{result} {prefix}{name}({arguments}) {{"
+            "{qualifier}{result} {prefix}{name}{suffix}({extra}{arguments}) {{"
         )
         .unwrap();
         self.code.push_str(&b.finish());
@@ -893,17 +989,27 @@ const VECTORS: &str =
 const INDEXED: &str = "uint32_t i, double t, const double *restrict y, const double *restrict p";
 
 /// The C of the model: the functions of `model/2` from the programs of `plan`.
-fn source(
+pub(crate) fn source(
     model: &Model,
     plan: &Plan,
     description: &ModelDescription,
     independent_roots: bool,
+    history: Option<&sbmlsim_codegen::probes::HistoryPlan>,
 ) -> String {
     let mut unit = Unit {
         code: String::new(),
         prefix: symbol_prefix(&description.id),
         n_params: model.parameters.len() as u32,
         qualifier: "",
+        sites: history.map(|h| {
+            std::sync::Arc::new(
+                h.sites
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| (optimize::tree_key(e), i))
+                    .collect(),
+            )
+        }),
     };
     writeln!(
         unit.code,
@@ -917,6 +1023,10 @@ fn source(
         .push_str("#include <math.h>\n#include <stdint.h>\n\n");
     unit.code.push_str(&math("static inline"));
     unit.code.push('\n');
+
+    if let Some(h) = history {
+        crate::history_emit::helpers(&mut unit, model, h);
+    }
 
     if independent_roots {
         unit.function("uint32_t", ROOTS_INDEPENDENT, "void", |b| {
@@ -970,10 +1080,24 @@ fn source(
     );
 
     // rhs, jac, roots of (t, y, p, out)
-    let jac = plan.jac.as_ref().expect("an analytic Jacobian");
+    // The engine uses colored RHS differences when the compiler supplies no analytic
+    // Jacobian. Keep the required ABI entrypoint empty for those models.
+    let empty = Program::default();
+    let jac = plan.jac.as_ref().unwrap_or(&empty);
     for (name, program) in [("rhs", &plan.rhs), ("jac", jac), ("roots", &plan.roots)] {
         unit.function("void", name, VECTORS, |b| {
             b.program(program, |b, k, e| b.store(&format!("out[{k}]"), e));
+            if name == "roots"
+                && let Some(h) = history
+            {
+                let regular = ModelSizes::of(description).roots as usize
+                    - h.queries.len() * sbmlsim_abi::history::ROOTS_PER_QUERY;
+                for (i, q) in h.queries.iter().enumerate() {
+                    let value = b.f64(q);
+                    let at = regular + i * sbmlsim_abi::history::ROOTS_PER_QUERY;
+                    b.line(&format!("hist_roots(ctx, {i}, {value}, out + {at});"));
+                }
+            }
         });
     }
 
@@ -1096,6 +1220,9 @@ fn source(
             b.line(&format!("out[{k}] = {x};"));
         }
     });
+    if let Some(h) = history {
+        crate::history_emit::finish(&mut unit, h.sites.len());
+    }
     unit.code
 }
 

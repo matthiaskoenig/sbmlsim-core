@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+#[cfg(feature = "wasm-runtime")]
 use wasmtime::{Cache, CacheConfig};
 
 /// Where compiled Wasmtime modules are cached. This caches machine code, not model state
@@ -17,6 +18,7 @@ pub enum ModuleCache {
     Directory(PathBuf),
 }
 
+#[cfg(feature = "wasm-runtime")]
 impl ModuleCache {
     /// Caching is optional: unavailable directories must not prevent a runtime starting.
     pub(crate) fn open(self) -> Option<Cache> {
@@ -40,7 +42,7 @@ impl ModuleCache {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "wasm-runtime"))]
 mod tests {
     use std::fs;
     use std::path::Path;

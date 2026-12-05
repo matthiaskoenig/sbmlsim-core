@@ -1,6 +1,6 @@
 # sbmlsim-core
 
-[sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/) compiles an SBML model to WebAssembly (`model.wasm` with its description `model.json`). Python simulates it with the native SUNDIALS integrator and uses Wasmtime for the model and its math library. The same compiled model runs in a browser with the [JavaScript host](https://www.npmjs.com/package/sbmlsim-core).
+[sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/) compiles SBML model functions into native C libraries. Its PyO3 bindings run the Rust engine and native SUNDIALS integrator directly. Explicit WebAssembly exports run in the [JavaScript host](https://www.npmjs.com/package/sbmlsim-core).
 
 ## Install
 
@@ -27,9 +27,9 @@ out.columns, out.values  # names, float64 array (rows, columns)
 results = model.simulate_many(requests, threads=None)
 ```
 
-Pass `cache_dir` to `compile_sbml` to reuse portable compiler output across runs. To load saved artifacts, pass their Wasm bytes and description dictionary to `runtime.load(wasm, description)`.
+Pass `cache_dir` to `Runtime` to reuse compiled native libraries across processes. Load original SBML with `runtime.load_sbml(sbml_text)` or use `runtime.load_compiled(compiled)` for native compiler output.
 
-`model.wasm` and `model.json` written from `compiled.wasm` and `compiled.description` are what the JavaScript host loads, so a model compiled in python is simulated in a page without a server. The request and its fields, the errors and the semantics are documented on the [pages of sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/python/).
+`model.wasm` and `model.json` written from `compiled.wasm` and `compiled.wasm_description` are what the JavaScript host loads, so a model compiled in python is simulated in a page without a server. The request and its fields, the errors and the semantics are documented on the [pages of sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/python/).
 
 `sbmlsim_core.web.figure_script()` is the script of a static report whose `<figure data-figure="KEY">` elements hold an inline SVG and a child `<script type="application/json" data-figure-spec="KEY">` with its `figure/1` spec: the inline build plus the renderer (`plot_wasm()`) as base64, which makes the figures interactive (legend toggles, selection, read-out) when the page loads, with no network.
 

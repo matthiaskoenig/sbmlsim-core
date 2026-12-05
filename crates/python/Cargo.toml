@@ -18,6 +18,8 @@ name = "sbmlsim_core"
 crate-type = ["cdylib"]
 
 [dependencies]
+sbmlsim-c = { path = "../c" }
+anyhow = "1"
 sbmlsim-ode = { path = "../ode", features = ["filesystem"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -43,11 +45,8 @@ sbmlsim-sbml = { path = "../sbml" }
 sbmlsim-ir = { path = "../ir" }
 # the figures: their SVG, PNG, geometry and picks (`figure/1`)
 sbmlsim-plot = { path = "../plot", features = ["png"] }
-# The native engine: the integrator compiled for the machine of the wheel (CVODE and KLU built
-# by `crates/csolvers`) with `model.wasm` and `mathlib.wasm` in wasmtime, which simulates about
-# twice as fast as `engine.wasm` in wasmtime does (`bench/SBMLSIM.md`). Its results are not
-# bitwise those of `engine.wasm`, see `crates/host/src/native.rs`.
-sbmlsim-host = { path = "../host", features = ["native"] }
+# The Python simulation engine is native. The separate browser assets support explicit exports.
+sbmlsim-host = { path = "../host", default-features = false, features = ["native", "browser-assets"] }
 # the thinning of the lines of the chart builder, `sbmlsim_core.chart.thinning`
 sbmlsim-thin = { path = "../thin" }
 # the designs and the estimators of the global sensitivity analysis, `sbmlsim_core.sensitivity`
@@ -72,4 +71,6 @@ serde_path_to_error = "0.1.20"
 # other's heaps. The macOS wheel therefore links none, and the gate is on the dependency and not
 # only on the `#[global_allocator]`, so its C sources are not compiled there at all.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-mimalloc = "0.1"
+# The v3.3.2 bundled by 0.1.52 tears down its main heap if the importing thread exits
+# (microsoft/mimalloc#1287). The supported v2 allocator survives this lifecycle.
+mimalloc = { version = "0.1", features = ["v2"] }

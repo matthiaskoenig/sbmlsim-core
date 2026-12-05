@@ -14,7 +14,7 @@ rayon = "1.10"
 sbmlsim-abi = { path = "../abi" }
 # the native engine, which a batch simulates on: the integrator compiled for the machine with
 # `model.wasm` and `mathlib.wasm` in wasmtime (`crates/host/src/native.rs`)
-sbmlsim-host = { path = "../host", features = ["native"] }
+sbmlsim-host = { path = "../host", default-features = false, features = ["native"] }
 thiserror.workspace = true
 
 [dev-dependencies]

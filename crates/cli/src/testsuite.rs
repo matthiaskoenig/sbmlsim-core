@@ -45,6 +45,7 @@
 //! endian) and, when the simulation with a steady state before it succeeds, `steady.json` and
 //! `steady.csv`.
 
+#[cfg(feature = "browser")]
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -60,9 +61,13 @@ use sbmlsim_abi::{
     IntegratorSettings, JacobianChoice, JacobianKind, Output, SIMULATION_CONTRACT,
     SimulationRequest, SimulationResult, SteadyState, Tolerance,
 };
-use sbmlsim_compiler::{CompileOptions, CompiledModel, compile};
+use sbmlsim_compiler::CompileOptions;
+#[cfg(feature = "browser")]
+use sbmlsim_compiler::{CompiledModel, compile};
+#[cfg(feature = "browser")]
 use sbmlsim_host::{Instance, Runtime};
 
+#[cfg(feature = "browser")]
 use crate::csv::to_csv;
 use serde::{Deserialize, Serialize};
 
@@ -449,6 +454,7 @@ fn within_case(a: &SimulationResult, b: &SimulationResult, settings: &CaseSettin
 /// the seed [`EVENT_SEED`], so a case of random event execution ([`RANDOM_EVENT_EXECUTION`])
 /// draws the same order; as in sbmlsim it is compared with its expected results in 2 and
 /// within the tolerances of the case in 3 instead. Returns the message of a difference.
+#[cfg(feature = "browser")]
 pub fn repeat_check(
     runtime: &Runtime,
     compiled: &CompiledModel,
@@ -473,13 +479,13 @@ pub trait Simulator {
     fn simulate_case(&mut self, req: &SimulationRequest) -> Result<SimulationResult, String>;
 }
 
+#[cfg(feature = "browser")]
 impl Simulator for Instance {
     fn simulate_case(&mut self, req: &SimulationRequest) -> Result<SimulationResult, String> {
         self.simulate(req).map_err(|e| e.to_string())
     }
 }
 
-#[cfg(feature = "native")]
 impl Simulator for sbmlsim_engine::Engine {
     fn simulate_case(&mut self, req: &SimulationRequest) -> Result<SimulationResult, String> {
         self.simulate(req).map_err(|e| e.to_string())
@@ -605,16 +611,19 @@ pub enum CaseModel {
     Comp,
 }
 
+#[cfg(feature = "browser")]
 pub fn run_case(runtime: &Runtime, dir: &Path) -> CaseResult {
     run_case_with(runtime, dir, &CompileOptions::default())
 }
 
 /// Runs the case in a directory with a model compiled with `options`.
+#[cfg(feature = "browser")]
 pub fn run_case_with(runtime: &Runtime, dir: &Path, options: &CompileOptions) -> CaseResult {
     run_case_exported(runtime, dir, options, None, CaseModel::Flattened)
 }
 
 /// [`run_case_with`], which writes a case which passes into `export` (`--export`).
+#[cfg(feature = "browser")]
 pub fn run_case_exported(
     runtime: &Runtime,
     dir: &Path,
@@ -629,15 +638,15 @@ pub fn run_case_exported(
 
 /// Runs the case in a directory on the native engine with the model of the C target
 /// (`--model-code c`); a model the C target refuses is [`Status::Refused`].
-#[cfg(feature = "native")]
 pub fn run_case_c(dir: &Path) -> CaseResult {
     run_case_c_of(dir, CaseModel::Flattened)
 }
 
 /// [`run_case_c`] of a model of the case.
-#[cfg(feature = "native")]
 pub fn run_case_c_of(dir: &Path, model: CaseModel) -> CaseResult {
-    guarded(dir, |cid| run_c(dir, cid, model))
+    guarded(dir, |cid| {
+        run_c(dir, cid, model, &CompileOptions::default())
+    })
 }
 
 /// `run` of the case in `dir` with its identifier; a panic is a simulation error.
@@ -659,6 +668,7 @@ fn guarded(dir: &Path, run: impl FnOnce(&str) -> CaseResult) -> CaseResult {
     }
 }
 
+#[cfg(feature = "browser")]
 fn run_case_inner(
     runtime: &Runtime,
     dir: &Path,
@@ -681,6 +691,7 @@ fn run_case_inner(
     }
 }
 
+#[cfg(feature = "browser")]
 fn run_compiled(
     runtime: &Runtime,
     dir: &Path,
@@ -725,14 +736,23 @@ fn run_compiled(
 
 /// The case of the C target: its model compiled to C, loaded, and simulated on the native
 /// engine.
-#[cfg(feature = "native")]
-fn run_c(dir: &Path, cid: &str, model: CaseModel) -> CaseResult {
+fn run_c(dir: &Path, cid: &str, model: CaseModel, options: &CompileOptions) -> CaseResult {
     use sbmlsim_c::CError;
     let (settings, sbml) = match read_case(dir, cid, model) {
         Ok(case) => case,
         Err(result) => return result,
     };
-    let source = match sbmlsim_c::generate(&sbml) {
+    let source = match sbmlsim_sbml::read(&sbml)
+        .map_err(|e| CError::Model(e.to_string()))
+        .and_then(|doc| {
+            sbmlsim_c::generate_document_with_options(
+                &doc,
+                &options.driven,
+                options.optimize,
+                options.jacobian,
+                options.parameter_jacobian,
+            )
+        }) {
         Ok(source) => source,
         Err(error @ CError::Unsupported { .. }) => {
             return CaseResult::new(cid, Status::Refused, error.to_string());
@@ -742,13 +762,18 @@ fn run_c(dir: &Path, cid: &str, model: CaseModel) -> CaseResult {
     // every model the C target compiles has the analytic Jacobian
     let result = simulate_c(dir, cid, &settings, &source);
     CaseResult {
-        jacobian: Some("analytic".to_string()),
+        jacobian: Some(
+            match source.description.jacobian {
+                JacobianKind::Analytic(_) => "analytic",
+                JacobianKind::ColoredDifference { .. } => "colored_difference",
+            }
+            .to_owned(),
+        ),
         ..result
     }
 }
 
 /// [`run_c`] of the C of a case.
-#[cfg(feature = "native")]
 fn simulate_c(
     dir: &Path,
     cid: &str,
@@ -892,6 +917,7 @@ pub fn description_json(desc: &ModelDescription) -> anyhow::Result<Vec<u8>> {
 /// `compiler.wasm` is the compiler of a JavaScript host (`js/compile.mjs`), which compiles an
 /// SBML document in a page into the `model.wasm` the engine runs, and `plot.wasm` the renderer
 /// of the figures (`figure/1`) in a page, the SVG of the native renderer byte for byte.
+#[cfg(feature = "browser")]
 pub fn write_runtime(dir: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     for (name, bytes) in [
@@ -911,6 +937,7 @@ pub fn write_runtime(dir: &Path) -> anyhow::Result<()> {
 }
 
 /// Writes a case which passes into `out/cases/<cid>` (see the module).
+#[cfg(feature = "browser")]
 fn export_case(
     runtime: &Runtime,
     compiled: &CompiledModel,
@@ -1169,7 +1196,7 @@ pub struct TestsuiteArgs {
     pub export: Option<PathBuf>,
     /// The model code: `model.wasm` on `engine.wasm`, or the C target on the native engine
     /// (a build with the feature `native`).
-    #[arg(long, value_enum, default_value_t = ModelCode::Wasm)]
+    #[arg(long, value_enum, default_value_t = ModelCode::C)]
     pub model_code: ModelCode,
     /// The cases the C target refuses (`--model-code c`), which `--write-baseline` writes
     /// with it instead of the baseline.
@@ -1257,18 +1284,14 @@ pub fn run(args: &TestsuiteArgs) -> anyhow::Result<bool> {
     } else {
         CaseModel::Flattened
     };
+    anyhow::ensure!(
+        args.model_code != ModelCode::Wasm || cfg!(feature = "browser"),
+        "Wasm parity requires the browser feature"
+    );
     if args.model_code == ModelCode::C {
-        anyhow::ensure!(
-            cfg!(feature = "native"),
-            "--model-code c requires a build with --features native"
-        );
         anyhow::ensure!(
             args.export.is_none(),
             "--export is of model.wasm, not of --model-code c"
-        );
-        anyhow::ensure!(
-            args.jacobian == JacobianArg::Auto && !args.no_optimize,
-            "--model-code c compiles with the analytic Jacobian and the optimizer"
         );
     }
     let dirs = case_dirs(&args.cases_dir, selection.as_deref(), args.comp)?;
@@ -1299,6 +1322,7 @@ pub fn run(args: &TestsuiteArgs) -> anyhow::Result<bool> {
         check_commits(&dirs, &refusals.suite_commit)?;
         Some(refusals)
     };
+    #[cfg(feature = "browser")]
     let runtime = match args.model_code {
         ModelCode::Wasm => Some(Runtime::embedded()?),
         ModelCode::C => None,
@@ -1315,19 +1339,24 @@ pub fn run(args: &TestsuiteArgs) -> anyhow::Result<bool> {
         optimize: !args.no_optimize,
         ..CompileOptions::default()
     };
+    #[cfg(feature = "browser")]
     if let Some(out) = &args.export {
         write_runtime(out)?;
     }
     let results: Vec<CaseResult> = pool.install(|| {
         dirs.par_iter()
-            .map(|dir| match &runtime {
-                Some(runtime) => {
-                    run_case_exported(runtime, dir, &options, args.export.as_deref(), model)
+            .map(|dir| {
+                #[cfg(feature = "browser")]
+                if let Some(runtime) = &runtime {
+                    return run_case_exported(
+                        runtime,
+                        dir,
+                        &options,
+                        args.export.as_deref(),
+                        model,
+                    );
                 }
-                #[cfg(feature = "native")]
-                None => run_case_c_of(dir, model),
-                #[cfg(not(feature = "native"))]
-                None => unreachable!("--model-code c is refused without the feature native"),
+                guarded(dir, |cid| run_c(dir, cid, model, &options))
             })
             .collect()
     });

@@ -3,7 +3,7 @@
 // models.
 //
 // `SBMLSIM_CORE_CLI` is the command line to use; without it the tests build it with
-// `cargo build --release -p sbmlsim-cli` (which needs `WASI_SDK_PATH`, see the README) and use
+// `cargo build --release -p sbmlsim-cli --features browser` (which needs `WASI_SDK_PATH`, see the README) and use
 // `target/release/sbmlsim-core`. `SBMLSIM_CORE_RUNTIME` is a directory with `engine.wasm`,
 // `mathlib.wasm` and `compiler.wasm`; without it the tests write those of the command line
 // into a temporary one.
@@ -29,7 +29,7 @@ export function cli() {
   if (process.env.SBMLSIM_CORE_CLI) {
     cliPath = process.env.SBMLSIM_CORE_CLI;
   } else {
-    execFileSync("cargo", ["build", "--release", "--quiet", "-p", "sbmlsim-cli"], {
+    execFileSync("cargo", ["build", "--release", "--quiet", "-p", "sbmlsim-cli", "--features", "browser"], {
       cwd: ROOT,
       stdio: ["ignore", "inherit", "inherit"],
     });
@@ -94,7 +94,7 @@ export function compileSbml(sbml, name = "model") {
   const dir = tempDir(`sbmlsim-core-${name}-`);
   const file = path.join(dir, "model.xml");
   writeFileSync(file, sbml);
-  runCli(["compile", file, "-o", dir]);
+  runCli(["compile", "--browser", file, "-o", dir]);
   return dir;
 }
 
@@ -196,7 +196,7 @@ export function panelBundle() {
   const dir = tempDir("sbmlsim-core-panel-bundle-");
   cpSync(path.join(ROOT, "js", "test", "fixtures", "panel-bundle"), dir, { recursive: true });
   const model = path.join(dir, "models", PANEL_MODEL);
-  runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+  runCli(["compile", "--browser", path.join(model, "model.xml"), "-o", model]);
   panelBundlePath = path.join(dir, "bundle.json");
   return panelBundlePath;
 }
@@ -217,7 +217,7 @@ export function lobuleBundle() {
   const dir = tempDir("sbmlsim-core-lobule-bundle-");
   cpSync(path.join(ROOT, "js", "test", "fixtures", "lobule-bundle"), dir, { recursive: true });
   const model = path.join(dir, "models", LOBULE_MODEL);
-  runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+  runCli(["compile", "--browser", path.join(model, "model.xml"), "-o", model]);
   lobuleBundlePath = path.join(dir, "bundle.json");
   return lobuleBundlePath;
 }
@@ -236,7 +236,7 @@ export function protocolsBundle() {
   const dir = tempDir("sbmlsim-core-protocols-bundle-");
   cpSync(path.join(ROOT, "js", "test", "fixtures", "protocols-bundle"), dir, { recursive: true });
   const model = path.join(dir, "models", LOBULE_MODEL);
-  runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+  runCli(["compile", "--browser", path.join(model, "model.xml"), "-o", model]);
   protocolsBundlePath = path.join(dir, "bundle.json");
   return protocolsBundlePath;
 }
@@ -255,7 +255,7 @@ export function eventsBundle() {
   const dir = tempDir("sbmlsim-core-events-bundle-");
   cpSync(path.join(ROOT, "js", "test", "fixtures", "events-bundle"), dir, { recursive: true });
   const model = path.join(dir, "models", "events_toy");
-  runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+  runCli(["compile", "--browser", path.join(model, "model.xml"), "-o", model]);
   eventsBundlePath = path.join(dir, "bundle.json");
   return eventsBundlePath;
 }
@@ -274,7 +274,7 @@ export function equilibriumBundle() {
   const dir = tempDir("sbmlsim-core-equilibrium-bundle-");
   cpSync(path.join(ROOT, "js", "test", "fixtures", "equilibrium-bundle"), dir, { recursive: true });
   const model = path.join(dir, "models", "toy");
-  runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+  runCli(["compile", "--browser", path.join(model, "model.xml"), "-o", model]);
   equilibriumBundlePath = path.join(dir, "bundle.json");
   return equilibriumBundlePath;
 }
@@ -296,7 +296,7 @@ export function populationBundle() {
   const bundle = JSON.parse(readFileSync(path.join(dir, "bundle.json"), "utf8"));
   for (const entry of Object.values(bundle.models)) {
     const model = path.join(dir, entry.compiled);
-    runCli(["compile", path.join(model, "model.xml"), "-o", model]);
+    runCli(["compile", "--browser", path.join(model, "model.xml"), "-o", model]);
   }
   populationBundlePath = path.join(dir, "bundle.json");
   return populationBundlePath;

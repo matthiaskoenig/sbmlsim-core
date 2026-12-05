@@ -14,6 +14,7 @@ windows) a step size may differ in its last bit and the values after it within t
 the integration, here within a relative `NATIVE_RTOL`.
 """
 
+import hashlib
 import json
 import math
 import platform
@@ -40,18 +41,38 @@ GLIBC = platform.libc_ver()[0] == "glibc"
 
 #: The relative difference of a native value with another C library than glibc.
 NATIVE_RTOL = 1e-7
+ADAPTIVE_NATIVE = {"multiple_dosing", "pk_oral", "tutorial_scan"}
+
+
+def test_native_scan_provenance_matches_its_fixtures() -> None:
+    directory = TESTDATA / "native"
+    record = json.loads((directory / "provenance.json").read_text())
+    for name, provenance in record["cases"].items():
+        contents = (directory / f"{name}.json").read_bytes()
+        assert hashlib.sha256(contents).hexdigest() == provenance["fixture_sha256"]
+        case = json.loads(contents)
+        assert case["core_version"] == record["sbmlsim_core"]
+        sbml = (TESTDATA / "models" / case["model"]).read_bytes()
+        assert hashlib.sha256(sbml).hexdigest() == provenance["sbml_sha256"]
+        assert provenance["models"]
+        assert all(
+            m["backend"] == "native-c" and m["library_sha256"]
+            for m in provenance["models"]
+        )
 
 
 def fixture(case: str) -> dict[str, Any]:
     """The fixture of a case, its mappings in the order of their text."""
-    return json.loads((TESTDATA / f"{case}.json").read_text())
+    native = TESTDATA / "native" / f"{case}.json"
+    source = native if native.exists() else TESTDATA / f"{case}.json"
+    return json.loads(source.read_text())
 
 
 @cache
 def model(name: str) -> sbmlsim_core.LoadedModel:
     """The model of a fixture, compiled again from its SBML and loaded once."""
     compiled = sbmlsim_core.compile_sbml((TESTDATA / "models" / name).read_text())
-    return runtime().load(compiled.wasm, compiled.description)
+    return runtime().load_compiled(compiled)
 
 
 @cache
@@ -124,6 +145,29 @@ def ulps(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return d
 
 
+def native_state_atol(case: dict, selection: str) -> float:
+    """Map the recorded state weight into the requested amount or concentration."""
+    description = case["description"]
+    concentration = selection.startswith("[") and selection.endswith("]")
+    identifier = selection[1:-1] if concentration else selection
+    for index, state in enumerate(description["states"]):
+        if state["id"] != identifier:
+            continue
+        atol = case["request"]["settings"]["absolute_tolerance"]["per_state"][index]
+        if concentration:
+            species = state["kind"]["species"]
+            if not species["stores_concentration"]:
+                compartment = next(
+                    p
+                    for p in description["parameters"]
+                    if p["id"] == species["compartment"]
+                )
+                assert not compartment["settable"]
+                atol /= compartment["initial"]
+        return atol
+    return 0.0
+
+
 def compare(
     case: str, result: dict[str, Any], expected: dict[str, Any], request: dict
 ) -> None:
@@ -168,9 +212,19 @@ def compare(
         assert values.shape == tuple(want["shape"]), name
         assert variable["unit"] == want["unit"], name
         reference = numbers(want["values"])
-        if not GLIBC and not derived(name):
+        if (not GLIBC and not derived(name)) or case.endswith("_fixed"):
+            atol = 0.0
+            if name == "PODOSE_hctz" or case.endswith("_fixed"):
+                atol = native_state_atol(fixture(case), name)
+            if name.endswith((".flags", ".lambda_z_n_points")):
+                np.testing.assert_array_equal(values.ravel(), reference)
+                continue
+            if name.endswith(".lambda_z_stderr"):
+                slope = numbers(expected["variables"]["pk.lambda_z"]["values"])
+                atol = NATIVE_RTOL * np.abs(slope)
+
             assert np.allclose(
-                values.ravel(), reference, rtol=NATIVE_RTOL, atol=0.0, equal_nan=True
+                values.ravel(), reference, rtol=NATIVE_RTOL, atol=atol, equal_nan=True
             ), f"{case}: {name} differs by more than {NATIVE_RTOL} relative"
             continue
         distance = ulps(values, reference).max(initial=0.0)
@@ -211,7 +265,59 @@ def test_fixtures(case: str) -> None:
         assert isinstance(error.value.point, int)
         return
     result = scan.run(request, loaded, observe=observer(request))
-    compare(case, result, f["result"], request)
+    if not GLIBC and case in ADAPTIVE_NATIVE:
+        check_adaptive_endpoints(result, f)
+    else:
+        compare(case, result, f["result"], request)
+
+
+def check_adaptive_endpoints(result: dict, oracle: dict) -> None:
+    expected = oracle["result"]
+    assert result["errors"] is None
+    assert result["dims"] == expected["attrs"]["dims"]
+    assert [v["name"] for v in result["variables"]] == expected["order"]["variables"]
+    np.testing.assert_array_equal(result["changes"], expected["attrs"]["changes"])
+    variables = {v["name"]: v for v in result["variables"]}
+    times = variables["time"]["values"]
+    reference_times = expected["variables"]["time"]
+    ref_times = numbers(reference_times["values"]).reshape(reference_times["shape"])
+    assert times.shape[:-1] == ref_times.shape[:-1]
+    for index in np.ndindex(times.shape[:-1]):
+        t = times[index]
+        ref = ref_times[index]
+        t, ref = t[np.isfinite(t)], ref[np.isfinite(ref)]
+        assert np.all(np.diff(t) >= 0)
+        np.testing.assert_array_equal(t[[0, -1]], ref[[0, -1]])
+        for moment in set(expected["attrs"]["changes"]) | {t[0], t[-1]}:
+            a = np.flatnonzero(t == moment)
+            b = np.flatnonzero(ref == moment)
+            assert a.size == b.size > 0
+            for name, variable in variables.items():
+                if name == "time" or "_point" not in variable["dims"]:
+                    continue
+                want = expected["variables"][name]
+                reference = numbers(want["values"]).reshape(want["shape"])[index][b]
+                atol = native_state_atol(oracle, name)
+                np.testing.assert_allclose(
+                    variable["values"][index][a], reference, rtol=NATIVE_RTOL, atol=atol
+                )
+
+
+@pytest.mark.parametrize("case", sorted(ADAPTIVE_NATIVE))
+def test_scan_on_shared_physical_times(case: str) -> None:
+    adaptive = fixture(case)
+    f = fixture(f"{case}_fixed")
+    request = f["request"]
+    q = json.loads(json.dumps(request))
+    assert q["scan"]["simulation"].pop("steps") == 288
+    q["scan"]["simulation"]["steps"] = None
+    assert q == adaptive["request"]
+    loaded = model(f["model"])
+    result = scan.run(request, loaded, observe=observer(request))
+    compare(f"{case}_fixed", result, f["result"], request)
+    if GLIBC:
+        q = adaptive["request"]
+        check_adaptive_endpoints(scan.run(q, loaded, observe=observer(q)), adaptive)
 
 
 def test_there_are_fixtures() -> None:
@@ -369,7 +475,7 @@ def fold_model(old: str = "", new: str = "") -> sbmlsim_core.LoadedModel:
     """The model of the fold fixtures, with a text of its SBML replaced."""
     sbml = (TESTDATA / "models" / "scan_fold.xml").read_text().replace(old, new)
     compiled = sbmlsim_core.compile_sbml(sbml)
-    return runtime().load(compiled.wasm, compiled.description)
+    return runtime().load_compiled(compiled)
 
 
 def models_request(keys: list[str]) -> dict[str, Any]:

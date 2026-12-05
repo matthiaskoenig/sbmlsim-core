@@ -76,12 +76,14 @@ def loaded(runtime: sbmlsim_core.Runtime, sbml: str) -> sbmlsim_core.LoadedModel
     return runtime.load_compiled(compiled)
 
 
-def test_direct_and_portable_loads_agree(runtime):
+def test_native_compiled_and_source_loads_agree(runtime):
     compiled = sbmlsim_core.compile_sbml(
         (ROOT / "crates/host/tests/decay.xml").read_text()
     )
     direct = runtime.load_compiled(compiled)
-    portable = runtime.load(compiled.wasm, compiled.description)
+    portable = runtime.load_sbml(
+        (ROOT / "crates/host/tests/decay.xml").read_text(), parameter_jacobian=True
+    )
     del compiled
     assert direct.description == portable.description
     assert direct.initial_values() == portable.initial_values()
@@ -129,8 +131,8 @@ import sbmlsim_core
 
 runtime = sbmlsim_core.Runtime(cache_dir=Path(sys.argv[1]))
 compiled = sbmlsim_core.compile_sbml(Path(sys.argv[2]).read_text(encoding="utf-8"))
-model = runtime.load(compiled.wasm, compiled.description)
-print(json.dumps([str(runtime.cache_dir), model.initial_values()]))
+model = runtime.load_compiled(compiled)
+print(json.dumps([str(runtime.cache_dir), model.initial_values(), model.native_c_provenance["library_path"]]))
 """
     command = [
         sys.executable,
@@ -141,9 +143,12 @@ print(json.dumps([str(runtime.cache_dir), model.initial_values()]))
     ]
     first = subprocess.check_output(command, text=True, timeout=60)
     assert cache.is_dir()
-    assert any((cache / "modules").rglob("*"))
+    library = Path(json.loads(first)[2])
+    assert library.is_file() and library.parent == cache
+    stamp = library.stat().st_mtime_ns
     second = subprocess.check_output(command, text=True, timeout=60)
     assert json.loads(first) == json.loads(second)
+    assert library.stat().st_mtime_ns == stamp
     assert Path(json.loads(first)[0]).samefile(cache)
 
 
@@ -281,7 +286,7 @@ def test_delay_feedback_initial_values_and_replay(runtime):
 </apply></math></rateRule></listOfRules></model></sbml>"""
     compiled = sbmlsim_core.compile_sbml(sbml)
     assert compiled.description["n_delays"] > 0
-    model = runtime.load(compiled.wasm, compiled.description)
+    model = runtime.load_compiled(compiled)
     assert model.initial_values()["x"] == 1.0
     instance = model.instance()
     req = request(end=3.0, steps=2, relative_tolerance=1e-9)
@@ -335,11 +340,11 @@ def test_the_errors_of_a_simulation_share_a_base():
     assert issubclass(sbmlsim_core.SimulationError, sbmlsim_core.SbmlsimCoreError)
 
 
-def test_load_refuses_a_description_of_another_contract(runtime):
+def test_portable_load_refuses_wasm_even_with_a_supplied_description(runtime):
     compiled = sbmlsim_core.compile_sbml(
         (ROOT / "crates/host/tests/decay.xml").read_text(encoding="utf-8")
     )
-    with pytest.raises(sbmlsim_core.SbmlsimCoreError, match="contract"):
+    with pytest.raises(sbmlsim_core.LoadError, match="native model code"):
         runtime.load(compiled.wasm, compiled.description | {"contract": "model/1"})
 
 

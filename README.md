@@ -131,12 +131,12 @@ uv build --wheel --python 3.14 --out-dir dist              # the wheel, as the j
 import sbmlsim_core
 
 compiled = sbmlsim_core.compile_sbml(sbml_text)  # optimize=True, jacobian="auto"
-compiled.wasm  # the bytes of model.wasm
+compiled.wasm  # explicit browser export; pair with compiled.wasm_description
 compiled.description  # the dict of model.json (model/2)
 
 # engine.wasm and mathlib.wasm, compiled once per runtime: share it
 runtime = sbmlsim_core.Runtime(max_memory_bytes=None, timeout_ms=30_000)
-model = runtime.load(compiled.wasm, compiled.description)  # compiled once, shared
+model = runtime.load_compiled(compiled)  # compiled once, shared
 model.initial_values()  # selection id -> value as loaded
 instance = model.instance()  # one per thread
 out = instance.simulate(request)  # request: a dict of simulation/1
@@ -170,7 +170,7 @@ request["settings"]["absolute_tolerance"] = {"per_state": [1e-12] * n_states}
 
 `sbmlsim_core.sensitivity` is the global sensitivity analysis of sbmlsim: the designs of Saltelli (on the Sobol' sequence of scipy), the extended FAST and Morris on the unit cube and the estimators of their indices with bootstrap intervals, the ones of SALib, every element of an output in one pass; a seed gives the same points and intervals on every platform and in wasm ([Sensitivity analysis](docs/sensitivity.md)).
 
-The Wasmtime host and worker pool apply a 30-second execution deadline by default. Set `Runtime(timeout_ms=0)` in Python, `Runtime::with_execution_timeout(None)` in Rust, or `deadlineMs: 0` on a JavaScript pool to disable it for trusted workloads. A timed-out instance is discarded. JavaScript pool memory, queue, model and input budgets are configurable; see [JavaScript](docs/javascript.md). Engine metadata, including entity/selection lookups and finite-difference coloring/workspace, is retained across simulations. Delayed events are bounded independently of the integrator settings (65,536 pending executions and 1,048,576 retained assignment values by default); exceeding that policy returns an integration error with flag `-1005`.
+The Wasmtime host and worker pool apply a 30-second execution deadline by default. Set a positive `Runtime(timeout_ms=...)` deadline for native Python execution. Use `Runtime::with_execution_timeout(None)` in Rust, or `deadlineMs: 0` on a JavaScript pool to disable it for trusted workloads. A timed-out instance is discarded. JavaScript pool memory, queue, model and input budgets are configurable; see [JavaScript](docs/javascript.md). Engine metadata, including entity/selection lookups and finite-difference coloring/workspace, is retained across simulations. Delayed events are bounded independently of the integrator settings (65,536 pending executions and 1,048,576 retained assignment values by default); exceeding that policy returns an integration error with flag `-1005`.
 
 Errors derive from `SbmlsimCoreError`: `CompileError`, `LoadError` (a runtime which cannot start, a model which does not match its description, an instance or a pool which cannot be made) and `SimulationError` with `RequestError`, `IntegrationError` (`flag`, `time`), `UnsupportedError` and `InternalError`. A point of a batch which failed is a `PointError` (`kind`, `message`, `flag`, `time`) in its position of the result, so one failing request does not fail the batch.
 

@@ -10,8 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use sbmlsim_abi::{ModelDescription, SimulationRequest};
-use sbmlsim_host::Runtime;
+use sbmlsim_abi::SimulationRequest;
+use sbmlsim_host::{ModuleCache, NativeCRuntime};
 use serde_json::{Value, json};
 
 /// The model directory of the decay model.
@@ -30,15 +30,17 @@ fn run(args: &[&OsStr]) -> Output {
 /// The data of the fit: the time and `y` of the model at `k = 0.3`.
 fn data() -> (Vec<f64>, Vec<f64>) {
     let dir = model_dir();
-    let desc: ModelDescription =
-        serde_json::from_slice(&fs::read(dir.join("model.json")).unwrap()).unwrap();
-    let wasm = fs::read(dir.join("model.wasm")).unwrap();
     let mut request: SimulationRequest =
         serde_json::from_slice(&fs::read(dir.join("request.json")).unwrap()).unwrap();
     request.preinit = vec![("k".to_string(), 0.3)];
-    let mut instance = Runtime::embedded()
+    let mut instance = NativeCRuntime::new(None, ModuleCache::Default)
         .unwrap()
-        .instantiate(&wasm, &desc)
+        .load_sbml(
+            &std::fs::read_to_string(dir.with_file_name("decay.xml")).unwrap(),
+            &[],
+        )
+        .unwrap()
+        .instantiate_native()
         .unwrap();
     let table = instance.simulate(&request).unwrap();
     let columns = table.columns.len();
@@ -94,7 +96,7 @@ fn fit_writes_the_answer_of_the_fit() {
 
     let out = run(&[
         OsStr::new("fit"),
-        model_dir().as_os_str(),
+        model_dir().with_file_name("decay.xml").as_os_str(),
         request.as_os_str(),
         OsStr::new("--output"),
         answer_path.as_os_str(),
@@ -133,7 +135,7 @@ fn the_answer_of_a_fit_goes_to_stdout_without_an_output() {
 
     let out = run(&[
         OsStr::new("fit"),
-        model_dir().as_os_str(),
+        model_dir().with_file_name("decay.xml").as_os_str(),
         request.as_os_str(),
     ]);
 
@@ -158,7 +160,7 @@ fn a_fit_of_another_contract_is_reported() {
 
     let out = run(&[
         OsStr::new("fit"),
-        model_dir().as_os_str(),
+        model_dir().with_file_name("decay.xml").as_os_str(),
         request.as_os_str(),
     ]);
 

@@ -17,7 +17,7 @@ const GOLDEN = path.join(ROOT, "testdata", "golden");
 /** The golden model compiled by the command line. */
 function goldenModel() {
   const dir = tempDir("sbmlsim-core-golden-");
-  runCli(["compile", path.join(GOLDEN, "model.xml"), "-o", dir]);
+  runCli(["compile", "--browser", path.join(GOLDEN, "model.xml"), "-o", dir]);
   return { dir, ...readModel(dir) };
 }
 
@@ -28,7 +28,7 @@ test("the golden description and request in the loader", async () => {
   const instance = await runtime.instantiate(wasm, json);
   const requestPath = path.join(GOLDEN, "request.json");
   const req = readFileSync(requestPath, "utf8");
-  const expected = runCli(["simulate", dir, requestPath]).toString();
+  const expected = runCli(["simulate", "--browser", dir, requestPath]).toString();
   assert.equal(toCsv(instance.simulate(req)), expected);
   // without a seed: the seed 1 of the golden request
   const unseeded = JSON.parse(req);
@@ -62,7 +62,7 @@ test("GMRES matches wasmtime bitwise and reports iterative counters", async () =
     request.settings.jacobian = jacobian;
     const requestPath = path.join(dir, "gmres.json");
     writeFileSync(requestPath, JSON.stringify(request));
-    const expected = runCli(["simulate", dir, requestPath]).toString();
+    const expected = runCli(["simulate", "--browser", dir, requestPath]).toString();
     assert.equal(toCsv(instance.simulate(request)), expected);
     const stats = instance.stats();
     for (const name of ["linear_iterations", "jacobian_vector_evals", "preconditioner_evals", "preconditioner_solves"]) {

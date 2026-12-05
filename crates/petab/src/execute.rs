@@ -18,7 +18,9 @@ use sbmlsim_fit::{
 #[cfg(feature = "native")]
 use sbmlsim_fit::{Fit, Problem};
 #[cfg(feature = "native")]
-use sbmlsim_host::{LoadedModel, Runtime};
+use sbmlsim_host::LoadedModel;
+#[cfg(feature = "wasm-runtime")]
+use sbmlsim_host::Runtime;
 use sbmlsim_sbml::math::{Node, Op};
 #[cfg(feature = "native")]
 use std::sync::{Mutex, PoisonError};
@@ -60,8 +62,9 @@ impl Executor {
     ///
     /// A model which does not compile and an engine which cannot be loaded.
     pub fn new(plan: Plan) -> Result<Executor, PetabError> {
-        let runtime = Runtime::embedded().map_err(|err| PetabError::Engine(err.to_string()))?;
-        Executor::with_runtime(plan, &runtime)
+        let runtime = sbmlsim_host::NativeCRuntime::new(None, sbmlsim_host::ModuleCache::Default)
+            .map_err(|err| PetabError::Engine(err.to_string()))?;
+        Executor::with_native_c_runtime(plan, &runtime)
     }
 
     /// Compiles the models of a plan and loads them into a runtime.
@@ -69,6 +72,7 @@ impl Executor {
     /// # Errors
     ///
     /// As [`Executor::new`].
+    #[cfg(feature = "wasm-runtime")]
     pub fn with_runtime(plan: Plan, runtime: &Runtime) -> Result<Executor, PetabError> {
         Self::with_loader(plan, |plan, k| {
             let compiled = plan.compile(k)?;

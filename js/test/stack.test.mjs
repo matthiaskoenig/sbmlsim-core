@@ -88,5 +88,5 @@ test("a function of 19,001 locals simulates in a worker with a stack of 1 MB", a
   assert.equal(toCsv(result), toCsv(main));
   const requestFile = path.join(tempDir("sbmlsim-core-request-"), "request.json");
   writeFileSync(requestFile, JSON.stringify(req));
-  assert.equal(toCsv(main), runCli(["simulate", dir, requestFile]).toString());
+  assert.equal(toCsv(main), runCli(["simulate", "--browser", dir, requestFile]).toString());
 });

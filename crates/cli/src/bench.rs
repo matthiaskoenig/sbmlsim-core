@@ -1,24 +1,6 @@
-//! The benchmark of the command line: `sbmlsim-core bench <models.toml> [--json FILE]
-//! [--host wasmtime|native]`.
-//!
-//! `--host native` measures the native engine instead of `engine.wasm` in wasmtime:
-//! `sbmlsim-engine` compiled for the machine, with the model in wasmtime
-//! (`Runtime::instantiate_native`); its results are not bitwise those of `engine.wasm` (the C
-//! library of the host in the step sizes of CVODE).
-//!
-//! Every model of the benchmark file (`bench/models.toml`, prepared with
-//! `scripts/prepare_model.py --bench`) is compiled (the median of `--compile-reps` compilations
-//! of its SBML into `model.wasm`), instantiated in the wasmtime host (the median of as many
-//! instantiations: the compilation of `model.wasm` by wasmtime, the instances and the load of
-//! the description; `engine.wasm` and `mathlib.wasm` are compiled once) and simulated in every
-//! configuration of the linear solver (dense, KLU, GMRES) and the Jacobian (analytic, difference
-//! quotient), with the output of uniform times and, for a model with `steps = true`, of the
-//! steps of the integrator. A measurement of a configuration is the median of `--reps` timed
-//! simulations after `--warmups` untimed ones, each the wall time of `Instance::simulate` (the
-//! request to JSON, the simulation in the engine and the copy of the result); the
-//! configurations take turns within a round, and the time of a configuration is the median of
-//! its medians over `--rounds` rounds. The counters of the integrator are the ones of the last
-//! simulation of a configuration, and every timed simulation must give the bits of the first.
+//! Native model benchmark. Each SBML model is translated to C and compiled in a fresh
+//! directory. The native Rust engine reuses the loaded model while timing requests.
+//! A configuration records per-round medians after warmups and checks bitwise repeatability.
 //!
 //! The absolute tolerance of a model is scaled per state as roadrunner scales it, from the
 //! file `<sbml>.atol.json` next to the prepared SBML (the tolerance of every state of
@@ -39,10 +21,8 @@ use sbmlsim_abi::{
     IntegratorSettings, JacobianChoice, LinearSolver, ModelDescription, Output,
     SIMULATION_CONTRACT, SimulationRequest, SimulationStats, Tolerance,
 };
-use sbmlsim_compiler::CompileOptions;
-#[cfg(feature = "native")]
-use sbmlsim_host::NativeInstance;
-use sbmlsim_host::{Instance, Runtime};
+use sbmlsim_engine::{Engine, ModelFns};
+
 use serde::{Deserialize, Serialize};
 
 /// The arguments of `bench`.
@@ -77,38 +57,9 @@ pub struct BenchArgs {
     /// Write the models and the requests for the JavaScript hosts into this directory.
     #[arg(long)]
     pub export: Option<PathBuf>,
-    /// The engine: `wasmtime` (`engine.wasm`) or `native` (the engine compiled for the machine,
-    /// the model in wasmtime).
-    #[arg(long, default_value = "wasmtime")]
+    /// Native Rust integration with native C model functions.
+    #[arg(long, default_value = "native")]
     pub host: String,
-}
-
-/// A loaded model of the engine of `--host`.
-enum Loaded {
-    Wasm(Box<Instance>),
-    #[cfg(feature = "native")]
-    Native(Box<NativeInstance>),
-}
-
-impl Loaded {
-    fn simulate(
-        &mut self,
-        req: &SimulationRequest,
-    ) -> anyhow::Result<sbmlsim_abi::SimulationResult> {
-        Ok(match self {
-            Loaded::Wasm(i) => i.simulate(req)?,
-            #[cfg(feature = "native")]
-            Loaded::Native(i) => i.simulate(req)?,
-        })
-    }
-
-    fn stats(&mut self) -> anyhow::Result<SimulationStats> {
-        Ok(match self {
-            Loaded::Wasm(i) => i.stats()?,
-            #[cfg(feature = "native")]
-            Loaded::Native(i) => i.stats(),
-        })
-    }
 }
 
 /// A model of the benchmark file.
@@ -208,19 +159,18 @@ struct ModelResult {
     jacobian_entries: usize,
     events: usize,
     roots: u32,
-    /// The size of `model.wasm` and of `model.json`.
-    wasm_bytes: usize,
+    /// Size of the native shared library in bytes.
+    library_bytes: u64,
     json_bytes: usize,
     /// Whether the absolute tolerance is the vector of roadrunner (else the scalar).
     atol_per_state: bool,
     /// The median compilation of the SBML, seconds.
     compile_s: f64,
-    /// The median instantiation in wasmtime (compile `model.wasm`, instances, load), seconds.
+    /// Median time to construct an engine using the loaded native model, seconds.
     instantiate_s: f64,
     /// The median of the calls of the right hand side through the host
-    /// (`Runtime::model_functions`, the copies of the host included: an upper bound of one
-    /// call inside the engine), seconds.
-    rhs_call_s: f64,
+    /// through the loaded native model callback, in seconds.
+    rhs_call_s: Option<f64>,
     configs: Vec<ConfigResult>,
 }
 
@@ -407,7 +357,7 @@ fn bits(values: &[f64]) -> Vec<u64> {
 /// One round of a configuration: the median of the timed simulations, the rows, whether they
 /// repeat bitwise and the counters.
 fn measure(
-    instance: &mut Loaded,
+    instance: &mut Engine,
     req: &SimulationRequest,
     warmups: usize,
     reps: usize,
@@ -430,7 +380,24 @@ fn measure(
             Some(f) => bitwise &= *f == b,
         }
     }
-    Ok((median(&times), n_rows, bitwise, instance.stats()?))
+    Ok((median(&times), n_rows, bitwise, instance.stats()))
+}
+
+/// Initialize the full native callback buffers, including generated formula constants.
+fn initial_rhs_inputs(
+    model: &dyn ModelFns,
+    desc: &ModelDescription,
+) -> anyhow::Result<(Vec<f64>, Vec<f64>)> {
+    let mut y = vec![0.0; desc.states.len()];
+    let mut p = vec![0.0; desc.parameters.len() + desc.n_constants as usize];
+    let fixed = vec![0; desc.parameters.len() + y.len()];
+    model.defaults(&mut p, &mut y);
+    model.check_error()?;
+    model.init(0.0, &mut p, &mut y, &fixed);
+    model.check_error()?;
+    model.assign(0.0, &mut y, &mut p);
+    model.check_error()?;
+    Ok((y, p))
 }
 
 /// Runs the benchmark; `Ok(true)` when every simulation repeated bitwise.
@@ -444,26 +411,12 @@ pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
         .transpose()?;
     let solvers = checked_list("--solvers", &args.solvers, &SOLVERS)?;
     let jacobians = checked_list("--jacobians", &args.jacobians, &["analytic", "difference"])?;
-    let host: &'static str = match args.host.as_str() {
-        "wasmtime" => "wasmtime",
-        "native" => {
-            #[cfg(not(feature = "native"))]
-            bail!("--host native requires a build with --features native");
-            #[cfg(feature = "native")]
-            {
-                "native"
-            }
-        }
-        other => bail!("--host: unknown value {other} (wasmtime or native)"),
-    };
-    let runtime = Runtime::embedded()?;
-    let load = |wasm: &[u8], desc: &ModelDescription| -> anyhow::Result<Loaded> {
-        Ok(match host {
-            #[cfg(feature = "native")]
-            "native" => Loaded::Native(Box::new(runtime.instantiate_native(wasm, desc)?)),
-            _ => Loaded::Wasm(Box::new(runtime.instantiate(wasm, desc)?)),
-        })
-    };
+    anyhow::ensure!(args.host == "native", "bench requires --host native");
+    anyhow::ensure!(
+        args.export.is_none() || cfg!(feature = "browser"),
+        "--export requires the browser feature"
+    );
+    let host = "native-c";
     let mut results = Vec::new();
     let mut manifest = Manifest {
         rounds: args.rounds,
@@ -482,35 +435,45 @@ pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
                 args.models.display()
             )
         })?;
-        let options = CompileOptions::default();
-        let compiled = sbmlsim_compiler::compile(&sbml, &options)
-            .with_context(|| format!("cannot compile {name}"))?;
-        let compile_s = time_median(args.compile_reps, || {
-            sbmlsim_compiler::compile(&sbml, &options)?;
-            Ok(())
-        })?;
-        let desc = compiled.description.clone();
+        let compile = || -> anyhow::Result<_> {
+            let source = sbmlsim_c::generate(&sbml)?;
+            let tmp = tempfile::tempdir()?;
+            let mut opts = sbmlsim_c::BuildOptions::from_env()?;
+            opts.cache_dir = tmp.path().to_owned();
+            let library = sbmlsim_c::Library::build_with(&source.code, &opts)?;
+            let bytes = fs::metadata(library.path())?.len();
+            let model = sbmlsim_c::CModel::new(library, &source.description)?;
+            Ok((tmp, model, source.description, bytes))
+        };
+        let (_directory, native, desc, library_bytes) =
+            compile().with_context(|| format!("cannot compile {name}"))?;
+        let compile_s = time_median(args.compile_reps, || compile().map(drop))?;
+        let load = || Engine::new(Box::new(native.clone()), desc.clone());
         let instantiate_s = time_median(args.compile_reps, || {
-            load(&compiled.wasm, &desc)?;
+            load()?;
             Ok(())
         })?;
         let json = crate::testsuite::description_json(&desc)?;
         let (atol, atol_per_state) = absolute_tolerance(model, &desc)?;
         // the right hand side at the initial state of the description
-        let rhs_call_s = {
-            let mut functions = runtime.model_functions(&compiled.wasm, &desc)?;
-            let y: Vec<f64> = desc.states.iter().map(|s| s.initial).collect();
-            let p: Vec<f64> = desc.parameters.iter().map(|s| s.initial).collect();
+        let rhs_call_s = if desc.n_delays != 0 {
+            // A standalone callback has no initialized integration history.
+            None
+        } else {
+            let (y, p) = initial_rhs_inputs(&native, &desc)?;
+            let mut output = vec![0.0; y.len()];
             let calls = 2000;
             let mut samples = Vec::new();
             for _ in 0..5 {
                 let start = Instant::now();
                 for _ in 0..calls {
-                    functions.rhs(0.0, &y, &p)?;
+                    native.rhs(0.0, &y, &p, &mut output);
+                    std::hint::black_box(&output);
                 }
                 samples.push(start.elapsed().as_secs_f64() / calls as f64);
             }
-            median(&samples)
+            native.check_error()?;
+            Some(median(&samples))
         };
         let mut configs = Vec::new();
         let outputs: &[&'static str] = if model.steps {
@@ -541,8 +504,12 @@ pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
             let model_dir = dir.join(name);
             fs::create_dir_all(&model_dir)
                 .with_context(|| format!("cannot create {}", model_dir.display()))?;
-            fs::write(model_dir.join("model.wasm"), &compiled.wasm)?;
-            fs::write(model_dir.join("model.json"), &json)?;
+            let browser = sbmlsim_compiler::compile(&sbml, &Default::default())?;
+            fs::write(model_dir.join("model.wasm"), &browser.wasm)?;
+            fs::write(
+                model_dir.join("model.json"),
+                crate::testsuite::description_json(&browser.description)?,
+            )?;
             let mut entries = Vec::new();
             for (config, req) in configs.iter().zip(&requests) {
                 let file = format!("{}.json", config.name());
@@ -558,7 +525,7 @@ pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
                 configs: entries,
             });
         }
-        let mut instance = load(&compiled.wasm, &desc)?;
+        let mut instance = load()?;
         let mut rounds: Vec<Vec<f64>> = vec![Vec::new(); configs.len()];
         let mut last = vec![(0usize, true, SimulationStats::default()); configs.len()];
         for round in 0..args.rounds.max(1) {
@@ -603,7 +570,7 @@ pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
             jacobian_entries: desc.jacobian.pattern().nnz(),
             events: desc.events.len(),
             roots: desc.n_roots,
-            wasm_bytes: compiled.wasm.len(),
+            library_bytes,
             json_bytes: json.len(),
             atol_per_state,
             compile_s,

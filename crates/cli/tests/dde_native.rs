@@ -1,5 +1,6 @@
 //! Native simulation of the delay models in the prepared semantic test suite.
 #![cfg(feature = "native")]
+#![cfg(feature = "browser")]
 
 use sbmlsim_cli::testsuite::{CaseSettings, Table, case_request, compare};
 use sbmlsim_compiler::{CompileOptions, compile};

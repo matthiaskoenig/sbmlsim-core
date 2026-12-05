@@ -21,7 +21,7 @@ import sbmlsim_core
 from sbmlsim_core import scan
 
 compiled = sbmlsim_core.compile_sbml(sbml)
-model = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+model = sbmlsim_core.Runtime().load_compiled(compiled)
 
 request = {
     "contract": "scan/1",

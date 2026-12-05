@@ -27,6 +27,6 @@ thiserror.workspace = true
 regex = "1"
 # the WebAssembly model, which the tests compare the native one with
 sbmlsim-compiler = { path = "../compiler" }
-sbmlsim-host = { path = "../host" }
+sbmlsim-host = { path = "../host", default-features = false, features = ["wasm-runtime"] }
 serde_json.workspace = true
 tempfile = "3"

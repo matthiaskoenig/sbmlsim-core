@@ -185,14 +185,12 @@ def _text(document: Mapping[str, Any] | str) -> str:
     return request_text(document)
 
 
-def _inputs_for(
-    models: Mapping[str, ModelOf], runtime: Runtime | None
-) -> Mapping[str, ModelOf]:
-    """Supply native descriptions for raw SBML when planning with a C runtime."""
-    if runtime is None or runtime.backend != "native-c":
-        return models
+def _inputs_for(models: Mapping[str, ModelOf]) -> Mapping[str, ModelOf]:
+    """Reuse the native description when multiple planners read the same raw source."""
     return {
-        key: (value, runtime.load_sbml(value)) if isinstance(value, str) else value
+        key: (value, sbmlsim_core.compile_sbml(value, parameter_jacobian=False))
+        if isinstance(value, str)
+        else value
         for key, value in models.items()
     }
 
@@ -228,9 +226,7 @@ def build(
     `FitProblemError` for a document which cannot be planned.
     """
     options = None if fit is None else json.dumps(_texts(dict(fit)), allow_nan=False)
-    built = fitproblem_build(
-        _text(document), dict(_inputs_for(models, runtime)), options
-    )
+    built = fitproblem_build(_text(document), dict(models), options)
     for name in ("cost", "evaluation"):
         planned = built[name]
         if planned is not None:
@@ -316,7 +312,7 @@ def plans(
     ends at, none for a group which simulates to the end of its plan.
     """
     planned: list[dict[str, Any]] = json.loads(
-        fitproblem_plans(_text(document), dict(_inputs_for(models, runtime)))
+        fitproblem_plans(_text(document), dict(models))
     )
     return planned
 
@@ -540,7 +536,7 @@ def analyses(
     asked for, shaped as sbmlsim 0.57's `to_dict()` and tables: an infinity is the float, a
     `NaN` of a table `None`. Raises `FitProblemError` for what the analyses refuse.
     """
-    models = _inputs_for(models, runtime)
+    models = _inputs_for(models)
     cost, evaluation = _loaded_of(document, models, runtime, _needs_evaluation(request))
     answer = fitproblem_analyses(
         _text(document),
@@ -781,7 +777,7 @@ def document_problem(
     refused.
     """
     runtime = runtime or Runtime()
-    models = _inputs_for(models, runtime)
+    models = _inputs_for(models)
     built = build(document, models)
     cost = loaded_models(built["cost"], runtime)
     planned = built["evaluation"]
