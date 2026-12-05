@@ -170,7 +170,7 @@ struct ModelResult {
     instantiate_s: f64,
     /// The median of the calls of the right hand side through the host
     /// through the loaded native model callback, in seconds.
-    rhs_call_s: f64,
+    rhs_call_s: Option<f64>,
     configs: Vec<ConfigResult>,
 }
 
@@ -383,6 +383,23 @@ fn measure(
     Ok((median(&times), n_rows, bitwise, instance.stats()))
 }
 
+/// Initialize the full native callback buffers, including generated formula constants.
+fn initial_rhs_inputs(
+    model: &dyn ModelFns,
+    desc: &ModelDescription,
+) -> anyhow::Result<(Vec<f64>, Vec<f64>)> {
+    let mut y = vec![0.0; desc.states.len()];
+    let mut p = vec![0.0; desc.parameters.len() + desc.n_constants as usize];
+    let fixed = vec![0; desc.parameters.len() + y.len()];
+    model.defaults(&mut p, &mut y);
+    model.check_error()?;
+    model.init(0.0, &mut p, &mut y, &fixed);
+    model.check_error()?;
+    model.assign(0.0, &mut y, &mut p);
+    model.check_error()?;
+    Ok((y, p))
+}
+
 /// Runs the benchmark; `Ok(true)` when every simulation repeated bitwise.
 pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
     let models = read_models(&args.models)?;
@@ -439,10 +456,12 @@ pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
         let json = crate::testsuite::description_json(&desc)?;
         let (atol, atol_per_state) = absolute_tolerance(model, &desc)?;
         // the right hand side at the initial state of the description
-        let rhs_call_s = {
-            let mut output = vec![0.0; desc.states.len()];
-            let y: Vec<f64> = desc.states.iter().map(|s| s.initial).collect();
-            let p: Vec<f64> = desc.parameters.iter().map(|s| s.initial).collect();
+        let rhs_call_s = if desc.n_delays != 0 {
+            // A standalone callback has no initialized integration history.
+            None
+        } else {
+            let (y, p) = initial_rhs_inputs(&native, &desc)?;
+            let mut output = vec![0.0; y.len()];
             let calls = 2000;
             let mut samples = Vec::new();
             for _ in 0..5 {
@@ -453,7 +472,8 @@ pub fn run(args: &BenchArgs) -> anyhow::Result<bool> {
                 }
                 samples.push(start.elapsed().as_secs_f64() / calls as f64);
             }
-            median(&samples)
+            native.check_error()?;
+            Some(median(&samples))
         };
         let mut configs = Vec::new();
         let outputs: &[&'static str] = if model.steps {
