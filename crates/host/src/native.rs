@@ -1,16 +1,12 @@
-//! The native engine: `sbmlsim-engine` compiled for the machine of the host (with the CVODE and
-//! KLU of the C compiler of the host) instead of `engine.wasm`, which runs a compiled model whose
-//! `model.wasm` (and `mathlib.wasm`) wasmtime compiles to native code.
+//! The native engine runs host-compiled Rust and SUNDIALS. A model loaded by
+//! [`crate::Runtime`] uses Wasmtime for its model functions and math library.
+//! Calls copy states and results across the Wasmtime store. Parameters remain
+//! resident during scoped solver calls and synchronize after parameter changes.
+//! A model loaded by [`crate::NativeCRuntime`] uses native function pointers
+//! and the host math library, with direct access to the caller's state vectors.
 //!
-//! It is the configuration `native` of the benchmark: the integrator as fast as Rust and C make
-//! it on the machine, with the same model code as the other hosts. Calls copy the state into
-//! model memory and the results back. Parameters remain resident during explicitly scoped
-//! solver calls, with synchronization after mutable model calls or direct parameter changes.
-//!
-//! Its results are not bitwise those of `engine.wasm`: the C solvers call the `pow` and `sqrt`
-//! of the C library of the host (`SUNRpowerR` in the step size of CVODE), `engine.wasm` those of
-//! wasi-libc, so the step sizes and with them the results differ in the last bits (within the
-//! tolerances of the integration). The math of the model is `mathlib.wasm` in both.
+//! The native solver uses the host math library for operations such as CVODE's
+//! step-size calculation. Its accepted steps can differ from `engine.wasm`.
 //!
 //! With the feature `native` it is the engine of every call of a caller which has it, the
 //! python bindings among them: the batch and the fit simulate on it, and
@@ -39,8 +35,7 @@ use crate::{MAX_MEMORY_BYTES, MemoryLimit, Runtime, linker_without_wasi, wasm_ad
 /// [`crate::LoadedModel::instantiate_native`]).
 pub struct NativeInstance {
     engine: sbmlsim_engine::Engine,
-    inner: Rc<RefCell<Inner>>,
-    execution: crate::Execution,
+    store: StoreHandle,
     /// The loaded model this instance is of, which a prepared request is checked against.
     identity: Arc<()>,
     /// The plan of every prepared request this instance resolved, see
@@ -55,7 +50,8 @@ struct CachedPrepared {
     plan: sbmlsim_engine::PreparedRequest,
 }
 
-// SAFETY: an instance owns its whole graph. The two handles of the `Rc` are the field `inner`
+// SAFETY: an instance owns its solver. The C backend shares only immutable model code.
+// For the Wasmtime backend the two handles of the `Rc` are the one inside `store`
 // and the one of the `WasmModel` which `engine` owns as its `ModelFns`; `instantiate_native`
 // creates both and hands out neither, and nothing clones the `Rc` afterwards, so every handle
 // of the count moves with the instance and no two threads ever touch the count at once. What
@@ -69,7 +65,7 @@ unsafe impl Send for NativeInstance {}
 impl NativeInstance {
     /// Simulates the model; the result does not depend on the simulations before.
     pub fn simulate(&mut self, req: &SimulationRequest) -> Result<SimulationResult, EngineError> {
-        self.execution.begin(&mut self.inner.borrow_mut().store);
+        self.store.begin();
         self.engine.simulate(req)
     }
 
@@ -84,7 +80,7 @@ impl NativeInstance {
         values: &[f64],
     ) -> Result<SimulationResult, EngineError> {
         let plan = self.plan_of(prepared)?;
-        self.execution.begin(&mut self.inner.borrow_mut().store);
+        self.store.begin();
         self.engine.simulate_prepared(&plan, values)
     }
 
@@ -100,7 +96,7 @@ impl NativeInstance {
     /// If the engine cannot initialize the model, e.g. a DAE whose initial conditions do not
     /// converge.
     pub fn initial_selections(&mut self) -> Result<Vec<f64>, EngineError> {
-        self.execution.begin(&mut self.inner.borrow_mut().store);
+        self.store.begin();
         self.engine.initial_values()
     }
 
@@ -187,13 +183,15 @@ impl crate::LoadedModel {
 fn native_instance(loaded: &crate::LoadedModel) -> anyhow::Result<NativeInstance> {
     let desc = loaded.description();
     let max_memory = loaded.max_memory();
-    let execution = loaded.execution();
-    let NativeModel { model, store } = native_model(
-        loaded.wasmtime_engine(),
-        loaded.mathlib(),
-        loaded.model_module(),
-        loaded,
-    )?;
+    let NativeModel { model, store } = match &loaded.code {
+        crate::ModelCode::C(code) => NativeModel::of_c(code),
+        crate::ModelCode::Wasm(code) => native_model(
+            &code.engine,
+            &code.mathlib_module,
+            &code.model_module,
+            loaded,
+        )?,
+    };
     // an instance of `engine.wasm` is bounded by the memory of its guest, which bounds its
     // result with it; the native engine allocates its result in the memory of the host, so the
     // limit of the instance is given to it as the values a result may hold
@@ -202,37 +200,64 @@ fn native_instance(loaded: &crate::LoadedModel) -> anyhow::Result<NativeInstance
         .with_max_output_values(max_memory / size_of::<f64>());
     Ok(NativeInstance {
         engine,
-        inner: store.0,
+        store,
         identity: loaded.identity().clone(),
         prepared: BTreeMap::new(),
-        execution: execution.clone(),
     })
 }
 
-/// The functions of a model in a store of their own, behind [`ModelFns`], and the handle of
-/// that store, which its owner keeps to set the deadline of its calls.
+/// Callable model functions and the resources kept alive by their owner.
 pub(crate) struct NativeModel {
     pub model: Box<dyn ModelFns + Send>,
     pub store: StoreHandle,
 }
 
-/// The store of a [`NativeModel`], which its model shares.
-pub(crate) struct StoreHandle(Rc<RefCell<Inner>>);
+/// Per-instance backend resources, including the deadline for Wasmtime calls.
+pub(crate) struct StoreHandle(StoreKind);
+
+enum StoreKind {
+    Wasm(Rc<RefCell<Inner>>, crate::Execution),
+    // Keep private library files alive until the instance or stepper releases its model.
+    C {
+        _cache: Option<Arc<tempfile::TempDir>>,
+    },
+}
+
+impl NativeModel {
+    pub(crate) fn of_c(code: &crate::native_c::CompiledC) -> Self {
+        Self {
+            model: Box::new(code.model.clone()),
+            store: StoreHandle(StoreKind::C {
+                _cache: code.private_cache.clone(),
+            }),
+        }
+    }
+}
 
 impl StoreHandle {
-    /// Sets the deadline of the calls into the model which follow, see [`crate::Execution`].
-    pub fn begin(&self, execution: &crate::Execution) {
-        execution.begin(&mut self.0.borrow_mut().store);
+    pub fn begin(&self) {
+        if let StoreKind::Wasm(inner, execution) = &self.0 {
+            execution.begin(&mut inner.borrow_mut().store);
+        }
     }
 
-    /// The bytes of the linear memories of the store: the one the model shares with the
-    /// engine and the one of mathlib.
     pub fn memory_bytes(&self) -> usize {
-        let inner = self.0.borrow();
+        let StoreKind::Wasm(inner, _) = &self.0 else {
+            return 0;
+        };
+        let inner = inner.borrow();
         inner.memory.data_size(&inner.store)
             + inner
                 .mathlib_memory
                 .map_or(0, |memory| memory.data_size(&inner.store))
+    }
+
+    #[cfg(test)]
+    fn inner(&self) -> std::cell::Ref<'_, Inner> {
+        let StoreKind::Wasm(inner, _) = &self.0 else {
+            panic!("expected Wasmtime store")
+        };
+        inner.borrow()
     }
 }
 
@@ -251,7 +276,8 @@ pub(crate) fn native_model(
 ) -> anyhow::Result<NativeModel> {
     let desc = loaded.description();
     let max_memory = loaded.max_memory();
-    let execution = loaded.execution();
+    let code = loaded.wasm_code()?;
+    let execution = &code.execution;
     let mut store = Store::new(
         wasmtime_engine,
         MemoryLimit {
@@ -316,7 +342,7 @@ pub(crate) fn native_model(
     // under a tight memory limit remains usable through scalar readout.
     let row_bytes = 8 * (1 + desc.states.len() + desc.selections.len());
     let batch_capacity =
-        if loaded.capabilities.batch_readout && selections_batch.is_some() && desc.n_delays == 0 {
+        if code.capabilities.batch_readout && selections_batch.is_some() && desc.n_delays == 0 {
             ((memory.data_size(&store) - layout.end) / row_bytes).min(32)
         } else {
             0
@@ -361,7 +387,7 @@ pub(crate) fn native_model(
             functions,
             layout,
             desc.events.len(),
-            loaded.capabilities.independent_roots,
+            code.capabilities.independent_roots,
         ))
     } else {
         Box::new(WasmModel::<false>::new(
@@ -369,12 +395,12 @@ pub(crate) fn native_model(
             functions,
             layout,
             desc.events.len(),
-            loaded.capabilities.independent_roots,
+            code.capabilities.independent_roots,
         ))
     };
     Ok(NativeModel {
         model,
-        store: StoreHandle(inner),
+        store: StoreHandle(StoreKind::Wasm(inner, execution.clone())),
     })
 }
 
@@ -917,18 +943,19 @@ mod tests {
             local_errors: false,
             root_guard: None,
         };
-        let before = instance.inner.borrow().parameter_copies;
+        let before = instance.store.inner().parameter_copies;
         instance.simulate(&request).unwrap();
-        let copies = instance.inner.borrow().parameter_copies - before;
+        let copies = instance.store.inner().parameter_copies - before;
         assert!(copies as u64 * 2 < instance.stats().rhs_evals);
 
         // A batch entered inside an existing solver scope must preserve the
         // parameter buffer already installed by the preceding scalar call.
         let loaded = runtime.load(&model.wasm, &model.description).unwrap();
+        let code = loaded.wasm_code().unwrap();
         let bridge = native_model(
-            loaded.wasmtime_engine(),
-            loaded.mathlib(),
-            loaded.model_module(),
+            &code.engine,
+            &code.mathlib_module,
+            &code.model_module,
             &loaded,
         )
         .unwrap();
@@ -940,7 +967,7 @@ mod tests {
         bridge
             .model
             .selections(1.0, &[2.0], &p, &mask, &mut out[..mask.len()]);
-        let before = bridge.store.0.borrow().parameter_copies;
+        let before = bridge.store.inner().parameter_copies;
         bridge
             .model
             .selections_batch(&[1.0, 2.0], &[2.0, 3.0], &p, &mask, &mut out);
@@ -948,7 +975,7 @@ mod tests {
             .model
             .selections(2.0, &[3.0], &p, &mask, &mut out[..mask.len()]);
         bridge.model.check_error().unwrap();
-        assert_eq!(before, bridge.store.0.borrow().parameter_copies);
+        assert_eq!(before, bridge.store.inner().parameter_copies);
         bridge.model.end_parameters();
 
         request.output = abi::Output::Uniform { steps: 128 };
@@ -972,7 +999,7 @@ mod tests {
                 .all(|(a, b)| a.to_bits() == b.to_bits())
         );
         assert_eq!(instance.stats(), scalar.stats());
-        assert!(instance.inner.borrow().parameter_scopes.is_empty());
+        assert!(instance.store.inner().parameter_scopes.is_empty());
         let end_value = |result: &SimulationResult| *result.values.last().unwrap();
         assert!((end_value(&first) - (-5.0f64).exp()).abs() < 1e-9);
 

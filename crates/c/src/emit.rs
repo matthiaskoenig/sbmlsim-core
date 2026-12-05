@@ -69,13 +69,27 @@ pub fn generate(sbml: &str) -> Result<CSource, CError> {
 /// behind them again), with the accumulator state `X__exchange`. A species the transform
 /// refuses is a [`CError::Model`].
 pub fn generate_with(sbml: &str, driven: &[String]) -> Result<CSource, CError> {
-    generate_model(&model_of(sbml, driven)?)
+    let doc = sbmlsim_sbml::read(sbml).map_err(|e| CError::Model(e.to_string()))?;
+    generate_document(&doc, driven)
+}
+
+/// Generate native C from an already parsed document, including edits made by
+/// callers such as PEtab before lowering it to the model representation.
+pub fn generate_document(
+    document: &sbmlsim_sbml::Document,
+    driven: &[String],
+) -> Result<CSource, CError> {
+    generate_model(&document_model(document, driven)?)
 }
 
 /// The model representation of the SBML document `sbml` with the species `driven` driven.
 pub(crate) fn model_of(sbml: &str, driven: &[String]) -> Result<Model, CError> {
     let doc = sbmlsim_sbml::read(sbml).map_err(|e| CError::Model(e.to_string()))?;
-    let model = sbmlsim_ir::build(&doc).map_err(|e| CError::Model(e.to_string()))?;
+    document_model(&doc, driven)
+}
+
+fn document_model(doc: &sbmlsim_sbml::Document, driven: &[String]) -> Result<Model, CError> {
+    let model = sbmlsim_ir::build(doc).map_err(|e| CError::Model(e.to_string()))?;
     sbmlsim_ir::driven::apply(model, driven).map_err(|e| CError::Model(e.to_string()))
 }
 

@@ -161,7 +161,17 @@ The pool is the one the [Python](python.md) bindings run `simulate_many` and `ba
 
 ## Without WebAssembly
 
-`NativeInstance` is the same engine compiled for the machine instead of to wasm, the host the [benchmarks](benchmarks.md) call `native` and the one the python wheel runs. It answers the same requests; the model is still the `model.wasm` wasmtime runs, so results can differ from `engine.wasm` in the last bits (see [Python](python.md#the-engine-of-the-wheel)). The [C target](#the-c-target) runs without WebAssembly at all.
+With the `native` feature, `NativeCRuntime` loads SBML as a native shared library for the Rust engine and host SUNDIALS solvers. Its loaded models support prepared requests, worker pools, fitting and steppers. The model exposes the generated C source hash, loaded library hash, compiler and flags through `native_c_provenance()`.
+
+```rust
+use sbmlsim_host::{ModuleCache, NativeCRuntime};
+
+let runtime = NativeCRuntime::new(None, ModuleCache::Default)?;
+let model = runtime.load_sbml(&std::fs::read_to_string("model.xml")?, &[])?;
+let result = model.instantiate_native()?.simulate(&request)?;
+```
+
+The optional memory bound limits the number of output values. Use a parent process to enforce a wall-clock deadline for native C execution. The existing `Runtime::load` path uses Wasmtime for model functions in both host-native and WebAssembly solver configurations.
 
 ## The C target
 

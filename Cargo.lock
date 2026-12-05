@@ -2760,8 +2760,10 @@ version = "0.69.4"
 dependencies = [
  "anyhow",
  "sbmlsim-abi",
+ "sbmlsim-c",
  "sbmlsim-compiler",
  "sbmlsim-engine",
+ "sbmlsim-sbml",
  "serde",
  "serde_json",
  "sha2",

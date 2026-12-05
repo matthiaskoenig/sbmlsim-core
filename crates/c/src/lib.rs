@@ -61,7 +61,9 @@ mod sparse;
 
 pub use build::{BuildOptions, FLAGS, Library};
 pub use cuda::{CudaSource, generate_cuda, generate_cuda_model};
-pub use emit::{CSource, MAX_NESTING, generate, generate_model, generate_with, symbol_prefix};
+pub use emit::{
+    CSource, MAX_NESTING, generate, generate_document, generate_model, generate_with, symbol_prefix,
+};
 pub use model::CModel;
 pub use qfunction::{
     CONTROL, CONTROL_DONE, CONTROL_FAILED, CONTROL_H, CONTROL_T, COUNTS, INPUTS, OUTPUTS, Points,
