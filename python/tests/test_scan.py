@@ -145,6 +145,29 @@ def ulps(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return d
 
 
+def native_state_atol(case: dict, selection: str) -> float:
+    """Map the recorded state weight into the requested amount or concentration."""
+    description = case["description"]
+    concentration = selection.startswith("[") and selection.endswith("]")
+    identifier = selection[1:-1] if concentration else selection
+    for index, state in enumerate(description["states"]):
+        if state["id"] != identifier:
+            continue
+        atol = case["request"]["settings"]["absolute_tolerance"]["per_state"][index]
+        if concentration:
+            species = state["kind"]["species"]
+            if not species["stores_concentration"]:
+                compartment = next(
+                    p
+                    for p in description["parameters"]
+                    if p["id"] == species["compartment"]
+                )
+                assert not compartment["settable"]
+                atol /= compartment["initial"]
+        return atol
+    return 0.0
+
+
 def compare(
     case: str, result: dict[str, Any], expected: dict[str, Any], request: dict
 ) -> None:
@@ -191,14 +214,9 @@ def compare(
         reference = numbers(want["values"])
         if (not GLIBC and not derived(name)) or case.endswith("_fixed"):
             atol = 0.0
-            if name == "PODOSE_hctz":
-                states = [
-                    state["id"] for state in fixture(case)["description"]["states"]
-                ]
-                atol = request["settings"]["absolute_tolerance"]["per_state"][
-                    states.index(name)
-                ]
-            if name.endswith((".flags", ".lambda_z_n_points")) or name == "time":
+            if name == "PODOSE_hctz" or case.endswith("_fixed"):
+                atol = native_state_atol(fixture(case), name)
+            if name.endswith((".flags", ".lambda_z_n_points")):
                 np.testing.assert_array_equal(values.ravel(), reference)
                 continue
             if name.endswith(".lambda_z_stderr"):
@@ -279,12 +297,7 @@ def check_adaptive_endpoints(result: dict, oracle: dict) -> None:
                     continue
                 want = expected["variables"][name]
                 reference = numbers(want["values"]).reshape(want["shape"])[index][b]
-                atol = 0.0
-                if name == "PODOSE_hctz":
-                    states = [state["id"] for state in oracle["description"]["states"]]
-                    atol = oracle["request"]["settings"]["absolute_tolerance"][
-                        "per_state"
-                    ][states.index(name)]
+                atol = native_state_atol(oracle, name)
                 np.testing.assert_allclose(
                     variable["values"][index][a], reference, rtol=NATIVE_RTOL, atol=atol
                 )
