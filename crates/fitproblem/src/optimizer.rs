@@ -412,7 +412,9 @@ fn least_squares_of(
     };
     // a given `None` is scipy's own step, which sbmlsim leaves alone, and which the engine
     // takes for a relative step of zero (`sqrt(eps) * sign(x) * max(1, |x|)`)
-    let diff_step = match arguments.take("diff_step") {
+    let step_arg = arguments.take("diff_step");
+    let automatic = step_arg.is_none();
+    let diff_step = match step_arg {
         None => default_diff_step(rtol),
         Some(Value::Null) => 0.0,
         Some(value) => value.as_f64().ok_or_else(|| {
@@ -445,7 +447,8 @@ fn least_squares_of(
         cost_tolerance: Some(ftol),
         max_evaluations: Some(max_nfev),
         x_scale,
-        diff_step: Some(diff_step),
+        diff_step: (!automatic).then_some(diff_step),
+        automatic_diff_step: automatic.then_some(diff_step),
         ..Settings::default()
     })
 }
@@ -547,13 +550,15 @@ mod tests {
     #[test]
     fn the_least_squares_of_sbmlsim_take_the_defaults_of_its_tolerance() {
         let settings = least_squares(&Map::new(), 3, 1e-6).unwrap();
-        assert_eq!(settings.diff_step, Some(1e-3));
+        assert_eq!(settings.diff_step, None);
+        assert_eq!(settings.automatic_diff_step, Some(1e-3));
         assert_eq!(settings.cost_tolerance, Some(1e-6));
         assert_eq!(settings.step_tolerance, Some(1e-6));
         assert_eq!(settings.gradient_tolerance, Some(1e-6));
         assert_eq!(settings.max_evaluations, Some(300));
         let tight = least_squares(&Map::new(), 3, 1e-12).unwrap();
         assert_eq!(tight.cost_tolerance, Some(1e-8));
+        assert_eq!(tight.automatic_diff_step, Some(1e-6));
         let given = least_squares(
             &arguments(json!({"x_scale": "jac", "diff_step": 0.01, "ftol": 1e-4, "xtol": null})),
             3,
@@ -562,9 +567,11 @@ mod tests {
         .unwrap();
         assert_eq!(given.x_scale, XScale::Jacobian);
         assert_eq!(given.diff_step, Some(0.01));
+        assert_eq!(given.automatic_diff_step, None);
         // a given `None` is scipy's own step
         let scipy = least_squares(&arguments(json!({"diff_step": null})), 3, 1e-6).unwrap();
         assert_eq!(scipy.diff_step, Some(0.0));
+        assert_eq!(scipy.automatic_diff_step, None);
         assert_eq!(given.cost_tolerance, Some(1e-4));
         assert_eq!(given.step_tolerance, Some(0.0));
     }
@@ -603,6 +610,58 @@ mod tests {
     }
 
     #[test]
+    fn fit_arguments_probe_the_expected_log_coordinates_inside_the_bounds() {
+        use sbmlsim_fit::{FitError, Objective, minimize};
+
+        #[derive(Default)]
+        struct Probes(Vec<Vec<f64>>);
+
+        impl Objective for Probes {
+            type Error = FitError;
+
+            fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
+                self.0.extend_from_slice(points);
+                Ok(points.to_vec())
+            }
+
+            fn sensitive(&self) -> bool {
+                false
+            }
+
+            fn jacobian(&mut self, _: &[f64]) -> Result<Vec<f64>, FitError> {
+                unreachable!("finite differences use residuals")
+            }
+        }
+
+        // A log10-coordinate close to zero represents a physical parameter close to one.
+        // The large negative coordinate lies just inside its lower bound.
+        let x = [0.0007, -3.0];
+        let sqrt_eps = f64::EPSILON.sqrt();
+        for (argument, first, second) in [
+            (None, 1e-4, 3e-4),
+            (Some(json!(0.001)), x[0] * 0.001, 3.0 * 0.001),
+            (Some(Value::Null), sqrt_eps, -3.0 * sqrt_eps),
+        ] {
+            let mut args = arguments(json!({"max_nfev": 1, "x_scale": [0.5, 2.0]}));
+            if let Some(value) = argument {
+                args.insert("diff_step".into(), value);
+            }
+            let settings = least_squares(&args, 2, 1e-8).unwrap();
+            let mut probes = Probes::default();
+            minimize(
+                &mut probes,
+                &settings,
+                &x,
+                &[-1.0, -3.00001],
+                &[1.0, 4.0],
+                0,
+            )
+            .unwrap();
+            assert_eq!(probes.0, [x, [x[0] + first, x[1]], [x[0], x[1] + second]]);
+        }
+    }
+
+    #[test]
     fn the_evolution_of_sbmlsim_has_its_population_and_its_polish() {
         let settings = evolution(&arguments(json!({"maxiter": 10})), 3, 1e-6, 7).unwrap();
         let Algorithm::DifferentialEvolution(evolution) = settings.algorithm else {
@@ -613,7 +672,8 @@ mod tests {
         assert_eq!(evolution.cr, Some(0.7));
         assert!(evolution.polish);
         assert_eq!(settings.max_iterations, 10);
-        assert_eq!(settings.diff_step, Some(1e-3));
+        assert_eq!(settings.diff_step, None);
+        assert_eq!(settings.automatic_diff_step, Some(1e-3));
         assert_eq!(settings.cost_tolerance, Some(1e-6));
     }
 }

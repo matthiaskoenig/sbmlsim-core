@@ -131,6 +131,7 @@ pub(crate) struct Config {
     /// The relative step of the forward differences, `None` for the rule of no `diff_step`
     /// with [`crate::DIFF_STEP`], see [`forward_steps`].
     pub diff_step: Option<f64>,
+    pub default_step: f64,
 }
 
 impl Config {
@@ -156,6 +157,16 @@ impl Config {
                 "has the diff_step {step}, and a relative step is finite and not negative"
             )));
         }
+        let default_step = match settings.automatic_diff_step {
+            Some(step) if diff_step.is_some() || !step.is_finite() || step <= 0.0 => {
+                return Err(FitError::Optimizer(
+                    "automatic_diff_step must be positive, finite, and used without diff_step"
+                        .into(),
+                ));
+            }
+            Some(step) => step,
+            None => default_step(diff_step),
+        };
         let tolerance =
             |value: Option<f64>, default: f64, name: &str| match value.unwrap_or(default) {
                 value if value.is_nan() || value < 0.0 => Err(FitError::Optimizer(format!(
@@ -175,6 +186,7 @@ impl Config {
             max_nfev: settings.max_evaluations.unwrap_or(100 * n as u64).max(1),
             max_iterations: settings.max_iterations,
             diff_step,
+            default_step,
         })
     }
 
@@ -450,7 +462,7 @@ impl Trf {
             let steps = forward_steps(
                 &x,
                 config.diff_step,
-                default_step(config.diff_step),
+                config.default_step,
                 &config.lower,
                 &config.upper,
             );
@@ -529,7 +541,7 @@ impl Trf {
         let steps = forward_steps(
             x,
             config.diff_step,
-            default_step(config.diff_step),
+            config.default_step,
             &config.lower,
             &config.upper,
         );
