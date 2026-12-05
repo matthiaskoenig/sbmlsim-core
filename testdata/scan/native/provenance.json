@@ -177,6 +177,108 @@
           ]
         }
       ]
+    },
+    "multiple_dosing_fixed": {
+      "fixture_sha256": "cbce408c982b07522de6f4bd8d688bf3b75ae15577120706ca4e1fbcee64fd38",
+      "sbml_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
+      "models": [
+        {
+          "backend": "native-c",
+          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
+          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+          "compiler_flags": [
+            "-O3",
+            "-march=native",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fPIC",
+            "-shared"
+          ]
+        },
+        {
+          "backend": "native-c",
+          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
+          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+          "compiler_flags": [
+            "-O3",
+            "-march=native",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fPIC",
+            "-shared"
+          ]
+        }
+      ]
+    },
+    "pk_oral_fixed": {
+      "fixture_sha256": "fa45e8e08f6461242f91c2ef2e2e812f963eac20b35729b4668d5ef527c0f737",
+      "sbml_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
+      "models": [
+        {
+          "backend": "native-c",
+          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
+          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+          "compiler_flags": [
+            "-O3",
+            "-march=native",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fPIC",
+            "-shared"
+          ]
+        },
+        {
+          "backend": "native-c",
+          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
+          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+          "compiler_flags": [
+            "-O3",
+            "-march=native",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fPIC",
+            "-shared"
+          ]
+        }
+      ]
+    },
+    "tutorial_scan_fixed": {
+      "fixture_sha256": "8e229a19453071030aa95e4222498599335ef831935e5efa59f625875f7abb92",
+      "sbml_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
+      "models": [
+        {
+          "backend": "native-c",
+          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
+          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+          "compiler_flags": [
+            "-O3",
+            "-march=native",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fPIC",
+            "-shared"
+          ]
+        },
+        {
+          "backend": "native-c",
+          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
+          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+          "compiler_flags": [
+            "-O3",
+            "-march=native",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fPIC",
+            "-shared"
+          ]
+        }
+      ]
     }
   }
 }

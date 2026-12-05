@@ -9,6 +9,7 @@ import hashlib
 import json
 import platform
 import sys
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,6 +20,18 @@ CASES = {
     "failing_point",
     "failing_point_raise",
 }
+ADAPTIVE = {"multiple_dosing", "pk_oral", "tutorial_scan"}
+
+
+def _fixed_case(case):
+    def build():
+        scan, observables = case.build()
+        getattr(scan, "simulation", scan).steps = 288
+        return scan, observables
+
+    return replace(case, name=f"{case.name}_fixed", build=build)
+
+
 OUT = Path(__file__).resolve().parents[1] / "testdata" / "scan" / "native"
 
 
@@ -60,9 +73,9 @@ def main() -> None:
     options.out.mkdir(parents=True, exist_ok=True)
     records = {}
     load = Simulator.load
-    for case in scan_fixtures.cases():
-        if case.name not in CASES:
-            continue
+    cases = [case for case in scan_fixtures.cases() if case.name in CASES]
+    cases += [_fixed_case(case) for case in cases if case.name in ADAPTIVE]
+    for case in cases:
         fixture, sbml, artifacts = _run(scan_fixtures.run_case, load, Simulator, case)
         if not artifacts:
             raise ValueError(f"{case.name} did not load a model")
@@ -73,7 +86,7 @@ def main() -> None:
             "sbml_sha256": hashlib.sha256(sbml.read_bytes()).hexdigest(),
             "models": artifacts,
         }
-    if set(records) != CASES:
+    if set(records) != CASES | {f"{name}_fixed" for name in ADAPTIVE}:
         raise ValueError("The sbmlsim checkout is missing native scan oracle cases")
     provenance = {
         "sbmlsim": sbmlsim.__version__,

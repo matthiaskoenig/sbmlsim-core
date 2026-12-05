@@ -6,3 +6,7 @@ crates/ode/templates/* text eol=lf
 
 # the models and records of the fit fixtures, whose bytes are hashed and compared
 testdata/fit/** -text
+
+# The native scan provenance records the exact source and fixture bytes.
+testdata/scan/models/*.xml text eol=lf
+testdata/scan/native/*.json text eol=lf

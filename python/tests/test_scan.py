@@ -41,6 +41,7 @@ GLIBC = platform.libc_ver()[0] == "glibc"
 
 #: The relative difference of a native value with another C library than glibc.
 NATIVE_RTOL = 1e-7
+ADAPTIVE_NATIVE = {"multiple_dosing", "pk_oral", "tutorial_scan"}
 
 
 def test_native_scan_provenance_matches_its_fixtures() -> None:
@@ -188,9 +189,24 @@ def compare(
         assert values.shape == tuple(want["shape"]), name
         assert variable["unit"] == want["unit"], name
         reference = numbers(want["values"])
-        if not GLIBC and not derived(name):
+        if (not GLIBC and not derived(name)) or case.endswith("_fixed"):
+            atol = 0.0
+            if name == "PODOSE_hctz":
+                states = [
+                    state["id"] for state in fixture(case)["description"]["states"]
+                ]
+                atol = request["settings"]["absolute_tolerance"]["per_state"][
+                    states.index(name)
+                ]
+            if name.endswith((".flags", ".lambda_z_n_points")) or name == "time":
+                np.testing.assert_array_equal(values.ravel(), reference)
+                continue
+            if name.endswith(".lambda_z_stderr"):
+                slope = numbers(expected["variables"]["pk.lambda_z"]["values"])
+                atol = NATIVE_RTOL * np.abs(slope)
+
             assert np.allclose(
-                values.ravel(), reference, rtol=NATIVE_RTOL, atol=0.0, equal_nan=True
+                values.ravel(), reference, rtol=NATIVE_RTOL, atol=atol, equal_nan=True
             ), f"{case}: {name} differs by more than {NATIVE_RTOL} relative"
             continue
         distance = ulps(values, reference).max(initial=0.0)
@@ -231,7 +247,64 @@ def test_fixtures(case: str) -> None:
         assert isinstance(error.value.point, int)
         return
     result = scan.run(request, loaded, observe=observer(request))
-    compare(case, result, f["result"], request)
+    if not GLIBC and case in ADAPTIVE_NATIVE:
+        check_adaptive_endpoints(result, f)
+    else:
+        compare(case, result, f["result"], request)
+
+
+def check_adaptive_endpoints(result: dict, oracle: dict) -> None:
+    expected = oracle["result"]
+    assert result["errors"] is None
+    assert result["dims"] == expected["attrs"]["dims"]
+    assert [v["name"] for v in result["variables"]] == expected["order"]["variables"]
+    np.testing.assert_array_equal(result["changes"], expected["attrs"]["changes"])
+    variables = {v["name"]: v for v in result["variables"]}
+    times = variables["time"]["values"]
+    reference_times = expected["variables"]["time"]
+    ref_times = numbers(reference_times["values"]).reshape(reference_times["shape"])
+    assert times.shape[:-1] == ref_times.shape[:-1]
+    for index in np.ndindex(times.shape[:-1]):
+        t = times[index]
+        ref = ref_times[index]
+        t, ref = t[np.isfinite(t)], ref[np.isfinite(ref)]
+        assert np.all(np.diff(t) >= 0)
+        np.testing.assert_array_equal(t[[0, -1]], ref[[0, -1]])
+        for moment in set(expected["attrs"]["changes"]) | {t[0], t[-1]}:
+            a = np.flatnonzero(t == moment)
+            b = np.flatnonzero(ref == moment)
+            assert a.size == b.size > 0
+            for name, variable in variables.items():
+                if name == "time" or "_point" not in variable["dims"]:
+                    continue
+                want = expected["variables"][name]
+                reference = numbers(want["values"]).reshape(want["shape"])[index][b]
+                atol = 0.0
+                if name == "PODOSE_hctz":
+                    states = [state["id"] for state in oracle["description"]["states"]]
+                    atol = oracle["request"]["settings"]["absolute_tolerance"][
+                        "per_state"
+                    ][states.index(name)]
+                np.testing.assert_allclose(
+                    variable["values"][index][a], reference, rtol=NATIVE_RTOL, atol=atol
+                )
+
+
+@pytest.mark.parametrize("case", sorted(ADAPTIVE_NATIVE))
+def test_scan_on_shared_physical_times(case: str) -> None:
+    adaptive = fixture(case)
+    f = fixture(f"{case}_fixed")
+    request = f["request"]
+    q = json.loads(json.dumps(request))
+    assert q["scan"]["simulation"].pop("steps") == 288
+    q["scan"]["simulation"]["steps"] = None
+    assert q == adaptive["request"]
+    loaded = model(f["model"])
+    result = scan.run(request, loaded, observe=observer(request))
+    compare(f"{case}_fixed", result, f["result"], request)
+    if GLIBC:
+        q = adaptive["request"]
+        check_adaptive_endpoints(scan.run(q, loaded, observe=observer(q)), adaptive)
 
 
 def test_there_are_fixtures() -> None:
