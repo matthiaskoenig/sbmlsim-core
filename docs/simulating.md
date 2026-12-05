@@ -288,7 +288,7 @@ cached per engine and reused across compatible simulations.
 | field | what it holds |
 |---|---|
 | `contract` | `"model/2"` |
-| `compiler` | the compiler and its version, e.g. `"sbmlsim-compiler 0.69.1"` |
+| `compiler` | the compiler and its version, e.g. `"sbmlsim-compiler 0.69.2"` |
 | `id` | the id of the model |
 | `states` | the states, in the order of the state vector (the order of a `per_state` tolerance) |
 | `parameters` | the parameters (with the compartments, the species which are not states and the species references), in the order of the parameter vector |
@@ -307,13 +307,14 @@ cached per engine and reused across compatible simulations.
 | `time_unit` | the time unit of the model as sbmlsim names it, `units["time"]` |
 | `initial_assignments` | the ids of the parameters, compartments and species references whose value as loaded an initial assignment computes, omitted when there is none |
 | `time_dependent` | `true` when a math of the model reads the time or a delay, or an event has a delay, omitted otherwise |
+| `autonomous` | `true` when the compiler proves that rates and selections are independent of time and history. Omitted when unproven, including in older descriptions. |
 
 An entity of `states` and `parameters` is `{"id", "kind", "initial", "settable"}`: its SBML id; its kind, `"compartment"`, `"parameter"`, `"species_reference"` or `{"species": {"compartment", "has_only_substance_units", "stores_concentration"}}`; its initial value as loaded (a value which is not finite is the string `"NaN"`, `"inf"` or `"-inf"`, since JSON has no such numbers); and whether a change or the pre-initialization may set it (the target of an assignment rule and the unknown of an algebraic rule may not, and the refusal names the rule which determines the entity).
 
 ```json
 {
   "contract": "model/2",
-  "compiler": "sbmlsim-compiler 0.69.1",
+  "compiler": "sbmlsim-compiler 0.69.2",
   "id": "toy",
   "states": [
     { "id": "A", "kind": { "species": { "compartment": "c", "has_only_substance_units": false, "stores_concentration": false } }, "initial": 20.0, "settable": true }
@@ -326,7 +327,8 @@ An entity of `states` and `parameters` is `{"id", "kind", "initial", "settable"}
   "n_discontinuity_roots": 0,
   "n_constants": 0,
   "units": { "time": "second", "c": "", "A": "", "[A]": "" },
-  "time_unit": "second"
+  "time_unit": "second",
+  "autonomous": true
 }
 ```
 
