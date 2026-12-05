@@ -3,18 +3,11 @@
 
 /// The allocator of the extension module on every target but macOS.
 ///
-/// A simulation allocates inside the linear memory of the engine, which no allocator of the host
-/// sees, so it is not the simulation this is for. The compiler of a model and Cranelift do
-/// allocate on their hot path, which is visible from outside the process: glibc without its
-/// thread cache (`GLIBC_TUNABLES=glibc.malloc.tcache_count=0`) costs 16 percent of the
-/// compilation of the flat machine perfusion model (919 states), 7 percent of a PBPK model and
-/// 2 percent of a `Runtime`, and nothing of a simulation or a batch. mimalloc takes 21.0 percent
-/// off that compilation, 17.2 percent off a PBPK model, 7.5 percent off the `load` of the large
-/// one and 4.7 percent off a `Runtime`, and lowers the peak resident set size of such a process
-/// by 23.0 percent (the arenas of Cranelift and of the compiler, which it reuses better than
-/// glibc does); a simulation and a batch are unchanged either way. The wheel keeps its tag and
-/// its floor (`manylinux_2_28_x86_64`, no symbol above `GLIBC_2.28`) and grows by 54 kB.
-/// `bench/RESULTS.md` ("CPU features, the instruction set and the allocator") has the numbers.
+/// Historical Wasmtime-host compile and memory measurements for the allocator are in
+/// `bench/RESULTS.md` ("CPU features, the instruction set and the allocator").
+/// The Python native-C path has different allocations. The dependency selects mimalloc v2:
+/// the bundled v3.3.2 loses its main heap when the thread which first imported this extension
+/// exits (microsoft/mimalloc#1287). A later Rayon worker faults in `_mi_subproc`.
 ///
 /// It is set here and not in a crate which is also an rlib, so that it takes the choice away
 /// from no rust caller: a rust program links `sbmlsim-host` and `sbmlsim-compiler` instead.

@@ -71,4 +71,6 @@ serde_path_to_error = "0.1.20"
 # other's heaps. The macOS wheel therefore links none, and the gate is on the dependency and not
 # only on the `#[global_allocator]`, so its C sources are not compiled there at all.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-mimalloc = "0.1"
+# The v3.3.2 bundled by 0.1.52 tears down its main heap if the importing thread exits
+# (microsoft/mimalloc#1287). The supported v2 allocator survives this lifecycle.
+mimalloc = { version = "0.1", features = ["v2"] }

@@ -1,10 +1,10 @@
 """The allocator the extension module links, which is not the same on every platform."""
 
 import importlib.machinery
+import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-
-import sbmlsim_core
 
 #: a message of mimalloc's own C sources, which a release build keeps although it strips the
 #: symbols. Not the bare name: the extension embeds `THIRD_PARTY.md` as `THIRD_PARTY`, which
@@ -30,6 +30,8 @@ def test_the_macos_wheel_carries_no_fixed_slot_allocator() -> None:
     fails to prove it, so the macOS half rests on `__allocator__`, which is exact, and the byte
     search is what makes the other platforms assert anything at all.
     """
+    import sbmlsim_core
+
     linked = sys.platform != "darwin"
     assert sbmlsim_core.__allocator__ == ("mimalloc" if linked else "system")
 
@@ -44,3 +46,36 @@ def test_the_macos_wheel_carries_no_fixed_slot_allocator() -> None:
     assert (MIMALLOC in extensions[0].read_bytes()) is linked, (
         f"{extensions[0].name} and __allocator__ disagree about mimalloc"
     )
+
+
+def test_native_workers_outlive_the_first_import_thread() -> None:
+    """A fresh interpreter loads the extension on a disposable worker, as a server can."""
+    subprocess.run(
+        [sys.executable, "-X", "faulthandler", __file__], check=True, timeout=90
+    )
+
+
+if __name__ == "__main__":
+    # No module which imports numpy or the extension may be loaded before this worker.
+    with ThreadPoolExecutor(max_workers=1) as importer:
+        core = importer.submit(__import__, "sbmlsim_core").result()
+
+    import numpy as np
+    from sbmlsim_core import petab, scan
+    from test_petab import files
+    from test_scan import fixture, model, same_result
+
+    def simulate_and_fit():
+        case = fixture("scan_2d_values")
+        result = scan.run(case["request"], model(case["model"]), threads=2)
+        problem = petab.Problem.from_files(
+            files(), "problem.yaml", runtime=core.Runtime()
+        )
+        return result, problem.fit({"max_iterations": 100}, threads=2)["x"]
+
+    first, optimum = simulate_and_fit()
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        second, repeated = worker.submit(simulate_and_fit).result()
+    same_result(first, second)
+    np.testing.assert_array_equal(optimum, repeated)
+    np.testing.assert_allclose(optimum, [0.3], rtol=1e-5)
