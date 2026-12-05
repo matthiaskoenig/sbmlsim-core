@@ -177,14 +177,14 @@ def model() -> tuple[sbmlsim_core.LoadedModel, dict[str, Any]]:
             " `uv run scripts/prepare_model.py --bench bench/sbmlsim.toml`"
         )
     compiled = sbmlsim_core.compile_sbml(SBML.read_text(encoding="utf-8"))
-    loaded = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    loaded = sbmlsim_core.Runtime().load_compiled(compiled)
     return loaded, compiled.description
 
 
 def _init(sbml: str, requests: list[dict[str, Any]], varying: list[str]) -> None:
     """Loads the model, an instance and the conditions in a worker of the pool."""
     compiled = sbmlsim_core.compile_sbml(sbml)
-    loaded = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    loaded = sbmlsim_core.Runtime().load_compiled(compiled)
     _WORKER["instance"] = loaded.instance()
     _WORKER["requests"] = requests
     _WORKER["varying"] = varying

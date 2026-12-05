@@ -11,7 +11,7 @@ import sbmlsim_core
 from sbmlsim_core import scan
 
 compiled = sbmlsim_core.compile_sbml(sbml)
-model = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+model = sbmlsim_core.Runtime().load_compiled(compiled)
 result = scan.run(request, model, threads=4)
 for variable in result["variables"]:
     print(variable["name"], variable["unit"], variable["values"].shape)

@@ -66,7 +66,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       - name: Build the command line, the engine and its math library
         run: |
-          cargo build --release --locked -p sbmlsim-cli
+          cargo build --release --locked -p sbmlsim-cli --features browser
           target/release/sbmlsim-core runtime -o runtime
       - uses: actions/upload-artifact@v7
         with:

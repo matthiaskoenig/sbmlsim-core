@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use sbmlsim_abi::{IntegratorSettings, Tolerance};
-use sbmlsim_host::Runtime;
+use sbmlsim_host::{ModuleCache, NativeCRuntime};
 use sbmlsim_petab::{DataAtChange, Executor, Options, PetabProblem, Plan};
 use serde::{Deserialize, Serialize};
 
@@ -369,7 +369,12 @@ fn compare(directory: &Path, plan: &Plan, simulated: &[f64]) -> Result<Vec<Strin
 }
 
 /// Reads, compiles, evaluates and compares a problem.
-fn run_problem(path: &Path, name: &str, reference: Option<f64>, runtime: &Runtime) -> Outcome {
+fn run_problem(
+    path: &Path,
+    name: &str,
+    reference: Option<f64>,
+    runtime: &NativeCRuntime,
+) -> Outcome {
     let mut timings = [0.0; 3];
     let directory = path.join("v2").join(name);
     if !directory.is_dir() {
@@ -418,7 +423,7 @@ fn run_problem(path: &Path, name: &str, reference: Option<f64>, runtime: &Runtim
         Ok(plan) => plan,
         Err(err) => return Outcome::failed(Status::Error, format!("plan: {err}"), timings),
     };
-    let executor = match Executor::with_runtime(plan, runtime) {
+    let executor = match Executor::with_native_c_runtime(plan, runtime) {
         Ok(executor) => executor,
         Err(err) => return Outcome::failed(Status::Error, format!("compile: {err}"), timings),
     };
@@ -486,7 +491,7 @@ fn the_petab_benchmark_collection_passes_its_baseline() {
         .collect();
     names.sort();
 
-    let runtime = Runtime::embedded().expect("the embedded engine");
+    let runtime = NativeCRuntime::new(None, ModuleCache::Default).expect("the native engine");
     let mut outcomes: BTreeMap<String, Outcome> = BTreeMap::new();
     eprintln!(
         "{:<34} {:>9} {:>9} {:>9}  outcome",

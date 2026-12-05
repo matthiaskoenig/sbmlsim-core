@@ -75,10 +75,16 @@ impl FitModelPy {
     /// the compiler refuses.
     #[pyo3(signature = (*, parameter_jacobian=true))]
     fn compile(&self, py: Python<'_>, parameter_jacobian: bool) -> PyResult<CompiledModel> {
-        let compiled = py
-            .detach(|| self.model.compile_with(parameter_jacobian))
-            .map_err(fitproblem_error)?;
-        Ok(CompiledModel::of(compiled))
+        py.detach(|| {
+            CompiledModel::from_document(
+                self.model.document.clone(),
+                sbmlsim_compiler::CompileOptions {
+                    parameter_jacobian,
+                    ..Default::default()
+                },
+            )
+        })
+        .map_err(|e| fitproblem_error(FitProblemError::model(e.to_string())))
     }
 
     /// Compile the edited model directly with the specified runtime's backend.
@@ -195,21 +201,11 @@ fn models_of(py: Python<'_>, models: &Bound<'_, PyDict>) -> PyResult<Vec<ModelIn
         if let Ok(sbml) = model.cast::<PyString>() {
             let sbml = sbml.to_str()?.to_string();
             // the description plans the document, its module is never loaded
-            let compiled = py
-                .detach(|| {
-                    sbmlsim_compiler::compile(
-                        &sbml,
-                        &sbmlsim_compiler::CompileOptions {
-                            parameter_jacobian: false,
-                            ..sbmlsim_compiler::CompileOptions::default()
-                        },
-                    )
-                })
-                .map_err(|err| {
-                    fitproblem_error(FitProblemError::model(format!(
-                        "The model '{id}' does not compile: {err}"
-                    )))
-                })?;
+            let compiled = py.detach(|| sbmlsim_c::generate(&sbml)).map_err(|err| {
+                fitproblem_error(FitProblemError::model(format!(
+                    "The model '{id}' does not compile: {err}"
+                )))
+            })?;
             inputs.push(ModelInput {
                 id,
                 sbml,

@@ -63,8 +63,12 @@ def test_compile_reuses_portable_artifacts(tmp_path: Path, decay_sbml: str) -> N
     directory = tmp_path / "compiler"
     first = sbmlsim_core.compile_sbml(decay_sbml, cache_dir=directory)
     second = sbmlsim_core.compile_sbml(decay_sbml, cache_dir=str(directory))
+    assert not directory.exists()
+    assert (second.wasm, second.wasm_description) == (
+        first.wasm,
+        first.wasm_description,
+    )
     assert any(p.is_file() for p in directory.rglob("*"))
-    assert (second.wasm, second.description) == (first.wasm, first.description)
     with pytest.raises(sbmlsim_core.CompileError):
         sbmlsim_core.compile_sbml("invalid SBML", cache_dir=directory)
 
@@ -141,7 +145,7 @@ def test_the_stub_names_what_the_module_exposes() -> None:
         if isinstance(n, ast.ClassDef) and n.name == "CompiledModel"
     )
     members = {n.name for n in stub_class.body if isinstance(n, ast.FunctionDef)}
-    assert members == {"wasm", "description"}
+    assert members == {"wasm", "wasm_description", "description"}
 
 
 UPTAKE_SBML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -193,7 +197,7 @@ def test_compile_drives_species() -> None:
     # without driven species the description has none
     assert "driven" not in sbmlsim_core.compile_sbml(UPTAKE_SBML).description
     # the exchange over [0, 2] along the path 2 + 0.5 t is -k blood times its integral
-    model = sbmlsim_core.Runtime().load(compiled.wasm, description)
+    model = sbmlsim_core.Runtime().load_compiled(compiled)
     result = model.instance().simulate(
         {
             "contract": sbmlsim_core.SIMULATION_CONTRACT,

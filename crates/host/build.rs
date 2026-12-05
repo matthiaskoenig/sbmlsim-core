@@ -31,6 +31,9 @@ const WASM_DIR: &str = "SBMLSIM_CORE_WASM_DIR";
 
 fn main() {
     compiler_fingerprint();
+    if env::var_os("CARGO_FEATURE_BROWSER_ASSETS").is_none() {
+        return;
+    }
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
     println!("cargo:rerun-if-env-changed={WASM_DIR}");
     println!("cargo:rerun-if-env-changed=WASI_SDK_PATH");

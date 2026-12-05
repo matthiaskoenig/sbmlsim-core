@@ -135,7 +135,7 @@ test("the options of a compilation give the module of the command line", async (
   ]) {
     const { wasm, description } = instance.compile(sbml, options);
     const out = path.join(dir, flags.join(""));
-    runCli(["compile", file, ...flags, "-o", out]);
+    runCli(["compile", "--browser", file, ...flags, "-o", out]);
     const written = readModel(out);
     assert.deepEqual(Buffer.from(wasm), written.wasm, flags.join(" "));
     assert.deepEqual(description, JSON.parse(written.json), flags.join(" "));
@@ -152,7 +152,7 @@ test("driven species compile into the module and the description of the command 
   const sbml = readFileSync(CELL_SBML, "utf8");
   const { wasm, description } = (await compiler()).compile(sbml, { driven: ["S_ext", "P_ext"] });
   const dir = tempDir("sbmlsim-core-driven-");
-  runCli(["compile", CELL_SBML, "--driven", "S_ext,P_ext", "-o", dir]);
+  runCli(["compile", "--browser", CELL_SBML, "--driven", "S_ext,P_ext", "-o", dir]);
   const written = readModel(dir);
   assert.deepEqual(Buffer.from(wasm), written.wasm);
   assert.deepEqual(description, JSON.parse(written.json));

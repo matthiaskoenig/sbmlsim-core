@@ -1,15 +1,15 @@
 # Rust
 
-Rust is the language sbmlsim-core is written in, so it is also the binding with nothing in between: the compiler (`sbmlsim-compiler`) turns SBML into `model.wasm` and its description, and the host (`sbmlsim-host`) links that model with `engine.wasm` and `mathlib.wasm` in wasmtime and simulates it. The [Python](python.md) and [JavaScript](javascript.md) bindings are these two crates behind an extension module and an ES module.
+Rust callers use `sbmlsim_host::NativeCRuntime` to compile SBML into a native library and execute the Rust solver. Enable the separate `wasm-runtime` feature only for testing browser WebAssembly artifacts.
 
 The crates are built from this repository and version together with it, so depend on them by git. `sbmlsim-sbml`, the reader of SBML, is the one exception: it holds nothing but its own sources and is published on [crates.io](https://crates.io/crates/sbmlsim-sbml), so a project which reads SBML without simulating it needs none of the rest.
 
 ```toml
 [dependencies]
-sbmlsim-abi = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.69.5" }
-sbmlsim-compiler = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.69.5" }
-sbmlsim-host = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.69.5" }
-sbmlsim-batch = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.69.5" }
+sbmlsim-abi = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.70.0" }
+sbmlsim-compiler = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.70.0" }
+sbmlsim-host = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.70.0" }
+sbmlsim-batch = { git = "https://github.com/matthiaskoenig/sbmlsim-core", tag = "v0.70.0" }
 anyhow = "1"
 
 # the reader alone, from crates.io
@@ -26,16 +26,13 @@ Building the host compiles `engine.wasm` from source, which needs the wasm32-was
 
 ```rust
 use sbmlsim_abi::{IntegratorSettings, Output, SIMULATION_CONTRACT, SimulationRequest};
-use sbmlsim_compiler::{CompileOptions, compile};
-use sbmlsim_host::Runtime;
+use sbmlsim_host::{ModuleCache, NativeCRuntime};
 
 fn main() -> anyhow::Result<()> {
     let sbml = std::fs::read_to_string("model.xml")?;
-    let compiled = compile(&sbml, &CompileOptions::default())?;
-
-    let runtime = Runtime::embedded()?;
-    let model = runtime.load(&compiled.wasm, &compiled.description)?;
-    let mut instance = model.instantiate()?;
+    let runtime = NativeCRuntime::new(None, ModuleCache::Default)?;
+    let model = runtime.load_sbml(&sbml, &[])?;
+    let mut instance = model.instantiate_native()?;
 
     let request = SimulationRequest {
         contract: SIMULATION_CONTRACT.to_string(),
@@ -83,15 +80,12 @@ use std::sync::Arc;
 
 use sbmlsim_abi::{IntegratorSettings, Output, SIMULATION_CONTRACT, SimulationRequest};
 use sbmlsim_batch::{WorkerPool, thread_count};
-use sbmlsim_compiler::{CompileOptions, compile};
-use sbmlsim_host::Runtime;
+use sbmlsim_host::{ModuleCache, NativeCRuntime};
 
 fn main() -> anyhow::Result<()> {
     let sbml = std::fs::read_to_string("model.xml")?;
-    let compiled = compile(&sbml, &CompileOptions::default())?;
-
-    let runtime = Runtime::embedded()?;
-    let model = Arc::new(runtime.load(&compiled.wasm, &compiled.description)?);
+    let runtime = NativeCRuntime::new(None, ModuleCache::Default)?;
+    let model = Arc::new(runtime.load_sbml(&sbml, &[])?);
 
     let request = SimulationRequest {
         contract: SIMULATION_CONTRACT.to_string(),

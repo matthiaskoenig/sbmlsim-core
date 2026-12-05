@@ -14,6 +14,7 @@ windows) a step size may differ in its last bit and the values after it within t
 the integration, here within a relative `NATIVE_RTOL`.
 """
 
+import hashlib
 import json
 import math
 import platform
@@ -42,16 +43,35 @@ GLIBC = platform.libc_ver()[0] == "glibc"
 NATIVE_RTOL = 1e-7
 
 
+def test_native_scan_provenance_matches_its_fixtures() -> None:
+    directory = TESTDATA / "native"
+    record = json.loads((directory / "provenance.json").read_text())
+    for name, provenance in record["cases"].items():
+        contents = (directory / f"{name}.json").read_bytes()
+        assert hashlib.sha256(contents).hexdigest() == provenance["fixture_sha256"]
+        case = json.loads(contents)
+        assert case["core_version"] == record["sbmlsim_core"]
+        sbml = (TESTDATA / "models" / case["model"]).read_bytes()
+        assert hashlib.sha256(sbml).hexdigest() == provenance["sbml_sha256"]
+        assert provenance["models"]
+        assert all(
+            m["backend"] == "native-c" and m["library_sha256"]
+            for m in provenance["models"]
+        )
+
+
 def fixture(case: str) -> dict[str, Any]:
     """The fixture of a case, its mappings in the order of their text."""
-    return json.loads((TESTDATA / f"{case}.json").read_text())
+    native = TESTDATA / "native" / f"{case}.json"
+    source = native if native.exists() else TESTDATA / f"{case}.json"
+    return json.loads(source.read_text())
 
 
 @cache
 def model(name: str) -> sbmlsim_core.LoadedModel:
     """The model of a fixture, compiled again from its SBML and loaded once."""
     compiled = sbmlsim_core.compile_sbml((TESTDATA / "models" / name).read_text())
-    return runtime().load(compiled.wasm, compiled.description)
+    return runtime().load_compiled(compiled)
 
 
 @cache
@@ -369,7 +389,7 @@ def fold_model(old: str = "", new: str = "") -> sbmlsim_core.LoadedModel:
     """The model of the fold fixtures, with a text of its SBML replaced."""
     sbml = (TESTDATA / "models" / "scan_fold.xml").read_text().replace(old, new)
     compiled = sbmlsim_core.compile_sbml(sbml)
-    return runtime().load(compiled.wasm, compiled.description)
+    return runtime().load_compiled(compiled)
 
 
 def models_request(keys: list[str]) -> dict[str, Any]:

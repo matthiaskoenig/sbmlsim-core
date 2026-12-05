@@ -81,7 +81,7 @@ test("large_synthetic_model_instantiates_in_node", async (t) => {
   const requestFile = path.join(tempDir("sbmlsim-core-request-"), "request.json");
   writeFileSync(requestFile, JSON.stringify(req));
   start = performance.now();
-  const wasmtime = runCli(["simulate", dir, requestFile]).toString();
+  const wasmtime = runCli(["simulate", "--browser", dir, requestFile]).toString();
   const wasmtimeTime = seconds(start);
   assert.equal(toCsv(result), wasmtime);
   t.diagnostic(

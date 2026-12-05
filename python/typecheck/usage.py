@@ -73,11 +73,11 @@ def use(sbml: str, request: dict[str, Any], fit: dict[str, Any]) -> None:
     Runtime(max_memory_bytes=1 << 30)
     Runtime(None)
     Runtime(cache=False)
-    Runtime(cache_dir=Path("wasmtime-cache"))
-    Runtime(cache_dir="wasmtime-cache")
+    Runtime(cache_dir=Path("native-cache"))
+    Runtime(cache_dir="native-cache")
     cache_dir: Path | None = runtime.cache_dir
     model: LoadedModel = runtime.load_compiled(compiled)
-    runtime.load(wasm, description)
+    runtime.load_compiled(compiled)
     loaded: dict[str, Any] = model.description
     values: dict[str, float] = model.initial_values()
 

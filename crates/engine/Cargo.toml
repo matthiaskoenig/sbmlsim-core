@@ -36,7 +36,7 @@ sbmlsim-engine = { path = ".", features = ["test-models"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 sbmlsim-c = { path = "../c" }
 sbmlsim-compiler = { path = "../compiler" }
-sbmlsim-host = { path = "../host" }
+sbmlsim-host = { path = "../host", default-features = false, features = ["wasm-runtime"] }
 # the reader of SBML, with which the shared test data finds the species a reaction changes
 sbmlsim-sbml = { path = "../sbml" }
 serde_json.workspace = true

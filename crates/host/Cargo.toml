@@ -13,17 +13,19 @@ authors.workspace = true
 description = "The wasmtime host of sbmlsim-core: links mathlib, a compiled model and the engine"
 
 [features]
-default = []
+default = ["native"]
+browser-assets = []
+wasm-runtime = ["dep:wasmtime", "dep:anyhow", "browser-assets"]
 # The native engine for a caller which simulates with it, e.g. the python bindings: only the
 # engine, so that a wheel carries no test model. The tests of this crate reach `Decay` and
 # `Robertson` through the dev-dependency on the engine below, which enables `test-models` for
 # a test build alone.
-native = ["dep:sbmlsim-engine", "dep:sbmlsim-c", "dep:sbmlsim-sbml"]
+native = ["dep:anyhow", "dep:sbmlsim-engine", "dep:sbmlsim-c", "dep:sbmlsim-sbml"]
 # Optional parallel Wasmtime compilation for applications loading large model catalogs.
-parallel-compilation = ["wasmtime/parallel-compilation"]
+parallel-compilation = ["wasm-runtime", "wasmtime/parallel-compilation"]
 
 [dependencies]
-anyhow = "1"
+anyhow = { version = "1", optional = true }
 sbmlsim-abi = { path = "../abi" }
 # Portable compiler artifacts, including the optional filesystem cache.
 sbmlsim-compiler = { path = "../compiler" }
@@ -37,7 +39,7 @@ sha2 = "0.10"
 tempfile = "3"
 # the call hook counts the calls of the engine into the host (its WASI imports), wasmparser
 # checks the sections of a model
-wasmtime = { version = "50.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "cache", "call-hook", "demangle", "reexport-wasmparser"] }
+wasmtime = { optional = true, version = "50.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "cache", "call-hook", "demangle", "reexport-wasmparser"] }
 
 [build-dependencies]
 # the name of the custom section of `engine.wasm` and the version of its output
@@ -53,11 +55,11 @@ wat = "1"
 
 [[test]]
 name = "wat_model"
-required-features = ["native"]
+required-features = ["native", "wasm-runtime"]
 
 [[test]]
 name = "compiled_model"
-required-features = ["native"]
+required-features = ["native", "wasm-runtime"]
 
 [[example]]
 name = "compilation_parallelism"
@@ -65,20 +67,60 @@ required-features = ["parallel-compilation"]
 
 [[test]]
 name = "golden"
-required-features = ["native"]
+required-features = ["native", "wasm-runtime"]
 
 [[test]]
 name = "native"
-required-features = ["native"]
+required-features = ["native", "wasm-runtime"]
 
 [[test]]
 name = "sensitivity_jac_p"
-required-features = ["native"]
+required-features = ["native", "wasm-runtime"]
 
 [[test]]
 name = "stepper"
-required-features = ["native"]
+required-features = ["native", "wasm-runtime"]
 
 [[example]]
 name = "ode_performance"
-required-features = ["native"]
+required-features = ["native", "wasm-runtime"]
+
+[[test]]
+name = "chatter"
+required-features = ["wasm-runtime"]
+
+[[test]]
+name = "dae"
+required-features = ["wasm-runtime"]
+
+[[test]]
+name = "dde"
+required-features = ["wasm-runtime"]
+
+[[test]]
+name = "dde_edges"
+required-features = ["wasm-runtime"]
+
+[[test]]
+name = "dde_metadata"
+required-features = ["wasm-runtime"]
+
+[[test]]
+name = "discontinuities"
+required-features = ["wasm-runtime"]
+
+[[test]]
+name = "execution"
+required-features = ["wasm-runtime"]
+
+[[test]]
+name = "memory"
+required-features = ["wasm-runtime"]
+
+[[test]]
+name = "prepared"
+required-features = ["wasm-runtime"]
+
+[[test]]
+name = "settings"
+required-features = ["wasm-runtime"]

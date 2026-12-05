@@ -559,7 +559,7 @@ the information of the fit cannot be inverted (matrix is not positive definite):
 import sbmlsim_core
 
 compiled = sbmlsim_core.compile_sbml(sbml)
-model = sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+model = sbmlsim_core.Runtime().load_compiled(compiled)
 
 answer = model.fit(request, threads=8)
 print(answer["status"], answer["cost"])

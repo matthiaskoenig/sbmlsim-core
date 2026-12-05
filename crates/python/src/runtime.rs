@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use sbmlsim_abi::{HostObservables, HostObserved, ModelDescription};
+use sbmlsim_abi::{HostObservables, HostObserved};
 
 use crate::compile::CompiledModel;
 use crate::errors::{CompileError, InternalError, LoadError, UnsupportedError, fit_error};
@@ -18,34 +18,23 @@ pub(crate) enum ModelSource<'a> {
     Document(&'a sbmlsim_sbml::Document),
 }
 
-/// Loads models and their math library for the native engine.
+/// Loads native model libraries for the Rust simulation engine.
 #[pyclass(frozen, module = "sbmlsim_core")]
 pub(crate) struct Runtime {
-    runtime: BackendRuntime,
-}
-
-pub(crate) enum BackendRuntime {
-    Wasmtime(sbmlsim_host::Runtime),
-    NativeC(sbmlsim_host::NativeCRuntime),
+    runtime: sbmlsim_host::NativeCRuntime,
 }
 
 impl Runtime {
-    /// The runtime of the host this runtime of python wraps.
-    pub(crate) fn host(&self) -> &BackendRuntime {
+    pub(crate) fn host(&self) -> &sbmlsim_host::NativeCRuntime {
         &self.runtime
     }
 }
 
 #[pymethods]
 impl Runtime {
-    /// The runtime of the embedded engine. `max_memory_bytes` bounds the memory an instance
-    /// grows to (the default of the host without it); a result which does not fit is a
-    /// `RequestError`. `timeout_ms` bounds each host execution (30 seconds by default);
-    /// zero disables the deadline. `cache` enables persistent Wasmtime compilation caching;
-    /// `cache_dir` selects a directory instead of the platform default. Cache failures fall
-    /// back to compilation. The constructor releases the GIL.
+    /// Configure the native model library cache and the maximum simulation output size.
     #[new]
-    #[pyo3(signature = (max_memory_bytes=None, *, timeout_ms=None, cache=true, cache_dir=None, backend="wasmtime-jit"))]
+    #[pyo3(signature = (max_memory_bytes=None, *, timeout_ms=None, cache=true, cache_dir=None, backend="native-c"))]
     fn new(
         py: Python<'_>,
         max_memory_bytes: Option<usize>,
@@ -54,66 +43,35 @@ impl Runtime {
         cache_dir: Option<PathBuf>,
         backend: &str,
     ) -> PyResult<Runtime> {
+        if backend != "native-c" {
+            return Err(PyValueError::new_err(
+                "Python simulation requires backend='native-c'",
+            ));
+        }
         if !cache && cache_dir.is_some() {
             return Err(PyValueError::new_err("cache_dir requires cache=True"));
         }
-        let cache = if !cache {
-            sbmlsim_host::ModuleCache::Disabled
-        } else if let Some(path) = cache_dir {
-            sbmlsim_host::ModuleCache::Directory(path)
-        } else {
-            sbmlsim_host::ModuleCache::Default
+        let cache = match (cache, cache_dir) {
+            (false, _) => sbmlsim_host::ModuleCache::Disabled,
+            (true, Some(dir)) => sbmlsim_host::ModuleCache::Directory(dir),
+            (true, None) => sbmlsim_host::ModuleCache::Default,
         };
-        let runtime = match backend {
-            "wasmtime-jit" => {
-                let mut runtime = py
-                    .detach(|| sbmlsim_host::Runtime::embedded_with_cache(cache))
-                    .map_err(|error| LoadError::new_err(format!("{error:#}")))?;
-                if let Some(bytes) = max_memory_bytes {
-                    runtime = runtime.with_max_memory(bytes);
-                }
-                let timeout = timeout_ms.unwrap_or(30_000);
-                BackendRuntime::Wasmtime(runtime.with_execution_timeout(
-                    (timeout != 0).then(|| std::time::Duration::from_millis(timeout)),
-                ))
-            }
-            "native-c" => {
-                if timeout_ms.is_some_and(|ms| ms > 0) {
-                    return Err(PyValueError::new_err(
-                        "native-c does not support a positive timeout_ms",
-                    ));
-                }
-                BackendRuntime::NativeC(
-                    py.detach(|| sbmlsim_host::NativeCRuntime::new(max_memory_bytes, cache))
-                        .map_err(|error| LoadError::new_err(format!("{error:#}")))?,
-                )
-            }
-            _ => {
-                return Err(PyValueError::new_err(
-                    "backend must be 'native-c' or 'wasmtime-jit'",
-                ));
-            }
-        };
+        let runtime = py
+            .detach(|| sbmlsim_host::NativeCRuntime::new(max_memory_bytes, cache))
+            .map_err(native_error)?
+            .with_execution_timeout(timeout_ms.map(std::time::Duration::from_millis));
         Ok(Runtime { runtime })
     }
 
-    /// The active cache directory as a pathlib.Path, or None if disabled or unavailable.
+    /// The persistent native library cache directory.
     #[getter]
     fn cache_dir(&self) -> Option<PathBuf> {
-        match &self.runtime {
-            BackendRuntime::Wasmtime(runtime) => runtime.cache_directory(),
-            BackendRuntime::NativeC(runtime) => runtime.cache_directory(),
-        }
-        .map(PathBuf::from)
+        self.runtime.cache_directory().map(PathBuf::from)
     }
 
-    /// The backend selected when this runtime was created.
     #[getter]
     fn backend(&self) -> &'static str {
-        match self.runtime {
-            BackendRuntime::Wasmtime(_) => "wasmtime-jit",
-            BackendRuntime::NativeC(_) => "native-c",
-        }
+        "native-c"
     }
 
     /// Compile SBML with the selected backend and load its model.
@@ -128,23 +86,33 @@ impl Runtime {
         self.load_source(py, ModelSource::Sbml(sbml), driven, parameter_jacobian)
     }
 
-    /// Loads `model.wasm` with its description (`model/2`), as `CompiledModel.wasm` and
-    /// `CompiledModel.description` give them. Raises `ValueError` for a description which is
-    /// none and `LoadError` for a model which does not match it.
-    fn load(
-        &self,
-        py: Python<'_>,
-        wasm: &[u8],
-        description: &Bound<'_, PyAny>,
-    ) -> PyResult<LoadedModel> {
-        let description: ModelDescription = pythonize::depythonize(description)
-            .map_err(|error| PyValueError::new_err(format!("description: {error}")))?;
-        self.load_parts(py, wasm, &description)
+    /// Browser WebAssembly modules cannot be executed by the native Python runtime.
+    #[pyo3(signature = (wasm, description))]
+    fn load(&self, wasm: &[u8], description: &Bound<'_, PyAny>) -> PyResult<LoadedModel> {
+        let _ = (wasm, description);
+        Err(LoadError::new_err(
+            "Python simulation requires native model code; use Runtime.load_compiled or Runtime.load_sbml",
+        ))
     }
 
-    /// Loads the compiler output directly, using the same validation as `load`.
+    /// Load the native code generated by compile_sbml.
     fn load_compiled(&self, py: Python<'_>, compiled: &CompiledModel) -> PyResult<LoadedModel> {
-        self.load_parts(py, &compiled.compiled.wasm, &compiled.compiled.description)
+        let model = py
+            .detach(|| self.runtime.load_generated(&compiled.source))
+            .map_err(native_error)?;
+        Ok(LoadedModel {
+            model: Arc::new(model),
+        })
+    }
+}
+
+pub(crate) fn native_error(error: anyhow::Error) -> PyErr {
+    match error.downcast_ref::<sbmlsim_host::NativeCError>() {
+        Some(sbmlsim_host::NativeCError::Unsupported { .. }) => {
+            UnsupportedError::new_err(format!("{error:#}"))
+        }
+        Some(sbmlsim_host::NativeCError::Model(_)) => CompileError::new_err(format!("{error:#}")),
+        _ => LoadError::new_err(format!("{error:#}")),
     }
 }
 
@@ -156,58 +124,20 @@ impl Runtime {
         driven: Vec<String>,
         parameter_jacobian: bool,
     ) -> PyResult<LoadedModel> {
-        let model = py.detach(|| match &self.runtime {
-            BackendRuntime::Wasmtime(runtime) => {
-                let options = sbmlsim_compiler::CompileOptions {
-                    driven,
-                    parameter_jacobian,
-                    ..Default::default()
-                };
-                let compiled = match source {
-                    ModelSource::Sbml(sbml) => sbmlsim_compiler::compile(sbml, &options),
-                    ModelSource::Document(doc) => sbmlsim_compiler::compile_document(doc, &options),
-                }
-                .map_err(|e| CompileError::new_err(e.to_string()))?;
-                runtime
-                    .load(&compiled.wasm, &compiled.description)
-                    .map_err(|e| LoadError::new_err(format!("{e:#}")))
-            }
-            BackendRuntime::NativeC(runtime) => match source {
-                ModelSource::Document(doc) => {
-                    runtime.load_document_with_parameter_jacobian(doc, &driven, parameter_jacobian)
-                }
-                ModelSource::Sbml(sbml) => {
-                    runtime.load_sbml_with_parameter_jacobian(sbml, &driven, parameter_jacobian)
-                }
-            }
-            .map_err(|e| match e.downcast_ref::<sbmlsim_host::NativeCError>() {
-                Some(sbmlsim_host::NativeCError::Unsupported { .. }) => {
-                    UnsupportedError::new_err(format!("{e:#}"))
-                }
-                Some(sbmlsim_host::NativeCError::Model(_)) => {
-                    CompileError::new_err(format!("{e:#}"))
-                }
-                _ => LoadError::new_err(format!("{e:#}")),
-            }),
-        })?;
-        Ok(LoadedModel {
-            model: Arc::new(model),
-        })
-    }
-    fn load_parts(
-        &self,
-        py: Python<'_>,
-        wasm: &[u8],
-        description: &ModelDescription,
-    ) -> PyResult<LoadedModel> {
-        let BackendRuntime::Wasmtime(runtime) = &self.runtime else {
-            return Err(LoadError::new_err(
-                "native-c requires SBML source; use Runtime.load_sbml",
-            ));
-        };
         let model = py
-            .detach(|| runtime.load(wasm, description))
-            .map_err(|error| LoadError::new_err(format!("{error:#}")))?;
+            .detach(|| match source {
+                ModelSource::Sbml(sbml) => self.runtime.load_sbml_with_parameter_jacobian(
+                    sbml,
+                    &driven,
+                    parameter_jacobian,
+                ),
+                ModelSource::Document(doc) => self.runtime.load_document_with_parameter_jacobian(
+                    doc,
+                    &driven,
+                    parameter_jacobian,
+                ),
+            })
+            .map_err(native_error)?;
         Ok(LoadedModel {
             model: Arc::new(model),
         })
@@ -228,7 +158,7 @@ impl LoadedModel {
         self.model.backend()
     }
 
-    /// The actual native compiler, flags and artifact identities, or None for Wasmtime.
+    /// The native compiler, flags and artifact identities of the loaded library.
     #[getter]
     fn native_c_provenance<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         self.model

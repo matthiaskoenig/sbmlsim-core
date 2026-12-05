@@ -21,18 +21,30 @@
 //! its allocator. Every `memory.grow` (and `table.grow`) is a call into the host for wasmtime's
 //! call hook; the limiter counts them, and [`Instance::wasi_calls`] leaves them out.
 
+#[cfg(feature = "wasm-runtime")]
 use std::collections::BTreeMap;
+#[cfg(feature = "wasm-runtime")]
 use std::path::Path;
-use std::sync::{Arc, OnceLock, Weak};
+#[cfg(feature = "wasm-runtime")]
+use std::sync::OnceLock;
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
+use std::sync::{Arc, Weak};
 
+#[cfg(feature = "wasm-runtime")]
 use anyhow::{Context, anyhow, bail, ensure};
 pub use sbmlsim_abi::EngineError;
+#[cfg(feature = "wasm-runtime")]
 use sbmlsim_abi::{
-    ENGINE_OUTPUT_FORMAT, ENGINE_SECTION, MODEL_CONTRACT, ModelDescription, SimulationRequest,
-    SimulationResult, SimulationStats, check_contract,
+    ENGINE_OUTPUT_FORMAT, ENGINE_SECTION, MODEL_CONTRACT, SimulationResult, SimulationStats,
+    check_contract,
 };
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
+use sbmlsim_abi::{ModelDescription, SimulationRequest};
+#[cfg(feature = "wasm-runtime")]
 use serde::Deserialize;
+#[cfg(feature = "wasm-runtime")]
 use wasmtime::wasmparser::{Parser, Payload, TypeRef};
+#[cfg(feature = "wasm-runtime")]
 use wasmtime::{
     CallHook, Config, Engine, ExternType, FuncType, Linker, Memory, MemoryType, Module,
     ResourceLimiter, Store, TypedFunc,
@@ -40,11 +52,14 @@ use wasmtime::{
 
 mod artifact_cache;
 mod cache;
+#[cfg(feature = "wasm-runtime")]
 mod execution;
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
 mod native_c;
+#[cfg(feature = "native")]
+mod timed_model;
 #[cfg(feature = "native")]
 pub use native_c::{NativeCProvenance, NativeCRuntime};
 #[cfg(feature = "native")]
@@ -52,11 +67,14 @@ pub use sbmlsim_c::CError as NativeCError;
 
 #[cfg(feature = "native")]
 mod stepper;
+#[cfg(feature = "wasm-runtime")]
 mod wasi;
 
 pub use artifact_cache::ArtifactCache;
 pub use cache::ModuleCache;
+#[cfg(feature = "wasm-runtime")]
 pub use execution::DEFAULT_EXECUTION_TIMEOUT;
+#[cfg(feature = "wasm-runtime")]
 use execution::Execution;
 #[cfg(feature = "native")]
 pub use native::NativeInstance;
@@ -66,20 +84,24 @@ pub use sbmlsim_engine::{Readout, StepStats};
 pub use stepper::NativeStepper;
 
 /// `engine.wasm` of this build (`sbmlsim-engine` for `wasm32-wasip1`).
+#[cfg(feature = "browser-assets")]
 pub static ENGINE_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/engine.wasm"));
 
 /// `mathlib.wasm` of this build (`sbmlsim-mathlib` for `wasm32-unknown-unknown`).
+#[cfg(feature = "browser-assets")]
 pub static MATHLIB_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mathlib.wasm"));
 
 /// `compiler.wasm` of this build (`sbmlsim-wasm` for `wasm32-unknown-unknown`), the compiler in
 /// a JavaScript host: `js/compile.mjs` compiles an SBML document with it and hands the module
 /// and the description to `js/loader.mjs`, so a page compiles and simulates without a server.
+#[cfg(feature = "browser-assets")]
 pub static COMPILER_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/compiler.wasm"));
 
 /// `plot.wasm` of this build (`sbmlsim-plot-wasm` for `wasm32-wasip1`), the renderer of the
 /// figures (`figure/1`) in a JavaScript host: the SVG of a spec, byte for byte the one of the
 /// native renderer, its geometry and the pick of a point, through the C ABI documented in
 /// `crates/plot-wasm`.
+#[cfg(feature = "browser-assets")]
 pub static PLOT_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plot.wasm"));
 
 /// The notices of the libraries [`ENGINE_WASM`] links statically (SUNDIALS, BSD-3-Clause; KLU
@@ -89,9 +111,11 @@ pub static PLOT_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plot.was
 pub static THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD_PARTY.md");
 
 /// The module of the WASI preview1 imports of the engine.
+#[cfg(feature = "wasm-runtime")]
 const WASI_MODULE: &str = "wasi_snapshot_preview1";
 
 /// The exports of `engine.wasm`.
+#[cfg(feature = "wasm-runtime")]
 const ENGINE_EXPORTS: [&str; 7] = [
     "engine_alloc",
     "engine_free",
@@ -113,6 +137,7 @@ pub const MAX_MEMORY_BYTES: usize = 4 << 30;
 /// A byte offset into the memory of an instance as the `i32` of a pointer of the ABI of wasm32,
 /// which every module reads unsigned: an offset at or above 2 GiB is a negative `i32` (the bits
 /// of the `u32`). `None` for an offset beyond the address space of wasm32.
+#[cfg(feature = "wasm-runtime")]
 pub(crate) fn wasm_address(at: usize) -> Option<i32> {
     u32::try_from(at).ok().map(|at| at as i32)
 }
@@ -122,6 +147,7 @@ pub const MAX_TABLE_ELEMENTS: usize = 65_536;
 
 /// The data of a store: the WASI context of the engine, the number of its calls into the host
 /// and the limit of its memory.
+#[cfg(feature = "wasm-runtime")]
 struct HostState {
     wasi: wasi::Output,
     host_calls: u64,
@@ -130,11 +156,13 @@ struct HostState {
 
 /// The limit of the memory of a store, which counts the growths of the memory and of the tables
 /// (each a call into the host for the call hook).
+#[cfg(feature = "wasm-runtime")]
 struct MemoryLimit {
     max_bytes: usize,
     grows: u64,
 }
 
+#[cfg(feature = "wasm-runtime")]
 impl ResourceLimiter for MemoryLimit {
     fn memory_growing(
         &mut self,
@@ -158,6 +186,7 @@ impl ResourceLimiter for MemoryLimit {
     }
 }
 
+#[cfg(feature = "wasm-runtime")]
 impl HostState {
     /// The calls into the host but the growths of the memory and the tables: the WASI calls.
     fn wasi_calls(&self) -> u64 {
@@ -167,6 +196,7 @@ impl HostState {
 
 /// A store whose call hook counts the calls of wasm into the host, with a memory of at most
 /// `max_memory` bytes.
+#[cfg(feature = "wasm-runtime")]
 fn store(engine: &Engine, max_memory: usize) -> Store<HostState> {
     let mut store = Store::new(
         engine,
@@ -191,11 +221,13 @@ fn store(engine: &Engine, max_memory: usize) -> Store<HostState> {
 
 /// A linker without WASI, with the native model's resource limiter.
 #[cfg(feature = "native")]
+#[cfg(feature = "wasm-runtime")]
 fn linker_without_wasi(engine: &Engine) -> Linker<MemoryLimit> {
     Linker::new(engine)
 }
 
 /// A linker with the minimal WASI preview1 adapter.
+#[cfg(feature = "wasm-runtime")]
 fn linker(engine: &Engine) -> anyhow::Result<Linker<HostState>> {
     let mut linker = Linker::new(engine);
     wasi::add_to_linker(&mut linker)?;
@@ -205,6 +237,7 @@ fn linker(engine: &Engine) -> anyhow::Result<Linker<HostState>> {
 /// The number of calls into the host (the WASI calls) of one call of the export `export`
 /// (without parameters and with one `i32` result) of a module which imports only WASI
 /// preview1, counted as an [`Instance`] counts the calls of the engine.
+#[cfg(feature = "wasm-runtime")]
 pub fn count_wasi_calls(wasm: &[u8], export: &str) -> anyhow::Result<u64> {
     let engine = Engine::default();
     let module = Module::new(&engine, wasm)?;
@@ -221,9 +254,11 @@ pub fn count_wasi_calls(wasm: &[u8], export: &str) -> anyhow::Result<u64> {
 
 /// The first guest instance initializes this cell for an embedded runtime. Native
 /// instances never need the guest module. Every loaded model shares the same cell.
+#[cfg(feature = "wasm-runtime")]
 type GuestModule = Arc<OnceLock<wasmtime::Result<Module>>>;
 
 /// Loads models for the native and WebAssembly engines.
+#[cfg(feature = "wasm-runtime")]
 pub struct Runtime {
     engine: Engine,
     engine_module: GuestModule,
@@ -237,6 +272,7 @@ pub struct Runtime {
     steppers: Arc<stepper::StepperEngine>,
 }
 
+#[cfg(feature = "wasm-runtime")]
 impl Runtime {
     /// Compiles `engine.wasm` and `mathlib.wasm` and checks their imports and exports and the
     /// version of the output of the engine (its custom section [`ENGINE_SECTION`]). Uses
@@ -409,6 +445,7 @@ impl Runtime {
 
 /// What [`link_model`] makes: the store, the memory the model imports, the linker which has
 /// `env.memory` and `math`, and the instance of the model (not yet registered as `model`).
+#[cfg(feature = "wasm-runtime")]
 struct Linked {
     store: Store<HostState>,
     memory: Memory,
@@ -418,6 +455,7 @@ struct Linked {
 
 /// Instantiates mathlib and the model in a new store with a memory of `memory_type`: defines
 /// `env.memory`, instantiates mathlib as `math` and the model against them.
+#[cfg(feature = "wasm-runtime")]
 fn link_model(
     engine: &Engine,
     mathlib_module: &Module,
@@ -447,6 +485,7 @@ fn link_model(
 
 /// A model compiled once ([`Runtime::load`]), which makes any number of independent
 /// [`Instance`]s; it is `Send + Sync`, so threads share it and each makes its own instances.
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
 pub struct LoadedModel {
     identity: Arc<()>,
     desc: Arc<ModelDescription>,
@@ -454,12 +493,15 @@ pub struct LoadedModel {
     code: ModelCode,
 }
 
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
 enum ModelCode {
+    #[cfg(feature = "wasm-runtime")]
     Wasm(Box<WasmCode>),
     #[cfg(feature = "native")]
     C(native_c::CompiledC),
 }
 
+#[cfg(feature = "wasm-runtime")]
 struct WasmCode {
     engine: Engine,
     engine_module: GuestModule,
@@ -472,6 +514,7 @@ struct WasmCode {
     steppers: stepper::ModelOfSteppers,
 }
 
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
 impl LoadedModel {
     /// The description the model was loaded with.
     pub fn description(&self) -> &ModelDescription {
@@ -484,6 +527,7 @@ impl LoadedModel {
         &self.desc
     }
 
+    #[cfg(feature = "wasm-runtime")]
     fn wasm_code(&self) -> anyhow::Result<&WasmCode> {
         match &self.code {
             ModelCode::Wasm(code) => Ok(code),
@@ -495,6 +539,7 @@ impl LoadedModel {
     /// The execution backend of the model functions.
     pub fn backend(&self) -> &'static str {
         match &self.code {
+            #[cfg(feature = "wasm-runtime")]
             ModelCode::Wasm(_) => "wasmtime-jit",
             #[cfg(feature = "native")]
             ModelCode::C(_) => "native-c",
@@ -516,6 +561,7 @@ impl LoadedModel {
 
     /// Instantiates the model in a new engine, which holds the description; gives the error of
     /// `engine_load` for a description the engine refuses.
+    #[cfg(feature = "wasm-runtime")]
     pub fn instantiate(&self) -> anyhow::Result<Instance> {
         let code = self.wasm_code()?;
         let engine_module = code
@@ -611,6 +657,8 @@ impl LoadedModel {
     }
 }
 
+#[cfg(feature = "wasm-runtime")]
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
 impl LoadedModel {
     /// The value of every selection of the description, in its order, for the model as loaded:
     /// `model_defaults`, `model_init` at the time 0 with no fixed entity, `model_assign`, then
@@ -715,6 +763,7 @@ impl LoadedModel {
     }
 }
 
+#[cfg(feature = "wasm-runtime")]
 impl Runtime {
     /// Instantiates a model with mathlib alone, without the engine, to call its right hand side
     /// and its Jacobian directly (tests and diagnostics); `desc` gives the sizes.
@@ -763,6 +812,7 @@ impl Runtime {
 
 /// The right hand side and the Jacobian of a model instantiated without the engine
 /// ([`Runtime::model_functions`]).
+#[cfg(feature = "wasm-runtime")]
 pub struct ModelFunctions {
     trapped: bool,
     execution: Execution,
@@ -777,6 +827,7 @@ pub struct ModelFunctions {
     nnz: usize,
 }
 
+#[cfg(feature = "wasm-runtime")]
 impl ModelFunctions {
     /// The right hand side at `(t, y)` with the parameters `p`.
     pub fn rhs(&mut self, t: f64, y: &[f64], p: &[f64]) -> anyhow::Result<Vec<f64>> {
@@ -851,6 +902,7 @@ impl ModelFunctions {
 }
 
 #[derive(Default)]
+#[cfg(feature = "wasm-runtime")]
 struct ModelCapabilities {
     independent_roots: bool,
     #[cfg_attr(not(feature = "native"), allow(dead_code))]
@@ -859,6 +911,7 @@ struct ModelCapabilities {
 
 /// Checks that a model defines no memory, no mutable global, no data segment and no start
 /// function. Returns the optional capabilities explicitly advertised by the module.
+#[cfg(feature = "wasm-runtime")]
 fn check_model_sections(
     model_wasm: &[u8],
     n_delays: u32,
@@ -930,6 +983,7 @@ fn check_model_sections(
 
 /// The custom section [`ENGINE_SECTION`] of `engine.wasm`.
 #[derive(Debug, Deserialize)]
+#[cfg(feature = "wasm-runtime")]
 struct EngineSection {
     /// The version of the output of the engine.
     output_format: Option<u32>,
@@ -937,6 +991,7 @@ struct EngineSection {
 
 /// Checks the guest ABI from its module headers and reads the memory import for direct
 /// model calls, which need the same limits even when no guest engine has been compiled.
+#[cfg(feature = "wasm-runtime")]
 fn check_engine_interface(engine_wasm: &[u8]) -> anyhow::Result<MemoryType> {
     let mut sections = Vec::new();
     let mut memory = None;
@@ -1002,6 +1057,7 @@ fn check_engine_interface(engine_wasm: &[u8]) -> anyhow::Result<MemoryType> {
 
 /// The error of an output of the engine.
 #[derive(Debug, Deserialize)]
+#[cfg(feature = "wasm-runtime")]
 struct ErrorField {
     kind: String,
     message: String,
@@ -1015,6 +1071,7 @@ struct ErrorField {
 /// The header of an output of the engine.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
+#[cfg(feature = "wasm-runtime")]
 enum Header {
     Prepared {
         prepared: u32,
@@ -1034,6 +1091,7 @@ enum Header {
 
 /// An output of the engine.
 #[derive(Debug)]
+#[cfg(feature = "wasm-runtime")]
 enum Output {
     Prepared { id: u32, n_values: usize },
     Error(ErrorField),
@@ -1041,11 +1099,13 @@ enum Output {
 }
 
 /// An internal error.
+#[cfg(feature = "wasm-runtime")]
 fn internal(message: impl Into<String>) -> EngineError {
     EngineError::Internal(message.into())
 }
 
 /// Reads an output of the engine (see `crates/engine/src/exports.rs`).
+#[cfg(feature = "wasm-runtime")]
 fn read_output(bytes: &[u8]) -> Result<Output, EngineError> {
     let length = bytes
         .get(..4)
@@ -1101,6 +1161,7 @@ fn read_output(bytes: &[u8]) -> Result<Output, EngineError> {
 }
 
 /// The [`EngineError`] of an error of the output.
+#[cfg(feature = "wasm-runtime")]
 fn engine_error(error: ErrorField) -> EngineError {
     match error.kind.as_str() {
         "request" => EngineError::Request(error.message),
@@ -1123,12 +1184,15 @@ fn engine_error(error: ErrorField) -> EngineError {
 
 /// An immutable validated request that can be shared by instances of one LoadedModel.
 #[derive(Clone)]
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
 pub struct PreparedSimulation {
     inner: Arc<PreparedInner>,
 }
 
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
 pub(crate) struct PreparedInner {
     model: Arc<()>,
+    #[cfg(feature = "wasm-runtime")]
     input: Vec<u8>,
     n_values: usize,
     /// The request and its varying targets as given, which the native engine resolves into a
@@ -1140,6 +1204,7 @@ pub(crate) struct PreparedInner {
     varying: Vec<String>,
 }
 
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
 impl std::fmt::Debug for PreparedSimulation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PreparedSimulation")
@@ -1148,6 +1213,7 @@ impl std::fmt::Debug for PreparedSimulation {
     }
 }
 
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
 impl PreparedSimulation {
     /// Number of values supplied per point, in the order of the varying targets.
     pub fn n_values(&self) -> usize {
@@ -1163,11 +1229,13 @@ impl PreparedSimulation {
         request: &SimulationRequest,
         varying: &[String],
     ) -> Result<PreparedSimulation, EngineError> {
+        #[cfg(feature = "wasm-runtime")]
         let input = serde_json::to_vec(&PrepareInput { request, varying })
             .map_err(|error| internal(format!("prepared request serialization failed: {error}")))?;
         Ok(PreparedSimulation {
             inner: Arc::new(PreparedInner {
                 model,
+                #[cfg(feature = "wasm-runtime")]
                 input,
                 n_values: varying.len(),
                 request: request.clone(),
@@ -1177,18 +1245,21 @@ impl PreparedSimulation {
     }
 }
 
+#[cfg(feature = "wasm-runtime")]
 struct CachedPrepared {
     owner: Weak<PreparedInner>,
     id: u32,
 }
 
 #[derive(serde::Serialize)]
+#[cfg(feature = "wasm-runtime")]
 struct PrepareInput<'a> {
     request: &'a SimulationRequest,
     varying: &'a [String],
 }
 
 #[cfg(feature = "native")]
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
 impl PreparedSimulation {
     /// The loaded model this request was prepared for.
     pub(crate) fn model(&self) -> &Arc<()> {
@@ -1215,6 +1286,7 @@ impl PreparedSimulation {
     }
 }
 
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
 impl LoadedModel {
     /// Validates a reusable request once. Each worker lazily resolves its own guest plan;
     /// subsequent points transfer only a numeric vector. Plans are bound to this loaded model.
@@ -1233,6 +1305,7 @@ impl LoadedModel {
 }
 
 /// A model loaded into an engine, in a store of its own; one per model and thread.
+#[cfg(feature = "wasm-runtime")]
 pub struct Instance {
     identity: Arc<()>,
     prepared: BTreeMap<usize, CachedPrepared>,
@@ -1261,6 +1334,7 @@ pub struct Instance {
     load_calls: u64,
 }
 
+#[cfg(feature = "wasm-runtime")]
 impl Instance {
     /// Reads initialized selections without applying events, including DAE constraints.
     ///
@@ -1382,6 +1456,7 @@ impl Instance {
         varying: &[String],
     ) -> Result<PreparedSimulation, EngineError> {
         self.clean_prepared()?;
+        #[cfg(feature = "wasm-runtime")]
         let input = serde_json::to_vec(&PrepareInput { request, varying })
             .map_err(|error| internal(format!("prepared request serialization failed: {error}")))?;
         if input.len() > 16 * 1024 * 1024 {
@@ -1598,6 +1673,7 @@ impl Instance {
 }
 
 #[cfg(test)]
+#[cfg(feature = "wasm-runtime")]
 mod tests {
     use super::*;
 
@@ -1701,5 +1777,14 @@ mod tests {
         for bytes in [vec![], vec![200, 0, 0, 0, b'{'], output("{}", &[])] {
             assert!(matches!(read_output(&bytes), Err(EngineError::Internal(_))));
         }
+    }
+}
+
+#[cfg(all(feature = "native", not(feature = "wasm-runtime")))]
+#[cfg(any(feature = "native", feature = "wasm-runtime"))]
+impl LoadedModel {
+    /// Evaluate initial outputs using the native solver, including consistent DAE initial values.
+    pub fn initial_selections(&self) -> anyhow::Result<Vec<f64>> {
+        Ok(self.instantiate_native()?.initial_selections()?)
     }
 }

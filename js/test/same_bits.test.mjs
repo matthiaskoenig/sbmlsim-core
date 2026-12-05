@@ -26,7 +26,7 @@ function exported() {
   if (process.env.SBMLSIM_CORE_EXPORT) return process.env.SBMLSIM_CORE_EXPORT;
   if (!haveCases()) return null;
   const dir = tempDir("sbmlsim-core-export-");
-  runCli(["testsuite", path.join(ROOT, "testdata", "cases"), "--export", dir]);
+  runCli(["testsuite", path.join(ROOT, "testdata", "cases"), "--model-code", "wasm", "--export", dir]);
   return dir;
 }
 

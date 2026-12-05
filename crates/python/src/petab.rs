@@ -18,7 +18,7 @@ use sbmlsim_petab::{
 };
 
 use crate::errors::{CompileError, SbmlsimCoreError, UnsupportedError};
-use crate::runtime::{BackendRuntime, Runtime};
+use crate::runtime::Runtime;
 
 fn petab_error(error: PetabError) -> PyErr {
     match error {
@@ -102,14 +102,11 @@ impl PetabProblemPy {
     fn of(
         problem: &PetabProblem,
         options: &Options,
-        runtime: Option<&BackendRuntime>,
+        runtime: Option<&sbmlsim_host::NativeCRuntime>,
     ) -> PyResult<Self> {
         let plan = Plan::new(problem, options).map_err(petab_error)?;
         let executor = match runtime {
-            Some(BackendRuntime::Wasmtime(runtime)) => Executor::with_runtime(plan, runtime),
-            Some(BackendRuntime::NativeC(runtime)) => {
-                Executor::with_native_c_runtime(plan, runtime)
-            }
+            Some(runtime) => Executor::with_native_c_runtime(plan, runtime),
             None => Executor::new(plan),
         }
         .map_err(petab_error)?;

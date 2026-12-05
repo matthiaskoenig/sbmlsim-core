@@ -26,7 +26,7 @@ def cell() -> sbmlsim_core.LoadedModel:
     """The cell model of the tests of the stepper of the engine, loaded."""
     sbml = (ROOT / "testdata/models/spt_liver_cell.xml").read_text(encoding="utf-8")
     compiled = sbmlsim_core.compile_sbml(sbml)
-    return sbmlsim_core.Runtime().load(compiled.wasm, compiled.description)
+    return sbmlsim_core.Runtime().load_compiled(compiled)
 
 
 def selections(model: sbmlsim_core.LoadedModel) -> list[str]:

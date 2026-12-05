@@ -28,10 +28,10 @@ def test_native_c_execution_and_artifact_identity(tmp_path: Path):
 
     simulation = request(end=2.0, steps=4)
     native = model.instance().simulate(simulation)
-    jit = core.Runtime().load_sbml(SBML)
-    assert jit.backend == "wasmtime-jit" and jit.native_c_provenance is None
-    np.testing.assert_allclose(
-        native.values, jit.instance().simulate(simulation).values, rtol=1e-10
+    default = core.Runtime().load_sbml(SBML)
+    assert default.backend == "native-c" and default.native_c_provenance is not None
+    np.testing.assert_array_equal(
+        native.values, default.instance().simulate(simulation).values
     )
     np.testing.assert_array_equal(
         model.instance().simulate_prepared(model.prepare(simulation)).values,
@@ -48,22 +48,15 @@ def test_native_c_execution_and_artifact_identity(tmp_path: Path):
 def test_native_c_refusals_do_not_switch_backends(tmp_path: Path, monkeypatch):
     with pytest.raises(ValueError, match="backend"):
         core.Runtime(backend="auto")  # ty: ignore[invalid-argument-type]
-    with pytest.raises(ValueError, match="timeout"):
-        core.Runtime(backend="native-c", timeout_ms=100)
+    with pytest.raises(ValueError, match="native-c"):
+        core.Runtime(backend="wasmtime-jit")  # ty: ignore[invalid-argument-type]
     runtime = core.Runtime(backend="native-c", timeout_ms=0, cache=False)
     compiled = core.compile_sbml(SBML)
-    with pytest.raises(core.LoadError, match="load_sbml"):
-        runtime.load_compiled(compiled)
+    assert runtime.load_compiled(compiled).backend == "native-c"
     with pytest.raises(core.LoadError, match="load_sbml"):
         runtime.load(compiled.wasm, compiled.description)
     with pytest.raises(core.CompileError):
         runtime.load_sbml("<broken")
-    delayed = SBML.replace(
-        "<ci>y</ci>",
-        '<apply><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/delay">delay</csymbol><ci>y</ci><cn>1</cn></apply>',
-    )
-    with pytest.raises(core.UnsupportedError, match="delay"):
-        runtime.load_sbml(delayed)
     monkeypatch.setenv("CC", str(tmp_path / "missing-compiler"))
     with pytest.raises(core.LoadError, match="compiler"):
         core.Runtime(backend="native-c", cache=False).load_sbml(SBML)
@@ -132,3 +125,12 @@ def test_fit_document_and_augmented_readouts_use_native_c(tmp_path: Path):
         expected, ref_failed = ref.residuals(point["x"])
         assert failed == ref_failed
         np.testing.assert_allclose(got, expected, rtol=1e-6, atol=1e-8)
+
+
+def test_native_deadline_interrupts_execution_and_leaves_other_instances_independent():
+    runtime = core.Runtime(timeout_ms=1)
+    model = runtime.load_sbml(SBML)
+    with pytest.raises(core.InternalError, match="native execution interrupted"):
+        model.instance().simulate(request(end=1000, steps=500000))
+    short = model.instance().simulate(request(end=1, steps=1))
+    assert np.isfinite(short.values).all()
