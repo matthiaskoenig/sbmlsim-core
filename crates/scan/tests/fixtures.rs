@@ -62,7 +62,8 @@ const ROUND_CASES: [&str; 5] = [
 ];
 
 /// The fields of the description added since the fixtures were written.
-const ADDED: [&str; 4] = [
+const ADDED: [&str; 5] = [
+    "autonomous",
     "time_unit",
     "initial_assignments",
     "time_dependent",
