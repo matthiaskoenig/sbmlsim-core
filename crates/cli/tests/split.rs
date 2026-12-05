@@ -47,12 +47,22 @@ fn passing_cases() -> Option<Vec<PathBuf>> {
     Some(dirs)
 }
 
-/// The number of functions a module defines.
-fn defined_functions(wasm: &[u8]) -> usize {
-    wasmparser::Parser::new(0)
-        .parse_all(wasm)
-        .filter(|p| matches!(p, Ok(wasmparser::Payload::CodeSectionEntry(_))))
-        .count()
+/// The private helpers, independent of which optional functions are exported.
+fn private_functions(wasm: &[u8]) -> usize {
+    let (mut defined, mut exported) = (0, 0);
+    for payload in wasmparser::Parser::new(0).parse_all(wasm) {
+        match payload.unwrap() {
+            wasmparser::Payload::FunctionSection(section) => defined = section.count(),
+            wasmparser::Payload::ExportSection(section) => {
+                exported = section
+                    .into_iter()
+                    .filter(|e| e.as_ref().unwrap().kind == wasmparser::ExternalKind::Func)
+                    .count() as u32;
+            }
+            _ => {}
+        }
+    }
+    (defined - exported) as usize
 }
 
 /// The exports of a module which call helper functions (which are split).
@@ -79,6 +89,9 @@ fn split_exports(wasm: &[u8], history_helpers: u32) -> Vec<String> {
             _ => {}
         }
     }
+    // A public function may delegate to another export (batch readout calls
+    // scalar readout). Only calls to private, non-history functions indicate splitting.
+    let public: std::collections::BTreeSet<_> = exports.iter().map(|(index, _)| *index).collect();
     exports
         .into_iter()
         .filter(|(index, _)| {
@@ -86,7 +99,7 @@ fn split_exports(wasm: &[u8], history_helpers: u32) -> Vec<String> {
                 .get_operators_reader()
                 .unwrap()
                 .into_iter()
-                .any(|op| matches!(op.unwrap(), wasmparser::Operator::Call { function_index } if function_index >= imports + history_helpers))
+                .any(|op| matches!(op.unwrap(), wasmparser::Operator::Call { function_index } if function_index >= imports + history_helpers && !public.contains(&function_index)))
         })
         .map(|(_, name)| name)
         .collect()
@@ -113,18 +126,13 @@ fn compare(
         },
     )
     .unwrap();
-    let whole_functions = defined_functions(&whole.wasm);
-    // the exports of the contract: fourteen, and the Jacobian in the parameters of a model
-    // which carries one
-    let exports = 14 + usize::from(whole.description.jacobian_p.is_some());
-    let history_helpers = if whole.description.n_delays == 0 {
-        assert_eq!(whole_functions, exports, "{cid}");
-        0
+    let history_helpers = private_functions(&whole.wasm);
+    if whole.description.n_delays == 0 {
+        assert_eq!(history_helpers, 0, "{cid}");
     } else {
         // History lookup/interpolation and operand helpers precede the exports.
-        assert!(whole_functions >= exports + 3, "{cid}");
-        whole_functions - exports
-    };
+        assert!(history_helpers >= 3, "{cid}");
+    }
     // the Jacobian of the module as one (a model_jac whose entry is above the low limits would
     // otherwise be the difference quotient)
     let jacobian = match whole.description.jacobian {
@@ -146,7 +154,7 @@ fn compare(
         .unwrap_or_else(|e| panic!("{cid}: {e}"));
     let is_split = split_exports(&split.wasm, history_helpers as u32);
     assert_eq!(
-        defined_functions(&split.wasm) > whole_functions,
+        private_functions(&split.wasm) > history_helpers,
         !is_split.is_empty(),
         "{cid}"
     );

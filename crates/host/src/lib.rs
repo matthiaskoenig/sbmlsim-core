@@ -344,8 +344,7 @@ impl Runtime {
     /// compiles `model.wasm` once, so that every [`LoadedModel::instantiate`] reuses the module.
     pub fn load(&self, model_wasm: &[u8], desc: &ModelDescription) -> anyhow::Result<LoadedModel> {
         check_contract(&desc.contract, MODEL_CONTRACT)?;
-        let roots_independent_of_algebraic =
-            check_model_sections(model_wasm, desc.n_delays, desc.n_algebraic)?;
+        let capabilities = check_model_sections(model_wasm, desc.n_delays, desc.n_algebraic)?;
         let model_module = Module::new(&self.engine, model_wasm)
             .map_err(anyhow::Error::from)
             .context("model.wasm does not compile")?;
@@ -378,7 +377,7 @@ impl Runtime {
             engine_module: self.engine_module.clone(),
             mathlib_module: self.mathlib_module.clone(),
             model_module,
-            roots_independent_of_algebraic,
+            capabilities,
             memory_type: self.memory_type.clone(),
             max_memory: self.max_memory,
             desc: Arc::new(desc.clone()),
@@ -445,7 +444,7 @@ pub struct LoadedModel {
     engine_module: GuestModule,
     mathlib_module: Module,
     model_module: Module,
-    roots_independent_of_algebraic: bool,
+    capabilities: ModelCapabilities,
     memory_type: MemoryType,
     max_memory: usize,
     /// The description, which the steppers of the model share.
@@ -590,7 +589,7 @@ impl LoadedModel {
                 desc.id
             );
         }
-        if self.roots_independent_of_algebraic
+        if self.capabilities.independent_roots
             && let Ok(set_certificate) =
                 engine.get_typed_func::<i32, ()>(&mut instance.store, "engine_set_root_certificate")
         {
@@ -835,17 +834,30 @@ impl ModelFunctions {
     }
 }
 
+#[derive(Default)]
+struct ModelCapabilities {
+    independent_roots: bool,
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    batch_readout: bool,
+}
+
 /// Checks that a model defines no memory, no mutable global, no data segment and no start
-/// function. Returns whether the module carries a single recognized root certificate.
+/// function. Returns the optional capabilities explicitly advertised by the module.
 fn check_model_sections(
     model_wasm: &[u8],
     n_delays: u32,
     n_algebraic: u32,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<ModelCapabilities> {
+    let mut batch = None;
     let mut history = None;
     let mut root_certificate = None;
     for payload in Parser::new(0).parse_all(model_wasm) {
         match payload.context("model.wasm is not a WebAssembly module")? {
+            Payload::CustomSection(section)
+                if section.name() == sbmlsim_abi::SELECTIONS_BATCH_SECTION =>
+            {
+                batch = Some(batch.is_none() && section.data() == [1]);
+            }
             Payload::CustomSection(section) if section.name() == sbmlsim_abi::ROOTS_SECTION => {
                 let expected = n_algebraic.to_le_bytes();
                 root_certificate = Some(
@@ -894,7 +906,10 @@ fn check_model_sections(
         history.unwrap_or(0) == n_delays,
         "model.wasm history sites differ from its description"
     );
-    Ok(root_certificate == Some(true))
+    Ok(ModelCapabilities {
+        independent_roots: root_certificate == Some(true),
+        batch_readout: batch == Some(true),
+    })
 }
 
 /// The custom section [`ENGINE_SECTION`] of `engine.wasm`.
@@ -1587,7 +1602,9 @@ mod tests {
         ] {
             let wasm = wat::parse_str(format!("(module {sections})")).unwrap();
             assert_eq!(
-                check_model_sections(&wasm, 0, n_algebraic).unwrap(),
+                check_model_sections(&wasm, 0, n_algebraic)
+                    .unwrap()
+                    .independent_roots,
                 expected
             );
         }

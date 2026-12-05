@@ -269,6 +269,55 @@ impl ModuleBuilder {
         self.last_position()
     }
 
+    /// Optional native readout over a block of rows. The last emitted function is
+    /// the ordinary selection program, including any helpers of a split program.
+    pub(crate) fn selection_batch(&mut self, states: usize, selections: usize) {
+        let scalar = self.last_position();
+        let mut code = Vec::new();
+        let mut calls = Vec::new();
+        // Arguments: remaining rows, times, states, shared p, shared mask, output.
+        InstructionSink::new(&mut code)
+            .block(BlockType::Empty)
+            .loop_(BlockType::Empty)
+            .local_get(0)
+            .i32_eqz()
+            .br_if(1)
+            .local_get(1)
+            .f64_load(slot(0))
+            .local_get(2)
+            .local_get(3)
+            .local_get(4)
+            .local_get(5);
+        call_defined(&mut code, &mut calls, scalar);
+        let mut sink = InstructionSink::new(&mut code);
+        for (index, stride) in [(1, 8), (2, states * 8), (5, selections * 8)] {
+            sink.local_get(index)
+                .i32_const(stride as i32)
+                .i32_add()
+                .local_set(index);
+        }
+        sink.local_get(0)
+            .i32_const(1)
+            .i32_sub()
+            .local_set(0)
+            .br(0)
+            .end()
+            .end();
+        if self.limits.locals >= 6 && body_size(0, code.len()) <= self.limits.bytes {
+            self.raw(
+                Some(sbmlsim_abi::SELECTIONS_BATCH),
+                &[ValType::I32; 6],
+                &[],
+                RawCode {
+                    integers: 0,
+                    floats: 0,
+                    code,
+                    calls,
+                },
+            );
+        }
+    }
+
     /// The bytes of the module.
     pub(crate) fn finish(mut self) -> Vec<u8> {
         let math_types: Vec<u32> = self
@@ -330,6 +379,16 @@ impl ModuleBuilder {
             .section(&functions)
             .section(&exports)
             .section(&code);
+        if self
+            .functions
+            .iter()
+            .any(|f| f.export == Some(sbmlsim_abi::SELECTIONS_BATCH))
+        {
+            module.section(&wasm_encoder::CustomSection {
+                name: sbmlsim_abi::SELECTIONS_BATCH_SECTION.into(),
+                data: [1].as_slice().into(),
+            });
+        }
         if self.history_slots > 0 {
             use sbmlsim_abi::history;
             let mut data = [0_u8; 8];

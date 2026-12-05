@@ -721,6 +721,8 @@ fn module(
         &selections,
     )?;
 
+    m.selection_batch(model.states.len(), model.selections.len());
+
     // model_assign(t, y, p)
     let assign: Vec<Stmt<'_>> = model
         .assignment_rules
@@ -994,6 +996,8 @@ fn optimized_module(
         &sig(abi::SELECTIONS, &[F64, I32, I32, I32, I32], &[], VECTORS),
         &program_stmts(&plan.selections, selection),
     )?;
+
+    m.selection_batch(model.states.len(), model.selections.len());
 
     // model_assign(t, y, p): every rule stored before the next one reads the memory, then the
     // constants

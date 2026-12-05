@@ -577,3 +577,56 @@ fn a_stack_exhausted_by_the_model_is_an_internal_error() {
         Err(EngineError::Internal(m)) if m.contains("not used again")
     ));
 }
+
+#[test]
+fn optional_batch_is_used_only_for_plain_grid_readout() {
+    let source = decay_wat();
+    let mut wat = source.trim_end().strip_suffix(')').unwrap().to_string();
+    wat.push_str(
+        r#"(func (export "model_selections_batch") (param i32 i32 i32 i32 i32 i32) unreachable))"#,
+    );
+    let namesake = wat::parse_str(&wat).unwrap();
+    let marked = wat.trim_end().strip_suffix(')').unwrap();
+    let wasm = wat::parse_str(format!(
+        r#"{} (@custom "{}" "\01"))"#,
+        marked,
+        sbmlsim_abi::SELECTIONS_BATCH_SECTION
+    ))
+    .unwrap();
+    let mut req = request();
+    req.output = Output::Uniform { steps: 67 };
+    assert!(
+        runtime()
+            .instantiate_native(&namesake, &description())
+            .unwrap()
+            .simulate(&req)
+            .is_ok()
+    );
+    let run = |req: &SimulationRequest| {
+        runtime()
+            .instantiate_native(&wasm, &description())
+            .unwrap()
+            .simulate(req)
+    };
+    assert!(matches!(run(&req), Err(EngineError::Internal(_))));
+    assert!(
+        runtime()
+            .instantiate_native(&decay_wasm(), &description())
+            .unwrap()
+            .simulate(&req)
+            .is_ok()
+    );
+    let mut guarded = req.clone();
+    guarded.changes.push(Change {
+        time: 4.0,
+        values: vec![("k".into(), 1.0)],
+        increments: vec![],
+        forms: vec![],
+    });
+    assert!(run(&guarded).is_ok());
+    let mut guarded = req.clone();
+    guarded.local_errors = true;
+    assert!(run(&guarded).is_ok());
+    req.sensitivities.push("k".into());
+    assert!(run(&req).is_ok());
+}

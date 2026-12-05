@@ -63,6 +63,9 @@
 //!   [`ModelDescription::selections`] whose byte of `mask` (one per selection, in its order) is
 //!   not 0, each at its position in `out`; it may write others too (the compiler computes only
 //!   the cheap ones, a load or two, without looking at the mask).
+//! - A module carrying the version-one [`SELECTIONS_BATCH_SECTION`] may export
+//!   [`SELECTIONS_BATCH`] for pure readout of consecutive snapshots. Each row has the
+//!   same parameter vector and mask and produces the same selected bits as the scalar call.
 //! - `model_assign(t, y, p)` writes the current values of the targets of assignment rules into
 //!   `p` and `y`, then the constants into `p` (after a change or an event).
 //! - `model_sizes(out)` writes the sizes of the model as seven `i32` (little endian) at `out`:
@@ -258,6 +261,13 @@ pub const EVENT_VALUES: &str = "model_event_values";
 pub const EVENT_APPLY: &str = "model_event_apply";
 /// Export name of `model_selections`.
 pub const SELECTIONS: &str = "model_selections";
+/// Optional column evaluation over rows: (count, times, states, parameters, mask, out).
+/// Times and row-major states are snapshots. Parameters and mask are shared; output
+/// has one full selection vector per row, with the same masked semantics as `model_selections`.
+pub const SELECTIONS_BATCH: &str = "model_selections_batch";
+/// An opt-in to batched selection evaluation. One section with the byte 1 opts in;
+/// other modules retain scalar callback ordering even if they export a namesake.
+pub const SELECTIONS_BATCH_SECTION: &str = "sbmlsim.selections_batch";
 /// Export name of `model_assign`.
 pub const ASSIGN: &str = "model_assign";
 /// Export name of `model_sizes`.
