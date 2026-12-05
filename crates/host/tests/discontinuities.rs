@@ -517,3 +517,55 @@ fn a_wide_xor_preserves_root_crossings_in_native_and_wasm_engines() {
         assert!((a - b).abs() < 1e-7, "{a} != {b}");
     }
 }
+
+#[test]
+#[cfg(feature = "native")]
+fn assignment_outputs_around_a_change_without_event_triggers() {
+    // The piecewise root takes the event-aware path. At the change the grid includes
+    // both sides of the increment, with the derived output evaluated on each side.
+    let xml = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="derived">
+<listOfParameters><parameter id="x" value="0" constant="false"/><parameter id="v" constant="false"/></listOfParameters>
+<listOfRules><rateRule variable="x"><math {MATH}><cn>1</cn></math></rateRule>
+<assignmentRule variable="v"><math {MATH}><piecewise><piece><ci>x</ci><apply><lt/>{TIME}<cn>1</cn></apply></piece><otherwise><apply><times/><cn>2</cn><ci>x</ci></apply></otherwise></piecewise></math></assignmentRule>
+</listOfRules></model></sbml>"#
+    );
+    let model = compile(&xml, &CompileOptions::default()).unwrap();
+    assert!(model.description.events.is_empty());
+    assert_eq!(model.description.n_discontinuity_roots, 1);
+    let mut req = request(2.0, Output::Uniform { steps: 4 });
+    req.selections = ["time", "v", "v"].map(String::from).to_vec();
+    req.changes.push(sbmlsim_abi::Change {
+        time: 1.5,
+        increments: vec![("x".into(), 4.0)],
+        ..Default::default()
+    });
+    let wasm = run(&model, &req).0;
+    let mut native = runtime()
+        .instantiate_native(&model.wasm, &model.description)
+        .unwrap();
+    for result in [wasm, native.simulate(&req).unwrap()] {
+        assert_eq!(result.n_rows, 6);
+        for (row, (time, derived)) in result.values.as_chunks::<3>().0.iter().zip([
+            (0., 0.),
+            (0.5, 0.5),
+            (1., 2.),
+            (1.5, 3.),
+            (1.5, 11.),
+            (2., 12.),
+        ]) {
+            assert_eq!(row[0], time);
+            assert!((row[1] - derived).abs() < 1e-12, "{row:?}");
+            assert_eq!(row[1].to_bits(), row[2].to_bits());
+        }
+    }
+    // Forward sensitivities across a piecewise root are explicitly unsupported.
+    req.sensitivities.push("x".into());
+    let mut wasm = runtime()
+        .instantiate(&model.wasm, &model.description)
+        .unwrap();
+    let error = wasm.simulate(&req).unwrap_err().to_string();
+    assert!(error.contains("output of engine.wasm"), "{error}");
+    let error = native.simulate(&req).unwrap_err().to_string();
+    assert!(error.contains("discontinuities"), "{error}");
+}
