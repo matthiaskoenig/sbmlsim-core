@@ -217,6 +217,7 @@ fn helper_names(n: usize) -> impl Iterator<Item = String> {
         "HistFrame",
         "HistoryResidual",
         "hist_span",
+        "hist_copy",
         "hist_word",
         "hist_num",
         "hist_setw",
@@ -237,7 +238,7 @@ fn helper_names(n: usize) -> impl Iterator<Item = String> {
 pub(crate) fn finish(unit: &mut Unit, sites: usize) {
     for name in helper_names(sites)
         .chain(fields().into_iter().map(|(s, _)| s.into()))
-        .chain(["HIST_NY".into(), "HIST_NP".into()])
+        .chain(["HIST_NY".into(), "HIST_NP".into(), "HIST_LE".into()])
     {
         writeln!(unit.code, "#undef {name}").unwrap();
     }

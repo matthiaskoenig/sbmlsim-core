@@ -15,25 +15,76 @@ static inline int hist_span(History *h, uint64_t at, size_t n) {
     h->invalid = 1;
     return 0;
 }
+/* The serialized engine history is little-endian. Scratch frames contain native
+ * doubles. Known little-endian targets copy bytes directly; the portable path
+ * assembles the IEEE bits as integers before transferring them to doubles. */
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) &&                                 \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define HIST_LE 1
+#else
+#define HIST_LE 0
+#endif
 static inline uint32_t hist_word(History *h, uint64_t at) {
-    uint32_t v = 0;
-    if (hist_span(h, at, sizeof v))
-        memcpy(&v, h->bytes + at, sizeof v);
-    return v;
+    uint32_t value = 0;
+    if (!hist_span(h, at, sizeof value))
+        return 0;
+#if HIST_LE
+    memcpy(&value, h->bytes + at, sizeof value);
+#else
+    for (size_t j = 0; j < sizeof value; ++j)
+        value |= (uint32_t)h->bytes[at + j] << (8 * j);
+#endif
+    return value;
 }
 static inline double hist_num(History *h, uint64_t at) {
-    double v = NAN;
-    if (hist_span(h, at, sizeof v))
-        memcpy(&v, h->bytes + at, sizeof v);
-    return v;
+    if (!hist_span(h, at, sizeof(double)))
+        return NAN;
+    double value;
+#if HIST_LE
+    memcpy(&value, h->bytes + at, sizeof value);
+#else
+    uint64_t bits = 0;
+    for (size_t j = 0; j < sizeof bits; ++j)
+        bits |= (uint64_t)h->bytes[at + j] << (8 * j);
+    memcpy(&value, &bits, sizeof value);
+#endif
+    return value;
 }
-static inline void hist_setw(History *h, uint64_t at, uint32_t v) {
-    if (hist_span(h, at, sizeof v))
-        memcpy(h->bytes + at, &v, sizeof v);
+static inline void hist_setw(History *h, uint64_t at, uint32_t value) {
+    if (!hist_span(h, at, sizeof value))
+        return;
+#if HIST_LE
+    memcpy(h->bytes + at, &value, sizeof value);
+#else
+    for (size_t j = 0; j < sizeof value; ++j)
+        h->bytes[at + j] = (uint8_t)(value >> (8 * j));
+#endif
 }
-static inline void hist_setn(History *h, uint64_t at, double v) {
-    if (hist_span(h, at, sizeof v))
-        memcpy(h->bytes + at, &v, sizeof v);
+static inline void hist_setn(History *h, uint64_t at, double value) {
+    if (!hist_span(h, at, sizeof value))
+        return;
+#if HIST_LE
+    memcpy(h->bytes + at, &value, sizeof value);
+#else
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    for (size_t j = 0; j < sizeof bits; ++j)
+        h->bytes[at + j] = (uint8_t)(bits >> (8 * j));
+#endif
+}
+static inline void hist_copy(History *h, double *out, uint64_t at, size_t n) {
+    /* The caller checks the full serialized range. memmove also permits
+     * malformed overlapping scratch addresses without out-of-bounds access. */
+    memmove(out, h->bytes + at, n * sizeof(double));
+#if !HIST_LE
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char *src = (const unsigned char *)(out + i);
+        uint64_t bits = 0;
+        for (size_t j = 0; j < sizeof bits; ++j)
+            bits |= (uint64_t)src[j] << (8 * j);
+        memcpy(out + i, &bits, sizeof bits);
+    }
+#endif
 }
 static inline void hist_fail(History *h, uint32_t reason) {
     if (reason != MISSING_RECORD || !hist_word(h, STATUS))
@@ -113,8 +164,8 @@ static inline int hist_enter(History *h, double t, double lag, HistFrame *f, con
         if (!hist_span(h, y, HIST_NY * sizeof(double)) ||
             !hist_span(h, p, HIST_NP * sizeof(double)))
             return 0;
-        memmove(f->y, h->bytes + y, HIST_NY * sizeof(double));
-        memmove(f->p, h->bytes + p, HIST_NP * sizeof(double));
+        hist_copy(h, f->y, y, HIST_NY);
+        hist_copy(h, f->p, p, HIST_NP);
         hist_setn(h, ACTIVE_SHIFT, 0.0);
         hist_setw(h, DEPTH, f->depth + 1);
         return 1;

@@ -594,29 +594,55 @@ fn native_history_callback_checks_bounds_and_integrates_delayed_feedback() {
     assert!((result.values[9] + 0.5).abs() < 1e-7);
     // A forged table pointer is rejected inside the actual compiled callback,
     // before dereferencing outside the history view.
-    let (source, bad) = native(&delay);
-    let mut arena = vec![0u8; 256];
-    use sbmlsim_abi::history as h;
-    for (field, word) in [
-        (h::SCRATCH, 112u32),
-        (h::CAPACITY, 1),
-        (h::FIXED, 104),
-        (h::N_RECORDS, 1),
-        (h::RECORDS, u32::MAX),
-    ] {
-        let at = field as usize;
-        arena[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    let source = generate(&delay).unwrap();
+    // Force the portable implementation as well on little-endian CI hosts.
+    let portable = source
+        .code
+        .replace("#define HIST_LE 1", "#define HIST_LE 0");
+    assert_ne!(portable, source.code);
+    for code in [&source.code, &portable] {
+        let model = CModel::new(Library::build(code).unwrap(), &source.description).unwrap();
+        let mut arena = vec![0u8; 256];
+        use sbmlsim_abi::history as h;
+        for (field, word) in [
+            (h::SCRATCH, 112u32),
+            (h::CAPACITY, 1),
+            (h::FIXED, 104),
+            (h::N_RECORDS, 1),
+            (h::RECORDS, u32::MAX),
+        ] {
+            let at = field as usize;
+            arena[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        let params =
+            vec![0.; source.description.parameters.len() + source.description.n_constants as usize];
+        model.set_history(&arena, &[(0, arena.len())], 0).unwrap();
+        let mut derivative = [0.0];
+        model.rhs(2., &[1.], &params, &mut derivative);
+        assert!(model.check_error().is_err());
+        assert!(
+            model
+                .read_history_status(&mut arena[..h::HEADER_BYTES as usize])
+                .is_err()
+        );
+        assert!(derivative[0].is_nan());
+
+        // Reinstall a valid serialized prehistory in the same instance. Read a
+        // nontrivial IEEE pattern into native scratch and write MIN_LAG back as LE.
+        let prior = f64::from_bits(0x40123456789abcde);
+        let at = h::DEFAULT_Y as usize;
+        arena[at..at + 4].copy_from_slice(&160u32.to_le_bytes());
+        arena[160..168].copy_from_slice(&prior.to_le_bytes());
+        let at = h::MIN_LAG as usize;
+        arena[at..at + 8].copy_from_slice(&f64::INFINITY.to_le_bytes());
+        model.set_history(&arena, &[(0, arena.len())], 0).unwrap();
+        model.rhs(0., &[1.], &params, &mut derivative);
+        model.check_error().unwrap();
+        assert_eq!(derivative[0].to_bits(), (-prior).to_bits());
+        let mut header = [0u8; h::HEADER_BYTES as usize];
+        assert!(model.read_history_status(&mut header).unwrap());
+        assert_eq!(header[at..at + 8], 1.0_f64.to_le_bytes());
     }
-    bad.set_history(&arena, &[(0, arena.len())], 0).unwrap();
-    let mut derivative = [0.0];
-    bad.rhs(
-        2.,
-        &[1.],
-        &vec![0.; source.description.parameters.len() + source.description.n_constants as usize],
-        &mut derivative,
-    );
-    assert!(bad.check_error().is_err());
-    assert!(derivative[0].is_nan());
 }
 
 #[test]
