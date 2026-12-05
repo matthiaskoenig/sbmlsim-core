@@ -343,6 +343,56 @@ impl<'a> Recorder<'a> {
             .map_err(|_| out_of_memory(len - self.prefix + k))
     }
 
+    fn limit_error(&self, time: f64, rows: usize) -> EngineError {
+        EngineError::Integration {
+            flag: OUTPUT_LIMIT_FLAG,
+            time,
+            message: format!(
+                "the result would exceed the limit of {} values ({} rows of {} columns)",
+                self.cap,
+                rows,
+                self.columns.len()
+            ),
+        }
+    }
+
+    /// Repeats one exact equilibrium readout on a validated output grid. A repeated
+    /// selection named `time` can also be a model entity, so only resolved clock
+    /// columns get the output time.
+    pub fn stationary_rows(
+        &mut self,
+        times: &[f64],
+        y: &[f64],
+        p: &[f64],
+    ) -> Result<(), EngineError> {
+        let Some((&first, rest)) = times.split_first() else {
+            return Ok(());
+        };
+        let width = self.columns.len(); // at least the clock column of a simulation
+        let capacity = self.cap / width;
+        if let Some(&time) = times.get(capacity) {
+            return Err(self.limit_error(time, capacity));
+        }
+        self.reserve(times.len())?;
+        self.row(first, y, p)?;
+        let range = self.prefix..self.values.len();
+        for _ in rest {
+            self.values.extend_from_within(range.clone());
+        }
+        for (i, column) in self.columns.iter().enumerate() {
+            if matches!(column, Column::Time) {
+                for (row, t) in self.values[self.prefix..]
+                    .chunks_exact_mut(width)
+                    .zip(times)
+                {
+                    row[i] = *t;
+                }
+            }
+        }
+        self.n_rows = times.len();
+        Ok(())
+    }
+
     /// Appends the row of the time `t`, the state `y` and the parameters `p`.
     ///
     /// Fails with [`OUTPUT_LIMIT_FLAG`] when the row would exceed the cap of values of the
@@ -354,16 +404,7 @@ impl<'a> Recorder<'a> {
         let per_row = k * (1 + self.sensitivities.as_ref().map_or(0, Sensitivities::len))
             + self.local_errors.as_ref().map_or(0, LocalErrors::len);
         if self.values.len() - self.prefix + per_row > self.cap {
-            return Err(EngineError::Integration {
-                flag: OUTPUT_LIMIT_FLAG,
-                time: t,
-                message: format!(
-                    "the result would exceed the limit of {} values ({} rows of {} columns)",
-                    self.cap,
-                    self.n_rows,
-                    self.columns.len()
-                ),
-            });
+            return Err(self.limit_error(t, self.n_rows));
         }
         // a recorder without columns (a stepper's) records no value of the model
         if k > 0 {

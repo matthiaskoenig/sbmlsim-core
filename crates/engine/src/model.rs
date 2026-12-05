@@ -188,6 +188,7 @@ mod test_models {
             time_unit: None,
             initial_assignments: Vec::new(),
             time_dependent: false,
+            autonomous: false,
         }
     }
 
@@ -734,6 +735,7 @@ mod test_models {
                 time_unit: None,
                 initial_assignments: Vec::new(),
                 time_dependent: false,
+                autonomous: false,
             }
         }
     }

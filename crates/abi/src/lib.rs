@@ -384,6 +384,10 @@ pub struct ModelDescription {
     /// libroadrunner does) and not at the time 0.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub time_dependent: bool,
+    /// The compiler established that neither rates nor selections read time or history.
+    /// Older and custom model descriptions carry no proof by default.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub autonomous: bool,
 }
 
 /// A driven species: a species which left the state vector and follows the prescribed path
@@ -1109,6 +1113,7 @@ mod tests {
             time_unit: Some("60*second".to_string()),
             initial_assignments: vec!["S".to_string()],
             time_dependent: true,
+            autonomous: false,
         };
         let sizes = ModelSizes::of(&d);
         assert_eq!(sizes.words(), [1, 0, 1, 1, 3, 2, 1]);
@@ -1134,7 +1139,9 @@ mod tests {
         }
         let before: ModelDescription = serde_json::from_value(value).unwrap();
         assert_eq!(before.time_unit, None);
-        assert!(before.initial_assignments.is_empty() && !before.time_dependent);
+        assert!(
+            before.initial_assignments.is_empty() && !before.time_dependent && !before.autonomous
+        );
         let json = serde_json::to_string(&before).unwrap();
         for key in ["time_unit", "initial_assignments", "time_dependent"] {
             assert!(!json.contains(key), "{key}");

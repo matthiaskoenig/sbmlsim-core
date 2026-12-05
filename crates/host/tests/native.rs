@@ -118,3 +118,66 @@ fn the_memory_limit_bounds_a_native_result() {
     // the instance answers the request after it
     assert!(instance.simulate(&base).is_ok());
 }
+
+#[test]
+fn an_initial_zero_rate_is_not_an_equilibrium_when_the_model_reads_time() {
+    let clock = r#"<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol>"#;
+    let xml = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="m">
+        <listOfParameters><parameter id="y" value="0" constant="false"/></listOfParameters>
+        <listOfRules><rateRule variable="y"><math xmlns="http://www.w3.org/1998/Math/MathML">{clock}</math></rateRule></listOfRules>
+        </model></sbml>"#
+    );
+    // A time-dependent selection also prevents broadcast when the RHS itself is zero.
+    let with_clock_selection = xml
+        .replace(
+            r#"<rateRule variable="y">"#,
+            r#"<assignmentRule variable="y">"#,
+        )
+        .replace("</rateRule>", "</assignmentRule>");
+    let selected = compile(&with_clock_selection, &CompileOptions::default()).unwrap();
+    assert!(!selected.description.autonomous);
+    let compiled = compile(&xml, &CompileOptions::default()).unwrap();
+    assert!(!compiled.description.autonomous);
+    let mut instance = Runtime::embedded()
+        .unwrap()
+        .instantiate_native(&compiled.wasm, &compiled.description)
+        .unwrap();
+    let mut request: SimulationRequest =
+        serde_json::from_str(include_str!("decay-model/request.json")).unwrap();
+    request.end = 2.0;
+    request.output = sbmlsim_abi::Output::Times(vec![0.0, 2.0]);
+    request.settings = Default::default();
+    let output = instance.simulate(&request).unwrap();
+    assert!((output.values[3] - 2.0).abs() < 1e-5);
+    assert!(instance.stats().steps > 0);
+    assert_eq!(instance.stats().probe_rhs_evals, 0);
+}
+
+#[test]
+fn the_compiled_equilibrium_has_the_same_bits_on_both_hosts() {
+    let model = compile(include_str!("decay.xml"), &CompileOptions::default()).unwrap();
+    assert!(model.description.autonomous);
+    let runtime = Runtime::embedded().unwrap();
+    let mut wasm = runtime
+        .instantiate(&model.wasm, &model.description)
+        .unwrap();
+    let mut native = runtime
+        .instantiate_native(&model.wasm, &model.description)
+        .unwrap();
+    let mut request: SimulationRequest =
+        serde_json::from_str(include_str!("decay-model/request.json")).unwrap();
+    request.settings = Default::default();
+    request.preinit = vec![("y".into(), 0.0)];
+    request.selections = vec!["t_half".into(), "time".into(), "y".into(), "t_half".into()];
+    let a = wasm.simulate(&request).unwrap();
+    let b = native.simulate(&request).unwrap();
+    assert_eq!((a.n_rows, a.columns), (b.n_rows, b.columns));
+    assert_eq!(
+        a.values.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+        b.values.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+    );
+    assert_eq!(wasm.stats().unwrap(), native.stats());
+    assert_eq!(native.stats().probe_rhs_evals, 1);
+    assert_eq!(native.stats().integrations, 0);
+}

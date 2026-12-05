@@ -218,6 +218,7 @@ impl PreparedRequest {
 }
 
 struct Plan {
+    probe_equilibrium: bool,
     req: RunSettings,
     names: Vec<String>,
     columns: Vec<Column>,
@@ -1175,7 +1176,35 @@ fn prepare(
             mask[*index] = 1;
         }
     }
+    // Keep requests with explicit solver limits on the integrator: they can fail even
+    // when the trajectory is constant. Extremely small error weights can fail as well.
+    let probe_equilibrium = desc.autonomous
+        && !desc.time_dependent
+        && !desc.states.is_empty()
+        && desc.n_algebraic == 0
+        && desc.n_delays == 0
+        && desc.n_roots == 0
+        && desc.events.is_empty()
+        && desc.driven.is_empty()
+        && !req.steps
+        && !req.local_errors
+        && req.steady_state.is_none()
+        && req.steady_state_after.is_none()
+        && req.root_guard.is_none()
+        && changes.time(0).is_none()
+        && sensitivities.is_empty()
+        && times
+            .last()
+            .is_some_and(|t| !segments::too_close(start, *t))
+        && req.settings.relative_tolerance >= 64.0 * f64::EPSILON
+        && req.settings
+            == (IntegratorSettings {
+                relative_tolerance: req.settings.relative_tolerance,
+                absolute_tolerance: req.settings.absolute_tolerance.clone(),
+                ..Default::default()
+            });
     Ok(Plan {
+        probe_equilibrium,
         req,
         names,
         columns,
@@ -1607,6 +1636,45 @@ fn run_model<const DAE: bool, H: delay::Mode>(
         );
     }
 
+    // Check the actual state after all pre-initialization values have been applied. Do
+    // not broadcast a negative zero state: dense output can change its sign. Preserve
+    // the solver's diagnostics for invalid states or error weights.
+    if plan.probe_equilibrium
+        && scratch.y.iter().enumerate().all(|(i, y)| {
+            let atol = match &req.settings.absolute_tolerance {
+                Tolerance::Scalar(a) => *a,
+                Tolerance::PerState(a) => a[i],
+            };
+            let weight = req.settings.relative_tolerance * y.abs() + atol;
+            y.is_finite()
+                && !y.is_sign_negative()
+                && weight.is_normal()
+                && weight.recip().is_finite()
+        })
+    {
+        let rates = &mut scratch.steady_rates;
+        rates.resize(scratch.y.len(), 0.0);
+        model.rhs(start, &scratch.y, &scratch.p, rates);
+        stats.probe_rhs_evals = 1;
+        model.check_error()?;
+        if rates.iter().all(|r| *r == 0.0) {
+            if let Some(config) = &plan.config {
+                solver::check_index_range(config)?;
+            }
+            let prefix = prefix(names);
+            let mut recorder = Recorder::with_scratch(
+                model,
+                columns,
+                &plan.mask,
+                &mut scratch.selections,
+                metadata.max_output_values,
+                prefix,
+            )?;
+            recorder.stationary_rows(times, &scratch.y, &scratch.p)?;
+            return Ok(RecordedValues::from_recorder(recorder, prefix));
+        }
+    }
+
     // a model without states but with events integrates one state of the rate 0, so CVODE
     // locates the zeros of its root functions
     let n_cvode = n_integrated(desc);
@@ -1715,7 +1783,7 @@ fn run_model<const DAE: bool, H: delay::Mode>(
     } else {
         None
     };
-    let mut probe_rhs = 0;
+    let mut probe_rhs = stats.probe_rhs_evals;
     let mut root_guard: Option<sbmlsim_abi::RootGuardState> = None;
     let (outcome, mut cvode_counts) = match cvode {
         Some(cvode) if with_events => {

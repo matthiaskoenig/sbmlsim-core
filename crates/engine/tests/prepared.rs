@@ -364,3 +364,98 @@ fn alternating_plans_reset_preinit_and_selection_masks() {
         }
     }
 }
+
+#[test]
+fn an_autonomous_equilibrium_reuses_selections_but_not_the_previous_state() {
+    let model = Decay { k: 0.5 };
+    let mut desc = model.description();
+    assert!(!desc.autonomous);
+    desc.autonomous = true;
+    let mut engine = Engine::new(Box::new(model), desc).unwrap();
+    let mut legacy = decay();
+    let mut req = request();
+    req.output = Output::Times(vec![0.25, 0.25, 0.5, 2.0]);
+    req.selections = vec!["y".into(), "time".into(), "y".into()];
+    let plan = engine.prepare(&req, &["y".into()]).unwrap();
+    for y in [0.0, 2.0, -0.0, 0.0] {
+        req.preinit = vec![("y".into(), y)];
+        let reference = legacy.simulate(&req).unwrap();
+        let actual = engine.simulate_prepared(&plan, &[y]).unwrap();
+        equal(&actual, &reference);
+        let stats = engine.stats();
+        assert_eq!(stats.integrations == 0, y.to_bits() == 0);
+        assert_eq!(stats.probe_rhs_evals, u64::from(!y.is_sign_negative()));
+        assert!(legacy.stats().integrations > 0);
+    }
+    let mut limited = engine.with_max_output_values(4);
+    assert!(limited.prepare(&req, &[]).is_err());
+    assert!(matches!(
+        limited.simulate_prepared(&plan, &[0.0]),
+        Err(EngineError::Integration {
+            flag: sbmlsim_engine::OUTPUT_LIMIT_FLAG,
+            time: 0.25,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn equilibrium_does_not_skip_solver_outputs_changes_or_invalid_error_weights() {
+    let model = Decay { k: 0.5 };
+    let mut desc = model.description();
+    desc.autonomous = true;
+    let mut engine = Engine::new(Box::new(model), desc).unwrap();
+    let mut base = request();
+    base.preinit = vec![("y".into(), 0.0)];
+    let mut sensitivities = base.clone();
+    sensitivities.sensitivities = vec!["y".into()];
+    let mut errors = base.clone();
+    errors.local_errors = true;
+    let mut steps = base.clone();
+    steps.output = Output::IntegratorSteps;
+    let mut changes = base.clone();
+    changes.changes.push(Change {
+        time: 1.0,
+        values: vec![("y".into(), 2.0)],
+        increments: vec![],
+        forms: vec![],
+    });
+    let mut steady = base.clone();
+    steady.steady_state = Some(SteadyState::default());
+    for req in [sensitivities, errors, steps, changes, steady] {
+        let expected = decay().simulate(&req).unwrap();
+        let actual = engine.simulate(&req).unwrap();
+        equal(&actual, &expected);
+        assert_eq!(actual.sensitivities, expected.sensitivities);
+        assert!(engine.stats().integrations > 0);
+        assert_eq!(engine.stats().probe_rhs_evals, 0);
+    }
+    base.settings.absolute_tolerance = Tolerance::Scalar(0.0);
+    assert!(engine.simulate(&base).is_err());
+    assert_eq!(engine.stats().probe_rhs_evals, 0);
+}
+
+#[test]
+fn an_autonomous_event_model_with_zero_rates_still_executes_its_event() {
+    // A true initial trigger schedules an assignment in the future, even though no RHS changes.
+    let mut event = TestEvent::new("pulse", |_, _, _| true, vec![]);
+    event.initial_value = false;
+    event.delay = Some(|_, _, _| 1.0);
+    event.assignments = vec![(Target::State(0), |_, _, _| 7.0)];
+    let model = EventModel {
+        states: vec![("y", 0.0)],
+        parameters: vec![],
+        rhs: |_, _, _, rates| rates[0] = 0.0,
+        events: vec![event],
+        discontinuities: vec![],
+    };
+    let mut desc = model.description();
+    desc.autonomous = true;
+    let mut engine = Engine::new(Box::new(model), desc).unwrap();
+    let mut req = request();
+    req.selections = vec!["y".into()];
+    let result = engine.simulate(&req).unwrap();
+    assert_eq!(result.values[1], 0.0);
+    assert_eq!(result.values.last(), Some(&7.0));
+    assert!(engine.stats().integrations > 0);
+}
