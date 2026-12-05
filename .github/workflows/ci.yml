@@ -363,7 +363,7 @@ jobs:
       # and of the C target over the cases; `--skip` takes every test whose name contains
       # optimized_bits_equal, which the job testsuite-cases-optimizer runs with the same filter, so
       # the two jobs together run every test once
-      - run: cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native -- --skip optimized_bits_equal
+      - run: cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native,sbmlsim-cli/browser -- --skip optimized_bits_equal
   testsuite-cases-optimizer:
     # the test optimized_bits_equal of sbmlsim-cli, the longest of the job testsuite-cases (a minute
     # and a half on every core): every passing case of the SBML Test Suite compiled with and
@@ -403,7 +403,7 @@ jobs:
       - name: cargo test ... -- optimized_bits_equal
         run: |
           set -o pipefail
-          cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native -- optimized_bits_equal 2>&1 | tee "$RUNNER_TEMP/test.log"
+          cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native,sbmlsim-cli/browser -- optimized_bits_equal 2>&1 | tee "$RUNNER_TEMP/test.log"
           grep -q '^test optimized_bits_equal \.\.\. ok$' "$RUNNER_TEMP/test.log"
   python-bindings:
     # the python package sbmlsim_core (crates/python, built with maturin): the lint, the tests and
