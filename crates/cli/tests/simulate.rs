@@ -397,7 +397,7 @@ fn runtime_writes_the_modules_and_the_notices_of_the_engine() {
     let output = run(&[
         "runtime".as_ref(),
         "-o".as_ref(),
-        dir.with_file_name("decay.xml").as_os_str(),
+        dir.as_os_str(),
     ]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
