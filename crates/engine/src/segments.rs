@@ -507,6 +507,78 @@ impl<'a> Recorder<'a> {
     }
 }
 
+/// Bounded staging for ordinary ODE output. Each state is copied before CVODE
+/// can reuse it. All fallible allocation happens before taking the optional path.
+struct SelectionBatch {
+    states: Vec<f64>,
+    selections: Vec<f64>,
+    rows: usize,
+    capacity: usize,
+}
+
+impl SelectionBatch {
+    fn new(recorder: &Recorder<'_>, n: usize, times: usize) -> Option<Self> {
+        let capacity = recorder.model.selection_batch_capacity().min(times);
+        let width = recorder.columns.len();
+        let k = recorder.mask.len();
+        let values = times.checked_mul(width)?;
+        if capacity < 2
+            || n == 0
+            || !recorder.mask.iter().any(|&selected| selected != 0)
+            || width == 0
+            || recorder.sensitivities.is_some()
+            || recorder.local_errors.is_some()
+            || !recorder.tail_after.is_nan()
+            || recorder.cap - (recorder.values.len() - recorder.prefix) < values
+            || recorder.values.capacity() - recorder.values.len() < values
+        {
+            return None;
+        }
+        let mut states = Vec::new();
+        states.try_reserve_exact(capacity.checked_mul(n)?).ok()?;
+        let mut selections = Vec::new();
+        let len = capacity.checked_mul(k)?;
+        selections.try_reserve_exact(len).ok()?;
+        selections.resize(len, 0.0);
+        Some(Self {
+            states,
+            selections,
+            rows: 0,
+            capacity,
+        })
+    }
+
+    fn flush(
+        &mut self,
+        times_before: &[f64],
+        p: &[f64],
+        recorder: &mut Recorder<'_>,
+    ) -> Result<(), EngineError> {
+        if self.rows == 0 {
+            return Ok(());
+        }
+        let times = &times_before[times_before.len() - self.rows..];
+        let k = recorder.mask.len();
+        let selected = &mut self.selections[..k * self.rows];
+        recorder
+            .model
+            .selections_batch(times, &self.states, p, &recorder.mask, selected);
+        recorder.model.check_error()?;
+        for (&time, row) in times.iter().zip(selected.chunks_exact(k)) {
+            for column in recorder.columns.iter() {
+                recorder.values.push(match column {
+                    Column::Time => time,
+                    Column::Selection(index) => row[*index],
+                });
+            }
+        }
+        recorder.n_rows += self.rows;
+        self.states.clear();
+        self.rows = 0;
+        Ok(())
+    }
+}
+
 /// The output of a segment.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum SegmentOutput<'a> {
@@ -587,6 +659,16 @@ pub(crate) fn integrate<const DAE: bool, H: crate::delay::Mode>(
         match output {
             SegmentOutput::Times(times) => {
                 let mut started = false;
+                let mut batch = if !DAE
+                    && !H::ENABLED
+                    && changes.time(0).is_none()
+                    && problem.n_roots == 0
+                    && cvode.is_some()
+                {
+                    SelectionBatch::new(recorder, problem.n, times.len())
+                } else {
+                    None
+                };
                 // the times before the change, every one up to the end without
                 while next < times.len() && change.is_none_or(|c| times[next] < c) {
                     let tout = times[next];
@@ -610,7 +692,20 @@ pub(crate) fn integrate<const DAE: bool, H: crate::delay::Mode>(
                         }
                         started = true;
                     }
-                    cvode.integrate(problem, tout, CV_NORMAL)?;
+                    if let Err(error) = cvode.integrate(problem, tout, CV_NORMAL) {
+                        if let Some(batch) = &mut batch {
+                            batch.flush(&times[..next - 1], &problem.p, recorder)?;
+                        }
+                        return Err(error);
+                    }
+                    if let Some(batch) = &mut batch {
+                        batch.states.extend_from_slice(cvode.state());
+                        batch.rows += 1;
+                        if batch.rows == batch.capacity || next == times.len() {
+                            batch.flush(&times[..next], &problem.p, recorder)?;
+                        }
+                        continue;
+                    }
                     recorder.last_step(cvode)?;
                     if let Some(states) = recorder.state_sensitivities() {
                         cvode.sensitivities(states)?;

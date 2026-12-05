@@ -388,7 +388,7 @@ fn imports_only_memory_and_math() {
 fn exports_model_2_functions() {
     use ValType::{F64, I32};
     let p = parse(&wasm_of(&small()));
-    let expected: [(&str, &[ValType], &[ValType]); 15] = [
+    let expected: [(&str, &[ValType], &[ValType]); 16] = [
         (abi::DEFAULTS, &[I32, I32], &[]),
         (abi::INIT, &[F64, I32, I32, I32], &[]),
         (abi::RHS, &[F64, I32, I32, I32], &[]),
@@ -401,6 +401,7 @@ fn exports_model_2_functions() {
         (abi::EVENT_VALUES, &[I32, F64, I32, I32, I32], &[]),
         (abi::EVENT_APPLY, &[I32, F64, I32, I32, I32], &[]),
         (abi::SELECTIONS, &[F64, I32, I32, I32, I32], &[]),
+        (abi::SELECTIONS_BATCH, &[I32; 6], &[]),
         (abi::ASSIGN, &[F64, I32, I32], &[]),
         (abi::SIZES, &[I32], &[]),
         (abi::EVENT_SIZES, &[I32], &[]),

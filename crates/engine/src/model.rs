@@ -66,6 +66,35 @@ pub trait ModelFns {
     /// the assignment rules it reads itself (it does not read the targets of the rules in `p`
     /// and `y`, which [`ModelFns::assign`] writes).
     fn selections(&self, t: f64, y: &[f64], p: &[f64], mask: &[u8], out: &mut [f64]);
+    /// Maximum supported native batch within the existing memory budget. Zero
+    /// keeps the ordinary per-row path for bridges and modules without this facility.
+    fn selection_batch_capacity(&self) -> usize {
+        0
+    }
+    /// Evaluate consecutive snapshots with one parameter vector and selection mask.
+    /// The optional implementation is called only up to its advertised capacity.
+    fn selections_batch(
+        &self,
+        times: &[f64],
+        states: &[f64],
+        p: &[f64],
+        mask: &[u8],
+        out: &mut [f64],
+    ) {
+        if times.is_empty() {
+            return;
+        }
+        let n = states.len() / times.len();
+        for (i, &t) in times.iter().enumerate() {
+            self.selections(
+                t,
+                &states[i * n..(i + 1) * n],
+                p,
+                mask,
+                &mut out[i * mask.len()..(i + 1) * mask.len()],
+            );
+        }
+    }
     /// Writes the current values of the targets of the assignment rules into `p` and `y`, then
     /// the constants of the model into `p` (behind the parameters).
     fn assign(&self, t: f64, y: &mut [f64], p: &mut [f64]);

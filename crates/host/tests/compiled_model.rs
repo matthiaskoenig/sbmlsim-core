@@ -892,3 +892,57 @@ fn the_initial_selections_refuse_a_description_of_other_sizes() {
         "{error}"
     );
 }
+
+#[test]
+fn native_batch_reads_match_scalar_bits_and_solver_work() {
+    // A computed selection depends separately on the current time and state.
+    let xml = include_str!("decay.xml").replace(
+        "<apply><divide/><apply><ln/><cn>2</cn></apply><ci>k</ci></apply>",
+        r#"<apply><plus/><ci>y</ci><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol></apply>"#,
+    );
+    for optimize in [false, true] {
+        let c = compile(
+            &xml,
+            &CompileOptions {
+                optimize,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // Rename only the optional export so the same module's scalar function
+        // and helpers are exercised on both sides.
+        let mut scalar = c.wasm.clone();
+        let name = sbmlsim_abi::SELECTIONS_BATCH.as_bytes();
+        let i = scalar.windows(name.len()).position(|s| s == name).unwrap();
+        scalar[i] = b'x';
+        let mut batch = runtime()
+            .instantiate_native(&c.wasm, &c.description)
+            .unwrap();
+        let mut single = runtime()
+            .instantiate_native(&scalar, &c.description)
+            .unwrap();
+        let mut req = request(10.0, 100, &["time", "t_half", "y", "t_half"]);
+        req.start = 2.0;
+        for columns in [
+            vec!["time", "t_half", "y", "t_half"],
+            vec!["time", "y", "y"],
+        ] {
+            req.selections = columns.iter().map(|s| s.to_string()).collect();
+            let a = batch.simulate(&req).unwrap();
+            let b = single.simulate(&req).unwrap();
+            assert_eq!(a.columns, b.columns);
+            assert_eq!(a.n_rows, 101);
+            assert_eq!(
+                a.values.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                b.values.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(batch.stats(), single.stats());
+            if columns.len() == 4 {
+                for row in a.values.as_chunks::<4>().0 {
+                    assert_eq!(row[1].to_bits(), (row[0] + row[2]).to_bits());
+                    assert_eq!(row[1].to_bits(), row[3].to_bits());
+                }
+            }
+        }
+    }
+}

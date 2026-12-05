@@ -309,7 +309,21 @@ pub(crate) fn native_model(
         "model.wasm does not export {} of the Jacobian in the parameters of its description",
         abi::JAC_P
     );
+    let selections_batch = instance
+        .get_typed_func(&mut store, abi::SELECTIONS_BATCH)
+        .ok();
+    // Only use spare room in the existing linear memory. A module which fits
+    // under a tight memory limit remains usable through scalar readout.
+    let row_bytes = 8 * (1 + desc.states.len() + desc.selections.len());
+    let batch_capacity =
+        if loaded.capabilities.batch_readout && selections_batch.is_some() && desc.n_delays == 0 {
+            ((memory.data_size(&store) - layout.end) / row_bytes).min(32)
+        } else {
+            0
+        };
     let functions = Functions {
+        selections_batch,
+        batch_capacity,
         defaults: defaults.typed(&store)?,
         init: init.typed(&store)?,
         rhs: rhs.typed(&store)?,
@@ -347,7 +361,7 @@ pub(crate) fn native_model(
             functions,
             layout,
             desc.events.len(),
-            loaded.roots_independent_of_algebraic,
+            loaded.capabilities.independent_roots,
         ))
     } else {
         Box::new(WasmModel::<false>::new(
@@ -355,7 +369,7 @@ pub(crate) fn native_model(
             functions,
             layout,
             desc.events.len(),
-            loaded.roots_independent_of_algebraic,
+            loaded.capabilities.independent_roots,
         ))
     };
     Ok(NativeModel {
@@ -371,7 +385,10 @@ const PAGE: usize = 65536;
 /// A function of the contract of the form `f(index, t, y, p, out)`.
 type Indexed = TypedFunc<(i32, f64, i32, i32, i32), ()>;
 
+type BatchSelections = TypedFunc<(i32, i32, i32, i32, i32, i32), ()>;
 struct Functions {
+    selections_batch: Option<BatchSelections>,
+    batch_capacity: usize,
     defaults: TypedFunc<(i32, i32), ()>,
     init: TypedFunc<(f64, i32, i32, i32), ()>,
     rhs: TypedFunc<(f64, i32, i32, i32), ()>,
@@ -777,6 +794,42 @@ impl<const CACHE_PARAMETERS: bool> ModelFns for WasmModel<CACHE_PARAMETERS> {
         self.ok(self.functions.selections.call(&mut m.store, args));
         m.get(l.out, out);
     }
+    fn selection_batch_capacity(&self) -> usize {
+        self.functions.batch_capacity
+    }
+    fn selections_batch(
+        &self,
+        times: &[f64],
+        states: &[f64],
+        p: &[f64],
+        mask: &[u8],
+        out: &mut [f64],
+    ) {
+        let (mut m, l) = self.enter(&[], p);
+        let ts = l.end;
+        let ys = ts + times.len() * 8;
+        let result = ys + states.len() * 8;
+        m.put(ts, times);
+        m.put(ys, states);
+        m.put_bytes(l.bytes, mask);
+        self.ok(self
+            .functions
+            .selections_batch
+            .as_ref()
+            .expect("batch capacity")
+            .call(
+                &mut m.store,
+                (
+                    times.len() as i32,
+                    ptr(ts),
+                    ptr(ys),
+                    ptr(l.p),
+                    ptr(l.bytes),
+                    ptr(result),
+                ),
+            ));
+        m.get(result, out);
+    }
     fn assign(&self, t: f64, y: &mut [f64], p: &mut [f64]) {
         let (mut m, l) = self.enter_mutating(y, p);
         self.ok(self
@@ -865,9 +918,60 @@ mod tests {
             root_guard: None,
         };
         let before = instance.inner.borrow().parameter_copies;
-        let first = instance.simulate(&request).unwrap();
+        instance.simulate(&request).unwrap();
         let copies = instance.inner.borrow().parameter_copies - before;
         assert!(copies as u64 * 2 < instance.stats().rhs_evals);
+
+        // A batch entered inside an existing solver scope must preserve the
+        // parameter buffer already installed by the preceding scalar call.
+        let loaded = runtime.load(&model.wasm, &model.description).unwrap();
+        let bridge = native_model(
+            loaded.wasmtime_engine(),
+            loaded.mathlib(),
+            loaded.model_module(),
+            &loaded,
+        )
+        .unwrap();
+        assert!(bridge.model.selection_batch_capacity() >= 2);
+        let p = vec![1.0; model.description.parameters.len()];
+        let mask = vec![1; model.description.selections.len()];
+        let mut out = vec![0.0; 2 * mask.len()];
+        bridge.model.begin_parameters(&p);
+        bridge
+            .model
+            .selections(1.0, &[2.0], &p, &mask, &mut out[..mask.len()]);
+        let before = bridge.store.0.borrow().parameter_copies;
+        bridge
+            .model
+            .selections_batch(&[1.0, 2.0], &[2.0, 3.0], &p, &mask, &mut out);
+        bridge
+            .model
+            .selections(2.0, &[3.0], &p, &mask, &mut out[..mask.len()]);
+        bridge.model.check_error().unwrap();
+        assert_eq!(before, bridge.store.0.borrow().parameter_copies);
+        bridge.model.end_parameters();
+
+        request.output = abi::Output::Uniform { steps: 128 };
+        let first = instance.simulate(&request).unwrap();
+        let mut scalar_wasm = model.wasm.clone();
+        let name = abi::SELECTIONS_BATCH.as_bytes();
+        let offset = scalar_wasm
+            .windows(name.len())
+            .position(|v| v == name)
+            .unwrap();
+        scalar_wasm[offset] = b'x';
+        let mut scalar = runtime
+            .instantiate_native(&scalar_wasm, &model.description)
+            .unwrap();
+        let scalar_first = scalar.simulate(&request).unwrap();
+        assert!(
+            first
+                .values
+                .iter()
+                .zip(&scalar_first.values)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        assert_eq!(instance.stats(), scalar.stats());
         assert!(instance.inner.borrow().parameter_scopes.is_empty());
         let end_value = |result: &SimulationResult| *result.values.last().unwrap();
         assert!((end_value(&first) - (-5.0f64).exp()).abs() < 1e-9);
@@ -875,6 +979,26 @@ mod tests {
         request.preinit = vec![("k".into(), 1.0)];
         let changed = instance.simulate(&request).unwrap();
         assert!((end_value(&changed) - (-10.0f64).exp()).abs() < 1e-9);
+        // A scheduled update uses scalar readout. Neither the previous batch's
+        // scratch state nor its scoped parameter identity may affect this run.
+        request.changes.push(abi::Change {
+            time: 4.0,
+            values: vec![("k".into(), 0.25)],
+            increments: vec![],
+            forms: vec![],
+        });
+        let scheduled = instance.simulate(&request).unwrap();
+        let expected = scalar.simulate(&request).unwrap();
+        assert!(
+            scheduled
+                .values
+                .iter()
+                .zip(&expected.values)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        assert_eq!(instance.stats(), scalar.stats());
+        assert!((end_value(&scheduled) - (-5.5f64).exp()).abs() < 1e-9);
+        request.changes.clear();
         request.preinit.clear();
         let repeated = instance.simulate(&request).unwrap();
         assert!(
