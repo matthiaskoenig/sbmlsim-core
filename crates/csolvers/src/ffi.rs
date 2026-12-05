@@ -239,6 +239,8 @@ unsafe extern "C" {
 
     // vectors
     pub fn N_VNew_Serial(vec_length: sunindextype, sunctx: SUNContext) -> N_Vector;
+    /// A serial vector with fixed-length kernels for small systems; clones retain them.
+    pub fn SBMLSim_N_VNew_Serial(vec_length: sunindextype, sunctx: SUNContext) -> N_Vector;
     pub fn N_VDestroy(v: N_Vector);
     pub fn N_VGetArrayPointer(v: N_Vector) -> *mut sunrealtype;
     /// Data of a serial vector created by `N_VNew_Serial` or cloned from one.

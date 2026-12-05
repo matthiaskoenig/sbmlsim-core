@@ -1282,8 +1282,8 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
                 SUNContext_PushErrHandler(cvode.ctx, Some(record_error), log as *mut c_void),
                 "SUNContext_PushErrHandler",
             )?;
-            cvode.y = N_VNew_Serial(n, cvode.ctx);
-            cvode.abstol = N_VNew_Serial(n, cvode.ctx);
+            cvode.y = SBMLSim_N_VNew_Serial(n, cvode.ctx);
+            cvode.abstol = SBMLSim_N_VNew_Serial(n, cvode.ctx);
             if cvode.y.is_null() || cvode.abstol.is_null() {
                 return Err(not_created("the vectors"));
             }
@@ -1305,8 +1305,8 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
             }
             cvode.mem = match config.method {
                 Method::Ida { n_algebraic, .. } => {
-                    cvode.yp = N_VNew_Serial(n, cvode.ctx);
-                    cvode.id = N_VNew_Serial(n, cvode.ctx);
+                    cvode.yp = SBMLSim_N_VNew_Serial(n, cvode.ctx);
+                    cvode.id = SBMLSim_N_VNew_Serial(n, cvode.ctx);
                     if cvode.yp.is_null() || cvode.id.is_null() {
                         return Err(not_created("the IDA vectors"));
                     }
@@ -1782,7 +1782,7 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
         let vector = &mut self.scratch_vectors[slot];
         if vector.is_null() {
             // SAFETY: this integrator owns the serial vector and its context.
-            *vector = unsafe { N_VNew_Serial(self.config.n as sunindextype, self.ctx) };
+            *vector = unsafe { SBMLSim_N_VNew_Serial(self.config.n as sunindextype, self.ctx) };
             if vector.is_null() {
                 return Err(not_created("the solver scratch vector"));
             }
@@ -2212,7 +2212,12 @@ mod tests {
             method: Method::Adams,
         })
         .unwrap();
-        let (y, ydot) = unsafe { (N_VNew_Serial(1, cvode.ctx), N_VNew_Serial(1, cvode.ctx)) };
+        let (y, ydot) = unsafe {
+            (
+                SBMLSim_N_VNew_Serial(1, cvode.ctx),
+                SBMLSim_N_VNew_Serial(1, cvode.ctx),
+            )
+        };
         assert_eq!(
             unsafe {
                 rhs(

@@ -139,9 +139,10 @@ const SUITESPARSE_SOURCES: &[&str] = &[
 ];
 
 /// The C sources of this crate, relative to its directory: the KLU linear solver which keeps its
-/// symbolic analysis across CVODE restarts, the fixed-pattern sparse matrix adapter and the
-/// sizes of the objects of SUNDIALS.
+/// symbolic analysis across CVODE restarts, the fixed-pattern sparse matrix adapter, the
+/// small serial-vector kernels, and the sizes of the objects of SUNDIALS.
 const CRATE_SOURCES: &[&str] = &[
+    "csrc/nvector_serial_fixed.c",
     "csrc/sunlinsol_klu_kept.c",
     "csrc/sunmatrix_sparse_fixed.c",
     "csrc/sizes.c",
