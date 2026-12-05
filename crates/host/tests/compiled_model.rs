@@ -946,3 +946,112 @@ fn native_batch_reads_match_scalar_bits_and_solver_work() {
         }
     }
 }
+
+#[test]
+fn native_c_instances_keep_their_private_library_and_prepared_identity() {
+    use sbmlsim_host::{ModuleCache, NativeCRuntime};
+    use sha2::{Digest, Sha256};
+    let xml = include_str!("decay.xml");
+    let a = NativeCRuntime::new(None, ModuleCache::Disabled).unwrap();
+    let b = NativeCRuntime::new(Some(8), ModuleCache::Disabled).unwrap();
+    let model = std::sync::Arc::new(a.load_sbml(xml, &[]).unwrap());
+    let other = b.load_sbml(xml, &[]).unwrap();
+    let info = model.native_c_provenance().unwrap();
+    let path = info.library_path.clone();
+    assert_eq!(model.backend(), "native-c");
+    assert!(a.cache_directory().is_none());
+    assert_ne!(path, other.native_c_provenance().unwrap().library_path);
+    assert_eq!(
+        info.library_sha256,
+        format!("{:x}", Sha256::digest(std::fs::read(&path).unwrap()))
+    );
+    assert!(model.instantiate().is_err());
+    let req = request(2.0, 20, &["time", "y"]);
+    let mut instance = model.instantiate_native().unwrap();
+    let plan = model.prepare(&req, &["k".into()]).unwrap();
+    let mut limited = other.instantiate_native().unwrap();
+    assert!(
+        limited
+            .simulate_prepared(&plan, &[1.0])
+            .unwrap_err()
+            .to_string()
+            .contains("different loaded model")
+    );
+    assert!(limited.simulate(&req).is_err());
+    let mut stepper = model.stepper(Default::default(), &[]).unwrap();
+    let copy = stepper.copy().unwrap();
+    drop(model);
+    drop(a);
+    assert!(path.exists());
+    let output = instance.simulate_prepared(&plan, &[1.0]).unwrap();
+    assert!((output.values.last().unwrap() - (-2.0f64).exp()).abs() < 1e-6);
+    let initial = stepper.state().to_vec();
+    stepper.advance(&initial, 0.0, 2.0).unwrap();
+    assert!((stepper.state()[0] - (-1.0f64).exp()).abs() < 1e-6);
+    assert_eq!(copy.time(), 0.0);
+    drop(stepper);
+    drop(copy);
+    drop(instance);
+    assert!(!path.exists());
+}
+
+#[test]
+fn native_c_parameter_jacobian_uses_sparse_rule_chains_for_forward_sensitivities() {
+    use sbmlsim_host::{ModuleCache, NativeCRuntime};
+    let xml = include_str!("decay.xml")
+        .replace("<listOfParameters>", r#"<listOfParameters><parameter id="q" constant="false"/><parameter id="unused" value="17" constant="true"/>"#)
+        .replace("<listOfRules>", &format!(r#"<listOfRules><assignmentRule variable="q"><math {MATH}><apply><times/><ci>k</ci><ci>k</ci></apply></math></assignmentRule>"#))
+        .replace("<minus/><ci>k</ci>", "<minus/><ci>q</ci>");
+    let native = NativeCRuntime::new(None, ModuleCache::Disabled).unwrap();
+    let analytic = native
+        .load_sbml_with_parameter_jacobian(&xml, &[], true)
+        .unwrap();
+    let numerical = native.load_sbml(&xml, &[]).unwrap();
+    let wasm = compile(&xml, &CompileOptions::default()).unwrap();
+    assert_eq!(
+        analytic.description().jacobian_p,
+        wasm.description.jacobian_p
+    );
+    let params = &analytic.description().parameters;
+    let pattern = analytic.description().jacobian_p.as_ref().unwrap();
+    assert!(
+        pattern
+            .rows(params.iter().position(|p| p.id == "unused").unwrap())
+            .is_empty()
+    );
+    assert!(numerical.description().jacobian_p.is_none());
+    let mut req = request(2.0, 10, &["y"]);
+    req.sensitivities = vec!["k".into()];
+    let execute = |mut instance: sbmlsim_host::NativeInstance| {
+        let out = instance.simulate(&req).unwrap();
+        (out.sensitivities.unwrap().values, instance.stats())
+    };
+    let (a, stats) = execute(analytic.instantiate_native().unwrap());
+    assert!(stats.sensitivity_jac_p_evals > 0);
+    assert_eq!(stats.sensitivity_model_rhs_evals, 0);
+    let (b, stats) = execute(numerical.instantiate_native().unwrap());
+    assert_eq!(stats.sensitivity_jac_p_evals, 0);
+    assert!(stats.sensitivity_model_rhs_evals > 0);
+    let (jit, _) = execute(
+        runtime()
+            .instantiate_native(&wasm.wasm, &wasm.description)
+            .unwrap(),
+    );
+    assert_eq!(a.len(), 22);
+    for (i, ((a, b), jit)) in a
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .zip(b.into_iter().skip(1).step_by(2))
+        .zip(jit.into_iter().skip(1).step_by(2))
+        .enumerate()
+    {
+        let t = i as f64 / 5.0;
+        let expected = -t * (-0.25 * t).exp();
+        assert!(
+            (a - expected).abs() < 1e-6 && (b - expected).abs() < 1e-6,
+            "t={t} a={a} b={b} jit={jit} expected={expected}"
+        );
+        assert!((a - jit).abs() < 1e-8);
+    }
+}

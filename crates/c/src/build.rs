@@ -54,10 +54,22 @@ pub struct BuildOptions {
 }
 
 impl BuildOptions {
+    /// The compiler selected by `CC` and an explicit directory for its outputs.
+    pub fn with_cache_directory(cache_dir: PathBuf) -> Self {
+        Self {
+            compiler: compiler_of(std::env::var_os("CC")),
+            cache_dir,
+        }
+    }
+
+    /// The compiler identity used when keying the compiled library cache.
+    pub fn compiler_version(&self) -> Result<String, CError> {
+        Ok(Compiler::of(&self.compiler)?.version.clone())
+    }
+
     /// The compiler `$CC` (else `cc`) and the cache directory `$SBMLSIM_C_CACHE` (else
     /// `$XDG_CACHE_HOME/sbmlsim/c`, else `~/.cache/sbmlsim/c`).
     pub fn from_env() -> Result<BuildOptions, CError> {
-        let compiler = compiler_of(std::env::var_os("CC"));
         let cache_dir = cache_dir_of(
             std::env::var_os("SBMLSIM_C_CACHE"),
             std::env::var_os("XDG_CACHE_HOME"),
@@ -68,10 +80,7 @@ impl BuildOptions {
                 "no cache directory of the compiled models: set SBMLSIM_C_CACHE".to_string(),
             )
         })?;
-        Ok(BuildOptions {
-            compiler,
-            cache_dir,
-        })
+        Ok(Self::with_cache_directory(cache_dir))
     }
 }
 
@@ -217,8 +226,8 @@ pub struct Library {
     path: PathBuf,
 }
 
-/// The libraries the process has loaded, by key, while a caller holds them.
-static LOADED: Mutex<Option<HashMap<String, Weak<Library>>>> = Mutex::new(None);
+/// The libraries the process has loaded, by path within each cache, while a caller holds them.
+static LOADED: Mutex<Option<HashMap<PathBuf, Weak<Library>>>> = Mutex::new(None);
 
 /// A number for the temporary files of the builds of this process.
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
@@ -235,17 +244,17 @@ impl Library {
     pub fn build_with(source: &str, options: &BuildOptions) -> Result<Arc<Library>, CError> {
         let compiler = Compiler::of(&options.compiler)?;
         let key = compiler.key(source);
+        let dir = &options.cache_dir;
+        let path = dir.join(format!("{key}{}", std::env::consts::DLL_SUFFIX));
         if let Some(library) = LOADED
             .lock()
             .unwrap()
             .get_or_insert_default()
-            .get(&key)
+            .get(&path)
             .and_then(Weak::upgrade)
         {
             return Ok(library);
         }
-        let dir = &options.cache_dir;
-        let path = dir.join(format!("{key}{}", std::env::consts::DLL_SUFFIX));
         let library = match path.is_file().then(|| Library::load(&path)) {
             Some(Ok(library)) => library,
             // absent, or a file which does not load (compiled again over it)
@@ -258,11 +267,11 @@ impl Library {
         let loaded = loaded.get_or_insert_default();
         loaded.retain(|_, l| l.strong_count() > 0);
         // a library another thread loaded meanwhile is the one of the process
-        if let Some(other) = loaded.get(&key).and_then(Weak::upgrade) {
+        if let Some(other) = loaded.get(&path).and_then(Weak::upgrade) {
             return Ok(other);
         }
         let library = Arc::new(library);
-        loaded.insert(key, Arc::downgrade(&library));
+        loaded.insert(path, Arc::downgrade(&library));
         Ok(library)
     }
 

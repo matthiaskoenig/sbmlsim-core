@@ -224,7 +224,7 @@ pub fn generate_qfunction_model(model: &Model) -> Result<QSource, CError> {
     if model.states.is_empty() {
         return Err(unsupported("a model without states"));
     }
-    let (plan, description, _) = emit::prepare(model)?;
+    let (plan, description, _) = emit::prepare(model, false)?;
     let dfdt = derive::time_derivatives(model).map_err(|op| CError::Unsupported {
         feature: format!(
             "a model whose rates depend on the time through an operator without a derivative \

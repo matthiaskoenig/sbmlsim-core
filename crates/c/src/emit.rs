@@ -50,8 +50,8 @@ pub(crate) const ROOTS_INDEPENDENT: &str = "roots_independent_of_algebraic";
 pub struct CSource {
     /// The C, a translation unit which includes `<math.h>` and `<stdint.h>`.
     pub code: String,
-    /// The description of the model, the one the WebAssembly target gives it without
-    /// `model_jac_p`.
+    /// The model dimensions, variables and sparsity patterns, including the parameter
+    /// Jacobian pattern when analytic parameter derivatives were emitted.
     pub description: ModelDescription,
 }
 
@@ -69,26 +69,58 @@ pub fn generate(sbml: &str) -> Result<CSource, CError> {
 /// behind them again), with the accumulator state `X__exchange`. A species the transform
 /// refuses is a [`CError::Model`].
 pub fn generate_with(sbml: &str, driven: &[String]) -> Result<CSource, CError> {
-    generate_model(&model_of(sbml, driven)?)
+    let doc = sbmlsim_sbml::read(sbml).map_err(|e| CError::Model(e.to_string()))?;
+    generate_document(&doc, driven)
+}
+
+/// Generate native C from an already parsed document, including edits made by
+/// callers such as PEtab before lowering it to the model representation.
+pub fn generate_document(
+    document: &sbmlsim_sbml::Document,
+    driven: &[String],
+) -> Result<CSource, CError> {
+    generate_document_with_parameter_jacobian(document, driven, false)
+}
+
+/// Generate C with optional analytic parameter derivatives for forward sensitivities.
+/// A model with an unsupported or over-budget parameter derivative retains numerical
+/// parameter derivatives; its state Jacobian is independent of this choice.
+pub fn generate_document_with_parameter_jacobian(
+    document: &sbmlsim_sbml::Document,
+    driven: &[String],
+    parameter_jacobian: bool,
+) -> Result<CSource, CError> {
+    generate_model_options(&document_model(document, driven)?, parameter_jacobian)
 }
 
 /// The model representation of the SBML document `sbml` with the species `driven` driven.
 pub(crate) fn model_of(sbml: &str, driven: &[String]) -> Result<Model, CError> {
     let doc = sbmlsim_sbml::read(sbml).map_err(|e| CError::Model(e.to_string()))?;
-    let model = sbmlsim_ir::build(&doc).map_err(|e| CError::Model(e.to_string()))?;
+    document_model(&doc, driven)
+}
+
+fn document_model(doc: &sbmlsim_sbml::Document, driven: &[String]) -> Result<Model, CError> {
+    let model = sbmlsim_ir::build(doc).map_err(|e| CError::Model(e.to_string()))?;
     sbmlsim_ir::driven::apply(model, driven).map_err(|e| CError::Model(e.to_string()))
 }
 
 /// The C of a model representation and its description (see [`generate`]).
 pub fn generate_model(model: &Model) -> Result<CSource, CError> {
-    let (plan, description, independent_roots) = prepare(model)?;
+    generate_model_options(model, false)
+}
+
+fn generate_model_options(model: &Model, parameter_jacobian: bool) -> Result<CSource, CError> {
+    let (plan, description, independent_roots) = prepare(model, parameter_jacobian)?;
     let code = source(model, &plan, &description, independent_roots);
     Ok(CSource { code, description })
 }
 
 /// The programs of the optimizer of a model and its description; refuses a model which reads
 /// its history and a model without an analytic Jacobian.
-pub(crate) fn prepare(model: &Model) -> Result<(Plan, ModelDescription, bool), CError> {
+pub(crate) fn prepare(
+    model: &Model,
+    parameter_jacobian: bool,
+) -> Result<(Plan, ModelDescription, bool), CError> {
     let discontinuities = model
         .try_discontinuity_roots()
         .map_err(|e| CError::Model(e.to_string()))?;
@@ -97,17 +129,27 @@ pub(crate) fn prepare(model: &Model) -> Result<(Plan, ModelDescription, bool), C
             feature: "a model which reads its history (delay)".to_string(),
         });
     }
-    let jacobian = derive::jacobian(model);
+    let analysis = derive::JacobianAnalysis::new(model);
+    let jacobian = analysis.jacobian();
     if let JacobianIr::ColoredDifference { reason, .. } = &jacobian {
         return Err(CError::Unsupported {
             feature: format!("a model without an analytic Jacobian: {reason}"),
         });
     }
-    let plan = optimize::plan(model, &jacobian, None, &discontinuities, true);
+    let parameters = parameter_jacobian
+        .then(|| analysis.parameter_jacobian().ok())
+        .flatten();
+    let plan = optimize::plan(
+        model,
+        &jacobian,
+        parameters.as_ref(),
+        &discontinuities,
+        true,
+    );
     let description = sbmlsim_codegen::description(
         model,
         jacobian,
-        None,
+        parameters.map(|p| p.pattern),
         &discontinuities,
         plan.n_constants(),
         0,
@@ -933,6 +975,31 @@ fn source(
         unit.function("void", name, VECTORS, |b| {
             b.program(program, |b, k, e| b.store(&format!("out[{k}]"), e));
         });
+    }
+
+    if let Some(pattern) = &description.jacobian_p {
+        // Both the column index and the output length cross the native ABI.
+        // Validate them using the actual compiled column counts before writing.
+        unit.function(
+            "int",
+            "jac_p_checked",
+            &format!("{INDEXED}, double *restrict out, uint32_t len"),
+            |b| {
+                b.program(&plan.jac_p.prefix, |_, _, _| unreachable!("a let"));
+                b.open("switch (i)");
+                for (j, branch) in plan.jac_p.branches.iter().enumerate() {
+                    if let Some(column) = branch {
+                        b.open(&format!("case {j}:"));
+                        b.line(&format!("if (len != {}u) return 0;", pattern.rows(j).len()));
+                        b.program(column, |b, k, e| b.store(&format!("out[{k}]"), e));
+                        b.line("return 1;");
+                        b.close("");
+                    }
+                }
+                b.close("");
+                b.line(&format!("return i < {}u && len == 0;", pattern.columns()));
+            },
+        );
     }
 
     // the functions of an event index

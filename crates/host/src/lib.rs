@@ -44,6 +44,13 @@ mod execution;
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
+mod native_c;
+#[cfg(feature = "native")]
+pub use native_c::{NativeCProvenance, NativeCRuntime};
+#[cfg(feature = "native")]
+pub use sbmlsim_c::CError as NativeCError;
+
+#[cfg(feature = "native")]
 mod stepper;
 mod wasi;
 
@@ -372,17 +379,19 @@ impl Runtime {
         ensure!(memory_imported, "model.wasm does not import env.memory");
         Ok(LoadedModel {
             identity: Arc::new(()),
-            execution: self.execution.clone(),
-            engine: self.engine.clone(),
-            engine_module: self.engine_module.clone(),
-            mathlib_module: self.mathlib_module.clone(),
-            model_module,
-            capabilities,
-            memory_type: self.memory_type.clone(),
             max_memory: self.max_memory,
             desc: Arc::new(desc.clone()),
-            #[cfg(feature = "native")]
-            steppers: stepper::ModelOfSteppers::new(&self.steppers, model_wasm),
+            code: ModelCode::Wasm(Box::new(WasmCode {
+                execution: self.execution.clone(),
+                engine: self.engine.clone(),
+                engine_module: self.engine_module.clone(),
+                mathlib_module: self.mathlib_module.clone(),
+                model_module,
+                capabilities,
+                memory_type: self.memory_type.clone(),
+                #[cfg(feature = "native")]
+                steppers: stepper::ModelOfSteppers::new(&self.steppers, model_wasm),
+            })),
         })
     }
 
@@ -440,17 +449,25 @@ fn link_model(
 /// [`Instance`]s; it is `Send + Sync`, so threads share it and each makes its own instances.
 pub struct LoadedModel {
     identity: Arc<()>,
+    desc: Arc<ModelDescription>,
+    max_memory: usize,
+    code: ModelCode,
+}
+
+enum ModelCode {
+    Wasm(Box<WasmCode>),
+    #[cfg(feature = "native")]
+    C(native_c::CompiledC),
+}
+
+struct WasmCode {
     engine: Engine,
     engine_module: GuestModule,
     mathlib_module: Module,
     model_module: Module,
     capabilities: ModelCapabilities,
     memory_type: MemoryType,
-    max_memory: usize,
-    /// The description, which the steppers of the model share.
-    desc: Arc<ModelDescription>,
     execution: Execution,
-    /// The model compiled for the engine of the steppers, at the first stepper.
     #[cfg(feature = "native")]
     steppers: stepper::ModelOfSteppers,
 }
@@ -467,35 +484,27 @@ impl LoadedModel {
         &self.desc
     }
 
-    /// The wasmtime engine the modules of this model were compiled with, for
-    /// [`LoadedModel::instantiate_native`].
-    #[cfg(feature = "native")]
-    pub(crate) fn wasmtime_engine(&self) -> &Engine {
-        &self.engine
+    fn wasm_code(&self) -> anyhow::Result<&WasmCode> {
+        match &self.code {
+            ModelCode::Wasm(code) => Ok(code),
+            #[cfg(feature = "native")]
+            ModelCode::C(_) => bail!("a native-c model has no WebAssembly module"),
+        }
     }
 
-    /// `mathlib.wasm` of this model, for [`LoadedModel::instantiate_native`].
-    #[cfg(feature = "native")]
-    pub(crate) fn mathlib(&self) -> &Module {
-        &self.mathlib_module
-    }
-
-    /// `model.wasm` of this model, compiled once, for [`LoadedModel::instantiate_native`].
-    #[cfg(feature = "native")]
-    pub(crate) fn model_module(&self) -> &Module {
-        &self.model_module
+    /// The execution backend of the model functions.
+    pub fn backend(&self) -> &'static str {
+        match &self.code {
+            ModelCode::Wasm(_) => "wasmtime-jit",
+            #[cfg(feature = "native")]
+            ModelCode::C(_) => "native-c",
+        }
     }
 
     /// The memory an instance of this model may use, for [`LoadedModel::instantiate_native`].
     #[cfg(feature = "native")]
     pub(crate) fn max_memory(&self) -> usize {
         self.max_memory
-    }
-
-    /// The execution limits of this model, for [`LoadedModel::instantiate_native`].
-    #[cfg(feature = "native")]
-    pub(crate) fn execution(&self) -> &Execution {
-        &self.execution
     }
 
     /// What a prepared request of this model is checked against, for
@@ -508,25 +517,26 @@ impl LoadedModel {
     /// Instantiates the model in a new engine, which holds the description; gives the error of
     /// `engine_load` for a description the engine refuses.
     pub fn instantiate(&self) -> anyhow::Result<Instance> {
-        let engine_module = self
+        let code = self.wasm_code()?;
+        let engine_module = code
             .engine_module
-            .get_or_init(|| Module::new(&self.engine, ENGINE_WASM))
+            .get_or_init(|| Module::new(&code.engine, ENGINE_WASM))
             .as_ref()
             .map_err(|error| anyhow!("engine.wasm does not compile: {error:#}"))?;
         let desc: &ModelDescription = &self.desc;
-        let model_module = &self.model_module;
+        let model_module = &code.model_module;
         let Linked {
             mut store,
             memory,
             mut linker,
             model,
         } = link_model(
-            &self.engine,
-            &self.mathlib_module,
+            &code.engine,
+            &code.mathlib_module,
             model_module,
-            &self.memory_type,
+            &code.memory_type,
             self.max_memory,
-            &self.execution,
+            &code.execution,
         )?;
         linker.instance(&mut store, "model", model)?;
         wasi::reject_other_imports(&mut linker, engine_module)?;
@@ -555,7 +565,7 @@ impl LoadedModel {
             input_ptr: 0,
             input_capacity: 0,
             input_bytes: Vec::new(),
-            execution: self.execution.clone(),
+            execution: code.execution.clone(),
             alloc: engine.get_typed_func(&mut store, "engine_alloc")?,
             free: engine.get_typed_func(&mut store, "engine_free")?,
             load: engine.get_typed_func(&mut store, "engine_load")?,
@@ -578,8 +588,8 @@ impl LoadedModel {
         };
         let before = instance.wasi_calls();
         let input = serde_json::to_vec(desc)?;
-        let code = instance.call(instance.load.clone(), &input)?;
-        if code != 0 {
+        let status = instance.call(instance.load.clone(), &input)?;
+        if status != 0 {
             let message = match instance.output()? {
                 Output::Error(error) if error.kind == "load" => error.message,
                 other => bail!("engine_load failed without an error of the kind load: {other:?}"),
@@ -589,11 +599,11 @@ impl LoadedModel {
                 desc.id
             );
         }
-        if self.capabilities.independent_roots
+        if code.capabilities.independent_roots
             && let Ok(set_certificate) =
                 engine.get_typed_func::<i32, ()>(&mut instance.store, "engine_set_root_certificate")
         {
-            self.execution.begin(&mut instance.store);
+            code.execution.begin(&mut instance.store);
             set_certificate.call(&mut instance.store, 1)?;
         }
         instance.load_calls = instance.wasi_calls() - before;
@@ -610,6 +620,10 @@ impl LoadedModel {
     /// `model_sizes` differ from the description.
     pub fn initial_selections(&self) -> anyhow::Result<Vec<f64>> {
         let desc: &ModelDescription = &self.desc;
+        #[cfg(feature = "native")]
+        if matches!(&self.code, ModelCode::C(_)) {
+            return Ok(self.instantiate_native()?.initial_selections()?);
+        }
         if desc.n_algebraic > 0 || desc.n_delays > 0 {
             // the engine of the simulations, so the initial values of a model are the ones
             // its simulations start from; `engine.wasm` without the native engine
@@ -618,6 +632,7 @@ impl LoadedModel {
             #[cfg(not(feature = "native"))]
             return Ok(self.instantiate()?.initial_selections()?);
         }
+        let code = self.wasm_code()?;
         let (np, ns, nsel) = (
             desc.parameters.len(),
             desc.states.len(),
@@ -629,12 +644,12 @@ impl LoadedModel {
             model,
             ..
         } = link_model(
-            &self.engine,
-            &self.mathlib_module,
-            &self.model_module,
-            &self.memory_type,
+            &code.engine,
+            &code.mathlib_module,
+            &code.model_module,
+            &code.memory_type,
             self.max_memory,
-            &self.execution,
+            &code.execution,
         )?;
         let defaults = model.get_typed_func::<(i32, i32), ()>(&mut store, sbmlsim_abi::DEFAULTS)?;
         let init =
@@ -712,7 +727,8 @@ impl Runtime {
             desc.n_delays == 0,
             "direct model functions require an instantaneous model; simulate a delay model with an instance and its continuous history"
         );
-        let module = self.load(model_wasm, desc)?.model_module;
+        let loaded = self.load(model_wasm, desc)?;
+        let module = &loaded.wasm_code()?.model_module;
         let Linked {
             mut store,
             memory,
@@ -721,7 +737,7 @@ impl Runtime {
         } = link_model(
             &self.engine,
             &self.mathlib_module,
-            &module,
+            module,
             &self.memory_type,
             self.max_memory,
             &self.execution,

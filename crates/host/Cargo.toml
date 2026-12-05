@@ -18,7 +18,7 @@ default = []
 # engine, so that a wheel carries no test model. The tests of this crate reach `Decay` and
 # `Robertson` through the dev-dependency on the engine below, which enables `test-models` for
 # a test build alone.
-native = ["dep:sbmlsim-engine"]
+native = ["dep:sbmlsim-engine", "dep:sbmlsim-c", "dep:sbmlsim-sbml"]
 # Optional parallel Wasmtime compilation for applications loading large model catalogs.
 parallel-compilation = ["wasmtime/parallel-compilation"]
 
@@ -29,6 +29,8 @@ sbmlsim-abi = { path = "../abi" }
 sbmlsim-compiler = { path = "../compiler" }
 # Optional adapter for benchmarking the engine compiled for the native machine
 sbmlsim-engine = { path = "../engine", optional = true }
+sbmlsim-c = { path = "../c", optional = true }
+sbmlsim-sbml = { path = "../sbml", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"

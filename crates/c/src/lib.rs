@@ -8,8 +8,8 @@
 //! `event_values`, `event_apply`, `selections`, `assign`, and `sizes` and `event_sizes`), each
 //! named with the prefix of the model ([`symbol_prefix`]), a pure function of `t`, pointers to
 //! `y` and `p` and its outputs, and the [`ModelDescription`](sbmlsim_abi::ModelDescription) the
-//! WebAssembly target gives the model (without `model_jac_p`, so the forward sensitivities take
-//! the difference quotient of the right hand side). [`Library::build`] compiles the C with the C
+//! WebAssembly target gives the model. [`generate_document_with_parameter_jacobian`] can
+//! additionally emit analytic sparse parameter derivatives for forward sensitivities. [`Library::build`] compiles the C with the C
 //! compiler of the machine into a shared library, cached across processes, and loads it;
 //! [`CModel`] is its functions as the [`ModelFns`](sbmlsim_engine::ModelFns) of the engine:
 //!
@@ -61,7 +61,10 @@ mod sparse;
 
 pub use build::{BuildOptions, FLAGS, Library};
 pub use cuda::{CudaSource, generate_cuda, generate_cuda_model};
-pub use emit::{CSource, MAX_NESTING, generate, generate_model, generate_with, symbol_prefix};
+pub use emit::{
+    CSource, MAX_NESTING, generate, generate_document, generate_document_with_parameter_jacobian,
+    generate_model, generate_with, symbol_prefix,
+};
 pub use model::CModel;
 pub use qfunction::{
     CONTROL, CONTROL_DONE, CONTROL_FAILED, CONTROL_H, CONTROL_T, COUNTS, INPUTS, OUTPUTS, Points,

@@ -109,7 +109,10 @@ impl ModelOfSteppers {
 impl LoadedModel {
     /// The functions of this model in a store of the engine of the steppers.
     fn stepper_model(&self) -> Result<NativeModel, EngineError> {
-        let steppers = &self.steppers;
+        let steppers = match &self.code {
+            crate::ModelCode::Wasm(code) => &code.steppers,
+            crate::ModelCode::C(code) => return Ok(NativeModel::of_c(code)),
+        };
         let (engine, mathlib) = steppers.engine.get()?;
         let module = steppers
             .module
@@ -156,7 +159,7 @@ impl LoadedModel {
         changes: &[(String, f64)],
     ) -> Result<NativeStepper, EngineError> {
         let native = self.stepper_model()?;
-        native.store.begin(self.execution());
+        native.store.begin();
         let stepper = Stepper::new(
             native.model,
             Arc::clone(self.shared_description()),
@@ -198,7 +201,7 @@ impl NativeStepper {
     ///
     /// As [`Stepper::advance`].
     pub fn advance(&mut self, y: &[f64], t0: f64, t1: f64) -> Result<StepStats, EngineError> {
-        self.store.begin(self.model.execution());
+        self.store.begin();
         self.stepper.advance(y, t0, t1)
     }
 
@@ -217,7 +220,7 @@ impl NativeStepper {
     ///
     /// As [`Stepper::set_parameters`].
     pub fn set_parameters(&mut self, values: &[(u32, f64)]) -> Result<(), EngineError> {
-        self.store.begin(self.model.execution());
+        self.store.begin();
         self.stepper.set_parameters(values)
     }
 
@@ -227,7 +230,7 @@ impl NativeStepper {
     ///
     /// As [`Stepper::set_values`].
     pub fn set_values(&mut self, values: &[(String, f64)]) -> Result<(), EngineError> {
-        self.store.begin(self.model.execution());
+        self.store.begin();
         self.stepper.set_values(values)
     }
 
@@ -246,7 +249,7 @@ impl NativeStepper {
     ///
     /// As [`Stepper::values`].
     pub fn values(&mut self, readout: &Readout) -> Result<Vec<f64>, EngineError> {
-        self.store.begin(self.model.execution());
+        self.store.begin();
         self.stepper.values(readout)
     }
 
@@ -258,7 +261,7 @@ impl NativeStepper {
     /// [`EngineError::Internal`].
     pub fn copy(&self) -> Result<NativeStepper, EngineError> {
         let native = self.model.stepper_model()?;
-        native.store.begin(self.model.execution());
+        native.store.begin();
         let stepper = self.stepper.copy(native.model)?;
         Ok(NativeStepper {
             stepper,

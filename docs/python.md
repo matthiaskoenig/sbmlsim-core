@@ -137,6 +137,19 @@ compiled = sbmlsim_core.compile_sbml(sbml, cache_dir=".cache/sbml-artifacts")
 model = runtime.load_compiled(compiled)
 ```
 
+For a fully native model and solver, select the C backend and load SBML directly:
+
+```python
+runtime = sbmlsim_core.Runtime(backend="native-c")
+model = runtime.load_sbml(sbml)
+result = model.instance().simulate(request)
+print(model.backend, model.native_c_provenance)
+```
+
+This path compiles the model functions into a shared library and runs the native Rust solver. It requires a working C compiler; unsupported model features and compiler errors are reported explicitly. Model artifacts can be reused with `cache_dir`. Native C accepts `timeout_ms=None` or `0`; a positive timeout is rejected. The default `wasmtime-jit` backend uses Wasmtime-compiled model functions with the native Rust solver and retains its default 30 s deadline. Prepared simulations, steppers and batches keep the backend of their loaded model. Pass the same runtime to `petab.Problem.from_yaml(..., runtime=runtime)` or `from_files` to compile the edited PEtab models with that backend; `problem.model_provenance` records their artifact identities.
+
+Pass `parameter_jacobian=True` to `load_sbml` when preparing a model for forward sensitivities. The returned model description reports whether the compiler could generate this derivative. The solver uses numerical parameter derivatives when the analytic form is unavailable.
+
 `Runtime()` enables Wasmtime's persistent machine-code cache for `mathlib.wasm` and each model. Python uses the native integrator, so constructing its runtime, reading initial values and simulating leave `engine.wasm` uncompiled. Later runtimes, including those in another process, reuse the compiled model and math library. Sharing a runtime and loaded models within one process also avoids repeated setup.
 
 ```python

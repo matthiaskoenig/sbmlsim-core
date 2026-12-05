@@ -20,7 +20,7 @@ use sbmlsim_fitproblem::{FitModel, FitProblem, FitProblemError, ModelInput, Plan
 
 use crate::compile::CompiledModel;
 use crate::errors::fitproblem_error;
-use crate::runtime::LoadedModel;
+use crate::runtime::{LoadedModel, ModelSource, Runtime};
 
 /// The model of a fit: the model of the document with the observables a request reads
 /// written in.
@@ -79,6 +79,22 @@ impl FitModelPy {
             .detach(|| self.model.compile_with(parameter_jacobian))
             .map_err(fitproblem_error)?;
         Ok(CompiledModel::of(compiled))
+    }
+
+    /// Compile the edited model directly with the specified runtime's backend.
+    #[pyo3(signature=(runtime, *, parameter_jacobian=true))]
+    fn load(
+        &self,
+        py: Python<'_>,
+        runtime: &Runtime,
+        parameter_jacobian: bool,
+    ) -> PyResult<LoadedModel> {
+        runtime.load_source(
+            py,
+            ModelSource::Document(&self.model.document),
+            Vec::new(),
+            parameter_jacobian,
+        )
     }
 
     fn __repr__(&self) -> String {

@@ -597,3 +597,54 @@ fn refusals_name_their_feature() {
     // a refusal of the reader or of the model representation is one of the model
     assert!(matches!(generate("<sbml"), Err(CError::Model(_))));
 }
+
+#[test]
+fn optional_parameter_column_checks_the_compiled_length_before_writing() {
+    let xml = decay();
+    let doc = sbmlsim_sbml::read(&xml).unwrap();
+    let source = sbmlsim_c::generate_document_with_parameter_jacobian(&doc, &[], true).unwrap();
+    let without = sbmlsim_c::generate_document_with_parameter_jacobian(&doc, &[], false).unwrap();
+    assert_eq!(generate(&xml).unwrap(), without);
+    let old = Library::build(&without.code).unwrap();
+    assert!(CModel::new(old, &source.description).is_err());
+    let mut desc = source.description.clone();
+    let k = desc.parameters.iter().position(|p| p.id == "k").unwrap();
+    // A caller can supply a description independently of a compiled library.
+    let pattern = desc.jacobian_p.as_mut().unwrap();
+    pattern.col_ptr.fill(0);
+    pattern.row_idx.clear();
+    let model = CModel::new(Library::build(&source.code).unwrap(), &desc).unwrap();
+    let mut p = vec![0.0; desc.parameters.len() + desc.n_constants as usize];
+    let mut y = vec![0.0; desc.states.len()];
+    model.defaults(&mut p, &mut y);
+    let mut sentinel = [123.0, 456.0];
+    assert!(!model.jac_p(k, 0.0, &y, &p, &mut sentinel[..0]));
+    assert!(!model.jac_p(k, 0.0, &y, &p, &mut sentinel));
+    assert!(!model.jac_p(usize::MAX, 0.0, &y, &p, &mut sentinel[..0]));
+    assert_eq!(sentinel, [123.0, 456.0]);
+    assert!(model.jac_p(k, 0.0, &y, &p, &mut sentinel[..1]));
+    assert_eq!(sentinel, [-1.0, 456.0]);
+}
+
+#[test]
+fn optional_parameter_derivative_refusals_preserve_the_native_model() {
+    // The state Jacobian is analytic. The parameter derivative is either
+    // unsupported or exceeds the symbolic product-rule construction budget.
+    for rate in [
+        "<apply><factorial/><ci>k</ci></apply>".to_owned(),
+        format!("<apply><times/>{}</apply>", "<ci>k</ci>".repeat(400)),
+    ] {
+        let xml = decay().replace(
+            "<apply><times/><apply><minus/><ci>k</ci></apply><ci>y</ci></apply>",
+            &rate,
+        );
+        let doc = sbmlsim_sbml::read(&xml).unwrap();
+        let source = sbmlsim_c::generate_document_with_parameter_jacobian(&doc, &[], true).unwrap();
+        assert!(
+            source.description.jacobian_p.is_none(),
+            "rate length {}",
+            rate.len()
+        );
+        assert_eq!(source, generate(&xml).unwrap());
+    }
+}
