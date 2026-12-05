@@ -588,11 +588,25 @@ fn refusals_name_their_feature() {
         other => panic!("{other:?}"),
     }
     let factorial = model("<apply><factorial/><ci>x</ci></apply>");
-    match generate(&factorial) {
-        Err(CError::Unsupported { feature }) => {
-            assert!(feature.contains("analytic Jacobian"), "{feature}")
-        }
-        other => panic!("{other:?}"),
+    let (source, model) = native(&factorial);
+    let reference = wasm(&factorial);
+    assert_eq!(source.description.jacobian, reference.description.jacobian);
+    assert!(matches!(
+        source.description.jacobian,
+        sbmlsim_abi::JacobianKind::ColoredDifference { .. }
+    ));
+    let mut engine = Engine::new(Box::new(model), source.description).unwrap();
+    let req = request(0.0, 0.1, 8, &["x".into()], vec![], (1e-10, 1e-12));
+    let native = engine.simulate(&req).unwrap();
+    let expected = runtime()
+        .instantiate(&reference.wasm, &reference.description)
+        .unwrap()
+        .simulate(&req)
+        .unwrap();
+    assert!(engine.stats().jacobian_rhs_evals > 0);
+    assert_eq!(native.columns, expected.columns);
+    for (a, b) in native.values.iter().zip(expected.values) {
+        assert!((a - b).abs() < 1e-8);
     }
     // a refusal of the reader or of the model representation is one of the model
     assert!(matches!(generate("<sbml"), Err(CError::Model(_))));
@@ -646,5 +660,47 @@ fn optional_parameter_derivative_refusals_preserve_the_native_model() {
             rate.len()
         );
         assert_eq!(source, generate(&xml).unwrap());
+    }
+}
+
+#[test]
+fn explicit_native_compile_options_retain_unoptimized_expressions_and_jacobian_choice() {
+    use sbmlsim_abi::{JacobianChoice, JacobianKind};
+    let xml = decay();
+    let doc = sbmlsim_sbml::read(&xml).unwrap();
+    let options = |optimize, jacobian| {
+        sbmlsim_c::generate_document_with_options(&doc, &[], optimize, jacobian, true).unwrap()
+    };
+    let analytic = options(true, JacobianChoice::Analytic);
+    let req = request(
+        0.0,
+        2.0,
+        4,
+        &["y".into(), "h".into()],
+        vec![],
+        (1e-10, 1e-12),
+    );
+    let simulate = |s: CSource| {
+        let model = CModel::new(Library::build(&s.code).unwrap(), &s.description).unwrap();
+        Engine::new(Box::new(model), s.description)
+            .unwrap()
+            .simulate(&req)
+            .unwrap()
+            .values
+    };
+    let expected = simulate(analytic);
+    for optimized in [false, true] {
+        let source = options(optimized, JacobianChoice::DifferenceQuotient);
+        if !optimized {
+            assert_eq!(source.description.n_constants, 0);
+        }
+        assert!(source.description.jacobian_p.is_some());
+        assert!(matches!(
+            source.description.jacobian,
+            JacobianKind::ColoredDifference { .. }
+        ));
+        for (a, b) in simulate(source).iter().zip(&expected) {
+            assert!((a - b).abs() < 1e-9);
+        }
     }
 }

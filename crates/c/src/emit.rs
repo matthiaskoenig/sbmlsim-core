@@ -30,7 +30,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use sbmlsim_abi::{ModelDescription, ModelSizes};
+use sbmlsim_abi::{JacobianChoice, ModelDescription, ModelSizes};
 use sbmlsim_ir::derive::{self, JacobianIr, TimeDerivatives};
 use sbmlsim_ir::eval::{HALF_PI, QUOTIENT_HIGH, QUOTIENT_INVALID, QUOTIENT_LOW, is_boolean};
 use sbmlsim_ir::optimize::{self, Branches, Plan, Program, Statement};
@@ -90,7 +90,29 @@ pub fn generate_document_with_parameter_jacobian(
     driven: &[String],
     parameter_jacobian: bool,
 ) -> Result<CSource, CError> {
-    generate_model_options(&document_model(document, driven)?, parameter_jacobian)
+    generate_document_with_options(
+        document,
+        driven,
+        true,
+        JacobianChoice::Auto,
+        parameter_jacobian,
+    )
+}
+
+/// Generate native C with the requested symbolic optimization and state and parameter Jacobians.
+pub fn generate_document_with_options(
+    document: &sbmlsim_sbml::Document,
+    driven: &[String],
+    optimize: bool,
+    jacobian: JacobianChoice,
+    parameter_jacobian: bool,
+) -> Result<CSource, CError> {
+    generate_model_options(
+        &document_model(document, driven)?,
+        optimize,
+        jacobian,
+        parameter_jacobian,
+    )
 }
 
 /// The model representation of the SBML document `sbml` with the species `driven` driven.
@@ -106,11 +128,17 @@ fn document_model(doc: &sbmlsim_sbml::Document, driven: &[String]) -> Result<Mod
 
 /// The C of a model representation and its description (see [`generate`]).
 pub fn generate_model(model: &Model) -> Result<CSource, CError> {
-    generate_model_options(model, false)
+    generate_model_options(model, true, JacobianChoice::Auto, false)
 }
 
-fn generate_model_options(model: &Model, parameter_jacobian: bool) -> Result<CSource, CError> {
-    let (plan, description, independent_roots) = prepare(model, parameter_jacobian)?;
+fn generate_model_options(
+    model: &Model,
+    optimize: bool,
+    jacobian: JacobianChoice,
+    parameter_jacobian: bool,
+) -> Result<CSource, CError> {
+    let (plan, description, independent_roots) =
+        prepare(model, optimize, jacobian, parameter_jacobian)?;
     let code = source(model, &plan, &description, independent_roots);
     Ok(CSource { code, description })
 }
@@ -119,6 +147,8 @@ fn generate_model_options(model: &Model, parameter_jacobian: bool) -> Result<CSo
 /// its history and a model without an analytic Jacobian.
 pub(crate) fn prepare(
     model: &Model,
+    optimized: bool,
+    choice: JacobianChoice,
     parameter_jacobian: bool,
 ) -> Result<(Plan, ModelDescription, bool), CError> {
     let discontinuities = model
@@ -130,8 +160,19 @@ pub(crate) fn prepare(
         });
     }
     let analysis = derive::JacobianAnalysis::new(model);
-    let jacobian = analysis.jacobian();
-    if let JacobianIr::ColoredDifference { reason, .. } = &jacobian {
+    let jacobian = if choice == JacobianChoice::DifferenceQuotient {
+        let pattern = analysis.pattern();
+        JacobianIr::ColoredDifference {
+            colors: pattern.greedy_colors(),
+            pattern,
+            reason: sbmlsim_codegen::DIFFERENCE_REQUESTED.into(),
+        }
+    } else {
+        analysis.jacobian()
+    };
+    if choice == JacobianChoice::Analytic
+        && let JacobianIr::ColoredDifference { reason, .. } = &jacobian
+    {
         return Err(CError::Unsupported {
             feature: format!("a model without an analytic Jacobian: {reason}"),
         });
@@ -139,13 +180,17 @@ pub(crate) fn prepare(
     let parameters = parameter_jacobian
         .then(|| analysis.parameter_jacobian().ok())
         .flatten();
-    let plan = optimize::plan(
-        model,
-        &jacobian,
-        parameters.as_ref(),
-        &discontinuities,
-        true,
-    );
+    let plan = if optimized {
+        optimize::plan(
+            model,
+            &jacobian,
+            parameters.as_ref(),
+            &discontinuities,
+            true,
+        )
+    } else {
+        crate::written::plan(model, &jacobian, parameters.as_ref(), &discontinuities)
+    };
     let description = sbmlsim_codegen::description(
         model,
         jacobian,
@@ -970,7 +1015,10 @@ fn source(
     );
 
     // rhs, jac, roots of (t, y, p, out)
-    let jac = plan.jac.as_ref().expect("an analytic Jacobian");
+    // The engine uses colored RHS differences when the compiler supplies no analytic
+    // Jacobian. Keep the required ABI entrypoint empty for those models.
+    let empty = Program::default();
+    let jac = plan.jac.as_ref().unwrap_or(&empty);
     for (name, program) in [("rhs", &plan.rhs), ("jac", jac), ("roots", &plan.roots)] {
         unit.function("void", name, VECTORS, |b| {
             b.program(program, |b, k, e| b.store(&format!("out[{k}]"), e));
