@@ -51,8 +51,8 @@
 //! CUDA C source over the floating type `REAL` (double or float), a kernel which advances any
 //! number of points by an interval each, one thread per point, with the sparse LU of
 //! [`SymbolicLu`]; the source compiles on the host as C++ too, a loop over the points. Its
-//! per-point entry ([`CudaSource::point_function`]) is stable, for a kernel of the caller and
-//! for a host build alike, and [`CudaSource::conservation`] holds the conservation laws of the
+//! per-point entry ([`CudaSource::point_function`]) is stable, for a kernel of the caller in the
+//! same translation unit and for a host build alike, and [`CudaSource::conservation`] holds the conservation laws of the
 //! model ([`ConservationLaw`], `conservation.rs`).
 
 mod build;
