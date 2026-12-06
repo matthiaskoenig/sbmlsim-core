@@ -552,6 +552,21 @@ fn cache_reuses_library() {
 }
 
 #[test]
+fn an_unloadable_cache_entry_is_repaired() {
+    let cache = tempfile::tempdir().unwrap();
+    let options = BuildOptions::with_cache_directory(cache.path().into());
+    let source = generate(&decay()).unwrap();
+    let path = Library::build_with(&source.code, &options)
+        .unwrap()
+        .path()
+        .to_owned();
+    fs::write(&path, b"incomplete library").unwrap();
+    let rebuilt = Library::build_with(&source.code, &options).unwrap();
+    assert_eq!(rebuilt.path(), path);
+    CModel::new(rebuilt, &source.description).unwrap();
+}
+
+#[test]
 fn missing_compiler_is_an_error() {
     let cache = tempfile::tempdir().unwrap();
     let options = BuildOptions {

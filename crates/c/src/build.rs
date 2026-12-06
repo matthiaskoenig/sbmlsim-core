@@ -8,8 +8,9 @@
 //! is the SHA-256 of the flags, the first line of `--version` of the compiler, the macros the
 //! compiler predefines under the flags (the features of the machine `-march=native` selects, so
 //! a cache shared by machines of other processors keeps a library per processor) and the
-//! source. A library is compiled into a temporary file and renamed into place, so concurrent
-//! builds of one model (the processes of a parallel run) never see a partial one.
+//! source. Cache misses take a per-key file lock and recheck the published library.
+//! The compiler reads private source and writes a private library, then the builder
+//! publishes the complete files. Cache hits need no file lock.
 //!
 //! The cache directory is `$SBMLSIM_C_CACHE`, else `$XDG_CACHE_HOME/sbmlsim/c`, else
 //! `~/.cache/sbmlsim/c`. A library a process has loaded is shared by its callers as long as one
@@ -18,10 +19,9 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{ErrorKind, Write as _};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use sha2::{Digest, Sha256};
@@ -229,9 +229,6 @@ pub struct Library {
 /// The libraries the process has loaded, by path within each cache, while a caller holds them.
 static LOADED: Mutex<Option<HashMap<PathBuf, Weak<Library>>>> = Mutex::new(None);
 
-/// A number for the temporary files of the builds of this process.
-static TEMPORARY: AtomicU64 = AtomicU64::new(0);
-
 impl Library {
     /// The library of the C `source`, with the compiler and the cache directory of the
     /// environment ([`BuildOptions::from_env`]).
@@ -255,13 +252,12 @@ impl Library {
         {
             return Ok(library);
         }
-        let library = match path.is_file().then(|| Library::load(&path)) {
-            Some(Ok(library)) => library,
-            // absent, or a file which does not load (compiled again over it)
-            _ => {
-                compile(&compiler, source, dir, &key, &path)?;
-                Library::load(&path)?
-            }
+        let library = if path.is_file()
+            && let Ok(library) = Library::load(&path)
+        {
+            library
+        } else {
+            compile(&compiler, source, dir, &key, &path)?
         };
         let mut loaded = LOADED.lock().unwrap();
         let loaded = loaded.get_or_insert_default();
@@ -313,47 +309,73 @@ fn compile(
     dir: &Path,
     key: &str,
     path: &Path,
-) -> Result<(), CError> {
+) -> Result<Library, CError> {
     let io = |what: &str, p: &Path, e: std::io::Error| {
         CError::Load(format!("cannot {what} {}: {e}", p.display()))
     };
     fs::create_dir_all(dir).map_err(|e| io("create the cache directory", dir, e))?;
-    let unique = format!(
-        "{}.{}",
-        std::process::id(),
-        TEMPORARY.fetch_add(1, Ordering::Relaxed)
-    );
-    // the source, renamed into place, then the library
-    let c = dir.join(format!("{key}.c"));
-    let c_temporary = dir.join(format!(".{key}.{unique}.c"));
-    let mut file = fs::File::create(&c_temporary).map_err(|e| io("write", &c_temporary, e))?;
-    file.write_all(source.as_bytes())
-        .map_err(|e| io("write", &c_temporary, e))?;
-    drop(file);
-    fs::rename(&c_temporary, &c).map_err(|e| io("write", &c, e))?;
+    // The persistent file gives all processes the same lock identity. Removing it on
+    // unlock could split queued and arriving clients across two different files.
+    let lock_path = dir.join(format!("{key}.lock"));
+    let lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|e| io("open the cache lock", &lock_path, e))?;
+    lock.lock().map_err(|e| io("lock", &lock_path, e))?;
+    if path.is_file()
+        && let Ok(library) = Library::load(path)
+    {
+        return Ok(library);
+    }
 
-    let temporary = dir.join(format!(".{key}.{unique}{}", std::env::consts::DLL_SUFFIX));
+    let work = tempfile::tempdir_in(dir).map_err(|e| io("create a build directory in", dir, e))?;
+    let c = dir.join(format!("{key}.c"));
+    let input = work.path().join(format!("{key}.c"));
+    let binary = work
+        .path()
+        .join(format!("{key}{}", std::env::consts::DLL_SUFFIX));
+    fs::write(&input, source).map_err(|e| io("write", &input, e))?;
     let output = compiler
         .command()
         .args(FLAGS)
         .arg("-o")
-        .arg(&temporary)
-        .arg(&c)
+        .arg(&binary)
+        .arg(&input)
         .args(LIBRARIES)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| compiler.spawn_error(e))?;
     if !output.status.success() {
-        let _ = fs::remove_file(&temporary);
         return Err(CError::Compiler {
             command: compiler.text.clone(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
     }
-    fs::rename(&temporary, path).map_err(|e| {
-        let _ = fs::remove_file(&temporary);
-        io("write", path, e)
-    })
+    // A previous interrupted build may have already published the source.
+    if fs::read(&c).ok().as_deref() != Some(source.as_bytes())
+        && let Err(e) = fs::rename(&input, &c)
+        && fs::read(&c).ok().as_deref() != Some(source.as_bytes())
+    {
+        return Err(io("publish", &c, e));
+    }
+    // Preserve recovery of unreadable binaries. Another writer (including an older
+    // client without this lock) may have already published a usable library.
+    if path.is_file() {
+        if let Ok(library) = Library::load(path) {
+            return Ok(library);
+        }
+        fs::remove_file(path).map_err(|e| io("remove the unloadable library", path, e))?;
+    }
+    let temporary =
+        tempfile::TempPath::try_from_path(&binary).map_err(|e| io("open", &binary, e))?;
+    if let Err(e) = temporary.persist_noclobber(path) {
+        // Windows can report access denied for a concurrently mapped destination.
+        return Library::load(path).map_err(|_| io("publish", path, e.error));
+    }
+    Library::load(path)
 }
 
 #[cfg(test)]
