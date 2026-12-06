@@ -36,7 +36,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.70.1"
+version = "0.70.2"
 edition = "2024"
 license = "MIT"
 authors = ["Matthias König"]

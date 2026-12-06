@@ -143,14 +143,21 @@ fn generate_model_options(
     if reads_history(model, &discontinuities) {
         return crate::history_emit::generate(model, &discontinuities, jacobian);
     }
-    let (plan, description, independent_roots) = prepare_ordinary(
+    let ((plan, refresh), description, independent_roots) = prepare_ordinary(
         model,
         optimize,
         jacobian,
         parameter_jacobian,
         &discontinuities,
     )?;
-    let code = source(model, &plan, &description, independent_roots, None);
+    let code = source(
+        model,
+        &plan,
+        refresh.as_ref(),
+        &description,
+        independent_roots,
+        None,
+    );
     Ok(CSource { code, description })
 }
 
@@ -170,14 +177,17 @@ pub(crate) fn prepare(
             feature: "a model which reads its history (delay)".to_string(),
         });
     }
-    prepare_ordinary(
+    let ((plan, _), description, independent_roots) = prepare_ordinary(
         model,
         optimized,
         choice,
         parameter_jacobian,
         &discontinuities,
-    )
+    )?;
+    Ok((plan, description, independent_roots))
 }
+
+type NativePlan = (Plan, Option<Program>);
 
 fn prepare_ordinary(
     model: &Model,
@@ -185,7 +195,7 @@ fn prepare_ordinary(
     choice: JacobianChoice,
     parameter_jacobian: bool,
     discontinuities: &[Expr],
-) -> Result<(Plan, ModelDescription, bool), CError> {
+) -> Result<(NativePlan, ModelDescription, bool), CError> {
     let analysis = derive::JacobianAnalysis::new(model);
     let jacobian = if choice == JacobianChoice::DifferenceQuotient {
         let pattern = analysis.pattern();
@@ -207,10 +217,13 @@ fn prepare_ordinary(
     let parameters = parameter_jacobian
         .then(|| analysis.parameter_jacobian().ok())
         .flatten();
-    let plan = if optimized {
-        optimize::plan(model, &jacobian, parameters.as_ref(), discontinuities, true)
+    let (plan, refresh) = if optimized {
+        optimize::native_plan(model, &jacobian, parameters.as_ref(), discontinuities)
     } else {
-        crate::written::plan(model, &jacobian, parameters.as_ref(), discontinuities)
+        (
+            crate::written::plan(model, &jacobian, parameters.as_ref(), discontinuities),
+            None,
+        )
     };
     let description = sbmlsim_codegen::description(
         model,
@@ -223,7 +236,7 @@ fn prepare_ordinary(
     );
     let independent_roots =
         sbmlsim_codegen::roots_independent_of_algebraic(model, discontinuities, 0);
-    Ok((plan, description, independent_roots))
+    Ok(((plan, refresh), description, independent_roots))
 }
 
 /// `INFINITY` and `NAN` for NVRTC, which has neither `<math.h>` nor the builtins of GCC for them
@@ -992,6 +1005,7 @@ const INDEXED: &str = "uint32_t i, double t, const double *restrict y, const dou
 pub(crate) fn source(
     model: &Model,
     plan: &Plan,
+    constants_after_assign: Option<&Program>,
     description: &ModelDescription,
     independent_roots: bool,
     history: Option<&sbmlsim_codegen::probes::HistoryPlan>,
@@ -1053,8 +1067,8 @@ pub(crate) fn source(
 
     // init(t, p, y, fixed): each initial evaluation unless its target is fixed, then the
     // constants
-    let constants = |b: &mut Body| {
-        b.program(&plan.constants, |b, k, e| {
+    let constants = |b: &mut Body, program: &Program| {
+        b.program(program, |b, k, e| {
             let lvalue = b.address(Symbol::Constant(k));
             b.store(&lvalue, e);
         });
@@ -1075,7 +1089,7 @@ pub(crate) fn source(
                 b.program(program, |b, _, e| b.store(&lvalue, e));
                 b.close("");
             }
-            constants(b);
+            constants(b, &plan.constants);
         },
     );
 
@@ -1204,7 +1218,7 @@ pub(crate) fn source(
                 let lvalue = b.address(rules[k as usize].target);
                 b.store(&lvalue, e);
             });
-            constants(b);
+            constants(b, constants_after_assign.unwrap_or(&plan.constants));
         },
     );
 

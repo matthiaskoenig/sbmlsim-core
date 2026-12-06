@@ -52,7 +52,7 @@ pub(crate) fn generate(
         history.queries.len() as u32,
         history.max_delay,
     );
-    let code = crate::emit::source(model, &plan, &desc, false, Some(&history));
+    let code = crate::emit::source(model, &plan, None, &desc, false, Some(&history));
     Ok(CSource {
         description: desc,
         code,
