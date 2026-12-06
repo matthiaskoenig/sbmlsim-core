@@ -769,12 +769,14 @@ def test_a_run_on_a_closed_executor_raises() -> None:
 def test_an_executor_and_models_together_are_refused() -> None:
     """A scan of a dimension of models runs on the executors of its models."""
     fast = fold_model()
-    with fast.batch_executor(threads=1) as executor:
-        with pytest.raises(ValueError, match="dimension of models"):
-            scan.run(
-                models_request(["fast", "slow"]),
-                None,
-                models={"fast": fast, "slow": fast},
-                threads=1,
-                executor=executor,
-            )
+    with (
+        fast.batch_executor(threads=1) as executor,
+        pytest.raises(ValueError, match="dimension of models"),
+    ):
+        scan.run(
+            models_request(["fast", "slow"]),
+            None,
+            models={"fast": fast, "slow": fast},
+            threads=1,
+            executor=executor,
+        )
