@@ -12,9 +12,20 @@
 //! (`include/sbmlsim_rodas3.h`, written once for every model, its functions and macros of the
 //! prefix of the model, `<prefix>rodas3_` and `<prefix>RODAS3_`) and the entry points. Every
 //! name of the source but those of the math (guarded) and of `REAL`, `INFINITY`, `NAN` and
-//! `SBMLSIM_CUDA_FN` (each defined alike by every source) is of the prefix of the model, so the
-//! sources of several models may be one translation unit, or one program of NVRTC:
+//! `SBMLSIM_CUDA_FN` and `SBMLSIM_CUDA_ENTRY` (each defined alike by every source) is of the
+//! prefix of the model, so the sources of several models may be one translation unit, or one
+//! program of NVRTC:
 //!
+//! - the per-point entry [`CudaSource::point_function`], `<prefix>rodas3_point(long long i,
+//!   long long n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps,
+//!   REAL rtol, REAL atol, int max_steps)`, stable: the point `i` of `n` of the arrays of the
+//!   kernel below, integrated from `t0` to `t1`, which the kernel and the loop of the host call
+//!   per point. Under a CUDA compiler a `__host__ __device__` function of the source, which a
+//!   kernel of the caller in the same program may call; on the host an `extern "C"` function
+//!   which a host build exports. Called with `i = 0` and `n = 1` on the arrays of one point
+//!   (the states, the parameters of the point, its step, status and two counts of step
+//!   attempts), it integrates that point as the kernel does, and in a host build bit for bit
+//!   as the loop of the host;
 //! - the kernel [`CudaSource::kernel`], `extern "C" __global__ void <prefix>rodas3(long long n,
 //!   REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps, REAL rtol,
 //!   REAL atol, int max_steps)`, compiled under a CUDA compiler (`__CUDACC__`, nvcc and NVRTC):
@@ -32,6 +43,11 @@
 //!   const REAL *p, REAL *y_new, REAL rtol, REAL atol)`, one step attempt of one point at the
 //!   step `h`, which writes the candidate and returns its scaled error (`1e30` where it is not
 //!   finite).
+//!
+//! [`CudaSource::conservation`] are the conservation laws of the states, linear combinations
+//! constant along every solution for every value of the parameters of a point (`conservation.rs`):
+//! a caller which integrates in `float`, or splits the model from another one, can project the
+//! states of a point back onto them.
 //!
 //! The parameters of a point are the `point_parameters` of the call, each a parameter or a
 //! constant compartment of the model, in that order; they stay inputs. Every other parameter
@@ -61,8 +77,9 @@ use sbmlsim_abi::ModelDescription;
 use sbmlsim_ir::optimize::fold;
 use sbmlsim_ir::{Assignment, EntityKind, Expr, Model, Symbol, derive};
 
+use crate::conservation::conservation_laws;
 use crate::emit::{self, Access, Body, Flavour, symbol_prefix};
-use crate::{CError, SymbolicLu, min_degree_order};
+use crate::{CError, ConservationLaw, SymbolicLu, min_degree_order};
 
 /// The integrator, pasted into every source.
 const RODAS3: &str = include_str!("../include/sbmlsim_rodas3.h");
@@ -79,11 +96,14 @@ const PRELUDE: &str = concat!(
     r#"#else
 #include <math.h>
 #endif
-/* every function of the source, unused ones without a warning of nvcc */
+/* every function of the source, unused ones without a warning of nvcc; the per-point entry
+   exported from a host build */
 #ifdef __CUDACC__
 #define SBMLSIM_CUDA_FN [[maybe_unused]] static inline __host__ __device__
+#define SBMLSIM_CUDA_ENTRY SBMLSIM_CUDA_FN
 #else
 #define SBMLSIM_CUDA_FN [[maybe_unused]] static inline
+#define SBMLSIM_CUDA_ENTRY extern "C"
 #endif
 
 "#
@@ -98,6 +118,8 @@ pub struct CudaSource {
     pub code: String,
     /// The name of the kernel: `<prefix>rodas3`, the prefix of [`symbol_prefix`].
     pub kernel: String,
+    /// The name of the per-point entry, `<prefix>rodas3_point`, see the module documentation.
+    pub point_function: String,
     /// The name of the loop over the points of a host build: `<prefix>rodas3_host`.
     pub host_function: String,
     /// The name of the step attempt of one point of a host build: `<prefix>rodas3_step_host`.
@@ -111,6 +133,8 @@ pub struct CudaSource {
     /// parameters are those of the model, not those of a point: [`parameter_ids`](Self::parameter_ids)
     /// defines the layout of `p`.
     pub description: ModelDescription,
+    /// The conservation laws of the states, see [`ConservationLaw`] and the module documentation.
+    pub conservation: Vec<ConservationLaw>,
     /// The entries of the sparsity pattern of the Jacobian.
     pub jacobian_nnz: usize,
     /// The slots of the sparse LU of the Jacobian, its fill included.
@@ -149,6 +173,7 @@ pub fn generate_cuda_model(
     let slots = point_slots(model, point_parameters)?;
     refuse_fixed_readers(model, &slots)?;
     let model = &folded(model, &slots);
+    let conservation = conservation_laws(model);
     let (plan, description, _) =
         emit::prepare(model, true, sbmlsim_abi::JacobianChoice::Analytic, false)?;
     let dfdt = derive::time_derivatives(model).map_err(|op| CError::Unsupported {
@@ -288,6 +313,7 @@ pub fn generate_cuda_model(
             .replace("sbmlsim_rodas3_", &format!("{kernel}_"))
             .replace("SBMLSIM_RODAS3_", &format!("{macros}_")),
     );
+    let point_function = format!("{kernel}_point");
     let host_function = format!("{kernel}_host");
     let step_host_function = format!("{kernel}_step_host");
     write!(
@@ -320,10 +346,12 @@ extern "C" REAL {step_host_function}(REAL t, REAL h, const REAL *y, const REAL *
     Ok(CudaSource {
         code,
         kernel,
+        point_function,
         host_function,
         step_host_function,
         state_ids: description.states.iter().map(|e| e.id.clone()).collect(),
         parameter_ids: point_parameters.to_vec(),
+        conservation,
         jacobian_nnz: pattern.row_idx.len(),
         lu_nnz,
         description,

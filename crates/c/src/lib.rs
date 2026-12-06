@@ -50,9 +50,13 @@
 //! [`generate_cuda`] is the third target (`cuda.rs`): the model with the integrator Rodas3 as one
 //! CUDA C source over the floating type `REAL` (double or float), a kernel which advances any
 //! number of points by an interval each, one thread per point, with the sparse LU of
-//! [`SymbolicLu`]; the source compiles on the host as C++ too, a loop over the points.
+//! [`SymbolicLu`]; the source compiles on the host as C++ too, a loop over the points. Its
+//! per-point entry ([`CudaSource::point_function`]) is stable, for a kernel of the caller and
+//! for a host build alike, and [`CudaSource::conservation`] holds the conservation laws of the
+//! model ([`ConservationLaw`], `conservation.rs`).
 
 mod build;
+mod conservation;
 mod cuda;
 mod emit;
 mod history;
@@ -63,6 +67,7 @@ mod sparse;
 mod written;
 
 pub use build::{BuildOptions, FLAGS, Library};
+pub use conservation::ConservationLaw;
 pub use cuda::{CudaSource, generate_cuda, generate_cuda_model};
 pub use emit::{
     CSource, MAX_NESTING, generate, generate_document, generate_document_with_options,
