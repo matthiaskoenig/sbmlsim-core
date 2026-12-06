@@ -142,9 +142,6 @@ pub struct Plan {
     /// `model_init` and `model_assign` store behind the parameters before the next one (a
     /// constant reads the parameters and the constants before it).
     pub constants: Program,
-    /// Optional refresh after all rule targets have just been stored by `model_assign`.
-    /// Initialization must still use `constants`, since a fixed target may differ there.
-    pub constants_after_assign: Option<Program>,
 }
 
 /// The programs of the functions of a model and of its Jacobian, with the common
@@ -161,16 +158,17 @@ pub fn plan(
     discontinuities: &[Expr],
     cse: bool,
 ) -> Plan {
-    make_plan(model, jacobian, parameters, discontinuities, cse, false)
+    make_plan(model, jacobian, parameters, discontinuities, cse, false).0
 }
 
-/// Native C plan which can reuse rule targets within one assignment callback.
+/// Native C plan and an optional constant refresh that reuses freshly stored assignment
+/// targets. Initialization still uses the ordinary plan because a target may be fixed.
 pub fn native_plan(
     model: &Model,
     jacobian: &JacobianIr,
     parameters: Option<&ParameterJacobianIr>,
     discontinuities: &[Expr],
-) -> Plan {
+) -> (Plan, Option<Program>) {
     make_plan(model, jacobian, parameters, discontinuities, true, true)
 }
 
@@ -181,7 +179,7 @@ fn make_plan(
     discontinuities: &[Expr],
     cse: bool,
     reuse_assignments: bool,
-) -> Plan {
+) -> (Plan, Option<Program>) {
     let rules = &model.assignment_rules;
     let mut constants = Constants::new(model);
     constants.stored = reuse_assignments.then(HashMap::new);
@@ -254,7 +252,7 @@ fn make_plan(
             program(&[], &expressions, cse, &mut assign_commons)
         });
     let constants = program(&[], &constants.exprs, cse, &mut commons);
-    Plan {
+    let plan = Plan {
         init,
         rhs,
         jac,
@@ -267,8 +265,8 @@ fn make_plan(
         selections,
         assign,
         constants,
-        constants_after_assign,
-    }
+    };
+    (plan, constants_after_assign)
 }
 
 impl Plan {

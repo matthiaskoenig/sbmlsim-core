@@ -87,6 +87,5 @@ pub(crate) fn plan(
         selections: with_rules(outputs(model.selections.iter().map(|s| &s.expr))),
         assign: outputs(rules.iter().map(|a| &a.expr)),
         constants: Program::default(),
-        constants_after_assign: None,
     }
 }
