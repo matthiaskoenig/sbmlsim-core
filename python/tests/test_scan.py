@@ -730,3 +730,53 @@ def test_every_name_of_the_module_has_its_counterpart_in_javascript() -> None:
         (ROOT / "js" / "test" / "fixtures" / "scan_names.json").read_text()
     )
     assert sorted(table["names"]) == sorted(scan.__all__)
+
+
+def test_a_run_on_an_executor_of_the_caller_is_the_run_of_its_own() -> None:
+    """A run on a kept executor is the run which makes its own, bitwise."""
+    f = fixture("scan_2d_values")
+    loaded = model(f["model"])
+    own = scan.run(f["request"], loaded, threads=1)
+    with loaded.batch_executor(threads=1) as executor:
+        given = scan.run(f["request"], loaded, threads=1, executor=executor)
+        # the executor keeps the instances of its workers across the runs
+        again = scan.run(f["request"], loaded, threads=1, executor=executor)
+    same_result(given, own)
+    same_result(again, own)
+
+
+def test_a_run_does_not_close_the_executor_of_the_caller() -> None:
+    """The executor of a caller is used as it is and stays open after the run."""
+    f = fixture("scan_2d_values")
+    loaded = model(f["model"])
+    with loaded.batch_executor(threads=1) as executor:
+        scan.run(f["request"], loaded, threads=1, executor=executor)
+        # a closed executor raises, so a second run on it is the proof it is open
+        scan.run(f["request"], loaded, threads=1, executor=executor)
+        assert scan.run(f["request"], loaded, threads=1, executor=executor)
+
+
+def test_a_run_on_a_closed_executor_raises() -> None:
+    """A closed executor is no executor of a run."""
+    f = fixture("scan_2d_values")
+    loaded = model(f["model"])
+    with loaded.batch_executor(threads=1) as executor:
+        pass
+    with pytest.raises(RuntimeError, match="closed"):
+        scan.run(f["request"], loaded, threads=1, executor=executor)
+
+
+def test_an_executor_and_models_together_are_refused() -> None:
+    """A scan of a dimension of models runs on the executors of its models."""
+    fast = fold_model()
+    with (
+        fast.batch_executor(threads=1) as executor,
+        pytest.raises(ValueError, match="dimension of models"),
+    ):
+        scan.run(
+            models_request(["fast", "slow"]),
+            None,
+            models={"fast": fast, "slow": fast},
+            threads=1,
+            executor=executor,
+        )

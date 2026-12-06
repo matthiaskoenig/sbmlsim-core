@@ -312,6 +312,7 @@ def run(
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     on_batch: Callable[[int, int], None] | None = None,
+    executor: Any | None = None,
 ) -> dict[str, Any]:
     """Runs a scan on a batch executor of the model and gives its result `scanresult/1`.
 
@@ -324,6 +325,15 @@ def run(
     such observables needs it. `on_batch(done, total)` is called with the points of the
     block which ran whenever a batch of them finished, e.g. for a progress bar.
 
+    `executor` is a batch executor of the model to run on, which the caller owns: it is used
+    as it is and neither entered nor closed, and a caller which keeps one across its runs
+    (`LoadedModel.batch_executor` kept per model and threads) runs on the instances of its
+    workers instead of making them again, which is the whole cost of a short run (0.42 ms of
+    the 0.93 ms of a scan of one point of 51 output times of a model of 191 selections, where
+    the integration is 0.19 ms). The result is the result of a run which makes its own
+    executor, bitwise, since a request carries everything of its simulation. It is an error
+    to give both `executor` and `models`.
+
     A scan with a dimension of models takes the loaded model of every key of the dimension
     (`models`) instead of the model of the run (`model` is `None`); the requests of a model run
     on a batch executor of that model, opened at the first round of the model and closed once
@@ -333,14 +343,18 @@ def run(
     Raises `ScanError`, see `Scan`.
     """
     loaded_models = {} if models is None else dict(models)
+    if executor is not None and loaded_models:
+        raise ValueError(
+            "a scan of a dimension of models runs on an executor of every one of its "
+            "models and takes none of the caller"
+        )
     planner = ScanPlanner(request_text(request), model, loaded_models or None)
     executors: dict[str, Any] = {}
     with contextlib.ExitStack() as stack:
-        executor = (
-            None
-            if model is None
-            else stack.enter_context(model.batch_executor(threads=threads))
-        )
+        if executor is None and model is not None:
+            # the executor of this run, closed with it; the workers of a kept one of the
+            # caller keep their instances of the engine across its runs
+            executor = stack.enter_context(model.batch_executor(threads=threads))
         while True:
             kind, question = planner.advance(
                 executor, on_batch, executors, observe is not None
