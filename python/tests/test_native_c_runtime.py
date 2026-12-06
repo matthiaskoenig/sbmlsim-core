@@ -128,7 +128,11 @@ def test_fit_document_and_augmented_readouts_use_native_c(tmp_path: Path):
 
 
 def test_native_deadline_interrupts_execution_and_leaves_other_instances_independent():
-    runtime = core.Runtime(timeout_ms=1)
+    # a deadline the long simulation exceeds by far (18 ms of work) and the
+    # short one never reaches (13 us), so neither side of the test depends on
+    # the load of the machine: with a deadline of one millisecond the short
+    # simulation of this test exceeded it on a loaded runner of macOS
+    runtime = core.Runtime(timeout_ms=5)
     model = runtime.load_sbml(SBML)
     with pytest.raises(core.InternalError, match="native execution interrupted"):
         model.instance().simulate(request(end=1000, steps=500000))
