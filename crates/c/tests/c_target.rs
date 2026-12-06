@@ -691,6 +691,49 @@ fn invalid_sbml_is_a_model_error() {
 }
 
 #[test]
+fn assigned_constants_follow_each_call_but_initial_fixed_values_stay_fixed() {
+    // h = 0.7 / k. Reading h in the RHS makes its derived slot observable.
+    let xml = decay().replace("<minus/><ci>k</ci>", "<minus/><ci>h</ci>");
+    let doc = sbmlsim_sbml::read(&xml).unwrap();
+    let source = sbmlsim_c::generate_document_with_parameter_jacobian(&doc, &[], true).unwrap();
+    let desc = &source.description;
+    let model = CModel::new(Library::build(&source.code).unwrap(), desc).unwrap();
+    let slot = |id| desc.parameters.iter().position(|p| p.id == id).unwrap();
+    let (k, h) = (slot("k"), slot("h"));
+    let mut p = vec![0.0; desc.parameters.len() + desc.n_constants as usize];
+    let mut y = vec![0.0; desc.states.len()];
+    let mut fixed = vec![0; desc.parameters.len() + desc.states.len()];
+    model.defaults(&mut p, &mut y);
+    p[h] = 123.0;
+    fixed[h] = 1;
+    model.init(0.0, &mut p, &mut y, &fixed);
+    assert_eq!(p[h], 123.0);
+    let mut rate = [0.0];
+    model.rhs(0.0, &y, &p, &mut rate);
+    assert_eq!(rate, [-1.4]);
+
+    for value in [2.0, 0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        p[k] = value;
+        model.assign(0.0, &mut y, &mut p);
+        let expected = 0.7 / value;
+        assert_eq!(p[h].to_bits(), expected.to_bits());
+        model.rhs(0.0, &y, &p, &mut rate);
+        // SBML unary minus is compiled as a subtraction from positive zero.
+        let expected_rate = (0.0 - expected) * y[0];
+        if expected_rate.is_nan() {
+            assert!(rate[0].is_nan());
+        } else {
+            assert_eq!(rate[0].to_bits(), expected_rate.to_bits());
+        }
+    }
+    p[k] = 2.0;
+    model.assign(0.0, &mut y, &mut p);
+    let mut derivative = [0.0];
+    assert!(model.jac_p(k, 0.0, &y, &p, &mut derivative));
+    assert_eq!(derivative, [0.175]);
+}
+
+#[test]
 fn optional_parameter_column_checks_the_compiled_length_before_writing() {
     let xml = decay();
     let doc = sbmlsim_sbml::read(&xml).unwrap();

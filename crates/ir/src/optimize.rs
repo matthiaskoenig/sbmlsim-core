@@ -142,6 +142,9 @@ pub struct Plan {
     /// `model_init` and `model_assign` store behind the parameters before the next one (a
     /// constant reads the parameters and the constants before it).
     pub constants: Program,
+    /// Optional refresh after all rule targets have just been stored by `model_assign`.
+    /// Initialization must still use `constants`, since a fixed target may differ there.
+    pub constants_after_assign: Option<Program>,
 }
 
 /// The programs of the functions of a model and of its Jacobian, with the common
@@ -158,8 +161,30 @@ pub fn plan(
     discontinuities: &[Expr],
     cse: bool,
 ) -> Plan {
+    make_plan(model, jacobian, parameters, discontinuities, cse, false)
+}
+
+/// Native C plan which can reuse rule targets within one assignment callback.
+pub fn native_plan(
+    model: &Model,
+    jacobian: &JacobianIr,
+    parameters: Option<&ParameterJacobianIr>,
+    discontinuities: &[Expr],
+) -> Plan {
+    make_plan(model, jacobian, parameters, discontinuities, true, true)
+}
+
+fn make_plan(
+    model: &Model,
+    jacobian: &JacobianIr,
+    parameters: Option<&ParameterJacobianIr>,
+    discontinuities: &[Expr],
+    cse: bool,
+    reuse_assignments: bool,
+) -> Plan {
     let rules = &model.assignment_rules;
     let mut constants = Constants::new(model);
+    constants.stored = reuse_assignments.then(HashMap::new);
     let mut init_commons = 0;
     let init = model
         .initial
@@ -211,6 +236,23 @@ pub fn plan(
     // the constants follow the statements of `model_init` and `model_assign` in their functions,
     // so their common subexpressions are numbered after those of both
     let mut commons = init_commons.max(assign_commons);
+    let constants_after_assign = constants
+        .stored
+        .as_ref()
+        .filter(|slots| !slots.is_empty())
+        .map(|slots| {
+            let expressions: Vec<_> = constants
+                .exprs
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    slots
+                        .get(&index(i))
+                        .map_or_else(|| e.clone(), |symbol| Expr::Symbol(*symbol))
+                })
+                .collect();
+            program(&[], &expressions, cse, &mut assign_commons)
+        });
     let constants = program(&[], &constants.exprs, cse, &mut commons);
     Plan {
         init,
@@ -225,6 +267,7 @@ pub fn plan(
         selections,
         assign,
         constants,
+        constants_after_assign,
     }
 }
 
@@ -362,6 +405,8 @@ pub struct Constants {
     scratch: Vec<TreeToken>,
     /// Whether each parameter is assigned by no assignment rule.
     free: Vec<bool>,
+    // For native C only, rule targets materialized into the exact same constant.
+    stored: Option<HashMap<u32, Symbol>>,
 }
 
 impl Constants {
@@ -391,6 +436,12 @@ impl Constants {
                     let (e, constant) = self.hoist(&e, symbols);
                     if constant && !is_boolean_valued(&e) {
                         let value = self.materialize(e);
+                        if let Expr::Symbol(Symbol::Constant(slot)) = value
+                            && matches!(symbol, Symbol::Param(_))
+                            && let Some(stored) = &mut self.stored
+                        {
+                            stored.entry(slot).or_insert(symbol);
+                        }
                         symbols.insert(symbol, value);
                     } else if constant {
                         out.push(Root::Let(symbol, self.materialize(e)));

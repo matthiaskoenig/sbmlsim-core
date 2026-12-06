@@ -208,7 +208,7 @@ fn prepare_ordinary(
         .then(|| analysis.parameter_jacobian().ok())
         .flatten();
     let plan = if optimized {
-        optimize::plan(model, &jacobian, parameters.as_ref(), discontinuities, true)
+        optimize::native_plan(model, &jacobian, parameters.as_ref(), discontinuities)
     } else {
         crate::written::plan(model, &jacobian, parameters.as_ref(), discontinuities)
     };
@@ -1053,8 +1053,8 @@ pub(crate) fn source(
 
     // init(t, p, y, fixed): each initial evaluation unless its target is fixed, then the
     // constants
-    let constants = |b: &mut Body| {
-        b.program(&plan.constants, |b, k, e| {
+    let constants = |b: &mut Body, program: &Program| {
+        b.program(program, |b, k, e| {
             let lvalue = b.address(Symbol::Constant(k));
             b.store(&lvalue, e);
         });
@@ -1075,7 +1075,7 @@ pub(crate) fn source(
                 b.program(program, |b, _, e| b.store(&lvalue, e));
                 b.close("");
             }
-            constants(b);
+            constants(b, &plan.constants);
         },
     );
 
@@ -1204,7 +1204,12 @@ pub(crate) fn source(
                 let lvalue = b.address(rules[k as usize].target);
                 b.store(&lvalue, e);
             });
-            constants(b);
+            constants(
+                b,
+                plan.constants_after_assign
+                    .as_ref()
+                    .unwrap_or(&plan.constants),
+            );
         },
     );
 
