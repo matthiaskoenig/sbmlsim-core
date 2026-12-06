@@ -9,8 +9,12 @@
    symbol prefix of the model (<prefix>rodas3_ and <prefix>RODAS3_), so the integrator of a
    model is its own and the sources of several models may be one translation unit. The macros:
 
-     SBMLSIM_CUDA_FN               the qualifier of every function (static inline, and
-                                   __host__ __device__ under a CUDA compiler)
+     SBMLSIM_CUDA_FN               the qualifier of every function but the per-point entry
+                                   (static inline, and __host__ __device__ under a CUDA
+                                   compiler)
+     SBMLSIM_CUDA_ENTRY            the qualifier of the per-point entry sbmlsim_rodas3_point:
+                                   that of every function under a CUDA compiler, extern "C" on
+                                   the host, so a host build exports it
      SBMLSIM_RODAS3_N              the number of states, at least 1
      SBMLSIM_RODAS3_N_PARAMETERS   the number of the parameters of a point
      SBMLSIM_RODAS3_N_MEMORY       the length of p: the parameters of a point and the constants
@@ -221,12 +225,13 @@ SBMLSIM_CUDA_FN void sbmlsim_rodas3_memory(const REAL *p, long long i, long long
   SBMLSIM_RODAS3_CONSTANTS(m);
 }
 
-/* The point i of n of the kernel, every array a structure of arrays (y[k * n + i], the index in
-   64 bits): integrates
-   it from t0 to t1, writes its state, step and status and adds its step attempts to
-   steps[2 i] (accepted) and steps[2 i + 1] (rejected). */
-SBMLSIM_CUDA_FN void sbmlsim_rodas3_point(long long i, long long n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h,
-                                          int *status, int *steps, REAL rtol, REAL atol, int max_steps) {
+/* The per-point entry, stable: the point i of n of the kernel, every array a structure of arrays
+   (y[k * n + i], the index in 64 bits): integrates it from t0 to t1, writes its state, step and
+   status and adds its step attempts to steps[2 i] (accepted) and steps[2 i + 1] (rejected). The
+   kernel and the loop of the host call it; a kernel of the caller in the same program, or the
+   caller of a host build, may call it too, with i = 0 and n = 1 on the arrays of one point. */
+SBMLSIM_CUDA_ENTRY void sbmlsim_rodas3_point(long long i, long long n, REAL t0, REAL t1, REAL *y, const REAL *p,
+                                             REAL *h, int *status, int *steps, REAL rtol, REAL atol, int max_steps) {
   REAL yi[SBMLSIM_RODAS3_N], m[SBMLSIM_RODAS3_N_MEMORY];
   for (int k = 0; k < SBMLSIM_RODAS3_N; k++) yi[k] = y[(long long)k * n + i];
   sbmlsim_rodas3_memory(p, i, n, m);

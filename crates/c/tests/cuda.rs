@@ -3,8 +3,9 @@
 //! C++17, strictly, in double and in float, and run there (`<prefix>rodas3_host` through
 //! `common::CudaPoints`): the cell model against the stepper of the engine in double and in
 //! float, the order of the method on rates with and without the time (fixed steps of
-//! `<prefix>rodas3_step_host`), a stage of a domain error rejected, and a failing point which
-//! leaves the others as they are.
+//! `<prefix>rodas3_step_host`), a stage of a domain error rejected, a failing point which
+//! leaves the others as they are, the per-point entry `<prefix>rodas3_point` called point by
+//! point, and the conservation laws of a source, along an integration too.
 //!
 //! The cases of `testdata/cases` skip with a note when the directory is absent, see `common`.
 
@@ -20,7 +21,7 @@ use common::{
     Real, blow_up, cases, cell_bounds, cell_model, cell_parameter_sets, cell_points, cell_steppers,
     cubic, cuda_host_library, cuda_host_library_of, cuda_step, cxx, linear, uptake, with_event,
 };
-use sbmlsim_c::{CError, CudaSource, Library, generate_cuda, symbol_prefix};
+use sbmlsim_c::{CError, ConservationLaw, CudaSource, Library, generate_cuda, symbol_prefix};
 
 /// `S -> ` of the rate `k / V * S` (`S` a concentration) in the compartment `V` of size 2: the
 /// amount of `S` decays as `exp(-k t / V^2)`, so the size of `V` changes the right hand side, and
@@ -861,4 +862,361 @@ fn a_failing_point_does_not_touch_the_others() {
             );
         }
     }
+}
+
+/// `<prefix>rodas3_point` of a host build in double, as the source declares it.
+type Rodas3Point = unsafe extern "C" fn(
+    i64,
+    i64,
+    f64,
+    f64,
+    *mut f64,
+    *const f64,
+    *mut f64,
+    *mut i32,
+    *mut i32,
+    f64,
+    f64,
+    i32,
+);
+
+/// The per-point entry is `<prefix>rodas3_point`, which a host build exports: 8 points of the
+/// cell model over 12 intervals, each point called with `i = 0, n = 1` on arrays of its own,
+/// are bit for bit the points of `<prefix>rodas3_host` over all of them (states, steps, status
+/// and step attempts).
+#[test]
+fn the_point_function_is_the_per_point_entry() {
+    let point_parameters = CELL_POINT_PARAMETERS.map(String::from);
+    let source = generate_cuda(&cell_model(), &point_parameters).unwrap();
+    assert_eq!(source.point_function, format!("{}_point", source.kernel));
+    let steppers = cell_steppers(&cell_parameter_sets()[..8]);
+    let (states, parameters) = cell_points(&steppers);
+    let (n_states, n_parameters) = (source.state_ids.len(), source.parameter_ids.len());
+    let library = cuda_host_library::<f64>(&source);
+    // SAFETY: the signature the source writes for the per-point entry with `REAL` double
+    let point: Rodas3Point = unsafe { library.symbol(&source.point_function).unwrap() };
+    let mut all = CudaPoints::<f64>::new(&source, &states, &parameters);
+    let mut each: Vec<CudaPoints<f64>> = (0..all.n)
+        .map(|i| {
+            CudaPoints::new(
+                &source,
+                &states[i * n_states..(i + 1) * n_states],
+                &parameters[i * n_parameters..(i + 1) * n_parameters],
+            )
+        })
+        .collect();
+    let (rtol, atol) = (1e-6, 1e-9);
+    for k in 0..12 {
+        let (t0, t1) = cell_bounds(k);
+        all.advance(&library, &source, (t0, t1), (rtol, atol), 100_000);
+        for one in &mut each {
+            // SAFETY: the arrays of one point, of the sizes of the source
+            unsafe {
+                point(
+                    0,
+                    1,
+                    t0,
+                    t1,
+                    one.y.as_mut_ptr(),
+                    one.p.as_ptr(),
+                    one.h.as_mut_ptr(),
+                    one.status.as_mut_ptr(),
+                    one.steps.as_mut_ptr(),
+                    rtol,
+                    atol,
+                    100_000,
+                );
+            }
+        }
+    }
+    for (i, one) in each.iter().enumerate() {
+        assert_eq!(one.status, [all.status[i]], "point {i}");
+        assert_eq!(all.status[i], 0, "point {i}");
+        let bits = |v: Vec<f64>| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(one.state(0)), bits(all.state(i)), "point {i}");
+        assert_eq!(one.h[0].to_bits(), all.h[i].to_bits(), "point {i}");
+        assert_eq!(one.steps, all.steps[2 * i..2 * i + 2], "point {i}");
+    }
+}
+
+/// The amounts of gadoxetate of the shape of a liver: in the plasma (`Vpl`), the liver (`Vli`),
+/// the bile (`Vbi`) and the lumen of the gut (`Vlu`), each a species of a concentration; uptake
+/// into the liver (Michaelis-Menten, `Vmax_up * Vli`), back export into the plasma, biliary
+/// excretion into the bile and the flow of the bile into the lumen, and the rate rule
+/// `tsim' = 1`. The liver `Vli` and the rate `Vmax_up` are parameters of a point where the
+/// tests give them.
+fn gadoxetate() -> String {
+    let reaction = |id: &str, from: &str, to: &str, law: &str| {
+        format!(
+            r#"<reaction id="{id}" reversible="false"><listOfReactants><speciesReference species="{from}" stoichiometry="1" constant="true"/></listOfReactants><listOfProducts><speciesReference species="{to}" stoichiometry="1" constant="true"/></listOfProducts><kineticLaw><math {MATH}>{law}</math></kineticLaw></reaction>"#
+        )
+    };
+    let first_order = |k: &str, s: &str, v: &str| {
+        format!("<apply><times/><ci>{k}</ci><ci>{v}</ci><ci>{s}</ci></apply>")
+    };
+    let uptake = "<apply><divide/><apply><times/><ci>Vmax_up</ci><ci>Vli</ci><ci>gad_pl</ci></apply><apply><plus/><ci>Km_up</ci><ci>gad_pl</ci></apply></apply>";
+    let reactions = [
+        reaction("uptake", "gad_pl", "gad_li", uptake),
+        reaction(
+            "export",
+            "gad_li",
+            "gad_pl",
+            &first_order("k_ex", "gad_li", "Vli"),
+        ),
+        reaction(
+            "excretion",
+            "gad_li",
+            "gad_bi",
+            &first_order("k_bi", "gad_li", "Vli"),
+        ),
+        reaction(
+            "bile_flow",
+            "gad_bi",
+            "gad_lu",
+            &first_order("k_lu", "gad_bi", "Vbi"),
+        ),
+    ]
+    .concat();
+    let species = |id: &str, compartment: &str, c: f64| {
+        format!(
+            r#"<species id="{id}" compartment="{compartment}" initialConcentration="{c}" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>"#
+        )
+    };
+    let species = [
+        species("gad_pl", "Vpl", 1.0),
+        species("gad_li", "Vli", 0.2),
+        species("gad_bi", "Vbi", 0.0),
+        species("gad_lu", "Vlu", 0.0),
+    ]
+    .concat();
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="gadoxetate">
+<listOfCompartments><compartment id="Vpl" size="0.4" constant="true"/><compartment id="Vli" size="1.5" constant="true"/><compartment id="Vbi" size="0.02" constant="true"/><compartment id="Vlu" size="1" constant="true"/></listOfCompartments>
+<listOfSpecies>{species}</listOfSpecies>
+<listOfParameters><parameter id="Vmax_up" value="0.5" constant="true"/><parameter id="Km_up" value="0.3" constant="true"/><parameter id="k_ex" value="0.05" constant="true"/><parameter id="k_bi" value="0.2" constant="true"/><parameter id="k_lu" value="1" constant="true"/><parameter id="tsim" value="0" constant="false"/></listOfParameters>
+<listOfRules><rateRule variable="tsim"><math {MATH}><cn>1</cn></math></rateRule></listOfRules>
+<listOfReactions>{reactions}</listOfReactions>
+</model></sbml>"#
+    )
+}
+
+/// The laws of `source` with the ids of their states, each `(id, coefficient)`.
+fn laws_by_id(source: &CudaSource) -> Vec<Vec<(String, f64)>> {
+    source
+        .conservation
+        .iter()
+        .map(|law| {
+            assert!(
+                law.terms.windows(2).all(|w| w[0].0 < w[1].0),
+                "the states of a law ascend: {law:?}"
+            );
+            assert!(law.terms.iter().all(|&(_, c)| c != 0.0), "{law:?}");
+            law.terms
+                .iter()
+                .map(|&(k, c)| (source.state_ids[k].clone(), c))
+                .collect()
+        })
+        .collect()
+}
+
+/// The four amounts of [`gadoxetate`] are one pool, with or without the liver and the uptake per
+/// point (the states hold amounts, so the size of the liver does not enter the law): one law,
+/// each species with the coefficient 1, and the rate rule `tsim` in none.
+#[test]
+fn an_uptake_and_export_network_conserves_its_four_species() {
+    for point_parameters in [vec![], vec!["Vli".to_string(), "Vmax_up".to_string()]] {
+        let source = generate_cuda(&gadoxetate(), &point_parameters).unwrap();
+        assert!(source.state_ids.iter().any(|id| id == "tsim"));
+        let mut laws = laws_by_id(&source);
+        assert_eq!(laws.len(), 1, "{point_parameters:?}: {laws:?}");
+        laws[0].sort_by(|a, b| a.0.cmp(&b.0));
+        let expected: Vec<(String, f64)> = ["gad_bi", "gad_li", "gad_lu", "gad_pl"]
+            .iter()
+            .map(|id| (id.to_string(), 1.0))
+            .collect();
+        assert_eq!(laws[0], expected, "{point_parameters:?}");
+    }
+}
+
+/// `S ->` of [`decay`] conserves nothing.
+#[test]
+fn a_decay_has_no_law() {
+    for point_parameters in [vec![], vec!["V".to_string()]] {
+        let source = generate_cuda(&decay(), &point_parameters).unwrap();
+        assert_eq!(source.conservation, Vec::<ConservationLaw>::new());
+    }
+}
+
+/// A reaction of [`network`]: its reactants and products, each `(species, stoichiometry)`, and
+/// its kinetic law.
+type Reaction<'a> = (&'a [(&'a str, f64)], &'a [(&'a str, f64)], &'a str);
+
+/// A model of the reactions `reactions`, each `(reactants, products, kinetic law)` with the
+/// species and stoichiometries `(id, s)`, over the species `species` (an initial amount of 1 in
+/// the compartment `V` of size 1), and the parameters `k` and the rate rule `x' = -k x`.
+fn network(species: &[&str], reactions: &[Reaction]) -> String {
+    let references = |list: &[(&str, f64)]| {
+        list.iter()
+            .map(|(id, s)| {
+                format!(r#"<speciesReference species="{id}" stoichiometry="{s}" constant="true"/>"#)
+            })
+            .collect::<String>()
+    };
+    let reactions: String = reactions
+        .iter()
+        .enumerate()
+        .map(|(j, (reactants, products, law))| {
+            let reactants = if reactants.is_empty() {
+                String::new()
+            } else {
+                format!("<listOfReactants>{}</listOfReactants>", references(reactants))
+            };
+            let products = if products.is_empty() {
+                String::new()
+            } else {
+                format!("<listOfProducts>{}</listOfProducts>", references(products))
+            };
+            format!(
+                r#"<reaction id="R{j}" reversible="false">{reactants}{products}<kineticLaw><math {MATH}>{law}</math></kineticLaw></reaction>"#
+            )
+        })
+        .collect();
+    let species: String = species
+        .iter()
+        .map(|id| {
+            format!(
+                r#"<species id="{id}" compartment="V" initialAmount="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>"#
+            )
+        })
+        .collect();
+    format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="network">
+<listOfCompartments><compartment id="V" size="1" constant="true"/></listOfCompartments>
+<listOfSpecies>{species}</listOfSpecies>
+<listOfParameters><parameter id="k" value="0.5" constant="true"/><parameter id="x" value="1" constant="false"/></listOfParameters>
+<listOfRules><rateRule variable="x"><math {MATH}><apply><minus/><apply><times/><ci>k</ci><ci>x</ci></apply></apply></math></rateRule></listOfRules>
+<listOfReactions>{reactions}</listOfReactions>
+</model></sbml>"#
+    )
+}
+
+/// The mass action `k` times the product of the species `ids`.
+fn mass_action(ids: &[&str]) -> String {
+    let factors: String = ids.iter().map(|id| format!("<ci>{id}</ci>")).collect();
+    format!("<apply><times/><ci>k</ci>{factors}</apply>")
+}
+
+/// `A <-> B` and `C -> 2 D` are two pools: the laws `A + B` and `2 C + D`, both semipositive,
+/// the smallest coefficient of each 1, and the rate rule `x` in neither.
+#[test]
+fn two_disjoint_pools_give_two_semipositive_laws() {
+    let (a, b, c) = (
+        mass_action(&["A"]),
+        mass_action(&["B"]),
+        mass_action(&["C"]),
+    );
+    let sbml = network(
+        &["A", "B", "C", "D"],
+        &[
+            (&[("A", 1.0)], &[("B", 1.0)], &a),
+            (&[("B", 1.0)], &[("A", 1.0)], &b),
+            (&[("C", 1.0)], &[("D", 2.0)], &c),
+        ],
+    );
+    let source = generate_cuda(&sbml, &["k".to_string()]).unwrap();
+    let laws = laws_by_id(&source);
+    let law = |terms: &[(&str, f64)]| -> Vec<(String, f64)> {
+        terms.iter().map(|&(id, c)| (id.to_string(), c)).collect()
+    };
+    assert_eq!(
+        laws,
+        [
+            law(&[("A", 1.0), ("B", 1.0)]),
+            law(&[("C", 2.0), ("D", 1.0)])
+        ]
+    );
+}
+
+/// `-> A + B` (an influx of both) and `A + B -> C`: the one law `A - B` has coefficients of both
+/// signs, so the laws are the reduced row echelon basis, the leading coefficient 1.
+#[test]
+fn a_law_of_both_signs_is_the_reduced_row_echelon_basis() {
+    let influx = "<ci>k</ci>".to_string();
+    let binding = mass_action(&["A", "B"]);
+    let sbml = network(
+        &["A", "B", "C"],
+        &[
+            (&[], &[("A", 1.0), ("B", 1.0)], &influx),
+            (&[("A", 1.0), ("B", 1.0)], &[("C", 1.0)], &binding),
+        ],
+    );
+    let source = generate_cuda(&sbml, &[]).unwrap();
+    assert_eq!(
+        laws_by_id(&source),
+        [vec![("A".to_string(), 1.0), ("B".to_string(), -1.0)]]
+    );
+}
+
+/// The law of [`gadoxetate`] along a host build in double at 1e-8 and 1e-12 over 100 time units
+/// (the plasma is all but empty by then, most of it in the lumen), at 4 points of other livers
+/// and uptakes: `sum c_k y_k` within 1e-12 relative of its start, every point at status 0.
+#[test]
+fn a_law_holds_along_a_host_integration() {
+    let point_parameters = ["Vli".to_string(), "Vmax_up".to_string()];
+    let source = generate_cuda(&gadoxetate(), &point_parameters).unwrap();
+    let [law] = source.conservation.as_slice() else {
+        panic!("one law: {:?}", source.conservation)
+    };
+    let n_states = source.state_ids.len();
+    let start: Vec<f64> = source
+        .state_ids
+        .iter()
+        .map(|id| match id.as_str() {
+            "gad_pl" => 0.4,
+            "gad_li" => 0.3,
+            _ => 0.0,
+        })
+        .collect();
+    let parameters = [1.5, 0.5, 0.8, 2.0, 2.5, 0.1, 1.0, 5.0];
+    let n = parameters.len() / point_parameters.len();
+    let states: Vec<f64> = (0..n).flat_map(|_| start.clone()).collect();
+    let points = one_point_set(&source, &states, &parameters, (0.0, 100.0));
+    let total = |y: &[f64]| law.terms.iter().map(|&(k, c)| c * y[k]).sum::<f64>();
+    for i in 0..n {
+        assert_eq!(points.status[i], 0, "point {i}");
+        let end = points.state(i);
+        assert_eq!(end.len(), n_states);
+        let lumen = end[source
+            .state_ids
+            .iter()
+            .position(|id| id == "gad_lu")
+            .unwrap()];
+        let (before, after) = (total(&start), total(&end));
+        eprintln!(
+            "point {i}: {before} -> {after} (lumen {lumen}), steps {:?}",
+            &points.steps[2 * i..2 * i + 2]
+        );
+        assert!(
+            lumen > 0.5 * before,
+            "point {i}: the lumen holds {lumen} of {before}"
+        );
+        assert!(
+            (after - before).abs() <= 1e-12 * before.abs(),
+            "point {i}: {before} -> {after}"
+        );
+    }
+}
+
+/// The points of `source` of the states `y0` and the parameters `p` (point by point),
+/// integrated in double at 1e-8 and 1e-12 from `t0` to `t1`.
+fn one_point_set(
+    source: &CudaSource,
+    y0: &[f64],
+    p: &[f64],
+    bounds: (f64, f64),
+) -> CudaPoints<f64> {
+    let library = cuda_host_library::<f64>(source);
+    let mut points = CudaPoints::<f64>::new(source, y0, p);
+    points.advance(&library, source, bounds, (1e-8, 1e-12), 100_000);
+    points
 }
