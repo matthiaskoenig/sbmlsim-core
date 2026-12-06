@@ -1,0 +1,123 @@
+# The speed of the engine on the fixed machine of the benchmarks, on demand
+# (`gh-axi workflow run benchmark.yml --ref develop`), never for a pull request: the models of
+# `bench/models.toml` in the native host (`sbmlsim-core bench`), which times the compilation and
+# the instantiation of a model and the simulations of every configuration of linear solver and
+# Jacobian, and the JavaScript hosts on the models and requests that run exports
+# (`--export DIR`, then `node js/bench.mjs`), so the numbers of a release note come from a run
+# of this repository instead of a run of sbmlsim-compare.
+#
+# A hosted runner is shared and its cores are not quiet, which is why the speed of the engine was
+# never measured here. This machine is the one the release notes already cite.
+#
+# The job runs on the self-hosted runner of the machine, whose hook admits only a job of this
+# workflow of develop started by hand, as the runners of sbmlsim-compare do
+# (scripts/benchmark/runner/job-started.sh there); the runner is registered with the single
+# label `hu-gpu-core` and no default labels, so no other job of this repository is ever queued
+# for it:
+#
+#   gh-axi api /repos/matthiaskoenig/sbmlsim-core/actions/runners/registration-token -X POST --jq .token \
+#     | ssh hu-gpu /data/sbmlsim-core/runner/register.sh
+#
+# The measurement is minutes per model; the release profile of the command line is built first,
+# which is the longer part of the job from a cold cache.
+name: benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: only these models of bench/models.toml (comma separated); empty runs all
+        required: false
+        default: ""
+      rounds:
+        description: the rounds of every configuration
+        required: false
+        default: "3"
+      hosts:
+        description: which hosts are measured
+        required: false
+        type: choice
+        options:
+          - native
+          - native+js
+        default: native+js
+
+permissions:
+  contents: read
+
+concurrency:
+  # one measurement at a time: the numbers depend on a quiet machine
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: measure (hu-gpu)
+    # the runner refuses every other job as well, this keeps them from being queued for it
+    if: ${{ github.ref == 'refs/heads/develop' && github.event_name == 'workflow_dispatch' }}
+    # the one label of the runner of the machine (register.sh, without the default labels)
+    runs-on: hu-gpu-core
+    timeout-minutes: 180
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: true
+        persist-credentials: false
+    - name: Install the toolchain of rust-toolchain.toml
+      run: rustup show active-toolchain || rustup toolchain install
+    - uses: ./.github/actions/wasi-sdk
+      with:
+        wasmtime: true
+    - uses: Swatinem/rust-cache@v2
+      with:
+        # the measurement is not a check of develop: it restores what the runs of develop saved
+        # and saves nothing of its own
+        save-if: false
+    - name: Build the command line in the release profile
+      # the feature `browser` carries the subcommand `runtime` and the exports of `bench`, which
+      # the JavaScript hosts are measured on
+      run: cargo build --release -p sbmlsim-cli --features browser
+    - name: Measure the native host
+      env:
+        ONLY: ${{ inputs.only }}
+        ROUNDS: ${{ inputs.rounds || '3' }}
+      run: |
+        mkdir -p results
+        ./target/release/sbmlsim-core bench bench/models.toml \
+          --json results/native.json --rounds "$ROUNDS" ${ONLY:+--only "$ONLY"} \
+          --export results/export | tee results/native.txt
+    - name: Write the runtime of this build (js/runtime is gitignored)
+      if: ${{ inputs.hosts != 'native' }}
+      run: ./target/release/sbmlsim-core runtime -o js/runtime
+    - name: Measure the JavaScript hosts
+      if: ${{ inputs.hosts != 'native' }}
+      run: node js/bench.mjs results/export --json results/js.json | tee results/js.txt
+    - name: Summary
+      if: ${{ !cancelled() }}
+      run: |
+        {
+          echo '## benchmark'
+          echo
+          echo "commit \`$GITHUB_SHA\`, rust $(rustc --version), node $(node --version)"
+          for file in results/native.txt results/js.txt; do
+            [ -f "$file" ] || continue
+            echo
+            echo "### $file"
+            echo
+            echo '```'
+            cat "$file"
+            echo '```'
+          done
+        } >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload the measurements
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: benchmark
+        path: |
+          results/native.json
+          results/native.txt
+          results/js.json
+          results/js.txt
+        if-no-files-found: ignore
+        retention-days: 90
