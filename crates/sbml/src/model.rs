@@ -737,17 +737,12 @@ fn reaction(
         upper_flux_bound: fbc_ns
             .and_then(|ns| n.attribute((ns, "upperFluxBound")))
             .map(str::to_string),
-        gene_product_association: fbc_ns
-            .and_then(|ns| {
-                n.children()
-                    .find(|c| {
-                        c.is_element()
-                            && c.tag_name().namespace() == Some(ns)
-                            && c.tag_name().name() == "geneProductAssociation"
-                    })
-                    .map(|a| crate::fbc::read_gpr(a, ns))
-            })
-            .transpose()?,
+        gene_product_association: match fbc_ns {
+            None => None,
+            Some(ns) => crate::fbc::fbc_child(n, ns, "geneProductAssociation")?
+                .map(|a| crate::fbc::read_gpr(a, ns))
+                .transpose()?,
+        },
         id,
     })
 }
@@ -954,9 +949,11 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
     // the ids libsbml generates for the references of a stoichiometry math without one, and
     // the initial assignments of the denominators of Level 1
     let mut generated = Generated::default();
-    // the package is read from the namespace declared in scope of <model>, so that
-    // `read_model` keeps its signature; the reaction needs it too, for its flux bounds
-    let fbc_ns = crate::fbc::fbc_namespace(m);
+    // the version of the package is the one the document uses, not the first one declared in
+    // scope of <model>, so that a stale declaration nothing uses leaves a core model readable
+    // and a model whose content is in the second of two declarations is not read as empty; the
+    // reaction needs it too, for its flux bounds and its gene product association
+    let fbc_ns = crate::fbc::fbc_namespace(m.document().root_element())?;
     let fbc = fbc_ns
         .as_deref()
         .map(|ns| crate::fbc::read_fbc(m, ns))
@@ -966,6 +963,16 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
         .into_iter()
         .map(|r| reaction(r, lv, fbc_ns.as_deref(), &mut generated, &mut rules))
         .collect::<Result<Vec<_>, _>>()?;
+    // the gene products of the model and the associations of its reactions are both read by
+    // now, which is the first point either can be checked against the other
+    if let Some(fbc) = &fbc {
+        crate::fbc::check_gene_product_refs(
+            fbc,
+            reactions
+                .iter()
+                .filter_map(|r| r.gene_product_association.as_ref()),
+        )?;
+    }
     let events = list("listOfEvents", "event")
         .into_iter()
         .map(event)
@@ -1170,7 +1177,7 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
 /// unknown csymbol wherever a math of the model stands, and the drafts of the package as a
 /// `<distrib:drawFromDistribution>` element, refused as an element of the namespace which is no
 /// uncertainty. The `<math>` of an uncertainty is no child of the parameter and is never read.
-const READ_REQUIRED_PACKAGES: [(&str, &[&str]); 2] = [
+const READ_REQUIRED_PACKAGES: [(&str, &[&str]); 4] = [
     (
         "http://www.sbml.org/sbml/level3/version1/distrib/",
         &[
@@ -1181,40 +1188,65 @@ const READ_REQUIRED_PACKAGES: [(&str, &[&str]); 2] = [
             "uncertSpan",
         ],
     ),
-    // `fbc` says what a flux balance problem of the model is and changes nothing the
-    // compiler computes, so it is read as the data of whoever solves that problem.
-    // `fluxBound` and `listOfFluxBounds` of version 1 are deliberately absent: version 1
-    // carried a bound as an element of the model instead of an attribute of the reaction, so
-    // reading such a document the way a later version is read would leave every reaction
-    // without a bound and the flux balance problem without meaning. Refused, it says so.
+    // `fbc` says what a flux balance problem of the model is and changes nothing the compiler
+    // computes, so it is read as the data of whoever solves that problem. Each version is named
+    // in full rather than by the prefix they share, so that a URI of a version the reader does
+    // not know falls to the rule for an unknown package instead of being read as the version it
+    // looks most like.
     (
-        "http://www.sbml.org/sbml/level3/version1/fbc/version",
-        &[
-            "listOfObjectives",
-            "objective",
-            "listOfFluxObjectives",
-            "fluxObjective",
-            "listOfGeneProducts",
-            "geneProduct",
-            "geneProductAssociation",
-            "and",
-            "or",
-            "geneProductRef",
-            "listOfUserDefinedConstraints",
-            "userDefinedConstraint",
-            "listOfUserDefinedConstraintComponents",
-            "userDefinedConstraintComponent",
-            "listOfKeyValuePairs",
-            "keyValuePair",
-        ],
+        "http://www.sbml.org/sbml/level3/version1/fbc/version1",
+        FBC_ELEMENTS,
+    ),
+    (
+        "http://www.sbml.org/sbml/level3/version1/fbc/version2",
+        FBC_ELEMENTS,
+    ),
+    (
+        "http://www.sbml.org/sbml/level3/version1/fbc/version3",
+        FBC_ELEMENTS,
     ),
 ];
 
+/// The elements of the package `fbc` which the reader takes.
+///
+/// `fluxBound` and `listOfFluxBounds` of version 1 are deliberately absent: version 1 carried a
+/// bound as an element of the model instead of an attribute of the reaction, so reading such a
+/// document the way a later version is read would leave every reaction without a bound and the
+/// flux balance problem without meaning. Refused, it says so.
+const FBC_ELEMENTS: &[&str] = &[
+    "listOfObjectives",
+    "objective",
+    "listOfFluxObjectives",
+    "fluxObjective",
+    "listOfGeneProducts",
+    "geneProduct",
+    "geneProductAssociation",
+    "and",
+    "or",
+    "geneProductRef",
+    "listOfUserDefinedConstraints",
+    "userDefinedConstraint",
+    "listOfUserDefinedConstraintComponents",
+    "userDefinedConstraintComponent",
+    "listOfKeyValuePairs",
+    "keyValuePair",
+];
+
 /// The elements of a read package which annotate, or `None` for a namespace of no read package.
+///
+/// A key which ends in `/` names a package whose versions are all read and matches the start of
+/// the URI; any other key is the URI of one version and must be equal to it, so a version the
+/// reader does not know is no read package.
 fn read_package_elements(ns: &str) -> Option<&'static [&'static str]> {
     READ_REQUIRED_PACKAGES
         .iter()
-        .find(|(uri, _)| ns.starts_with(uri))
+        .find(|(uri, _)| {
+            if uri.ends_with('/') {
+                ns.starts_with(uri)
+            } else {
+                ns == *uri
+            }
+        })
         .map(|(_, elements)| *elements)
 }
 

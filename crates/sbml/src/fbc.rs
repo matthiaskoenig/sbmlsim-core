@@ -15,8 +15,17 @@ use roxmltree::Node as X;
 use crate::ReadError;
 use crate::model::err;
 
-/// The URI of every version of the package, the version its last character.
-const FBC_NS: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version";
+/// The versions of the package the reader knows, with their URIs.
+///
+/// A URI which is not one of these is no package the reader knows, so it falls to the rule for
+/// an unknown package: refused when the document requires it, ignored when it does not. Reading
+/// one as the nearest version it looks like would default `fbc:strict` to `false` and drop
+/// whatever that version added.
+const FBC_VERSIONS: [(&str, u32); 3] = [
+    ("http://www.sbml.org/sbml/level3/version1/fbc/version1", 1),
+    ("http://www.sbml.org/sbml/level3/version1/fbc/version2", 2),
+    ("http://www.sbml.org/sbml/level3/version1/fbc/version3", 3),
+];
 
 /// What an objective does with the value of its flux objectives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +34,18 @@ pub enum ObjectiveKind {
     Maximize,
     /// The objective is minimised.
     Minimize,
+}
+
+/// Whether a flux objective is linear in the flux of its reaction or quadratic, which version 3
+/// of the package added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VariableType {
+    /// The term is `coefficient * v(reaction)`, which every version of the package has and
+    /// which a flux objective without `fbc:variableType` is.
+    #[default]
+    Linear,
+    /// The term is `coefficient * v(reaction) * v(reaction2)`, of version 3.
+    Quadratic,
 }
 
 /// One reaction of an objective, with the weight it enters with.
@@ -36,6 +57,15 @@ pub struct FluxObjective {
     pub reaction: String,
     /// The coefficient the flux of the reaction is multiplied by.
     pub coefficient: f64,
+    /// Whether the term is linear or quadratic (`fbc:variableType`).
+    ///
+    /// A quadratic objective is no linear program, so a consumer which solves one must refuse
+    /// it; that is why the reader keeps the distinction instead of reading both as a weight on
+    /// one reaction, which would give the optimum of another problem and no sign of it.
+    pub variable_type: VariableType,
+    /// The id of the second reaction of a quadratic term (`fbc:reaction2`), absent for a linear
+    /// one.
+    pub reaction2: Option<String>,
 }
 
 /// An objective of the flux balance problem.
@@ -80,8 +110,8 @@ pub enum Gpr {
 /// What the package says about the model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fbc {
-    /// Whether every flux bound of the model is a constant parameter, which version 2 of the
-    /// package requires a model to declare and version 1 does not have.
+    /// Whether every flux bound of the model is a constant parameter, which version 2 and
+    /// version 3 of the package require a model to declare and version 1 does not have.
     pub strict: bool,
     /// The objectives, in the order of the document.
     pub objectives: Vec<Objective>,
@@ -95,18 +125,58 @@ pub struct Fbc {
     pub has_user_defined_constraints: bool,
 }
 
-/// The URI of the package declared in scope of `n`, or `None` for a document without it.
-pub(crate) fn fbc_namespace(n: X) -> Option<String> {
-    n.namespaces()
-        .find(|ns| ns.uri().starts_with(FBC_NS))
-        .map(|ns| ns.uri().to_string())
+/// The URI of the version of the package the document of `root` uses, or `None` for a document
+/// which uses none.
+///
+/// The package a document uses is the one its elements and attributes are in, never the first
+/// one somebody declared: a declaration nothing uses is not a flux balance model, and a model
+/// whose content is in the second of two declarations would be read as a legal looking model
+/// with nothing in it. A document which uses two of them is refused, because which one it means
+/// would be the order of its declarations. `fbc:required` on `<sbml>` is not a use: it says
+/// whether the package changes the model, which a document may state for a package it then does
+/// not use.
+pub(crate) fn fbc_namespace(root: X) -> Result<Option<String>, ReadError> {
+    let mut used: Vec<&'static str> = Vec::new();
+    for n in root.descendants().filter(|n| n.is_element()) {
+        let namespaces = std::iter::once(n.tag_name().namespace()).chain(
+            n.attributes()
+                // `required` on <sbml> declares the package, it does not use it
+                .filter(|a| !(a.name() == "required" && n == root))
+                .map(|a| a.namespace()),
+        );
+        for uri in namespaces.filter_map(known) {
+            if !used.contains(&uri) {
+                used.push(uri);
+            }
+        }
+    }
+    match used.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(one.to_string())),
+        many => Err(err(format!(
+            "the document uses {} versions of the package fbc at once ({}), so which of them it means would be the order of its declarations",
+            many.len(),
+            many.join(", ")
+        ))),
+    }
 }
 
-/// The version of the package of the URI, `1` for one the reader does not know.
+/// The version of the package of the URI, which is one the reader knows.
 fn version(ns: &str) -> u32 {
-    ns.strip_prefix(FBC_NS)
-        .and_then(|v| v.parse().ok())
+    FBC_VERSIONS
+        .iter()
+        .find(|(uri, _)| *uri == ns)
+        .map(|(_, v)| *v)
         .unwrap_or(1)
+}
+
+/// The URI of `ns` when it is a version of the package the reader knows.
+fn known(ns: Option<&str>) -> Option<&'static str> {
+    let ns = ns?;
+    FBC_VERSIONS
+        .iter()
+        .find(|(uri, _)| *uri == ns)
+        .map(|(uri, _)| *uri)
 }
 
 /// An attribute of the package, absent when the element does not carry it.
@@ -131,17 +201,43 @@ fn req_f64(n: X, ns: &str, name: &str) -> Result<f64, ReadError> {
     })
 }
 
-/// The first child element of `n` in the namespace of the package named `name`.
-fn fbc_child<'a, 'i>(n: X<'a, 'i>, ns: &str, name: &str) -> Option<X<'a, 'i>> {
-    n.children().find(|c| {
-        c.is_element() && c.tag_name().namespace() == Some(ns) && c.tag_name().name() == name
-    })
+/// The one child element of `n` in the namespace of the package named `name`, absent when there
+/// is none.
+///
+/// Two of them are refused: the reader would keep the first and drop the second, so a gene
+/// product of a second `<fbc:listOfGeneProducts>` would never be knocked out and a second
+/// `<fbc:geneProductAssociation>` of a reaction would be a rule of the document nobody applies.
+pub(crate) fn fbc_child<'a, 'i>(
+    n: X<'a, 'i>,
+    ns: &str,
+    name: &str,
+) -> Result<Option<X<'a, 'i>>, ReadError> {
+    let found: Vec<X<'a, 'i>> = n
+        .children()
+        .filter(|c| {
+            c.is_element() && c.tag_name().namespace() == Some(ns) && c.tag_name().name() == name
+        })
+        .collect();
+    match found.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(*one)),
+        many => Err(err(format!(
+            "<{}> holds {} <{name}> of the package fbc, which it holds at most one of",
+            n.tag_name().name(),
+            many.len()
+        ))),
+    }
 }
 
 /// The `item` children of the `list` child of `n`, both in the namespace of the package; empty
 /// for a `list` which is not there.
-fn fbc_items<'a, 'i>(n: X<'a, 'i>, ns: &str, list: &str, item: &str) -> Vec<X<'a, 'i>> {
-    fbc_child(n, ns, list)
+fn fbc_items<'a, 'i>(
+    n: X<'a, 'i>,
+    ns: &str,
+    list: &str,
+    item: &str,
+) -> Result<Vec<X<'a, 'i>>, ReadError> {
+    Ok(fbc_child(n, ns, list)?
         .map(|l| {
             l.children()
                 .filter(|c| {
@@ -151,7 +247,7 @@ fn fbc_items<'a, 'i>(n: X<'a, 'i>, ns: &str, list: &str, item: &str) -> Vec<X<'a
                 })
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 /// Reads one objective and the flux objectives of it.
@@ -166,13 +262,24 @@ fn read_objective(o: X, ns: &str) -> Result<Objective, ReadError> {
             )));
         }
     };
-    let flux_objectives = fbc_items(o, ns, "listOfFluxObjectives", "fluxObjective")
+    let flux_objectives = fbc_items(o, ns, "listOfFluxObjectives", "fluxObjective")?
         .into_iter()
         .map(|f| {
+            let variable_type = match opt(f, ns, "variableType").as_deref() {
+                None | Some("linear") => VariableType::Linear,
+                Some("quadratic") => VariableType::Quadratic,
+                Some(other) => {
+                    return Err(err(format!(
+                        "<fluxObjective> fbc:variableType={other:?} is no variable type"
+                    )));
+                }
+            };
             Ok(FluxObjective {
                 id: opt(f, ns, "id"),
                 reaction: req(f, ns, "reaction")?,
                 coefficient: req_f64(f, ns, "coefficient")?,
+                variable_type,
+                reaction2: opt(f, ns, "reaction2"),
             })
         })
         .collect::<Result<Vec<_>, ReadError>>()?;
@@ -185,7 +292,7 @@ fn read_objective(o: X, ns: &str) -> Result<Objective, ReadError> {
 
 /// Reads the objectives of the model and the id of the active one.
 fn read_objectives(m: X, ns: &str) -> Result<(Vec<Objective>, Option<String>), ReadError> {
-    let objectives = fbc_items(m, ns, "listOfObjectives", "objective")
+    let objectives = fbc_items(m, ns, "listOfObjectives", "objective")?
         .into_iter()
         .map(|o| read_objective(o, ns))
         .collect::<Result<Vec<_>, ReadError>>()?;
@@ -196,7 +303,14 @@ fn read_objectives(m: X, ns: &str) -> Result<(Vec<Objective>, Option<String>), R
     }
     // the active objective must be one of them: a flux balance problem whose objective is
     // nowhere in the model has no solution anybody wrote down
-    let active = fbc_child(m, ns, "listOfObjectives").and_then(|l| opt(l, ns, "activeObjective"));
+    // a model which holds objectives says which one it is optimised for: taking the first
+    // instead is wrong as often as it is right, and silently
+    let active = match fbc_child(m, ns, "listOfObjectives")? {
+        None => None,
+        Some(list) => Some(opt(list, ns, "activeObjective").ok_or_else(|| {
+            err("<listOfObjectives> without the attribute fbc:activeObjective".to_string())
+        })?),
+    };
     if let Some(id) = &active
         && !objectives.iter().any(|o| &o.id == id)
     {
@@ -247,7 +361,7 @@ fn read_gpr_node(n: X, ns: &str) -> Result<Gpr, ReadError> {
                 .collect::<Result<Vec<_>, ReadError>>()?;
             if children.is_empty() {
                 return Err(err(format!(
-                    "<{name}> of a gene product association without a child: an empty <and> is                      true and an empty <or> is false for no reason the document gives"
+                    "<{name}> of a gene product association without a child: an empty <and> is true and an empty <or> is false for no reason the document gives"
                 )));
             }
             Ok(if name == "and" {
@@ -257,14 +371,40 @@ fn read_gpr_node(n: X, ns: &str) -> Result<Gpr, ReadError> {
             })
         }
         other => Err(err(format!(
-            "<{other}> is no part of a gene product association, which holds and, or and              geneProductRef"
+            "<{other}> is no part of a gene product association, which holds and, or and geneProductRef"
         ))),
     }
 }
 
+/// Refuses an association which names a gene product the model does not declare.
+///
+/// A deletion loop runs over the gene products of the model, so a gene an association names and
+/// the model does not declare is never knocked out: the association keeps finding it there, the
+/// reaction keeps carrying flux, and the gene deletion table reports the wild type value. That
+/// is the shape of `fbc_curation` #108, which went unnoticed for years, arriving from the
+/// document instead of from the code.
+pub(crate) fn check_gene_product_refs<'a>(
+    fbc: &Fbc,
+    mut associations: impl Iterator<Item = &'a Gpr>,
+) -> Result<(), ReadError> {
+    fn walk(gpr: &Gpr, declared: &[&str]) -> Result<(), ReadError> {
+        match gpr {
+            Gpr::Ref(id) if !declared.contains(&id.as_str()) => Err(err(format!(
+                "a gene product association names the gene product {id:?}, which is no geneProduct of the model"
+            ))),
+            Gpr::Ref(_) => Ok(()),
+            Gpr::And(children) | Gpr::Or(children) => {
+                children.iter().try_for_each(|c| walk(c, declared))
+            }
+        }
+    }
+    let declared: Vec<&str> = fbc.gene_products.iter().map(|g| g.id.as_str()).collect();
+    associations.try_for_each(|gpr| walk(gpr, &declared))
+}
+
 /// Reads the gene products of the model.
 fn read_gene_products(m: X, ns: &str) -> Result<Vec<GeneProduct>, ReadError> {
-    let products = fbc_items(m, ns, "listOfGeneProducts", "geneProduct")
+    let products = fbc_items(m, ns, "listOfGeneProducts", "geneProduct")?
         .into_iter()
         .map(|g| {
             Ok(GeneProduct {
@@ -305,7 +445,7 @@ pub(crate) fn read_fbc(m: X, ns: &str) -> Result<Fbc, ReadError> {
             ns,
             "listOfUserDefinedConstraints",
             "userDefinedConstraint",
-        )
+        )?
         .is_empty(),
     })
 }

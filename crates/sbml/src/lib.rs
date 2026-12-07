@@ -124,7 +124,7 @@ mod uncertainty;
 pub mod formula;
 pub mod math;
 
-pub use fbc::{Fbc, FluxObjective, GeneProduct, Gpr, Objective, ObjectiveKind};
+pub use fbc::{Fbc, FluxObjective, GeneProduct, Gpr, Objective, ObjectiveKind, VariableType};
 pub use model::*;
 pub use parameters::with_parameters;
 pub use uncertainty::{
