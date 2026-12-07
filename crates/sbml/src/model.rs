@@ -274,6 +274,24 @@ pub struct Reaction {
     pub modifiers: Vec<ModifierSpeciesReference>,
     /// The kinetic law.
     pub kinetic_law: Option<KineticLaw>,
+    /// The id of the parameter which carries the lower flux bound of the reaction
+    /// (`fbc:lowerFluxBound` of the package `fbc`), absent for a reaction without one.
+    ///
+    /// The id, never the value: what a bound must be, and whether a reaction needs one, is the
+    /// decision of whoever solves the flux balance problem, so the reader neither resolves the
+    /// parameter nor invents a default.
+    pub lower_flux_bound: Option<String>,
+    /// The id of the parameter which carries the upper flux bound of the reaction
+    /// (`fbc:upperFluxBound`), absent for a reaction without one; as
+    /// [`lower_flux_bound`](Self::lower_flux_bound), the id and never the value.
+    pub upper_flux_bound: Option<String>,
+    /// The gene product association of the reaction (`<fbc:geneProductAssociation>` of the
+    /// package `fbc`), which says whether the reaction can carry flux with the gene products
+    /// which are there, absent for a reaction without one.
+    ///
+    /// Absent means the document said nothing, never that the association is empty: an empty
+    /// one is refused when the document is read, see [`Gpr`](crate::Gpr).
+    pub gene_product_association: Option<crate::Gpr>,
 }
 
 /// The trigger of an event.
@@ -363,9 +381,11 @@ pub struct Model {
     pub reactions: Vec<Reaction>,
     /// The events.
     pub events: Vec<Event>,
+    /// What the package `fbc` says about the model, absent for a document without it.
+    pub fbc: Option<crate::Fbc>,
 }
 
-fn err(message: String) -> ReadError {
+pub(crate) fn err(message: String) -> ReadError {
     ReadError::Xml(message)
 }
 
@@ -655,6 +675,7 @@ fn species_reference(
 fn reaction(
     n: X,
     lv: Level,
+    fbc_ns: Option<&str>,
     generated: &mut Generated,
     rules: &mut Vec<Rule>,
 ) -> Result<Reaction, ReadError> {
@@ -710,6 +731,18 @@ fn reaction(
             })
             .collect::<Result<_, ReadError>>()?,
         kinetic_law,
+        lower_flux_bound: fbc_ns
+            .and_then(|ns| n.attribute((ns, "lowerFluxBound")))
+            .map(str::to_string),
+        upper_flux_bound: fbc_ns
+            .and_then(|ns| n.attribute((ns, "upperFluxBound")))
+            .map(str::to_string),
+        gene_product_association: match fbc_ns {
+            None => None,
+            Some(ns) => crate::fbc::fbc_child(n, ns, "geneProductAssociation")?
+                .map(|a| crate::fbc::read_gpr(a, ns))
+                .transpose()?,
+        },
         id,
     })
 }
@@ -916,10 +949,30 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
     // the ids libsbml generates for the references of a stoichiometry math without one, and
     // the initial assignments of the denominators of Level 1
     let mut generated = Generated::default();
+    // the version of the package is the one the document uses, not the first one declared in
+    // scope of <model>, so that a stale declaration nothing uses leaves a core model readable
+    // and a model whose content is in the second of two declarations is not read as empty; the
+    // reaction needs it too, for its flux bounds and its gene product association
+    let fbc_ns = crate::fbc::fbc_namespace(m.document().root_element())?;
+    let fbc = fbc_ns
+        .as_deref()
+        .map(|ns| crate::fbc::read_fbc(m, ns))
+        .transpose()?;
+
     let reactions = list("listOfReactions", "reaction")
         .into_iter()
-        .map(|r| reaction(r, lv, &mut generated, &mut rules))
+        .map(|r| reaction(r, lv, fbc_ns.as_deref(), &mut generated, &mut rules))
         .collect::<Result<Vec<_>, _>>()?;
+    // the gene products of the model and the associations of its reactions are both read by
+    // now, which is the first point either can be checked against the other
+    if let Some(fbc) = &fbc {
+        crate::fbc::check_gene_product_refs(
+            fbc,
+            reactions
+                .iter()
+                .filter_map(|r| r.gene_product_association.as_ref()),
+        )?;
+    }
     let events = list("listOfEvents", "event")
         .into_iter()
         .map(event)
@@ -1102,6 +1155,7 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
         rules,
         reactions,
         events,
+        fbc,
     })
 }
 
@@ -1123,22 +1177,76 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
 /// unknown csymbol wherever a math of the model stands, and the drafts of the package as a
 /// `<distrib:drawFromDistribution>` element, refused as an element of the namespace which is no
 /// uncertainty. The `<math>` of an uncertainty is no child of the parameter and is never read.
-const READ_REQUIRED_PACKAGES: [(&str, &[&str]); 1] = [(
-    "http://www.sbml.org/sbml/level3/version1/distrib/",
-    &[
-        "listOfUncertainties",
-        "uncertainty",
-        "listOfUncertParameters",
-        "uncertParameter",
-        "uncertSpan",
-    ],
-)];
+const READ_REQUIRED_PACKAGES: [(&str, &[&str]); 4] = [
+    (
+        "http://www.sbml.org/sbml/level3/version1/distrib/",
+        &[
+            "listOfUncertainties",
+            "uncertainty",
+            "listOfUncertParameters",
+            "uncertParameter",
+            "uncertSpan",
+        ],
+    ),
+    // `fbc` says what a flux balance problem of the model is and changes nothing the compiler
+    // computes, so it is read as the data of whoever solves that problem. Each version is named
+    // in full rather than by the prefix they share, so that a URI of a version the reader does
+    // not know falls to the rule for an unknown package instead of being read as the version it
+    // looks most like.
+    (
+        "http://www.sbml.org/sbml/level3/version1/fbc/version1",
+        FBC_ELEMENTS,
+    ),
+    (
+        "http://www.sbml.org/sbml/level3/version1/fbc/version2",
+        FBC_ELEMENTS,
+    ),
+    (
+        "http://www.sbml.org/sbml/level3/version1/fbc/version3",
+        FBC_ELEMENTS,
+    ),
+];
+
+/// The elements of the package `fbc` which the reader takes.
+///
+/// `fluxBound` and `listOfFluxBounds` of version 1 are deliberately absent: version 1 carried a
+/// bound as an element of the model instead of an attribute of the reaction, so reading such a
+/// document the way a later version is read would leave every reaction without a bound and the
+/// flux balance problem without meaning. Refused, it says so.
+const FBC_ELEMENTS: &[&str] = &[
+    "listOfObjectives",
+    "objective",
+    "listOfFluxObjectives",
+    "fluxObjective",
+    "listOfGeneProducts",
+    "geneProduct",
+    "geneProductAssociation",
+    "and",
+    "or",
+    "geneProductRef",
+    "listOfUserDefinedConstraints",
+    "userDefinedConstraint",
+    "listOfUserDefinedConstraintComponents",
+    "userDefinedConstraintComponent",
+    "listOfKeyValuePairs",
+    "keyValuePair",
+];
 
 /// The elements of a read package which annotate, or `None` for a namespace of no read package.
+///
+/// A key which ends in `/` names a package whose versions are all read and matches the start of
+/// the URI; any other key is the URI of one version and must be equal to it, so a version the
+/// reader does not know is no read package.
 fn read_package_elements(ns: &str) -> Option<&'static [&'static str]> {
     READ_REQUIRED_PACKAGES
         .iter()
-        .find(|(uri, _)| ns.starts_with(uri))
+        .find(|(uri, _)| {
+            if uri.ends_with('/') {
+                ns.starts_with(uri)
+            } else {
+                ns == *uri
+            }
+        })
         .map(|(_, elements)| *elements)
 }
 
@@ -1161,8 +1269,9 @@ fn check_read_package_elements(root: X) -> Result<(), ReadError> {
             && !annotations.contains(&tag.name())
         {
             return Err(err(format!(
-                "<{}> of the namespace {ns} is not supported: of that package only the elements of an uncertainty are read, which annotate the model and compute nothing",
-                tag.name()
+                "<{}> of the namespace {ns} is not supported: of that package only {} are read, and every other element of it is refused instead of ignored",
+                tag.name(),
+                annotations.join(", ")
             )));
         }
     }
