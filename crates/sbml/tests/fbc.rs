@@ -252,3 +252,71 @@ fn a_model_without_gene_products_has_an_empty_list() {
             .is_empty()
     );
 }
+
+const REACTION_WITH_BOUNDS: &str = r#"
+  <listOfParameters>
+    <parameter id="cobra_0_bound" value="0" constant="true"/>
+    <parameter id="cobra_default_ub" value="1000" constant="true"/>
+  </listOfParameters>
+  <listOfReactions>
+    <reaction id="R_PFK" reversible="false"
+              fbc:lowerFluxBound="cobra_0_bound" fbc:upperFluxBound="cobra_default_ub"/>
+    <reaction id="R_NOBOUNDS" reversible="false"/>
+  </listOfReactions>"#;
+
+#[test]
+fn flux_bounds_are_the_parameter_ids() {
+    let model = read(&fbc_doc(STRICT, REACTION_WITH_BOUNDS)).unwrap().model;
+    let r = &model.reactions[0];
+    assert_eq!(r.lower_flux_bound.as_deref(), Some("cobra_0_bound"));
+    assert_eq!(r.upper_flux_bound.as_deref(), Some("cobra_default_ub"));
+}
+
+#[test]
+fn a_reaction_without_flux_bounds_has_none() {
+    // the reader does not invent a default; a missing bound under strict is the error of
+    // whoever solves the flux balance problem, which alone knows what a bound must be
+    let model = read(&fbc_doc(STRICT, REACTION_WITH_BOUNDS)).unwrap().model;
+    let r = &model.reactions[1];
+    assert_eq!(r.lower_flux_bound, None);
+    assert_eq!(r.upper_flux_bound, None);
+}
+
+#[test]
+fn a_core_reaction_has_no_flux_bounds() {
+    let core = r#"<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" level="3" version="1">
+  <model id="m"><listOfReactions>
+    <reaction id="R1" reversible="false"/>
+  </listOfReactions></model>
+</sbml>"#;
+    let r = &read(core).unwrap().model.reactions[0];
+    assert_eq!((&r.lower_flux_bound, &r.upper_flux_bound), (&None, &None));
+}
+
+#[test]
+fn a_version_1_flux_bound_element_is_refused() {
+    // version 1 carried a bound as an element of the model, so reading such a document the way
+    // a later version is read would leave every reaction without a bound
+    let body = r#"<fbc:listOfFluxBounds>
+      <fbc:fluxBound fbc:reaction="R_PFK" fbc:operation="greaterEqual" fbc:value="0"/>
+    </fbc:listOfFluxBounds>"#;
+    let error = read(&doc(FBC_V1, "false", "", body)).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::Xml(m) if m.contains("listOfFluxBounds")),
+        "{error:?} does not name the element"
+    );
+}
+
+#[test]
+fn the_refusal_of_an_fbc_element_does_not_talk_about_uncertainties() {
+    // the message of `check_read_package_elements` was written for `distrib` alone
+    let error = read(&fbc_doc(STRICT, "<fbc:listOfSomethingNew/>")).unwrap_err();
+    let ReadError::Xml(message) = &error else {
+        panic!("{error:?} is no ReadError::Xml")
+    };
+    assert!(
+        !message.contains("uncertaint"),
+        "the refusal of an fbc element talks about uncertainties: {message}"
+    );
+}

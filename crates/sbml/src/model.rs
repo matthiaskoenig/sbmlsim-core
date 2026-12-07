@@ -274,6 +274,17 @@ pub struct Reaction {
     pub modifiers: Vec<ModifierSpeciesReference>,
     /// The kinetic law.
     pub kinetic_law: Option<KineticLaw>,
+    /// The id of the parameter which carries the lower flux bound of the reaction
+    /// (`fbc:lowerFluxBound` of the package `fbc`), absent for a reaction without one.
+    ///
+    /// The id, never the value: what a bound must be, and whether a reaction needs one, is the
+    /// decision of whoever solves the flux balance problem, so the reader neither resolves the
+    /// parameter nor invents a default.
+    pub lower_flux_bound: Option<String>,
+    /// The id of the parameter which carries the upper flux bound of the reaction
+    /// (`fbc:upperFluxBound`), absent for a reaction without one; as
+    /// [`lower_flux_bound`](Self::lower_flux_bound), the id and never the value.
+    pub upper_flux_bound: Option<String>,
 }
 
 /// The trigger of an event.
@@ -657,6 +668,7 @@ fn species_reference(
 fn reaction(
     n: X,
     lv: Level,
+    fbc_ns: Option<&str>,
     generated: &mut Generated,
     rules: &mut Vec<Rule>,
 ) -> Result<Reaction, ReadError> {
@@ -712,6 +724,12 @@ fn reaction(
             })
             .collect::<Result<_, ReadError>>()?,
         kinetic_law,
+        lower_flux_bound: fbc_ns
+            .and_then(|ns| n.attribute((ns, "lowerFluxBound")))
+            .map(str::to_string),
+        upper_flux_bound: fbc_ns
+            .and_then(|ns| n.attribute((ns, "upperFluxBound")))
+            .map(str::to_string),
         id,
     })
 }
@@ -919,14 +937,16 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
     // the initial assignments of the denominators of Level 1
     let mut generated = Generated::default();
     // the package is read from the namespace declared in scope of <model>, so that
-    // `read_model` keeps its signature
-    let fbc = crate::fbc::fbc_namespace(m)
-        .map(|ns| crate::fbc::read_fbc(m, &ns))
+    // `read_model` keeps its signature; the reaction needs it too, for its flux bounds
+    let fbc_ns = crate::fbc::fbc_namespace(m);
+    let fbc = fbc_ns
+        .as_deref()
+        .map(|ns| crate::fbc::read_fbc(m, ns))
         .transpose()?;
 
     let reactions = list("listOfReactions", "reaction")
         .into_iter()
-        .map(|r| reaction(r, lv, &mut generated, &mut rules))
+        .map(|r| reaction(r, lv, fbc_ns.as_deref(), &mut generated, &mut rules))
         .collect::<Result<Vec<_>, _>>()?;
     let events = list("listOfEvents", "event")
         .into_iter()
@@ -1199,8 +1219,9 @@ fn check_read_package_elements(root: X) -> Result<(), ReadError> {
             && !annotations.contains(&tag.name())
         {
             return Err(err(format!(
-                "<{}> of the namespace {ns} is not supported: of that package only the elements of an uncertainty are read, which annotate the model and compute nothing",
-                tag.name()
+                "<{}> of the namespace {ns} is not supported: of that package only {} are read, and every other element of it is refused instead of ignored",
+                tag.name(),
+                annotations.join(", ")
             )));
         }
     }
