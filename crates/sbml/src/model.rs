@@ -363,9 +363,11 @@ pub struct Model {
     pub reactions: Vec<Reaction>,
     /// The events.
     pub events: Vec<Event>,
+    /// What the package `fbc` says about the model, absent for a document without it.
+    pub fbc: Option<crate::Fbc>,
 }
 
-fn err(message: String) -> ReadError {
+pub(crate) fn err(message: String) -> ReadError {
     ReadError::Xml(message)
 }
 
@@ -916,6 +918,12 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
     // the ids libsbml generates for the references of a stoichiometry math without one, and
     // the initial assignments of the denominators of Level 1
     let mut generated = Generated::default();
+    // the package is read from the namespace declared in scope of <model>, so that
+    // `read_model` keeps its signature
+    let fbc = crate::fbc::fbc_namespace(m)
+        .map(|ns| crate::fbc::read_fbc(m, &ns))
+        .transpose()?;
+
     let reactions = list("listOfReactions", "reaction")
         .into_iter()
         .map(|r| reaction(r, lv, &mut generated, &mut rules))
@@ -1102,6 +1110,7 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
         rules,
         reactions,
         events,
+        fbc,
     })
 }
 
@@ -1123,16 +1132,45 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
 /// unknown csymbol wherever a math of the model stands, and the drafts of the package as a
 /// `<distrib:drawFromDistribution>` element, refused as an element of the namespace which is no
 /// uncertainty. The `<math>` of an uncertainty is no child of the parameter and is never read.
-const READ_REQUIRED_PACKAGES: [(&str, &[&str]); 1] = [(
-    "http://www.sbml.org/sbml/level3/version1/distrib/",
-    &[
-        "listOfUncertainties",
-        "uncertainty",
-        "listOfUncertParameters",
-        "uncertParameter",
-        "uncertSpan",
-    ],
-)];
+const READ_REQUIRED_PACKAGES: [(&str, &[&str]); 2] = [
+    (
+        "http://www.sbml.org/sbml/level3/version1/distrib/",
+        &[
+            "listOfUncertainties",
+            "uncertainty",
+            "listOfUncertParameters",
+            "uncertParameter",
+            "uncertSpan",
+        ],
+    ),
+    // `fbc` says what a flux balance problem of the model is and changes nothing the
+    // compiler computes, so it is read as the data of whoever solves that problem.
+    // `fluxBound` and `listOfFluxBounds` of version 1 are deliberately absent: version 1
+    // carried a bound as an element of the model instead of an attribute of the reaction, so
+    // reading such a document the way a later version is read would leave every reaction
+    // without a bound and the flux balance problem without meaning. Refused, it says so.
+    (
+        "http://www.sbml.org/sbml/level3/version1/fbc/version",
+        &[
+            "listOfObjectives",
+            "objective",
+            "listOfFluxObjectives",
+            "fluxObjective",
+            "listOfGeneProducts",
+            "geneProduct",
+            "geneProductAssociation",
+            "and",
+            "or",
+            "geneProductRef",
+            "listOfUserDefinedConstraints",
+            "userDefinedConstraint",
+            "listOfUserDefinedConstraintComponents",
+            "userDefinedConstraintComponent",
+            "listOfKeyValuePairs",
+            "keyValuePair",
+        ],
+    ),
+];
 
 /// The elements of a read package which annotate, or `None` for a namespace of no read package.
 fn read_package_elements(ns: &str) -> Option<&'static [&'static str]> {

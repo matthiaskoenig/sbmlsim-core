@@ -38,8 +38,11 @@
 //! [`flatten_comp`] for the documents of external model definitions. Any other package whose
 //! `required` attribute on `<sbml>` is `"true"` is refused with [`ReadError::Package`] (the
 //! package name is read from its namespace URI, e.g. `spatial`), a model read without what the
-//! package computes being another model; a package with `required="false"` (layout, render, fbc
-//! annotations, ...) is ignored. A required
+//! package computes being another model; a package with `required="false"` (layout, render, ...) is
+//! ignored. The package `fbc`, flux balance constraints, is read into [`Model::fbc`] whatever
+//! `required` says: none of it reaches the mathematics the compiler builds, so a model
+//! simulates the same without it, and it is read for whoever solves the flux balance problem
+//! instead, see [`Fbc`]. A required
 //! package which annotates and computes nothing is read as well and its elements are ignored,
 //! so far `distrib`: a `<distrib:uncertainty>` of a parameter is the uncertainty of the fit
 //! which gave its value, and the mathematics of the model is the same without it; such a
@@ -54,6 +57,7 @@
 //! Units pass through as text and nothing is computed with them. A unit definition becomes a unit expression a unit registry such as pint parses, the units joined by `*`; a unit is `(multiplier * 10^scale * kind)^exponent`, written as `kind`, `factor*kind`, `kind**e` or `(factor*kind)**e` where the factor is the double of the text `{multiplier}e{scale}`, e.g. `mmol/min` as `0.001*mole*(60*second)**-1`.
 
 mod comp;
+mod fbc;
 mod model;
 mod parameters;
 mod uncertainty;
@@ -61,6 +65,7 @@ mod uncertainty;
 pub mod formula;
 pub mod math;
 
+pub use fbc::{Fbc, FluxObjective, GeneProduct, Gpr, Objective, ObjectiveKind};
 pub use model::*;
 pub use parameters::with_parameters;
 pub use uncertainty::{

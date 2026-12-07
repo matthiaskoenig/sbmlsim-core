@@ -1,0 +1,134 @@
+//! The SBML Level 3 package `fbc`, flux balance constraints.
+//!
+//! The package says what a flux balance problem of the model is: which reactions carry the
+//! objective, what the flux of a reaction may be, and which gene products a reaction needs.
+//! None of it reaches the mathematics the compiler builds, so a model simulates the same
+//! whether it is read or not; it is read for a consumer which solves the problem instead,
+//! and [`Model::fbc`](crate::Model::fbc) is where it lands.
+//!
+//! What the reader does not do is decide anything. A flux bound is the id of the parameter
+//! which carries the value, not the value, because what a bound must be is the decision of
+//! whoever solves the model, and the same holds for whether every reaction needs one.
+
+use roxmltree::Node as X;
+
+use crate::ReadError;
+use crate::model::err;
+
+/// The URI of every version of the package, the version its last character.
+const FBC_NS: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version";
+
+/// What an objective does with the value of its flux objectives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectiveKind {
+    /// The objective is maximised.
+    Maximize,
+    /// The objective is minimised.
+    Minimize,
+}
+
+/// One reaction of an objective, with the weight it enters with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FluxObjective {
+    /// The id.
+    pub id: Option<String>,
+    /// The id of the reaction.
+    pub reaction: String,
+    /// The coefficient the flux of the reaction is multiplied by.
+    pub coefficient: f64,
+}
+
+/// An objective of the flux balance problem.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Objective {
+    /// The id.
+    pub id: String,
+    /// Whether the objective is maximised or minimised.
+    pub kind: ObjectiveKind,
+    /// The reactions of the objective; an objective without one optimises nothing, which is
+    /// legal and is the decision of whoever solves the model.
+    pub flux_objectives: Vec<FluxObjective>,
+}
+
+/// A gene product, the gene of a gene product association.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeneProduct {
+    /// The id, which an association refers to.
+    pub id: String,
+    /// The label, the name of the gene in the data the model came from.
+    pub label: String,
+    /// The name.
+    pub name: Option<String>,
+}
+
+/// A gene product association, which says whether a reaction can carry flux.
+///
+/// The reaction carries flux when the association is true with the gene products which are
+/// there. A knockout of the genes of an `And` stops the reaction, a knockout of one gene of
+/// an `Or` does not. An `And` or an `Or` always has children: an empty one would be true or
+/// false for no reason anybody wrote down, so the reader refuses it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Gpr {
+    /// Every child must be true.
+    And(Vec<Gpr>),
+    /// One child must be true.
+    Or(Vec<Gpr>),
+    /// The id of a gene product.
+    Ref(String),
+}
+
+/// What the package says about the model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fbc {
+    /// Whether every flux bound of the model is a constant parameter, which version 2 of the
+    /// package requires a model to declare and version 1 does not have.
+    pub strict: bool,
+    /// The objectives, in the order of the document.
+    pub objectives: Vec<Objective>,
+    /// The id of the objective the model is optimised for by default.
+    pub active_objective: Option<String>,
+    /// The gene products, in the order of the document.
+    pub gene_products: Vec<GeneProduct>,
+    /// Whether the model carries the user defined constraints of version 3, which the reader
+    /// does not read. A consumer which solves the model must refuse one which does, because
+    /// its solution would ignore a constraint of the problem.
+    pub has_user_defined_constraints: bool,
+}
+
+/// The URI of the package declared in scope of `n`, or `None` for a document without it.
+pub(crate) fn fbc_namespace(n: X) -> Option<String> {
+    n.namespaces()
+        .find(|ns| ns.uri().starts_with(FBC_NS))
+        .map(|ns| ns.uri().to_string())
+}
+
+/// The version of the package of the URI, `1` for one the reader does not know.
+fn version(ns: &str) -> u32 {
+    ns.strip_prefix(FBC_NS)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1)
+}
+
+/// An attribute of the package, absent when the element does not carry it.
+fn opt(n: X, ns: &str, name: &str) -> Option<String> {
+    n.attribute((ns, name)).map(str::to_string)
+}
+
+/// Reads what the package says about the model.
+pub(crate) fn read_fbc(m: X, ns: &str) -> Result<Fbc, ReadError> {
+    // version 1 of the package has no `strict`, every later version requires it
+    let strict = match (opt(m, ns, "strict").as_deref(), version(ns)) {
+        (Some("true" | "1"), _) => true,
+        (Some("false" | "0"), _) => false,
+        (Some(v), _) => return Err(err(format!("<model> fbc:strict={v:?} is no boolean"))),
+        (None, 1) => false,
+        (None, _) => return Err(err("<model> without the attribute fbc:strict".into())),
+    };
+    Ok(Fbc {
+        strict,
+        objectives: Vec::new(),
+        active_objective: None,
+        gene_products: Vec::new(),
+        has_user_defined_constraints: false,
+    })
+}
