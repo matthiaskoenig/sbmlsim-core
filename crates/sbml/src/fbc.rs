@@ -207,6 +207,28 @@ fn read_objectives(m: X, ns: &str) -> Result<(Vec<Objective>, Option<String>), R
     Ok((objectives, active))
 }
 
+/// Reads the gene products of the model.
+fn read_gene_products(m: X, ns: &str) -> Result<Vec<GeneProduct>, ReadError> {
+    let products = fbc_items(m, ns, "listOfGeneProducts", "geneProduct")
+        .into_iter()
+        .map(|g| {
+            Ok(GeneProduct {
+                id: req(g, ns, "id")?,
+                label: req(g, ns, "label")?,
+                name: opt(g, ns, "name"),
+            })
+        })
+        .collect::<Result<Vec<_>, ReadError>>()?;
+    // an association refers to a gene product by id, so two of one id make a knockout
+    // ambiguous: which gene is gone would depend on the order of the document
+    for (i, g) in products.iter().enumerate() {
+        if products[..i].iter().any(|p| p.id == g.id) {
+            return Err(err(format!("two gene products with the id {:?}", g.id)));
+        }
+    }
+    Ok(products)
+}
+
 /// Reads what the package says about the model.
 pub(crate) fn read_fbc(m: X, ns: &str) -> Result<Fbc, ReadError> {
     // version 1 of the package has no `strict`, every later version requires it
@@ -222,7 +244,7 @@ pub(crate) fn read_fbc(m: X, ns: &str) -> Result<Fbc, ReadError> {
         strict,
         objectives,
         active_objective,
-        gene_products: Vec::new(),
+        gene_products: read_gene_products(m, ns)?,
         has_user_defined_constraints: false,
     })
 }

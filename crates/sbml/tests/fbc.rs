@@ -195,3 +195,60 @@ fn a_model_without_objectives_has_none() {
     assert!(fbc.objectives.is_empty());
     assert_eq!(fbc.active_objective, None);
 }
+
+const GENE_PRODUCTS: &str = r#"
+  <fbc:listOfGeneProducts>
+    <fbc:geneProduct fbc:id="G_b0008" fbc:label="b0008" fbc:name="talB"/>
+    <fbc:geneProduct fbc:id="G_b2276" fbc:label="b2276"/>
+  </fbc:listOfGeneProducts>"#;
+
+#[test]
+fn gene_products_keep_id_label_and_name() {
+    let fbc = read(&fbc_doc(STRICT, GENE_PRODUCTS))
+        .unwrap()
+        .model
+        .fbc
+        .unwrap();
+    assert_eq!(fbc.gene_products.len(), 2);
+    let g = &fbc.gene_products[0];
+    assert_eq!((g.id.as_str(), g.label.as_str()), ("G_b0008", "b0008"));
+    assert_eq!(g.name.as_deref(), Some("talB"));
+    assert_eq!(fbc.gene_products[1].name, None);
+}
+
+#[test]
+fn a_gene_product_without_a_label_is_refused() {
+    let body = r#"<fbc:listOfGeneProducts>
+      <fbc:geneProduct fbc:id="G_b0008"/></fbc:listOfGeneProducts>"#;
+    let error = read(&fbc_doc(STRICT, body)).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::Xml(m) if m.contains("label")),
+        "{error:?} does not name label"
+    );
+}
+
+#[test]
+fn two_gene_products_with_one_id_are_refused() {
+    let body = r#"<fbc:listOfGeneProducts>
+      <fbc:geneProduct fbc:id="G_b0008" fbc:label="b0008"/>
+      <fbc:geneProduct fbc:id="G_b0008" fbc:label="b0009"/></fbc:listOfGeneProducts>"#;
+    let error = read(&fbc_doc(STRICT, body)).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::Xml(m) if m.contains("G_b0008")),
+        "{error:?} does not name the id"
+    );
+}
+
+#[test]
+fn a_model_without_gene_products_has_an_empty_list() {
+    // e_coli_core_no_genes is this case, and the FROG gene deletion table of it is empty
+    assert!(
+        read(&fbc_doc(STRICT, ""))
+            .unwrap()
+            .model
+            .fbc
+            .unwrap()
+            .gene_products
+            .is_empty()
+    );
+}
