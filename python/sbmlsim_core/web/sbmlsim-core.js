@@ -47,6 +47,7 @@ var sbmlsimCore = (() => {
     createSensitivity: () => createSensitivity,
     createStats: () => createStats,
     createUncertainty: () => createUncertainty,
+    figureSpec: () => figureSpec,
     formatValue: () => formatValue,
     histogram: () => histogram,
     hydrateFigures: () => hydrateFigures,
@@ -2298,7 +2299,7 @@ var sbmlsimCore = (() => {
       workers = defaultWorkers(),
       createWorker,
       pool: givenPool = null,
-      fetch: load = (url) => globalThis.fetch(url),
+      fetch: load2 = (url) => globalThis.fetch(url),
       maxRunBytes = MAX_RUN_BYTES,
       maxRunEntries = 128,
       maxInflightRuns = 32,
@@ -2317,7 +2318,7 @@ var sbmlsimCore = (() => {
     let ownPool = null;
     let closed = false;
     const bytesOf3 = async (url) => {
-      const response = await load(url);
+      const response = await load2(url);
       if (!response.ok) throw new Error(`${url} answers ${response.status}`);
       return new Uint8Array(await response.arrayBuffer());
     };
@@ -2325,7 +2326,7 @@ var sbmlsimCore = (() => {
     const loaded = () => {
       if (!loading) {
         loading = (async () => {
-          const response = await load(bundleUrl);
+          const response = await load2(bundleUrl);
           if (!response.ok) throw new Error(`${bundleUrl} answers ${response.status}`);
           const data = await response.json();
           if (data?.contract !== BUNDLE_CONTRACT) {
@@ -3983,10 +3984,10 @@ var sbmlsimCore = (() => {
     /** The read-out of the last pointer move, unless the pointer left meanwhile. */
     #flush() {
       this.#frame = null;
-      const pending = this.#pending;
+      const pending2 = this.#pending;
       this.#pending = null;
-      if (pending === null || this.#disposed || !this.#svg) return;
-      this.#readout(this.#point(pending), pending, false);
+      if (pending2 === null || this.#disposed || !this.#svg) return;
+      this.#readout(this.#point(pending2), pending2, false);
     }
     /** Cancels the read-out of a pending pointer move. */
     #cancelFrame() {
@@ -4177,27 +4178,88 @@ var sbmlsimCore = (() => {
   }
 
   // hydrate.mjs
+  var SPEC_SRC = "data-figure-spec-src";
+  var MARGIN = "600px";
+  var pending = /* @__PURE__ */ new WeakMap();
+  function figureSpec(script, spec) {
+    const entry = script && pending.get(script);
+    if (!entry) {
+      console.warn("a spec of a figure arrived without its figure");
+      return null;
+    }
+    pending.delete(script);
+    script.remove();
+    return attach(entry.figure, entry.plot, spec);
+  }
+  function attach(figure, plot, spec) {
+    const key = figure.getAttribute("data-figure");
+    try {
+      const handle = attachFigure(figure, plot, spec);
+      figure.setAttribute("data-hydrated", "");
+      return handle;
+    } catch (error) {
+      console.warn(`figure ${key} stays static: ${error?.message ?? error}`);
+      return null;
+    }
+  }
+  function load(figure, plot, document) {
+    const key = figure.getAttribute("data-figure");
+    const url = figure.getAttribute(SPEC_SRC);
+    const script = document.createElement("script");
+    pending.set(script, { figure, plot });
+    script.addEventListener("error", () => {
+      pending.delete(script);
+      script.remove();
+      console.warn(`figure ${key} stays static: its spec '${url}' did not load`);
+    });
+    script.src = url;
+    script.async = true;
+    (document.head ?? document.body ?? document.documentElement).append(script);
+    return script;
+  }
+  function observe(figures, plot, document) {
+    if (typeof IntersectionObserver !== "function") {
+      for (const figure of figures) load(figure, plot, document);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          observer.unobserve(entry.target);
+          load(entry.target, plot, document);
+        }
+      },
+      { rootMargin: MARGIN }
+    );
+    for (const figure of figures) observer.observe(figure);
+  }
   async function hydrateFigures(root = globalThis.document, options = {}) {
     const figures = [...root.querySelectorAll("figure[data-figure]:not([data-hydrated])")];
-    const found = figures.map((figure) => ({
-      figure,
-      script: [...figure.children].find(
+    const inline = [];
+    const beside = [];
+    for (const figure of figures) {
+      const script = [...figure.children].find(
         (child) => child.localName === "script" && child.hasAttribute("data-figure-spec")
-      )
-    }));
-    if (!found.some((item) => item.script)) return [];
+      );
+      if (script) inline.push({ figure, script });
+      else if (figure.hasAttribute(SPEC_SRC)) beside.push(figure);
+    }
+    if (!inline.length && !beside.length) return [];
     const plot = options.plot ?? await loadPlot(options.wasm);
     const handles = [];
-    for (const { figure, script } of found) {
-      if (!script) continue;
-      const key = figure.getAttribute("data-figure");
+    for (const { figure, script } of inline) {
+      let spec;
       try {
-        handles.push(attachFigure(figure, plot, JSON.parse(script.textContent)));
-        figure.setAttribute("data-hydrated", "");
+        spec = JSON.parse(script.textContent);
       } catch (error) {
-        console.warn(`figure ${key} stays static: ${error?.message ?? error}`);
+        console.warn(`figure ${figure.getAttribute("data-figure")} stays static: ${error?.message ?? error}`);
+        continue;
       }
+      const handle = attach(figure, plot, spec);
+      if (handle) handles.push(handle);
     }
+    if (beside.length) observe(beside, plot, root.ownerDocument ?? root);
     return handles;
   }
 
@@ -5939,7 +6001,7 @@ var sbmlsimCore = (() => {
     if (!engine || !mathlib) throw new Error("createInlineEndpoint needs the engine and the math library");
     const text2 = JSON.stringify(bundle);
     const base = new URL(BUNDLE_URL);
-    const load = async (url) => {
+    const load2 = async (url) => {
       const target = new URL(String(url), base);
       if (target.href === base.href) return respond(text2);
       const prefix = new URL("./", base).href;
@@ -5953,7 +6015,7 @@ var sbmlsimCore = (() => {
       runtime: { engine, mathlib },
       ...workers === void 0 ? {} : { workers },
       createWorker,
-      fetch: load
+      fetch: load2
     });
   }
   return __toCommonJS(inline_exports);
