@@ -302,7 +302,7 @@ A page toggles the elements of a legend group (the groups with the same `data-le
 | `role="button"`, `tabindex="0"`, `aria-label` | `[data-polygon]` of a `pickable` `polygons` element | the polygon is a button named by its id (since 0.52.0), which a click, Enter or Space picks: the event `sbmlsim-pick` on the container with `{element, polygon, index}` |
 | `sbmlsim-tooltip` | `<div>` in the container | the read-out of the point under the pointer, `role="status"` |
 | `sbmlsim-figure-style` | `<style>` (an id) | the stylesheet of these classes, injected once per document |
-| `data-figure="<key>"`, `data-figure-spec="<key>"`, `data-hydrated` | `<figure>`, `<script type="application/json">`, `<figure>` | the markup of a figure of a static report: the container of the inline SVG, its `figure/1` spec as a child, and the mark of a figure which was attached |
+| `data-figure="<key>"`, `data-figure-spec="<key>"`, `data-figure-spec-src="<url>"`, `data-hydrated` | `<figure>`, `<script type="application/json">`, `<figure>`, `<figure>` | the markup of a figure of a static report: the container of the inline SVG, its `figure/1` spec as a child or as a script beside the page, and the mark of a figure which was attached |
 
 The keyboard on a legend entry: Enter or Space toggles its group, Shift+Enter selects it, and Escape clears the selection (with the focus or the pointer last in the figure). A click on a data point or on the line of a curve selects its group, a click on it again clears it. The script of a spec must be a direct child of its `figure[data-figure]`, and its text is the JSON of the spec with `</` written as `<\/`.
 

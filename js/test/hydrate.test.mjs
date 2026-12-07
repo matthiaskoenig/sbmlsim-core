@@ -10,11 +10,15 @@ import { test } from "node:test";
 
 import { parseHTML } from "linkedom";
 
-import { hydrateFigures } from "../hydrate.mjs";
+import { figureSpec, hydrateFigures } from "../hydrate.mjs";
 import { ROOT, runtimeDir } from "./helpers.mjs";
 
 const SPECS = path.join(ROOT, "crates", "plot", "tests", "specs");
 const wasm = () => readFileSync(path.join(runtimeDir(), "plot.wasm"));
+
+const beside = (key, src) =>
+  `<figure data-figure="${key}" data-figure-spec-src="${src}">` +
+  `<svg class="sbmlsim-figure"><text>static ${key}</text></svg></figure>`;
 
 const figure = (key, spec) =>
   `<figure data-figure="${key}"><svg class="sbmlsim-figure"><text>static ${key}</text></svg>` +
@@ -120,4 +124,98 @@ test("a_static_svg_inside_a_wrapper_is_replaced", async () => {
   assert.equal(handles.length, 1);
   assert.ok(!document.querySelector("figure").textContent.includes("static n"), "the static SVG is gone");
   assert.ok(document.querySelector(".wrap svg [data-element]"), "the wrapped one was replaced");
+});
+
+test("a_spec_beside_the_page_attaches_its_figure", async () => {
+  const grid = readFileSync(path.join(SPECS, "grid.json"), "utf8");
+  const document = report(beside("a", "a.spec.js"));
+  assert.deepEqual(await hydrateFigures(document, { wasm: wasm() }), []);
+  const script = document.querySelector("script[src]");
+  assert.equal(script.getAttribute("src"), "a.spec.js", "the script of the spec was injected");
+  assert.ok(!document.querySelector("figure[data-hydrated]"), "the figure waits for its spec");
+  const handle = figureSpec(script, JSON.parse(grid));
+  assert.ok(handle, "the spec attached its figure");
+  const svg = document.querySelector('figure[data-figure="a"] svg');
+  assert.ok(svg.querySelector("[data-element]"), "the rendered figure replaced the static one");
+  assert.ok(!svg.textContent.includes("static"));
+  assert.ok(!document.querySelector("script[src]"), "the script of the spec is gone");
+});
+
+test("a_spec_which_does_not_load_keeps_the_static_svg", async () => {
+  const document = report(beside("a", "a.spec.js"));
+  await hydrateFigures(document, { wasm: wasm() });
+  const script = document.querySelector("script[src]");
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  try {
+    script.dispatchEvent(new document.defaultView.Event("error"));
+    assert.equal(figureSpec(script, { contract: "figure/1" }), null, "the figure is gone");
+  } finally {
+    console.warn = original;
+  }
+  assert.match(document.querySelector("figure svg").textContent, /static a/);
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0], /a.spec.js/);
+});
+
+test("an_inline_spec_wins_over_one_beside_the_page", async () => {
+  const grid = readFileSync(path.join(SPECS, "grid.json"), "utf8");
+  const html =
+    `<figure data-figure="a" data-figure-spec-src="a.spec.js">` +
+    `<svg class="sbmlsim-figure"><text>static a</text></svg>` +
+    `<script type="application/json" data-figure-spec="a">${grid.replaceAll("</", "<\\/")}</script></figure>`;
+  const document = report(html);
+  const handles = await hydrateFigures(document, { wasm: wasm() });
+  assert.equal(handles.length, 1);
+  assert.ok(!document.querySelector("script[src]"), "nothing was loaded beside the page");
+});
+
+test("an_observer_loads_the_spec_of_a_figure_which_comes_into_view", async () => {
+  const grid = readFileSync(path.join(SPECS, "grid.json"), "utf8");
+  const document = report(beside("a", "a.spec.js"), beside("b", "b.spec.js"));
+  const observed = [];
+  globalThis.IntersectionObserver = class {
+    constructor(callback, options) {
+      this.callback = callback;
+      this.options = options;
+      observed.push(this);
+    }
+    observe(target) {
+      (this.targets ??= []).push(target);
+    }
+    unobserve(target) {
+      this.targets = this.targets.filter((node) => node !== target);
+    }
+  };
+  try {
+    await hydrateFigures(document, { wasm: wasm() });
+    assert.equal(observed.length, 1);
+    assert.equal(observed[0].targets.length, 2, "every figure beside the page is observed");
+    assert.equal(observed[0].options.rootMargin, "600px");
+    assert.equal(document.querySelectorAll("script[src]").length, 0, "nothing is loaded before it is near");
+    const [first] = observed[0].targets;
+    observed[0].callback([{ target: first, isIntersecting: true }]);
+    assert.equal(observed[0].targets.length, 1, "the figure which came into view is not observed again");
+    const script = document.querySelector("script[src]");
+    assert.equal(script.getAttribute("src"), "a.spec.js");
+    assert.ok(figureSpec(script, JSON.parse(grid)));
+    assert.equal(document.querySelectorAll("figure[data-hydrated]").length, 1);
+  } finally {
+    delete globalThis.IntersectionObserver;
+  }
+});
+
+test("a_spec_of_no_figure_warns", () => {
+  const document = report();
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  try {
+    assert.equal(figureSpec(document.createElement("script"), {}), null);
+    assert.equal(figureSpec(null, {}), null);
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(warnings.length, 2);
 });

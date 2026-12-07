@@ -25,8 +25,10 @@ export { Plot, PlotError, loadPlot } from "./plot.mjs";
 // the interaction layer of a figure, `sbmlsimCore.attachFigure(container, plot, spec)`
 export { FigureHandle, attachFigure, formatValue } from "./figure.mjs";
 
-// the page script of a static report, `sbmlsimCore.hydrateFigures(document, { wasm })`
-export { hydrateFigures } from "./hydrate.mjs";
+// the page script of a static report, `sbmlsimCore.hydrateFigures(document, { wasm })`, and
+// `sbmlsimCore.figureSpec(document.currentScript, spec)`, which the script of the spec of a
+// figure beside the page calls (since 0.74.0)
+export { figureSpec, hydrateFigures } from "./hydrate.mjs";
 
 // a problem of PEtab v2 in a page (since 0.39.0): `sbmlsimCore.openPetab({ compiler, runtime, files })` with
 // `sbmlsimCore.createCompiler({ compiler })` and `sbmlsimCore.createRuntime({ engine, mathlib })`

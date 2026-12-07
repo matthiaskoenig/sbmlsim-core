@@ -11,7 +11,9 @@ links.
 `figure_script()` is the script of a static report: the inline build plus the renderer of the
 figures (`sbmlsim_core.plot_wasm()`) as base64, which on `DOMContentLoaded` makes every
 `<figure data-figure="KEY">` of the page interactive from the `figure/1` spec in its child
-`<script type="application/json" data-figure-spec="KEY">`. A report writes it once beside its pages
+`<script type="application/json" data-figure-spec="KEY">` or, since 0.74.0, in the script beside
+the page which `data-figure-spec-src="URL"` of the figure names, which is loaded when the figure
+comes near the viewport. A report writes it once beside its pages
 (`<script src="figures.js">`); it loads nothing from the network and works from `file://`.
 """
 

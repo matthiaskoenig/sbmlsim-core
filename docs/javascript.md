@@ -85,7 +85,22 @@ import { hydrateFigures } from "sbmlsim-core/hydrate";
 const handles = await hydrateFigures(document, { wasm: bytes }); // or { plot }
 ```
 
-`hydrateFigures(root = document, options = {})` returns a promise of the `FigureHandle`s of the figures which attached. `options.wasm` is the source of `plot.wasm` (anything `loadPlot` takes) and `options.plot` a `Plot` to reuse instead; a page without a figure loads nothing. A figure whose spec does not parse or render keeps its static SVG and gets one `console.warn` naming its key. An attached figure gets the attribute `data-hydrated`, which a second call skips, so calling it twice attaches once. The inline build has it as `sbmlsimCore.hydrateFigures`.
+A figure whose spec is large carries it beside the page instead, as `data-figure-spec-src="URL"` of the figure (since 0.74.0): a classic script which calls `sbmlsimCore.figureSpec(document.currentScript, spec)`. Such a figure is loaded and attached when it comes near the viewport (an `IntersectionObserver` with a margin of 600 px; without one, at once), so a page of many figures carries the numbers of none of them and loads the numbers of the figures which are read:
+
+```html
+<figure data-figure="dose" data-figure-spec-src="dose.spec.js">
+  <svg class="sbmlsim-figure">...</svg>
+</figure>
+```
+
+```js
+// dose.spec.js
+sbmlsimCore.figureSpec(document.currentScript, { "contract": "figure/1", ... });
+```
+
+An inline spec wins over one beside the page, and a spec which does not load leaves its figure static with one `console.warn`.
+
+`hydrateFigures(root = document, options = {})` returns a promise of the `FigureHandle`s of the figures which attached from their inline spec, a figure whose spec is beside the page attaches later. `options.wasm` is the source of `plot.wasm` (anything `loadPlot` takes) and `options.plot` a `Plot` to reuse instead; a page without a figure loads nothing. A figure whose spec does not parse or render keeps its static SVG and gets one `console.warn` naming its key. An attached figure gets the attribute `data-hydrated`, which a second call skips, so calling it twice attaches once. The inline build has it as `sbmlsimCore.hydrateFigures`.
 
 In Python `sbmlsim_core.web.figure_script()` is the script of a report, written once beside its pages (`<script src="figures.js">`): the inline build plus `plot.wasm` as base64 (decoded with `atob`), which calls `hydrateFigures` on `DOMContentLoaded` (or at once when the document is loaded) and warns once when that fails. It loads nothing from the network and works from `file://`.
 
