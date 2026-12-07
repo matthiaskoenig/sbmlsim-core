@@ -55,9 +55,10 @@
    which would pass t1 is shortened to end at t1; after it the next step is at least the one
    before the shortening, so a short last step of an interval does not shrink the first one of
    the next. A point without a step (h <= 0 or not finite) starts with the
-   estimate of Hairer and Wanner (HINIT, one explicit Euler step) for a method of order 3, at
-   least h_min: an estimate below it (a state at 0 whose rate is tiny against atol) starts at
-   h_min, and the point fails only where a step it takes would fall below it.
+   estimate of Hairer and Wanner (HINIT, one explicit Euler step) for a method of order 3. The
+   first step, the caller's or the estimate, is at least h_min: one below it (a step kept from
+   a longer interval, a state at 0 whose rate is tiny against atol) starts at h_min, and the
+   point fails only where a step it takes would fall below it.
 
    A point integrates in the time tau from t0, from 0 to t1 - t0 (computed once), and the model
    reads the time t0 + tau: far from 0 a step stays far larger than the rounding of tau (a float
@@ -184,11 +185,13 @@ SBMLSIM_CUDA_FN int sbmlsim_rodas3_integrate(REAL t0, REAL t1, REAL *y, const RE
   const REAL h_min = ((REAL)1e-10) * span;
   REAL       y_new[N];
   REAL       tau = ((REAL)0.0), h = *h_io;
-  /* the estimate at least h_min (as the QFunction target's), so a state at 0 whose rate is tiny
-     against atol, whose estimate falls below h_min, starts at h_min instead of failing before
-     its first step; the estimate is positive, finite and at most span, fmax keeps h_min <= span
-     for one which is not */
-  if (!(h > ((REAL)0.0)) || !isfinite(h)) h = fmax(sbmlsim_rodas3_first_step(t0, span, y, p, rtol, atol), h_min);
+  if (!(h > ((REAL)0.0)) || !isfinite(h)) h = sbmlsim_rodas3_first_step(t0, span, y, p, rtol, atol);
+  /* the first step at least h_min, the caller's as the estimate (as the QFunction target's): a
+     step kept from an interval before, below the h_min of a shorter interval, or an estimate
+     below it (a state at 0 whose rate is tiny against atol) starts at h_min instead of failing
+     before the first step; the estimate is positive, finite and at most span, and a step above
+     span is the last one, shortened to end at t1 */
+  h = fmax(h, h_min);
   int status = 0, attempts = 0, rejected_last = 0;
   while (tau < span) {
     if (attempts >= max_steps) {

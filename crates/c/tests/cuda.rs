@@ -1457,3 +1457,62 @@ fn a_first_step_estimate_below_h_min_starts_at_h_min() {
     let b = float.state(0)[2];
     assert!((b - exact).abs() <= 1e-3 * exact, "{b} against {exact}");
 }
+
+/// A step the caller passes (`h > 0`, kept from an interval before, as a coupling which splits
+/// its intervals keeps the step of every point) below the `h_min = 1e-10 (t1 - t0)` of the
+/// interval starts at `h_min` instead of failing before its first step: [`decay`] over
+/// `(0, 1)` from `h = 1e-12` ends at status 0, bit for bit as from `h = h_min`, in double and in
+/// float. A step above the span is the last step of the interval, shortened to it: from
+/// `h = 1e6` the point ends at status 0 within 1e-6 (double) of the closed form `exp(-k t / V^2)`.
+#[test]
+fn a_step_of_the_caller_below_h_min_starts_at_h_min() {
+    let source = generate_cuda(&decay(), &[]).unwrap();
+    let (t0, t1) = (0.0f64, 1.0);
+    fn run<R: Real>(
+        source: &CudaSource,
+        h: f64,
+        (t0, t1): (f64, f64),
+        tol: (f64, f64),
+    ) -> CudaPoints<R> {
+        let library = cuda_host_library::<R>(source);
+        let mut points = CudaPoints::<R>::new(source, &[1.0], &[]);
+        points.h[0] = R::of(h);
+        points.advance(&library, source, (t0, t1), tol, 100_000);
+        points
+    }
+    let h_min = 1e-10 * (t1 - t0);
+    let below = run::<f64>(&source, 1e-12, (t0, t1), (1e-8, 1e-12));
+    eprintln!(
+        "double from 1e-12: status {:?}, steps {:?}, y {:?}",
+        below.status, below.steps, below.y
+    );
+    assert_eq!(below.status, [0]);
+    assert!(below.steps[0] > 0, "{:?}", below.steps);
+    let at = run::<f64>(&source, h_min, (t0, t1), (1e-8, 1e-12));
+    assert_eq!(below.y[0].to_bits(), at.y[0].to_bits());
+    assert_eq!(below.h[0].to_bits(), at.h[0].to_bits());
+    assert_eq!(below.steps, at.steps);
+    let below = run::<f32>(&source, 1e-12, (t0, t1), (1e-4, 1e-7));
+    eprintln!(
+        "float from 1e-12: status {:?}, steps {:?}, y {:?}",
+        below.status, below.steps, below.y
+    );
+    assert_eq!(below.status, [0]);
+    let at = run::<f32>(
+        &source,
+        (1e-10f32 * (t1 - t0) as f32).into(),
+        (t0, t1),
+        (1e-4, 1e-7),
+    );
+    assert_eq!(below.y[0].to_bits(), at.y[0].to_bits());
+    assert_eq!(below.steps, at.steps);
+    // `S` of `decay` decays as `exp(-k t / V^2)`, `k = 0.7`, `V = 2`
+    let above = run::<f64>(&source, 1e6, (t0, t1), (1e-8, 1e-12));
+    let exact = (-0.7f64 * t1 / 4.0).exp();
+    assert_eq!(above.status, [0]);
+    assert!(
+        (above.y[0] - exact).abs() <= 1e-6 * exact,
+        "{} against {exact}",
+        above.y[0]
+    );
+}
