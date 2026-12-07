@@ -1,6 +1,6 @@
 //! Reading of the SBML Level 3 `fbc` package.
 
-use sbmlsim_sbml::{ObjectiveKind, ReadError, read};
+use sbmlsim_sbml::{Gpr, ObjectiveKind, ReadError, read};
 
 const FBC_V1: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version1";
 const FBC_V2: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version2";
@@ -318,5 +318,121 @@ fn the_refusal_of_an_fbc_element_does_not_talk_about_uncertainties() {
     assert!(
         !message.contains("uncertaint"),
         "the refusal of an fbc element talks about uncertainties: {message}"
+    );
+}
+
+/// The text of an `fbc` document whose one reaction carries `body` as its gene product
+/// association; an empty `body` gives an empty association.
+fn with_gpr(body: &str) -> String {
+    fbc_doc(
+        STRICT,
+        &format!(
+            r#"<listOfReactions><reaction id="R_TALA" reversible="false">
+                 <fbc:geneProductAssociation>{body}</fbc:geneProductAssociation>
+               </reaction></listOfReactions>"#
+        ),
+    )
+}
+
+/// The association of the one reaction of [`with_gpr`].
+fn gpr_of(body: &str) -> Gpr {
+    read(&with_gpr(body))
+        .unwrap()
+        .model
+        .reactions
+        .remove(0)
+        .gene_product_association
+        .unwrap()
+}
+
+/// A leaf of the id `id`.
+fn gene(id: &str) -> Gpr {
+    Gpr::Ref(id.to_string())
+}
+
+#[test]
+fn a_single_gene_product_ref_is_a_leaf() {
+    assert_eq!(
+        gpr_of(r#"<fbc:geneProductRef fbc:geneProduct="G_b0001"/>"#),
+        gene("G_b0001")
+    );
+}
+
+#[test]
+fn an_or_of_two_refs_is_read() {
+    // the shape of R_TALA in e_coli_core: talB or talA
+    assert_eq!(
+        gpr_of(
+            r#"<fbc:or><fbc:geneProductRef fbc:geneProduct="G_b3916"/>
+               <fbc:geneProductRef fbc:geneProduct="G_b1723"/></fbc:or>"#
+        ),
+        Gpr::Or(vec![gene("G_b3916"), gene("G_b1723")])
+    );
+}
+
+#[test]
+fn an_and_nested_in_an_or_is_read() {
+    // the order of the children is the order of the document
+    assert_eq!(
+        gpr_of(
+            r#"<fbc:or>
+                 <fbc:and><fbc:geneProductRef fbc:geneProduct="G_a"/>
+                          <fbc:geneProductRef fbc:geneProduct="G_b"/></fbc:and>
+                 <fbc:geneProductRef fbc:geneProduct="G_c"/>
+               </fbc:or>"#
+        ),
+        Gpr::Or(vec![Gpr::And(vec![gene("G_a"), gene("G_b")]), gene("G_c")])
+    );
+}
+
+#[test]
+fn a_reaction_without_an_association_has_none() {
+    let model = read(&fbc_doc(STRICT, REACTION_WITH_BOUNDS)).unwrap().model;
+    assert_eq!(model.reactions[0].gene_product_association, None);
+}
+
+#[test]
+fn an_empty_association_is_refused() {
+    // fbc_curation #108: an empty association evaluated to true, so no reaction was ever
+    // knocked out and every gene deletion returned the wild type value
+    let error = read(&with_gpr("")).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::Xml(m) if m.contains("geneProductAssociation")),
+        "{error:?} does not name the association"
+    );
+}
+
+#[test]
+fn an_empty_and_is_refused() {
+    // an empty `and` would be vacuously true, which silently makes a gene non-essential
+    assert!(read(&with_gpr("<fbc:and/>")).is_err());
+}
+
+#[test]
+fn an_empty_or_is_refused() {
+    // an empty `or` would be vacuously false, which silently kills a reaction
+    assert!(read(&with_gpr("<fbc:or/>")).is_err());
+}
+
+#[test]
+fn an_association_with_two_children_is_refused() {
+    // the element holds exactly one of and, or, geneProductRef
+    let error = read(&with_gpr(
+        r#"<fbc:geneProductRef fbc:geneProduct="G_a"/>
+           <fbc:geneProductRef fbc:geneProduct="G_b"/>"#,
+    ))
+    .unwrap_err();
+    assert!(
+        matches!(&error, ReadError::Xml(m) if m.contains("geneProductAssociation")),
+        "{error:?} does not name the association"
+    );
+}
+
+#[test]
+fn a_gene_product_ref_without_a_gene_product_is_refused() {
+    let error = read(&with_gpr("<fbc:geneProductRef/>")).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::Xml(m) if m.contains("geneProduct")),
+        "{error:?} does not name the attribute"
     );
 }

@@ -285,6 +285,13 @@ pub struct Reaction {
     /// (`fbc:upperFluxBound`), absent for a reaction without one; as
     /// [`lower_flux_bound`](Self::lower_flux_bound), the id and never the value.
     pub upper_flux_bound: Option<String>,
+    /// The gene product association of the reaction (`<fbc:geneProductAssociation>` of the
+    /// package `fbc`), which says whether the reaction can carry flux with the gene products
+    /// which are there, absent for a reaction without one.
+    ///
+    /// Absent means the document said nothing, never that the association is empty: an empty
+    /// one is refused when the document is read, see [`Gpr`](crate::Gpr).
+    pub gene_product_association: Option<crate::Gpr>,
 }
 
 /// The trigger of an event.
@@ -730,6 +737,17 @@ fn reaction(
         upper_flux_bound: fbc_ns
             .and_then(|ns| n.attribute((ns, "upperFluxBound")))
             .map(str::to_string),
+        gene_product_association: fbc_ns
+            .and_then(|ns| {
+                n.children()
+                    .find(|c| {
+                        c.is_element()
+                            && c.tag_name().namespace() == Some(ns)
+                            && c.tag_name().name() == "geneProductAssociation"
+                    })
+                    .map(|a| crate::fbc::read_gpr(a, ns))
+            })
+            .transpose()?,
         id,
     })
 }

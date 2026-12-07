@@ -207,6 +207,61 @@ fn read_objectives(m: X, ns: &str) -> Result<(Vec<Objective>, Option<String>), R
     Ok((objectives, active))
 }
 
+/// The element children of `n` in the namespace of the package.
+fn fbc_children<'a, 'i>(n: X<'a, 'i>, ns: &str) -> Vec<X<'a, 'i>> {
+    n.children()
+        .filter(|c| c.is_element() && c.tag_name().namespace() == Some(ns))
+        .collect()
+}
+
+/// Reads a gene product association, the tree of `<fbc:geneProductAssociation>`.
+///
+/// The element holds exactly one of `and`, `or` and `geneProductRef`, and an `and` or an `or`
+/// holds at least one child: an empty association, an empty `and` and an empty `or` are all
+/// refused, because each would be a truth value nobody wrote down. An empty `and` is vacuously
+/// true, so every gene of it becomes non-essential; an empty `or` is vacuously false, so the
+/// reaction is dead in the wild type. Reading either as a tree of no children is how a gene
+/// deletion comes to give the wild type value for every gene, which is what `fbc_curation` did
+/// for years before anybody noticed.
+pub(crate) fn read_gpr(association: X, ns: &str) -> Result<Gpr, ReadError> {
+    let children = fbc_children(association, ns);
+    let [child] = children.as_slice() else {
+        let element = association.tag_name().name();
+        return Err(err(format!(
+            "<{element}> with {} children of the package: it holds exactly one of and, or, geneProductRef",
+            children.len()
+        )));
+    };
+    read_gpr_node(*child, ns)
+}
+
+/// Reads one node of an association.
+fn read_gpr_node(n: X, ns: &str) -> Result<Gpr, ReadError> {
+    let name = n.tag_name().name();
+    match name {
+        "geneProductRef" => Ok(Gpr::Ref(req(n, ns, "geneProduct")?)),
+        "and" | "or" => {
+            let children = fbc_children(n, ns)
+                .into_iter()
+                .map(|c| read_gpr_node(c, ns))
+                .collect::<Result<Vec<_>, ReadError>>()?;
+            if children.is_empty() {
+                return Err(err(format!(
+                    "<{name}> of a gene product association without a child: an empty <and> is                      true and an empty <or> is false for no reason the document gives"
+                )));
+            }
+            Ok(if name == "and" {
+                Gpr::And(children)
+            } else {
+                Gpr::Or(children)
+            })
+        }
+        other => Err(err(format!(
+            "<{other}> is no part of a gene product association, which holds and, or and              geneProductRef"
+        ))),
+    }
+}
+
 /// Reads the gene products of the model.
 fn read_gene_products(m: X, ns: &str) -> Result<Vec<GeneProduct>, ReadError> {
     let products = fbc_items(m, ns, "listOfGeneProducts", "geneProduct")
