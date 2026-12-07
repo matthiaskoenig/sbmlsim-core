@@ -228,8 +228,10 @@ SBMLSIM_CUDA_FN void sbmlsim_rodas3_memory(const REAL *p, long long i, long long
 /* The per-point entry, stable: the point i of n of the kernel, every array a structure of arrays
    (y[k * n + i], the index in 64 bits): integrates it from t0 to t1, writes its state, step and
    status and adds its step attempts to steps[2 i] (accepted) and steps[2 i + 1] (rejected). The
-   kernel and the loop of the host call it; a kernel of the caller in the same program, or the
-   caller of a host build, may call it too, with i = 0 and n = 1 on the arrays of one point. */
+   kernel and the loop of the host call it; a kernel of the caller compiled in the same
+   translation unit (static inline under a CUDA compiler: the same nvcc source file or NVRTC
+   program), or the caller of a host build (extern "C"), may call it too, with i = 0 and n = 1
+   on the arrays of one point. */
 SBMLSIM_CUDA_ENTRY void sbmlsim_rodas3_point(long long i, long long n, REAL t0, REAL t1, REAL *y, const REAL *p,
                                              REAL *h, int *status, int *steps, REAL rtol, REAL atol, int max_steps) {
   REAL yi[SBMLSIM_RODAS3_N], m[SBMLSIM_RODAS3_N_MEMORY];

@@ -1220,3 +1220,197 @@ fn one_point_set(
     points.advance(&library, source, bounds, (1e-8, 1e-12), 100_000);
     points
 }
+
+/// Every law of `source` along a host build in double at 1e-8 and 1e-22 (an `atol` far below
+/// the states of `1e-12`) from the states `y0` (one point, no point parameters) over `(0, t1)`,
+/// with a first step of 1e-6: `sum c_k y_k` within 1e-12 of the larger
+/// sum of the magnitudes `sum |c_k y_k|` at the start and the end.
+fn assert_the_laws_hold(source: &CudaSource, y0: &[f64], t1: f64) {
+    let library = cuda_host_library::<f64>(source);
+    let mut points = CudaPoints::<f64>::new(source, y0, &[]);
+    // a first step of 1e-6: the estimate scales the rate of a state at 0 by `atol`, 1e-14
+    points.h[0] = 1e-6;
+    points.advance(&library, source, (0.0, t1), (1e-8, 1e-22), 1_000_000);
+    assert_eq!(points.status, [0]);
+    let end = points.state(0);
+    for law in &source.conservation {
+        let sum = |y: &[f64]| law.terms.iter().map(|&(k, c)| c * y[k]).sum::<f64>();
+        let magnitude = |y: &[f64]| {
+            law.terms
+                .iter()
+                .map(|&(k, c)| (c * y[k]).abs())
+                .sum::<f64>()
+        };
+        let scale = magnitude(y0).max(magnitude(&end));
+        let (before, after) = (sum(y0), sum(&end));
+        assert!(
+            (after - before).abs() <= 1e-12 * scale,
+            "{law:?}: {before} -> {after} of {scale}, the states {y0:?} -> {end:?}"
+        );
+    }
+}
+
+/// `A -> B` at the rate `1e-12 A` next to `A -> C` at the rate `A`: the column of the term `A`
+/// is `(-(1 + 1e-12), 1e-12, 1)`, whose `1e-12` is no zero, so the laws are `A + (1e12 + 1) B`
+/// and `A + (1 + 1e-12) C` (no law `B` alone, no law `A + C`), each holding along an
+/// integration in which `B` grows from 0.
+#[test]
+fn a_slow_branch_is_no_zero_of_the_stoichiometry() {
+    let slow = "<apply><times/><cn>1e-12</cn><ci>A</ci></apply>".to_string();
+    let fast = "<ci>A</ci>".to_string();
+    let sbml = network(
+        &["A", "B", "C"],
+        &[
+            (&[("A", 1.0)], &[("B", 1.0)], &slow),
+            (&[("A", 1.0)], &[("C", 1.0)], &fast),
+        ],
+    );
+    let source = generate_cuda(&sbml, &[]).unwrap();
+    let laws = laws_by_id(&source);
+    assert_eq!(laws.len(), 2, "{laws:?}");
+    let ids = |law: &[(String, f64)]| law.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&laws[0]), ["A", "B"], "{laws:?}");
+    assert_eq!(ids(&laws[1]), ["A", "C"], "{laws:?}");
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-15 * b.abs();
+    assert!(laws.iter().all(|law| law[0].1 == 1.0), "{laws:?}");
+    assert!(close(laws[0][1].1, 1e12 + 1.0), "{laws:?}");
+    assert!(close(laws[1][1].1, 1.0 + 1e-12), "{laws:?}");
+    let y0: Vec<f64> = source
+        .state_ids
+        .iter()
+        .map(|id| if id == "A" { 1.0 } else { 0.0 })
+        .collect();
+    assert_the_laws_hold(&source, &y0, 10.0);
+}
+
+/// `A -> B` where `B` has the conversion factor `1e-10`: the rate of `B` is `1e-10` times the
+/// rate of the reaction, no zero, so the law is `A + 1e10 B` (not `B` alone), holding along an
+/// integration in which `B` grows from 0 to about `1e-10`.
+#[test]
+fn a_small_conversion_factor_is_no_zero_of_the_stoichiometry() {
+    let sbml = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="converted">
+<listOfCompartments><compartment id="V" size="1" constant="true"/></listOfCompartments>
+<listOfSpecies><species id="A" compartment="V" initialAmount="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/><species id="B" compartment="V" initialAmount="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false" conversionFactor="cf"/></listOfSpecies>
+<listOfParameters><parameter id="k" value="0.5" constant="true"/><parameter id="cf" value="1e-10" constant="true"/></listOfParameters>
+<listOfReactions><reaction id="R" reversible="false"><listOfReactants><speciesReference species="A" stoichiometry="1" constant="true"/></listOfReactants><listOfProducts><speciesReference species="B" stoichiometry="1" constant="true"/></listOfProducts><kineticLaw><math {MATH}>{}</math></kineticLaw></reaction></listOfReactions>
+</model></sbml>"#,
+        mass_action(&["A"])
+    );
+    let source = generate_cuda(&sbml, &[]).unwrap();
+    let laws = laws_by_id(&source);
+    assert_eq!(laws.len(), 1, "{laws:?}");
+    assert_eq!(laws[0][0], ("A".to_string(), 1.0), "{laws:?}");
+    assert_eq!(laws[0][1].0, "B", "{laws:?}");
+    assert!((laws[0][1].1 - 1e10).abs() <= 1e-15 * 1e10, "{laws:?}");
+    assert_the_laws_hold(&source, &[1.0, 0.0], 20.0);
+}
+
+/// Every law of every source of the SBML Test Suite the CUDA target takes (`testdata/cases`,
+/// without point parameters) against the right hand side of the C target of the same model,
+/// at its parameters after the initialization and 5 random states (each in `[0.1, 2)`):
+/// `sum c_k f_k` within 1e-12 of `sum |c_k f_k|`. The cases run on up to 8 threads; prints the
+/// number of models with laws, the worst relative sum and the slowest source.
+#[test]
+fn suite_laws_hold_for_the_right_hand_side_of_the_c_target() {
+    use sbmlsim_engine::ModelFns;
+    let Some(cases) = cases() else { return };
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&cases)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|d| d.join("model.xml").is_file())
+        .collect();
+    dirs.sort();
+    let next = AtomicUsize::new(0);
+    // the sources the target takes, those with laws, the worst relative sum, the slowest source
+    #[derive(Default)]
+    struct Tally {
+        sources: usize,
+        with_laws: usize,
+        worst: (f64, String),
+        slowest: (f64, String),
+    }
+    let tally = Mutex::new(Tally::default());
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some(dir) = dirs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let case = dir.file_name().unwrap().to_string_lossy().into_owned();
+                    let sbml = Case::read(dir).sbml;
+                    let start = std::time::Instant::now();
+                    let source = match generate_cuda(&sbml, &[]) {
+                        Ok(source) => source,
+                        Err(CError::Unsupported { .. }) => continue,
+                        Err(e) => panic!("{case}: {e}"),
+                    };
+                    let seconds = start.elapsed().as_secs_f64();
+                    {
+                        let mut t = tally.lock().unwrap();
+                        t.sources += 1;
+                        if seconds > t.slowest.0 {
+                            t.slowest = (seconds, case.clone());
+                        }
+                    }
+                    if source.conservation.is_empty() {
+                        continue;
+                    }
+                    let c = sbmlsim_c::generate(&sbml).unwrap();
+                    let ids: Vec<&str> =
+                        c.description.states.iter().map(|s| s.id.as_str()).collect();
+                    assert_eq!(ids, source.state_ids, "{case}");
+                    let model =
+                        sbmlsim_c::CModel::new(Library::build(&c.code).unwrap(), &c.description)
+                            .unwrap();
+                    let n = ids.len();
+                    let mut p = vec![
+                        0.0;
+                        c.description.parameters.len()
+                            + c.description.n_constants as usize
+                    ];
+                    let mut y = vec![0.0; n];
+                    model.defaults(&mut p, &mut y);
+                    let fixed = vec![0u8; p.len() + n];
+                    model.init(0.0, &mut p, &mut y, &fixed);
+                    model.assign(0.0, &mut y, &mut p);
+                    let mut random = common::Random(case.parse().unwrap());
+                    let mut worst = (0.0f64, String::new());
+                    for _ in 0..5 {
+                        let y: Vec<f64> = (0..n).map(|_| random.between(0.1, 2.0)).collect();
+                        let mut f = vec![0.0; n];
+                        model.rhs(0.3, &y, &p, &mut f);
+                        for law in &source.conservation {
+                            let sum: f64 = law.terms.iter().map(|&(k, c)| c * f[k]).sum();
+                            let magnitude: f64 =
+                                law.terms.iter().map(|&(k, c)| (c * f[k]).abs()).sum();
+                            let relative = if magnitude == 0.0 {
+                                sum.abs()
+                            } else {
+                                sum.abs() / magnitude
+                            };
+                            assert!(
+                                relative <= 1e-12,
+                                "{case}: {law:?} gives {sum} of {magnitude} at {y:?}"
+                            );
+                            if relative > worst.0 {
+                                worst = (relative, format!("{case}: {law:?}"));
+                            }
+                        }
+                    }
+                    let mut t = tally.lock().unwrap();
+                    t.with_laws += 1;
+                    if worst.0 > t.worst.0 {
+                        t.worst = worst;
+                    }
+                }
+            });
+        }
+    });
+    let t = tally.into_inner().unwrap();
+    eprintln!(
+        "{} of {} sources of the suite with laws; the worst relative sum {:.2e} ({}); the slowest \
+         source {:.3} s ({})",
+        t.with_laws, t.sources, t.worst.0, t.worst.1, t.slowest.0, t.slowest.1
+    );
+    assert!(t.with_laws > 0);
+}

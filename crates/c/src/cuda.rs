@@ -20,9 +20,11 @@
 //!   long long n, REAL t0, REAL t1, REAL *y, const REAL *p, REAL *h, int *status, int *steps,
 //!   REAL rtol, REAL atol, int max_steps)`, stable: the point `i` of `n` of the arrays of the
 //!   kernel below, integrated from `t0` to `t1`, which the kernel and the loop of the host call
-//!   per point. Under a CUDA compiler a `__host__ __device__` function of the source, which a
-//!   kernel of the caller in the same program may call; on the host an `extern "C"` function
-//!   which a host build exports. Called with `i = 0` and `n = 1` on the arrays of one point
+//!   per point. Under a CUDA compiler a `static inline __host__ __device__` function of the
+//!   source, which a kernel of the caller may call where it is compiled in the same translation
+//!   unit (the same nvcc source file or NVRTC program, the source of the model included or
+//!   pasted before it), not from another one; on the host an `extern "C"` function which a host
+//!   build exports. Called with `i = 0` and `n = 1` on the arrays of one point
 //!   (the states, the parameters of the point, its step, status and two counts of step
 //!   attempts), it integrates that point as the kernel does, and in a host build bit for bit
 //!   as the loop of the host;
