@@ -54,6 +54,65 @@
 //! package, is an element of the namespace which is no uncertainty, so neither is dropped on
 //! the way to a deterministic simulation.
 //!
+//! The package `fbc` is read into [`Model::fbc`] and onto the reaction, the flux bounds as the
+//! identifiers of the parameters which carry them:
+//!
+//! ```
+//! use sbmlsim_sbml::{Gpr, ObjectiveKind};
+//!
+//! let document = sbmlsim_sbml::read(
+//!     r#"<?xml version="1.0" encoding="UTF-8"?>
+//!        <sbml xmlns="http://www.sbml.org/sbml/level3/version1/core"
+//!              xmlns:fbc="http://www.sbml.org/sbml/level3/version1/fbc/version2"
+//!              level="3" version="1" fbc:required="false">
+//!          <model id="core" fbc:strict="true">
+//!            <listOfParameters>
+//!              <parameter id="zero" value="0" constant="true"/>
+//!              <parameter id="ub" value="1000" constant="true"/>
+//!            </listOfParameters>
+//!            <listOfReactions>
+//!              <reaction id="R_TALA" reversible="false"
+//!                        fbc:lowerFluxBound="zero" fbc:upperFluxBound="ub">
+//!                <fbc:geneProductAssociation>
+//!                  <fbc:or>
+//!                    <fbc:geneProductRef fbc:geneProduct="G_b2464"/>
+//!                    <fbc:geneProductRef fbc:geneProduct="G_b0008"/>
+//!                  </fbc:or>
+//!                </fbc:geneProductAssociation>
+//!              </reaction>
+//!            </listOfReactions>
+//!            <fbc:listOfObjectives fbc:activeObjective="obj">
+//!              <fbc:objective fbc:id="obj" fbc:type="maximize">
+//!                <fbc:listOfFluxObjectives>
+//!                  <fbc:fluxObjective fbc:reaction="R_TALA" fbc:coefficient="1"/>
+//!                </fbc:listOfFluxObjectives>
+//!              </fbc:objective>
+//!            </fbc:listOfObjectives>
+//!            <fbc:listOfGeneProducts>
+//!              <fbc:geneProduct fbc:id="G_b2464" fbc:label="b2464" fbc:name="talA"/>
+//!              <fbc:geneProduct fbc:id="G_b0008" fbc:label="b0008" fbc:name="talB"/>
+//!            </fbc:listOfGeneProducts>
+//!          </model>
+//!        </sbml>"#,
+//! )?;
+//! let fbc = document.model.fbc.as_ref().unwrap();
+//! assert!(fbc.strict);
+//! assert_eq!(fbc.active_objective.as_deref(), Some("obj"));
+//! assert_eq!(fbc.objectives[0].kind, ObjectiveKind::Maximize);
+//! assert_eq!(fbc.objectives[0].flux_objectives[0].reaction, "R_TALA");
+//!
+//! let reaction = &document.model.reactions[0];
+//! // the identifier of the parameter, never the value: what a bound must be is the decision of
+//! // whoever solves the flux balance problem
+//! assert_eq!(reaction.lower_flux_bound.as_deref(), Some("zero"));
+//! // the reaction carries flux with either isozyme, so neither gene alone is essential
+//! assert!(matches!(
+//!     reaction.gene_product_association.as_ref().unwrap(),
+//!     Gpr::Or(genes) if genes.len() == 2
+//! ));
+//! # Ok::<(), sbmlsim_sbml::ReadError>(())
+//! ```
+//!
 //! Units pass through as text and nothing is computed with them. A unit definition becomes a unit expression a unit registry such as pint parses, the units joined by `*`; a unit is `(multiplier * 10^scale * kind)^exponent`, written as `kind`, `factor*kind`, `kind**e` or `(factor*kind)**e` where the factor is the double of the text `{multiplier}e{scale}`, e.g. `mmol/min` as `0.001*mole*(60*second)**-1`.
 
 mod comp;

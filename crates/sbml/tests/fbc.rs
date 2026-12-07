@@ -1,6 +1,8 @@
 //! Reading of the SBML Level 3 `fbc` package.
 
-use sbmlsim_sbml::{Gpr, ObjectiveKind, ReadError, read};
+use std::collections::HashSet;
+
+use sbmlsim_sbml::{Gpr, Model, ObjectiveKind, ReadError, read};
 
 const FBC_V1: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version1";
 const FBC_V2: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version2";
@@ -484,4 +486,72 @@ fn an_empty_list_of_user_defined_constraints_declares_none() {
         .fbc
         .unwrap();
     assert!(!fbc.has_user_defined_constraints);
+}
+
+/// The text of the fixture `name` of `tests/data`.
+fn data(name: &str) -> String {
+    let path = format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("the fixture '{path}' of the test is not read: {error}"))
+}
+
+/// The gene product association of the reaction `reaction` of `model`.
+fn gpr<'a>(model: &'a Model, reaction: &str) -> &'a Gpr {
+    model
+        .reactions
+        .iter()
+        .find(|r| r.id == reaction)
+        .unwrap_or_else(|| panic!("the model has no reaction {reaction}"))
+        .gene_product_association
+        .as_ref()
+        .unwrap_or_else(|| panic!("the reaction {reaction} has no gene product association"))
+}
+
+/// Every gene product the associations of `model` name, flattened.
+fn refs_of(model: &Model) -> Vec<&str> {
+    fn walk<'a>(gpr: &'a Gpr, out: &mut Vec<&'a str>) {
+        match gpr {
+            Gpr::Ref(id) => out.push(id),
+            Gpr::And(children) | Gpr::Or(children) => children.iter().for_each(|c| walk(c, out)),
+        }
+    }
+    let mut out = Vec::new();
+    for reaction in &model.reactions {
+        if let Some(gpr) = &reaction.gene_product_association {
+            walk(gpr, &mut out);
+        }
+    }
+    out
+}
+
+#[test]
+fn the_e_coli_core_fixture_reads_completely() {
+    let model = read(&data("e_coli_core_fbc.xml")).unwrap().model;
+    let fbc = model.fbc.as_ref().expect("the fixture declares fbc");
+    assert!(fbc.strict);
+    assert_eq!(fbc.active_objective.as_deref(), Some("obj"));
+    assert_eq!(
+        fbc.objectives[0].flux_objectives[0].reaction,
+        "R_BIOMASS_Ecoli_core_w_GAM"
+    );
+    // every reaction of a strict model carries both bounds
+    assert!(
+        model
+            .reactions
+            .iter()
+            .all(|r| r.lower_flux_bound.is_some() && r.upper_flux_bound.is_some())
+    );
+    // R_NADH16 is an `and` of subunits, R_TALA an `or` of isozymes
+    assert!(matches!(gpr(&model, "R_NADH16"), Gpr::And(_)));
+    assert!(matches!(gpr(&model, "R_TALA"), Gpr::Or(_)));
+    // every gene named by an association is declared
+    let declared: HashSet<&str> = fbc.gene_products.iter().map(|g| g.id.as_str()).collect();
+    let undeclared: Vec<&str> = refs_of(&model)
+        .into_iter()
+        .filter(|r| !declared.contains(r))
+        .collect();
+    assert!(
+        undeclared.is_empty(),
+        "undeclared gene products: {undeclared:?}"
+    );
 }
