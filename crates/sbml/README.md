@@ -12,6 +12,11 @@ its elements and their MathML, nothing else.
   [thiserror](https://crates.io/crates/thiserror)), and it builds for
   `wasm32-unknown-unknown`
 - it validates nothing: what the elements mean is the decision of what reads the model
+- the package `fbc`, flux balance constraints, is read into `Model::fbc` and onto the
+  reaction: the objectives, the gene products, the flux bounds as the identifiers of the
+  parameters which carry them, and the gene product association as a tree of `and`, `or`
+  and a gene product. None of it is needed to simulate a model, and it is what a consumer
+  which solves the flux balance problem reads instead
 
 ```rust
 let document = sbmlsim_sbml::read(

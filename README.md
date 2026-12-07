@@ -13,7 +13,7 @@ Documentation: https://matthiaskoenig.github.io/sbmlsim-core/ (built from `docs/
 
 ## What the core is
 
-- The compiler (`crates/compiler`, built on `sbml`, `ir` and `codegen`) turns an SBML core model of any level and version (Level 1, Level 2 and Level 3; flat, no required package but `distrib`, whose uncertainties annotate and are ignored) into `model.wasm`, with analytic sparse Jacobians, and `model.json`, its description.
+- The compiler (`crates/compiler`, built on `sbml`, `ir` and `codegen`) turns an SBML core model of any level and version (Level 1, Level 2 and Level 3; flat, no required package but `distrib`, whose uncertainties annotate and are ignored, and `fbc`, whose flux balance constraints the reader keeps and the compiler ignores) into `model.wasm`, with analytic sparse Jacobians, and `model.json`, its description.
 - The engine (`crates/engine`, `engine.wasm`, wasm32-wasip1) is Rust with CVODE and IDA 7.9 and KLU. It runs a request on a compiled model: changes, events, steady states, dense or KLU linear solvers (dense through 12 states by default), and opt-in preconditioned GMRES for stiff ODEs.
 - [Delay differential equations](docs/delays.md) support SBML prehistory, nested and variable delays, and delayed discontinuities. Ordinary ODEs retain their compiled modules and solver path.
 - The hosts run the same `engine.wasm`, `mathlib.wasm` and `model.wasm` with bitwise identical results: wasmtime (`crates/host`, the command line `sbmlsim-core`) and Node and browsers (`js/loader.mjs`).
