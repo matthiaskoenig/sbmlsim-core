@@ -1,6 +1,6 @@
 //! Reading of the SBML Level 3 `fbc` package.
 
-use sbmlsim_sbml::{ReadError, read};
+use sbmlsim_sbml::{ObjectiveKind, ReadError, read};
 
 const FBC_V1: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version1";
 const FBC_V2: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version2";
@@ -90,4 +90,108 @@ fn strict_is_false_in_version_1() {
 #[test]
 fn an_unknown_fbc_element_is_refused() {
     assert!(read(&fbc_doc(STRICT, "<fbc:listOfSomethingNew/>")).is_err());
+}
+
+const TWO_OBJECTIVES: &str = r#"
+  <fbc:listOfObjectives fbc:activeObjective="obj">
+    <fbc:objective fbc:id="obj" fbc:type="maximize">
+      <fbc:listOfFluxObjectives>
+        <fbc:fluxObjective fbc:reaction="R_BIOMASS" fbc:coefficient="1"/>
+      </fbc:listOfFluxObjectives>
+    </fbc:objective>
+    <fbc:objective fbc:id="obj_acetate" fbc:type="minimize">
+      <fbc:listOfFluxObjectives>
+        <fbc:fluxObjective fbc:id="fo" fbc:reaction="R_EX_ac_e" fbc:coefficient="-2.5"/>
+      </fbc:listOfFluxObjectives>
+    </fbc:objective>
+  </fbc:listOfObjectives>"#;
+
+#[test]
+fn objectives_are_read_in_order() {
+    let fbc = read(&fbc_doc(STRICT, TWO_OBJECTIVES))
+        .unwrap()
+        .model
+        .fbc
+        .unwrap();
+    assert_eq!(fbc.objectives.len(), 2);
+    assert_eq!(fbc.objectives[0].id, "obj");
+    assert_eq!(fbc.objectives[0].kind, ObjectiveKind::Maximize);
+    assert_eq!(fbc.objectives[1].id, "obj_acetate");
+    assert_eq!(fbc.objectives[1].kind, ObjectiveKind::Minimize);
+    assert_eq!(fbc.active_objective.as_deref(), Some("obj"));
+}
+
+#[test]
+fn flux_objectives_keep_reaction_and_coefficient() {
+    let fbc = read(&fbc_doc(STRICT, TWO_OBJECTIVES))
+        .unwrap()
+        .model
+        .fbc
+        .unwrap();
+    let first = &fbc.objectives[0].flux_objectives;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].reaction, "R_BIOMASS");
+    assert_eq!(first[0].coefficient, 1.0);
+    assert_eq!(first[0].id, None);
+    let second = &fbc.objectives[1].flux_objectives;
+    assert_eq!(second[0].coefficient, -2.5);
+    assert_eq!(second[0].id.as_deref(), Some("fo"));
+}
+
+#[test]
+fn an_unknown_objective_type_is_refused() {
+    let body = r#"<fbc:listOfObjectives fbc:activeObjective="obj">
+      <fbc:objective fbc:id="obj" fbc:type="sideways"/></fbc:listOfObjectives>"#;
+    let error = read(&fbc_doc(STRICT, body)).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::Xml(m) if m.contains("sideways")),
+        "{error:?} does not name the type"
+    );
+}
+
+#[test]
+fn an_objective_without_a_type_is_refused() {
+    let body = r#"<fbc:listOfObjectives fbc:activeObjective="obj">
+      <fbc:objective fbc:id="obj"/></fbc:listOfObjectives>"#;
+    assert!(read(&fbc_doc(STRICT, body)).is_err());
+}
+
+#[test]
+fn a_dangling_active_objective_is_refused() {
+    let body = r#"<fbc:listOfObjectives fbc:activeObjective="missing">
+      <fbc:objective fbc:id="obj" fbc:type="maximize"/></fbc:listOfObjectives>"#;
+    let error = read(&fbc_doc(STRICT, body)).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::Xml(m) if m.contains("activeObjective")),
+        "{error:?} does not name activeObjective"
+    );
+}
+
+#[test]
+fn two_objectives_with_one_id_are_refused() {
+    let body = r#"<fbc:listOfObjectives fbc:activeObjective="obj">
+      <fbc:objective fbc:id="obj" fbc:type="maximize"/>
+      <fbc:objective fbc:id="obj" fbc:type="minimize"/></fbc:listOfObjectives>"#;
+    let error = read(&fbc_doc(STRICT, body)).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::Xml(m) if m.contains("obj")),
+        "{error:?} does not name the id"
+    );
+}
+
+#[test]
+fn an_objective_without_flux_objectives_is_read_as_empty() {
+    // an objective which optimises nothing is legal; what it means is the decision of
+    // whoever solves the model
+    let body = r#"<fbc:listOfObjectives fbc:activeObjective="obj">
+      <fbc:objective fbc:id="obj" fbc:type="maximize"/></fbc:listOfObjectives>"#;
+    let fbc = read(&fbc_doc(STRICT, body)).unwrap().model.fbc.unwrap();
+    assert!(fbc.objectives[0].flux_objectives.is_empty());
+}
+
+#[test]
+fn a_model_without_objectives_has_none() {
+    let fbc = read(&fbc_doc(STRICT, "")).unwrap().model.fbc.unwrap();
+    assert!(fbc.objectives.is_empty());
+    assert_eq!(fbc.active_objective, None);
 }

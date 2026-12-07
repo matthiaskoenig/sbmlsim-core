@@ -114,6 +114,99 @@ fn opt(n: X, ns: &str, name: &str) -> Option<String> {
     n.attribute((ns, name)).map(str::to_string)
 }
 
+/// An attribute of the package the element must carry.
+fn req(n: X, ns: &str, name: &str) -> Result<String, ReadError> {
+    opt(n, ns, name).ok_or_else(|| {
+        let element = n.tag_name().name();
+        err(format!("<{element}> without the attribute fbc:{name}"))
+    })
+}
+
+/// The double of a required attribute of the package.
+fn req_f64(n: X, ns: &str, name: &str) -> Result<f64, ReadError> {
+    let text = req(n, ns, name)?;
+    text.trim().parse().map_err(|_| {
+        let element = n.tag_name().name();
+        err(format!("<{element}> fbc:{name}={text:?} is no number"))
+    })
+}
+
+/// The first child element of `n` in the namespace of the package named `name`.
+fn fbc_child<'a, 'i>(n: X<'a, 'i>, ns: &str, name: &str) -> Option<X<'a, 'i>> {
+    n.children().find(|c| {
+        c.is_element() && c.tag_name().namespace() == Some(ns) && c.tag_name().name() == name
+    })
+}
+
+/// The `item` children of the `list` child of `n`, both in the namespace of the package; empty
+/// for a `list` which is not there.
+fn fbc_items<'a, 'i>(n: X<'a, 'i>, ns: &str, list: &str, item: &str) -> Vec<X<'a, 'i>> {
+    fbc_child(n, ns, list)
+        .map(|l| {
+            l.children()
+                .filter(|c| {
+                    c.is_element()
+                        && c.tag_name().namespace() == Some(ns)
+                        && c.tag_name().name() == item
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Reads one objective and the flux objectives of it.
+fn read_objective(o: X, ns: &str) -> Result<Objective, ReadError> {
+    let id = req(o, ns, "id")?;
+    let kind = match req(o, ns, "type")?.as_str() {
+        "maximize" => ObjectiveKind::Maximize,
+        "minimize" => ObjectiveKind::Minimize,
+        other => {
+            return Err(err(format!(
+                "<objective id={id:?}> fbc:type={other:?} is no objective type"
+            )));
+        }
+    };
+    let flux_objectives = fbc_items(o, ns, "listOfFluxObjectives", "fluxObjective")
+        .into_iter()
+        .map(|f| {
+            Ok(FluxObjective {
+                id: opt(f, ns, "id"),
+                reaction: req(f, ns, "reaction")?,
+                coefficient: req_f64(f, ns, "coefficient")?,
+            })
+        })
+        .collect::<Result<Vec<_>, ReadError>>()?;
+    Ok(Objective {
+        id,
+        kind,
+        flux_objectives,
+    })
+}
+
+/// Reads the objectives of the model and the id of the active one.
+fn read_objectives(m: X, ns: &str) -> Result<(Vec<Objective>, Option<String>), ReadError> {
+    let objectives = fbc_items(m, ns, "listOfObjectives", "objective")
+        .into_iter()
+        .map(|o| read_objective(o, ns))
+        .collect::<Result<Vec<_>, ReadError>>()?;
+    for (i, o) in objectives.iter().enumerate() {
+        if objectives[..i].iter().any(|p| p.id == o.id) {
+            return Err(err(format!("two objectives with the id {:?}", o.id)));
+        }
+    }
+    // the active objective must be one of them: a flux balance problem whose objective is
+    // nowhere in the model has no solution anybody wrote down
+    let active = fbc_child(m, ns, "listOfObjectives").and_then(|l| opt(l, ns, "activeObjective"));
+    if let Some(id) = &active
+        && !objectives.iter().any(|o| &o.id == id)
+    {
+        return Err(err(format!(
+            "fbc:activeObjective={id:?} is no objective of the model"
+        )));
+    }
+    Ok((objectives, active))
+}
+
 /// Reads what the package says about the model.
 pub(crate) fn read_fbc(m: X, ns: &str) -> Result<Fbc, ReadError> {
     // version 1 of the package has no `strict`, every later version requires it
@@ -124,10 +217,11 @@ pub(crate) fn read_fbc(m: X, ns: &str) -> Result<Fbc, ReadError> {
         (None, 1) => false,
         (None, _) => return Err(err("<model> without the attribute fbc:strict".into())),
     };
+    let (objectives, active_objective) = read_objectives(m, ns)?;
     Ok(Fbc {
         strict,
-        objectives: Vec::new(),
-        active_objective: None,
+        objectives,
+        active_objective,
         gene_products: Vec::new(),
         has_user_defined_constraints: false,
     })
