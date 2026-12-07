@@ -300,6 +300,12 @@ pub(crate) fn read_fbc(m: X, ns: &str) -> Result<Fbc, ReadError> {
         objectives,
         active_objective,
         gene_products: read_gene_products(m, ns)?,
-        has_user_defined_constraints: false,
+        has_user_defined_constraints: !fbc_items(
+            m,
+            ns,
+            "listOfUserDefinedConstraints",
+            "userDefinedConstraint",
+        )
+        .is_empty(),
     })
 }

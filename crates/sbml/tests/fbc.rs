@@ -4,6 +4,7 @@ use sbmlsim_sbml::{Gpr, ObjectiveKind, ReadError, read};
 
 const FBC_V1: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version1";
 const FBC_V2: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version2";
+const FBC_V3: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version3";
 const STRICT: &str = r#"fbc:strict="true""#;
 
 /// A document which declares `fbc` of `ns` with `required`, `model_attrs` on `<model>` and
@@ -26,6 +27,11 @@ fn fbc_doc(model_attrs: &str, body: &str) -> String {
 /// A document of `fbc` version 2 with `required="true"`.
 fn fbc_doc_required(model_attrs: &str, body: &str) -> String {
     doc(FBC_V2, "true", model_attrs, body)
+}
+
+/// A document of `fbc` version 3 with `required="false"`.
+fn fbc_v3_doc(body: &str) -> String {
+    doc(FBC_V3, "false", STRICT, body)
 }
 
 /// A document of SBML core alone.
@@ -435,4 +441,47 @@ fn a_gene_product_ref_without_a_gene_product_is_refused() {
         matches!(&error, ReadError::Xml(m) if m.contains("geneProduct")),
         "{error:?} does not name the attribute"
     );
+}
+
+const WITH_USER_CONSTRAINT: &str = r#"
+  <fbc:listOfUserDefinedConstraints>
+    <fbc:userDefinedConstraint fbc:id="uc" fbc:lowerBound="lb" fbc:upperBound="ub">
+      <fbc:listOfUserDefinedConstraintComponents>
+        <fbc:userDefinedConstraintComponent fbc:variable="R_PFK"
+                                            fbc:coefficient="c" fbc:variableType="linear"/>
+      </fbc:listOfUserDefinedConstraintComponents>
+    </fbc:userDefinedConstraint>
+  </fbc:listOfUserDefinedConstraints>"#;
+
+#[test]
+fn user_defined_constraints_are_declared() {
+    let fbc = read(&fbc_v3_doc(WITH_USER_CONSTRAINT))
+        .unwrap()
+        .model
+        .fbc
+        .unwrap();
+    assert!(fbc.has_user_defined_constraints);
+}
+
+#[test]
+fn a_model_without_user_defined_constraints_declares_none() {
+    assert!(
+        !read(&fbc_doc(STRICT, ""))
+            .unwrap()
+            .model
+            .fbc
+            .unwrap()
+            .has_user_defined_constraints
+    );
+}
+
+#[test]
+fn an_empty_list_of_user_defined_constraints_declares_none() {
+    // nothing is dropped by reading an empty list as no constraint
+    let fbc = read(&fbc_v3_doc("<fbc:listOfUserDefinedConstraints/>"))
+        .unwrap()
+        .model
+        .fbc
+        .unwrap();
+    assert!(!fbc.has_user_defined_constraints);
 }
