@@ -306,7 +306,7 @@ extern "C" __global__ void sbmlsim_model_<id>_rodas3(long long n, REAL t0, REAL 
 | `t0`, `t1` | | the interval, in the time unit of the model |
 | `y` | `N` | the states, `state_ids`, a structure of arrays: the state `k` of the point `i` at `y[k * n + i]`; on return the state at `t1` |
 | `p` | `parameter_ids.len()` | the parameters of the point, `p[k * n + i]` |
-| `h` | 1 | the step the point starts with, `0` (or any value which is not positive and finite) for the estimate of Hairer and Wanner (`HINIT`, one explicit Euler step); on return the step its next interval starts with |
+| `h` | 1 | the step the point starts with, `0` (or any value which is not positive and finite) for the estimate of Hairer and Wanner (`HINIT`, one explicit Euler step), at least `h_min` (since 0.72.2: an estimate below it, as for a state at 0 whose rate is tiny against `atol`, failed the point before its first step; `a_first_step_estimate_below_h_min_starts_at_h_min`); on return the step its next interval starts with |
 | `status` | 1 | on return 0 at `t1`, 1 where the step fell below `h_min`, 2 where the point made `max_steps` step attempts |
 | `steps` | 2 | the accepted (`steps[2 i]`) and rejected (`steps[2 i + 1]`) step attempts of the call, added to the values of the array |
 | `rtol`, `atol` | | the tolerances of every state of every point |

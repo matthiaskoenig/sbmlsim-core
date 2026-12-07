@@ -1223,13 +1223,11 @@ fn one_point_set(
 
 /// Every law of `source` along a host build in double at 1e-8 and 1e-22 (an `atol` far below
 /// the states of `1e-12`) from the states `y0` (one point, no point parameters) over `(0, t1)`,
-/// with a first step of 1e-6: `sum c_k y_k` within 1e-12 of the larger
-/// sum of the magnitudes `sum |c_k y_k|` at the start and the end.
+/// from the estimate of the first step: `sum c_k y_k` within 1e-12 of the larger sum of the
+/// magnitudes `sum |c_k y_k|` at the start and the end.
 fn assert_the_laws_hold(source: &CudaSource, y0: &[f64], t1: f64) {
     let library = cuda_host_library::<f64>(source);
     let mut points = CudaPoints::<f64>::new(source, y0, &[]);
-    // a first step of 1e-6: the estimate scales the rate of a state at 0 by `atol`, 1e-14
-    points.h[0] = 1e-6;
     points.advance(&library, source, (0.0, t1), (1e-8, 1e-22), 1_000_000);
     assert_eq!(points.status, [0]);
     let end = points.state(0);
@@ -1413,4 +1411,49 @@ fn suite_laws_hold_for_the_right_hand_side_of_the_c_target() {
         t.with_laws, t.sources, t.worst.0, t.worst.1, t.slowest.0, t.slowest.1
     );
     assert!(t.with_laws > 0);
+}
+
+/// A state at 0 whose rate is tiny against an `atol` far below it: `A -> B` at `1e-12 A`
+/// (`B` from 0), at 1e-8 and 1e-30, so the estimate of the first step (the rate of `B` scaled by
+/// `atol` is 1e18) is about 1e-10, below `h_min = 1e-10 (t1 - t0)`, 1e-9. A point started from the
+/// estimate (`h = 0`, as a caller starts its first interval) starts at `h_min` instead of
+/// failing before its first step: status 0 at `t1` with accepted steps, in double and in float
+/// (at 1e-4 and the same `atol`), and `B` at `t1` within 1e-6 relative (double) and 1e-3 (float) of the
+/// closed form `1 - exp(-1e-12 t1)`.
+#[test]
+fn a_first_step_estimate_below_h_min_starts_at_h_min() {
+    let slow = "<apply><times/><cn>1e-12</cn><ci>A</ci></apply>".to_string();
+    let sbml = network(&["A", "B"], &[(&[("A", 1.0)], &[("B", 1.0)], &slow)]);
+    let source = generate_cuda(&sbml, &[]).unwrap();
+    // the rate rule `x' = -k x` of `network` too
+    assert_eq!(source.state_ids, ["x", "A", "B"]);
+    let t1 = 10.0;
+    // `B' = 1e-12 A` with `A = exp(-1e-12 t)`: `B = 1 - exp(-1e-12 t)`, about `1e-12 t`
+    let exact = -(-1e-12f64 * t1).exp_m1();
+    fn run<R: Real>(source: &CudaSource, t1: f64, (rtol, atol): (f64, f64)) -> CudaPoints<R> {
+        let library = cuda_host_library::<R>(source);
+        let mut points = CudaPoints::<R>::new(source, &[1.0, 1.0, 0.0], &[]);
+        // the estimate of the first step
+        assert_eq!(points.h[0].into(), 0.0);
+        points.advance(&library, source, (0.0, t1), (rtol, atol), 100_000);
+        points
+    }
+    let double = run::<f64>(&source, t1, (1e-8, 1e-30));
+    eprintln!(
+        "double: status {:?}, steps {:?}, y {:?}",
+        double.status, double.steps, double.y
+    );
+    assert_eq!(double.status, [0]);
+    assert!(double.steps[0] > 0, "{:?}", double.steps);
+    let b = double.state(0)[2];
+    assert!((b - exact).abs() <= 1e-6 * exact, "{b} against {exact}");
+    let float = run::<f32>(&source, t1, (1e-4, 1e-30));
+    eprintln!(
+        "float: status {:?}, steps {:?}, y {:?}",
+        float.status, float.steps, float.y
+    );
+    assert_eq!(float.status, [0]);
+    assert!(float.steps[0] > 0, "{:?}", float.steps);
+    let b = float.state(0)[2];
+    assert!((b - exact).abs() <= 1e-3 * exact, "{b} against {exact}");
 }
