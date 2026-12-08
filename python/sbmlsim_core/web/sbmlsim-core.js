@@ -5218,9 +5218,15 @@ var sbmlsimCore = (() => {
     return settings;
   }
   function yieldToHost() {
-    if (typeof globalThis.scheduler?.yield === "function") return globalThis.scheduler.yield();
+    const now = performance.now();
+    if (typeof globalThis.scheduler?.yield === "function" && now - lastMacrotask < MACROTASK_MS) {
+      return globalThis.scheduler.yield();
+    }
+    lastMacrotask = now;
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
+  var MACROTASK_MS = 50;
+  var lastMacrotask = 0;
   function splitmix(seed) {
     let state = BigInt.asUintN(64, BigInt(seed));
     return () => {
