@@ -186,6 +186,8 @@ Measured in this repository: 1754 of 1789 cases pass, including all 53 delay cas
 
 ## Benchmark
 
+The engine against the other simulators, continuously, is [sbmlsim-compare](https://github.com/matthiaskoenig/sbmlsim-compare): it measures the engine through sbmlsim against libroadrunner, COPASI, AMICI and OpenCOR in their numbers and in the speed of their integration, and its [dashboard](https://matthiaskoenig.github.io/sbmlsim-compare/dashboard/) shows the speed of every run. The benchmark below is the engine against roadrunner on this repository's own models and hosts.
+
 The DAE feature has a separate [ODE performance report](bench/ODE_PERFORMANCE.md) and reproducible measurements. DAE support is accepted with the measured ODE performance cost: the final native comparison measured 9.34% higher median thread CPU time. The roadrunner measurements below predate DAE support.
 
 `bench/models.toml` lists the models of the benchmark against roadrunner; `bench/RESULTS.md` has the method and the results. A model with `comp` or `distrib` is prepared first (`scripts/prepare_model.py`: comp flattened, the uncertainties of distrib stripped, a distribution function in a math refused, converted to L3V2):
