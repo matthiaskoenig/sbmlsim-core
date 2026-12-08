@@ -293,3 +293,34 @@ test("the cases of the PEtab test suite are fitted in a page as on the command l
   // which stops being fitted fails the test
   assert.ok(fitted >= 29, `${fitted}`);
 });
+
+test("a fit lets the tasks of its host through, so one in a worker can be stopped", async () => {
+  // `scheduler.yield()` resumes its continuation before the other tasks of the queue, which a
+  // fit on the thread of a page wants: the click which stops it is handled first. A fit in a
+  // worker is told to stop by a `message`, which is one of those other tasks, so a fit which
+  // only ever yields that way starves the very message that stops it and runs to its end.
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "scheduler");
+  // the scheduler of a browser which prioritizes its continuation, as Chrome 129 and later do
+  Object.defineProperty(globalThis, "scheduler", {
+    value: { yield: () => Promise.resolve() },
+    configurable: true,
+    writable: true,
+  });
+  const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO) });
+  try {
+    // a task of the host queued before the fit, as the message which stops a fit in a worker
+    // is: it runs while the fit runs, or the host is starved. The fit is long enough to pass
+    // the window in which a yield of this thread stays a continuation.
+    let ran = false;
+    setTimeout(() => {
+      ran = true;
+    }, 0);
+    const fit = await problem.fit({ starts: 40, seed: 3 });
+    assert.equal(fit.runs.length, 40);
+    assert.ok(ran, "no task of the host ran while the fit was running");
+  } finally {
+    problem.close();
+    if (previous) Object.defineProperty(globalThis, "scheduler", previous);
+    else delete globalThis.scheduler;
+  }
+});

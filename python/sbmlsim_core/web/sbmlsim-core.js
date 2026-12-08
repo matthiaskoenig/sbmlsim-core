@@ -1,4 +1,4 @@
-// sbmlsim-core 0.74.0, the inline build of its JavaScript host (js/inline.mjs, js/build.mjs).
+// sbmlsim-core 0.75.0, the inline build of its JavaScript host (js/inline.mjs, js/build.mjs).
 // Generated, do not edit. MIT AND BSD-3-Clause AND LGPL-2.1-or-later, see LICENSE and THIRD_PARTY.md.
 var sbmlsimCore = (() => {
   var __defProp = Object.defineProperty;
@@ -1354,7 +1354,7 @@ var sbmlsimCore = (() => {
   }
 
   // panels.mjs
-  var CORE_VERSION = "0.74.0";
+  var CORE_VERSION = "0.75.0";
   var ENGINE = `sbmlsim-core ${CORE_VERSION}`;
   var BUNDLE_CONTRACT = "panelbundle/5";
   var PANEL_CONTRACT = "panel/2";
@@ -5218,9 +5218,15 @@ var sbmlsimCore = (() => {
     return settings;
   }
   function yieldToHost() {
-    if (typeof globalThis.scheduler?.yield === "function") return globalThis.scheduler.yield();
+    const now = performance.now();
+    if (typeof globalThis.scheduler?.yield === "function" && now - lastMacrotask < MACROTASK_MS) {
+      return globalThis.scheduler.yield();
+    }
+    lastMacrotask = now;
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
+  var MACROTASK_MS = 50;
+  var lastMacrotask = 0;
   function splitmix(seed) {
     let state = BigInt.asUintN(64, BigInt(seed));
     return () => {
