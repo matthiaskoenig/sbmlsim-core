@@ -32,10 +32,15 @@ export { figureSpec, hydrateFigures } from "./hydrate.mjs";
 
 // a problem of PEtab v2 in a page (since 0.39.0): `sbmlsimCore.openPetab({ compiler, runtime, files })` with
 // `sbmlsimCore.createCompiler({ compiler })` and `sbmlsimCore.createRuntime({ engine, mathlib })`
-// of the bytes of `sbmlsim_core.runtime_wasm()`
+// of the bytes of `sbmlsim_core.runtime_wasm()`; `sbmlsimCore.createPool({ engine, mathlib,
+// createWorker })` is the other simulator `openPetab` takes (since 0.75.0), with which the
+// simulations of every step of a fit run on workers instead of on the caller, as a page which
+// fits a problem needs: `createInlineEndpoint` makes one of its own for its panels and hands it
+// to nobody
 export { CompileError, createCompiler } from "./compile.mjs";
 export { createRuntime } from "./loader.mjs";
 export { PetabError, openPetab } from "./petab.mjs";
+export { createPool } from "./pool.mjs";
 
 // the statistics of the analyses (since 0.43.0): `sbmlsimCore.createStats({ compiler })` with the
 // compiler of `sbmlsimCore.createCompiler`

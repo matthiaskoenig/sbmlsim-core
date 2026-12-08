@@ -42,6 +42,7 @@ var sbmlsimCore = (() => {
     createChaos: () => createChaos,
     createCompiler: () => createCompiler,
     createInlineEndpoint: () => createInlineEndpoint,
+    createPool: () => createPool,
     createRuntime: () => createRuntime,
     createSampling: () => createSampling,
     createSensitivity: () => createSensitivity,

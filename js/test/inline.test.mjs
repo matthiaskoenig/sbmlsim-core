@@ -110,6 +110,26 @@ test("the inline build has the summaries of a sample (since 0.65.0)", () => {
   assert.deepEqual(core.histogram([3], 1), { edges: [2.5, 3.5], counts: [1] });
 });
 
+test("the inline build exports the pool its PEtab fits simulate on", async () => {
+  // `openPetab` takes a `pool` or a `runtime`, and a page which fits a PEtab problem across
+  // workers needs the pool: without this export the only way to one is `createInlineEndpoint`,
+  // which answers panel routes and hands its pool to nobody.
+  assert.equal(typeof core.createPool, "function");
+  const { engine, mathlib } = runtimeBytes();
+  const pool = await core.createPool({
+    engine,
+    mathlib,
+    workers: 1,
+    createWorker: () => new Worker(core.WORKER_SOURCE, { eval: true }),
+  });
+  try {
+    assert.equal(pool.size, 1);
+    assert.equal(typeof pool.simulate, "function");
+  } finally {
+    await pool.close();
+  }
+});
+
 test("the inline build has the sampling, the sensitivity analysis, the chaos expansion and the uncertainty (since 0.46.0)", async () => {
   const compiler = await core.createCompiler({ compiler: compilerWasm() });
   for (const name of ["createStats", "createSampling", "createSensitivity", "createChaos", "createUncertainty", "createCompiler"]) {
