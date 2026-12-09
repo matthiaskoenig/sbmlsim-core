@@ -1013,6 +1013,12 @@ fn check(code: c_int, call: &str) -> Result<(), EngineError> {
 /// A CVODE or IDA memory of one [`Config`] with its context, vectors, matrix and solvers.
 pub(crate) struct Integrator<const DAE: bool, H: crate::delay::Mode = crate::delay::NoHistory> {
     pub(crate) history: H,
+    /// The number of steps the integrator was last told to allow, `None` when it was told none
+    /// since the last start. A simulation of many output times sets the budget of the root guard
+    /// before every one of them and the number rarely moves, so the call is skipped when the
+    /// integrator already holds it ([`Integrator::set_max_steps`]); a start puts the number of
+    /// the settings back and clears it.
+    told_max_steps: Option<u64>,
     config: Config,
     ctx: SUNContext,
     mem: *mut c_void,
@@ -1236,6 +1242,7 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
         check_index_range(&config)?;
         let mut cvode = Integrator {
             history: H::default(),
+            told_max_steps: None,
             config,
             ctx: ptr::null_mut(),
             mem: ptr::null_mut(),
@@ -1522,6 +1529,9 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
                 backend!(self, CVodeSetMaxNumSteps, IDASetMaxNumSteps, max_steps),
                 t0,
             )?;
+            // the start put the number of the settings back: what the guard told the integrator
+            // before it no longer holds
+            self.told_max_steps = Some(u64::from(settings.maximum_num_steps));
             // Delay overlap control changes these settings within a segment.
             // Restore the request at every restart even when stable settings match.
             // 0.0 is CVODE's own default for both: no largest step, an estimated first step
@@ -2087,6 +2097,10 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
     /// Sets the largest number of steps of the next call of [`Integrator::integrate`] (until the next
     /// start, which sets the one of the settings).
     pub fn set_max_steps(&mut self, steps: u64) -> Result<(), EngineError> {
+        if self.told_max_steps == Some(steps) {
+            return Ok(());
+        }
+        self.told_max_steps = Some(steps);
         if H::ENABLED {
             self.history.shared().unwrap().borrow_mut().step_budget = steps;
         }
@@ -2247,6 +2261,60 @@ mod tests {
         unsafe {
             N_VDestroy(y);
             N_VDestroy(ydot);
+        }
+    }
+
+    #[test]
+    fn a_budget_set_again_after_a_restart_still_binds() {
+        // `set_max_steps` tells the integrator nothing when it already holds the number, which
+        // saves one call per output time of a simulation whose budget does not move. A restart
+        // puts the number of the settings back, so the cache must be cleared there: a budget
+        // set again after a restart binds as it did before.
+        let model = crate::model::Decay { k: 0.5 };
+        let desc = model.description();
+        let (mut p, mut y) = (vec![0.0; desc.parameters.len()], vec![0.0]);
+        model.defaults(&mut p, &mut y);
+        let mut solver = Integrator::<false>::new(Config {
+            n: 1,
+            method: Method::Adams,
+            n_sens: 0,
+        })
+        .unwrap();
+        let settings = IntegratorSettings {
+            stiff: false,
+            maximum_num_steps: 2000,
+            ..IntegratorSettings::default()
+        };
+        let mut problem = Problem {
+            n: 1,
+            n_model: 1,
+            n_algebraic: 0,
+            interpolation: None,
+            n_roots: 0,
+            n_discontinuity_roots: 0,
+            model: &model,
+            p,
+            pattern: None,
+            jac_values: Vec::new(),
+            jacobian_p: None,
+            analytic: false,
+            difference: None,
+            mem: ptr::null_mut(),
+            krylov: ptr::null_mut(),
+            sensitivity: None,
+            counts: Counts::default(),
+            callback_error: None,
+            roots_without_step: 0,
+        };
+        solver.start(0.0, &y, 1.0, &settings, 0).unwrap();
+        solver.set_max_steps(1).unwrap();
+        // the restart puts the 2000 of the settings back
+        solver.start(0.0, &y, 1.0, &settings, 0).unwrap();
+        solver.set_max_steps(1).unwrap();
+        let error = solver.integrate(&mut problem, 1.0, CV_NORMAL).unwrap_err();
+        match error {
+            EngineError::Integration { flag, .. } => assert_eq!(flag, CV_TOO_MUCH_WORK),
+            other => panic!("{other:?}"),
         }
     }
 
