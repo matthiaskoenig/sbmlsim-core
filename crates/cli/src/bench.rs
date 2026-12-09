@@ -212,7 +212,7 @@ struct ManifestConfig {
 }
 
 /// The median of a list of times.
-fn median(times: &[f64]) -> f64 {
+pub(crate) fn median(times: &[f64]) -> f64 {
     let mut sorted = times.to_vec();
     sorted.sort_by(f64::total_cmp);
     let n = sorted.len();
@@ -233,7 +233,7 @@ fn list(text: &str) -> Vec<String> {
 
 /// A comma separated list of `flag` whose every value is one of `known` (and which is not
 /// empty), else an error naming the values.
-fn checked_list(flag: &str, text: &str, known: &[&str]) -> anyhow::Result<Vec<String>> {
+pub(crate) fn checked_list(flag: &str, text: &str, known: &[&str]) -> anyhow::Result<Vec<String>> {
     let values = list(text);
     if values.is_empty() {
         bail!(
@@ -252,7 +252,7 @@ fn checked_list(flag: &str, text: &str, known: &[&str]) -> anyhow::Result<Vec<St
 
 /// The absolute tolerance of a model: the vector of roadrunner in the order of the states of
 /// the description (from `<sbml>.atol.json`), else the scalar.
-fn absolute_tolerance(
+pub(crate) fn absolute_tolerance(
     model: &BenchModel,
     desc: &ModelDescription,
 ) -> anyhow::Result<(Tolerance, bool)> {

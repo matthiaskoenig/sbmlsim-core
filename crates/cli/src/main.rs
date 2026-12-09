@@ -16,6 +16,7 @@ use clap::{Parser, Subcommand};
 use sbmlsim_abi::SimulationRequest;
 use sbmlsim_cli::bench::{self, BenchArgs};
 use sbmlsim_cli::csv::to_csv;
+use sbmlsim_cli::scaling::{self, ScalingArgs};
 use sbmlsim_cli::testsuite::{self, TestsuiteArgs};
 use sbmlsim_compiler::{CompileOptions, KernelOptions};
 use sbmlsim_host::{ModuleCache, NativeCRuntime};
@@ -137,6 +138,8 @@ enum Command {
     Testsuite(TestsuiteArgs),
     /// Measures the models of a benchmark file with the native engine.
     Bench(BenchArgs),
+    /// Measures how a simulation scales with its output times and its selections.
+    Scaling(ScalingArgs),
     /// Writes the `engine.wasm`, `mathlib.wasm`, `compiler.wasm` and `plot.wasm` of this build
     /// and the notices of the libraries of the engine (`THIRD_PARTY.md`) into a directory.
     #[cfg(feature = "browser")]
@@ -231,6 +234,7 @@ fn main() -> ExitCode {
         .map(|()| true),
         Command::Testsuite(args) => testsuite::run(&args),
         Command::Bench(args) => bench::run(&args),
+        Command::Scaling(args) => scaling::run(&args),
         #[cfg(feature = "browser")]
         Command::Runtime { output } => testsuite::write_runtime(&output).map(|()| true),
     };

@@ -3,4 +3,5 @@
 
 pub mod bench;
 pub mod csv;
+pub mod scaling;
 pub mod testsuite;
