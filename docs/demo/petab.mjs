@@ -450,9 +450,26 @@ function fitSettings({ algorithm, maxIterations, gradientTolerance, stepToleranc
 
 /** Gives the event loop of the host a turn: `scheduler.yield` of a browser, else a timeout. */
 function yieldToHost() {
-  if (typeof globalThis.scheduler?.yield === "function") return globalThis.scheduler.yield();
+  // `scheduler.yield()` resumes its continuation before the other tasks of the queue, which is
+  // what a fit on the thread of a page wants: the click which stops it is handled first and the
+  // fit goes on without waiting behind everything else that queued meanwhile. A fit in a worker
+  // is told to stop by a `message`, which is one of those other tasks, so a fit which only ever
+  // yielded that way would starve the very message that stops it. Every MACROTASK_MS the yield
+  // is a macrotask instead, which lets the queue through: at most one such yield per 50 ms, and
+  // a clamped timer costs 4 ms of them.
+  const now = performance.now();
+  if (typeof globalThis.scheduler?.yield === "function" && now - lastMacrotask < MACROTASK_MS) {
+    return globalThis.scheduler.yield();
+  }
+  lastMacrotask = now;
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
+
+/** How long a fit may go without a macrotask, in milliseconds. */
+const MACROTASK_MS = 50;
+
+/** When a yield of this thread last let the task queue of its host through. */
+let lastMacrotask = 0;
 
 /** A generator of uniform numbers in [0, 1) from a seed: SplitMix64. */
 function splitmix(seed) {
