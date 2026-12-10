@@ -9,7 +9,8 @@
     "dev": "vite",
     "build": "node scripts/assets.mjs --check && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:browser": "node scripts/browser-check.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.4",
