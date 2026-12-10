@@ -91,6 +91,7 @@ mod segments;
 mod solver;
 mod steady;
 mod stepper;
+mod stops;
 
 use sbmlsim_abi::{
     IntegratorSettings, JacobianChoice, JacobianKind, LinearSolver, MODEL_CONTRACT,

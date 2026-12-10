@@ -151,22 +151,35 @@ pub fn one_point(scale: Scale) -> Definition {
     definition
 }
 
+/// The runs of a piece of work [`next_to_each_other`] measures at most before it fails.
+const ATTEMPTS: usize = 3;
+
 /// Asserts that a run of the chains of a piece of work took less than the chains themselves,
 /// which is what it takes when they run one after the other.
 ///
 /// A chain is work whose steps wait for each other, a side of a profile or a run of a start,
 /// and the seconds of the chains are the ones their own steps report. A run of them next to
 /// each other takes the longest chain of them and a run of them one after the other all of
-/// them, so the assertion is that at least half of what the shorter ones add is gone. That
-/// holds whatever the machine of the test is: a pool of fewer threads than chains stretches
-/// the seconds of every chain which shares a thread as much as it stretches the whole run.
-pub fn next_to_each_other(took: f64, chains: &[f64], what: &str) {
-    let all: f64 = chains.iter().sum();
-    let longest = chains.iter().copied().fold(0.0, f64::max);
-    assert!(
-        took < all - 0.5 * (all - longest),
-        "{what} took {took:.4} s, its {} chains {all:.4} s of the threads \
-         and the longest of them {longest:.4} s",
-        chains.len()
-    );
+/// them, so the assertion is that at least half of what the shorter ones add is gone. A pool
+/// of fewer threads than chains stretches the seconds of every chain which shares a thread as
+/// much as it stretches the whole run, but a machine busy with other work (the other tests of
+/// the binary) can hold a thread of the pool back for a whole run: `measure` runs the work and
+/// answers the seconds it took and the ones of its chains, and the assertion holds for one of
+/// [`ATTEMPTS`] runs of it.
+pub fn next_to_each_other(what: &str, mut measure: impl FnMut() -> (f64, Vec<f64>)) {
+    let mut failed = Vec::new();
+    for _ in 0..ATTEMPTS {
+        let (took, chains) = measure();
+        let all: f64 = chains.iter().sum();
+        let longest = chains.iter().copied().fold(0.0, f64::max);
+        if took < all - 0.5 * (all - longest) {
+            return;
+        }
+        failed.push(format!(
+            "took {took:.4} s, its {} chains {all:.4} s of the threads and the longest of them \
+             {longest:.4} s",
+            chains.len()
+        ));
+    }
+    panic!("{what}, in every run: {}", failed.join("; "));
 }

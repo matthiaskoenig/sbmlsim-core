@@ -581,3 +581,79 @@ fn assignment_outputs_around_a_change_without_event_triggers() {
         assert_eq!(row[1].to_bits(), row[2].to_bits());
     }
 }
+
+/// The model of `x' = piecewise(1, k < t, 0)` and the same model whose description has no
+/// root functions of the time alone, where CVODE locates the zero of that condition.
+fn switched_on(rate: &str) -> (CompiledModel, CompiledModel) {
+    let compiled = model(rate, "");
+    let mut located = compiled.clone();
+    located.description.time_roots.clear();
+    (compiled, located)
+}
+
+#[test]
+fn a_condition_of_the_time_alone_is_a_stop_time_at_its_exact_zero() {
+    // the condition `k < t` is affine in the time with the parameter `k`: its zero is a stop
+    // time, and the integration starts again right after the jump, the first time at which the
+    // condition holds
+    let rate = step(&ap("lt", &["<ci>k</ci>", TIME]));
+    let (compiled, located) = switched_on(&rate);
+    assert_eq!(compiled.description.n_discontinuity_roots, 1);
+    assert_eq!(compiled.description.time_roots, [0]);
+    let mut req = request(5.0, Output::Times(vec![0.0, 3.0, 4.0, 5.0]));
+    req.sensitivities = vec!["k".to_string()];
+    let result = runtime()
+        .instantiate_native(&compiled.wasm, &compiled.description)
+        .unwrap()
+        .simulate(&req)
+        .unwrap();
+    let x = column(&result, "x");
+    assert_eq!(x[..2], [0.0, 0.0]);
+    for (x, expected) in x[2..].iter().zip([1.0, 2.0]) {
+        assert!((x - expected).abs() < 1e-12, "{x} {expected}");
+    }
+    // the time of the jump moves with `k`: dx/dk = -1 after it
+    let sensitivities = result.sensitivities.as_ref().unwrap();
+    let k = result.columns.len();
+    let j = result.columns.iter().position(|c| c == "x").unwrap();
+    for (row, expected) in [(1, 0.0), (2, -1.0), (3, -1.0)] {
+        let value = sensitivities.values[row * k + j];
+        assert!((value - expected).abs() < 1e-7, "row {row}: {value}");
+    }
+    // the steps of the integrator: a stop at the zero, two rows at the time of the restart
+    let (steps, _) = run(&compiled, &request(5.0, Output::IntegratorSteps));
+    let times = column(&steps, "time");
+    let at = pairs(&times);
+    assert_eq!(at.len(), 1, "{times:?}");
+    assert_eq!(times[at[0]], 3.0_f64.next_up());
+    // CVODE locates the same zero within its tolerance
+    let (result, _) = run(&located, &request(5.0, Output::Times(vec![4.0, 5.0])));
+    let x = column(&result, "x");
+    assert!(
+        (x[0] - 1.0).abs() < 1e-8 && (x[1] - 2.0).abs() < 1e-8,
+        "{x:?}"
+    );
+}
+
+#[test]
+fn a_stiff_input_switched_on_at_a_time_integrates_at_a_tight_tolerance() {
+    // `x` follows an input which switches on at `k = 3` within a millisecond: at an absolute
+    // tolerance of 1e-14 the steps across the jump fail their error test, and the restart at
+    // the zero CVODE locates (the end of its bracket, which can still be before the jump) does
+    // not get past it; the stop at the exact zero does
+    let input = step(&ap("lt", &["<ci>k</ci>", TIME]));
+    let rate = ap(
+        "times",
+        &[&cn("-1000"), &ap("minus", &["<ci>x</ci>", &input])],
+    );
+    let (compiled, _) = switched_on(&rate);
+    assert_eq!(compiled.description.time_roots, [0]);
+    let mut req = request(5.0, Output::Times(vec![3.0, 5.0]));
+    req.settings.absolute_tolerance = Tolerance::Scalar(1e-14);
+    req.settings.relative_tolerance = 1e-12;
+    let (result, _) = run(&compiled, &req);
+    let x = column(&result, "x");
+    assert_eq!(x[0], 0.0);
+    let expected = 1.0 - (-2000.0_f64).exp();
+    assert!((x[1] - expected).abs() < 1e-10, "{x:?}");
+}

@@ -62,12 +62,13 @@ const ROUND_CASES: [&str; 5] = [
 ];
 
 /// The fields of the description added since the fixtures were written.
-const ADDED: [&str; 5] = [
+const ADDED: [&str; 6] = [
     "autonomous",
     "time_unit",
     "initial_assignments",
     "time_dependent",
     "unit_definitions",
+    "time_roots",
 ];
 
 fn testdata() -> PathBuf {
