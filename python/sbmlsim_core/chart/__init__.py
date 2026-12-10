@@ -15,8 +15,10 @@ draw it with `sbmlsim_core.render_svg` and `render_png`:
 The package needs numpy only: quantities of pint and data arrays of xarray are
 read when given, by duck typing (`sbmlsim_core.chart.units`), and neither is
 imported by the chart. The colours are those of matplotlib, read without it
-(`sbmlsim_core.chart.colors`), and the lines of a chart are thinned to the
-points which can be seen (`sbmlsim_core.chart.thinning`).
+(`sbmlsim_core.chart.colors`), the lines of a chart are thinned to the
+points which can be seen (`sbmlsim_core.chart.thinning`), and the JSON holds
+their long columns as the base64 of their doubles
+(`sbmlsim_core.chart.columns`).
 """
 
 from sbmlsim_core.chart.builder import (
@@ -48,6 +50,13 @@ from sbmlsim_core.chart.builder import (
     legend_loc_spec,
 )
 from sbmlsim_core.chart.colors import CURRENT_COLOR, CYCLE, color_alpha, normalize_color
+from sbmlsim_core.chart.columns import (
+    DENSE_COLUMN_LENGTH,
+    column_values,
+    encode_column,
+    is_encoded_column,
+    plain_spec,
+)
 from sbmlsim_core.chart.thinning import THIN_TOLERANCE, thin_elements
 from sbmlsim_core.chart.units import short_unit
 
@@ -56,6 +65,7 @@ __all__ = [
     "CURRENT_COLOR",
     "CYCLE",
     "DEFAULT_DPI",
+    "DENSE_COLUMN_LENGTH",
     "FIGURE_CONTRACT",
     "LEGEND_LOCS",
     "MARKERS",
@@ -81,8 +91,12 @@ __all__ = [
     "Weight",
     "axis_label",
     "color_alpha",
+    "column_values",
+    "encode_column",
+    "is_encoded_column",
     "legend_loc_spec",
     "normalize_color",
+    "plain_spec",
     "short_unit",
     "thin_elements",
 ]

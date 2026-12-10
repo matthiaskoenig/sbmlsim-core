@@ -303,7 +303,7 @@ pub fn text_width(text: &str, size: f64) -> f64 {
 /// the width of its widest line.
 ///
 /// A superscript (`^{...}`) or a subscript (`_{...}`, since 0.33.0) is measured at
-/// [`SUP_SCALE`] of the size, without its braces, as it is drawn.
+/// 0.7 of the size (`SUP_SCALE`), without its braces, as it is drawn.
 pub fn text_width_weighted(text: &str, size: f64, weight: FontWeight) -> f64 {
     lines(text)
         .map(|line| {

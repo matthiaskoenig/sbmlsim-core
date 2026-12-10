@@ -10,7 +10,7 @@ import { before, test } from "node:test";
 import { parseHTML } from "linkedom";
 
 import { attachFigure } from "../figure.mjs";
-import { loadPlot } from "../plot.mjs";
+import { columnValues, loadPlot } from "../plot.mjs";
 import { ROOT, runtimeDir } from "./helpers.mjs";
 
 const SPECS = path.join(ROOT, "crates", "plot", "tests", "specs");
@@ -867,6 +867,41 @@ test("a click on a polygon picks its id", () => {
   assert.deepEqual(seen, []);
   assert.equal(path.getAttribute("tabindex"), null);
   plain.dispose();
+  figure.dispose();
+});
+
+/** The encoded form of a column of numbers and `null` (since 0.78.0). */
+function encoded(values) {
+  const view = new DataView(new ArrayBuffer(values.length * 8));
+  values.forEach((v, i) => view.setFloat64(i * 8, v ?? NaN, true));
+  return { f64: Buffer.from(view.buffer).toString("base64") };
+}
+
+test("polygons of encoded values are drawn, recoloured and read out as their arrays", () => {
+  const { window, container } = page();
+  const { plot: counted, counts } = counting(plot);
+  counted.colors = (request) => plot.colors(request);
+  const figure = attachFigure(container, counted, mapSpec({ values: encoded([0, null, 2]) }));
+  const other = page();
+  const plain = attachFigure(other.container, plot, mapSpec());
+  assert.equal(svgOf(container).outerHTML, svgOf(other.container).outerHTML, "drawn as the arrays");
+  plain.dispose();
+  const prepared = counts.prepare;
+  // new encoded values recolour the paths without a new layout, as arrays do
+  figure.update(mapSpec({ values: encoded([0, 1.5, 2]) }));
+  assert.equal(counts.prepare, prepared, "recoloured, not drawn again");
+  assert.deepEqual(
+    polygonPaths(container).map((path) => path.getAttribute("fill")),
+    plot.colors({ scale: { name: "viridis", low: 0, high: 2 }, values: [0, 1.5, 2], missing: "#f0f0f0" }),
+  );
+  // the read-out takes the value of the encoded column
+  const { rect, x: sx, y: sy } = plot.geometry(mapSpec()).plots[0];
+  const at = { clientX: rect.x + ((2.5 - sx.low) / (sx.high - sx.low)) * rect.width, clientY: rect.y + rect.height - ((0.5 - sy.low) / (sy.high - sy.low)) * rect.height };
+  fire(window, svgOf(container), "pointermove", at);
+  assert.match(container.querySelector(".sbmlsim-tooltip").textContent, /ATP: 1\.5/);
+  // encoded values of another length are drawn again, which refuses them
+  assert.throws(() => figure.update(mapSpec({ values: encoded([1, 2]) })), /values/);
+  assert.deepEqual([...columnValues(encoded([1, null]))].map(String), ["1", "NaN"]);
   figure.dispose();
 });
 
