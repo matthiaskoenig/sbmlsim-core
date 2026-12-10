@@ -246,6 +246,34 @@ test("a fit of several starts gives the best of their runs", async () => {
   }
 });
 
+test("a start whose engine fails is a failed run, and the fit fails when every start does", async () => {
+  const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO) });
+  const simulate = problem.engine.simulate.bind(problem.engine);
+  let calls = 0;
+  let failing = (call) => call === 3;
+  problem.engine.simulate = async (planned, signal) => {
+    calls += 1;
+    const call = calls;
+    const results = await simulate(planned, signal);
+    return failing(call) ? results.map(() => ({ error: "the engine broke", kind: "engine" })) : results;
+  };
+  try {
+    const fit = await problem.fit({ starts: 2, seed: 1 });
+    const failed = fit.runs.filter((run) => run.status === "Failed");
+    assert.equal(failed.length, 1);
+    assert.match(failed[0].error, /the engine broke/);
+    assert.equal(failed[0].objective, Infinity);
+    assert.deepEqual(failed[0].trace, new Float64Array());
+    const other = fit.runs.find((run) => run.status !== "Failed");
+    assert.equal(other.error, null);
+    assert.equal(fit.objective, other.objective);
+    failing = () => true;
+    await assert.rejects(problem.fit({ starts: 2, seed: 1 }), /the engine broke/);
+  } finally {
+    problem.close();
+  }
+});
+
 test("a fit which is aborted answers with the point it reached", async () => {
   const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO) });
   try {

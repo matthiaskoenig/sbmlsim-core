@@ -17,8 +17,8 @@ const metrics = computed(() => {
   const converged = runs.filter(({ converged }) => converged).length;
   return [
     ["Best objective", formatNumber(best.objective, 7), "negative log-likelihood (posterior with priors)"],
-    ["Log-likelihood", formatNumber(evaluation.llh, 7), null],
-    ["χ²", formatNumber(evaluation.chi2, 6), null],
+    ["Log-likelihood", formatNumber(evaluation?.llh, 7), null],
+    ["χ²", formatNumber(evaluation?.chi2, 6), null],
     ["Converged", `${converged} / ${runs.length}`, "runs which reached a tolerance"],
     ["Simulations", runs.reduce((n, run) => n + run.simulations, 0).toLocaleString("en"), null],
     ["Time", formatDuration(seconds), null],
@@ -27,7 +27,7 @@ const metrics = computed(() => {
 
 const reference = computed(() => {
   const known = state.problem.example?.reference;
-  if (!known) return null;
+  if (!known || !result.value.evaluation) return null;
   const llh = result.value.evaluation.llh;
   return { ...known, difference: llh - known.llh };
 });
@@ -48,7 +48,13 @@ const parameters = computed(() =>
   }),
 );
 
-const runs = computed(() => [...result.value.runs].sort((a, b) => a.objective - b.objective || a.index - b.index));
+/** The runs by objective, the ones of no finite objective (failed starts) last, in their order. */
+const runs = computed(() =>
+  [...result.value.runs].sort((a, b) => {
+    const [x, y] = [a.objective, b.objective].map((value) => (Number.isFinite(value) ? value : Infinity));
+    return x === y ? a.index - b.index : x < y ? -1 : 1;
+  }),
+);
 
 const figures = shallowRef([]);
 watch(
@@ -76,7 +82,8 @@ function download() {
   link.href = URL.createObjectURL(blob);
   link.download = `${state.problem.title.replace(/[^\w.-]+/g, "_")}-fit.json`;
   link.click();
-  URL.revokeObjectURL(link.href);
+  // released once the browser took the download, which a release right after the click cancels
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 </script>
 
@@ -89,7 +96,14 @@ function download() {
         <p class="alert-message">The runs end at the best point they reached when they were stopped.</p>
       </div>
     </div>
-    <div v-if="result.evaluation.failures.length > 0" class="alert warn">
+    <div v-if="result.evaluationError" class="alert warn">
+      <Icon name="alert" />
+      <div>
+        <p class="alert-title">The best point could not be evaluated</p>
+        <p class="alert-message">{{ result.evaluationError }}</p>
+      </div>
+    </div>
+    <div v-if="result.evaluation?.failures.length > 0" class="alert warn">
       <Icon name="alert" />
       <div>
         <p class="alert-title">{{ result.evaluation.failures.length }} simulations failed at the best point</p>
@@ -162,7 +176,11 @@ function download() {
                 <td class="num mono">{{ formatNumber(run.objective, 7) }}</td>
                 <td class="num">{{ run.iterations }}</td>
                 <td class="num">{{ run.simulations.toLocaleString("en") }}</td>
-                <td><span class="badge" :class="run.converged ? 'ok' : 'warn'">{{ run.status }}</span></td>
+                <td>
+                  <span class="badge" :class="run.converged ? 'ok' : run.error ? 'danger' : 'warn'" :title="run.error ?? undefined">
+                    {{ run.status }}
+                  </span>
+                </td>
               </tr>
             </tbody>
           </table>

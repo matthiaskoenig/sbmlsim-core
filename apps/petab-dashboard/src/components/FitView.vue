@@ -105,6 +105,7 @@ const startRows = computed(() => {
     done: fit.done[k],
     best: fit.best === k,
     status: state.result?.runs[k]?.status,
+    error: state.result?.runs[k]?.error ?? null,
   }));
 });
 </script>
@@ -234,11 +235,19 @@ const startRows = computed(() => {
     <section ref="progress" class="card progress">
       <div class="card-head">
         <h2><Icon name="chart" /> Progress</h2>
-        <span v-if="fitting" class="badge accent"><span class="spinner small"></span>{{ state.stage || "Fitting" }}</span>
-        <span v-else-if="state.result?.stopped" class="badge warn">Stopped</span>
-        <span v-else-if="state.result" class="badge ok"><Icon name="check" />Done</span>
+        <span role="status" aria-live="polite">
+          <span v-if="fitting" class="badge accent"><span class="spinner small"></span>{{ state.stage || "Fitting" }}</span>
+          <span v-else-if="state.busy === 'opening'" class="badge accent"><span class="spinner small"></span>{{ state.stage || "Opening the problem" }}</span>
+          <span v-else-if="state.result?.stopped" class="badge warn">Stopped</span>
+          <span v-else-if="state.result" class="badge ok"><Icon name="check" />Done</span>
+        </span>
       </div>
-      <div v-if="!state.fit" class="empty">
+      <div v-if="!state.fit && state.busy === 'opening'" class="empty">
+        <span class="spinner"></span>
+        <strong>Opening the problem with the new settings</strong>
+        <span>{{ state.stage }}</span>
+      </div>
+      <div v-else-if="!state.fit" class="empty">
         <Icon name="chart" />
         <strong>No fit yet</strong>
         <span>Start a fit: the cost of every iteration of every start is drawn here as it runs.</span>
@@ -251,7 +260,7 @@ const startRows = computed(() => {
           <div><dt>Per second</dt><dd>{{ counters.rate >= 100 ? Math.round(counters.rate).toLocaleString("en") : counters.rate.toFixed(1) }}</dd></div>
           <div><dt>Elapsed</dt><dd>{{ formatDuration(counters.seconds) }}</dd></div>
         </dl>
-        <div class="bar" role="progressbar" :aria-valuenow="counters.done" aria-valuemin="0" :aria-valuemax="state.fit.starts">
+        <div class="bar" role="progressbar" aria-label="Starts done" :aria-valuenow="counters.done" aria-valuemin="0" :aria-valuemax="state.fit.starts">
           <span :style="{ width: `${(100 * counters.done) / state.fit.starts}%` }"></span>
         </div>
         <FigureView v-if="spec" :spec="spec" :height="300" label="Cost against iteration of every start" />
@@ -267,7 +276,8 @@ const startRows = computed(() => {
                 <td class="num">{{ row.iteration }}</td>
                 <td class="num">{{ formatNumber(row.objective, 6) }}</td>
                 <td>
-                  <span v-if="row.status" class="badge" :class="CONVERGED.has(row.status) ? 'ok' : 'warn'">{{ row.status }}</span>
+                  <span v-if="row.status" class="badge" :class="CONVERGED.has(row.status) ? 'ok' : row.status === 'Failed' ? 'danger' : 'warn'"
+                    :title="row.error ?? undefined">{{ row.status }}</span>
                   <span v-else-if="row.done" class="badge ok">done</span>
                   <span v-else-if="fitting" class="badge accent">running</span>
                   <span v-else class="badge">stopped</span>

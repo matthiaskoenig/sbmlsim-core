@@ -30,6 +30,12 @@ const REFERENCES = {
   "mappings.modelEntityId": "entity",
 };
 
+/** The columns whose ids are first of all of one kind, else of the kind of the lookup: the target
+ * of a condition is an entity of the model, which may be a parameter of PEtab as well. */
+const PREFERRED = {
+  "conditions.targetId": "entity",
+};
+
 /** Whether a column holds a text for a reader, whose words are no ids (`parameterName`, ...). */
 function prose(column) {
   return /Name$/.test(column) || column === "name" || column === "datasetId" || column === "replicateId";
@@ -129,6 +135,8 @@ export function buildIndex(tables, entities = new Map()) {
 function kindOf(index, table, column, name) {
   const only = REFERENCES[`${table}.${column}`];
   if (only !== undefined) return index.definitions[only].has(name) ? only : null;
+  const preferred = PREFERRED[`${table}.${column}`];
+  if (preferred !== undefined && index.definitions[preferred].has(name)) return preferred;
   return LOOKUP.find((kind) => index.definitions[kind].has(name)) ?? null;
 }
 

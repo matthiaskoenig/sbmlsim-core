@@ -91,7 +91,7 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
         :aria-selected="state.view === view.key" :tabindex="state.view === view.key ? 0 : -1"
         :disabled="!enabled[view.key]" @click="show(view.key)" @keydown="onKey($event, k)">
         {{ view.label }}
-        <span v-if="view.key === 'fit' && state.busy === 'fitting'" class="spinner tab-spinner" aria-label="running"></span>
+        <span v-if="view.key === 'fit' && state.busy === 'fitting'" class="spinner tab-spinner"><span class="sr-only">running</span></span>
         <span v-else-if="view.key === 'results' && state.result" class="tab-dot" aria-hidden="true"></span>
       </button>
     </nav>

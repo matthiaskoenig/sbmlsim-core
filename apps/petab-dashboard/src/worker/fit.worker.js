@@ -3,15 +3,14 @@
 // fit. A module worker, as Vite serves it in development and builds it; the inline host of
 // sbmlsim-core, a classic script whose URL and the URL of the runtime the page sends with its
 // first message, runs in its global scope (an indirect eval, the `importScripts` of a module).
+// What it runs is the session of `core/fitcore.js`; this file only carries the messages.
 
-import { openProblem, runFit } from "../core/fitcore.js";
+import { createSession } from "../core/fitcore.js";
 
 /** How often the steps of a fit are posted to the page, in milliseconds. */
 const FLUSH_MS = 100;
 
-let core = null;
-let wasm = null;
-let opened = null;
+let session = null;
 let controller = null;
 
 function post(kind, fields = {}) {
@@ -24,45 +23,32 @@ async function bytes(url) {
   return new Uint8Array(await answer.arrayBuffer());
 }
 
-/** Loads the host and the runtime once. */
+/** The session, made once the host and the runtime loaded; a load which failed is tried again. */
 async function load({ hostUrl, runtimeUrl }) {
-  if (core) return;
+  if (session) return session;
   post("stage", { text: "Loading the engine" });
   const answer = await fetch(hostUrl);
   if (!answer.ok) throw new Error(`${hostUrl} did not load (${answer.status})`);
   // the script defines `sbmlsimCore` in the global scope, as `importScripts` would
   (0, eval)(`${await answer.text()}\n//# sourceURL=${hostUrl}`);
-  core = self.sbmlsimCore;
+  const core = self.sbmlsimCore;
   if (!core) throw new Error(`${hostUrl} is no inline build of sbmlsim-core`);
   const [engine, mathlib, compiler] = await Promise.all(
     ["engine", "mathlib", "compiler"].map((name) => bytes(new URL(`${name}.wasm`, runtimeUrl))),
   );
-  wasm = { engine, mathlib, compiler };
+  session = createSession({ core, wasm: { engine, mathlib, compiler } });
+  return session;
 }
 
 async function open(message) {
-  await load(message);
-  if (opened) {
-    await opened.close();
-    opened = null;
-  }
+  const current = await load(message);
   post("stage", { text: "Reading the problem and compiling its models" });
-  opened = await openProblem({
-    core,
-    wasm,
-    files: message.files,
-    yaml: message.yaml,
-    workers: message.workers,
-    options: message.options,
-  });
-  post("opened", { summary: opened.summary, workers: opened.workers, fallback: opened.fallback });
+  const opened = await current.open(message);
+  post("opened", opened);
 }
 
-/** A typed array of an evaluation as a plain array. */
-const plain = (values) => Array.from(values);
-
 async function fit({ options }) {
-  if (!opened) throw new Error("no problem is open");
+  if (!session) throw new Error("no problem is open");
   controller = new AbortController();
   let pending = [];
   let timer = null;
@@ -73,34 +59,20 @@ async function fit({ options }) {
     pending = [];
   };
   try {
-    const result = await runFit({
-      problem: opened.problem,
+    const result = await session.fit({
       options,
       signal: controller.signal,
       onStep: (step) => {
         pending.push(step);
         timer ??= setTimeout(flush, FLUSH_MS);
       },
-    });
-    clearTimeout(timer);
-    flush();
-    post("stage", { text: "Evaluating the best fit" });
-    const evaluation = await opened.problem.evaluate(result.best.x);
-    post("done", {
-      result: {
-        ...result,
-        evaluation: {
-          llh: evaluation.llh,
-          chi2: evaluation.chi2,
-          logPrior: evaluation.logPrior,
-          unnormLogPosterior: evaluation.unnormLogPosterior,
-          simulated: plain(evaluation.simulated),
-          sigma: plain(evaluation.sigma),
-          logLikelihoods: plain(evaluation.logLikelihoods),
-          failures: evaluation.failures,
-        },
+      onStage: (text) => {
+        clearTimeout(timer);
+        flush();
+        post("stage", { text });
       },
     });
+    post("done", { result });
   } finally {
     clearTimeout(timer);
     controller = null;

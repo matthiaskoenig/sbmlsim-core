@@ -70,9 +70,9 @@ const activeTable = computed(() => (place.value.kind === "table" ? place.value.t
           <Icon name="forward" />
         </button>
       </div>
-      <div class="table-tabs" role="tablist" aria-label="Tables">
-        <button v-for="tab in tabs" :key="tab.table" type="button" role="tab" class="table-tab"
-          :aria-selected="activeTable === tab.table" @click="openTable(tab.table)">
+      <div class="table-tabs" role="group" aria-label="Tables">
+        <button v-for="tab in tabs" :key="tab.table" type="button" class="table-tab"
+          :aria-pressed="activeTable === tab.table" @click="openTable(tab.table)">
           {{ tab.label }}<span class="count">{{ tab.count }}</span>
         </button>
       </div>
@@ -167,7 +167,7 @@ const activeTable = computed(() => (place.value.kind === "table" ? place.value.t
   border-color: var(--border-strong);
 }
 
-.table-tab[aria-selected="true"] {
+.table-tab[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-text);

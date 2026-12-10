@@ -117,4 +117,15 @@ describe("the links of a problem with experiments and conditions", () => {
   it("links the target of a condition to the entity of the model", () => {
     expect(targets(index, "conditions", "targetId", "IVDOSE_hctz")).toEqual([["IVDOSE_hctz", "entity", "definition"]]);
   });
+
+  it("links a target which is a parameter of PEtab as well to the entity, else to the parameter", () => {
+    const tables = {
+      parameters: { columns: ["parameterId"], rows: [{ parameterId: "k1" }, { parameterId: "k2" }] },
+      conditions: { columns: ["conditionId", "targetId", "targetValue"], rows: [{ conditionId: "c", targetId: "k1", targetValue: "k2" }] },
+    };
+    const both = buildIndex(tables, new Map([["k1", "parameter"]]));
+    expect(targets(both, "conditions", "targetId", "k1")).toEqual([["k1", "entity", "definition"]]);
+    expect(targets(both, "conditions", "targetValue", "k2")).toEqual([["k2", "parameter", "definition"]]);
+    expect(targets(buildIndex(tables), "conditions", "targetId", "k1")).toEqual([["k1", "parameter", "definition"]]);
+  });
 });

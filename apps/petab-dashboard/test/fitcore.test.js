@@ -9,7 +9,7 @@ import vm from "node:vm";
 import { Worker } from "node:worker_threads";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { openProblem, runFit } from "../src/core/fitcore.js";
+import { createSession, openProblem, runFit } from "../src/core/fitcore.js";
 import { ROOT, exampleFiles, runtimeDir } from "./helpers.js";
 
 const runtime = runtimeDir();
@@ -70,24 +70,68 @@ describe.skipIf(runtime === null)("the fit of the dashboard", () => {
     expect(steps.some(({ cost }) => typeof cost === "number")).toBe(true);
   });
 
-  it("stops a fit which is cancelled within a second", async () => {
+  it("stops a fit which is cancelled at the next step of every start", async () => {
     const { problem } = await open("Boehm_JProteomeRes2014");
     const controller = new AbortController();
-    let cancelled = 0;
+    const after = [0, 0];
     const result = await runFit({
       problem,
       options: { starts: 2, seed: 1 },
       signal: controller.signal,
-      onStep: ({ step }) => {
-        if (step === 2 && cancelled === 0) {
-          cancelled = performance.now();
-          controller.abort();
-        }
+      onStep: ({ start, step }) => {
+        if (controller.signal.aborted) after[start] += 1;
+        else if (step === 2) controller.abort();
       },
     });
-    expect(performance.now() - cancelled).toBeLessThan(1000);
+    // the steps in flight end, and every start stops at its next ask: no wall clock, which a
+    // busy runner stretches
+    for (const steps of after) expect(steps).toBeLessThanOrEqual(2);
     expect(result.stopped).toBe(true);
     expect(result.runs.every(({ status }) => status === "UserRequested")).toBe(true);
+  });
+
+  it("keeps the problem of a session open when another is refused", async () => {
+    const session = createSession({ core, wasm, createWorker: () => new Worker(core.WORKER_SOURCE, { eval: true }) });
+    try {
+      const files = exampleFiles("Perelson_Science1996");
+      await session.open({ files, yaml: "problem.yaml", workers: 2 });
+      const v1 = { ...files, "problem.yaml": "format_version: 1\nparameter_file: parameters.tsv\n" };
+      await expect(session.open({ files: v1, yaml: "problem.yaml", workers: 2 })).rejects.toThrow(/format version 1/);
+      const result = await session.fit({ options: { starts: 1 } });
+      expect(result.runs).toHaveLength(1);
+      expect(result.evaluation.llh).toBeCloseTo(-result.best.objective, 6);
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("gives a failed start as a run with its error, and a result whose evaluation failed", async () => {
+    const session = createSession({ core, wasm, createWorker: () => new Worker(core.WORKER_SOURCE, { eval: true }) });
+    try {
+      await session.open({ files: exampleFiles("Boehm_JProteomeRes2014"), yaml: "problem.yaml", workers: 2 });
+      const { problem } = session;
+      const simulate = problem.engine.simulate.bind(problem.engine);
+      let calls = 0;
+      problem.engine.simulate = async (planned, signal) => {
+        calls += 1;
+        const call = calls;
+        const results = await simulate(planned, signal);
+        // past the evaluations of the two starts, a failure of a step of one of them
+        return call === 9 ? results.map(() => ({ error: "the engine broke", kind: "engine" })) : results;
+      };
+      problem.evaluate = async () => {
+        throw new Error("the evaluation broke");
+      };
+      const result = await session.fit({ options: { starts: 2, seed: 1 } });
+      const failed = result.runs.filter(({ status }) => status === "Failed");
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toMatchObject({ error: expect.stringMatching(/the engine broke/), converged: false, trace: [] });
+      expect(result.best.status).not.toBe("Failed");
+      expect(result.evaluation).toBeNull();
+      expect(result.evaluationError).toMatch(/the evaluation broke/);
+    } finally {
+      await session.close();
+    }
   });
 
   it("names the file a problem lacks, and refuses a problem of PEtab v1", async () => {

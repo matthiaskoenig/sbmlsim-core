@@ -15,6 +15,15 @@ describe("modelEntities", () => {
     expect([...entities.values()].some(({ kind }) => kind === "parameter")).toBe(true);
   });
 
+  it("leaves out the local parameters of a kinetic law, of level 2 and of level 3", () => {
+    const sbml = `<sbml><model><listOfParameters><parameter id="kglobal"/></listOfParameters>
+      <listOfReactions><reaction id="r"><kineticLaw>
+        <listOfParameters><parameter id="klocal2"/></listOfParameters>
+        <listOfLocalParameters><localParameter id="klocal3"/></listOfLocalParameters>
+      </kineticLaw></reaction></listOfReactions></model></sbml>`;
+    expect([...modelEntities(sbml).keys()]).toEqual(["kglobal", "r"]);
+  });
+
   it("gives no ids of a text which is no SBML", () => {
     expect(modelEntities("no xml").size).toBe(0);
   });

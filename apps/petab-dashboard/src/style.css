@@ -329,6 +329,11 @@ h2.section {
   color: var(--warn);
 }
 
+.badge.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .badge.accent {
   background: var(--accent-soft);
   color: var(--accent);

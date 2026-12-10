@@ -3,11 +3,15 @@
 
 import { runtimeUrl } from "./runtime.js";
 
-/** A refusal of the worker, with the name of the error (`PetabError`, ...) and its message. */
+/**
+ * A refusal of the worker, with the name of the error (`PetabError`, ...) and its message;
+ * `lost` for a worker which stopped, and with it the problem it had open.
+ */
 export class EngineError extends Error {
-  constructor(name, message) {
+  constructor(name, message, { lost = false } = {}) {
     super(message);
     this.name = name;
+    this.lost = lost;
   }
 }
 
@@ -25,7 +29,7 @@ export class Engine {
       this.worker.onmessage = ({ data }) => this.receive(data);
       this.worker.onerror = (event) => {
         event.preventDefault?.();
-        this.settle(new EngineError("Error", `The worker of the fit stopped: ${event.message || "no message"}`));
+        this.settle(new EngineError("Error", `The worker of the fit stopped: ${event.message || "no message"}`, { lost: true }));
         this.worker?.terminate();
         this.worker = null;
       };

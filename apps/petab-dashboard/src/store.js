@@ -30,8 +30,10 @@ function entitiesOf(files, yaml, tables) {
   return entities;
 }
 
-/** The fields of two sets of open options which differ. */
+/** Whether a problem opened with the options `a` is open with `b`; never for `a` of `null`, a
+ * problem the engine lost. */
 function sameOpen(a, b) {
+  if (a === null) return false;
   return a.relativeTolerance === b.relativeTolerance && a.absoluteTolerance === b.absoluteTolerance && a.workers === b.workers;
 }
 
@@ -56,6 +58,7 @@ export function createStore({ engine, cores = 4 }) {
 
   /** Opens a problem from its files, closing the one before. */
   async function open({ files, yaml, title, source, example = null }) {
+    if (state.busy) return false;
     const { options } = openRequest(state.settings);
     const workers = workersOf(state.settings);
     state.busy = "opening";
@@ -84,6 +87,8 @@ export function createStore({ engine, cores = 4 }) {
       state.resultFigures = [];
       return true;
     } catch (error) {
+      // a worker which stopped lost the problem it had open: the next fit opens it again
+      if (error.lost && state.problem) state.problem.openedWith = null;
       state.error = { title: "The problem could not be opened", message: error.message };
       return false;
     } finally {
@@ -94,6 +99,7 @@ export function createStore({ engine, cores = 4 }) {
 
   /** Opens an example of `examples/`. */
   async function openExample(id) {
+    if (state.busy) return false;
     const example = EXAMPLES.find((entry) => entry.id === id);
     state.error = null;
     let files;
@@ -108,6 +114,7 @@ export function createStore({ engine, cores = 4 }) {
 
   /** Opens the files a reader chose or dropped: files, a folder or a zip. */
   async function openUpload(chosen) {
+    if (state.busy) return false;
     state.error = null;
     let problem;
     try {
@@ -127,7 +134,10 @@ export function createStore({ engine, cores = 4 }) {
     for (const step of steps) {
       const at = step.start;
       fit.simulations[at] = step.simulations;
-      if (step.cost !== null && step.iteration !== null) {
+      // the last step of a start which failed reports its infinite cost at iteration 0, which
+      // is no cost of an iteration: its trace stays as it was
+      const failed = step.done && !Number.isFinite(step.cost);
+      if (step.cost !== null && step.iteration !== null && !failed) {
         const trace = fit.traces[at];
         trace[step.iteration] = step.cost;
         trace.length = step.iteration + 1;
@@ -191,6 +201,8 @@ export function createStore({ engine, cores = 4 }) {
       state.result = markRaw(result);
       return true;
     } catch (error) {
+      // a worker which stopped lost the problem: the next fit opens it again
+      if (error.lost && state.problem) state.problem.openedWith = null;
       state.fit.error = error.message;
       state.error = { title: "The fit failed", message: error.message };
       return false;

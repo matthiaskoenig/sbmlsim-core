@@ -6,6 +6,7 @@
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
+import { EngineError } from "../src/engine.js";
 import { createStore } from "../src/store.js";
 import { exampleTables } from "./helpers.js";
 
@@ -126,6 +127,61 @@ describe("the store", () => {
     expect(engine.opened[1].options).toEqual({ relativeTolerance: 1e-6 });
     expect(await store.fit()).toBe(true);
     expect(engine.opened).toHaveLength(2);
+  });
+
+  it("keeps the open problem when another is refused, and opens it again after the engine crashed", async () => {
+    const runs = [{ objective: 1, status: "SolverConverged", trace: [2, 1], iterations: 1, simulations: 2 }];
+    const engine = fakeEngine({ runs });
+    const store = createStore({ engine });
+    await store.openExample(BOEHM);
+    const open = engine.open;
+    engine.open = async () => {
+      throw new Error("not supported: the format version 1");
+    };
+    expect(await store.openUpload([file("problem.yaml", "format_version: 1\n")])).toBe(false);
+    expect(store.state.problem.example.id).toBe(BOEHM);
+    engine.open = open;
+    store.state.settings.starts = "1";
+    expect(await store.fit()).toBe(true);
+    expect(engine.opened).toHaveLength(1);
+    // a worker which crashed has no problem open: the next fit opens it again
+    engine.fit = async () => {
+      throw new EngineError("Error", "The worker of the fit stopped: out of memory", { lost: true });
+    };
+    expect(await store.fit()).toBe(false);
+    engine.fit = fakeEngine({ runs }).fit;
+    expect(await store.fit()).toBe(true);
+    expect(engine.opened).toHaveLength(2);
+  });
+
+  it("opens nothing while a fit runs", async () => {
+    let finish;
+    const engine = fakeEngine();
+    engine.fit = () => new Promise((resolve) => (finish = resolve));
+    const store = createStore({ engine });
+    await store.openExample(BOEHM);
+    store.state.settings.starts = "1";
+    const running = store.fit();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await store.openExample("Perelson_Science1996")).toBe(false);
+    expect(store.state.busy).toBe("fitting");
+    expect(engine.opened).toHaveLength(1);
+    const run = { index: 0, objective: 3, status: "SolverConverged", trace: [4, 3], iterations: 1, simulations: 2 };
+    finish({ best: run, runs: [run], stopped: false, seconds: 0.5, evaluation: null });
+    await running;
+  });
+
+  it("keeps the live trace of a start whose last step failed", () => {
+    const store = createStore({ engine: fakeEngine() });
+    store.state.fit = { traces: [[]], latest: [null], simulations: [0], done: [false], best: null, seconds: 0, version: 0 };
+    store.takeSteps([
+      { start: 0, step: 1, simulations: 2, seconds: 0.1, iteration: 0, cost: 9, objective: 8, done: false },
+      { start: 0, step: 2, simulations: 4, seconds: 0.2, iteration: 1, cost: 5, objective: 4, done: false },
+      { start: 0, step: 3, simulations: 6, seconds: 0.3, iteration: 0, cost: Infinity, objective: Infinity, done: true },
+    ]);
+    expect(store.state.fit.traces[0]).toEqual([9, 5]);
+    expect(store.state.fit.done[0]).toBe(true);
+    expect(store.state.fit.latest[0]).toBe(4);
   });
 
   it("cancels a running fit once", async () => {

@@ -99,6 +99,7 @@ function runOf(run, index) {
     converged: CONVERGED.has(run.status),
     start: Array.from(run.start),
     trace: Array.from(run.trace),
+    error: run.error ?? null,
   };
 }
 
@@ -127,5 +128,69 @@ export async function runFit({ problem, options, signal, onStep }) {
     runs,
     stopped: Boolean(signal?.aborted) || runs.some(({ status }) => status === "UserRequested"),
     seconds: (performance.now() - began) / 1000,
+  };
+}
+
+/** The evaluation of the best point as plain data, which a worker posts. */
+function plainEvaluation(evaluation) {
+  return {
+    llh: evaluation.llh,
+    chi2: evaluation.chi2,
+    logPrior: evaluation.logPrior,
+    unnormLogPosterior: evaluation.unnormLogPosterior,
+    simulated: Array.from(evaluation.simulated),
+    sigma: Array.from(evaluation.sigma),
+    logLikelihoods: Array.from(evaluation.logLikelihoods),
+    failures: evaluation.failures,
+  };
+}
+
+/**
+ * The problem a page has open and its fits: what the worker of the dashboard runs. A problem
+ * replaces the open one only once it opened, so a problem which is refused leaves the open one
+ * as it was.
+ *
+ * @param {object} options
+ * @param {object} options.core the inline host of sbmlsim-core
+ * @param {{engine: BufferSource, mathlib: BufferSource, compiler: BufferSource}} options.wasm
+ * @param {() => Worker} [options.createWorker] how a worker of the pool is made
+ */
+export function createSession({ core, wasm, createWorker }) {
+  let opened = null;
+  return {
+    /** The open problem, `null` before one opened. */
+    get problem() {
+      return opened?.problem ?? null;
+    },
+
+    /** Opens a problem: `{ summary, workers, fallback }`; see `openProblem`. */
+    async open({ files, yaml, workers, options }) {
+      const next = await openProblem({ core, wasm, files, yaml, workers, createWorker, options });
+      const previous = opened;
+      opened = next;
+      await previous?.close();
+      return { summary: next.summary, workers: next.workers, fallback: next.fallback };
+    },
+
+    /**
+     * Fits the open problem (`runFit`) and evaluates its best point: the result with its
+     * `evaluation`, or `null` and the `evaluationError` where the evaluation failed.
+     */
+    async fit({ options, signal, onStep, onStage }) {
+      if (!opened) throw new Error("no problem is open");
+      const result = await runFit({ problem: opened.problem, options, signal, onStep });
+      onStage?.("Evaluating the best fit");
+      try {
+        return { ...result, evaluation: plainEvaluation(await opened.problem.evaluate(result.best.x)), evaluationError: null };
+      } catch (error) {
+        return { ...result, evaluation: null, evaluationError: error.message };
+      }
+    },
+
+    async close() {
+      const previous = opened;
+      opened = null;
+      await previous?.close();
+    },
   };
 }

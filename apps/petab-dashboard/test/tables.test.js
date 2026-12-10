@@ -26,7 +26,7 @@ const click = async (element) => {
   await nextTick();
   await nextTick();
 };
-const selected = (element) => element.querySelector(".table-tab[aria-selected=true]")?.textContent.replace(/\d+$/, "");
+const selected = (element) => element.querySelector(".table-tab[aria-pressed=true]")?.textContent.replace(/\d+$/, "");
 const place = (element) => element.querySelector(".place span")?.textContent;
 const linkNamed = (element, text, kind = "") => [...element.querySelectorAll(`a.link${kind}`)].find((a) => a.textContent === text);
 

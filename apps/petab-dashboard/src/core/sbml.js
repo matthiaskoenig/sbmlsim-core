@@ -27,8 +27,9 @@ export function modelEntities(sbml) {
   if (!model) return entities;
   for (const [tag, kind] of KINDS) {
     for (const element of model.getElementsByTagName(tag)) {
-      // a local parameter of a kinetic law is no id of the model
-      if (tag === "parameter" && element.parentElement?.localName !== "listOfParameters") continue;
+      // a local parameter of a kinetic law (`listOfParameters` of a `kineticLaw` in level 2)
+      // is no id of the model
+      if (tag === "parameter" && element.parentElement?.parentElement?.localName !== "model") continue;
       const id = element.getAttribute("id");
       if (id && !entities.has(id)) entities.set(id, { kind, name: element.getAttribute("name") ?? "" });
     }

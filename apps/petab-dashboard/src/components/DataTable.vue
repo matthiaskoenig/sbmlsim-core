@@ -238,6 +238,16 @@ th.row-number {
   font-weight: 600;
 }
 
+/* the sticky column stays opaque over the cells which scroll under it */
+tbody tr:hover td.row-number {
+  background: linear-gradient(var(--accent-softer), var(--accent-softer)), var(--surface);
+}
+
+tr.marked td.row-number,
+tr.marked:hover td.row-number {
+  background: linear-gradient(var(--highlight), var(--highlight)), var(--surface);
+}
+
 tr.marked td.row-number {
   color: var(--text);
   font-weight: 600;

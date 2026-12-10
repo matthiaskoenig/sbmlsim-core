@@ -336,7 +336,11 @@ class PetabProblem {
    *   one of its population, `polishStatus` the status of its polish), the one of the
    *   lowest `objective` (the negative log posterior, the negative log-likelihood of a problem
    *   without priors), and every fit as `runs`, in the order of the starts; the `trace` of a
-   *   fit is its cost at the start and after every iteration, `iterations + 1` costs
+   *   fit is its cost at the start and after every iteration, `iterations + 1` costs; a start
+   *   which a failure of the engine other than a failed integration ended is a run of the
+   *   status `Failed` at its start, of an infinite objective, an empty trace and the message
+   *   of the failure as its `error` (`null` for every other run)
+   * @throws {PetabError} when every start failed, with the error of the first
    */
   async fit(options = {}) {
     this.checkOpen();
@@ -378,7 +382,20 @@ class PetabProblem {
       }
     };
     try {
-      const runs = await Promise.all(fits.map((fit, k) => this.run(fit, k, { began, onStep, check })));
+      // a start which throws stops the others, whose handles are closed only once they ended
+      const running = fits.map((fit, k) =>
+        this.run(fit, k, { began, onStep, check }).catch((error) => {
+          stopped = true;
+          stopAll();
+          throw error;
+        }),
+      );
+      const settled = await Promise.allSettled(running);
+      const refused = settled.find(({ status }) => status === "rejected");
+      if (refused) throw refused.reason;
+      const runs = settled.map(({ value }) => value);
+      // a failed start is a run of its own; the fit fails when every start does
+      if (runs.every(({ error }) => error !== null)) throw new PetabError(runs[0].error);
       const best = runs.reduce((a, b) => (b.objective < a.objective || Number.isNaN(a.objective) ? b : a));
       return { ...best, seconds: (performance.now() - began) / 1000, runs };
     } finally {
@@ -462,6 +479,7 @@ class PetabProblem {
       simulations,
       start: Float64Array.from(start),
       trace: numbers(done.trace),
+      error: done.error ?? null,
     };
   }
 
