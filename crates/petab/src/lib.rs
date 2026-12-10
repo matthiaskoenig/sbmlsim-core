@@ -24,6 +24,9 @@
 //! 4. With the feature `native` (the default), [`Executor`] compiles the models and simulates
 //!    the requests on the engine, and [`Executor::problem`] is the problem of `sbmlsim-fit`
 //!    whose optimizers fit the parameters of the problem.
+//! 5. [`analyses`] are the profile likelihood, the Fisher information, the global sensitivity
+//!    and the prediction of a problem at a point, and [`sample`] samples its posterior by
+//!    Markov chain Monte Carlo (`sample/1`), natively and ask/tell for a host which simulates.
 //!
 //! The semantics are the ones of the specification of PEtab v2; [`Plan`] says how each of them
 //! maps onto a request of the engine, and `docs/petab.md` what is supported.
@@ -33,6 +36,7 @@ pub mod likelihood;
 pub mod math;
 mod plan;
 pub mod problem;
+pub mod sample;
 mod tables;
 
 mod execute;
@@ -45,6 +49,7 @@ pub use plan::{
 pub use problem::{Directory, Files, InMemory, PetabProblem, Tables};
 pub use tables::Table;
 
+pub use execute::SearchSpace;
 #[cfg(feature = "native")]
 pub use execute::{Executor, FitAnswer};
 

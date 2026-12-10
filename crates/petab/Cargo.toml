@@ -41,6 +41,8 @@ sbmlsim-fit = { path = "../fit", default-features = false }
 sbmlsim-stats = { path = "../stats" }
 # the designs and estimators of the global sensitivity of the analyses
 sbmlsim-sensitivity = { path = "../sensitivity" }
+# the samplers of the posterior, `sample/1`
+sbmlsim-mcmc = { path = "../mcmc" }
 sbmlsim-host = { path = "../host", default-features = false, features = ["native"], optional = true }
 
 [dev-dependencies]

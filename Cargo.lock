@@ -2837,6 +2837,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sbmlsim-mcmc"
+version = "0.78.0"
+dependencies = [
+ "libm",
+ "sbmlsim-abi",
+ "sbmlsim-sensitivity",
+ "sbmlsim-stats",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sbmlsim-ode"
 version = "0.79.0"
 dependencies = [
@@ -2865,6 +2878,7 @@ dependencies = [
  "sbmlsim-fitplots",
  "sbmlsim-host",
  "sbmlsim-ir",
+ "sbmlsim-mcmc",
  "sbmlsim-plot",
  "sbmlsim-sbml",
  "sbmlsim-sensitivity",
