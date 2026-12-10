@@ -143,6 +143,36 @@ Half the sum of squares of the residuals is the PEtab objective (negative log-li
 
 **Refusals.** A prior whose density is unbounded between the parameter bounds has no maximum and is refused: a gamma of shape below one, a chi-squared of fewer than two degrees of freedom and a log-Laplace of scale above one, at a lower bound of zero (e.g. cases 0024 and 0025 of the test suite).
 
+## Analyses at a point
+
+Four analyses of an opened problem read a point, usually the best fit, and give answers which are the inputs of [the plots of a fit](fitplots.md) as they are:
+
+| analysis | Python | JavaScript | Rust (`Executor`) | plot |
+| --- | --- | --- | --- | --- |
+| profile likelihood | `problem.profile(x, parameters=, settings=, optimizer=)` | `problem.profile(x, { parameters, maxPoints, ..., onPoint, signal })` | `profile_likelihood` | `profiles` |
+| Fisher information | `problem.fisher(x, level=, jacobian=, step=)` | `problem.fisher(x, { level, step, signal })` | `fisher_information` | `correlation` |
+| global sensitivity | `problem.sensitivity(method=, samples=, observables=)` | `problem.sensitivity({ method, samples, observables, onProgress, signal })` | `global_sensitivity` | `sensitivity` |
+| prediction | `problem.predict(x, points=200)` | `problem.predict(x, { points })` | `predict` | `curves` of `observables` |
+
+```python
+fit = problem.fit()
+profiles = problem.profile(fit["x"], parameters=["k1"])
+fisher = problem.fisher(fit["x"])
+sobol = problem.sensitivity(samples=512, observables=["obs_a"])
+curves = problem.predict(fit["x"])
+fitplots.profiles(profiles).svg()
+```
+
+**Profiles.** Every point of a profile fits the other parameters again; a scan ends at the threshold of the confidence level, at a bound or after `max_points`. The walk is the one of [the profiles of a fit problem](fitproblem.md), with its settings (`alpha`, `initial_step`, `max_points`, `flatness`, ...), the first step from the standard error of the Fisher information. A profile gives its `interval` (`None` for an end it does not reach) and its `identifiability`: `identifiable`, `non_identifiable_lower`, `non_identifiable_upper`, `non_identifiable` or `structural`.
+
+**Fisher information.** `J'J` of the residuals of the data (priors left out) in the space the fit searches the parameters, with the covariance, the standard errors, the correlation and the normal confidence intervals. The Jacobian is the forward sensitivities where every experiment carries them, else the central differences; in a page always the central differences. A parameter the data do not determine has a standard error of `NaN`.
+
+**Global sensitivity.** The design is uniform between the bounds on the scale the fit searches a parameter (`log10` for positive bounds). `sobol` gives the first order and total indices of Saltelli's design of `samples` base samples (512 by default, `d + 2` evaluations each); `morris` the elementary effects of `samples` trajectories (64 by default). The outputs are the objective and every observable of `observables`, an observable over all its measurements by the variance-weighted indices, and each measurement on its own in `observables`. A point whose simulations fail is `NaN` and counted in `failed`.
+
+**Prediction.** Every experiment simulated on `points` times from its start to its last measured time, the measured times among them, with every observable of its measurements read off it.
+
+In a page the profiles and the Fisher information run ask/tell as the fit does, and the points of a global sensitivity run on the workers of a pool; `onPoint` and `onProgress` report progress and an aborted `signal` rejects with its reason.
+
 ## The extension of sbmlsim
 
 sbmlsim writes problems with the extension `sbmlsim` (`sbmlsim.fit.petab_v2`). Its least squares objective is ignored; the likelihood is PEtab's. What it says about simulation is read (`ExtensionPolicy::Read`, the default):
@@ -208,6 +238,9 @@ The two differ by the error of their integrators. A fit of the PEtab likelihood 
 | `petab_requests` | the requests of the simulations at a point |
 | `petab_evaluate` | the evaluation from the results the host simulated, their values as the bytes of their `f64`s |
 | `petab_close` | closes the problem |
+| `petab_analysis_open`, `petab_analysis_ask`, `petab_analysis_tell`, `petab_analysis_close` | the profiles and the Fisher information ask/tell |
+| `petab_sensitivity_design`, `petab_sensitivity_indices` | the points of a global sensitivity and its indices from their evaluations |
+| `petab_predict_requests`, `petab_predict` | the requests of a prediction and its curves from their results |
 
 `js/petab.mjs` drives these calls and simulates with `engine.wasm`, bitwise as the command line:
 
