@@ -19,6 +19,8 @@ FIT_CONVERGED: list[str]
 """The statuses of a run of a fit which converged, scipy's `success`."""
 FIT_FAILED_RUN: str
 """The status of a run of a fit which failed with an error of its own, its `message` the error."""
+FIT_PLOTS: list[str]
+"""The plots of a fit of `fitplot`, `waterfall`, `traces`, `goodness_of_fit`, ..."""
 MODEL_CONTRACT: str
 PLAN_CONTRACT: str
 FITPROBLEM_CONTRACT: str
@@ -1081,6 +1083,14 @@ def image_png(pixels: numpy.typing.ArrayLike) -> str:
 
     Raises `ValueError` for another shape, for values out of their range and for an image of
     more than 64 Mpx.
+    """
+
+def fitplot(plot: str, input: str) -> str:
+    """The JSON text of the `figure/1` spec of a plot of a fit for the JSON text of its input.
+
+    `plot` is one of `FIT_PLOTS`; `sbmlsim_core.fitplots` gives the spec as a chart. Raises
+    `ValueError` for a plot which is not known and an input which is refused, with the path of
+    the field and what is wrong.
     """
 
 def thin_kept_points(

@@ -61,7 +61,13 @@
 //!    of the request of the buffer, the JSON of a [`sbmlsim_plot::PolygonValues`] (`scale`,
 //!    `values`, `missing`), the colours the renderer fills the polygons with.
 //!
-//! `render`, `geometry`, `pick` and `colors` give 1 for a spec they read and 0 for one they refuse,
+//! The figures of a fit are built in the module too, from the plain results a page has:
+//!
+//! 10. `fitplot(pointer, len, out)` writes the `figure/1` spec of a plot of
+//!     [`sbmlsim_fitplots`] for the request of the buffer, `{"plot": name, "input": {...}}`
+//!     (see [`fit_plot`]), which the page then renders like any spec.
+//!
+//! `render`, `geometry`, `pick`, `colors` and `fitplot` give 1 for a spec they read and 0 for one they refuse,
 //! whose message (`path: what is wrong`, as the python package raises it) is the result.
 //!
 //! ```
@@ -133,6 +139,27 @@ pub fn pick_point(spec: &str, x: f64, y: f64, radius: f64) -> Result<String, Str
 pub fn polygon_colors(request: &str) -> Result<String, String> {
     let colors = sbmlsim_plot::polygon_colors_json(request).map_err(message_of)?;
     json_of(&colors)
+}
+
+/// A request of [`fit_plot`]: the name of the plot and its input.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FitPlotRequest {
+    plot: String,
+    input: serde_json::Value,
+}
+
+/// The JSON of the `figure/1` spec of a plot of a fit, for the JSON of a request
+/// `{"plot": name, "input": {...}}`, `name` one of [`sbmlsim_fitplots::PLOTS`] and the input
+/// the one of its builder; the spec is the one of [`sbmlsim_fitplots::build`].
+///
+/// # Errors
+///
+/// Gives the message of a request which is not read, of a plot which is not known and of an
+/// input the builder refuses.
+pub fn fit_plot(request: &str) -> Result<String, String> {
+    let request: FitPlotRequest = serde_json::from_str(request).map_err(|e| e.to_string())?;
+    sbmlsim_fitplots::build(&request.plot, &request.input.to_string()).map_err(|e| e.to_string())
 }
 
 /// The layout of a buffer of the interface: bytes, without an alignment.
@@ -288,6 +315,18 @@ pub unsafe extern "C" fn pick(
 pub unsafe extern "C" fn colors(pointer: *const u8, len: usize, out: *mut usize) -> u32 {
     // SAFETY: the caller gives the buffers documented on `render`
     unsafe { answer(spec_of(pointer, len).and_then(polygon_colors), out) }
+}
+
+/// Gives the JSON of the spec of a plot of a fit for the request of the buffer (see
+/// [`fit_plot`]), as [`render`] gives its SVG.
+///
+/// # Safety
+///
+/// The buffers satisfy the requirements of [`render`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fitplot(pointer: *const u8, len: usize, out: *mut usize) -> u32 {
+    // SAFETY: the caller gives the buffers documented on `render`
+    unsafe { answer(spec_of(pointer, len).and_then(fit_plot), out) }
 }
 
 /// A figure which is prepared: its spec read and its layout planned.

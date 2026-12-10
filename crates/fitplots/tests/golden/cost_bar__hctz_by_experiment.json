@@ -1,0 +1,179 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 3,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.12
+  },
+  "height": 310.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 2,
+      "elements": [
+        {
+          "axis": "y",
+          "height": [
+            4.0412345790385905e-7,
+            0.00038585042422509144
+          ],
+          "horizontal": true,
+          "id": "cost",
+          "kind": "bar",
+          "style": {
+            "color": "#1f77b4",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.8
+          },
+          "width": 0.7,
+          "x": [
+            0.0,
+            1.0
+          ]
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "baseline": "center",
+          "id": "share_0",
+          "kind": "text",
+          "size": 10.0,
+          "style": {
+            "color": "#000000",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "4.04e-07 (0%)",
+          "x": 5.051543223798238e-7,
+          "y": 0.0
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "baseline": "center",
+          "id": "share_1",
+          "kind": "text",
+          "size": 10.0,
+          "style": {
+            "color": "#000000",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "0.000386 (100%)",
+          "x": 0.0004823130302813643,
+          "y": 1.0
+        }
+      ],
+      "id": "costs",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "grid": true,
+        "label": "Cost Σ ((y - f(x)) / σ)²",
+        "label_visible": true,
+        "max": 0.006625001820432609,
+        "min": 1.3470781930128636e-7,
+        "reverse": false,
+        "scale": "log",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "Beermann1976_training__sim0",
+          "Beermann1976_training__sim1"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 2,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "height": [
+            5.0,
+            6.0
+          ],
+          "horizontal": true,
+          "id": "count",
+          "kind": "bar",
+          "style": {
+            "color": "#808080",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.8
+          },
+          "width": 0.7,
+          "x": [
+            0.0,
+            1.0
+          ]
+        }
+      ],
+      "id": "counts",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "grid": true,
+        "label": "Measurements",
+        "label_visible": true,
+        "max": 6.6000000000000005,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "Beermann1976_training__sim0",
+          "Beermann1976_training__sim1"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    }
+  ],
+  "title": "Cost per experiment",
+  "width": 756.40087890625
+}

@@ -152,6 +152,15 @@ figure.dispose(); // frees it in the module; a disposed figure throws when it is
 
 A column of a spec may be `{"f64": "<base64>"}`, the base64 of its doubles in little endian order, beside an array of numbers and `null`; the renderer reads both, and `columnValues(column)` (`import { columnValues } from "sbmlsim-core/plot"`) gives a `Float64Array` of either, a gap NaN.
 
+The module builds the figures of a fit too, the specs of the python package; see the [fit plots page](https://matthiaskoenig.github.io/sbmlsim-core/fitplots/):
+
+```js
+import { createFitPlots, loadPlot } from "sbmlsim-core/plot";
+
+const { waterfall, goodnessOfFit } = createFitPlots({ plot });
+const svg = plot.render(waterfall({ runs: fit.runs })); // or plot.fitPlot("waterfall", { runs })
+```
+
 A refused spec raises a `PlotError` (`path: what is wrong`) and the `Plot` stays usable. Any other failure (a panic, trap or exhausted memory) breaks that `Plot`: every later call throws, and `loadPlot` gives a new instance.
 
 ## A static app of interactive panels
