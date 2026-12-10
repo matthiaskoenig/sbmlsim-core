@@ -54,7 +54,7 @@ const FIT_EXPORTS = [
   "petab_fit_close",
 ];
 
-/** The most simulations of a problem one evaluation queues on a pool at once. */
+/** The most simulations of a problem on a pool at once, over all its evaluations. */
 const POOL_WINDOW = 256;
 
 /** A problem which `compiler.wasm` refuses to read, plan or compile, with its message. */
@@ -147,19 +147,28 @@ class Interface {
   }
 }
 
-/** Runs `work` over `items` with at most `window` of them at once, in order of the results. */
-async function windowed(items, window, work) {
-  const results = new Array(items.length);
-  let next = 0;
-  const lane = async () => {
-    while (next < items.length) {
-      const k = next;
-      next += 1;
-      results[k] = await work(items[k], k);
+/**
+ * A limit of the tasks which run at once, shared by every caller: the evaluations of the
+ * starts of a fit, which run side by side, together stay within the queue of a pool.
+ */
+class Limiter {
+  constructor(size) {
+    this.size = size;
+    this.running = 0;
+    this.waiting = [];
+  }
+
+  async run(task) {
+    if (this.running >= this.size) await new Promise((resolve) => this.waiting.push(resolve));
+    else this.running += 1;
+    try {
+      return await task();
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.running -= 1;
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(window, items.length) }, lane));
-  return results;
+  }
 }
 
 /** Whether an error of a simulation is a failure of the simulation, not of the host. */
@@ -357,7 +366,8 @@ class PetabProblem {
     const fits = [];
     try {
       for (const start of points) {
-        const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start) }));
+        // the number of the start: the start k of an evolution draws the population of run k
+        const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start), run: fits.length }));
         fits.push({ start, ...this.api.json("petab_fit_open", [this.handle], [input]) });
       }
     } catch (error) {
@@ -611,6 +621,8 @@ class PoolEngine {
     const id = nextPoolKey;
     nextPoolKey += 1;
     this.keys = compiled.map((_, k) => `petab-${id}-${k}`);
+    // the simulations which run or wait on the pool stay within the queue it takes
+    this.limiter = new Limiter(Math.max(1, Math.min(POOL_WINDOW, pool.maxQueuedJobs ?? POOL_WINDOW)));
   }
 
   async open() {
@@ -620,14 +632,18 @@ class PoolEngine {
   }
 
   async simulate(planned, signal) {
-    return windowed(planned, POOL_WINDOW, async ({ model, request }) => {
-      try {
-        return await this.pool.simulate(this.keys[model], request, { signal });
-      } catch (error) {
-        if (!isFailure(error)) throw error;
-        return { error: error.message, kind: error.kind };
-      }
-    });
+    return Promise.all(
+      planned.map(({ model, request }) =>
+        this.limiter.run(async () => {
+          try {
+            return await this.pool.simulate(this.keys[model], request, { signal });
+          } catch (error) {
+            if (!isFailure(error)) throw error;
+            return { error: error.message, kind: error.kind };
+          }
+        }),
+      ),
+    );
   }
 
   close() {
