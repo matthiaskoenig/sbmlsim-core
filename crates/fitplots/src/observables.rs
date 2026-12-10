@@ -136,7 +136,14 @@ pub fn observables(e: &Evaluation) -> Built {
                         yerr, error_width, ..
                     } = &mut data.kind
                 {
-                    *yerr = Some(Errors::Symmetric(of.iter().map(|q| q.sigma).collect()));
+                    // the sigma of a logarithmic noise is of the logarithm: its error bars
+                    // are a factor below and above the value
+                    *yerr = Some(if of.iter().any(|q| q.noise.logarithmic()) {
+                        let (low, high) = of.iter().map(|q| q.errors()).unzip();
+                        Errors::Sides { low, high }
+                    } else {
+                        Errors::Symmetric(of.iter().map(|q| q.sigma).collect())
+                    });
                     *error_width = Some(1.0);
                 }
                 if single {
@@ -152,7 +159,10 @@ pub fn observables(e: &Evaluation) -> Built {
             let span = extent(&values).map_or(0.0, |(lo, hi)| hi - lo);
             let widest_sigma = points
                 .of_group(k)
-                .map(|q| q.sigma)
+                .map(|q| {
+                    let (low, high) = q.errors();
+                    low.max(high)
+                })
                 .filter(|s| s.is_finite())
                 .fold(0.0, f64::max);
             if widest_sigma > span {

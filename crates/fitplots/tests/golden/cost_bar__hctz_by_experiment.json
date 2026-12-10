@@ -64,18 +64,18 @@
             "opacity": 1.0
           },
           "text": "4.04e-07 (0%)",
-          "x": 5.051543223798238e-7,
+          "x": 4.631491618319249e-7,
           "y": 0.0
         },
         {
-          "anchor": "start",
+          "anchor": "end",
           "axis": "y",
           "baseline": "center",
           "id": "share_1",
           "kind": "text",
           "size": 10.0,
           "style": {
-            "color": "#000000",
+            "color": "#ffffff",
             "marker": {
               "edge_width": 1.0,
               "size": 6.0,
@@ -84,7 +84,7 @@
             "opacity": 1.0
           },
           "text": "0.000386 (100%)",
-          "x": 0.0004823130302813643,
+          "x": 0.0003366760009987922,
           "y": 1.0
         }
       ],
@@ -96,7 +96,7 @@
         "grid": true,
         "label": "Cost Σ ((y - f(x)) / σ)²",
         "label_visible": true,
-        "max": 0.006625001820432609,
+        "max": 0.0005787756363376372,
         "min": 1.3470781930128636e-7,
         "reverse": false,
         "scale": "log",

@@ -50,14 +50,14 @@
           ]
         },
         {
-          "anchor": "start",
+          "anchor": "end",
           "axis": "y",
           "baseline": "center",
           "id": "share_0",
           "kind": "text",
           "size": 10.0,
           "style": {
-            "color": "#000000",
+            "color": "#ffffff",
             "marker": {
               "edge_width": 1.0,
               "size": 6.0,
@@ -66,18 +66,18 @@
             "opacity": 1.0
           },
           "text": "16 (33%)",
-          "x": 16.317182374170155,
+          "x": 15.723720008508808,
           "y": 0.0
         },
         {
-          "anchor": "start",
+          "anchor": "end",
           "axis": "y",
           "baseline": "center",
           "id": "share_1",
           "kind": "text",
           "size": 10.0,
           "style": {
-            "color": "#000000",
+            "color": "#ffffff",
             "marker": {
               "edge_width": 1.0,
               "size": 6.0,
@@ -86,18 +86,18 @@
             "opacity": 1.0
           },
           "text": "16 (33%)",
-          "x": 16.318304380929288,
+          "x": 15.72484201526794,
           "y": 1.0
         },
         {
-          "anchor": "start",
+          "anchor": "end",
           "axis": "y",
           "baseline": "center",
           "id": "share_2",
           "kind": "text",
           "size": 10.0,
           "style": {
-            "color": "#000000",
+            "color": "#ffffff",
             "marker": {
               "edge_width": 1.0,
               "size": 6.0,
@@ -106,7 +106,7 @@
             "opacity": 1.0
           },
           "text": "16 (33%)",
-          "x": 16.318698639573295,
+          "x": 15.725236273911948,
           "y": 2.0
         }
       ],
@@ -118,7 +118,7 @@
         "grid": true,
         "label": "Cost Σ ((y - f(x)) / σ)²",
         "label_visible": true,
-        "max": 18.7945388642632,
+        "max": 16.79866036426663,
         "min": 0.0,
         "reverse": false,
         "scale": "linear",

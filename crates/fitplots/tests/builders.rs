@@ -519,8 +519,15 @@ fn the_shares_of_the_cost_bars_fit_into_their_panel() {
         let plot = &geometry.plots[0];
         let s: Value = serde_json::from_str(&text).unwrap();
         for t in elements(&s, 0).iter().filter(|e| e["kind"] == "text") {
-            let start = pixel(t["x"].as_f64().unwrap(), &plot.x, &plot.rect);
+            let at = pixel(t["x"].as_f64().unwrap(), &plot.x, &plot.rect);
             let width = sbmlsim_plot::text_width(t["text"].as_str().unwrap(), 10.0);
+            // a share inside its bar ends at its right end and starts inside the panel
+            let start = if t["anchor"] == "end" { at - width } else { at };
+            assert!(
+                start >= plot.rect.x,
+                "{} starts left of the panel",
+                t["text"]
+            );
             assert!(
                 start + width <= plot.rect.x + plot.rect.width,
                 "{} ends at {} beyond the panel at {}",
@@ -705,4 +712,199 @@ fn the_axis_of_sensitivity_holds_every_error_bar() {
     let x = &s["plots"][0]["x"];
     assert!(x["min"].as_f64().unwrap() <= -0.3, "{x}");
     assert!(x["max"].as_f64().unwrap() >= 1.3, "{x}");
+}
+
+/// The traces show every decade of their costs: a fit from a far start spans more than the six
+/// decades a log axis shows by default.
+#[test]
+fn traces_show_every_decade_of_their_costs() {
+    let far = json!([
+        {"objective": 12.0, "status": "SolverConverged", "trace": [1e14, 1e9, 1e4, 15.0]},
+        {"objective": 14.0, "status": "SolverConverged", "trace": [300.0, 20.0, 17.0]},
+    ]);
+    let s = spec("traces", json!({ "runs": far }));
+    assert_eq!(s["plots"][0]["y"]["scale"], "log");
+    // from 15 to 1e14: ceil(log10(1e14 / 15)) + 1
+    assert_eq!(s["plots"][0]["y"]["max_decades"], 14.0);
+    // a linear axis has no decades
+    let negative = json!([{"objective": -3.0, "status": "SolverConverged", "trace": [5.0, -3.0]}]);
+    assert!(
+        spec("traces", json!({ "runs": negative }))["plots"][0]["y"]
+            .get("max_decades")
+            .is_none()
+    );
+}
+
+/// The measurements of Perelson 1996, whose noise is log-normal, with a prediction off by a
+/// factor at every one and the sigma of the logarithm of a measurement.
+fn lognormal(factor: f64, sigma: f64) -> (Vec<Value>, Vec<f64>, Vec<f64>) {
+    let measured = [
+        1.029e6, 1.071e6, 1.074e6, 1.127e6, 1.172e6, 1.217e6, 1.252e6, 1.257e6, 1.348e6, 1.551e6,
+        1.586e6, 1.627e6, 1.705e6, 1.772e6, 1.866e6, 1.876e6,
+    ];
+    let rows = measured
+        .iter()
+        .enumerate()
+        .map(|(k, m)| json!({"observableId": "V", "experimentId": "e", "time": k as f64, "measurement": m}))
+        .collect();
+    let simulated = measured.iter().map(|m| m * factor).collect();
+    (rows, simulated, vec![sigma; measured.len()])
+}
+
+/// The weighted residuals of a log-normal noise are the ones of the logarithms, as PEtab takes
+/// them: `(ln y - ln f(x)) / sigma`, from the table of the observables or from every row.
+#[test]
+fn residuals_of_a_log_normal_noise_are_the_ones_of_the_logarithms() {
+    let (rows, simulated, sigma) = lognormal(1.5, 0.5);
+    let observables = json!([{"observableId": "V", "noiseDistribution": "log-normal"}]);
+    let input = json!({"measurements": rows, "simulated": simulated, "sigma": sigma, "observables": observables});
+    let s = spec("residual_boxplot", input.clone());
+    let expected = (1.0_f64 / 1.5).ln() / 0.5;
+    for r in numbers(&of_group(&s, 0, "points_0")[0]["y"]) {
+        assert!((r - expected).abs() < 1e-12, "{r} is no {expected}");
+    }
+    assert_eq!(
+        s["plots"][0]["y"]["label"],
+        "Weighted residual (ln y - ln f(x)) / σ"
+    );
+    let cost = spec("cost_bar", input);
+    let height = numbers(&of_group(&cost, 0, "cost")[0]["height"])[0];
+    assert!(
+        (height - 16.0 * expected * expected).abs() < 1e-9,
+        "{height}"
+    );
+    assert_eq!(
+        cost["plots"][0]["x"]["label"],
+        "Cost Σ ((ln y - ln f(x)) / σ)²"
+    );
+
+    // the distribution of a row of the measurements, a normal noise the same as none
+    let per_row: Vec<Value> = lognormal(1.5, 0.5)
+        .0
+        .into_iter()
+        .map(|mut row| {
+            row["noiseDistribution"] = json!("log-normal");
+            row
+        })
+        .collect();
+    let same = spec(
+        "residual_boxplot",
+        json!({"measurements": per_row, "simulated": simulated, "sigma": sigma}),
+    );
+    assert_eq!(same["plots"][0]["elements"], s["plots"][0]["elements"]);
+    let normal = json!([{"observableId": "V", "noiseDistribution": "normal"}]);
+    let plain = spec(
+        "residual_boxplot",
+        json!({"measurements": rows_of(&per_row, ""), "simulated": simulated, "sigma": sigma, "observables": normal}),
+    );
+    assert_eq!(
+        plain["plots"][0]["y"]["label"],
+        "Weighted residual (y - f(x)) / σ"
+    );
+}
+
+/// The rows with another distribution of their noise.
+fn rows_of(rows: &[Value], noise: &str) -> Vec<Value> {
+    rows.iter()
+        .map(|row| {
+            let mut row = row.clone();
+            row["noiseDistribution"] = json!(noise);
+            row
+        })
+        .collect()
+}
+
+/// A measurement or a prediction which is not positive has no logarithm: its residual is none,
+/// and an unknown distribution is refused by its name.
+#[test]
+fn a_log_normal_noise_of_values_which_are_not_positive_and_an_unknown_one() {
+    let (mut rows, mut simulated, sigma) = lognormal(1.5, 0.5);
+    rows[0]["measurement"] = json!(0.0);
+    simulated[1] = -2.0;
+    let observables = json!([{"observableId": "V", "noiseDistribution": "log-laplace"}]);
+    let s = spec(
+        "residual_boxplot",
+        json!({"measurements": rows, "simulated": simulated, "sigma": sigma, "observables": observables}),
+    );
+    assert_eq!(numbers(&of_group(&s, 0, "points_0")[0]["y"]).len(), 14);
+    let unknown = json!([{"observableId": "V", "noiseDistribution": "log10-normal"}]);
+    let error = sbmlsim_fitplots::build(
+        "cost_bar",
+        &json!({"measurements": rows, "simulated": simulated, "observables": unknown}).to_string(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("log10-normal"), "{error}");
+}
+
+/// The data of a log-normal noise have the error bars of its sigma on the logarithm, from
+/// `y e^-σ` to `y e^σ`.
+#[test]
+fn error_bars_of_a_log_normal_noise_are_multiplicative() {
+    let (rows, simulated, sigma) = lognormal(1.1, 0.1);
+    let observables = json!([{"observableId": "V", "noiseDistribution": "log-normal"}]);
+    let s = spec(
+        "observables",
+        json!({"measurements": rows, "simulated": simulated, "sigma": sigma, "observables": observables}),
+    );
+    let data = &of_group(&s, 0, "data")[0];
+    let low = numbers(&data["yerr"]["low"]);
+    let high = numbers(&data["yerr"]["high"]);
+    let y = 1.029e6;
+    assert!(
+        (low[0] - y * (1.0 - (-0.1_f64).exp())).abs() < 1e-6,
+        "{}",
+        low[0]
+    );
+    assert!(
+        (high[0] - y * (0.1_f64.exp() - 1.0)).abs() < 1e-6,
+        "{}",
+        high[0]
+    );
+}
+
+/// Residuals equal to within rounding give box statistics in their order: the whiskers end at
+/// the box at least, as matplotlib's `boxplot_stats` gives them.
+#[test]
+fn box_statistics_of_residuals_equal_to_within_rounding_are_ordered() {
+    let a = -0.095_310_179_804_325_66;
+    let b = -0.095_310_179_804_323_88;
+    let mut residuals = vec![a; 12];
+    residuals.extend([b; 4]);
+    let rows: Vec<Value> = (0..16)
+        .map(|k| json!({"observableId": "V", "time": k as f64, "measurement": 0.0}))
+        .collect();
+    let simulated: Vec<f64> = residuals.iter().map(|r| -r).collect();
+    let s = spec(
+        "residual_boxplot",
+        json!({"measurements": rows, "simulated": simulated}),
+    );
+    let stats = &of_group(&s, 0, "box_0")[0]["stats"][0];
+    let order: Vec<f64> = ["low_whisker", "q1", "median", "q3", "high_whisker"]
+        .iter()
+        .map(|k| stats[k].as_f64().unwrap())
+        .collect();
+    assert!(order.windows(2).all(|w| w[0] <= w[1]), "{order:?}");
+}
+
+/// The share of a bar which reaches the end of the axis is inside the bar, so a narrower
+/// figure than the builder's does not cut it off; a short bar has it at its right.
+#[test]
+fn the_share_of_a_long_bar_is_inside_it() {
+    let rows = json!([
+        {"observableId": "long", "time": 0.0, "measurement": 0.0},
+        {"observableId": "short", "time": 0.0, "measurement": 0.0},
+    ]);
+    let s = spec(
+        "cost_bar",
+        json!({"measurements": rows, "simulated": [10.0, 1.0]}),
+    );
+    let share = |k: usize| of_group(&s, 0, &format!("share_{k}"))[0].clone();
+    let long = share(0);
+    assert_eq!(long["anchor"], "end");
+    assert_eq!(long["style"]["color"], "#ffffff");
+    assert!(long["x"].as_f64().unwrap() < 100.0);
+    let short = share(1);
+    assert_eq!(short["anchor"], "start");
+    assert!(short["x"].as_f64().unwrap() > 1.0);
 }

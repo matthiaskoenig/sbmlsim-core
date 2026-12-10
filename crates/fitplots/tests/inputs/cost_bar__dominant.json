@@ -1,0 +1,104 @@
+{
+ "measurements": [
+  {
+   "observableId": "A_total",
+   "experimentId": "e",
+   "time": 0,
+   "measurement": 5
+  },
+  {
+   "observableId": "A_total",
+   "experimentId": "e",
+   "time": 10,
+   "measurement": 6
+  },
+  {
+   "observableId": "A_total",
+   "experimentId": "e",
+   "time": 20,
+   "measurement": 7
+  },
+  {
+   "observableId": "A_total",
+   "experimentId": "e",
+   "time": 30,
+   "measurement": 8
+  },
+  {
+   "observableId": "B_phosphorylated",
+   "experimentId": "e",
+   "time": 0,
+   "measurement": 5
+  },
+  {
+   "observableId": "B_phosphorylated",
+   "experimentId": "e",
+   "time": 10,
+   "measurement": 6
+  },
+  {
+   "observableId": "B_phosphorylated",
+   "experimentId": "e",
+   "time": 20,
+   "measurement": 7
+  },
+  {
+   "observableId": "B_phosphorylated",
+   "experimentId": "e",
+   "time": 30,
+   "measurement": 8
+  },
+  {
+   "observableId": "C_free",
+   "experimentId": "e",
+   "time": 0,
+   "measurement": 5
+  },
+  {
+   "observableId": "C_free",
+   "experimentId": "e",
+   "time": 10,
+   "measurement": 6
+  },
+  {
+   "observableId": "C_free",
+   "experimentId": "e",
+   "time": 20,
+   "measurement": 7
+  },
+  {
+   "observableId": "C_free",
+   "experimentId": "e",
+   "time": 30,
+   "measurement": 8
+  }
+ ],
+ "simulated": [
+  -4,
+  15,
+  -2,
+  17,
+  3.8,
+  7.2,
+  5.8,
+  9.2,
+  4.2,
+  6.8,
+  6.2,
+  8.8
+ ],
+ "sigma": [
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1
+ ]
+}

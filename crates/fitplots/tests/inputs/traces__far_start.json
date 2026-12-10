@@ -1,0 +1,40 @@
+{
+ "runs": [
+  {
+   "objective": 12,
+   "status": "SolverConverged",
+   "iterations": 6,
+   "trace": [
+    100000000000000,
+    300000000000,
+    1000000000,
+    2000000,
+    10000,
+    40,
+    15
+   ]
+  },
+  {
+   "objective": 14,
+   "status": "SolverConverged",
+   "iterations": 3,
+   "trace": [
+    300,
+    20,
+    17,
+    14
+   ]
+  },
+  {
+   "objective": 13,
+   "status": "MaxIterations",
+   "iterations": 4,
+   "trace": [
+    500000000,
+    100000,
+    90,
+    13
+   ]
+  }
+ ]
+}

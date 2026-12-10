@@ -1,0 +1,102 @@
+{
+ "measurements": [
+  {
+   "observableId": "V",
+   "time": 0,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 1,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 2,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 3,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 4,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 5,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 6,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 7,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 8,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 9,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 10,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 11,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 12,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 13,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 14,
+   "measurement": 0
+  },
+  {
+   "observableId": "V",
+   "time": 15,
+   "measurement": 0
+  }
+ ],
+ "simulated": [
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432566,
+  0.09531017980432388,
+  0.09531017980432388,
+  0.09531017980432388,
+  0.09531017980432388
+ ]
+}

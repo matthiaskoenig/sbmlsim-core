@@ -17,6 +17,8 @@ pub const CATEGORY_COLORS: [&str; 9] = [
 
 /// Black, the colour of the data, the identity and the agreement of a single fit.
 pub const BLACK: &str = "#000000";
+/// White, of a text over a coloured bar.
+pub const WHITE: &str = "#ffffff";
 /// The grey of the bounds and of the minimal objective.
 pub const GREY: &str = "#808080";
 /// The light grey of the range of the bounds and of the other starts.

@@ -10,6 +10,9 @@ use crate::build::{
 };
 use crate::input::{Fit, Outcome};
 
+/// The decades a log axis shows below its largest value when it sets none.
+const DEFAULT_DECADES: f64 = 6.0;
+
 /// The size of the figure of the starts, square as in the fit report.
 const SIZE: f64 = 400.0;
 
@@ -173,6 +176,15 @@ pub fn traces(fit: &Fit) -> Built {
     y.grid = true;
     if log {
         y.scale = AxisScale::Log;
+        // a fit from a far start falls by more decades than the six a log axis shows by
+        // default, which would cut off its first iterations
+        let costs = positive(traces.iter().flat_map(|(_, t)| t.iter().copied()));
+        if let Some((lo, hi)) = extent(&costs) {
+            let decades = libm::ceil(libm::log10(hi / lo)) + 1.0;
+            if decades > DEFAULT_DECADES {
+                y.max_decades = Some(decades);
+            }
+        }
     }
     let mut p = plot("traces", 0, 0, x, y);
     p.legend = false;

@@ -7,9 +7,9 @@ use sbmlsim_plot::{
 
 use crate::Built;
 use crate::build::{
-    BLACK, BLUE, GREY, NOTE_COLOR, axis, below, category_axis, curve, edged_marker_style, element,
-    extent, figure, format_g, label_rotation, line_style, padded, plot, quantile, rule, text,
-    title_of,
+    BLACK, BLUE, GREY, NOTE_COLOR, WHITE, axis, below, category_axis, curve, edged_marker_style,
+    element, extent, figure, format_g, label_rotation, line_style, padded, plot, quantile, rule,
+    text, title_of,
 };
 use crate::input::{Evaluation, Group};
 use crate::points::Points;
@@ -44,8 +44,13 @@ fn box_stats(values: &[f64]) -> BoxStats {
         .copied()
         .filter(|v| *v >= q1 - reach && *v <= q3 + reach)
         .collect();
-    let low_whisker = inside.first().copied().unwrap_or(q1);
-    let high_whisker = inside.last().copied().unwrap_or(q3);
+    // values equal to within rounding interpolate to quartiles a rounding apart from the values
+    // themselves, so the statistics are put in their order, as matplotlib's `boxplot_stats`
+    // ends a whisker at the box at least
+    let median = median.max(q1);
+    let q3 = q3.max(median);
+    let low_whisker = inside.first().copied().unwrap_or(q1).min(q1);
+    let high_whisker = inside.last().copied().unwrap_or(q3).max(q3);
     BoxStats {
         low_whisker,
         q1,
@@ -74,8 +79,9 @@ fn group_label(by: Group) -> &'static str {
 /// The residuals per observable (or experiment) as box plots with their points.
 ///
 /// The residual of PEtab, `(y - f(x)) / sigma` (`y - f(x)` without the sigmas), signed, so a
-/// box off zero is a bias of the fit; the dotted lines at ±2 are two standard deviations of the
-/// noise. A group without a finite residual (its simulations failed) is marked `n/a`.
+/// box off zero is a bias of the fit; of the natural logarithms `ln y - ln f(x)` for a
+/// log-normal or log-laplace noise, as PEtab takes it. The dotted lines at ±2 are two standard
+/// deviations of the noise. A group without a finite residual (its simulations failed) is marked `n/a`.
 pub fn residual_boxplot(e: &Evaluation) -> Built {
     let points = Points::of(e)?;
     let groups = &points.groups;
@@ -86,11 +92,7 @@ pub fn residual_boxplot(e: &Evaluation) -> Built {
     let rotation = label_rotation(groups, room, 60.0 + room / 2.0);
     let title = title_of(&e.title, "Residuals");
     let height = 330.0 + below(groups, rotation) + if title.is_some() { 30.0 } else { 0.0 };
-    let label = if points.weighted {
-        "Weighted residual (y - f(x)) / σ"
-    } else {
-        "Residual y - f(x)"
-    };
+    let label = points.residual_label(false);
     let mut x = category_axis(Some(group_label(points.by)), groups.clone());
     x.tick_rotation = rotation;
     if n == 0 {
@@ -219,11 +221,7 @@ pub fn cost_bar(e: &Evaluation) -> Built {
     f.title = title;
     f.grid.wspace = 0.12;
 
-    let label = if points.weighted {
-        "Cost Σ ((y - f(x)) / σ)²"
-    } else {
-        "Cost Σ (y - f(x))²"
-    };
+    let label = points.residual_label(true);
     let mut cost_axis = axis(Some(label));
     cost_axis.grid = true;
     let high = extent(&finite).map_or(1.0, |(_, hi)| hi.max(f64::MIN_POSITIVE));
@@ -316,16 +314,70 @@ pub fn cost_bar(e: &Evaluation) -> Built {
         .push(bars("count", positions, counts, GREY));
     f.plots.push(costs_plot);
     f.plots.push(counts_plot);
-    // the upper end of the axis of the costs where every share ends inside the panel, from the
-    // width of the panel as the renderer lays it out; twice, as the end changes the ticks
-    for _ in 0..2 {
+    // a share fits inside its bar where the bar is long enough, the longest one at least, so
+    // no share ends at the end of the axis; the upper end of the axis is then where every
+    // other share ends inside the panel, from the width of the panel as the renderer lays it
+    // out; again, as the end changes the ticks and the lengths of the bars
+    for _ in 0..3 {
+        place_shares(&mut f, &shown);
         widen_for_texts(&mut f);
     }
+    place_shares(&mut f, &shown);
     Ok(f)
 }
 
-/// Raises the upper end of the x axis of the first plot so that each of its texts ends 6 pixels
-/// inside the panel, at the width of the panel the renderer gives it.
+/// The gap in pixels between a share and the end of its bar.
+const SHARE_GAP: f64 = 6.0;
+
+/// Puts the share of every bar of the first plot inside its bar, at its end in white, where it
+/// fits there at the width of the panel the renderer gives it, and right of the bar where not.
+fn place_shares(f: &mut sbmlsim_plot::Figure, costs: &[f64]) {
+    let geometry = sbmlsim_plot::geometry(f);
+    let width = geometry.plots[0].rect.width;
+    let plot = &mut f.plots[0];
+    let log = plot.x.scale == AxisScale::Log;
+    let (Some(min), Some(max)) = (plot.x.min, plot.x.max) else {
+        return;
+    };
+    let t = |v: f64| if log { libm::log10(v) } else { v };
+    let back = |v: f64| if log { libm::pow(10.0, v) } else { v };
+    let per_pixel = (t(max) - t(min)) / width;
+    for (k, cost) in costs.iter().enumerate() {
+        if !cost.is_finite() {
+            continue;
+        }
+        let Some(e) = plot
+            .elements
+            .iter_mut()
+            .find(|e| e.id == format!("share_{k}"))
+        else {
+            continue;
+        };
+        let ElementKind::Text {
+            x: Some(x),
+            text,
+            size,
+            anchor,
+            ..
+        } = &mut e.kind
+        else {
+            continue;
+        };
+        let length = (t(*cost) - t(min)) / per_pixel;
+        let needed = sbmlsim_plot::text_width(text, size.unwrap_or(10.0)) + 2.0 * SHARE_GAP;
+        let (at, side, color) = if length >= needed {
+            (back(t(*cost) - SHARE_GAP * per_pixel), Anchor::End, WHITE)
+        } else {
+            (back(t(*cost) + SHARE_GAP * per_pixel), Anchor::Start, BLACK)
+        };
+        *x = at;
+        *anchor = side;
+        e.style.color = Some(color.to_owned());
+    }
+}
+
+/// Raises the upper end of the x axis of the first plot so that each of its texts right of a
+/// point ends 6 pixels inside the panel, at the width of the panel the renderer gives it.
 fn widen_for_texts(f: &mut sbmlsim_plot::Figure) {
     let geometry = sbmlsim_plot::geometry(f);
     let width = geometry.plots[0].rect.width;
@@ -340,10 +392,11 @@ fn widen_for_texts(f: &mut sbmlsim_plot::Figure) {
             x: Some(x),
             text,
             size,
+            anchor: Anchor::Start,
             ..
         } = &e.kind
         {
-            let share = (sbmlsim_plot::text_width(text, size.unwrap_or(10.0)) + 6.0) / width;
+            let share = (sbmlsim_plot::text_width(text, size.unwrap_or(10.0)) + SHARE_GAP) / width;
             if share >= 0.9 {
                 continue;
             }
