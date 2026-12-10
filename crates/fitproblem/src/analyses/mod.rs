@@ -158,6 +158,38 @@ pub struct ParameterSet {
 }
 
 impl ParameterSet {
+    /// The parameter set `sid` of the values of the parameters of a document in their units,
+    /// in the order of the parameters.
+    ///
+    /// # Errors
+    ///
+    /// Values of another number than the parameters.
+    pub fn of_values(
+        document: &FitProblem,
+        sid: &str,
+        values: &[f64],
+    ) -> Result<ParameterSet, FitProblemError> {
+        if values.len() != document.parameters.len() {
+            return Err(FitProblemError::analysis(format!(
+                "'{}': a parameter vector of {} values of the {} parameters",
+                document.id,
+                values.len(),
+                document.parameters.len()
+            )));
+        }
+        Ok(ParameterSet {
+            sid: sid.to_string(),
+            values: Ordered(
+                document
+                    .parameters
+                    .iter()
+                    .zip(values)
+                    .map(|(p, &value)| (p.id.clone(), value))
+                    .collect(),
+            ),
+        })
+    }
+
     /// The parameter set `fit` of the values of the parameters of a fit of a document in the
     /// units of the model (the `value` of every parameter of the answer of the fit), in the
     /// units of the parameters: every value over the factor of its parameter into the unit of

@@ -246,7 +246,7 @@ pub(crate) fn add_observable(
 }
 
 /// Whether an id is an element of a model.
-fn is_element(document: &Document, id: &str) -> bool {
+pub(crate) fn is_element(document: &Document, id: &str) -> bool {
     let model = &document.model;
     model.parameters.iter().any(|p| p.id == id)
         || model.species.iter().any(|s| s.id == id)
