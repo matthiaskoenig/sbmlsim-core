@@ -2,7 +2,7 @@
 // which plot.wasm draws.
 
 import path from "node:path";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { loadPlot } from "../../../js/plot.mjs";
@@ -44,6 +44,15 @@ describe("progressSpec", () => {
     const y = progressSpec([[3e14, 1e9, 138.2]]).plots[0].y;
     expect(y.max_decades).toBeGreaterThanOrEqual(Math.log10(3e14 / 138.2));
     expect(progressSpec([[5, 5]]).plots[0].y.max_decades).toBeGreaterThanOrEqual(1);
+  });
+
+  it("is the spec of its golden file (UPDATE_GOLDEN=1 writes it)", () => {
+    const golden = path.join(import.meta.dirname, "golden", "progress.json");
+    const spec = progressSpec([[3e14, 2e9, 4e4, 150.5, 138.2], [7e6, Number.NaN, 900, 147.6], []], { best: 0 });
+    const text = `${JSON.stringify(spec, null, 2)}\n`;
+    if (process.env.UPDATE_GOLDEN) writeFileSync(golden, text);
+    expect(existsSync(golden)).toBe(true);
+    expect(text).toBe(readFileSync(golden, "utf8"));
   });
 
   it("draws a cost which is not positive on a linear axis", () => {
