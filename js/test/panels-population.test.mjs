@@ -1,4 +1,4 @@
-// The population panels of the panel endpoint (`panels.mjs`, since 0.65.0, `panelbundle/5`) on the
+// The population panels of the panel endpoint (`panels.mjs`, since 0.65.0, `panelbundle/6`) on the
 // bundle of sbmlsim's population toy (`fixtures/population-bundle`): the demo `risk` (16 patients
 // whose liver volume and blood flow are drawn by their age, the liver volume measured when a reader
 // gives it, over a scan of the resection) and `redose` (8 patients and a second bolus at 5 min of
@@ -86,7 +86,7 @@ async function get(route, on = endpoint) {
 }
 
 /** The run of a population in the bundle. */
-const runOf = (population) => bundle.answers[""].populations[population].run;
+const runOf = (population) => bundle.answers[bundle.variant].populations[population].run;
 
 /** The index of the patient of a request of `simulation/1`, by the value of its first score. */
 function patientOf(population, request) {
@@ -190,7 +190,7 @@ function slopeFloor(tree, run, result) {
 }
 
 test("the contracts and the limit of the population panels", () => {
-  assert.equal(BUNDLE_CONTRACT, "panelbundle/5");
+  assert.equal(BUNDLE_CONTRACT, "panelbundle/6");
   assert.equal(POPULATION_CONTRACT, "populationpanel/1");
   assert.equal(POPULATION_RESULT_CONTRACT, "populationresult/1");
   assert.equal(MAX_POPULATION_SIMULATIONS, 4096);
@@ -202,7 +202,7 @@ test("the declaration of a population is the one of the bundle", async () => {
     const query = variant === "" ? "" : `?variant=${variant}`;
     const { status, body } = await get(`populations/risk${query}`);
     assert.equal(status, 200);
-    assert.deepStrictEqual(body, bundle.answers[variant].populations.risk.declaration);
+    assert.deepStrictEqual(body, bundle.answers[variant || bundle.variant].populations.risk.declaration);
     assert.equal(body.contract, POPULATION_CONTRACT);
   }
   const missing = await get("populations/nothing");
@@ -386,7 +386,7 @@ test("a declaration of another contract or over the limit of simulations is a br
   const errors = [];
   const other = changed(
     (copy) => {
-      copy.answers[""].populations.risk.declaration.contract = "populationpanel/0";
+      copy.answers[copy.variant].populations.risk.declaration.contract = "populationpanel/0";
     },
     { onError: (failure) => errors.push(failure) },
   );
@@ -398,7 +398,7 @@ test("a declaration of another contract or over the limit of simulations is a br
   assert.equal(errors.length, 2);
   const large = changed(
     (copy) => {
-      const { declaration } = copy.answers[""].populations.risk;
+      const { declaration } = copy.answers[copy.variant].populations.risk;
       declaration.population.n = 256;
       declaration.scan.values = Array.from({ length: 17 }, (_, k) => 0.1 + k / 40);
       declaration.scan.values[16] = 0.5;
@@ -410,7 +410,7 @@ test("a declaration of another contract or over the limit of simulations is a br
   assert.match(over.body.detail, /256 patients over 17 values of its scan, 4352 simulations, more than 4096/);
   const many = changed(
     (copy) => {
-      copy.answers[""].populations.risk.declaration.population.n = 2000;
+      copy.answers[copy.variant].populations.risk.declaration.population.n = 2000;
     },
     { onError: null },
   );
@@ -419,7 +419,7 @@ test("a declaration of another contract or over the limit of simulations is a br
   assert.match(patients.body.detail, /declares 2000 patients, not 1 to 256/);
   const drawn = changed(
     (copy) => {
-      copy.answers[""].populations.risk.run.scores.values.pop();
+      copy.answers[copy.variant].populations.risk.run.scores.values.pop();
     },
     { onError: null },
   );
@@ -430,7 +430,7 @@ test("a declaration of another contract or over the limit of simulations is a br
   // an optional knob without its flag, and a curve which is not in the units of the model
   const unflagged = changed(
     (copy) => {
-      copy.answers[""].populations.risk.run.known = {};
+      copy.answers[copy.variant].populations.risk.run.known = {};
     },
     { onError: null },
   );
@@ -439,7 +439,7 @@ test("a declaration of another contract or over the limit of simulations is a br
   assert.match(flag.body.detail, /has no flag of its optional knob liver_volume/);
   const converted = changed(
     (copy) => {
-      copy.answers[""].populations.risk.run.curves.C.factor = 1000;
+      copy.answers[copy.variant].populations.risk.run.curves.C.factor = 1000;
     },
     { onError: null },
   );
@@ -483,5 +483,5 @@ test("a bundle of panelbundle/4 is refused", async () => {
   );
   const { status, body } = await simulate("risk", { scan: 0.5 }, { on: old });
   assert.equal(status, 500);
-  assert.match(body.detail, /of the contract panelbundle\/4, not panelbundle\/5/);
+  assert.match(body.detail, /of the contract panelbundle\/4, not panelbundle\/6/);
 });

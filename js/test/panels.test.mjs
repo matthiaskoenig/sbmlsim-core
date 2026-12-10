@@ -65,6 +65,11 @@ function create(options = {}) {
   return created;
 }
 
+/** Loads the files of the bundle of the tests, its `bundle.json` the given content. */
+function bundleFetch(content) {
+  return async (url) => (String(url).endsWith("bundle.json") ? new Response(JSON.stringify(content)) : fileFetch(url));
+}
+
 /** The status and the parsed body of a request of an endpoint. */
 async function call(fetcher, route, init = {}) {
   const response = await fetcher(`${BASE}${route}`, init);
@@ -201,7 +206,7 @@ test("the limits of a request are the ones of sbmlsim.panel", () => {
 });
 
 test("the values of a knob are the ones of Knob.values of sbmlsim", () => {
-  const [dose, renal, speed] = bundle.answers[""].panels.amount.declaration.axes;
+  const [dose, renal, speed] = bundle.answers[bundle.variant].panels.amount.declaration.axes;
   assert.deepEqual(knobValues(renal, 4), [0, 50, 100, 150]);
   assert.deepEqual(knobValues(renal, 1), [0]);
   assert.deepEqual(knobValues(renal, 2), [0, 150]);
@@ -226,8 +231,11 @@ test("the canonical JSON has sorted keys and ASCII only, as the one of sbmlsim, 
 
 test("the app, the declarations and the data of the bundle", async () => {
   const answers = bundle.answers;
-  for (const query of ["", "?variant=default"]) {
-    const variant = query ? "default" : "";
+  // a request without a variant answers from the variant of the bundle
+  assert.equal(bundle.variant, "default");
+  assert.deepEqual(Object.keys(answers), ["default"]);
+  for (const query of ["", "?variant=default", "?variant="]) {
+    const variant = "default";
     const app = await call(endpoint, `/api/models/toy/app${query}`);
     assert.equal(app.status, 200);
     assert.deepEqual(app.body, answers[variant].app);
@@ -290,13 +298,21 @@ test("the errors of the routes", async () => {
   assert.equal((await call(later, "/api/models/toy/app")).status, 200);
   // a bundle of another contract
   const other = create({ fetch: async () => new Response(JSON.stringify({ contract: "panelbundle/1" })) });
-  assert.match((await call(other, "/api/models/toy/app")).body.detail, /of the contract panelbundle\/1, not panelbundle\/5/);
+  assert.match((await call(other, "/api/models/toy/app")).body.detail, /of the contract panelbundle\/1, not panelbundle\/6/);
+  // a bundle of `panelbundle/5`, which carries the answers of the default variant under "" as well
+  const five = structuredClone(bundle);
+  delete five.variant;
+  five.contract = "panelbundle/5";
+  five.answers = { "": five.answers.default, ...five.answers };
+  const refusedFive = await call(create({ fetch: bundleFetch(five) }), "/api/models/toy/app");
+  assert.equal(refusedFive.status, 500);
+  assert.match(refusedFive.body.detail, /of the contract panelbundle\/5, not panelbundle\/6/);
   // a declaration of a panel of another contract, e.g. `panel/1` without its bands
   const old = create({
     fetch: async (url) => {
       if (!String(url).endsWith("bundle.json")) return fileFetch(url);
       const data = structuredClone(bundle);
-      data.answers[""].panels.amount.declaration.contract = "panel/1";
+      data.answers[data.variant].panels.amount.declaration.contract = "panel/1";
       return new Response(JSON.stringify(data));
     },
   });
@@ -310,10 +326,31 @@ test("the errors of the routes", async () => {
   }
 });
 
+test("a bundle whose variant is missing or none of its answers is refused", async () => {
+  const broken = async (change, detail) => {
+    const data = structuredClone(bundle);
+    change(data);
+    const { status, body } = await call(create({ fetch: bundleFetch(data) }), "/api/models/toy/panels/amount");
+    assert.equal(status, 500);
+    assert.match(body.detail, detail);
+  };
+  await broken((data) => delete data.variant, /names no variant whose answers a request without a variant gets/);
+  await broken((data) => (data.variant = ""), /names no variant/);
+  await broken((data) => (data.variant = 3), /names no variant/);
+  await broken((data) => (data.variant = "female"), /the variant 'female' of the bundle has no answers; its variants are \['default'\]/);
+  await broken((data) => (data.variant = "constructor"), /the variant 'constructor' of the bundle has no answers/);
+  await broken((data) => (data.answers[""] = data.answers.default), /answers of the key "", which a request without a variant gets from its variant 'default'/);
+  await broken((data) => (data.answers = null), /the bundle has no answers/);
+  // a variant of the query which is a property of every object is no variant of the bundle
+  const { status, body } = await call(endpoint, "/api/models/toy/app?variant=constructor");
+  assert.equal(status, 422);
+  assert.match(body.detail, /no variant 'constructor'; its variants are \['default'\]/);
+});
+
 test("a simulation at the defaults has the bits of the main thread", async () => {
   const { status, body } = await simulate(endpoint, "amount");
   assert.equal(status, 200);
-  const run = bundle.answers[""].panels.amount.run;
+  const run = bundle.answers[bundle.variant].panels.amount.run;
   assert.equal(body.contract, "panel/2");
   assert.deepEqual(body.x, run.x);
   assert.deepEqual(body.dims, []);
@@ -632,7 +669,7 @@ test("a band of 64 draws over a grid runs more simulations than the queue of the
   assert.equal(counts.total, 19 + 19 * 64);
   assert.ok(counts.most <= 256, `${counts.most} simulations at once`);
   // the band of a point of the grid is the band of that point alone, bit for bit
-  const doses = knobValues(bundle.answers[""].panels.amount.declaration.axes[0], 19);
+  const doses = knobValues(bundle.answers[bundle.variant].panels.amount.declaration.axes[0], 19);
   for (const point of [0, 7, 18]) {
     const alone = await simulate(banded, "amount", { values: { dose: doses[point] }, draws: 64 });
     assert.equal(alone.body.uncertainty.curves.B.length, 64);
@@ -734,7 +771,7 @@ test("the draws of the uncertainty of a panel are run and answered as a band", a
   assert.deepEqual(bits(body.uncertainty.curves.B[1]), bits(second));
   // the band is the percentiles of that sample, time by time
   const band = body.uncertainty.band.B[0];
-  assert.equal(band.low.length, bundle.answers[""].panels.amount.run.x.length);
+  assert.equal(band.low.length, bundle.answers[bundle.variant].panels.amount.run.x.length);
   for (let t = 0; t < band.low.length; t += 1) {
     const sample = [first[t], second[t]];
     assert.equal(band.low[t], percentileOf(sample, 0.05));
@@ -751,7 +788,7 @@ test("a draw which does not integrate is left out of the band and counted", asyn
   assert.equal(body.uncertainty.curves.B.length, 4);
   assert.deepEqual(
     body.uncertainty.curves.B[3],
-    bundle.answers[""].panels.amount.run.x.map(() => null),
+    bundle.answers[bundle.variant].panels.amount.run.x.map(() => null),
   );
   // the band of the three which integrated, which the curve of the panel lies inside
   const band = body.uncertainty.band.B[0];

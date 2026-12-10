@@ -1,6 +1,6 @@
 // The routes of the panel service of sbmlsim (`python -m sbmlsim.serve`) answered inside a page:
 // `createPanelEndpoint` gives a function with the signature of `fetch` which answers the
-// requests of the panels of one model from a bundle (`panelbundle/5`, written by
+// requests of the panels of one model from a bundle (`panelbundle/6`, written by
 // `python -m sbmlsim.serve --export`) and runs their simulations on a pool of workers
 // (`pool.mjs`), so a panel app is a static page without a server.
 //
@@ -17,7 +17,7 @@
 // simulation which needs it.
 //
 // The routes (the part of the URL from `/api/` on; the model id is the one of the bundle, the
-// query `variant` a key of `answers` of the bundle, none the key ""):
+// query `variant` a key of `answers` of the bundle, none the `variant` of the bundle):
 //
 //   GET  /api/models/{model}/app[?variant=V]               answers[V].app, a 404 for none
 //   GET  /api/models/{model}/panels/{panel}[?variant=V]    answers[V].panels[panel].declaration
@@ -116,11 +116,17 @@
 // runs at most `MAX_DRAWS` simulations, which wait for the slots of the pool as the points of a
 // panel do and are dropped when the request aborts.
 //
-// The bundle is of the contract `panelbundle/5` since 0.65.0 (every answer carries `populations`,
-// the declarations of `populationpanel/1` with their recipes), which an endpoint of before refuses
-// as one of another contract, and an endpoint refuses a bundle of `panelbundle/4`, whose
-// population panels it would not see. `panelbundle/4` (0.64.0) gave a form its condition of the
-// knobs `when` and its constants every operation of the knobs (`evaluate`), and its declarations
+// The bundle is of the contract `panelbundle/6` since 0.78.0: its `variant` names the default
+// variant, whose answers a request without a variant gets, and `answers` carries them once, under
+// that variant, without the key "". A bundle of `panelbundle/5` carried them twice, under "" and
+// under the variant, since its reader looked the answers up by the query alone. An endpoint of
+// before refuses a `/6` bundle as one of another contract, and an endpoint refuses a bundle of
+// `/5`, which names no variant. A bundle without its `variant`, with a `variant` which is no key
+// of `answers` or with answers of the key "" is a bundle sbmlsim does not write, a 500.
+// `panelbundle/5` (0.65.0) gave every answer its `populations`, the declarations of
+// `populationpanel/1` with their recipes, which an endpoint of `panelbundle/4` would not see.
+// `panelbundle/4` (0.64.0) gave a form its condition of the knobs `when` and its constants every
+// operation of the knobs (`evaluate`), and its declarations
 // are of `panel/2`, which adds the reference bands of a panel; a `panelbundle/3` reader would run
 // the forms of one `piecewise` all at once. `panelbundle/3` (0.59.0) added the
 // `steady_state` and the `x_shift` of a run, both always. Since `panelbundle/2` (0.58.0) the curves of the runs of a live figure are its
@@ -195,7 +201,7 @@ export const CORE_VERSION = "0.77.0";
 export const ENGINE = `sbmlsim-core ${CORE_VERSION}`;
 
 /** The contract of a bundle this endpoint reads. */
-export const BUNDLE_CONTRACT = "panelbundle/5";
+export const BUNDLE_CONTRACT = "panelbundle/6";
 
 /** The contract of the declaration and of the simulation of a panel. */
 export const PANEL_CONTRACT = "panel/2";
@@ -1423,6 +1429,27 @@ function percentile(sample, share) {
 }
 
 /**
+ * Checks the variant of a bundle (since `panelbundle/6`, 0.78.0): the variant whose answers a
+ * request without a variant gets, a key of `answers`, which has no key "" of its own. Throws for
+ * a bundle sbmlsim does not write, a 500 of every request.
+ */
+function checkVariant(bundleData) {
+  const { answers, variant } = bundleData;
+  if (answers === null || typeof answers !== "object" || Array.isArray(answers)) {
+    throw new Error("the bundle has no answers");
+  }
+  if (typeof variant !== "string" || variant === "") {
+    throw new Error("the bundle names no variant whose answers a request without a variant gets");
+  }
+  if (!Object.hasOwn(answers, variant)) {
+    throw new Error(`the variant '${variant}' of the bundle has no answers; its variants are ${pyList(Object.keys(answers).sort())}`);
+  }
+  if (Object.hasOwn(answers, "")) {
+    throw new Error(`the bundle has answers of the key "", which a request without a variant gets from its variant '${variant}'`);
+  }
+}
+
+/**
  * Creates the endpoint of a bundle: a function `(url, init) => Promise<Response>` with the
  * signature of `fetch`, see the module comment. Options:
  *
@@ -1498,6 +1525,7 @@ export function createPanelEndpoint(options) {
         if (data?.contract !== BUNDLE_CONTRACT) {
           throw new Error(`the bundle is of the contract ${data?.contract}, not ${BUNDLE_CONTRACT}`);
         }
+        checkVariant(data);
         let pool = givenPool;
         if (!pool) {
           const [engine, mathlib] = await Promise.all([runtimeModule(runtime.engine), runtimeModule(runtime.mathlib)]);
@@ -1561,15 +1589,15 @@ export function createPanelEndpoint(options) {
     return model;
   };
 
-  /** The answers of the query `variant` of a request. */
+  /** The answers of the query `variant` of a request, the ones of the variant of the bundle without one. */
   const answersOf = (bundleData, model, variant) => {
     if (variant.length > MAX_ID) throw new HttpError(422, `The variant is no text of at most ${MAX_ID} characters.`);
-    const answers = bundleData.answers?.[variant];
-    if (!answers) {
-      const variants = Object.keys(bundleData.answers ?? {}).filter((name) => name !== "").sort();
+    const key = variant === "" ? bundleData.variant : variant;
+    if (!Object.hasOwn(bundleData.answers, key)) {
+      const variants = Object.keys(bundleData.answers).sort();
       throw new HttpError(422, `The model '${model}' has no variant '${variant}'; its variants are ${pyList(variants)}.`);
     }
-    return answers;
+    return bundleData.answers[key];
   };
 
   /** The answers of a panel of a query `variant`. */
