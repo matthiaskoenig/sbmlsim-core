@@ -194,6 +194,19 @@ class PetabProblem {
      * the problem has no file of is a table without columns and rows.
      */
     this.tables = tablesOf(summary.tables);
+    /**
+     * The settings the engine takes where the options give none: the `relativeTolerance` and
+     * the `absoluteTolerance` of the integrator (`null` for one per state), the `fitTolerance`
+     * of the gradient, the step and the cost of a fit and its `maxIterations` (`null` for a
+     * `compiler.wasm` without the feature fit).
+     */
+    const defaults = summary.defaults;
+    this.defaults = {
+      relativeTolerance: number(defaults.relative_tolerance),
+      absoluteTolerance: defaults.absolute_tolerance === null ? null : number(defaults.absolute_tolerance),
+      fitTolerance: number(defaults.fit_tolerance),
+      maxIterations: defaults.max_iterations ?? null,
+    };
     this.engine = engine;
     this.closed = false;
   }

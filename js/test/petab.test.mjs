@@ -125,6 +125,13 @@ test("a problem opens with its parameters, and evaluates as its analytic solutio
     assert.deepEqual(Array.from(problem.upper), [10, 10, 10]);
     assert.equal(problem.nSimulations, 1);
     assert.equal(problem.nMeasurements, 3);
+    // the settings the engine takes where the options give none
+    assert.deepEqual(problem.defaults, {
+      relativeTolerance: 1e-12,
+      absoluteTolerance: 1e-12,
+      fitTolerance: 1e-8,
+      maxIterations: 100,
+    });
 
     const x = [0.5, 0.4, 3];
     const evaluation = await problem.evaluate(x);
@@ -264,6 +271,13 @@ test("a problem gives its YAML and its tables as its files give them", async () 
       }
     }
     assert.equal(tables.measurements.rows.length, problem.nMeasurements);
+    // the integrator of PEtab without options, and the tolerances of a fit at its noise
+    assert.deepEqual(problem.defaults, {
+      relativeTolerance: 1e-8,
+      absoluteTolerance: 1e-12,
+      fitTolerance: 1e-8,
+      maxIterations: 100,
+    });
     // a kind of table the problem has no file of
     assert.deepEqual(tables.mappings, { columns: [], rows: [] });
   } finally {

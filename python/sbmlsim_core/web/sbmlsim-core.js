@@ -5107,6 +5107,13 @@ var sbmlsimCore = (() => {
       this.nSimulations = summary.simulations;
       this.nMeasurements = summary.measurements;
       this.tables = tablesOf(summary.tables);
+      const defaults = summary.defaults;
+      this.defaults = {
+        relativeTolerance: number(defaults.relative_tolerance),
+        absoluteTolerance: defaults.absolute_tolerance === null ? null : number(defaults.absolute_tolerance),
+        fitTolerance: number(defaults.fit_tolerance),
+        maxIterations: defaults.max_iterations ?? null
+      };
       this.engine = engine;
       this.closed = false;
     }

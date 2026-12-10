@@ -167,7 +167,11 @@ fn point(plan: &Plan, x: Option<Vec<f64>>) -> Result<Vec<f64>, String> {
 /// {...}}` and gives the JSON of its summary, whose `handle` the other calls take: its
 /// `models`, its estimated `parameters` with their `nominal` values and their `lower` and
 /// `upper` bounds (an infinite bound as the string of `number`), the numbers of its
-/// `simulations` and `measurements`, and its `tables` as its files give them: the `yaml` as
+/// `simulations` and `measurements`, the settings the engine takes where a call gives none
+/// (`defaults`: the `relative_tolerance` and the `absolute_tolerance` of the integrator, the
+/// latter `null` for one per state, the `fit_tolerance` of [`Plan::fit_tolerance`] and, with
+/// the feature `fit`, the `max_iterations` of a fit), and its `tables` as its files give them:
+/// the `yaml` as
 /// JSON and every table (`conditions`, `experiments`, `observables`, `measurements`,
 /// `parameters`, `mappings`) as `{"columns": [...], "rows": [[cell, ...], ...]}`.
 ///
@@ -217,6 +221,24 @@ pub fn open(request: &[u8]) -> Result<String, String> {
     let table =
         |table: &sbmlsim_petab::Table| json!({ "columns": table.header, "rows": table.rows });
     let read = &problem.tables;
+    let integrator = plan
+        .simulations
+        .first()
+        .map(|simulation| simulation.request.settings.clone())
+        .unwrap_or_default();
+    #[allow(unused_mut)]
+    let mut defaults = json!({
+        "relative_tolerance": number(integrator.relative_tolerance),
+        "absolute_tolerance": match integrator.absolute_tolerance {
+            Tolerance::Scalar(value) => number(value),
+            Tolerance::PerState(_) => Value::Null,
+        },
+        "fit_tolerance": number(plan.fit_tolerance()),
+    });
+    #[cfg(feature = "fit")]
+    {
+        defaults["max_iterations"] = Value::from(Settings::default().max_iterations);
+    }
     let estimated = plan.estimated();
     let numbers = |values: Vec<f64>| Value::Array(values.into_iter().map(number).collect());
     let mut summary = json!({
@@ -230,6 +252,7 @@ pub fn open(request: &[u8]) -> Result<String, String> {
         "upper": numbers(estimated.iter().map(|k| plan.parameters[*k].upper).collect()),
         "simulations": plan.simulations.len(),
         "measurements": plan.measurements.len(),
+        "defaults": defaults,
         "tables": {
             "yaml": read.yaml,
             "conditions": table(&read.conditions),
