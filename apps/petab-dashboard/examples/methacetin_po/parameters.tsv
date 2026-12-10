@@ -1,0 +1,4 @@
+parameterId	parameterName	lowerBound	upperBound	nominalValue	estimate	priorDistribution	priorParameters
+Ka_dis_metc13		0.5	60.0	12.066737220617437	true		
+LI__CYP1A2MET_k		0.01	10.0	0.6984990384754179	true		
+Kp_metc13		0.5	3.0	1.9034353016485555	true		

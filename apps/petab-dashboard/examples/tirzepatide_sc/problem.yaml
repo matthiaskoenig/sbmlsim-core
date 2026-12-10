@@ -1,0 +1,1345 @@
+format_version: 2.0.0
+parameter_files:
+- parameters.tsv
+model_files:
+  model:
+    location: tirzepatide_body_flat.xml
+    language: sbml
+measurement_files:
+- measurements.tsv
+condition_files:
+- conditions.tsv
+experiment_files:
+- experiments.tsv
+observable_files:
+- observables.tsv
+extensions:
+  sbmlsim:
+    version: 0.8.0
+    required: false
+    opid: PK_20261019_095941__4f772
+    settings:
+      residual: NORMALIZED
+      parameter_scale: LOG10
+      loss_function: LINEAR
+      weighting_curves:
+      - MAPPING
+      - POINTS
+      weighting_points: ERROR_WEIGHTING
+      relative_tolerance: 1.0e-06
+      absolute_tolerance:
+        amount: 1.0e-12
+        concentration: 1.0e-12
+        other: 1.0e-06
+        ids: {}
+        relative: null
+        scales: {}
+      initial_time_step: 0.0
+      data_at_change: before
+      objective: least_squares
+      count_weighting: smallest
+    parameters:
+      Ksc_tir:
+        unit: 1/min
+        start_value: 0.0014250176989114515
+      TIR2TM_k:
+        unit: l/min
+        start_value: 0.0006337010215867556
+      Kp_tir:
+        unit: dimensionless
+        start_value: 0.03554719140834634
+      Kp_tm:
+        unit: dimensionless
+        start_value: 0.1469003006190772
+      KI__TMEX_f:
+        unit: dimensionless
+        start_value: 0.012164448642719618
+      LI__TMBEX_k:
+        unit: 1/min
+        start_value: 0.0003844465082075737
+    observables:
+      fm_sc_tir_sad_0p25:
+        observable: fm_sc_tir_sad_0p25
+        experiment: Coskun2018
+        mapping: fm_sc_tir_sad_0p25
+        kind: training
+        collection: Coskun2018_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6666666666666666
+        weight_mapping: 6.0
+        model: model
+      fm_sc_tir_sad_0p5:
+        observable: fm_sc_tir_sad_0p5
+        experiment: Coskun2018
+        mapping: fm_sc_tir_sad_0p5
+        kind: training
+        collection: Coskun2018_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.3333333333333333
+        weight_mapping: 12.0
+        model: model
+      fm_sc_tir_sad_1:
+        observable: fm_sc_tir_sad_1
+        experiment: Coskun2018
+        mapping: fm_sc_tir_sad_1
+        kind: training
+        collection: Coskun2018_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.5
+        weight_mapping: 5.0
+        model: model
+      fm_sc_tir_sad_2p5:
+        observable: fm_sc_tir_sad_2p5
+        experiment: Coskun2018
+        mapping: fm_sc_tir_sad_2p5
+        kind: training
+        collection: Coskun2018_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6
+        weight_mapping: 6.0
+        model: model
+      fm_sc_tir_sad_5:
+        observable: fm_sc_tir_sad_5
+        experiment: Coskun2018
+        mapping: fm_sc_tir_sad_5
+        kind: training
+        collection: Coskun2018_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.5
+        weight_mapping: 5.0
+        model: model
+      fm_sc_tir_sad_8:
+        observable: fm_sc_tir_sad_8
+        experiment: Coskun2018
+        mapping: fm_sc_tir_sad_8
+        kind: training
+        collection: Coskun2018_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.7
+        weight_mapping: 7.0
+        model: model
+      fm_sc_tir_mad_0p5:
+        observable: fm_sc_tir_mad_0p5
+        experiment: Coskun2018
+        mapping: fm_sc_tir_mad_0p5
+        kind: training
+        collection: Coskun2018_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6666666666666666
+        weight_mapping: 4.0
+        model: model
+      fm_sc_tir_mad_1p5:
+        observable: fm_sc_tir_mad_1p5
+        experiment: Coskun2018
+        mapping: fm_sc_tir_mad_1p5
+        kind: training
+        collection: Coskun2018_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.8333333333333334
+        weight_mapping: 5.0
+        model: model
+      fm_sc_tir_mad_4p5:
+        observable: fm_sc_tir_mad_4p5
+        experiment: Coskun2018
+        mapping: fm_sc_tir_mad_4p5
+        kind: training
+        collection: Coskun2018_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.8571428571428571
+        weight_mapping: 6.0
+        model: model
+      fm_sc_tir_mad_10:
+        observable: fm_sc_tir_mad_10
+        experiment: Coskun2018
+        mapping: fm_sc_tir_mad_10
+        kind: training
+        collection: Coskun2018_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.5714285714285714
+        weight_mapping: 4.0
+        model: model
+      fm_sc_tir_cohort1_2p5:
+        observable: fm_sc_tir_cohort1_2p5
+        experiment: Feng2023
+        mapping: fm_sc_tir_cohort1_2p5
+        kind: training
+        collection: Feng2023_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.6666666666666667
+        weight_mapping: 10.0
+        model: model
+      fm_sc_tir_cohort1_5:
+        observable: fm_sc_tir_cohort1_5
+        experiment: Feng2023
+        mapping: fm_sc_tir_cohort1_5
+        kind: training
+        collection: Feng2023_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.5
+        weight_mapping: 9.0
+        model: model
+      fm_sc_tir_cohort1_10:
+        observable: fm_sc_tir_cohort1_10
+        experiment: Feng2023
+        mapping: fm_sc_tir_cohort1_10
+        kind: training
+        collection: Feng2023_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.125
+        weight_mapping: 9.0
+        model: model
+      fm_sc_tir_cohort2_2p5:
+        observable: fm_sc_tir_cohort2_2p5
+        experiment: Feng2023
+        mapping: fm_sc_tir_cohort2_2p5
+        kind: training
+        collection: Feng2023_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.6666666666666667
+        weight_mapping: 10.0
+        model: model
+      fm_sc_tir_cohort2_5:
+        observable: fm_sc_tir_cohort2_5
+        experiment: Feng2023
+        mapping: fm_sc_tir_cohort2_5
+        kind: training
+        collection: Feng2023_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.6666666666666667
+        weight_mapping: 10.0
+        model: model
+      fm_sc_tir_cohort2_15:
+        observable: fm_sc_tir_cohort2_15
+        experiment: Feng2023
+        mapping: fm_sc_tir_cohort2_15
+        kind: training
+        collection: Feng2023_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.25
+        weight_mapping: 10.0
+        model: model
+      fm_sc_tir_week1_5:
+        observable: fm_sc_tir_week1_5
+        experiment: Furihata2022
+        mapping: fm_sc_tir_week1_5
+        kind: training
+        collection: Furihata2022_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.8333333333333333
+        weight_mapping: 11.0
+        model: model
+      fm_sc_tir_week8_5:
+        observable: fm_sc_tir_week8_5
+        experiment: Furihata2022
+        mapping: fm_sc_tir_week8_5
+        kind: training
+        collection: Furihata2022_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.5714285714285714
+        weight_mapping: 11.0
+        model: model
+      fm_sc_tir_week1_10:
+        observable: fm_sc_tir_week1_10
+        experiment: Furihata2022
+        mapping: fm_sc_tir_week1_10
+        kind: training
+        collection: Furihata2022_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 2.0
+        weight_mapping: 12.0
+        model: model
+      fm_sc_tir_week8_10:
+        observable: fm_sc_tir_week8_10
+        experiment: Furihata2022
+        mapping: fm_sc_tir_week8_10
+        kind: training
+        collection: Furihata2022_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.5714285714285714
+        weight_mapping: 11.0
+        model: model
+      fm_sc_tir_week1_15:
+        observable: fm_sc_tir_week1_15
+        experiment: Furihata2022
+        mapping: fm_sc_tir_week1_15
+        kind: training
+        collection: Furihata2022_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 2.6666666666666665
+        weight_mapping: 16.0
+        model: model
+      fm_sc_tir_week8_15:
+        observable: fm_sc_tir_week8_15
+        experiment: Furihata2022
+        mapping: fm_sc_tir_week8_15
+        kind: training
+        collection: Furihata2022_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.7142857142857142
+        weight_mapping: 12.0
+        model: model
+      fm_sc_tir_plasma_tmtot:
+        observable: fm_sc_tir_plasma_tmtot
+        experiment: Martin2024
+        mapping: fm_sc_tir_plasma_tmtot
+        kind: training
+        collection: Martin2024_training
+        xid_observable: time
+        yid_observable: '[Cve_tmtot]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.42857142857142855
+        weight_mapping: 6.0
+        model: model
+      fm_sc_tir_urine_tm:
+        observable: fm_sc_tir_urine_tm
+        experiment: Martin2024
+        mapping: fm_sc_tir_urine_tm
+        kind: training
+        collection: Martin2024_training
+        xid_observable: time
+        yid_observable: Aurine_tm
+        x_unit: min
+        y_unit: mmol
+        error_type: SD
+        weight_curve: 0.16666666666666666
+        weight_mapping: 6.0
+        model: model
+      fm_sc_tir_feces_tm:
+        observable: fm_sc_tir_feces_tm
+        experiment: Martin2024
+        mapping: fm_sc_tir_feces_tm
+        kind: training
+        collection: Martin2024_training
+        xid_observable: time
+        yid_observable: Afeces_tm
+        x_unit: min
+        y_unit: mmol
+        error_type: SD
+        weight_curve: 0.17142857142857143
+        weight_mapping: 6.0
+        model: model
+      fm_sc_tir_renal_normal:
+        observable: fm_sc_tir_renal_normal
+        experiment: Urva2021
+        mapping: fm_sc_tir_renal_normal
+        kind: training
+        collection: Urva2021_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.3
+        weight_mapping: 13.0
+        model: model
+      fm_sc_tir_hepatic_normal:
+        observable: fm_sc_tir_hepatic_normal
+        experiment: Urva2022
+        mapping: fm_sc_tir_hepatic_normal
+        kind: training
+        collection: Urva2022_training
+        xid_observable: time
+        yid_observable: '[Cve_tir]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.3
+        weight_mapping: 13.0
+        model: model
+    experiments:
+      Coskun2018_training__sim0:
+        collection: Coskun2018_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 700
+          preinit_changes:
+            BW:
+              value: 71.9
+              unit: kilogram
+            SCDOSE_tir:
+              value: 0.25
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Coskun2018_training__sim1:
+        collection: Coskun2018_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 700
+          preinit_changes:
+            BW:
+              value: 71.9
+              unit: kilogram
+            SCDOSE_tir:
+              value: 0.5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Coskun2018_training__sim2:
+        collection: Coskun2018_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 700
+          preinit_changes:
+            BW:
+              value: 71.9
+              unit: kilogram
+            SCDOSE_tir:
+              value: 1
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Coskun2018_training__sim3:
+        collection: Coskun2018_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 700
+          preinit_changes:
+            BW:
+              value: 71.9
+              unit: kilogram
+            SCDOSE_tir:
+              value: 2.5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Coskun2018_training__sim4:
+        collection: Coskun2018_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 700
+          preinit_changes:
+            BW:
+              value: 71.9
+              unit: kilogram
+            SCDOSE_tir:
+              value: 5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Coskun2018_training__sim5:
+        collection: Coskun2018_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 700
+          preinit_changes:
+            BW:
+              value: 71.9
+              unit: kilogram
+            SCDOSE_tir:
+              value: 8
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Coskun2018_training__sim6:
+        collection: Coskun2018_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 1374
+          preinit_changes:
+            BW:
+              value: 71.1
+              unit: kilogram
+            SCDOSE_tir:
+              value: 0.5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 0.5
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 0.5
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 0.5
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -504
+      Coskun2018_training__sim7:
+        collection: Coskun2018_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 1374
+          preinit_changes:
+            BW:
+              value: 71.1
+              unit: kilogram
+            SCDOSE_tir:
+              value: 1.5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 1.5
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 1.5
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 1.5
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -504
+      Coskun2018_training__sim8:
+        collection: Coskun2018_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 1374
+          preinit_changes:
+            BW:
+              value: 71.1
+              unit: kilogram
+            SCDOSE_tir:
+              value: 4.5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 4.5
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 4.5
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 4.5
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -504
+      Coskun2018_training__sim9:
+        collection: Coskun2018_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 1374
+          preinit_changes:
+            BW:
+              value: 71.1
+              unit: kilogram
+            SCDOSE_tir:
+              value: 5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 8.0
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -504
+      Feng2023_training__sim0:
+        collection: Feng2023_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 178
+          preinit_changes:
+            BW:
+              value: 65.0
+              unit: kilogram
+            SCDOSE_tir:
+              value: 2.5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Feng2023_training__sim1:
+        collection: Feng2023_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 2046
+          preinit_changes:
+            BW:
+              value: 65.0
+              unit: kilogram
+            SCDOSE_tir:
+              value: 2.5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 672
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 840
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1008
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1176
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -1176
+      Feng2023_training__sim2:
+        collection: Feng2023_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 3390
+          preinit_changes:
+            BW:
+              value: 65.0
+              unit: kilogram
+            SCDOSE_tir:
+              value: 2.5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 672
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 840
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1008
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1176
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1344
+            values:
+              SCDOSE_tir: SCDOSE_tir + 7.5
+          - times:
+            - 1512
+            values:
+              SCDOSE_tir: SCDOSE_tir + 7.5
+          - times:
+            - 1680
+            values:
+              SCDOSE_tir: SCDOSE_tir + 7.5
+          - times:
+            - 1848
+            values:
+              SCDOSE_tir: SCDOSE_tir + 7.5
+          - times:
+            - 2016
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 2184
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 2352
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 2520
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -2520
+      Feng2023_training__sim3:
+        collection: Feng2023_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 178
+          preinit_changes:
+            BW:
+              value: 67.6
+              unit: kilogram
+            SCDOSE_tir:
+              value: 2.5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Feng2023_training__sim4:
+        collection: Feng2023_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 2046
+          preinit_changes:
+            BW:
+              value: 67.6
+              unit: kilogram
+            SCDOSE_tir:
+              value: 2.5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 672
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 840
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1008
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1176
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -1176
+      Feng2023_training__sim5:
+        collection: Feng2023_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 4734
+          preinit_changes:
+            BW:
+              value: 67.6
+              unit: kilogram
+            SCDOSE_tir:
+              value: 2.5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 672
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 840
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1008
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1176
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1344
+            values:
+              SCDOSE_tir: SCDOSE_tir + 7.5
+          - times:
+            - 1512
+            values:
+              SCDOSE_tir: SCDOSE_tir + 7.5
+          - times:
+            - 1680
+            values:
+              SCDOSE_tir: SCDOSE_tir + 7.5
+          - times:
+            - 1848
+            values:
+              SCDOSE_tir: SCDOSE_tir + 7.5
+          - times:
+            - 2016
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 2184
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 2352
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 2520
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 2688
+            values:
+              SCDOSE_tir: SCDOSE_tir + 12.5
+          - times:
+            - 2856
+            values:
+              SCDOSE_tir: SCDOSE_tir + 12.5
+          - times:
+            - 3024
+            values:
+              SCDOSE_tir: SCDOSE_tir + 12.5
+          - times:
+            - 3192
+            values:
+              SCDOSE_tir: SCDOSE_tir + 12.5
+          - times:
+            - 3360
+            values:
+              SCDOSE_tir: SCDOSE_tir + 15.0
+          - times:
+            - 3528
+            values:
+              SCDOSE_tir: SCDOSE_tir + 15.0
+          - times:
+            - 3696
+            values:
+              SCDOSE_tir: SCDOSE_tir + 15.0
+          - times:
+            - 3864
+            values:
+              SCDOSE_tir: SCDOSE_tir + 15.0
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -3864
+      Furihata2022_training__sim0:
+        collection: Furihata2022_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 178
+          preinit_changes:
+            BW:
+              value: 75.4
+              unit: kilogram
+            SCDOSE_tir:
+              value: 5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Furihata2022_training__sim1:
+        collection: Furihata2022_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 2046
+          preinit_changes:
+            BW:
+              value: 75.4
+              unit: kilogram
+            SCDOSE_tir:
+              value: 5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 672
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 840
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1008
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 1176
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -1176
+      Furihata2022_training__sim2:
+        collection: Furihata2022_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 178
+          preinit_changes:
+            BW:
+              value: 74.9
+              unit: kilogram
+            SCDOSE_tir:
+              value: 2.5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Furihata2022_training__sim3:
+        collection: Furihata2022_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 2046
+          preinit_changes:
+            BW:
+              value: 74.9
+              unit: kilogram
+            SCDOSE_tir:
+              value: 2.5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 2.5
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 672
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 840
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 1008
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 1176
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -1176
+      Furihata2022_training__sim4:
+        collection: Furihata2022_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 178
+          preinit_changes:
+            BW:
+              value: 73.3
+              unit: kilogram
+            SCDOSE_tir:
+              value: 5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0
+      Furihata2022_training__sim5:
+        collection: Furihata2022_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 2046
+          preinit_changes:
+            BW:
+              value: 73.3
+              unit: kilogram
+            SCDOSE_tir:
+              value: 5
+              unit: milligram
+          changes:
+          - times:
+            - 168
+            values:
+              SCDOSE_tir: SCDOSE_tir + 5.0
+          - times:
+            - 336
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 504
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 672
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 840
+            values:
+              SCDOSE_tir: SCDOSE_tir + 10.0
+          - times:
+            - 1008
+            values:
+              SCDOSE_tir: SCDOSE_tir + 15.0
+          - times:
+            - 1176
+            values:
+              SCDOSE_tir: SCDOSE_tir + 15.0
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: -1176
+      Martin2024_training:
+        collection: Martin2024_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 900
+          preinit_changes:
+            BW:
+              value: 78.6
+              unit: kilogram
+            SCDOSE_tir:
+              value: 2.9
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Urva2021_training:
+        collection: Urva2021_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 700
+          preinit_changes:
+            BW:
+              value: 88.0
+              unit: kilogram
+            SCDOSE_tir:
+              value: 5
+              unit: milligram
+            KI__f_renal_function:
+              value: 1.003960396039604
+              unit: dimensionless
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Urva2022_training:
+        collection: Urva2022_training
+        simulation:
+          type: Simulation
+          time_unit: hr
+          start: 0.0
+          end: 700
+          preinit_changes:
+            BW:
+              value: 96.72
+              unit: kilogram
+            SCDOSE_tir:
+              value: 5
+              unit: milligram
+            f_cirrhosis:
+              value: 0
+              unit: dimensionless
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+    collections:
+      Coskun2018_training:
+        experiment_class: Coskun2018
+        kind: training
+        use_mapping_weights: true
+      Feng2023_training:
+        experiment_class: Feng2023
+        kind: training
+        use_mapping_weights: true
+      Furihata2022_training:
+        experiment_class: Furihata2022
+        kind: training
+        use_mapping_weights: true
+      Martin2024_training:
+        experiment_class: Martin2024
+        kind: training
+        use_mapping_weights: true
+      Urva2021_training:
+        experiment_class: Urva2021
+        kind: training
+        use_mapping_weights: true
+      Urva2022_training:
+        experiment_class: Urva2022
+        kind: training
+        use_mapping_weights: true
+    models:
+      model:
+        sid: null
+        changes: {}
+        units: {}
+    inputs: {}
+    gaps:
+    - id: units
+      kind: extension
+      sbmlsim: pint units on the parameters, the observables and the data
+      petab: '-'
+      detail: the data is converted to the units of the model, which is what the objective
+        uses, and the units are written to the extension. A tool which reads the problem
+        without the extension gets the numbers in model units, which is what PEtab
+        assumes anyway
+    - id: fit-settings
+      kind: extension
+      sbmlsim: '`FitSettings`, i.e. the residual type, the parameter scale the optimizer
+        searches in, the loss function, the weighting of curves and points and the
+        tolerances of the integrator'
+      petab: '`noiseDistribution` per observable, the objective is the negative log
+        likelihood. The `parameterScale` column of v1 is gone in v2, which says the
+        scale is a property of the optimization and not of the problem'
+      detail: 'the settings go to the extension, which is required because of them:
+        a tool which reads the problem without the settings optimizes a different
+        objective on the same data. The bounds and the start values are written on
+        the linear scale, i.e. in the units of the model, which is what they are in
+        `sbmlsim` as well'
+    - id: weights
+      kind: lossy
+      sbmlsim: a weight per curve and a weight per point, `ERROR_WEIGHTING` weights
+        a point with `|y/sd|`, i.e. the inverse coefficient of variation, and a count
+        which differs per row weights a point with the count of its row (`count_weighting`)
+      petab: '`noiseParameters` per measurement, i.e. the standard deviation'
+      detail: the standard deviation of the data is written as the noise parameter,
+        which is the closest PEtab has. The weights of `sbmlsim` are not a standard
+        deviation, so the objective of a tool which reads the problem differs from
+        the objective of the fit; the weights themselves are in the extension, the
+        count of every measurement of a mapping weighted by the counts of its rows
+        included
+    - id: output-times
+      kind: lossy
+      sbmlsim: the output of a `Simulation`, i.e. the steps of the integrator, exact
+        `times` or a grid of `steps`
+      petab: the simulation is evaluated at the times of the measurements
+      detail: the grid goes to the extension so that `sbmlsim` simulates as before;
+        another tool simulates the measurement times, which is the same fit with fewer
+        output points
+    - id: selections
+      kind: lossy
+      sbmlsim: a fit is a set of `SimulationExperiment` classes, and the selections
+        of a task are the observables of its experiment
+      petab: a problem is one set of tables, the experiment a measurement belongs
+        to is not part of it
+      detail: the reader builds one simulation experiment for the problem, so a task
+        selects the observables of the whole problem and not those of the experiment
+        it came from
+    role: training
+    skipped: {}
+    prior_correlation: null

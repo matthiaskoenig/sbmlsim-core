@@ -1,0 +1,675 @@
+format_version: 2.0.0
+parameter_files:
+- parameters.tsv
+model_files:
+  model:
+    location: limax_body_flat.xml
+    language: sbml
+measurement_files:
+- measurements.tsv
+condition_files:
+- conditions.tsv
+experiment_files:
+- experiments.tsv
+observable_files:
+- observables.tsv
+extensions:
+  sbmlsim:
+    version: 0.8.0
+    required: false
+    opid: PK_20261019_090415__53d89
+    settings:
+      residual: NORMALIZED
+      parameter_scale: LOG10
+      loss_function: LINEAR
+      weighting_curves:
+      - MAPPING
+      - POINTS
+      weighting_points: ERROR_WEIGHTING
+      relative_tolerance: 1.0e-06
+      absolute_tolerance:
+        amount: 1.0e-10
+        concentration: 1.0e-10
+        other: 1.0e-06
+        ids: {}
+        relative: null
+        scales: {}
+      initial_time_step: 0.0
+      data_at_change: before
+      objective: least_squares
+      count_weighting: smallest
+    parameters:
+      Ka_dis_metc13:
+        unit: 1/hr
+        start_value: 12.066737220617437
+      LI__CYP1A2MET_k:
+        unit: 1/min
+        start_value: 0.6984990384754179
+      Kp_metc13:
+        unit: dimensionless
+        start_value: 1.9034353016485555
+    observables:
+      Ciccocioppo2003__fm_PDR_adult:
+        observable: Ciccocioppo2003__fm_PDR_adult
+        experiment: Ciccocioppo2003
+        mapping: fm_PDR_adult
+        kind: training
+        collection: Ciccocioppo2003_training
+        xid_observable: time
+        yid_observable: PDR
+        x_unit: min
+        y_unit: 1/min
+        error_type: SD
+        weight_curve: 3.5
+        weight_mapping: 28.0
+        model: model
+      Holtmeier2006__fm_cPDR_control:
+        observable: Holtmeier2006__fm_cPDR_control
+        experiment: Holtmeier2006
+        mapping: fm_cPDR_control
+        kind: training
+        collection: Holtmeier2006_training
+        xid_observable: time
+        yid_observable: cPDR
+        x_unit: min
+        y_unit: dimensionless
+        error_type: SD
+        weight_curve: 3.3333333333333335
+        weight_mapping: 20.0
+        model: model
+      KasickaJonderko2008__fm_PDR_young:
+        observable: KasickaJonderko2008__fm_PDR_young
+        experiment: KasickaJonderko2008
+        mapping: fm_PDR_young
+        kind: training
+        collection: KasickaJonderko2008_training
+        xid_observable: time
+        yid_observable: PDR
+        x_unit: min
+        y_unit: 1/min
+        error_type: SD
+        weight_curve: 0.631578947368421
+        weight_mapping: 12.0
+        model: model
+      KasickaJonderko2008__fm_PDR_middle_aged:
+        observable: KasickaJonderko2008__fm_PDR_middle_aged
+        experiment: KasickaJonderko2008
+        mapping: fm_PDR_middle_aged
+        kind: training
+        collection: KasickaJonderko2008_training
+        xid_observable: time
+        yid_observable: PDR
+        x_unit: min
+        y_unit: 1/min
+        error_type: SD
+        weight_curve: 0.631578947368421
+        weight_mapping: 12.0
+        model: model
+      KasickaJonderko2011__fm_PDR_baseline1:
+        observable: KasickaJonderko2011__fm_PDR_baseline1
+        experiment: KasickaJonderko2011
+        mapping: fm_PDR_baseline1
+        kind: training
+        collection: KasickaJonderko2011_training
+        xid_observable: time
+        yid_observable: PDR
+        x_unit: min
+        y_unit: 1/min
+        error_type: SD
+        weight_curve: 1.0526315789473684
+        weight_mapping: 20.0
+        model: model
+      KasickaJonderko2013a__fm_PDR_F_LBMI_FX75:
+        observable: KasickaJonderko2013a__fm_PDR_F_LBMI_FX75
+        experiment: KasickaJonderko2013a
+        mapping: fm_PDR_F_LBMI_FX75
+        kind: training
+        collection: KasickaJonderko2013a_training
+        xid_observable: time
+        yid_observable: PDR
+        x_unit: min
+        y_unit: 1/min
+        error_type: SD
+        weight_curve: 0.42105263157894735
+        weight_mapping: 8.0
+        model: model
+      KasickaJonderko2013a__fm_PDR_F_LBMI_BMAD:
+        observable: KasickaJonderko2013a__fm_PDR_F_LBMI_BMAD
+        experiment: KasickaJonderko2013a
+        mapping: fm_PDR_F_LBMI_BMAD
+        kind: training
+        collection: KasickaJonderko2013a_training
+        xid_observable: time
+        yid_observable: PDR
+        x_unit: min
+        y_unit: 1/min
+        error_type: SD
+        weight_curve: 0.42105263157894735
+        weight_mapping: 8.0
+        model: model
+      KasickaJonderko2013a__fm_PDR_M_HBMI_FX75:
+        observable: KasickaJonderko2013a__fm_PDR_M_HBMI_FX75
+        experiment: KasickaJonderko2013a
+        mapping: fm_PDR_M_HBMI_FX75
+        kind: training
+        collection: KasickaJonderko2013a_training
+        xid_observable: time
+        yid_observable: PDR
+        x_unit: min
+        y_unit: 1/min
+        error_type: SD
+        weight_curve: 0.42105263157894735
+        weight_mapping: 8.0
+        model: model
+      KasickaJonderko2013a__fm_PDR_M_HBMI_BMAD:
+        observable: KasickaJonderko2013a__fm_PDR_M_HBMI_BMAD
+        experiment: KasickaJonderko2013a
+        mapping: fm_PDR_M_HBMI_BMAD
+        kind: training
+        collection: KasickaJonderko2013a_training
+        xid_observable: time
+        yid_observable: PDR
+        x_unit: min
+        y_unit: 1/min
+        error_type: SD
+        weight_curve: 0.42105263157894735
+        weight_mapping: 8.0
+        model: model
+      Krumbiegel1985__fm_cPDR_AC_01:
+        observable: Krumbiegel1985__fm_cPDR_AC_01
+        experiment: Krumbiegel1985
+        mapping: fm_cPDR_AC_01
+        kind: training
+        collection: Krumbiegel1985_training
+        xid_observable: time
+        yid_observable: cPDR
+        x_unit: min
+        y_unit: dimensionless
+        error_type: null
+        weight_curve: 0.07692307692307693
+        weight_mapping: 1.0
+        model: model
+      Krumbiegel1985__fm_cPDR_AC_03:
+        observable: Krumbiegel1985__fm_cPDR_AC_03
+        experiment: Krumbiegel1985
+        mapping: fm_cPDR_AC_03
+        kind: training
+        collection: Krumbiegel1985_training
+        xid_observable: time
+        yid_observable: cPDR
+        x_unit: min
+        y_unit: dimensionless
+        error_type: null
+        weight_curve: 0.05263157894736842
+        weight_mapping: 1.0
+        model: model
+      Lalazar2008__fm_PDR_control:
+        observable: Lalazar2008__fm_PDR_control
+        experiment: Lalazar2008
+        mapping: fm_PDR_control
+        kind: training
+        collection: Lalazar2008_training
+        xid_observable: time
+        yid_observable: PDR
+        x_unit: min
+        y_unit: 1/min
+        error_type: SD
+        weight_curve: 20.0
+        weight_mapping: 100.0
+        model: model
+      Vranova2013__fm_PDR_control:
+        observable: Vranova2013__fm_PDR_control
+        experiment: Vranova2013
+        mapping: fm_PDR_control
+        kind: training
+        collection: Vranova2013_training
+        xid_observable: time
+        yid_observable: PDR
+        x_unit: min
+        y_unit: 1/min
+        error_type: SD
+        weight_curve: 4.111111111111111
+        weight_mapping: 37.0
+        model: model
+    experiments:
+      Ciccocioppo2003_training:
+        collection: Ciccocioppo2003_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 140
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            BW:
+              value: 73.1
+              unit: kilogram
+            PODOSE_metc13:
+              value: 73.1
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Holtmeier2006_training:
+        collection: Holtmeier2006_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 80
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            BW:
+              value: 75.0
+              unit: kilogram
+            PODOSE_metc13:
+              value: 150.0
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      KasickaJonderko2008_training__sim0:
+        collection: KasickaJonderko2008_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 200
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            BW:
+              value: 69.6
+              unit: kilogram
+            HEIGHT:
+              value: 173.2
+              unit: centimeter
+            LI__f_cyp1a2:
+              value: 0.8666666666666667
+              unit: dimensionless
+            PODOSE_metc13:
+              value: 75
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      KasickaJonderko2008_training__sim1:
+        collection: KasickaJonderko2008_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 200
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            BW:
+              value: 67.6
+              unit: kilogram
+            HEIGHT:
+              value: 167.2
+              unit: centimeter
+            LI__f_cyp1a2:
+              value: 1.1416666666666666
+              unit: dimensionless
+            PODOSE_metc13:
+              value: 75
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      KasickaJonderko2011_training:
+        collection: KasickaJonderko2011_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 200
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            LI__f_cyp1a2:
+              value: 1.025
+              unit: dimensionless
+            PODOSE_metc13:
+              value: 75
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      KasickaJonderko2013a_training__sim0:
+        collection: KasickaJonderko2013a_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 200
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            BW:
+              value: 50.9
+              unit: kilogram
+            HEIGHT:
+              value: 163.0
+              unit: centimeter
+            LI__f_cyp1a2:
+              value: 1.25
+              unit: dimensionless
+            PODOSE_metc13:
+              value: 75.0
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      KasickaJonderko2013a_training__sim1:
+        collection: KasickaJonderko2013a_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 200
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            BW:
+              value: 50.9
+              unit: kilogram
+            HEIGHT:
+              value: 163.0
+              unit: centimeter
+            LI__f_cyp1a2:
+              value: 1.25
+              unit: dimensionless
+            PODOSE_metc13:
+              value: 50.9
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      KasickaJonderko2013a_training__sim2:
+        collection: KasickaJonderko2013a_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 200
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            BW:
+              value: 103.0
+              unit: kilogram
+            HEIGHT:
+              value: 190.0
+              unit: centimeter
+            LI__f_cyp1a2:
+              value: 1.35
+              unit: dimensionless
+            PODOSE_metc13:
+              value: 75.0
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      KasickaJonderko2013a_training__sim3:
+        collection: KasickaJonderko2013a_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 200
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            BW:
+              value: 103.0
+              unit: kilogram
+            HEIGHT:
+              value: 190.0
+              unit: centimeter
+            LI__f_cyp1a2:
+              value: 1.35
+              unit: dimensionless
+            PODOSE_metc13:
+              value: 103.0
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Krumbiegel1985_training:
+        collection: Krumbiegel1985_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 600
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            BW:
+              value: 75.0
+              unit: kilogram
+            f_cirrhosis:
+              value: 0
+              unit: dimensionless
+            PODOSE_metc13:
+              value: 375.0
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Lalazar2008_training:
+        collection: Lalazar2008_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 80
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            PODOSE_metc13:
+              value: 75
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Vranova2013_training:
+        collection: Vranova2013_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 140
+          preinit_changes:
+            CO2BW: 3.7194709026801607
+            BIC12_k: 0.14699207648477744
+            BIC21_k: 0.1271365622915282
+            BIC13_k: 0.03125903816407142
+            BIC31_k: 0.02605230399467962
+            BICFIX_k: 0.018465027969743617
+            Ka_dis_co2c13: 8.302725075103893
+            f_cirrhosis:
+              value: 0
+              unit: dimensionless
+            PODOSE_metc13:
+              value: 75
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+    collections:
+      Ciccocioppo2003_training:
+        experiment_class: Ciccocioppo2003
+        kind: training
+        use_mapping_weights: true
+      Holtmeier2006_training:
+        experiment_class: Holtmeier2006
+        kind: training
+        use_mapping_weights: true
+      KasickaJonderko2008_training:
+        experiment_class: KasickaJonderko2008
+        kind: training
+        use_mapping_weights: true
+      KasickaJonderko2011_training:
+        experiment_class: KasickaJonderko2011
+        kind: training
+        use_mapping_weights: true
+      KasickaJonderko2013a_training:
+        experiment_class: KasickaJonderko2013a
+        kind: training
+        use_mapping_weights: true
+      Krumbiegel1985_training:
+        experiment_class: Krumbiegel1985
+        kind: training
+        use_mapping_weights: true
+      Lalazar2008_training:
+        experiment_class: Lalazar2008
+        kind: training
+        use_mapping_weights: true
+      Vranova2013_training:
+        experiment_class: Vranova2013
+        kind: training
+        use_mapping_weights: true
+    models:
+      model:
+        sid: null
+        changes: {}
+        units: {}
+    inputs: {}
+    gaps:
+    - id: units
+      kind: extension
+      sbmlsim: pint units on the parameters, the observables and the data
+      petab: '-'
+      detail: the data is converted to the units of the model, which is what the objective
+        uses, and the units are written to the extension. A tool which reads the problem
+        without the extension gets the numbers in model units, which is what PEtab
+        assumes anyway
+    - id: fit-settings
+      kind: extension
+      sbmlsim: '`FitSettings`, i.e. the residual type, the parameter scale the optimizer
+        searches in, the loss function, the weighting of curves and points and the
+        tolerances of the integrator'
+      petab: '`noiseDistribution` per observable, the objective is the negative log
+        likelihood. The `parameterScale` column of v1 is gone in v2, which says the
+        scale is a property of the optimization and not of the problem'
+      detail: 'the settings go to the extension, which is required because of them:
+        a tool which reads the problem without the settings optimizes a different
+        objective on the same data. The bounds and the start values are written on
+        the linear scale, i.e. in the units of the model, which is what they are in
+        `sbmlsim` as well'
+    - id: weights
+      kind: lossy
+      sbmlsim: a weight per curve and a weight per point, `ERROR_WEIGHTING` weights
+        a point with `|y/sd|`, i.e. the inverse coefficient of variation, and a count
+        which differs per row weights a point with the count of its row (`count_weighting`)
+      petab: '`noiseParameters` per measurement, i.e. the standard deviation'
+      detail: the standard deviation of the data is written as the noise parameter,
+        which is the closest PEtab has. The weights of `sbmlsim` are not a standard
+        deviation, so the objective of a tool which reads the problem differs from
+        the objective of the fit; the weights themselves are in the extension, the
+        count of every measurement of a mapping weighted by the counts of its rows
+        included
+    - id: output-times
+      kind: lossy
+      sbmlsim: the output of a `Simulation`, i.e. the steps of the integrator, exact
+        `times` or a grid of `steps`
+      petab: the simulation is evaluated at the times of the measurements
+      detail: the grid goes to the extension so that `sbmlsim` simulates as before;
+        another tool simulates the measurement times, which is the same fit with fewer
+        output points
+    - id: selections
+      kind: lossy
+      sbmlsim: a fit is a set of `SimulationExperiment` classes, and the selections
+        of a task are the observables of its experiment
+      petab: a problem is one set of tables, the experiment a measurement belongs
+        to is not part of it
+      detail: the reader builds one simulation experiment for the problem, so a task
+        selects the observables of the whole problem and not those of the experiment
+        it came from
+    role: training
+    skipped: {}
+    prior_correlation: null

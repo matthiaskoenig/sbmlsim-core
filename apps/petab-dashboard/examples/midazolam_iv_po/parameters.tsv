@@ -1,0 +1,12 @@
+parameterId	parameterName	lowerBound	upperBound	nominalValue	estimate	priorDistribution	priorParameters
+GU__Ka_dis_mid		0.3	30.0	2.3191324530818127	true		
+LI__MIDOH_k		0.03	20.0	0.9561832577325591	true		
+GU__MIDOH_k		0.005	1.0	0.18136388450037028	true		
+Kp_mid		0.1	10.0	0.9774293830837086	true		
+Kpdeep_mid		0.01	10.0	0.5663956998052243	true		
+kdeep_mid		0.001	1.0	0.017815265546152786	true		
+LI__MID1OH2GLU_k		0.03	30.0	1.585764343031419	true		
+Kp_mid1oh		0.1	10.0	0.41939129135553005	true		
+Kpdeep_mid1oh		0.01	10.0	3.482311989620254	true		
+kdeep_mid1oh		0.001	1.0	0.01444209686113148	true		
+KI__MID1OHGLUEX_f		0.2	20.0	2.6760975286674524	true		
