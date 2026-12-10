@@ -37,8 +37,8 @@
 //! [`Library::build`] compiles without libCEED; [`run_points`] and [`apply_points`] call that
 //! library on arrays as libCEED does (every field `[size][Q]`), for tests and benchmarks.
 //!
-//! Refused ([`CError::Unsupported`], naming the feature): events, delays, algebraic rules, a
-//! model without states and a model without an analytic Jacobian.
+//! Refused ([`CError::Unsupported`], naming the feature): draws of distrib, events, delays,
+//! algebraic rules, a model without states and a model without an analytic Jacobian.
 
 use std::ffi::c_void;
 use std::fmt::Write as _;
@@ -215,6 +215,16 @@ pub fn generate_qfunction_model(model: &Model) -> Result<QSource, CError> {
              events, delays and algebraic rules (the engine integrates such a model)"
         ),
     };
+    if !model.draws.is_empty() {
+        // the parameters of a point come from its caller, which draws no numbers of distrib
+        return Err(CError::Unsupported {
+            feature: format!(
+                "the draws {} of distrib in a QFunction, whose points take no draws (the engine \
+                 and the C target draw them from the seed of a request)",
+                model.draws.join(", ")
+            ),
+        });
+    }
     if !model.events.is_empty() {
         return Err(unsupported("a model with events"));
     }

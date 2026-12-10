@@ -1493,3 +1493,16 @@ fn the_functions_of_the_draws_have_the_bits_of_mathlib() {
         }
     }
 }
+
+#[test]
+fn kernel_refuses_draws() {
+    // the parameters of a point come from its caller, which draws no numbers of distrib
+    let draw = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="m"><listOfParameters><parameter id="k" value="1" constant="true"/><parameter id="x" value="1" constant="false"/></listOfParameters><listOfInitialAssignments><initialAssignment symbol="k"><math {MATH}><apply><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/normal">normal</csymbol><cn>1</cn><cn>0.1</cn></apply></math></initialAssignment></listOfInitialAssignments><listOfRules><rateRule variable="x"><math {MATH}><apply><times/><apply><minus/><ci>k</ci></apply><ci>x</ci></apply></math></rateRule></listOfRules></model></sbml>"#
+    );
+    let feature = refused(&draw);
+    assert!(
+        feature.contains("k__0") && feature.contains("in a kernel"),
+        "{feature}"
+    );
+}
