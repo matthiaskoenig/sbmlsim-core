@@ -15,7 +15,9 @@ CASES = sorted((FITPLOTS / "inputs").glob("*.json"))
 
 
 def golden(stem: str) -> dict:
-    return json.loads((FITPLOTS / "golden" / f"{stem}.json").read_text())
+    return json.loads(
+        (FITPLOTS / "golden" / f"{stem}.json").read_text(encoding="utf-8")
+    )
 
 
 def test_every_plot_has_a_function_and_cases() -> None:
@@ -28,7 +30,7 @@ def test_every_plot_has_a_function_and_cases() -> None:
 @pytest.mark.parametrize("path", CASES, ids=[p.stem for p in CASES])
 def test_every_input_gives_the_golden_spec_which_renders(path: Path) -> None:
     plot = path.stem.split("__")[0]
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     expected = golden(path.stem)
     assert fitplots.spec(plot, data) == expected
     chart = getattr(fitplots, plot)(data)
