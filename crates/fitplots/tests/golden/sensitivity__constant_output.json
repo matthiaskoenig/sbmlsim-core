@@ -1,0 +1,192 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 2,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.15
+  },
+  "height": 192.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "legends": [
+    {
+      "frame": false,
+      "groups": [
+        "S1",
+        "ST"
+      ],
+      "position": "right"
+    }
+  ],
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "err": [
+            0.06,
+            0.03,
+            0.05
+          ],
+          "error_cap": 3.0,
+          "height": [
+            0.41,
+            0.12,
+            0.3
+          ],
+          "horizontal": true,
+          "id": "S1_0",
+          "kind": "bar",
+          "label": "first order S1",
+          "legend": "S1",
+          "style": {
+            "color": "#2a78d6",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            -0.2,
+            0.8,
+            1.8
+          ]
+        },
+        {
+          "axis": "y",
+          "err": [
+            0.07,
+            0.03,
+            0.06
+          ],
+          "error_cap": 3.0,
+          "height": [
+            0.52,
+            0.18,
+            0.39
+          ],
+          "horizontal": true,
+          "id": "ST_0",
+          "kind": "bar",
+          "label": "total order ST",
+          "legend": "ST",
+          "style": {
+            "color": "#eb6834",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            0.2,
+            1.2,
+            2.2
+          ]
+        }
+      ],
+      "id": "sensitivity_0",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "pSTAT5A_rel",
+      "x": {
+        "grid": true,
+        "label": "Sobol index",
+        "label_visible": true,
+        "max": 1.0,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 1,
+      "column_span": 1,
+      "elements": [
+        {
+          "anchor": "middle",
+          "axis": "y",
+          "baseline": "center",
+          "coordinates": "axes",
+          "id": "constant_1",
+          "kind": "text",
+          "style": {
+            "color": "#696969",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "The output does not vary\nover the samples",
+          "x": 0.5,
+          "y": 0.5
+        }
+      ],
+      "id": "sensitivity_1",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "fm_feces",
+      "x": {
+        "grid": false,
+        "label": "Sobol index",
+        "label_visible": true,
+        "max": 1.0,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    }
+  ],
+  "width": 751.55615234375
+}

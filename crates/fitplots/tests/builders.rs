@@ -397,6 +397,34 @@ fn correlation_is_a_heatmap_of_minus_one_to_one() {
     assert!(error.to_string().contains("1 parameters"), "{error}");
 }
 
+/// The panel of the correlations is a square, which the matrix fills: no line of an axis runs
+/// past it, whatever the lengths of the names of the parameters.
+#[test]
+fn the_panel_of_the_correlations_is_the_square_of_the_matrix() {
+    for names in [
+        vec!["a", "b", "c"],
+        vec!["log10_Epo_degradation_BaF3", "k", "log10_sd_pSTAT5A_rel"],
+    ] {
+        let n = names.len();
+        let matrix: Vec<Vec<f64>> = (0..n)
+            .map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.2 }).collect())
+            .collect();
+        let text = sbmlsim_fitplots::build(
+            "correlation",
+            &json!({"parameters": names, "matrix": matrix}).to_string(),
+        )
+        .unwrap();
+        let figure = sbmlsim_plot::parse(&text).unwrap();
+        let rect = sbmlsim_plot::geometry(&figure).plots[0].rect;
+        assert!(
+            (rect.width - rect.height).abs() < 0.02,
+            "{names:?}: {} by {}",
+            rect.width,
+            rect.height
+        );
+    }
+}
+
 #[test]
 fn sensitivity_draws_first_and_total_order_bars_per_output() {
     let s = spec(
@@ -712,6 +740,72 @@ fn the_axis_of_sensitivity_holds_every_error_bar() {
     let x = &s["plots"][0]["x"];
     assert!(x["min"].as_f64().unwrap() <= -0.3, "{x}");
     assert!(x["max"].as_f64().unwrap() >= 1.3, "{x}");
+}
+
+#[test]
+fn morris_draws_mu_star_and_sigma_per_output() {
+    let s = spec(
+        "sensitivity",
+        json!({"parameters": ["k1", "k2"], "method": "morris",
+               "outputs": [{"name": "objective", "mu": [-80.0, 2.0], "muStar": [120.0, null],
+                            "sigma": [150.0, null], "muStarConf": [30.0, null]}]}),
+    );
+    let mu_star = &of_group(&s, 0, "mu_star")[0];
+    assert_eq!(mu_star["style"]["color"], "#2a78d6");
+    assert_eq!(numbers(&mu_star["height"])[0], 120.0);
+    assert_eq!(numbers(&mu_star["err"])[0], 30.0);
+    assert_eq!(of_group(&s, 0, "sigma")[0]["style"]["color"], "#eb6834");
+    assert!(texts(&s, 0).contains(&"n/a".to_owned()));
+    let x = &s["plots"][0]["x"];
+    assert_eq!(x["label"], "\u{3bc}* and \u{3c3}");
+    assert!(x["max"].as_f64().unwrap() >= 150.0, "{x}");
+    assert_eq!(s["legends"][0]["groups"], json!(["mu_star", "sigma"]));
+    // the effects of Morris below 1 keep their own scale, not the one of the indices of Sobol
+    let small = spec(
+        "sensitivity",
+        json!({"parameters": ["k1"], "method": "morris",
+               "outputs": [{"name": "y", "mu_star": [0.002], "sigma": [0.004]}]}),
+    );
+    let max = small["plots"][0]["x"]["max"].as_f64().unwrap();
+    assert!((0.004..0.005).contains(&max), "{max}");
+    let error = sbmlsim_fitplots::build(
+        "sensitivity",
+        &json!({"parameters": ["k1"], "method": "morris",
+                "outputs": [{"name": "y", "S1": [0.1], "ST": [0.2]}]})
+        .to_string(),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("mu_star"), "{error}");
+}
+
+/// An output of the same value at every sample has indices of zero, which say nothing of the
+/// parameters: its panel says that it does not vary instead of drawing no bars.
+#[test]
+fn an_output_without_variance_says_so() {
+    for (method, output) in [
+        (
+            "sobol",
+            json!({"name": "y", "S1": [0.0, 0.0], "ST": [0.0, 0.0],
+                   "S1_conf": [0.0, 0.0], "ST_conf": [0.0, 0.0]}),
+        ),
+        (
+            "morris",
+            json!({"name": "y", "mu_star": [0.0, 0.0], "sigma": [0.0, 0.0]}),
+        ),
+    ] {
+        let s = spec(
+            "sensitivity",
+            json!({"parameters": ["k1", "k2"], "method": method, "outputs": [output]}),
+        );
+        assert_eq!(
+            texts(&s, 0),
+            vec!["The output does not vary\nover the samples".to_owned()],
+            "{method}"
+        );
+        assert!(of_group(&s, 0, "S1").is_empty() && of_group(&s, 0, "mu_star").is_empty());
+        assert_eq!(s["plots"][0]["y"]["categories"], json!(["k1", "k2"]));
+        assert!(s.get("legends").is_none_or(Value::is_null), "{method}");
+    }
 }
 
 /// The traces show every decade of their costs: a fit from a far start spans more than the six

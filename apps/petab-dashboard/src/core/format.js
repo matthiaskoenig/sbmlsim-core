@@ -31,7 +31,8 @@ function special(value) {
  * The format of a column of numbers: every value with the same decimals, which give its largest
  * magnitude `significant` digits, so the column lines up on its decimal point; a column of the
  * very large or very small, or of values over so many decades that those decimals would show
- * a value which is not zero without two significant digits, in exponents of `significant` digits.
+ * a value which is not zero without two significant digits, in exponents of `significant` digits
+ * (and a zero as `0`).
  *
  * @param {ArrayLike<number|null>} values the values of the column
  * @param {number} significant the digits of its largest value
@@ -52,7 +53,8 @@ export function columnFormat(values, significant) {
     const text = special(value);
     if (text !== null) return text;
     const number = Number(value);
-    if (exponent) return number.toExponential(significant - 1);
+    // a zero has no exponent, which the column shows as it is
+    if (exponent) return number === 0 ? "0" : number.toExponential(significant - 1);
     return number.toFixed(decimals);
   };
 }
@@ -62,19 +64,4 @@ export function formatDuration(seconds) {
   if (seconds < 60) return `${Number(seconds.toFixed(1))} s`;
   const minutes = Math.floor(seconds / 60);
   return `${minutes} min ${Math.round(seconds - 60 * minutes)} s`;
-}
-
-/**
- * The format of a column of numbers which may span decades: `columnFormat` where its values line
- * up on their decimal point without exponents, else every value of its own magnitude
- * (`formatNumber`), so one value of a large magnitude leaves the others readable.
- *
- * @param {ArrayLike<number|null>} values the values of the column
- * @param {number} significant the digits of its largest value
- * @returns {(value: number|null) => string} the text of a value of the column
- */
-export function readableFormat(values, significant) {
-  const column = columnFormat(values, significant);
-  const exponents = Array.from(values).some((value) => typeof value === "number" && Number.isFinite(value) && column(value).includes("e"));
-  return exponents ? (value) => formatNumber(value, significant) : column;
 }

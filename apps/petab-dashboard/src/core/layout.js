@@ -84,11 +84,6 @@ export function layoutSpec(spec, { width, height, expanded = false, titled = fal
   const out = { ...spec, width: Math.round(Math.max(width, least)) };
   if (!titled) delete out.title;
   if (expanded) out.height = Math.round(Math.min(height, (width / (spec.width / spec.height)) * TALLEST));
-  // a plot of equal axes (the correlations) narrower than its builder's is lower by as much, so
-  // its square leaves no band above and below it
-  else if (!flows(spec) && out.width < spec.width && (spec.plots ?? []).some((plot) => plot.aspect === "equal")) {
-    out.height = Math.round((spec.height * out.width) / spec.width);
-  }
   if (flows(spec)) {
     const n = spec.plots.length;
     const columns = expanded ? windowColumns(spec, width, height) : Math.max(1, Math.min(n, Math.floor(width / PANEL_WIDTH)));
@@ -131,14 +126,42 @@ export function sizeFigure(spec, box, plot) {
   const wider = drawn.width - first.width;
   // in the full window the legends below grow the figure beyond the height of the window
   const taller = box.expanded ? drawn.height - first.height : 0;
-  if (wider <= 0.5 && taller <= 0.5) return first;
+  if (wider <= 0.5 && taller <= 0.5) return squared(first, box, plot);
   // the legends stay where the box puts them, which a figure narrowed by them would move below
-  return layoutSpec(spec, {
+  const sized = layoutSpec(spec, {
     narrow: box.width < NARROW,
     ...box,
     width: Math.max(160, box.width - Math.max(0, wider)),
     ...(box.expanded ? { height: Math.max(160, box.height - Math.max(0, taller)) } : {}),
   });
+  return squared(sized, box, plot);
+}
+
+/**
+ * The spec of a single plot of equal axes (the correlations) with a square panel, which its
+ * square matrix fills: a panel of another shape widens the limits of one axis, whose line then
+ * runs past the matrix. The figure is lower where its panel is higher than wide, and narrower
+ * where it is wider than high: in a card no higher than the builder draws it, so a few
+ * parameters keep their cells of the builder, in the full window no higher than the window.
+ *
+ * @param {object} spec the spec laid out for its box
+ * @param {object} box the box of `layoutSpec`
+ * @param {{geometry: (spec: object) => {plots: {rect: {width: number, height: number}}[]}}} plot the renderer
+ * @returns {object} the spec
+ */
+function squared(spec, box, plot) {
+  if (flows(spec) || spec.plots?.length !== 1 || spec.plots[0].aspect !== "equal") return spec;
+  const highest = box.expanded ? box.height : spec.height;
+  let out = spec;
+  // the margins of the labels hardly depend on the size: a second step takes up what is left
+  for (let step = 0; step < 3; step += 1) {
+    const { rect } = plot.geometry(out).plots[0];
+    const excess = rect.width - rect.height;
+    if (Math.abs(excess) < 0.5) break;
+    if (out.height + excess > highest) out = { ...out, width: Math.round(out.width - excess) };
+    else out = { ...out, height: Math.round(out.height + excess) };
+  }
+  return out;
 }
 
 /**

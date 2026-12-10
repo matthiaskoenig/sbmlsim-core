@@ -81,13 +81,6 @@ describe("layoutSpec", () => {
     expect(labels(three)).toEqual([[false, true], [false, true], [true, true]]);
   });
 
-  it("draws a plot of equal axes narrower than its builder's lower by as much", () => {
-    const square = { ...single, width: 700, height: 600, plots: [{ ...single.plots[0], aspect: "equal" }] };
-    expect(layoutSpec(square, { width: 560 })).toMatchObject({ width: 560, height: 480 });
-    expect(layoutSpec(square, { width: 900 })).toMatchObject({ width: 900, height: 600 });
-    expect(layoutSpec(single, { width: 300 }).height).toBe(400);
-  });
-
   it("shows the ticks of an axis the panels share on the outer panels where they flow", () => {
     // the panels of the sensitivity in a row: the parameters on the first one only
     const row = panels(3);
@@ -224,6 +217,18 @@ describe.skipIf(runtime === null)("sizeFigure through plot.wasm", () => {
       const { width: drawn } = plot.geometry(sized);
       expect(drawn).toBeLessThanOrEqual(width + 0.5);
       expect(drawn).toBeGreaterThan(width - 40);
+    }
+  });
+
+  it("gives a plot of equal axes a square panel in a card and in the full window", () => {
+    const names = ["log10_Epo_degradation_BaF3", "log10_k_exp_hetero", "log10_k_phos"];
+    const spec = plot.fitPlot("correlation", { parameters: names, matrix: names.map((_, i) => names.map((_, j) => (i === j ? 1 : 0.2))) });
+    for (const box of [{ width: 1300 }, { width: 640 }, { width: 350 }, { width: 1400, height: 600, expanded: true }, { width: 500, height: 900, expanded: true }]) {
+      const sized = sizeFigure(spec, box, plot);
+      const { rect } = plot.geometry(sized).plots[0];
+      expect(Math.abs(rect.width - rect.height), JSON.stringify(box)).toBeLessThan(1);
+      expect(sized.height).toBeLessThanOrEqual(box.expanded ? box.height : spec.height);
+      expect(sized.width).toBeLessThanOrEqual(box.width);
     }
   });
 

@@ -50,9 +50,9 @@ A refused input raises `ValueError` in python and `PlotError` in JavaScript, wit
 | `observables` | `observables` | `observables` | evaluation | data with error bars and the best fit over time per panel |
 | `profiles` | `profiles` | `profiles` | profiles | the profile likelihood of every parameter with the threshold, the interval and the identifiability |
 | `correlation` | `correlation` | `correlation` | correlation | the correlation matrix as a heat map |
-| `sensitivity` | `sensitivity` | `sensitivity` | sensitivity | the first order and total indices with their intervals, a panel per output |
+| `sensitivity` | `sensitivity` | `sensitivity` | sensitivity | the first order and total indices of Sobol or FAST, or `mu_star` and `sigma` of Morris, with their intervals, a panel per output |
 
-A panel without data says so (`no measurements`, `no trace of the iterations`) instead of showing empty axes. Every title is a default one which `title` replaces, an empty `title` for none; `sensitivity` has no default title.
+A panel without data says so (`no measurements`, `no trace of the iterations`) instead of showing empty axes, and so does a sensitivity panel whose indices are all zero, of an output which does not vary over the samples. Every title is a default one which `title` replaces, an empty `title` for none; `sensitivity` has no default title.
 
 ## Inputs
 
@@ -142,8 +142,8 @@ The noise of a measurement is `normal`, `laplace`, `log-normal` or `log-laplace`
 | Field | Type | Meaning |
 |---|---|---|
 | `parameters` | list of strings | the parameters |
-| `outputs` | list of outputs | a panel each, `name`, `S1`, `ST` and optional `S1_conf` and `ST_conf` (the keys of `sobol_indices` and `fast_indices`) |
-| `method` | string | `sobol` or `fast`, for the axis label |
+| `outputs` | list of outputs | a panel each, `name`, `S1`, `ST` and optional `S1_conf` and `ST_conf` (the keys of `sobol_indices` and `fast_indices`), or for `morris` `mu_star`, `sigma` and optional `mu_star_conf` (the keys of `morris_effects`); the camel case keys of JavaScript are read as well |
+| `method` | string | `sobol`, `fast` or `morris`, for the indices and the axis label |
 | `title` | string | the title |
 
 ## Gallery

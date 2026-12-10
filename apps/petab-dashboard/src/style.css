@@ -581,10 +581,12 @@ legend {
 }
 
 /* the figures of plot.wasm: the colours of the page instead of the light ones of the SVG */
+/* as wide as its box, but a figure narrower than it (the square of the correlations) in its middle */
 .figure svg {
   display: block;
-  width: 100%;
+  max-width: 100%;
   height: auto;
+  margin-inline: auto;
 }
 
 .figure .charton-background rect {
@@ -620,6 +622,11 @@ legend {
 
 .figure .charton-grid * {
   stroke: var(--border);
+}
+
+/* the ink of the renderer an element takes no colour of its own in: the error bars of bars */
+.figure .sbmlsim-element path[stroke="#1b1f24"] {
+  stroke: var(--text);
 }
 
 .figure .sbmlsim-legend-frame {

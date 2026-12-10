@@ -26,7 +26,7 @@ Identifiability analyses a point, the best fit or the nominal values before a fi
 
 The profile likelihood of chosen parameters at that point draws every point as it is walked, and gives the interval and the identifiability of every parameter at the confidence level; a profile can be cancelled at any point, which keeps its points.
 
-Sensitivity gives the global sensitivity of the objective and of chosen observables over the bounds of the parameters, uniform on the scale of the fit: the first order and total indices of Sobol as a plot, or the elementary effects of Morris as a table per output, with the points whose simulations failed.
+Sensitivity gives the global sensitivity of the objective and of chosen observables over the bounds of the parameters, uniform on the scale of the fit: the first order and total indices of Sobol, or the elementary effects of Morris as a plot and a table per output, with the points whose simulations failed; a panel says so when its output does not vary over the samples.
 
 The analyses keep their results while the tabs change; a new fit drops the Fisher information and the profiles of the point before, another problem drops every analysis.
 
@@ -65,4 +65,4 @@ npm run assets   # builds the command line and writes its runtime to public/runt
 npm run dev
 ```
 
-`npm test` runs its tests, against the engine and `plot.wasm` when the runtime is written; `npm run build && npm run check:browser` checks the built app in headless Chrome: a fit, the plots of its report, an expanded plot, the downloads, the dark theme, a narrow screen, and the Fisher information, two profiles and the Sobol indices of a small design at the best fit.
+`npm test` runs its tests, against the engine and `plot.wasm` when the runtime is written; `npm run build && npm run check:browser` checks the built app in headless Chrome: a fit, the plots of its report, an expanded plot, the downloads, the dark theme, a narrow screen, and the Fisher information, two profiles, the Sobol indices and the elementary effects of Morris of small designs at the best fit.

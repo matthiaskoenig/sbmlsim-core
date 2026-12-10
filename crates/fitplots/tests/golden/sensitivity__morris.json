@@ -1,0 +1,366 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 3,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.15
+  },
+  "height": 294.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "legends": [
+    {
+      "frame": false,
+      "groups": [
+        "mu_star",
+        "sigma"
+      ],
+      "position": "right"
+    }
+  ],
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "err": [
+            251.7,
+            19.8,
+            96.4,
+            188.3,
+            61.0,
+            512.9
+          ],
+          "error_cap": 3.0,
+          "height": [
+            1023.8,
+            61.5,
+            388.2,
+            702.4,
+            214.9,
+            2210.3
+          ],
+          "horizontal": true,
+          "id": "mu_star_0",
+          "kind": "bar",
+          "label": "mean |effect| μ*",
+          "legend": "mu_star",
+          "style": {
+            "color": "#2a78d6",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            -0.2,
+            0.8,
+            1.8,
+            2.8,
+            3.8,
+            4.8
+          ]
+        },
+        {
+          "axis": "y",
+          "error_cap": 3.0,
+          "height": [
+            1311.6,
+            88.7,
+            402.5,
+            955.1,
+            301.2,
+            2875.0
+          ],
+          "horizontal": true,
+          "id": "sigma_0",
+          "kind": "bar",
+          "label": "std. deviation σ",
+          "legend": "sigma",
+          "style": {
+            "color": "#eb6834",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            0.2,
+            1.2,
+            2.2,
+            3.2,
+            4.2,
+            5.2
+          ]
+        }
+      ],
+      "id": "sensitivity_0",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "objective",
+      "x": {
+        "grid": true,
+        "label": "μ* and σ",
+        "label_visible": true,
+        "max": 3018.75,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo",
+          "log10_k_imp_hetero",
+          "log10_k_imp_homo",
+          "log10_k_phos"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 1,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "error_cap": 3.0,
+          "height": [
+            5.38,
+            0.47,
+            2.16,
+            3.94,
+            1.22,
+            11.07
+          ],
+          "horizontal": true,
+          "id": "mu_star_1",
+          "kind": "bar",
+          "label": "mean |effect| μ*",
+          "legend": "mu_star",
+          "style": {
+            "color": "#2a78d6",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            -0.2,
+            0.8,
+            1.8,
+            2.8,
+            3.8,
+            4.8
+          ]
+        },
+        {
+          "axis": "y",
+          "error_cap": 3.0,
+          "height": [
+            6.02,
+            0.58,
+            2.41,
+            4.73,
+            1.49,
+            12.85
+          ],
+          "horizontal": true,
+          "id": "sigma_1",
+          "kind": "bar",
+          "label": "std. deviation σ",
+          "legend": "sigma",
+          "style": {
+            "color": "#eb6834",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            0.2,
+            1.2,
+            2.2,
+            3.2,
+            4.2,
+            5.2
+          ]
+        }
+      ],
+      "id": "sensitivity_1",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "pSTAT5A_rel",
+      "x": {
+        "grid": true,
+        "label": "μ* and σ",
+        "label_visible": true,
+        "max": 13.4925,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo",
+          "log10_k_imp_hetero",
+          "log10_k_imp_homo",
+          "log10_k_phos"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    },
+    {
+      "column": 2,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "error_cap": 3.0,
+          "height": [
+            3.91,
+            0.2,
+            0.97,
+            2.64,
+            0.81,
+            8.93
+          ],
+          "horizontal": true,
+          "id": "mu_star_2",
+          "kind": "bar",
+          "label": "mean |effect| μ*",
+          "legend": "mu_star",
+          "style": {
+            "color": "#2a78d6",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            -0.2,
+            0.8,
+            1.8,
+            2.8,
+            3.8,
+            4.8
+          ]
+        },
+        {
+          "axis": "y",
+          "error_cap": 3.0,
+          "height": [
+            4.47,
+            0.27,
+            1.12,
+            3.18,
+            1.01,
+            10.6
+          ],
+          "horizontal": true,
+          "id": "sigma_2",
+          "kind": "bar",
+          "label": "std. deviation σ",
+          "legend": "sigma",
+          "style": {
+            "color": "#eb6834",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            0.2,
+            1.2,
+            2.2,
+            3.2,
+            4.2,
+            5.2
+          ]
+        }
+      ],
+      "id": "sensitivity_2",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "pSTAT5B_rel",
+      "x": {
+        "grid": true,
+        "label": "μ* and σ",
+        "label_visible": true,
+        "max": 11.13,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo",
+          "log10_k_imp_hetero",
+          "log10_k_imp_homo",
+          "log10_k_phos"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    }
+  ],
+  "width": 1051.55615234375
+}

@@ -1,11 +1,12 @@
 <script setup>
 // The global sensitivity of the objective and of chosen observables over the bounds of the
-// estimated parameters: the indices of Sobol as the plot of sbmlsim-fitplots, the elementary
-// effects of Morris as a table per output, with the progress of the points as they are evaluated.
+// estimated parameters: the indices of Sobol or the elementary effects of Morris as the plot of
+// sbmlsim-fitplots, those of Morris also as a table per output, with the progress of the points
+// as they are evaluated.
 import { computed, inject, nextTick, ref, shallowRef, watch } from "vue";
 
 import { analysisFigure, METHODS, morrisRows, sensitivityFraction } from "../core/analyses.js";
-import { formatDuration, readableFormat } from "../core/format.js";
+import { columnFormat, formatDuration } from "../core/format.js";
 import { useClock } from "../clock.js";
 import { loadFitPlots } from "../fitplots.js";
 import { providePlots } from "../plots.js";
@@ -88,13 +89,14 @@ watch(
   () => sensitivity.value?.value,
   async (value) => {
     figure.value = null;
-    if (!value || value.method !== "sobol") return;
+    if (!value) return;
+    const title = value.method === "morris" ? "Elementary effects" : "Sobol indices";
     try {
       const fitPlots = await loadFitPlots();
       if (sensitivity.value?.value !== value) return;
-      figure.value = analysisFigure({ key: "sensitivity", title: "Sobol indices", builder: "sensitivity", input: value, fitPlots });
+      figure.value = analysisFigure({ key: "sensitivity", title, builder: "sensitivity", input: value, fitPlots });
     } catch (error) {
-      figure.value = { key: "sensitivity", title: "Sobol indices", spec: null, note: null, error: error.message };
+      figure.value = { key: "sensitivity", title, spec: null, note: null, error: error.message };
     }
   },
   { immediate: true },
@@ -107,7 +109,8 @@ const morris = computed(() => {
   return value.outputs.map((output) => {
     const rows = morrisRows(output, value.parameters);
     const largest = Math.max(0, ...rows.map(({ muStar }) => (Number.isFinite(muStar) ? muStar : 0)));
-    const format = readableFormat(rows.flatMap(({ mu, muStar, sigma, muStarConf }) => [mu, muStar, sigma, muStarConf]), 3);
+    // a format per column: its significant digits, in exponents for the very large or very small
+    const format = Object.fromEntries(["muStar", "muStarConf", "mu", "sigma"].map((key) => [key, columnFormat(rows.map((row) => row[key]), 3)]));
     // the bootstrap gives the intervals of the objective and of an observable over its measurements
     const conf = rows.some(({ muStarConf }) => Number.isFinite(muStarConf));
     return { name: output.name, rows: rows.map((row) => ({ ...row, share: largest > 0 && Number.isFinite(row.muStar) ? row.muStar / largest : 0 })), format, conf };
@@ -242,11 +245,11 @@ const morris = computed(() => {
               <tbody>
                 <tr v-for="row in output.rows" :key="row.id">
                   <td class="mono id">{{ row.id }}</td>
-                  <td class="num mono">{{ output.format(row.muStar) }}</td>
+                  <td class="num mono">{{ output.format.muStar(row.muStar) }}</td>
                   <td class="share"><span class="track"><span :style="{ width: `${100 * row.share}%` }"></span></span></td>
-                  <td v-if="output.conf" class="num mono faint">{{ output.format(row.muStarConf) }}</td>
-                  <td class="num mono">{{ output.format(row.mu) }}</td>
-                  <td class="num mono">{{ output.format(row.sigma) }}</td>
+                  <td v-if="output.conf" class="num mono faint">{{ output.format.muStarConf(row.muStarConf) }}</td>
+                  <td class="num mono">{{ output.format.mu(row.mu) }}</td>
+                  <td class="num mono">{{ output.format.sigma(row.sigma) }}</td>
                 </tr>
               </tbody>
             </table>

@@ -13,7 +13,7 @@ import {
   fisherRows,
   profileRows,
 } from "../core/analyses.js";
-import { formatDuration, formatNumber, readableFormat } from "../core/format.js";
+import { columnFormat, formatDuration, formatNumber } from "../core/format.js";
 import { useClock } from "../clock.js";
 import { loadFitPlots } from "../fitplots.js";
 import { providePlots } from "../plots.js";
@@ -59,10 +59,12 @@ watch(
 const fisherTable = computed(() => {
   if (fisher.value?.status !== "done") return null;
   const rows = fisherRows(fisher.value.value, summary.value);
-  const values = readableFormat(rows.map(({ value }) => value), 5);
-  const errors = readableFormat(rows.map(({ error }) => error), 3);
-  const bounds = readableFormat(rows.flatMap(({ lower, upper }) => [lower, upper]), 4);
-  return { rows, values, errors, bounds };
+  // a format per column: its significant digits, in exponents for the very large or very small
+  const values = columnFormat(rows.map(({ value }) => value), 5);
+  const errors = columnFormat(rows.map(({ error }) => error), 3);
+  const lower = columnFormat(rows.map(({ lower }) => lower), 4);
+  const upper = columnFormat(rows.map(({ upper }) => upper), 4);
+  return { rows, values, errors, lower, upper };
 });
 
 const fisherFacts = computed(() => {
@@ -152,9 +154,10 @@ const profileFacts = computed(() => {
 const intervals = computed(() => {
   if (profile.value?.status !== "done") return null;
   const rows = profileRows(profile.value.value);
-  const values = readableFormat(rows.map(({ value }) => value), 5);
-  const bounds = readableFormat(rows.flatMap(({ lower, upper }) => [lower, upper]), 4);
-  return { rows, values, bounds };
+  const values = columnFormat(rows.map(({ value }) => value), 5);
+  const lower = columnFormat(rows.map(({ lower }) => lower), 4);
+  const upper = columnFormat(rows.map(({ upper }) => upper), 4);
+  return { rows, values, lower, upper };
 });
 
 const allChosen = computed(() => settings.value.profileParameters.length === summary.value.parameters.length);
@@ -258,8 +261,8 @@ const levelLabel = (level) => LEVELS.find(({ value }) => value === level)?.label
                     <td class="num mono" :title="`on the ${row.scale} scale of the fit`">
                       {{ fisherTable.errors(row.error) }}<small v-if="row.scale !== 'lin'" class="scale">{{ row.scale }}</small>
                     </td>
-                    <td class="num mono">{{ fisherTable.bounds(row.lower) }}</td>
-                    <td class="num mono">{{ fisherTable.bounds(row.upper) }}</td>
+                    <td class="num mono">{{ fisherTable.lower(row.lower) }}</td>
+                    <td class="num mono">{{ fisherTable.upper(row.upper) }}</td>
                     <td><span class="badge" :class="STATUS[row.status].tone" :title="STATUS[row.status].hint">{{ STATUS[row.status].label }}</span></td>
                   </tr>
                 </tbody>
@@ -383,10 +386,10 @@ const levelLabel = (level) => LEVELS.find(({ value }) => value === level)?.label
                       <td class="mono id">{{ row.id }}</td>
                       <td class="num mono">{{ intervals.values(row.value) }}</td>
                       <td class="num mono" :title="row.lower === null ? 'the profile does not reach the threshold below' : undefined">
-                        {{ row.lower === null ? "open" : intervals.bounds(row.lower) }}
+                        {{ row.lower === null ? "open" : intervals.lower(row.lower) }}
                       </td>
                       <td class="num mono" :title="row.upper === null ? 'the profile does not reach the threshold above' : undefined">
-                        {{ row.upper === null ? "open" : intervals.bounds(row.upper) }}
+                        {{ row.upper === null ? "open" : intervals.upper(row.upper) }}
                       </td>
                       <td class="num">{{ row.points }}</td>
                       <td>
