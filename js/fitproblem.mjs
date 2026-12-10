@@ -63,6 +63,115 @@ export const FIT_CONVERGED = Object.freeze([
 ]);
 
 /**
+ * The optimizers of a fit by their name in `fit/1` (`sbmlsim_core.FIT_METHODS` of python,
+ * `sbmlsim_fit::METHODS`): the `kind` of an optimizer (`least_squares`, `gradient`,
+ * `derivative_free` or `global`), the fields of the settings it reads, its own options, whether
+ * it uses the start of a run and whether it needs finite bounds. `fit` of a PEtab problem of a
+ * page (`petab.mjs`) takes every one of them by its name in camel case (`"nelderMead"`,
+ * `{ cmaEs: { seed: 7 } }`).
+ */
+export const FIT_METHODS = Object.freeze({
+  trust_region: Object.freeze({
+    kind: "least_squares",
+    settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "loss", "f_scale", "x_scale", "diff_step", "automatic_diff_step"]),
+    options: Object.freeze([]),
+    uses_start: true,
+    finite_bounds: false,
+  }),
+  levenberg_marquardt: Object.freeze({
+    kind: "least_squares",
+    settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance"]),
+    options: Object.freeze(["tau", "rstep", "theta"]),
+    uses_start: true,
+    finite_bounds: false,
+  }),
+  differential_evolution: Object.freeze({
+    kind: "global",
+    settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "x_scale", "diff_step", "automatic_diff_step"]),
+    options: Object.freeze(["seed", "population", "f", "dither", "cr", "tol", "atol", "polish"]),
+    uses_start: false,
+    finite_bounds: true,
+  }),
+  lbfgsb: Object.freeze({
+    kind: "gradient",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations", "gradient_tolerance", "cost_tolerance"]),
+    options: Object.freeze(["memory"]),
+    uses_start: true,
+    finite_bounds: false,
+  }),
+  tnc: Object.freeze({
+    kind: "gradient",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations", "gradient_tolerance"]),
+    options: Object.freeze(["memory", "max_cg_iterations", "cg_tolerance", "difference_step"]),
+    uses_start: true,
+    finite_bounds: false,
+  }),
+  slsqp: Object.freeze({
+    kind: "gradient",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+    options: Object.freeze(["accuracy", "max_subproblem_iterations"]),
+    uses_start: true,
+    finite_bounds: false,
+  }),
+  bobyqa: Object.freeze({
+    kind: "derivative_free",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+    options: Object.freeze(["initial_radius", "final_radius", "interpolation_points"]),
+    uses_start: true,
+    finite_bounds: false,
+  }),
+  cobyla: Object.freeze({
+    kind: "derivative_free",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+    options: Object.freeze(["initial_radius", "final_radius"]),
+    uses_start: true,
+    finite_bounds: false,
+  }),
+  nelder_mead: Object.freeze({
+    kind: "derivative_free",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+    options: Object.freeze(["adaptive", "simplex_size_tolerance", "simplex_cost_tolerance"]),
+    uses_start: true,
+    finite_bounds: false,
+  }),
+  mads: Object.freeze({
+    kind: "derivative_free",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+    options: Object.freeze(["initial_poll_size", "minimum_poll_size"]),
+    uses_start: true,
+    finite_bounds: false,
+  }),
+  cma_es: Object.freeze({
+    kind: "global",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+    options: Object.freeze(["seed", "sigma", "population", "distribution_tolerance"]),
+    uses_start: true,
+    finite_bounds: false,
+  }),
+  particle_swarm: Object.freeze({
+    kind: "global",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+    options: Object.freeze(["seed", "swarm_size", "inertia", "cognitive", "social"]),
+    uses_start: false,
+    finite_bounds: true,
+  }),
+  direct: Object.freeze({
+    kind: "global",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+    options: Object.freeze(["epsilon", "radius_tolerance", "volume_tolerance"]),
+    uses_start: false,
+    finite_bounds: true,
+  }),
+  gbnm: Object.freeze({
+    kind: "global",
+    settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+    options: Object.freeze(["seed", "restart_candidates", "initial_simplex_fraction"]),
+    uses_start: true,
+    finite_bounds: true,
+  }),
+});
+
+/**
  * The status of a run of a fit which failed with an error of its own, its `message` the error
  * (`sbmlsim_core.FIT_FAILED_RUN` of python, `sbmlsim_fit::FAILED_RUN`).
  */

@@ -1,7 +1,8 @@
 //! The optimizers of basin besides the trust region, the Levenberg-Marquardt and the
 //! differential evolution: every one finds the parameters of the data of a pair, reads its
 //! options from the settings, refuses the fields of the settings it would ignore, repeats its
-//! bits, and runs on the batch only.
+//! bits, and runs the fit of a problem but not a function of a test; `asking.rs` runs them on
+//! a host.
 
 use sbmlsim_fit::{Algorithm, FitError, METHODS, Objective, Scale, Settings, minimize};
 
@@ -231,7 +232,7 @@ impl Objective for Line {
 }
 
 #[test]
-fn an_optimizer_of_basin_runs_a_fit_on_the_batch_only() {
+fn a_function_of_a_test_runs_the_optimizers_of_the_crate_alone() {
     let settings = Settings {
         algorithm: serde_json::from_str(r#""lbfgsb""#).unwrap(),
         ..Settings::default()
@@ -240,10 +241,7 @@ fn an_optimizer_of_basin_runs_a_fit_on_the_batch_only() {
         Ok(_) => panic!("L-BFGS-B ran over a function of a test"),
         Err(error) => error.to_string(),
     };
-    assert!(
-        error.contains("runs a fit on the batch of the engine only"),
-        "{error}"
-    );
+    assert!(error.contains("runs the fit of a problem"), "{error}");
 }
 
 #[test]

@@ -5,15 +5,15 @@
 //!
 //! Every one of them minimizes the cost of the fit, half the sum of the squares of its
 //! residuals, within the bounds of its parameters, and reads the settings of its block
-//! ([`Algorithm`](crate::Algorithm)) and the fields of [`Settings`] its entry of [`METHODS`]
+//! ([`Algorithm`](crate::Algorithm)) and the fields of [`Settings`](crate::Settings) its entry of [`METHODS`]
 //! names; a field it would ignore is refused. A gradient is `Jᵀ r` of the jacobian of the
 //! engine at the point (its sensitivities, or the difference quotients of the problem), with
 //! the residuals and the jacobian out of one batch. The members of a population (CMA-ES, the
 //! particle swarm) are evaluated next to each other on the threads of the problem.
 //!
-//! They run a fit on the batch of the engine (python, rust, the command line), not the fit of
-//! a host which simulates itself ([`crate::Asking`]), which runs the optimizers of the crate
-//! and the Levenberg-Marquardt.
+//! They run a fit on the batch of the engine (python, rust, the command line) and the fit of a
+//! host which simulates itself ([`crate::Asking`]), the same optimizer of `basin_solver!` on
+//! either; a function of a test ([`crate::minimize`]) runs the optimizers of the crate alone.
 
 use serde::{Deserialize, Serialize};
 
@@ -607,41 +607,218 @@ impl Gbnm {
     }
 }
 
+/// The seed of the run `run` of a fit of several, the child seed of [`sbmlsim_abi::draws`]: the
+/// seed itself for the first run.
+pub(crate) fn seed_of(seed: u64, run: u64) -> u64 {
+    sbmlsim_abi::draws::child_seed(seed, run)
+}
+
+/// The initial step size of a CMA-ES without one: a quarter of the narrowest finite box, one
+/// without a finite box.
+pub(crate) fn sigma_of(lower: &[f64], upper: &[f64]) -> f64 {
+    lower
+        .iter()
+        .zip(upper)
+        .map(|(low, high)| high - low)
+        .filter(|width| width.is_finite() && *width > 0.0)
+        .fold(None, |least: Option<f64>, width| {
+            Some(least.map_or(width, |l| l.min(width)))
+        })
+        .map_or(1.0, |width| 0.25 * width)
+}
+
+/// The residuals of a point as the optimizers see them: one which is not finite is
+/// [`crate::FAILED_RESIDUAL`], the failure of the point.
+pub(crate) fn finite(mut residuals: Vec<f64>) -> Vec<f64> {
+    for value in &mut residuals {
+        if !value.is_finite() {
+            *value = crate::FAILED_RESIDUAL;
+        }
+    }
+    residuals
+}
+
+/// The gradient `Jᵀ r` of the cost of residuals whose jacobian is `jacobian`, row major, the
+/// rows of failed residuals taken as zero.
+pub(crate) fn gradient_of(jacobian: Vec<f64>, residuals: &[f64], n: usize) -> Vec<f64> {
+    let jacobian = crate::trf::without_failed_rows(jacobian, residuals);
+    let mut gradient = vec![0.0; n];
+    for (row, residual) in jacobian.chunks(n).zip(residuals) {
+        for (g, value) in gradient.iter_mut().zip(row) {
+            *g += value * residual;
+        }
+    }
+    gradient
+}
+
+/// Builds the optimizer of basin of the settings, the run `$run` of a fit of several, and
+/// hands it to the macro `$go` with where it starts: `$go!(solver, from start)` for one which
+/// starts at the start of the run, `$go!(solver, state state)` for one which starts from a
+/// state of its own (the particle swarm, DIRECT). The batch ([`run`]) and a host
+/// ([`crate::Asking`]) run the same optimizer.
+macro_rules! basin_solver {
+    ($settings:expr, $run:expr, $sigma:expr, $from:expr, $go:ident) => {{
+        let settings: &$crate::Settings = $settings;
+        match settings.algorithm {
+                $crate::Algorithm::Lbfgsb(options) => {
+                    let mut solver = ::basin::Lbfgs::new()
+                        .with_absolute_projected_gradient_tolerance(settings.gradient_tolerance)
+                        .with_relative_cost_reduction_tolerance(settings.cost_tolerance);
+                    if let Some(memory) = options.memory {
+                        solver = solver.with_m_capacity(memory);
+                    }
+                    $go!(solver, from $from)
+                }
+                $crate::Algorithm::Tnc(options) => {
+                    let mut solver = ::basin::Tnc::new()
+                        .with_absolute_projected_gradient_tolerance(settings.gradient_tolerance);
+                    if let Some(memory) = options.memory {
+                        solver = solver.with_memory(memory);
+                    }
+                    if let Some(limit) = options.max_cg_iterations {
+                        solver = solver.with_max_cg_iterations(limit);
+                    }
+                    if let Some(tolerance) = options.cg_tolerance {
+                        solver = solver.with_relative_cg_residual_tolerance(tolerance);
+                    }
+                    if let Some(step) = options.difference_step {
+                        solver = solver.with_difference_step(step);
+                    }
+                    $go!(solver, from $from)
+                }
+                $crate::Algorithm::Slsqp(options) => {
+                    let mut solver = ::basin::Slsqp::new();
+                    if let Some(accuracy) = options.accuracy {
+                        solver = solver.with_absolute_accuracy_tolerance(accuracy);
+                    }
+                    if let Some(limit) = options.max_subproblem_iterations {
+                        solver = solver.with_max_subproblem_iterations(limit);
+                    }
+                    $go!(solver, from $from)
+                }
+                $crate::Algorithm::Bobyqa(options) => {
+                    let mut solver = ::basin::Bobyqa::new();
+                    if let Some(radius) = options.initial_radius {
+                        solver = solver.with_initial_radius(radius);
+                    }
+                    if let Some(radius) = options.final_radius {
+                        solver = solver.with_final_radius(radius);
+                    }
+                    if let Some(points) = options.interpolation_points {
+                        solver = solver.with_npt(points);
+                    }
+                    $go!(solver, from $from)
+                }
+                $crate::Algorithm::Cobyla(options) => {
+                    let mut solver = ::basin::Cobyla::new();
+                    if let Some(radius) = options.initial_radius {
+                        solver = solver.with_initial_radius(radius);
+                    }
+                    if let Some(radius) = options.final_radius {
+                        solver = solver.with_final_radius(radius);
+                    }
+                    $go!(solver, from $from)
+                }
+                $crate::Algorithm::NelderMead(options) => {
+                    let solver = if options.adaptive {
+                        ::basin::NelderMead::adaptive()
+                    } else {
+                        ::basin::NelderMead::new()
+                    };
+                    let mut solver = solver.projected();
+                    if let Some(tolerance) = options.simplex_size_tolerance {
+                        solver = solver.with_absolute_simplex_size_tolerance(tolerance);
+                    }
+                    if let Some(tolerance) = options.simplex_cost_tolerance {
+                        solver = solver.with_absolute_simplex_cost_tolerance(tolerance);
+                    }
+                    $go!(solver, from $from)
+                }
+                $crate::Algorithm::Mads(options) => {
+                    let mut solver = ::basin::Mads::new();
+                    if let Some(size) = options.initial_poll_size {
+                        solver = solver.with_initial_poll_size(size);
+                    }
+                    if let Some(size) = options.minimum_poll_size {
+                        solver = solver.with_minimum_poll_size(size);
+                    }
+                    $go!(solver.bounded(), from $from)
+                }
+                $crate::Algorithm::CmaEs(options) => {
+                    let mut solver = ::basin::BoundedCmaEs::<Vec<f64>, ::basin::DenseMatrix>::new(
+                        $crate::solvers::seed_of(options.seed, $run),
+                        options.sigma.unwrap_or($sigma),
+                    )
+                    .with_absolute_distribution_size_tolerance(options.distribution_tolerance);
+                    if let Some(population) = options.population {
+                        solver = solver.with_lambda(population);
+                    }
+                    $go!(solver, from $from)
+                }
+                $crate::Algorithm::ParticleSwarm(options) => {
+                    let mut solver = ::basin::GlobalBestPso::new($crate::solvers::seed_of(options.seed, $run));
+                    if let Some(size) = options.swarm_size {
+                        solver = solver.with_swarm_size(size);
+                    }
+                    if let Some(inertia) = options.inertia {
+                        solver = solver.with_inertia(inertia);
+                    }
+                    if let Some(cognitive) = options.cognitive {
+                        solver = solver.with_cognitive(cognitive);
+                    }
+                    if let Some(social) = options.social {
+                        solver = solver.with_social(social);
+                    }
+                    $go!(solver, state ::basin::PopulationProgress::<Vec<f64>>::empty())
+                }
+                $crate::Algorithm::Direct(options) => {
+                    let mut solver = ::basin::Direct::new();
+                    if let Some(epsilon) = options.epsilon {
+                        solver = solver.with_epsilon(epsilon);
+                    }
+                    if let Some(tolerance) = options.radius_tolerance {
+                        solver = solver.with_absolute_radius_tolerance(tolerance);
+                    }
+                    if let Some(tolerance) = options.volume_tolerance {
+                        solver = solver.with_relative_volume_tolerance(tolerance);
+                    }
+                    // DIRECT starts at the center of the box, whatever the start of the run
+                    $go!(solver, state ::basin::PointState::new($from.to_vec()))
+                }
+                $crate::Algorithm::Gbnm(options) => {
+                    let mut solver = ::basin::Gbnm::new($crate::solvers::seed_of(options.seed, $run));
+                    if let Some(count) = options.restart_candidates {
+                        solver = solver.with_restart_candidates(count);
+                    }
+                    if let Some(fraction) = options.initial_simplex_fraction {
+                        solver = solver.with_initial_simplex_fraction(fraction);
+                    }
+                    $go!(solver, from $from)
+                }
+                $crate::Algorithm::TrustRegion
+                | $crate::Algorithm::LevenbergMarquardt(_)
+                | $crate::Algorithm::DifferentialEvolution(_) => {
+                    unreachable!("the optimizers of the crate run in `optimize::run`")
+                }
+        }
+    }};
+}
+pub(crate) use basin_solver;
+
 #[cfg(feature = "native")]
 pub(crate) use native::run;
 
 #[cfg(feature = "native")]
 mod native {
     use basin::{
-        ApplicationStop, Bobyqa, BoundedCmaEs, BoxBounds, Cobyla, ConstraintDescription,
-        ConstraintSet, Constraints, CostFunction, DenseMatrix, Direct, Executor, Gbnm,
-        GlobalBestPso, Gradient, Lbfgs, Mads, NelderMead, PointState, PopulationProgress, Slsqp,
-        Tnc,
+        ApplicationStop, BoxBounds, ConstraintDescription, ConstraintSet, Constraints,
+        CostFunction, Executor, Gradient,
     };
 
+    use super::{finite, gradient_of, sigma_of};
+    use crate::Settings;
     use crate::optimize::{Minimum, Stop, budget_of, fault};
     use crate::problem::{FitError, Problem};
-    use crate::{Algorithm, Settings};
-
-    /// The seed of the run `run` of a fit of several, the child seed of [`sbmlsim_abi::draws`]: the
-    /// seed itself for the first run.
-    fn seed_of(seed: u64, run: u64) -> u64 {
-        sbmlsim_abi::draws::child_seed(seed, run)
-    }
-
-    /// The initial step size of a CMA-ES without one: a quarter of the narrowest finite box, one
-    /// without a finite box.
-    fn sigma_of(lower: &[f64], upper: &[f64]) -> f64 {
-        lower
-            .iter()
-            .zip(upper)
-            .map(|(low, high)| high - low)
-            .filter(|width| width.is_finite() && *width > 0.0)
-            .fold(None, |least: Option<f64>, width| {
-                Some(least.map_or(width, |l| l.min(width)))
-            })
-            .map_or(1.0, |width| 0.25 * width)
-    }
 
     /// A [`Problem`] as a minimization of basin within its bounds: the cost of a point and its
     /// gradient `Jᵀ r`.
@@ -649,17 +826,6 @@ mod native {
         problem: &'a Problem,
         lower: Vec<f64>,
         upper: Vec<f64>,
-    }
-
-    /// The residuals of a point as the optimizers see them: one which is not finite is
-    /// [`crate::FAILED_RESIDUAL`], the failure of the point.
-    fn finite(mut residuals: Vec<f64>) -> Vec<f64> {
-        for value in &mut residuals {
-            if !value.is_finite() {
-                *value = crate::FAILED_RESIDUAL;
-            }
-        }
-        residuals
     }
 
     impl CostFunction for Cost<'_> {
@@ -679,15 +845,7 @@ mod native {
         fn gradient(&self, x: &Vec<f64>) -> Result<Vec<f64>, FitError> {
             let linearized = self.problem.linearize(x)?;
             let residuals = finite(linearized.residuals);
-            let jacobian = crate::trf::without_failed_rows(linearized.jacobian, &residuals);
-            let n = x.len();
-            let mut gradient = vec![0.0; n];
-            for (row, residual) in jacobian.chunks(n).zip(&residuals) {
-                for (g, value) in gradient.iter_mut().zip(row) {
-                    *g += value * residual;
-                }
-            }
-            Ok(gradient)
+            Ok(gradient_of(linearized.jacobian, &residuals, x.len()))
         }
     }
 
@@ -756,149 +914,15 @@ mod native {
             upper,
         };
         let (x, iterations, evaluations, jacobians, status) = problem.install(|| {
-            Ok::<_, FitError>(match settings.algorithm {
-                Algorithm::Lbfgsb(options) => {
-                    let mut solver = Lbfgs::new()
-                        .with_absolute_projected_gradient_tolerance(settings.gradient_tolerance)
-                        .with_relative_cost_reduction_tolerance(settings.cost_tolerance);
-                    if let Some(memory) = options.memory {
-                        solver = solver.with_m_capacity(memory);
-                    }
-                    solve!(cost, solver, from, settings, stop)
-                }
-                Algorithm::Tnc(options) => {
-                    let mut solver = Tnc::new()
-                        .with_absolute_projected_gradient_tolerance(settings.gradient_tolerance);
-                    if let Some(memory) = options.memory {
-                        solver = solver.with_memory(memory);
-                    }
-                    if let Some(limit) = options.max_cg_iterations {
-                        solver = solver.with_max_cg_iterations(limit);
-                    }
-                    if let Some(tolerance) = options.cg_tolerance {
-                        solver = solver.with_relative_cg_residual_tolerance(tolerance);
-                    }
-                    if let Some(step) = options.difference_step {
-                        solver = solver.with_difference_step(step);
-                    }
-                    solve!(cost, solver, from, settings, stop)
-                }
-                Algorithm::Slsqp(options) => {
-                    let mut solver = Slsqp::new();
-                    if let Some(accuracy) = options.accuracy {
-                        solver = solver.with_absolute_accuracy_tolerance(accuracy);
-                    }
-                    if let Some(limit) = options.max_subproblem_iterations {
-                        solver = solver.with_max_subproblem_iterations(limit);
-                    }
-                    solve!(cost, solver, from, settings, stop)
-                }
-                Algorithm::Bobyqa(options) => {
-                    let mut solver = Bobyqa::new();
-                    if let Some(radius) = options.initial_radius {
-                        solver = solver.with_initial_radius(radius);
-                    }
-                    if let Some(radius) = options.final_radius {
-                        solver = solver.with_final_radius(radius);
-                    }
-                    if let Some(points) = options.interpolation_points {
-                        solver = solver.with_npt(points);
-                    }
-                    solve!(cost, solver, from, settings, stop)
-                }
-                Algorithm::Cobyla(options) => {
-                    let mut solver = Cobyla::new();
-                    if let Some(radius) = options.initial_radius {
-                        solver = solver.with_initial_radius(radius);
-                    }
-                    if let Some(radius) = options.final_radius {
-                        solver = solver.with_final_radius(radius);
-                    }
-                    solve!(cost, solver, from, settings, stop)
-                }
-                Algorithm::NelderMead(options) => {
-                    let solver = if options.adaptive {
-                        NelderMead::adaptive()
-                    } else {
-                        NelderMead::new()
-                    };
-                    let mut solver = solver.projected();
-                    if let Some(tolerance) = options.simplex_size_tolerance {
-                        solver = solver.with_absolute_simplex_size_tolerance(tolerance);
-                    }
-                    if let Some(tolerance) = options.simplex_cost_tolerance {
-                        solver = solver.with_absolute_simplex_cost_tolerance(tolerance);
-                    }
-                    solve!(cost, solver, from, settings, stop)
-                }
-                Algorithm::Mads(options) => {
-                    let mut solver = Mads::new();
-                    if let Some(size) = options.initial_poll_size {
-                        solver = solver.with_initial_poll_size(size);
-                    }
-                    if let Some(size) = options.minimum_poll_size {
-                        solver = solver.with_minimum_poll_size(size);
-                    }
-                    solve!(cost, solver.bounded(), from, settings, stop)
-                }
-                Algorithm::CmaEs(options) => {
-                    let mut solver = BoundedCmaEs::<Vec<f64>, DenseMatrix>::new(
-                        seed_of(options.seed, run),
-                        options.sigma.unwrap_or(sigma),
-                    )
-                    .with_absolute_distribution_size_tolerance(options.distribution_tolerance);
-                    if let Some(population) = options.population {
-                        solver = solver.with_lambda(population);
-                    }
-                    solve!(cost, solver, from, settings, stop)
-                }
-                Algorithm::ParticleSwarm(options) => {
-                    let mut solver = GlobalBestPso::new(seed_of(options.seed, run));
-                    if let Some(size) = options.swarm_size {
-                        solver = solver.with_swarm_size(size);
-                    }
-                    if let Some(inertia) = options.inertia {
-                        solver = solver.with_inertia(inertia);
-                    }
-                    if let Some(cognitive) = options.cognitive {
-                        solver = solver.with_cognitive(cognitive);
-                    }
-                    if let Some(social) = options.social {
-                        solver = solver.with_social(social);
-                    }
-                    let swarm = PopulationProgress::<Vec<f64>>::empty();
-                    solve!(cost, solver, state swarm, settings, stop)
-                }
-                Algorithm::Direct(options) => {
-                    let mut solver = Direct::new();
-                    if let Some(epsilon) = options.epsilon {
-                        solver = solver.with_epsilon(epsilon);
-                    }
-                    if let Some(tolerance) = options.radius_tolerance {
-                        solver = solver.with_absolute_radius_tolerance(tolerance);
-                    }
-                    if let Some(tolerance) = options.volume_tolerance {
-                        solver = solver.with_relative_volume_tolerance(tolerance);
-                    }
-                    // DIRECT starts at the center of the box, whatever the start of the run
-                    solve!(cost, solver, state PointState::new(from.to_vec()), settings, stop)
-                }
-                Algorithm::Gbnm(options) => {
-                    let mut solver = Gbnm::new(seed_of(options.seed, run));
-                    if let Some(count) = options.restart_candidates {
-                        solver = solver.with_restart_candidates(count);
-                    }
-                    if let Some(fraction) = options.initial_simplex_fraction {
-                        solver = solver.with_initial_simplex_fraction(fraction);
-                    }
-                    solve!(cost, solver, from, settings, stop)
-                }
-                Algorithm::TrustRegion
-                | Algorithm::LevenbergMarquardt(_)
-                | Algorithm::DifferentialEvolution(_) => {
-                    unreachable!("the optimizers of the crate run in `optimize::run`")
-                }
-            })
+            macro_rules! go {
+                ($solver:expr, from $from:expr) => {
+                    solve!(cost, $solver, $from, settings, stop)
+                };
+                ($solver:expr, state $state:expr) => {
+                    solve!(cost, $solver, state $state, settings, stop)
+                };
+            }
+            Ok::<_, FitError>(super::basin_solver!(settings, run, sigma, from, go))
         })?;
         let residuals = finite(problem.residuals(&x)?);
         Ok(Minimum {

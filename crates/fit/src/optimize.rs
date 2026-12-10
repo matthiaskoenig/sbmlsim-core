@@ -888,8 +888,8 @@ impl Driver {
             }
             algorithm => {
                 return Err(FitError::Optimizer(format!(
-                    "is the {} of basin, which runs a fit on the batch of the engine only, not \
-                     the fit of a host which simulates itself or a function of a test",
+                    "is the {} of basin, which runs the fit of a problem, on the batch of the \
+                     engine or on a host which simulates itself, not a function of a test",
                     algorithm.name()
                 )));
             }
