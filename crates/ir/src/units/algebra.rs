@@ -54,15 +54,21 @@ pub(crate) const INVALID: usize = KINDS.len();
 /// The kind `dimensionless`.
 pub(crate) const DIMENSIONLESS: usize = 6;
 
-/// The kind of a name, [`INVALID`] for a name which is no unit kind.
+/// The kind of a name, [`INVALID`] for a name which is no unit kind: `UnitKind_forName`, which
+/// ignores the case, so `Celsius`, the spelling of SBML Level 1 and Level 2 Version 1 which
+/// libsbml writes in every level, is the kind `celsius`.
 pub(crate) fn kind_of(name: &str) -> usize {
-    KINDS.iter().position(|k| *k == name).unwrap_or(INVALID)
+    KINDS
+        .iter()
+        .position(|k| k.eq_ignore_ascii_case(name))
+        .unwrap_or(INVALID)
 }
 
 /// Whether a name is a unit kind of SBML Level 3, `UnitKind_isValidUnitKindString`: every kind
-/// but `celsius`, `liter` and `meter`.
+/// but `celsius`, `liter` and `meter`, in any case.
 pub(crate) fn is_level3_kind(name: &str) -> bool {
-    !matches!(name, "celsius" | "liter" | "meter") && kind_of(name) != INVALID
+    let kind = kind_of(name);
+    kind != INVALID && !matches!(KINDS[kind], "celsius" | "liter" | "meter")
 }
 
 /// A unit of libsbml.
@@ -390,6 +396,12 @@ mod tests {
     fn the_kinds_are_in_the_order_of_libsbml() {
         assert_eq!(kind_of("dimensionless"), DIMENSIONLESS);
         assert_eq!(kind_of("weber"), 35);
+        // libsbml reads a kind in any case and writes `Celsius`
+        assert_eq!(kind_of("Celsius"), kind_of("celsius"));
+        assert_eq!(kind_of("MOLE"), kind_of("mole"));
+        assert_eq!(kind_of("celsiu"), INVALID);
+        assert!(is_level3_kind("Mole"));
+        assert!(!is_level3_kind("Celsius"));
         assert_eq!(kind_of("foo"), INVALID);
         assert!(is_level3_kind("litre") && !is_level3_kind("liter"));
     }
