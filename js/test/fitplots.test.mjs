@@ -78,6 +78,34 @@ test("typed arrays and values which are not finite are the input of a fit", asyn
   );
 });
 
+test("the noise of an observable from the observable table is the noise of its measurements", async () => {
+  const plot = await loadPlot(wasm());
+  const { residualBoxplot, costBar } = createFitPlots({ plot });
+  const measurements = [
+    { observableId: "a", time: 0, measurement: 10 },
+    { observableId: "a", time: 1, measurement: 20 },
+    { observableId: "b", time: 0, measurement: 3 },
+  ];
+  const simulated = new Float64Array([12, 18, 2.5]);
+  const sigma = [0.1, 0.1, 1];
+  // the rows of observables.tsv, an empty cell a normal noise
+  const observables = [
+    { observableId: "a", noiseDistribution: "log-normal" },
+    { observableId: "b", noiseDistribution: "" },
+  ];
+  const rows = measurements.map((row, k) => ({ ...row, noiseDistribution: k < 2 ? "log-normal" : "normal" }));
+  for (const build of [residualBoxplot, costBar]) {
+    assert.deepEqual(build({ measurements, simulated, sigma, observables }), build({ measurements: rows, simulated, sigma }));
+  }
+  const spec = residualBoxplot({ measurements, simulated, sigma, observables });
+  const points = spec.plots[0].elements.find(({ id }) => id === "points_0");
+  assert.ok(Math.abs(points.y[0] - Math.log(10 / 12) / 0.1) < 1e-12);
+  assert.throws(
+    () => costBar({ measurements, simulated, observables: [{ observableId: "a", noiseDistribution: "lognormal" }] }),
+    (e) => e instanceof PlotError && /lognormal/.test(e.message),
+  );
+});
+
 test("a request which is wrong is refused with what is wrong", async () => {
   const plot = await loadPlot(wasm());
   const { waterfall, goodnessOfFit } = createFitPlots({ plot });

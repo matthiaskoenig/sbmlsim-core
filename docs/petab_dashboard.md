@@ -14,9 +14,15 @@ The tables show every id as a link: a name in a cell goes to the row which defin
 
 A fit runs from several starts at once, the nominal point and points drawn in the bounds, and draws the objective of every iteration of every start as it runs; a fit can be cancelled at any step.
 
-The results are the best parameters within their bounds, every run with its status, and the log-likelihood against the reference of an example.
+The results are the best parameters within their bounds, every run with its status, the log-likelihood against the reference of an example, and the plots of the [fit report](fitplots.md):
 
-An empty field of the settings is the default of the engine, which the field shows: the trust region with the tolerances of the integrator, at least `1e-8`, and 100 iterations.
+- Optimization: the waterfall of the starts and the cost of every iteration of every start.
+- Fit quality: goodness of fit, Bland-Altman, the weighted residuals and the cost per observable.
+- Parameters and observables: the best fit within the bounds, and the data with the prediction of the best fit at the times of the measurements.
+
+A plot expands to the full window (Escape closes it) and downloads as SVG and PNG, as the fit report lays it out. The plots take the noise of every observable from its observable table, so the residuals and the cost of a log-normal or log-laplace noise are the ones of the logarithms, which its sigma weights.
+
+An empty field of the settings is the default of the engine, which the field shows: the trust region with the tolerances of the integrator, at least `1e-8`, and 100 iterations. Advanced shows every setting of the chosen optimizer: the tolerances of the cost, the step and the gradient, and of a differential evolution its population, its seed, the factor or the dither of its mutation, its crossover, the tolerances of its convergence and its polish.
 
 ## How it runs
 
@@ -47,4 +53,4 @@ npm run assets   # builds the command line and writes its runtime to public/runt
 npm run dev
 ```
 
-`npm test` runs its tests, against the engine and `plot.wasm` when the runtime is written.
+`npm test` runs its tests, against the engine and `plot.wasm` when the runtime is written; `npm run build && npm run check:browser` checks the built app in headless Chrome: a fit, the plots of its report, an expanded plot, the downloads, the dark theme and a narrow screen.

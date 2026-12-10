@@ -82,6 +82,63 @@ def test_a_table_of_measurements_is_its_rows() -> None:
     ) == fitplots.spec("observables", {"measurements": rows, "simulated": simulated})
 
 
+def test_the_noise_of_an_observable_from_its_table_is_the_noise_of_its_measurements() -> (
+    None
+):
+    pd = pytest.importorskip("pandas")
+    rows = [
+        {"observableId": "a", "time": 0.0, "measurement": 10.0},
+        {"observableId": "a", "time": 1.0, "measurement": 20.0},
+        {"observableId": "b", "time": 0.0, "measurement": 3.0},
+    ]
+    simulated = np.array([12.0, 18.0, 2.5])
+    sigma = [0.1, 0.1, 1.0]
+    # the observable table as pandas reads observables.tsv: an empty cell is nan, a normal noise
+    observables = pd.DataFrame(
+        [
+            {"observableId": "a", "noiseDistribution": "log-normal"},
+            {"observableId": "b", "noiseDistribution": np.nan},
+        ]
+    )
+    per_row = [
+        {**row, "noiseDistribution": "log-normal" if k < 2 else "normal"}
+        for k, row in enumerate(rows)
+    ]
+    for plot in ("residual_boxplot", "cost_bar"):
+        assert fitplots.spec(
+            plot,
+            {
+                "measurements": pd.DataFrame(rows),
+                "simulated": simulated,
+                "sigma": sigma,
+                "observables": observables,
+            },
+        ) == fitplots.spec(
+            plot, {"measurements": per_row, "simulated": simulated, "sigma": sigma}
+        )
+    spec = fitplots.spec(
+        "residual_boxplot",
+        {
+            "measurements": rows,
+            "simulated": simulated,
+            "sigma": sigma,
+            "observables": observables,
+        },
+    )
+    points = next(e for e in spec["plots"][0]["elements"] if e["id"] == "points_0")
+    assert points["y"][0] == pytest.approx(math.log(10 / 12) / 0.1, abs=1e-12)
+    with pytest.raises(ValueError, match="lognormal"):
+        fitplots.cost_bar(
+            {
+                "measurements": rows,
+                "simulated": simulated,
+                "observables": [
+                    {"observableId": "a", "noiseDistribution": "lognormal"}
+                ],
+            }
+        )
+
+
 def test_a_request_which_is_wrong_is_refused_with_what_is_wrong() -> None:
     with pytest.raises(ValueError, match="pie"):
         fitplots.spec("pie", {})

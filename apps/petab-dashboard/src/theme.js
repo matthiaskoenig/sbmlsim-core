@@ -1,6 +1,11 @@
 // The colour scheme of the dashboard: the one of the documentation it is embedded in (the
 // attribute `data-md-color-scheme` of its body, `slate` for dark), else the one of the system.
 
+import { ref } from "vue";
+
+/** The theme of the page, `light` or `dark`, for what draws in colours of its own (the figures). */
+export const theme = ref("light");
+
 /** The scheme of a page of the documentation, `null` for none or one this page cannot read. */
 function parentScheme() {
   try {
@@ -18,8 +23,8 @@ function parentScheme() {
 export function followTheme(document) {
   const media = window.matchMedia?.("(prefers-color-scheme: dark)");
   const apply = () => {
-    const theme = parentScheme() ?? (media?.matches ? "dark" : "light");
-    document.documentElement.dataset.theme = theme;
+    theme.value = parentScheme() ?? (media?.matches ? "dark" : "light");
+    document.documentElement.dataset.theme = theme.value;
   };
   apply();
   media?.addEventListener?.("change", apply);

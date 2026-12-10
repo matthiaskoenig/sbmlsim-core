@@ -423,6 +423,7 @@ h2.section {
 }
 
 .figure .charton-tick-label text,
+.figure .sbmlsim-axis-multiplier text,
 .figure .sbmlsim-legend-entry text {
   fill: var(--muted);
 }
@@ -445,6 +446,18 @@ h2.section {
 .figure .sbmlsim-legend-frame {
   fill: var(--raised);
   stroke: var(--border);
+}
+
+.figure .charton-title text,
+.figure .sbmlsim-figure-title text,
+.figure .sbmlsim-row-title text,
+.figure .sbmlsim-legend-title {
+  fill: var(--text);
+}
+
+.figure .sbmlsim-text-box {
+  fill: var(--raised);
+  stroke: var(--border-strong);
 }
 
 .sbmlsim-tooltip {

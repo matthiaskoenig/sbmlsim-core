@@ -41,11 +41,11 @@ A refused input raises `ValueError` in python and `PlotError` in JavaScript, wit
 | Plot | Python | JavaScript | Input | Shows |
 |---|---|---|---|---|
 | `waterfall` | `waterfall` | `waterfall` | fit | the final objectives of the starts, sorted, converged, stopped and failed starts marked |
-| `traces` | `traces` | `traces` | fit | the cost per iteration of every start, on a log axis when every cost is positive |
+| `traces` | `traces` | `traces` | fit | the cost per iteration of every start, on a log axis of every decade of the costs when every cost is positive |
 | `goodness_of_fit` | `goodness_of_fit` | `goodnessOfFit` | evaluation | prediction against measurement per panel, the identity line and the two-fold lines, n and R² (the coefficient of determination, `1 - SSE/SST`) |
 | `bland_altman` | `bland_altman` | `blandAltman` | evaluation | log ratio against geometric mean (difference against mean for values which are not positive), bias and limits of agreement |
-| `residual_boxplot` | `residual_boxplot` | `residualBoxplot` | evaluation | the residuals (weighted by sigma when given) as a box per group with every point |
-| `cost_bar` | `cost_bar` | `costBar` | evaluation | the cost per group with its share of the total, and the number of measurements |
+| `residual_boxplot` | `residual_boxplot` | `residualBoxplot` | evaluation | the residuals of PEtab (weighted by sigma when given) as a box per group with every point |
+| `cost_bar` | `cost_bar` | `costBar` | evaluation | the cost per group with its share of the total, inside a bar long enough for it, and the number of measurements |
 | `parameters` | `parameters` | `parameters` | parameters | the best fit within the bounds on the scale of every parameter, the nominal values, the converged starts, values at a bound |
 | `observables` | `observables` | `observables` | evaluation | data with error bars and the best fit over time per panel |
 | `profiles` | `profiles` | `profiles` | profiles | the profile likelihood of every parameter with the threshold, the interval and the identifiability |
@@ -83,15 +83,16 @@ The input of `goodness_of_fit`, `bland_altman`, `residual_boxplot`, `cost_bar` a
 
 | Field | Type | Meaning |
 |---|---|---|
-| `measurements` | list of rows | the measurement table, rows with `observableId`, `experimentId`, `time` and `measurement` |
+| `measurements` | list of rows | the measurement table, rows with `observableId`, `experimentId`, `time`, `measurement` and optional `noiseDistribution` |
 | `simulated` | list of numbers | the simulated value of every measurement (`evaluate(x).simulated`), `null` where a simulation failed |
 | `sigma` | list of numbers | the noise of every measurement (`evaluate(x).sigma`); the residuals and the cost are weighted by it |
+| `observables` | list of rows | the observable table, rows with `observableId` and `noiseDistribution`, for the noise of the measurements of every observable |
 | `by` | `observable` or `experiment` | a panel per observable coloured by experiment (default), or the reverse |
 | `curves` | list of curves | simulated curves for `observables`, each `observable`, `experiment`, `time` and `values`; the prediction at the measured times without |
 | `log` | bool | a log axis of the values in `observables` |
 | `title` | string | the title |
 
-The cost of `cost_bar` is the sum of the squared (weighted) residuals. A steady state measurement (`time` `inf`) has no place on a time axis and is left out of `observables`, which notes it.
+The noise of a measurement is `normal`, `laplace`, `log-normal` or `log-laplace`: its `noiseDistribution`, else the one of its observable in `observables`, else `normal`; another name is an error. As PEtab, the residual of a measurement is `(y - f(x)) / sigma`, and of the natural logarithms `(ln y - ln f(x)) / sigma` for a log-normal or log-laplace noise, whose sigma is of the logarithm; a value which is not positive has no residual. `observables` draws the error bars of such a sigma from `y e^-sigma` to `y e^sigma`. The cost of `cost_bar` is the sum of the squared (weighted) residuals. A steady state measurement (`time` `inf`) has no place on a time axis and is left out of `observables`, which notes it.
 
 ### Parameters
 

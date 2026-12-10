@@ -30,8 +30,9 @@ export function loadHost() {
 
 let plot = null;
 
-/** The renderer of the figures, `plot.wasm`. */
-export function loadRenderer() {
+/** The renderer of the figures, `plot.wasm`: a new one where a failure broke the one before. */
+export async function loadRenderer() {
+  if (plot && (await plot.catch(() => null))?.broken) plot = null;
   plot ??= loadHost()
     .then((core) => core.loadPlot(runtimeUrl("plot.wasm")))
     .catch((error) => {

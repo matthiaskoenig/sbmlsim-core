@@ -1,0 +1,170 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 1,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.3
+  },
+  "height": 375.4,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "id": "zero",
+          "kind": "rule",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "solid",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 0.0
+        },
+        {
+          "axis": "y",
+          "id": "box_0",
+          "kind": "box",
+          "median_color": "#000000",
+          "positions": [
+            0.0
+          ],
+          "stats": [
+            {
+              "high_whisker": -0.09531017980432521,
+              "low_whisker": -0.09531017980432566,
+              "median": -0.09531017980432566,
+              "outliers": [],
+              "q1": -0.09531017980432566,
+              "q3": -0.09531017980432521
+            }
+          ],
+          "style": {
+            "color": "#1f77b4",
+            "fill": {
+              "color": "#1f77b4",
+              "opacity": 0.3
+            },
+            "line": {
+              "type": "solid",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.55
+        },
+        {
+          "axis": "y",
+          "id": "points_0",
+          "kind": "curve",
+          "style": {
+            "color": "#1f77b4",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 0.5,
+              "size": 4.5,
+              "type": "circle"
+            },
+            "opacity": 0.7
+          },
+          "x": [
+            -0.16,
+            0.03777087639996637,
+            -0.08445824720006727,
+            0.11331262919989911,
+            -0.008916494400134525,
+            -0.13114561800016816,
+            0.06662525839979822,
+            -0.05560386520023542,
+            0.14216701119973096,
+            0.01993788759969732,
+            -0.10229123600033631,
+            0.09547964039963006,
+            -0.026749483200403573,
+            -0.1489786068004372,
+            0.04879226959952916,
+            -0.07343685400050447
+          ],
+          "y": [
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432566,
+            -0.09531017980432388,
+            -0.09531017980432388,
+            -0.09531017980432388,
+            -0.09531017980432388
+          ]
+        }
+      ],
+      "id": "residuals",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "categories": [
+          "V"
+        ],
+        "grid": false,
+        "label": "Observable",
+        "label_visible": true,
+        "reverse": false,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Residual y - f(x)",
+        "label_visible": true,
+        "max": 0.005718610788259539,
+        "min": -0.1010287905925852,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    }
+  ],
+  "title": "Residuals",
+  "width": 420.0
+}

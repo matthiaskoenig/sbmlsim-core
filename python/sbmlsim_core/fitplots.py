@@ -117,7 +117,8 @@ def traces(input: Mapping[str, Any]) -> Chart:
 def goodness_of_fit(input: Mapping[str, Any]) -> Chart:
     """The prediction against the measurement per observable, with the identity line.
 
-    The input has `measurements` and `simulated`, optional `sigma` and `by`.
+    The input has `measurements` and `simulated`, optional `sigma`, `observables` (the
+    observable table, for the `noiseDistribution` of every observable) and `by`.
     """
     return chart("goodness_of_fit", input)
 
@@ -133,7 +134,8 @@ def bland_altman(input: Mapping[str, Any]) -> Chart:
 def residual_boxplot(input: Mapping[str, Any]) -> Chart:
     """The (weighted) residuals as a box per observable or experiment.
 
-    The input is the one of `goodness_of_fit`.
+    The input is the one of `goodness_of_fit`. The residuals of a log-normal or log-laplace
+    noise are the ones of the natural logarithms, as PEtab takes them.
     """
     return chart("residual_boxplot", input)
 
