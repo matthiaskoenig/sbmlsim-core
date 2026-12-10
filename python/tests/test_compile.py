@@ -134,7 +134,15 @@ def test_the_stub_names_what_the_module_exposes() -> None:
     for node in stub.body:
         if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             names.add(node.target.id)
-        elif isinstance(node, (ast.ClassDef, ast.FunctionDef)):
+        elif isinstance(node, ast.ClassDef):
+            # a TypedDict is the type of a dict the module returns, a name of the stub alone
+            typed_dict = any(
+                isinstance(base, ast.Name) and base.id == "TypedDict"
+                for base in node.bases
+            )
+            if not typed_dict:
+                names.add(node.name)
+        elif isinstance(node, ast.FunctionDef):
             names.add(node.name)
     reported = {"__version__", "__allocator__", "_EquationSystem"}
     exposed = {n for n in dir(_core) if not n.startswith("_") or n in reported}

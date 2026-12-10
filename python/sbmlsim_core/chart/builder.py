@@ -38,7 +38,7 @@ import json
 import math
 import struct
 import zlib
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -917,7 +917,7 @@ class ChartPlot:
         return element_id
 
     @contextmanager
-    def group(self, id: str) -> Iterator[str]:
+    def group(self, id: str) -> Generator[str]:
         """Draw the elements added in a block in one group of the drawing.
 
         The elements of the plot of one group are drawn in one
