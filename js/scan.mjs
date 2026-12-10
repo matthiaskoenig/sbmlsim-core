@@ -28,6 +28,7 @@
 
 import { bytesOf, doublesOf as doubles, encodeObserved, parseJson, questionOf, stringifyJson } from "./calls.mjs";
 import { EngineError } from "./loader.mjs";
+import { simulationSlots } from "./pool.mjs";
 
 /** The contract of the request of a scan. */
 export const SCAN_CONTRACT = "scan/1";
@@ -48,7 +49,10 @@ const SCAN_EXPORTS = [
   "scan_close",
 ];
 
-/** The most simulations of a round a pool queues at once. */
+/**
+ * The most simulations of a round a pool queues at once (`poolWindow`), and the most of every
+ * caller of the pool together (its slots, `simulationSlots`).
+ */
 const POOL_WINDOW = 256;
 
 /**
@@ -357,6 +361,9 @@ async function poolEngine(pool, model, window) {
   const key = `scan-${nextPoolKey}`;
   nextPoolKey += 1;
   await pool.addModel(key, model.wasm, model.description);
+  // the slots of the pool, shared with its other callers (other scans, PEtab problems, panels),
+  // so the lanes of several of them together stay within the queue of the pool
+  const slots = simulationSlots(pool, POOL_WINDOW);
   return {
     async simulate(requests, signal) {
       const results = new Array(requests.length);
@@ -366,7 +373,7 @@ async function poolEngine(pool, model, window) {
           const k = next;
           next += 1;
           try {
-            results[k] = await pool.simulate(key, requests[k], { signal });
+            results[k] = await slots.run(() => pool.simulate(key, requests[k], { signal }), signal);
           } catch (error) {
             if (!isFailure(error)) {
               // an error of the host (an abort, a pool which was closed) ends the round: the

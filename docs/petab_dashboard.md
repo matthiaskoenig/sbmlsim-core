@@ -40,6 +40,8 @@ Boehm 2014 and Perelson 1996 are problems of the [PEtab benchmark collection](ht
 
 The hydrochlorothiazide problem is a whole-body model of sbmlsim under CC BY 4.0, its tables under MIT.
 
+The ¹³C-methacetin breath test, midazolam and tirzepatide are the pharmacokinetic fits of [pkdb_models](https://github.com/matthiaskoenig/pkdb_models), their training data exported with `run_petab --portable` of pkpdsim at the adopted fit: oral, intravenous and oral, and subcutaneous doses. Their models are under CC BY-SA 4.0, their tables under MIT; the reference of each is the best log-likelihood of 10 starts in `sbmlsim_core.petab`.
+
 Their files, READMEs and licenses are in `apps/petab-dashboard/examples/`.
 
 ## Building it

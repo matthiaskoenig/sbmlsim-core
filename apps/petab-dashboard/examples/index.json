@@ -22,5 +22,29 @@
     "note": "A whole-body pharmacokinetic model of 228 kB compiled in the browser, with three parameters over decades.",
     "yaml": "problem.yaml",
     "reference": { "kind": "nominal", "llh": -10.1238 }
+  },
+  {
+    "id": "methacetin_po",
+    "title": "¹³C-methacetin breath test, oral",
+    "citation": "8 studies of pkdb_models (limax), fitted in pkpdsim",
+    "note": "A test of the liver function: methacetin demethylated by CYP1A2, its ¹³C exhaled as CO₂ and read out in the breath, with three parameters.",
+    "yaml": "problem.yaml",
+    "reference": { "kind": "optimum", "llh": 960.2328 }
+  },
+  {
+    "id": "midazolam_iv_po",
+    "title": "Midazolam, intravenous and oral",
+    "citation": "27 studies of pkdb_models, fitted in pkpdsim",
+    "note": "The probe substrate of CYP3A4 and its metabolite: 769 measurements in 46 experiments, eleven parameters.",
+    "yaml": "problem.yaml",
+    "reference": { "kind": "optimum", "llh": 5382.761 }
+  },
+  {
+    "id": "tirzepatide_sc",
+    "title": "Tirzepatide, subcutaneous",
+    "citation": "6 studies of pkdb_models, fitted in pkpdsim",
+    "note": "A peptide given under the skin, single and repeated doses, with its metabolites in plasma, urine and feces; every measurement has its standard deviation.",
+    "yaml": "problem.yaml",
+    "reference": { "kind": "optimum", "llh": 2716.0025 }
   }
 ]

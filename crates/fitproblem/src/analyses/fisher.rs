@@ -15,6 +15,7 @@
 use serde::{Deserialize, Serialize};
 
 use sbmlsim_fit::numbers;
+use sbmlsim_fit::profiling::{Residuals, default_step};
 use sbmlsim_stats::fisher::{DEFAULT_RANK_TOLERANCE, decomposition};
 use sbmlsim_stats::linalg::gram;
 
@@ -148,25 +149,7 @@ impl FisherInformation {
     }
 }
 
-/// The JSON of the rows of a matrix, every number as [`numbers::many`] writes it.
-pub(crate) mod rows {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    #[derive(Serialize, Deserialize)]
-    struct Row(#[serde(with = "sbmlsim_fit::numbers::many")] Vec<f64>);
-
-    pub fn serialize<S: Serializer>(rows: &[Vec<f64>], serializer: S) -> Result<S::Ok, S::Error> {
-        let rows: Vec<Row> = rows.iter().map(|r| Row(r.clone())).collect();
-        rows.serialize(serializer)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Vec<Vec<f64>>, D::Error> {
-        let rows: Vec<Row> = Vec::deserialize(deserializer)?;
-        Ok(rows.into_iter().map(|r| r.0).collect())
-    }
-}
+pub(crate) use sbmlsim_fit::numbers::rows;
 
 /// The jacobian of the residuals of the data at a point and where it comes from: its rows,
 /// whether it is the one of the sensitivities and its step.
@@ -221,17 +204,8 @@ pub(crate) fn jacobian_of(
     })
 }
 
-/// The relative step of the central differences of the jacobian of a relative tolerance of
-/// the integrator, sbmlsim's `fisher.default_step`: its cube root, which balances the noise of
-/// the integrator over the step against the truncation of the differences.
-#[must_use]
-pub fn default_step(relative_tolerance: f64) -> f64 {
-    libm::cbrt(relative_tolerance)
-}
-
 /// The central differences of the residual vector, cut to its first `rows`, sbmlsim's
-/// `fisher.jacobian`: the points `x + h` and `x - h` of every parameter as one call of the
-/// source, `h = step * max(|x|, 1)`.
+/// `fisher.jacobian`, [`sbmlsim_fit::profiling::central_differences`].
 pub(crate) fn central_differences(
     analyses: &Analyses,
     source: &mut dyn Source,
@@ -239,39 +213,49 @@ pub(crate) fn central_differences(
     step: f64,
     rows: usize,
 ) -> Result<Vec<f64>, Miss> {
-    let k = x.len();
-    let mut points = Vec::with_capacity(2 * k);
-    let mut steps = Vec::with_capacity(k);
-    for c in 0..k {
-        let h = step * x[c].abs().max(1.0);
-        let mut plus = x.to_vec();
-        let mut minus = x.to_vec();
-        plus[c] += h;
-        minus[c] -= h;
-        points.push(plus);
-        points.push(minus);
-        steps.push(h);
-    }
-    let evaluated = analyses.residual_vectors(source, &points)?;
-    if let Some(at) = evaluated.iter().position(|rows| rows.failed) {
+    let mut cost = CostResiduals { analyses, source };
+    sbmlsim_fit::profiling::central_differences(&mut cost, x, step, rows)?.map_err(|at| {
         let document = analyses.document();
-        return Err(Miss::Failed(FitProblemError::analysis(format!(
+        Miss::Failed(FitProblemError::analysis(format!(
             "'{}': the simulations of the point {} of the central differences of the jacobian \
              failed (an integration of a condition failed), whose residuals are no residuals of \
              the data.",
             document.id,
             at + 1
-        ))));
+        )))
+    })
+}
+
+/// The residuals of the request of the cost of a document in the places of its residual vector,
+/// the source of the walk of its profiles and of its central differences.
+pub(crate) struct CostResiduals<'a> {
+    pub(crate) analyses: &'a Analyses,
+    pub(crate) source: &'a mut dyn Source,
+}
+
+impl Residuals for CostResiduals<'_> {
+    type Error = Miss;
+
+    fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<(Vec<f64>, bool)>, Miss> {
+        Ok(self
+            .analyses
+            .residual_vectors(self.source, points)?
+            .into_iter()
+            .map(|rows| (rows.values, rows.failed))
+            .collect())
     }
-    let evaluated: Vec<Vec<f64>> = evaluated.into_iter().map(|rows| rows.values).collect();
-    let mut jacobian = vec![0.0; rows * k];
-    for c in 0..k {
-        let (plus, minus) = (&evaluated[2 * c], &evaluated[2 * c + 1]);
-        for r in 0..rows {
-            jacobian[r * k + c] = (plus[r] - minus[r]) / (2.0 * steps[c]);
-        }
+
+    fn pending(error: &Miss) -> bool {
+        matches!(error, Miss::Pending)
     }
-    Ok(jacobian)
+
+    fn cost(&self, residuals: &[f64]) -> f64 {
+        self.analyses.cost_of(residuals)
+    }
+
+    fn length(&self) -> usize {
+        self.analyses.length()
+    }
 }
 
 /// The Fisher information of a parameter set of a document, see the module.

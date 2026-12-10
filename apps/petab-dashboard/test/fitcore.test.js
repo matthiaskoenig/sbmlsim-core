@@ -1,7 +1,7 @@
 // The engine side of the dashboard against the runtime of the build and the inline host, as the
-// worker of the page runs it: an example opens, fits from two starts with the cost of every
-// step, stops when it is cancelled, and an upload which is not a problem of PEtab v2 is refused
-// with what is wrong.
+// worker of the page runs it: every example opens within its reference, one fits from two starts
+// with the cost of every step, stops when it is cancelled, and an upload which is not a problem
+// of PEtab v2 is refused with what is wrong.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FIT_CONVERGED } from "../../../js/fitproblem.mjs";
 import { CONVERGED, createSession, openProblem, runFit } from "../src/core/fitcore.js";
 import { defaultSettings, fitRequest } from "../src/core/settings.js";
+import EXAMPLES from "../examples/index.json";
 import { ROOT, exampleFiles, runtimeDir } from "./helpers.js";
 
 const runtime = runtimeDir();
@@ -58,6 +59,18 @@ describe.skipIf(runtime === null)("the fit of the dashboard", () => {
     expect(summary.parameters.length).toBe(9);
     expect(summary.tables.measurements.rows.length).toBe(48);
     expect(summary.defaults.maxIterations).toBe(100);
+  });
+
+  // the log-likelihood of an example at its nominal values is its reference of the kind
+  // `nominal`, and does not pass its best known one, the reference of the kind `optimum`
+  it.each(EXAMPLES.map((example) => [example.id, example]))("opens the example %s within its reference", async (id, { yaml, reference }) => {
+    const { problem, summary } = await open(id, exampleFiles(id));
+    expect(summary.tables.measurements.rows.length).toBe(summary.measurements);
+    expect(yaml).toBe("problem.yaml");
+    const { llh } = await problem.evaluate();
+    expect(Number.isFinite(llh)).toBe(true);
+    if (reference?.kind === "nominal") expect(llh).toBeCloseTo(reference.llh, 3);
+    if (reference?.kind === "optimum") expect(llh).toBeLessThanOrEqual(reference.llh + 0.05);
   });
 
   it("fits Perelson from two starts with the cost of every step", async () => {

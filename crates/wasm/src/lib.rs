@@ -73,6 +73,8 @@ pub mod fitproblem_analyses;
 mod host;
 #[cfg(feature = "petab")]
 pub mod petab;
+#[cfg(feature = "fit")]
+pub mod petab_analyses;
 #[cfg(feature = "sampling")]
 pub mod sampling;
 #[cfg(feature = "scan")]

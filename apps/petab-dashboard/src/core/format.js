@@ -30,7 +30,8 @@ function special(value) {
 /**
  * The format of a column of numbers: every value with the same decimals, which give its largest
  * magnitude `significant` digits, so the column lines up on its decimal point; a column of the
- * very large or very small in exponents of `significant` digits.
+ * very large or very small, or of values over so many decades that those decimals would show
+ * a value which is not zero without two significant digits, in exponents of `significant` digits.
  *
  * @param {ArrayLike<number|null>} values the values of the column
  * @param {number} significant the digits of its largest value
@@ -38,11 +39,15 @@ function special(value) {
  */
 export function columnFormat(values, significant) {
   let largest = 0;
+  let smallest = Infinity;
   for (const value of Array.from(values)) {
-    if (typeof value === "number" && Number.isFinite(value)) largest = Math.max(largest, Math.abs(value));
+    if (typeof value === "number" && Number.isFinite(value) && value !== 0) {
+      largest = Math.max(largest, Math.abs(value));
+      smallest = Math.min(smallest, Math.abs(value));
+    }
   }
-  const exponent = largest >= 1e6 || (largest > 0 && largest < 1e-3);
   const decimals = largest === 0 ? significant - 1 : Math.min(8, Math.max(0, significant - 1 - Math.floor(Math.log10(largest))));
+  const exponent = largest >= 1e6 || (largest > 0 && largest < 1e-3) || smallest < 10 ** (1 - decimals);
   return (value) => {
     const text = special(value);
     if (text !== null) return text;

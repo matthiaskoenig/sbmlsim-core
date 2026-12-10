@@ -241,6 +241,28 @@ test("a pool evaluates a problem with the bits of the loader", async () => {
   }
 });
 
+test("the starts of a fit on a pool share its queue instead of overflowing it", async () => {
+  // four starts of three parameters ask four simulations each at once, sixteen in all, which a
+  // pool of a queue of two takes in turns; on the loader they are the same fit
+  const runtime = await loaderRuntime();
+  const pool = await createPool({ ...runtime.modules, workers: 1, maxQueuedJobs: 2, createWorker: nodeWorker });
+  try {
+    const here = await openPetab({ compiler: await compiler(), runtime, files: files() });
+    const there = await openPetab({ compiler: await compiler(), pool, files: files() });
+    const options = { starts: 4, seed: 3, maxIterations: 5 };
+    const a = await here.fit(options);
+    const b = await there.fit(options);
+    assert.deepEqual(
+      b.runs.map(({ objective, error }) => [objective, error]),
+      a.runs.map(({ objective, error }) => [objective, error]),
+    );
+    here.close();
+    there.close();
+  } finally {
+    pool.close();
+  }
+});
+
 test("a problem gives its YAML and its tables as its files give them", async () => {
   const directory = path.join(ROOT, "docs", "demo", "conversion");
   const read = (name) => readFileSync(path.join(directory, name), "utf8");
@@ -544,6 +566,26 @@ test("the seed of a problem is an integer of 64 bits, a bigint past 2^53", async
   problem.close();
   for (const seed of [2 ** 60, -1, 0.5, 2n ** 64n]) {
     await assert.rejects(open(seed), RangeError, `${seed}`);
+  }
+});
+
+test("two problems which fit at once on one pool share its queue and both finish", async () => {
+  // each problem alone stays within the queue of the pool; together they would overflow it,
+  // unless every caller of the pool takes its slots
+  const runtime = await loaderRuntime();
+  const pool = await createPool({ ...runtime.modules, workers: 2, maxQueuedJobs: 4, createWorker: nodeWorker });
+  try {
+    const alone = await openPetab({ compiler: await compiler(), runtime, files: files() });
+    const one = await openPetab({ compiler: await compiler(), pool, files: files() });
+    const other = await openPetab({ compiler: await compiler(), pool, files: files() });
+    const options = { starts: 4, seed: 5, maxIterations: 5 };
+    const expected = (await alone.fit(options)).runs.map(({ objective }) => objective);
+    const [a, b] = await Promise.all([one.fit(options), other.fit(options)]);
+    assert.deepEqual(a.runs.map(({ objective }) => objective), expected);
+    assert.deepEqual(b.runs.map(({ objective }) => objective), expected);
+    for (const problem of [alone, one, other]) problem.close();
+  } finally {
+    pool.close();
   }
 });
 

@@ -91,7 +91,7 @@ const result = await runScan(request, { compiler, runtime, model, onBatch: (done
 for (const { name, shape, unit, values } of result.variables) console.log(name, shape, unit, values);
 ```
 
-The planner runs in `compiler.wasm`; the module simulates with a `runtime` one by one or on a `pool` in parallel (at most `poolWindow`, 256, queued), with the same bits. A host error that is not a point failure (an abort, a closed pool) rejects `runScan` once the simulations in flight settle. A request is an object or its JSON text. The result arrays are `Float64Array`s (`indices` arrays of numbers).
+The planner runs in `compiler.wasm`; the module simulates with a `runtime` one by one or on a `pool` in parallel (at most `poolWindow`, 256, queued; every caller of a pool together at most 256 and its `maxQueuedJobs`), with the same bits. A host error that is not a point failure (an abort, a closed pool) rejects `runScan` once the simulations in flight settle. A request is an object or its JSON text. The result arrays are `Float64Array`s (`indices` arrays of numbers).
 
 `openScan(request, { compiler, model })` (or `{ compiler, models }`) is the planner for a host that simulates itself:
 

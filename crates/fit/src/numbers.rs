@@ -72,6 +72,27 @@ pub mod many {
     }
 }
 
+/// The rows of a matrix, every number as [`many`] writes it.
+pub mod rows {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Row(#[serde(with = "super::many")] Vec<f64>);
+
+    /// Writes the rows.
+    pub fn serialize<S: Serializer>(rows: &[Vec<f64>], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(rows.iter().map(|row| Row(row.clone())))
+    }
+
+    /// Reads the rows.
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Vec<f64>>, D::Error> {
+        let rows: Vec<Row> = Vec::deserialize(deserializer)?;
+        Ok(rows.into_iter().map(|row| row.0).collect())
+    }
+}
+
 /// A list of numbers which may be absent.
 pub mod optional {
     use super::*;

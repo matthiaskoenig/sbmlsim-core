@@ -10,9 +10,9 @@ export function downloadBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
-/** A name of a file of a text: its words joined by `_`. */
+/** A name of a file of a text: its words joined by `_`, a superscript or subscript digit as its digit. */
 export function fileName(...parts) {
-  return parts.map((part) => String(part).replace(/[^\w.-]+/g, "_")).join("-");
+  return parts.map((part) => String(part).normalize("NFKD").replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "")).join("-");
 }
 
 /**

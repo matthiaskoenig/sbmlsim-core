@@ -3831,7 +3831,7 @@ impl Problem {
     /// Runs `work` on the threads of the batch of the problem, or on the thread of the caller
     /// for a problem whose tables a host hands in.
     #[cfg(feature = "native")]
-    pub(crate) fn install<R: Send>(&self, work: impl FnOnce() -> R + Send) -> R {
+    pub fn install<R: Send>(&self, work: impl FnOnce() -> R + Send) -> R {
         match &self.workers {
             Some(workers) => workers.install(work),
             None => work(),

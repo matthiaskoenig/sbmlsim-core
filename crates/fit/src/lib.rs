@@ -34,6 +34,9 @@
 //!   profile of the likelihood of a parameter holds it at a value and fits the others again
 //!   ([`Problem::fixing`], which shares the conditions and the pool of the fit), the Fisher
 //!   information is the curvature of the cost at the optimum.
+//! - [`profiling`] walks the profiles of sbmlsim's adaptive walk over any source of residuals,
+//!   one which asks a host for them as well: the analyses of a document `fitproblem/1` and of a
+//!   PEtab problem.
 //!
 //! The parameters live on a scale ([`Scale`]): an optimizer searches the logarithm of a
 //! parameter whose bounds span decades, which is what a fit of a PBPK model does, and the
@@ -61,6 +64,7 @@ mod loss;
 pub mod numbers;
 mod objective;
 mod optimize;
+pub mod profiling;
 // the jacobian of the sensitivities is the batch's alone: a table a host hands in carries none
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
 mod problem;
