@@ -1,10 +1,12 @@
 # Python
 
-The `sbmlsim-core` extension exposes Rust compilation and simulation through PyO3. Native model callbacks and the native SUNDIALS solver execute locally. The same SBML can also be exported for the [JavaScript host](javascript.md).
+The `sbmlsim-core` package exposes the Rust compiler and engine through PyO3. Models run as native C callbacks with the native SUNDIALS solver; the same SBML can be exported for the [JavaScript host](javascript.md).
 
 ```bash
 pip install sbmlsim-core
 ```
+
+PyPI has one abi3 wheel per platform for Python 3.12 and newer: Linux x86_64 and aarch64 (`manylinux_2_28`), macOS arm64 and x86_64, and Windows x86_64. The wheel includes the browser runtime of the matching npm release. To build a wheel from a checkout, see [Building a wheel](#building-a-wheel).
 
 ## A first simulation
 
@@ -29,17 +31,15 @@ print(out.columns)
 print(out.values)  # a float64 array, (rows, columns)
 ```
 
-`load_compiled` accepts native compiler output directly. Use `runtime.load_sbml(sbml)` for a source document.
+`load_compiled` takes the compiler output; `runtime.load_sbml(sbml)` compiles and loads a source document in one call.
 
-A `Runtime` and a model are shared between threads, an instance is one simulation at a time, and `model.simulate_many(requests)` runs a batch on rayon threads. Export `compiled.wasm` and `compiled.wasm_description` together for a browser, see [JavaScript](javascript.md), and the same request is the one the [Rust](rust.md) host takes.
-
-PyPI publishes abi3 wheels for Python 3.14 and newer on Linux x86_64 and aarch64, macOS arm64 and x86_64, and Windows x86_64. The wheel includes the browser runtime libraries distributed by the corresponding npm release. Native simulation uses the platform math library.
+A `Runtime` and a model can be shared between threads; an instance runs one simulation at a time. `model.simulate_many(requests)` runs a batch on rayon threads. The request is the same one the [Rust](rust.md) host takes. For a browser, export `compiled.wasm` and `compiled.wasm_description` together, see [JavaScript](javascript.md).
 
 ## The engine of the wheel
 
-Python calls the Rust solver directly through PyO3. Native compilation generates model callbacks in C and links them into a shared library. A working C compiler is required on the machine that prepares the model. Reuse a loaded model, its instances and prepared requests across evaluations. The module records the compiler, flags and hashes in `model.native_c_provenance`.
+Python calls the Rust solver directly. Native compilation generates the model callbacks in C and links them into a shared library, so the machine which prepares a model needs a working C compiler. `model.native_c_provenance` records the compiler, flags and hashes. Reuse a loaded model, its instances and prepared requests across evaluations.
 
-The browser uses WebAssembly modules. Its math library and native platform libraries can differ in rounding. Compare trajectories using the model's numerical tolerances.
+The browser runs WebAssembly modules, whose math library can round differently from the native platform libraries. Compare native and browser trajectories within the model's numerical tolerances, not bitwise.
 
 ## Compile and simulate
 
@@ -60,33 +60,63 @@ instance.stats()  # the statistics of the integrator, counts and the state of th
 results = model.simulate_many(requests, threads=None)
 ```
 
-For ordinary simulations, `compile_sbml(sbml_text, parameter_jacobian=False)` omits analytic
-parameter derivatives and the constants used only by them. This reduces compilation and
-initialization work without changing simulation results. The default is `True` (0.26.0).
-Forward sensitivities remain available with `False`, using numerical parameter derivatives.
-`compile_sbml(sbml_text, driven=["S_ext", "P_ext"])` (0.44.0) drives the species of the ids, as
-`sbmlsim-core compile --driven` does ([Compiling a model](compiling.md)): each follows the path
-`X__value + X__slope * (time - driven__t_ref)` of three parameters, and the state `X__exchange`
-accumulates the amount the model gave to it.
+Options of `compile_sbml`:
 
-What sbmlsim reads of a model besides its compiled module is `sbmlsim_core.model_info(sbml_text, sources=None)` (0.67.0), the contract `modelinfo/1` as a dict, read in Rust from the text, so a host loads a model for a simulation without another SBML library: the units of the time and of every entity in the order sbmlsim sets them, by the unit ids they name (`kind` `uid`, the quotient of a concentration, a `text` or the unit `derived` for the kinetic law of a reaction), the unit definitions with their expressions, the compartments, species, parameters, rules (with the identifiers their math reads), initial assignments, reactions with their species references of an id and events with their maths as MathML of selections, and whether a math reads the time. A document of level 1 or 2 is read into the model of level 3 which libsbml's conversion writes (the built in units, a `stoichiometryMath` as an assignment rule, a denominator of level 1 as an initial assignment). `sbmlsim_core.flatten_comp(sbml_text, sources=None)` gives the text of a composed model of the package `comp` flattened into SBML core (the text itself without the package), the documents of its external model definitions given by `sources(name)`, and `sbmlsim_core.with_parameters(sbml_text, [(id, value), ...])` the text with constant parameters written into its list of parameters, every other byte as it is. A unit definition with a factor which is no prefix is named `<id>_<8 hex of the SHA-256 of its expression>` in the units of a description, as sbmlsim names it in its registry (0.67.0; `<id>` or `<id>_<n>` before), the unit kind `avogadro` is its number, 6.02214179e23 in every version (the value of the csymbol), and a unit libsbml cannot determine is the empty unit.
+| option | default | effect |
+|---|---|---|
+| `parameter_jacobian` | `True` | `False` omits the analytic parameter derivatives and the constants only they use, which saves compilation and initialization time without changing results. Forward sensitivities still work, with numerical parameter derivatives. |
+| `driven` | none | `driven=["S_ext", "P_ext"]` drives these species, as `sbmlsim-core compile --driven` does ([Compiling a model](compiling.md)): each follows `X__value + X__slope * (time - driven__t_ref)` (three parameters), and the state `X__exchange` accumulates the amount the model gave to it. |
 
-The compiler reads SBML core of any level and version, flat and without a required package but `distrib` (the uncertainties of its fitted parameters, which are ignored), as the command line does ([Compiling a model](compiling.md)). The request is the one of [Simulating](simulating.md). Its nested enums are serde's externally tagged ones: an output is `{"uniform": {"steps": 100}}`, `{"times": [0.0, 1.0]}` or, a unit variant and so a bare string, `"integrator_steps"` (the steps of the integrator, whose number of rows differs by point, which is why `simulate_many` gives one table per point), and the absolute tolerance of the settings is `{"scalar": 1e-12}` or `{"per_state": [1e-12, 1e-10]}` with one value per state in the order of the state vector (a vector of another length is a `PointError` of that point in a batch):
+The compiler reads flat SBML core of any level and version, with no required package except `distrib` (whose uncertainties of fitted parameters are ignored), as the command line does ([Compiling a model](compiling.md)).
+
+### Requests
+
+The request is `simulation/1`, see [Simulating](simulating.md). Its nested enums are serde's externally tagged form:
+
+- an output is `{"uniform": {"steps": 100}}`, `{"times": [0.0, 1.0]}` or the bare string `"integrator_steps"` (every integrator step; the row count differs per point, which is why `simulate_many` returns one table per point);
+- the absolute tolerance is `{"scalar": 1e-12}` or `{"per_state": [1e-12, 1e-10]}`, one value per state in state-vector order (another length is a `PointError` of that point in a batch).
 
 ```python
 request["output"] = "integrator_steps"
 request["settings"]["absolute_tolerance"] = {"per_state": [1e-12] * n_states}
 ```
 
-A request which asks for [forward sensitivities](simulating.md#forward-sensitivities) answers with them on the output, `None` without: `out.sensitivities.parameters` are the ids in the order they were asked for and `out.sensitivities.values` is a float64 array of the shape `(rows, columns, parameters)` in C order, the derivative of the column `c` of the row `r` in the parameter `j` at `[r, c, j]`. They come from the native engine, so a request which asks for them goes through `simulate` or `simulate_many` of a model of this package and not through `engine.wasm`, whose output format has no room for them.
+A request which asks for [forward sensitivities](simulating.md#forward-sensitivities) gets them as `out.sensitivities` (`None` otherwise): `out.sensitivities.parameters` lists the parameter ids in request order, and `out.sensitivities.values` is a float64 array of shape `(rows, columns, parameters)` in C order, the derivative of column `c` at row `r` in parameter `j` at `[r, c, j]`. Only the native engine computes them (`simulate` or `simulate_many` of this package); the output format of `engine.wasm` has no room for them.
 
-`description` and `initial_values()` of a model, `description` of a compiled model and `columns` of an output are computed anew by every access, so read them once. The parallelism of `simulate_many` is `min(threads, len(requests))`, and its pool and its per-thread instances live only for the duration of the call (an instance costs about 0.3 s to make for a model of 700 kB of description), so give it as many points as you can rather than many small batches: 320 points in one call on 20 threads took 2.09 s against 22.0 s serially.
+### Performance
 
-The allocator of the extension is mimalloc on every target but macOS, where the wheel links none and the system allocator does the work, because mimalloc keeps the heap of a thread in two slots of the pthread TLS block which it claims by compiled in number there, so two extension modules which each link a copy of it corrupt each other's heaps (`sbmlsim_core.__allocator__` is `"mimalloc"` or `"system"`, so which of the two a build is comes from the artifact). Where it is linked it is in the wheel and needs nothing of the machine that installs it. A simulation allocates inside the linear memory of the engine and is unchanged by it; the compiler of a model and Cranelift do allocate, so `compile_sbml` of a model of 919 states takes 21 % less time (124.6 to 98.4 ms), a PBPK model 17 % less, `load` of the large model 7 % less and an uncached `Runtime()` 5 % less, and the peak resident set size of such a process falls by 23 %, measured on linux against glibc malloc; what the macOS build gives up is not measured, since it allocates through libmalloc, which is another design. The original PBPK benchmark used a runtime that also compiled the WebAssembly integrator at startup. [Historical timings](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/RESULTS.md).
+- `model.description`, `model.initial_values()`, `compiled.description` and `out.columns` are recomputed on every access, so read them once.
+- `simulate_many` uses `min(threads, len(requests))` threads. Its pool and per-thread instances live only for the call (an instance takes about 0.3 s to make for a model with 700 kB of description), so pass as many points per call as you can: 320 points in one call on 20 threads took 2.09 s against 22.0 s serially.
+
+### Model information
+
+`sbmlsim_core.model_info(sbml_text, sources=None)` returns the contract `modelinfo/1` as a dict: everything sbmlsim reads of a model besides its compiled module, parsed in Rust, so a host needs no other SBML library. It contains:
+
+- the units of the time and of every entity, in the order sbmlsim sets them, by the unit ids they name (`kind` `uid`, the quotient of a concentration, a `text`, or `derived` for the kinetic law of a reaction), and the unit definitions with their expressions;
+- the compartments, species, parameters, rules (with the identifiers their math reads), initial assignments, reactions with their species references, and events, with all math as MathML of selections, and whether a math reads the time.
+
+A level 1 or 2 document is read into the level 3 model libsbml's conversion writes (built-in units, a `stoichiometryMath` as an assignment rule, a level 1 denominator as an initial assignment). A unit definition whose factor is not a prefix is named `<id>_<8 hex of the SHA-256 of its expression>`, as sbmlsim names it in its registry. The unit kind `avogadro` is 6.02214179e23 (the value of the csymbol) in every SBML version, and a unit libsbml cannot determine is the empty unit.
+
+Two text transformations:
+
+- `sbmlsim_core.flatten_comp(sbml_text, sources=None)` flattens a `comp` model into SBML core text without the package; `sources(name)` supplies the documents of its external model definitions.
+- `sbmlsim_core.with_parameters(sbml_text, [(id, value), ...])` writes constant parameter values into the parameter list, leaving every other byte as it is.
+
+### Allocator
+
+The extension allocates with mimalloc on every target but macOS, where the wheel uses the system allocator: mimalloc keeps a thread's heap in two pthread TLS slots it claims by a compiled-in number there, so two extension modules which each link a copy corrupt each other's heaps. `sbmlsim_core.__allocator__` is `"mimalloc"` or `"system"`. Where linked, mimalloc is inside the wheel and needs nothing on the machine.
+
+A simulation allocates inside the engine's linear memory and is unaffected. The compiler and Cranelift do allocate: measured on Linux against glibc malloc, `compile_sbml` of a 919-state model takes 21 % less time (124.6 to 98.4 ms), of a PBPK model 17 % less, `load` of the large model 7 % less and an uncached `Runtime()` 5 % less, and peak resident memory falls by 23 %. The cost on macOS (libmalloc) is not measured. Older timings are in [bench/RESULTS.md](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/RESULTS.md).
 
 ## A stepper
 
-`model.stepper(settings, changes, *, seed=None)` (since 0.49.0) is an instance of a model which is advanced from a given state, one interval at a time, for a caller which couples the model to something else and changes its state between two intervals (operator splitting: the transport of species between many instances of a cell model of a tissue). It is initialized as a simulation initializes the model: `settings` are the settings of the integrator of `simulation/1` (a dict, every field left out at its default, the defaults without it) and `changes` the pre-initialization values of a request (a dict or pairs, in their order: `S` the amount of a species, `[S]` its concentration, any other id its value). `seed` is the seed of a request: the draws of distrib of the model come from it, and a model with draws refuses a stepper without one ([Draws of distrib](simulating.md#draws-of-distrib)). A stepper is a simulation of its own, so every stepper of a tissue gets a seed of its own.
+`model.stepper(settings, changes, *, seed=None)` creates an instance which advances from a given state one interval at a time. It is for callers which couple the model to something else and change its state between intervals (operator splitting, e.g. transport of species between many cell-model instances of a tissue).
+
+It is initialized as a simulation is:
+
+- `settings`: the integrator settings of `simulation/1`, a dict; omitted fields take their defaults.
+- `changes`: the pre-initialization values of a request, a dict or pairs applied in order (`S` the amount of a species, `[S]` its concentration, any other id its value).
+- `seed`: the seed of a request. The model's distrib draws come from it, and a model with draws refuses a stepper without one ([Draws of distrib](simulating.md#draws-of-distrib)). Each stepper is its own simulation, so give every stepper of a tissue its own seed.
 
 ```python
 stepper = model.stepper(
@@ -113,17 +143,45 @@ stepper.set_parameters({"temperature": 277.15})  # for the advances after it
 copies = [stepper.copy() for _ in range(10)]  # copies by the state, each of its own
 ```
 
-`advance(t1, state=None, t0=None)` integrates from `state` at `t0` (the state and the time of the stepper when they are none) to `t1` with the events and the discontinuities of the interval, as a simulation does, and answers an `AdvanceResult`: the state at `t1`, which the stepper holds afterwards, `t1` and the steps and rejected steps of the integrator. The integrator starts again for every advance, so a chain of advances is one simulation within the tolerances of the integrator and not to the bit; the triggers of the events, the executions pending and the parameters the events assign carry from one advance to the next ([Rust](rust.md#a-stepper) has the semantics). `set_state(state, time=None)` sets the state without integrating, and an advance from it is the advance from that state to the bit. `values(selections)` reads the selections of a simulation (`S` the amount of a species, `[S]` its concentration, a reaction its rate, a parameter, a compartment, `time`) at the time and the state of the stepper, resolved once and kept for the reads of the same selections, and with the names of libroadrunner the rate of change of a state `X'` (the right hand side: the amount per time of a species, the rate of a state of a rate rule, 0 for an entity which is no state; a species which stores its concentration is refused) and the unscaled elasticity `uec(R, S)`, `d R / d [S]` of a selection (a reaction rate) in the concentration of a species which is a state, with the size of its compartment held: a central difference with the step 6.06e-6 (the cube root of the machine epsilon) times the concentration or, where it is larger, `atol / rtol` of the state in concentration (the magnitude below which the integrator controls its error absolutely, so the step near 0 does not depend on the unit of the concentration), and below that step (a concentration of 0 included) the one-sided difference of second order. A model of algebraic rules refuses both (`UnsupportedError`). `set_values(values)` sets values by selection one after the other, as libroadrunner's `setValue` does: `S` an amount, `[S]` a concentration converted with the size its compartment has at that point, any other id the value of its entity, and a compartment which is set keeps the amounts of the species which store their amount, a species which stores its concentration keeps it (unlike the `changes` of `stepper()`, which are the simultaneous pre-initialization of PEtab v2 and keep the concentrations). `state_ids` names the value of every state: `[S]` of a species which stores its concentration and the id of every other state, the amount of a species among them; `parameters` and `parameter_ids` are the parameters of the model in their order, and `set_parameters` sets some of them by id for the advances after it (the targets of the assignment rules and the constants are computed again, the initial assignments are not). `copy()` is a new instance with the state, time, parameters and state of the events of its source, which advances from there with the bits of its source (a model of algebraic rules included); `memory_bytes` estimates the memory of a stepper: the stepper with its integrator and the linear memories of the store of its model, not the description and the code of the model, which the steppers of a model share.
+| member | what it does |
+|---|---|
+| `advance(t1, state=None, t0=None)` | integrates from `state` at `t0` (default: the stepper's state and time) to `t1`, with the events and discontinuities of the interval, and returns an `AdvanceResult`: the state at `t1` (which the stepper then holds), `t1`, and the accepted and rejected integrator steps |
+| `set_state(state, time=None)` | sets the state without integrating; an advance from it equals the advance from that state, to the bit |
+| `values(selections)` | reads selections at the stepper's time and state (see below); resolved once and cached for repeated reads of the same selections |
+| `set_values(values)` | sets values by selection one after the other, like libroadrunner's `setValue` (see below) |
+| `state`, `state_ids` | a new array of the state, and the name of each entry: `[S]` for a species which stores its concentration, the id for every other state (an amount for other species) |
+| `parameters`, `parameter_ids` | the model's parameters in order |
+| `set_parameters(values)` | sets parameters by id for later advances; assignment rule targets and constants are recomputed, initial assignments are not |
+| `copy()` | a new instance with the source's state, time, parameters and event state, which advances with the source's bits (algebraic-rule models included) |
+| `memory_bytes` | the estimated memory of the stepper with its integrator and the linear memories of its model store, excluding the description and model code all steppers of a model share |
 
-Each native stepper owns an independent solver and model instance and shares the compiled library with the loaded model. Use `stepper.copy()` for an independent trajectory.
+The integrator restarts on every advance, so a chain of advances matches one simulation within the integrator tolerances, not to the bit. Event triggers, pending executions and event-assigned parameters carry from one advance to the next ([Rust](rust.md#a-stepper) has the full semantics).
 
-A stepper advances without the GIL, so the steppers of one model advance on several threads, each with the bits of one thread; a stepper is locked while it runs, so a second thread which calls it waits. A refused call (a state of the wrong length or with a value which is not finite, an interval which ends before it starts, an id which is no parameter or selection) is a `RequestError` and changes nothing; an advance which fails is the error of a simulation, after which the stepper raises `InternalError`.
+**Selections of `values`.** Those of a simulation (`S` amount, `[S]` concentration, a reaction rate, a parameter, a compartment, `time`), plus libroadrunner's names:
 
-The steppers run on the native engine of the wheel: their chain of the droplet ischemia-reperfusion model of the liver of the tissue models of pkdb_models agrees with a chain of `oneStep` of roadrunner over the same 100 steps of 6 min within 200 times the tolerances of the integrator relative to the peak of a selection (68 times at the worst) and within 15000 times row by row for the selections of states, with the absolute tolerance roadrunner applies to the state (5086 times at the worst, the necrosis where it sets in), its rates of change `X'` within 2e5 times relative to their peak (54441 times at the worst: the rates amplify the difference of the states by the exchange between the fluid and the cell) and its elasticities within 200 times of a central difference of roadrunner, plus the rounding of the difference quotient of the engine (51 times at the worst; roadrunner's own `uec` is a difference quotient whose step is large near a concentration of 0, 0.8 % off at the hypoxia of the chain), `testdata/stepper`, recorded by `scripts/stepper_oracle.py`, and with the steppers of `engine.wasm` of the JavaScript host within the tolerances, not to the bit ([The engine of the wheel](#the-engine-of-the-wheel)). The one selection of the record outside of the rule is the concentration of a boundary species of a compartment the changes resize: roadrunner's `setValue` of a compartment keeps the amounts of its species, the changes of the engine keep their concentrations (the pre-initialization of PEtab v2).
+- `X'`, the rate of change of a state (the right hand side: amount per time of a species, the rate of a rate-rule state, 0 for an entity which is not a state). A species which stores its concentration is refused.
+- `uec(R, S)`, the unscaled elasticity `d R / d [S]` of a selection (a reaction rate) in the concentration of a species which is a state, with its compartment size held. It is a central difference with step 6.06e-6 (the cube root of machine epsilon) times the concentration or, if larger, the state's `atol / rtol` in concentration (so the step near 0 does not depend on the concentration unit); below that step, including at 0, a one-sided second-order difference.
+
+A model with algebraic rules refuses both (`UnsupportedError`).
+
+**`set_values`.** `S` sets an amount, `[S]` a concentration (converted with the compartment size at that point), any other id the value of its entity. Setting a compartment keeps the amounts of species which store amounts; a species which stores its concentration keeps it. This differs from the `changes` of `stepper()`, which are the simultaneous pre-initialization of PEtab v2 and keep concentrations.
+
+**Threads and errors.** Each stepper owns its solver and model instance and shares the compiled library with the loaded model. A stepper advances without the GIL, so steppers of one model run on several threads with single-thread bits; a stepper is locked while running, so a second caller waits. A refused call (a state of wrong length or with a non-finite value, an interval ending before it starts, an unknown parameter or selection id) raises `RequestError` and changes nothing. A failed advance raises the simulation error, after which the stepper raises `InternalError`.
+
+**Validation.** On the droplet ischemia-reperfusion liver model of the pkdb_models tissue models, 100 steps of 6 min agree with a chain of roadrunner `oneStep` (`testdata/stepper`, recorded by `scripts/stepper_oracle.py`):
+
+| quantity | bound (times the integrator tolerances) | worst |
+|---|---|---|
+| selections, relative to their peak | 200 | 68 |
+| state selections, row by row, with roadrunner's absolute tolerance | 15000 | 5086 (necrosis onset) |
+| rates of change `X'`, relative to their peak | 2e5 | 54441 (fluid-cell exchange amplifies state differences) |
+| elasticities, against a roadrunner central difference, plus difference-quotient rounding | 200 | 51 |
+
+Roadrunner's own `uec` uses a large step near zero concentration and is 0.8 % off at the hypoxia of the chain. The one selection outside these bounds is the concentration of a boundary species in a compartment the changes resize: roadrunner's `setValue` keeps the amounts, the engine's changes keep concentrations (PEtab v2 pre-initialization). The steppers of `engine.wasm` in the JavaScript host agree within the tolerances, not to the bit ([The engine of the wheel](#the-engine-of-the-wheel)).
 
 ## Compilation cache
 
-`Runtime(cache_dir=directory)` retains native model libraries across processes. Library reuse depends on the generated source, C compiler and compilation options. Use `cache=False` for a private temporary directory.
+`Runtime(cache_dir=directory)` keeps native model libraries across processes; a library is reused when the generated source, C compiler and compilation options match. `cache=False` uses a private temporary directory.
 
 ```python
 runtime = sbmlsim_core.Runtime(cache_dir=".cache/sbml-native")
@@ -131,13 +189,13 @@ compiled = sbmlsim_core.compile_sbml(sbml, parameter_jacobian=True)
 model = runtime.load_compiled(compiled)
 ```
 
-`runtime.load_sbml(sbml)` compiles and loads directly. Its optional `parameter_jacobian=True` enables analytic parameter derivatives when available. `Runtime(timeout_ms=...)` sets a wall-clock deadline per native execution. The default has no deadline.
+`runtime.load_sbml(sbml)` compiles and loads directly; `parameter_jacobian=True` enables analytic parameter derivatives where available. `Runtime(timeout_ms=...)` sets a wall-clock deadline per native execution (default: none).
 
-For browser exports, access `compiled.wasm` and `compiled.wasm_description`. Supplying `compile_sbml(..., cache_dir=directory)` caches those portable artifacts when first requested.
+`compiled.wasm` and `compiled.wasm_description` are the browser exports; `compile_sbml(..., cache_dir=directory)` caches them when first requested.
 
 ## Polynomial chaos
 
-`sbmlsim_core.chaos` is the polynomial chaos expansion of sbmlsim (`sbmlsim.sensitivity.chaos`) in the coordinates of the unit cube of its design: the products of the shifted Legendre polynomials normalized to one, and (since 0.46.0) the fit with the choice of its degree and the Sobol indices of its coefficients, see [Sensitivity analysis](sensitivity.md#polynomial-chaos). The functions are also the names `chaos_expansion`, `chaos_design_matrix` and `chaos_predict` of `sbmlsim_core`.
+`sbmlsim_core.chaos` is the polynomial chaos expansion of sbmlsim (`sbmlsim.sensitivity.chaos`) in the coordinates of the unit cube of its design: products of shifted Legendre polynomials normalized to one, the fit with its choice of degree, and the Sobol indices of its coefficients, see [Sensitivity analysis](sensitivity.md#polynomial-chaos). The functions are also available as `chaos_expansion`, `chaos_design_matrix` and `chaos_predict` of `sbmlsim_core`.
 
 ```python
 import numpy
@@ -163,35 +221,65 @@ values = chaos.predict(
 )
 ```
 
-The multi-indices are those of `sbmlsim.sensitivity.chaos.expansion` in its order, and the design matrix is bitwise the one of its `design_matrix`. A term skips the inputs it does not read, so a basis of many inputs costs per term what its own inputs cost. `predict` is the product of the design matrix and the coefficients without the design matrix, so a scan of a surrogate of a million points holds no more than its values; coefficients of one value per term give one value per point. `supported(n, terms)` tells whether `n` points support a basis of `terms` terms, `POINTS_PER_TERM` points per term and a degree of freedom for the correction of the leave-one-out error, the rule by which `fit` chooses its candidate degrees. `fit` gives the dictionary of the `parameters`, the `multi_indices`, the `counts` of the terms of every candidate degree, the `coefficients`, the `loo` and the `degree` of every element, the `candidate_loo`, the indices `first_order`, `total_order` and `second_order`, the `mean` and the `variance`. Every function releases the GIL and spreads its work over `threads` threads (every CPU of the process by default); a value does not depend on them.
+- `expansion` gives the multi-indices of `sbmlsim.sensitivity.chaos.expansion` in its order; `design_matrix` is bitwise its `design_matrix`. A term skips the inputs it does not read, so it costs only what its own inputs cost.
+- `predict` multiplies design matrix and coefficients without forming the matrix, so a surrogate scan of a million points holds only its values. One coefficient per term gives one value per point.
+- `supported(n, terms)` tells whether `n` points support a basis of `terms` terms (`POINTS_PER_TERM` points per term plus one degree of freedom for the leave-one-out correction), the rule by which `fit` picks its candidate degrees.
+- `fit` returns a dict with `parameters`, `multi_indices`, `counts` (terms per candidate degree), `coefficients`, `loo` and `degree` per element, `candidate_loo`, the indices `first_order`, `total_order` and `second_order`, `mean` and `variance`.
+
+Every function releases the GIL and uses `threads` threads (default: every CPU of the process); results do not depend on the thread count.
 
 ## PEtab
 
-`sbmlsim_core.petab.Problem` (since 0.38.0) is a problem of PEtab v2 read, compiled, simulated and evaluated in Rust (the crate `sbmlsim-petab`): `Problem.from_yaml("problem.yaml")` or `Problem.from_files(files, "problem.yaml")` of the contents of its files, `evaluate()` its log-likelihood, `chi2`, log priors and simulations at the nominal values of its parameter table or at a point, `fit()` a fit of its parameters with an optimizer of the engine and `fit_problem()` the `FitProblem` of an optimizer of python. Every call holds no GIL. See [PEtab](petab.md).
+`sbmlsim_core.petab.Problem` is a PEtab v2 problem read, compiled, simulated and evaluated in Rust (the crate `sbmlsim-petab`), see [PEtab](petab.md). Every call releases the GIL.
+
+| call | result |
+|---|---|
+| `Problem.from_yaml("problem.yaml")`, `Problem.from_files(files, "problem.yaml")` | the problem, from disk or from the file contents |
+| `evaluate()` | log-likelihood, `chi2`, log priors and simulations at the nominal parameter values or at a point |
+| `fit()` | a fit of its parameters with an optimizer of the engine |
+| `fit_problem()` | a `FitProblem` for a python optimizer |
 
 ## Scans
 
-`sbmlsim_core.scan` (since 0.45.0) runs a scan of sbmlsim, the request `scan/1`, with the planner of the crate `sbmlsim-scan`: `scan.run(request, model, threads=, observe=, on_batch=)` on a batch executor of the model, or `scan.Scan(request, model)` asked for its rounds and told their answers. The result `scanresult/1` is a dict whose arrays are arrays of numpy of float64. See [Scans](scan.md).
+`sbmlsim_core.scan` runs a `scan/1` request with the planner of the crate `sbmlsim-scan`: `scan.run(request, model, threads=, observe=, on_batch=)` on a batch executor of the model, or `scan.Scan(request, model)` driven ask/tell. The result `scanresult/1` is a dict of float64 numpy arrays. See [Scans](scan.md).
 
-`sbmlsim_core.fitproblem` (since 0.48.0) plans the requests `fit/1` of a fit of sbmlsim from its document `fitproblem/1` with the crate `sbmlsim-fitproblem`: `fitproblem.build(document, models)` gives the request of the cost and of the evaluation with the layout of their residuals and the models of the fit, `fitproblem.problem(planned)` the `FitProblem` of a request. See [Fit problems](fitproblem.md).
+`sbmlsim_core.fitproblem` plans the `fit/1` requests of a `fitproblem/1` document with the crate `sbmlsim-fitproblem`: `fitproblem.build(document, models)` returns the cost and evaluation requests with their residual layout and models, and `fitproblem.problem(planned)` the `FitProblem` of a request. See [Fit problems](fitproblem.md).
 
 ## A page of one file
 
-The package carries what a page needs to simulate the models compiled here without a server: `sbmlsim_core.runtime_wasm()` gives the bytes of `engine.wasm`, `mathlib.wasm` and `compiler.wasm` the extension embeds (`{"engine": ..., "mathlib": ..., "compiler": ...}`, the last one the compiler of a page, see [the compiler](javascript.md#the-compiler)), `sbmlsim_core.plot_wasm()` the bytes of `plot.wasm`, the renderer of the figures in a page (the SVG of `render_svg` byte for byte, through the C ABI of `crates/plot-wasm`), `sbmlsim_core.web.script()` the inline build of the JavaScript host, one classic script with the global `sbmlsimCore`, `sbmlsim_core.web.figure_script()` the script of a static report (the inline build and `plot.wasm` as base64, which hydrates every `<figure data-figure>` with the spec in its child script, see [Interactive figures](javascript.md#interactive-figures)), and `sbmlsim_core.THIRD_PARTY` the notices of the libraries of the engine, which a page that distributes it carries. `sbmlsimCore.createInlineEndpoint({ bundle, files, engine, mathlib })` is the panel endpoint ([JavaScript](javascript.md#the-panel-endpoint)) of a bundle held in memory: `bundle` the content of `bundle.json`, `files` its compiled models by their path in the bundle (`models/<key>/model.wasm` and `model.json`), and the workers of its pool start from a `blob:` URL of the worker the script embeds. So a page which embeds the script, the runtime, a bundle and its models as base64 opens from `file://` as well; sbmlsim writes the app of a model so.
+The package carries everything a page needs to simulate models compiled here without a server:
+
+| function | returns |
+|---|---|
+| `sbmlsim_core.runtime_wasm()` | the embedded bytes as `{"engine": ..., "mathlib": ..., "compiler": ...}`; the last is the in-page compiler, see [the compiler](javascript.md#the-compiler) |
+| `sbmlsim_core.plot_wasm()` | the bytes of `plot.wasm`, the in-page figure renderer (byte for byte the SVG of `render_svg`, through the C ABI of `crates/plot-wasm`) |
+| `sbmlsim_core.web.script()` | the inline build of the JavaScript host, one classic script with the global `sbmlsimCore` |
+| `sbmlsim_core.web.figure_script()` | the script of a static report: the inline build and `plot.wasm` as base64, which hydrates every `<figure data-figure>` from the spec in its child script, see [Interactive figures](javascript.md#interactive-figures) |
+| `sbmlsim_core.THIRD_PARTY` | the notices of the engine's libraries, which a page distributing the engine must carry |
+
+`sbmlsimCore.createInlineEndpoint({ bundle, files, engine, mathlib })` is the [panel endpoint](javascript.md#the-panel-endpoint) of a bundle held in memory: `bundle` is the content of `bundle.json`, `files` its compiled models by bundle path (`models/<key>/model.wasm` and `model.json`), and the pool workers start from a `blob:` URL of the worker the script embeds. A page which embeds the script, the runtime, a bundle and its models as base64 therefore also opens from `file://`; this is how sbmlsim writes the app of a model.
 
 ## Charts
 
-`sbmlsim_core.chart` is the chart builder of the figures, python on numpy but for the thinning of its lines to the points which can be seen, which runs in the extension (`thin_kept_points`, the crate `sbmlsim-thin`): `Chart`, `ChartPlot` and `ChartAxis` build a `figure/1` spec from numbers, quantities of pint and data arrays of xarray (both optional, read by duck typing) and draw it with `render_svg` and `render_png`, see [Charts](chart.md). The figures of that page are drawn by `scripts/chart_docs.py` with an installed wheel of the checkout (`--check` compares them), after a change of the page, of the chart builder or of the renderer.
+`sbmlsim_core.chart` is the chart builder of the figures: `Chart`, `ChartPlot` and `ChartAxis` build a `figure/1` spec from numbers, pint quantities and xarray data arrays (both optional, detected by duck typing) and draw it with `render_svg` and `render_png`, see [Charts](chart.md). It is python on numpy, except line thinning to the visible points, which runs in the extension (`thin_kept_points`, the crate `sbmlsim-thin`). The figures of the Charts page are drawn by `scripts/chart_docs.py` with an installed wheel of the checkout (`--check` compares them); rerun it after changing that page, the chart builder or the renderer.
 
 ## Errors
 
-Errors derive from `SbmlsimCoreError`: `CompileError`, `LoadError` (a runtime which cannot start, a model which does not match its description, an instance or a pool which cannot be made) and `SimulationError` with `RequestError`, `IntegrationError` (`flag`, `time`), `UnsupportedError` and `InternalError`. A point of a batch which failed is a `PointError` (`kind`, `message`, `flag`, `time`) in its position of the result, so one failing request does not fail the batch.
+Errors derive from `SbmlsimCoreError`:
 
-## Release
+- `CompileError`
+- `LoadError`: a runtime which cannot start, a model which does not match its description, an instance or pool which cannot be made
+- `SimulationError`, with the subclasses `RequestError`, `IntegrationError` (`flag`, `time`), `UnsupportedError` and `InternalError`
 
-A tag `vX.Y.Z` publishes the wheels to PyPI together with the npm package (`.github/workflows/publish.yml`, trusted publishing): the runtime is built once, every wheel is built with it (`SBMLSIM_CORE_WASM_DIR`, `.github/workflows/wheels.yml`, the linux wheels linked with zig against glibc 2.28), installed in a fresh environment and tested on python 3.12 and 3.15, on linux x86_64 on 3.13 and 3.14 as well (windows on python 3.12 alone), and nothing is published unless every wheel and the JavaScript host passed. The wheels are built and tested by every push to develop, and the tag publishes the wheels of the run of its commit; a pull request builds and tests every wheel but the one of macOS x86_64 (see [Continuous integration](development.md#continuous-integration)). A wheel of a checkout is built so:
+A failed point of a batch is a `PointError` (`kind`, `message`, `flag`, `time`) at its position in the result, so one failing request does not fail the batch.
+
+## Building a wheel
+
+Build a wheel of a checkout with maturin, from a runtime written by `sbmlsim-core runtime -o runtime` (see [Installation](installation.md)):
 
 ```bash
 export SBMLSIM_CORE_WASM_DIR=$PWD/runtime   # from `sbmlsim-core runtime -o runtime`, or set WASI_SDK_PATH
 uvx --from "maturin[zig]==1.16.0" maturin build --release --locked --zig --compatibility manylinux_2_28 --out dist
 ```
+
+Wheels are published for Linux x86_64 and aarch64 (`manylinux_2_28`), macOS x86_64 and arm64, and Windows x86_64, one abi3 wheel per platform for Python 3.12 and newer. They are tested on Python 3.12 and 3.15 (Linux x86_64 also on 3.13 and 3.14, Windows on 3.12 alone). How CI builds, tests and publishes them is described in [CONTRIBUTING.md](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/CONTRIBUTING.md#continuous-integration).

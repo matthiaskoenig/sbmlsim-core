@@ -2,6 +2,8 @@
 
 The code of sbmlsim-core is MIT licensed (`LICENSE`, Copyright (c) 2026 Matthias König).
 
+## The engine
+
 `engine.wasm` statically links libraries which the crate `sbmlsim-csolvers` compiles from the git submodules in `third_party`:
 
 | library | version | license |
@@ -13,18 +15,40 @@ The code of sbmlsim-core is MIT licensed (`LICENSE`, Copyright (c) 2026 Matthias
 | COLAMD (SuiteSparse 7.14.1) | 3.3.5 | BSD-3-Clause |
 | SuiteSparse_config | 7.14.1 | BSD-3-Clause |
 
-So `engine.wasm` is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later`, and so are the packages which build or contain it: `sbmlsim-csolvers`, `sbmlsim-host` and `sbmlsim-cli` (which embed `engine.wasm`), the JavaScript package, whose runtime is `engine.wasm`, and the python package `sbmlsim-core`, whose extension embeds it (its wheel carries `LICENSE` and `THIRD_PARTY.md`). A page which serves `engine.wasm` distributes it under these licenses.
+`engine.wasm` is therefore under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later`, and so is every package which builds or contains it:
 
-`plot.wasm`, the renderer of the figures of sbmlsim (the crate `sbmlsim-plot-wasm`), contains the crate charton 0.9.1 (Apache-2.0) and permissive crates whose Apache-2.0 or MIT option is used, so `sbmlsim-host`, `sbmlsim-cli` and the JavaScript package, which carry it, are under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`. The python package also links the renderer natively with its PNG (resvg and its crates, among them arrayref under BSD-2-Clause, slotmap and zlib-rs under Zlib, yoke and zerofrom under Unicode-3.0) and embeds the fonts Inter, Noto Sans Mono and Noto Sans Math (OFL-1.1), so its wheel is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND BSD-2-Clause AND Zlib AND Unicode-3.0 AND OFL-1.1`. `THIRD_PARTY.md` lists these crates and has their license texts.
+- the crates `sbmlsim-csolvers`, `sbmlsim-host` and `sbmlsim-cli` (the last two embed `engine.wasm`),
+- the JavaScript package, whose runtime is `engine.wasm`,
+- the python package `sbmlsim-core`, whose extension embeds it (its wheel carries `LICENSE` and `THIRD_PARTY.md`).
 
-KLU and BTF are under the GNU Lesser General Public License 2.1 or later and are linked statically into `engine.wasm`. Their complete source is in the submodule, and the complete source of `engine.wasm` and its build are in the repository (`cargo build`, or `SBMLSIM_CORE_WASM_DIR` for an `engine.wasm` built otherwise), so a recipient can modify KLU or BTF, build `engine.wasm` again and use it with the hosts in place of the distributed one.
+A page which serves `engine.wasm` distributes it under these licenses.
 
-Also compiled into the modules, under permissive licenses whose texts are in their sources: the Rust standard library (MIT OR Apache-2.0); in `engine.wasm` the crates serde, serde_json, itoa, rand_core, rand_pcg and thiserror (MIT OR Apache-2.0), memchr (Unlicense OR MIT) and zmij (MIT), and wasi-libc (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT, with parts of musl under MIT); in `mathlib.wasm` the crate libm (MIT); in `compiler.wasm`, for the fit of a PEtab problem, the crates basin, rand, rand_core, rand_chacha, rand_distr, ppv-lite86, num-traits and bitflags (MIT OR Apache-2.0), zerocopy (BSD-2-Clause OR Apache-2.0 OR MIT) and pkpdutils-core (MIT). `model.wasm` contains no third-party code.
+## The renderer
 
-The extension module of the python package links one library more, which no wasm module and no other package contains: mimalloc 3.3.2 (MIT, through the crate `libmimalloc-sys`), the allocator of the extension on every target but macOS, whose wheel links none (see [Python](python.md#compile-and-simulate)). Its text is in `THIRD_PARTY.md` as well, which every wheel carries whether or not its platform links it.
+`plot.wasm`, the figure renderer (the crate `sbmlsim-plot-wasm`), contains the crate charton 0.9.1 (Apache-2.0) and permissive crates whose Apache-2.0 or MIT option is used. `sbmlsim-host`, `sbmlsim-cli` and the JavaScript package, which carry it, are therefore under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`.
 
-The native Wasmtime hosts also link Zstandard 1.5.7 and its Rust wrappers (`zstd`, `zstd-safe`, `zstd-sys`, BSD-3-Clause) for persistent compilation caching. Their notices are in `THIRD_PARTY.md`; they are in no Wasm module or JavaScript package.
+The python package also links the renderer natively with its PNG output (resvg and its crates, among them arrayref under BSD-2-Clause, slotmap and zlib-rs under Zlib, yoke and zerofrom under Unicode-3.0) and embeds the fonts Inter, Noto Sans Mono and Noto Sans Math (OFL-1.1). Its wheel is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND BSD-2-Clause AND Zlib AND Unicode-3.0 AND OFL-1.1`. `THIRD_PARTY.md` lists these crates with their license texts.
+
+## LGPL components
+
+KLU and BTF are under the GNU Lesser General Public License 2.1 or later and are linked statically into `engine.wasm`. Their complete source is in the submodule, and the complete source of `engine.wasm` and its build are in the repository (`cargo build`, or `SBMLSIM_CORE_WASM_DIR` for an `engine.wasm` built otherwise). A recipient can modify KLU or BTF, rebuild `engine.wasm` and use it with the hosts in place of the distributed one.
+
+## Other components
+
+Also compiled in, under permissive licenses whose texts are in their sources:
+
+| where | components |
+|---|---|
+| every module | the Rust standard library (MIT OR Apache-2.0) |
+| `engine.wasm` | serde, serde_json, itoa, rand_core, rand_pcg, thiserror (MIT OR Apache-2.0); memchr (Unlicense OR MIT); zmij (MIT); wasi-libc (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT, with parts of musl under MIT) |
+| `mathlib.wasm` | libm (MIT) |
+| `compiler.wasm` (for PEtab fits) | basin, rand, rand_core, rand_chacha, rand_distr, ppv-lite86, num-traits, bitflags (MIT OR Apache-2.0); zerocopy (BSD-2-Clause OR Apache-2.0 OR MIT); pkpdutils-core (MIT) |
+| `model.wasm` | no third-party code |
+| python extension (all targets but macOS) | mimalloc 3.3.2 (MIT, through the crate `libmimalloc-sys`), the allocator of the extension; in no wasm module or other package (see [Python](python.md#compile-and-simulate)) |
+| native Wasmtime hosts | Zstandard 1.5.7 and its Rust wrappers `zstd`, `zstd-safe`, `zstd-sys` (BSD-3-Clause), for the persistent compilation cache; in no wasm module or JavaScript package |
+
+The texts of mimalloc and Zstandard are in `THIRD_PARTY.md` as well, which every wheel carries whether or not its platform links them.
 
 ## Third-party notices
 
-`THIRD_PARTY.md` in the root of the repository has the versions, the commits of the submodules, the complete license texts and how to rebuild `engine.wasm` with a modified KLU or BTF. `sbmlsim-core runtime -o DIR` writes it next to `engine.wasm` and `mathlib.wasm`, so a page which serves the runtime can serve its notices next to it, and `sbmlsim_host::THIRD_PARTY_NOTICES` is its text.
+`THIRD_PARTY.md` in the repository root has the versions, the submodule commits, the complete license texts and how to rebuild `engine.wasm` with a modified KLU or BTF. `sbmlsim-core runtime -o DIR` writes it next to `engine.wasm` and `mathlib.wasm`, so a page which serves the runtime can serve the notices beside it. `sbmlsim_host::THIRD_PARTY_NOTICES` holds the same text.

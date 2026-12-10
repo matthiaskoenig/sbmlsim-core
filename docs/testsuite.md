@@ -1,12 +1,12 @@
 # Test suite
 
-`sbmlsim-core testsuite testdata/cases` compiles and simulates the semantic cases of the SBML Test Suite and compares them with the baseline `testdata/testsuite_baseline.json`. Every case of the suite is one cell below: hover it, or walk the grid with the arrow keys, for its identifier, its outcome and either the largest difference from the expected results or the reason the engine does not compile it.
+`sbmlsim-core testsuite testdata/cases` compiles and simulates the semantic cases of the SBML Test Suite and compares the results with the baseline `testdata/testsuite_baseline.json`. Each cell below is one case: hover it, or move through the grid with the arrow keys, to see its identifier, its outcome, and either the largest difference from the expected results or the reason it does not compile.
 
 <div class="suite" data-src="../data/testsuite.json">
   <p class="suite-fallback">The grid of the cases needs JavaScript; the counts and the reasons are in the tables below.</p>
 </div>
 
-The engine passes 1754 of 1789 cases, including all 53 delay cases and 123 algebraic-rule cases. Every case the compiler accepts passes. The remaining 35 cases are reported as `not_compiled` when preparation or compilation refuses an unsupported feature.
+The engine passes 1754 of 1789 cases, including all 53 delay cases and 123 algebraic-rule cases. Every case the compiler accepts passes. The other 35 are reported as `not_compiled`, because preparation or compilation refuses an unsupported feature:
 
 | reason | cases |
 |---|---:|
@@ -14,7 +14,7 @@ The engine passes 1754 of 1789 cases, including all 53 delay cases and 123 algeb
 
 ## Running the suite
 
-The cases are prepared first (uv, libsbml):
+Prepare the cases first (needs uv and libsbml):
 
 ```bash
 uv run scripts/prepare_testsuite.py --out testdata/cases
@@ -27,15 +27,24 @@ sbmlsim-core testsuite testdata/cases --model-code c --write-baseline  # its pin
 sbmlsim-core testsuite testdata/cases --comp                   # the composed models of comp
 ```
 
-The preparation flattens a model of the package `comp` with libsbml into `model.xml`, and writes its composed model as well, `comp/model.xml` with the documents of its external model definitions beside it. `--comp` (since 0.40.0) runs the 125 cases of the package from their composed models, which the reader of the core flattens (see [Compiling a model](compiling.md)), against the same baseline; all of them pass, with every Jacobian, without the optimizer and with the C target (`--model-code c --comp`).
+| option | effect |
+|---|---|
+| `--cases 00001-00100` | run a range of cases |
+| `--jobs N` | number of threads |
+| `--json FILE` | write the result of every case |
+| `--export DIR` | write every passing case for the JavaScript tests, which compare the CSV of Node with that of wasmtime byte for byte |
+| `--comp` | run the 125 `comp` cases from their composed models |
+| `--model-code c` | use the C target |
 
-`--cases 00001-00100` runs some cases, `--jobs` sets the threads, `--json` writes the result of every case and `--export DIR` writes every passing case for the JavaScript tests, which compare the CSV of Node with the one of wasmtime byte for byte. In every mode each passing case is simulated again to check that it repeats bitwise; a case which passes or fails otherwise than the baseline says fails the run.
+In every mode each passing case is simulated a second time to check that it repeats bitwise. A case whose outcome differs from the baseline (a new pass or a new failure) fails the run.
 
-The native C run compiles model functions into shared libraries and compares the simulation against the same SBML Test Suite reference values. The native engine handles all 53 passing delay cases. A feature rejection appears as `refused`, with its reason. The CLI compares such rejections against `testdata/testsuite_refused_c.json` and reports changes. To regenerate this file, run the complete suite with `--write-baseline --model-code c`.
+**comp.** Preparation flattens a `comp` model with libsbml into `model.xml` and also writes the composed model, `comp/model.xml`, with the documents of its external model definitions beside it. `--comp` runs the 125 cases of the package from the composed models, which the core reader flattens itself (see [Compiling a model](compiling.md)), against the same baseline. All of them pass, with every Jacobian, without the optimizer and with the C target (`--model-code c --comp`).
 
-CI runs the whole suite in the three modes and the cases of `comp` from their composed models (the job `testsuite-parity`), with the C target, of both models of the cases of `comp` (`testsuite-c-target`) and the parity of Node with wasmtime over every passing case (`same_bits_as_wasmtime`).
+**C target.** The native C run compiles the model functions into shared libraries and compares against the same reference values; it passes all 53 delay cases. A feature it rejects appears as `refused` with its reason. These refusals are pinned in `testdata/testsuite_refused_c.json` and changes are reported; regenerate the file with a full run of `--write-baseline --model-code c`.
 
-The grid above is written from a run and committed, it is not built from a live run of the documentation:
+CI runs the whole suite in the three Jacobian/optimizer modes plus the `comp` cases from their composed models (job `testsuite-parity`), the C target on both forms of the `comp` cases (`testsuite-c-target`), and the Node/wasmtime parity over every passing case (`same_bits_as_wasmtime`).
+
+The grid above is written from a run and committed; the documentation build does not run the suite:
 
 ```bash
 sbmlsim-core testsuite testdata/cases --json target/suite.json
