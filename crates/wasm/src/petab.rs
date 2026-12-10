@@ -87,9 +87,9 @@ struct OpenOptions {
 
 /// A request of a simulation of the plan and the index of its model.
 #[derive(Serialize)]
-struct PlannedRequest {
-    model: usize,
-    request: sbmlsim_abi::SimulationRequest,
+pub(crate) struct PlannedRequest {
+    pub(crate) model: usize,
+    pub(crate) request: sbmlsim_abi::SimulationRequest,
 }
 
 /// What [`evaluate`] reads: the values of the estimated parameters (their nominal values when
@@ -106,7 +106,7 @@ struct EvaluateRequest {
 /// them), so they are the strings `"NaN"`, `"Infinity"` and `"-Infinity"`, which `Number` of
 /// JavaScript reads back; a log-likelihood of a failed simulation is `NaN`, a log prior
 /// outside of the bounds `-inf`.
-fn number(value: f64) -> Value {
+pub(crate) fn number(value: f64) -> Value {
     if value.is_finite() {
         Value::from(value)
     } else if value.is_nan() {
@@ -140,7 +140,10 @@ fn evaluation_answer(plan: &Plan, evaluation: &sbmlsim_petab::Evaluation) -> Val
     })
 }
 
-fn with_plan<T>(handle: usize, work: impl FnOnce(&Plan) -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn with_plan<T>(
+    handle: usize,
+    work: impl FnOnce(&Plan) -> Result<T, String>,
+) -> Result<T, String> {
     PROBLEMS.with(|problems| {
         let problems = problems.borrow();
         let plan = problems
@@ -151,7 +154,7 @@ fn with_plan<T>(handle: usize, work: impl FnOnce(&Plan) -> Result<T, String>) ->
     })
 }
 
-fn point(plan: &Plan, x: Option<Vec<f64>>) -> Result<Vec<f64>, String> {
+pub(crate) fn point(plan: &Plan, x: Option<Vec<f64>>) -> Result<Vec<f64>, String> {
     let wanted = plan.estimated().len();
     match x {
         None => Ok(plan.nominal()),
