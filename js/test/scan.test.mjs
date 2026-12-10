@@ -283,6 +283,20 @@ test("the workers of a pool change no bit", async () => {
   sameResult(results[0][1], await runScan(f.request, { compiler: await compiler(), runtime: await runtime(), model: await model(f.model) }));
 });
 
+test("two scans at once on a pool of a small queue share it and both finish", async () => {
+  const f = fixture("scan_2d_values");
+  const pool = await createPool({ ...runtimeBytes(), workers: 1, maxQueuedJobs: 2, createWorker: nodeWorker });
+  try {
+    const run = async () => runScan(f.request, { compiler: await compiler(), pool, model: await model(f.model) });
+    const [a, b] = await Promise.all([run(), run()]);
+    const alone = await runScan(f.request, { compiler: await compiler(), runtime: await runtime(), model: await model(f.model) });
+    sameResult(a, alone);
+    sameResult(b, alone);
+  } finally {
+    pool.close();
+  }
+});
+
 test("onBatch reports the points which ran", async () => {
   const f = fixture("points_block");
   const calls = [];
