@@ -1,0 +1,4 @@
+# the dependencies, the build and the runtime of the engine (scripts/assets.mjs), never committed
+node_modules/
+dist/
+public/runtime/

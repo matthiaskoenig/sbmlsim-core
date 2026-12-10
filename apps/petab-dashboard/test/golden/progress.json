@@ -1,0 +1,94 @@
+{
+  "contract": "figure/1",
+  "width": 640,
+  "height": 300,
+  "grid": {
+    "rows": 1,
+    "columns": 1
+  },
+  "plots": [
+    {
+      "id": "objective",
+      "row": 0,
+      "column": 0,
+      "x": {
+        "label": "iteration",
+        "min": 0,
+        "max": 4,
+        "ticks": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "y": {
+        "label": "objective",
+        "scale": "log",
+        "grid": true,
+        "max_decades": 14
+      },
+      "legend": true,
+      "legend_loc": "upper_right",
+      "elements": [
+        {
+          "id": "start-1",
+          "kind": "curve",
+          "label": "start 1",
+          "x": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "y": [
+            300000000000000,
+            2000000000,
+            40000,
+            150.5,
+            138.2
+          ],
+          "style": {
+            "color": "#5c6bc0",
+            "opacity": 1,
+            "line": {
+              "type": "solid",
+              "width": 2.5
+            },
+            "marker": {
+              "type": "none"
+            }
+          }
+        },
+        {
+          "id": "start-2",
+          "kind": "curve",
+          "label": "start 2",
+          "x": [
+            0,
+            2,
+            3
+          ],
+          "y": [
+            7000000,
+            900,
+            147.6
+          ],
+          "style": {
+            "color": "#ef8a3c",
+            "opacity": 0.75,
+            "line": {
+              "type": "solid",
+              "width": 1.4
+            },
+            "marker": {
+              "type": "none"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

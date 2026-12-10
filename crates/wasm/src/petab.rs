@@ -166,8 +166,14 @@ fn point(plan: &Plan, x: Option<Vec<f64>>) -> Result<Vec<f64>, String> {
 /// Reads and plans a problem from the JSON `{"yaml": name, "files": {name: text}, "options":
 /// {...}}` and gives the JSON of its summary, whose `handle` the other calls take: its
 /// `models`, its estimated `parameters` with their `nominal` values and their `lower` and
-/// `upper` bounds (an infinite bound as the string of `number`) and the numbers of its
-/// `simulations` and `measurements`.
+/// `upper` bounds (an infinite bound as the string of `number`), the numbers of its
+/// `simulations` and `measurements`, the settings the engine takes where a call gives none
+/// (`defaults`: the `relative_tolerance` and the `absolute_tolerance` of the integrator, the
+/// latter `null` for one per state, the `fit_tolerance` of [`Plan::fit_tolerance`] and, with
+/// the feature `fit`, the `max_iterations` of a fit), and its `tables` as its files give them:
+/// the `yaml` as
+/// JSON and every table (`conditions`, `experiments`, `observables`, `measurements`,
+/// `parameters`, `mappings`) as `{"columns": [...], "rows": [[cell, ...], ...]}`.
 ///
 /// # Errors
 ///
@@ -212,6 +218,27 @@ pub fn open(request: &[u8]) -> Result<String, String> {
     };
     let problem = PetabProblem::read(&request.yaml, &files).map_err(|err| err.to_string())?;
     let plan = Plan::new(&problem, &options).map_err(|err| err.to_string())?;
+    let table =
+        |table: &sbmlsim_petab::Table| json!({ "columns": table.header, "rows": table.rows });
+    let read = &problem.tables;
+    let integrator = plan
+        .simulations
+        .first()
+        .map(|simulation| simulation.request.settings.clone())
+        .unwrap_or_default();
+    #[allow(unused_mut)]
+    let mut defaults = json!({
+        "relative_tolerance": number(integrator.relative_tolerance),
+        "absolute_tolerance": match integrator.absolute_tolerance {
+            Tolerance::Scalar(value) => number(value),
+            Tolerance::PerState(_) => Value::Null,
+        },
+        "fit_tolerance": number(plan.fit_tolerance()),
+    });
+    #[cfg(feature = "fit")]
+    {
+        defaults["max_iterations"] = Value::from(Settings::default().max_iterations);
+    }
     let estimated = plan.estimated();
     let numbers = |values: Vec<f64>| Value::Array(values.into_iter().map(number).collect());
     let mut summary = json!({
@@ -225,6 +252,16 @@ pub fn open(request: &[u8]) -> Result<String, String> {
         "upper": numbers(estimated.iter().map(|k| plan.parameters[*k].upper).collect()),
         "simulations": plan.simulations.len(),
         "measurements": plan.measurements.len(),
+        "defaults": defaults,
+        "tables": {
+            "yaml": read.yaml,
+            "conditions": table(&read.conditions),
+            "experiments": table(&read.experiments),
+            "observables": table(&read.observables),
+            "measurements": table(&read.measurements),
+            "parameters": table(&read.parameters),
+            "mappings": table(&read.mappings),
+        },
     });
     summary["handle"] = Value::from(PROBLEMS.with(|problems| {
         let mut problems = problems.borrow_mut();
@@ -386,13 +423,18 @@ pub fn fit_open(handle: usize, input: &[u8]) -> Result<String, String> {
     Ok(json!({ "fit": fit, "offset": number(offset) }).to_string())
 }
 
-/// What a fit needs next, as JSON: `{"simulate": [{"model": k, "request": {...}}, ...]}`, the
-/// requests of `simulation/1` of the simulations its optimizer needs, which [`fit_tell`]
-/// answers in their order, or `{"done": {...}}`, the fit: the values of the estimated
-/// parameters at the optimum (`x`), the `objective` of PEtab there (the negative log posterior,
-/// the negative log-likelihood of a problem without priors), the `cost` of `sbmlsim-fit`, the
-/// `iterations`, the `evaluations` and the `jacobians` the optimizer took, its `status` and the
-/// `polish_status` of the polish of an evolution (`null` without one).
+/// What a fit needs next, as JSON: `{"simulate": [{"model": k, "request": {...}}, ...],
+/// "iteration": n, "cost": c}`, the requests of `simulation/1` of the simulations its optimizer
+/// needs, which [`fit_tell`] answers in their order, with the iteration the optimizer is at and
+/// the `cost` of its point there (both `null` before it evaluated its start), or
+/// `{"done": {...}}`, the fit: the values of the estimated parameters at the optimum (`x`), the
+/// `objective` of PEtab there (the negative log posterior, the negative log-likelihood of a
+/// problem without priors), the `cost` of `sbmlsim-fit`, the `iterations`, the `evaluations` and
+/// the `jacobians` the optimizer took, its `status`, the `polish_status` of the polish of an
+/// evolution (`null` without one), its `trace`, the cost at the start and after every
+/// iteration, and its `error`: a run which a failure of the engine other than a failed
+/// integration ended has the status `Failed`, stays at its start with an infinite cost and an
+/// empty trace and gives the message of the failure, `null` for every other run.
 ///
 /// # Errors
 ///
@@ -409,21 +451,23 @@ pub fn fit_ask(fit: usize) -> Result<String, String> {
                         request: simulation.request,
                     })
                     .collect();
-                Ok(json!({ "simulate": requests }).to_string())
+                let trace = running.asking.trace();
+                let (iteration, cost) = match trace.last() {
+                    Some(cost) => (json!(trace.len() - 1), number(*cost)),
+                    None => (Value::Null, Value::Null),
+                };
+                Ok(
+                    json!({ "simulate": requests, "iteration": iteration, "cost": cost })
+                        .to_string(),
+                )
             }
             // a PEtab problem has no observable of the host
             Ask::Observe(_) => Err("the fit of a PEtab problem asks no observables of the \
                                     host"
                 .to_string()),
-            // the fit of a PEtab problem is one run, whose failure is the failure of the fit,
-            // as a failure of the engine which is no failed integration ends it
-            Ask::Done(fit) if fit.status == sbmlsim_fit::FAILED_RUN => Err(running
-                .asking
-                .messages()
-                .first()
-                .cloned()
-                .flatten()
-                .unwrap_or_else(|| sbmlsim_fit::FAILED_RUN.to_string())),
+            // a failure of the engine which is no failed integration ends the run as failed,
+            // at its start with an infinite cost and its error, as a failed run of the batch:
+            // the host decides what the failure of one start of several means
             Ask::Done(fit) => Ok(json!({
                 "done": {
                     "x": fit.values.iter().copied().map(number).collect::<Vec<_>>(),
@@ -434,6 +478,16 @@ pub fn fit_ask(fit: usize) -> Result<String, String> {
                     "jacobians": fit.jacobians,
                     "status": fit.status,
                     "polish_status": fit.polish_status,
+                    "trace": fit.trace.iter().copied().map(number).collect::<Vec<_>>(),
+                    "error": (fit.status == sbmlsim_fit::FAILED_RUN).then(|| {
+                        running
+                            .asking
+                            .messages()
+                            .first()
+                            .cloned()
+                            .flatten()
+                            .unwrap_or_else(|| sbmlsim_fit::FAILED_RUN.to_string())
+                    }),
                 }
             })
             .to_string()),
@@ -445,14 +499,13 @@ pub fn fit_ask(fit: usize) -> Result<String, String> {
 /// Takes the results of the simulations of the last [`fit_ask`]: the JSON `{"results": [...]}`
 /// of the shape of a table or `{"error": message, "kind": kind}` per simulation and the values
 /// of the tables as the bytes of [`evaluate`]. An integration which failed (`kind`
-/// `integration`) is a point the fit may not take; any other failure ends the fit with an
-/// error.
+/// `integration`) is a point the fit may not take; any other failure ends the fit as a failed
+/// run, which the next [`fit_ask`] gives with its `error`.
 ///
 /// # Errors
 ///
 /// A handle of no open fit, an input which is no such JSON, results which are not one per
-/// simulation asked for, values which are not those of the tables, and a failure of the
-/// engine which is no failed integration.
+/// simulation asked for, and values which are not those of the tables.
 #[cfg(feature = "fit")]
 pub fn fit_tell(fit: usize, input: &[u8], values: &[u8]) -> Result<String, String> {
     let input: TellRequest = serde_json::from_slice(input).map_err(|err| err.to_string())?;

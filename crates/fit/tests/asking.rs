@@ -64,6 +64,108 @@ fn assert_same(batch: &Fit, asked: &Fit) {
     assert_eq!(batch.evaluations, asked.evaluations);
     assert_eq!(batch.jacobians, asked.jacobians);
     assert_eq!(batch.status, asked.status);
+    assert_eq!(bits(&batch.trace), bits(&asked.trace));
+}
+
+fn bits(values: &[f64]) -> Vec<u64> {
+    values.iter().map(|value| value.to_bits()).collect()
+}
+
+/// The trace of a run which ended: its cost at the start and after every iteration, the last
+/// the cost of the fit.
+fn assert_traced(fit: &Fit) {
+    assert_eq!(
+        fit.trace.len() as u64,
+        fit.iterations + 1,
+        "{:?}",
+        fit.trace
+    );
+    assert_eq!(fit.trace.last().unwrap().to_bits(), fit.cost.to_bits());
+}
+
+/// The three optimizers of a fit.
+fn optimizers() -> Vec<Settings> {
+    vec![
+        Settings::default(),
+        Settings {
+            algorithm: Algorithm::LevenbergMarquardt,
+            ..Settings::default()
+        },
+        Settings {
+            algorithm: Algorithm::DifferentialEvolution(Evolution {
+                seed: 7,
+                population: Some(8),
+                ..Evolution::default()
+            }),
+            max_iterations: 6,
+            ..Settings::default()
+        },
+    ]
+}
+
+#[test]
+fn the_trace_of_a_run_is_its_cost_at_the_start_and_after_every_iteration() {
+    let problem = Problem::new(pair(1.0, 2.0, Scale::Log10), model(), 1).unwrap();
+    let at_start = problem.cost(&problem.start()).unwrap();
+    for settings in optimizers() {
+        let fit = problem.optimize(&settings).unwrap();
+        assert_traced(&fit);
+        // a least squares optimizer takes no step which raises the cost, an evolution keeps
+        // its best member
+        for pair in fit.trace.windows(2) {
+            assert!(
+                pair[1] <= pair[0],
+                "{:?}: {:?}",
+                settings.algorithm,
+                fit.trace
+            );
+        }
+        if !matches!(settings.algorithm, Algorithm::DifferentialEvolution(_)) {
+            assert_eq!(
+                fit.trace[0].to_bits(),
+                at_start.to_bits(),
+                "{:?}",
+                settings.algorithm
+            );
+        }
+    }
+}
+
+#[test]
+fn the_trace_of_the_run_in_progress_grows_with_its_steps() {
+    for settings in optimizers() {
+        let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
+        let mut asking = Asking::open(opening, settings.clone(), Vec::new());
+        let mut seen: Vec<Vec<f64>> = Vec::new();
+        let fit = loop {
+            match asking.ask().unwrap() {
+                Ask::Simulate(simulations) => {
+                    seen.push(asking.trace().to_vec());
+                    asking.tell(simulate(&simulations)).unwrap();
+                }
+                Ask::Done(fit) => break fit,
+                _ => unreachable!("the fit asks for simulations"),
+            }
+        };
+        assert_traced(&fit);
+        assert!(
+            seen.iter().any(|trace| trace.len() > 1),
+            "{:?}",
+            settings.algorithm
+        );
+        for trace in &seen {
+            assert!(trace.len() <= fit.trace.len());
+            assert_eq!(
+                bits(trace),
+                bits(&fit.trace[..trace.len()]),
+                "{:?}",
+                settings.algorithm
+            );
+        }
+        for pair in seen.windows(2) {
+            assert!(pair[1].len() >= pair[0].len());
+        }
+    }
 }
 
 #[test]
@@ -176,6 +278,7 @@ fn a_fit_which_is_stopped_answers_with_the_point_it_reached() {
     };
     assert_eq!(fit.status, "UserRequested");
     assert!(fit.iterations < 3, "{}", fit.iterations);
+    assert_traced(&fit);
 }
 
 /// A fit whose start is told, up to its first evaluation.
@@ -230,6 +333,7 @@ fn another_failure_of_the_engine_fails_its_run() {
     };
     assert_eq!(fit.status, sbmlsim_fit::FAILED_RUN);
     assert!(fit.cost.is_infinite());
+    assert!(fit.trace.is_empty(), "{:?}", fit.trace);
     let message = asking.messages()[0].as_deref().unwrap();
     assert!(message.contains("refused"), "{message}");
 }
@@ -277,6 +381,8 @@ fn a_stopped_fit_of_an_optimizer_which_runs_again_from_its_start_keeps_its_steps
         "{}",
         fit.iterations
     );
+    assert_traced(&fit);
+    assert_eq!(bits(&fit.trace), bits(&full.trace[..fit.trace.len()]));
 }
 
 #[test]

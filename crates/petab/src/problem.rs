@@ -188,13 +188,38 @@ pub struct PetabProblem {
     pub mappings: Vec<Mapping>,
     /// The extensions, by their names.
     pub extensions: BTreeMap<String, Extension>,
+    /// The YAML file and the tables as the files give them, e.g. for a page which shows them.
+    pub tables: Tables,
+}
+
+/// The YAML file of a problem and its tables as its files give them: every cell as its text,
+/// the columns in the order of the files (the tables of several files of one kind joined, see
+/// [`Table::extend`]), a kind the problem has no file of an empty table.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tables {
+    /// The YAML file as JSON.
+    pub yaml: serde_json::Value,
+    /// The condition table.
+    pub conditions: Table,
+    /// The experiment table.
+    pub experiments: Table,
+    /// The observable table.
+    pub observables: Table,
+    /// The measurement table.
+    pub measurements: Table,
+    /// The parameter table.
+    pub parameters: Table,
+    /// The mapping table.
+    pub mappings: Table,
 }
 
 /// The YAML file of a problem.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Yaml {
-    format_version: serde_json::Value,
+    /// Read before the rest, see [`PetabProblem::read`].
+    #[serde(rename = "format_version")]
+    _format_version: serde::de::IgnoredAny,
     #[serde(default)]
     id: Option<String>,
     #[serde(default)]
@@ -257,12 +282,17 @@ impl PetabProblem {
     /// A file which is missing or no file of PEtab v2, a model of a language other than SBML
     /// and a table which lacks a required column or holds a cell which is no value of it.
     pub fn read(yaml: &str, files: &dyn Files) -> Result<PetabProblem, PetabError> {
-        let content: Yaml = serde_norway::from_str(&text(files, yaml)?).map_err(|err| {
+        let not_v2 = |err: &dyn std::fmt::Display| {
             PetabError::File(format!("'{yaml}' is no problem of PEtab v2: {err}"))
-        })?;
-        let version = match &content.format_version {
-            serde_json::Value::String(version) => version.clone(),
-            other => other.to_string(),
+        };
+        let document: serde_json::Value =
+            serde_norway::from_str(&text(files, yaml)?).map_err(|err| not_v2(&err))?;
+        // the version first: a problem of PEtab 1 has fields of its own, which are no
+        // reason to give
+        let version = match document.get("format_version") {
+            Some(serde_json::Value::String(version)) => version.clone(),
+            Some(other) => other.to_string(),
+            None => return Err(not_v2(&"it has no format_version")),
         };
         if !(version == "2" || version.starts_with("2.")) {
             return Err(PetabError::Unsupported(format!(
@@ -270,6 +300,7 @@ impl PetabProblem {
                  PEtab 1 first (petab.v2.petab1to2)"
             )));
         }
+        let content: Yaml = serde_json::from_value(document.clone()).map_err(|err| not_v2(&err))?;
         // a file is named relative to the YAML file
         let base = match yaml.rfind('/') {
             Some(k) => &yaml[..=k],
@@ -335,16 +366,26 @@ impl PetabProblem {
             );
         }
 
+        let read = Tables {
+            yaml: document,
+            conditions: tables(files, &relative(&content.condition_files))?,
+            experiments: tables(files, &relative(&content.experiment_files))?,
+            observables: tables(files, &relative(&content.observable_files))?,
+            measurements: tables(files, &relative(&content.measurement_files))?,
+            parameters: tables(files, &relative(&content.parameter_files))?,
+            mappings: tables(files, &relative(&content.mapping_files))?,
+        };
         Ok(PetabProblem {
             id: content.id,
             models,
-            conditions: conditions(&tables(files, &relative(&content.condition_files))?)?,
-            periods: periods(&tables(files, &relative(&content.experiment_files))?)?,
-            observables: observables(&tables(files, &relative(&content.observable_files))?)?,
-            measurements: measurements(&tables(files, &relative(&content.measurement_files))?)?,
-            parameters: parameters(&tables(files, &relative(&content.parameter_files))?)?,
-            mappings: mappings(&tables(files, &relative(&content.mapping_files))?)?,
+            conditions: conditions(&read.conditions)?,
+            periods: periods(&read.experiments)?,
+            observables: observables(&read.observables)?,
+            measurements: measurements(&read.measurements)?,
+            parameters: parameters(&read.parameters)?,
+            mappings: mappings(&read.mappings)?,
             extensions,
+            tables: read,
         })
     }
 

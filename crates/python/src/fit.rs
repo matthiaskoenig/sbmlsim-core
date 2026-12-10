@@ -286,8 +286,8 @@ impl FitProblem {
     /// `settings` is the `optimizer` of a request of `fit/1` (the trust region by default).
     /// Gives one dict per start, in its order: the optimum `x` in the search space, its
     /// `cost` (half the sum of the squares of the residuals), the `start_cost`, the `status`
-    /// of the optimizer, its `iterations`, `evaluations` and `jacobians` and the `seconds` of
-    /// the run; a run which failed has its `error` instead, `x` the start and the costs `NaN`.
+    /// of the optimizer, its `iterations`, `evaluations` and `jacobians`, the `seconds` of
+    /// the run and its `trace`, the cost at the start and after every iteration; a run which failed has its `error` instead, `x` the start and the costs `NaN`.
     #[pyo3(signature = (starts, settings=None))]
     fn optimize<'py>(
         &self,
@@ -325,6 +325,7 @@ impl FitProblem {
                         out.set_item("evaluations", fit.evaluations)?;
                         out.set_item("jacobians", fit.jacobians)?;
                         out.set_item("seconds", fit.seconds)?;
+                        out.set_item("trace", fit.trace)?;
                     }
                     Err(error) => {
                         out.set_item("x", PyArray1::from_vec(py, start))?;

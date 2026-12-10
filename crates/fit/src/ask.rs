@@ -49,7 +49,7 @@ use basin::{
 use sbmlsim_abi::{EngineError, HostObservables, HostObserved, SimulationResult};
 
 use crate::objective::Objective;
-use crate::optimize::{Driver, Halt, Minimum, levenberg_marquardt};
+use crate::optimize::{Driver, Halt, Minimum, levenberg_marquardt, record};
 use crate::problem::{FitError, Opening, Problem, Simulation};
 use crate::{Algorithm, Fit, Settings};
 
@@ -290,6 +290,7 @@ struct Ended {
     jacobians: u64,
     status: String,
     polish_status: Option<String>,
+    trace: Vec<f64>,
 }
 
 impl Ended {
@@ -302,6 +303,7 @@ impl Ended {
             jacobians: minimum.jacobians,
             status: minimum.status,
             polish_status: minimum.polish_status,
+            trace: minimum.trace,
         }
     }
 }
@@ -323,6 +325,9 @@ trait Run {
         evaluations: &Shared,
         stop: bool,
     ) -> Result<Progress, FitError>;
+
+    /// The cost at the start and after every step it completed, see [`Fit::trace`].
+    fn trace(&self) -> &[f64];
 }
 
 /// The trust region or the evolution of a fit with its polish.
@@ -356,12 +361,18 @@ impl Run for Driven {
             Err(Missed::Pending) => Ok(Progress::Missing),
         }
     }
+
+    fn trace(&self) -> &[f64] {
+        self.0.trace()
+    }
 }
 
 /// The Levenberg-Marquardt of basin, which runs again from its start on every attempt.
 struct Marquardt {
     settings: Settings,
     start: Vec<f64>,
+    /// The trace of its last attempt, whose steps are the ones of every attempt before it.
+    trace: Vec<f64>,
 }
 
 impl Marquardt {
@@ -370,6 +381,7 @@ impl Marquardt {
         state: &PointState<Vec<f64>, f64>,
         termination: Termination<f64>,
         stage: TerminationStage,
+        trace: &[f64],
     ) -> Progress {
         let counts: EvalCounts = *state.counts();
         let report = TerminationReport::new(termination, stage, state.iter());
@@ -381,19 +393,24 @@ impl Marquardt {
             jacobians: counts.jacobian_evals,
             status: format!("{:?}", report.code()),
             polish_status: None,
+            trace: trace.to_vec(),
         })
     }
 
     /// A step which misses evaluations: the host is asked for them, or, for a fit which is
     /// stopped, the optimizer ends at the state before the step.
-    fn missing(before: Option<PointState<Vec<f64>, f64>>, evaluations: &Shared) -> Progress {
+    fn missing(
+        before: Option<PointState<Vec<f64>, f64>>,
+        evaluations: &Shared,
+        trace: &[f64],
+    ) -> Progress {
         match before {
             None => Progress::Missing,
             Some(state) => {
                 lock(evaluations).missed.clear();
                 let termination =
                     Termination::Application(ApplicationStop::new("the fit was stopped"));
-                Marquardt::ended(&state, termination, TerminationStage::Boundary)
+                Marquardt::ended(&state, termination, TerminationStage::Boundary, trace)
             }
         }
     }
@@ -408,6 +425,7 @@ impl Run for Marquardt {
     ) -> Result<Progress, FitError> {
         let solver = levenberg_marquardt!(&self.settings);
         let state: PointState<Vec<f64>, f64> = solver.seed(&self.start);
+        self.trace.clear();
         attempt(
             solver,
             state,
@@ -415,12 +433,18 @@ impl Run for Marquardt {
             problem,
             evaluations,
             stop,
+            &mut self.trace,
         )
+    }
+
+    fn trace(&self) -> &[f64] {
+        &self.trace
     }
 }
 
 /// An attempt of the Levenberg-Marquardt from its start, as far as the evaluations of the host
-/// reach.
+/// reach, noting the cost of its state at the start and at the boundary of every step in
+/// `trace`, as the check of a stop of the batch sees them.
 fn attempt<So>(
     mut solver: So,
     mut state: PointState<Vec<f64>, f64>,
@@ -428,6 +452,7 @@ fn attempt<So>(
     problem: &Arc<Problem>,
     evaluations: &Shared,
     stop: bool,
+    trace: &mut Vec<f64>,
 ) -> Result<Progress, FitError>
 where
     So: Solver<Told, PointState<Vec<f64>, f64>, Error = ConstraintSolveError<Pending>>,
@@ -449,6 +474,7 @@ where
     state.mirror(wrapped.counts());
     state.update_best();
     loop {
+        record(trace, state.iter(), state.cost());
         // the boundary of a step, as `step_once` of the executor of basin checks it: the
         // iteration limit, then the convergence of the solver
         if state.iter() >= max_iterations {
@@ -460,6 +486,7 @@ where
                 &state,
                 Termination::Limit(vec![limit]),
                 TerminationStage::Boundary,
+                trace,
             ));
         }
         if let Some(termination) = solver.check_convergence(&wrapped, &state) {
@@ -467,6 +494,7 @@ where
                 &state,
                 termination,
                 TerminationStage::Boundary,
+                trace,
             ));
         }
         let before = stop.then(|| state.clone());
@@ -474,11 +502,11 @@ where
             Ok(step) => step,
             Err(error) => {
                 missed(error)?;
-                return Ok(Marquardt::missing(before, evaluations));
+                return Ok(Marquardt::missing(before, evaluations, trace));
             }
         };
         if !lock(evaluations).missed.is_empty() {
-            return Ok(Marquardt::missing(before, evaluations));
+            return Ok(Marquardt::missing(before, evaluations, trace));
         }
         let (mut next, completed, termination) = (step.state, step.completed, step.termination);
         next.mirror(wrapped.counts());
@@ -487,10 +515,12 @@ where
         }
         next.update_best();
         if let Some(termination) = termination {
+            record(trace, next.iter(), next.cost());
             return Ok(Marquardt::ended(
                 &next,
                 termination,
                 TerminationStage::Step { completed },
+                trace,
             ));
         }
         state = next;
@@ -656,6 +686,19 @@ impl Asking {
         &self.runs
     }
 
+    /// The cost of the point of the optimizer of the run in progress at its start and after
+    /// every step it completed, as far as the host told its evaluations, see [`Fit::trace`]; a
+    /// host reads it after a tell and an ask to report the progress of the run. Empty before
+    /// the run evaluated its start and between two runs.
+    #[must_use]
+    pub fn trace(&self) -> &[f64] {
+        match (&self.run, &self.ended) {
+            (Some(run), _) => run.trace(),
+            (None, Some(ended)) => &ended.trace,
+            (None, None) => &[],
+        }
+    }
+
     /// Why every run of [`Asking::runs`] failed, in their order: the error of a run of the status
     /// [`crate::FAILED_RUN`], `None` for a run which ended. A run fails with an error of its own,
     /// of its optimizer, of a simulation which failed otherwise than its integration, or of the
@@ -714,6 +757,7 @@ impl Asking {
             status: crate::FAILED_RUN.to_string(),
             polish_status: None,
             seconds: 0.0,
+            trace: Vec::new(),
         });
         self.messages.push(Some(error.to_string()));
         self.run = None;
@@ -827,6 +871,7 @@ impl Asking {
                     Algorithm::LevenbergMarquardt => Box::new(Marquardt {
                         settings: self.settings.clone(),
                         start: from,
+                        trace: Vec::new(),
                     }),
                     _ => {
                         let (lower, upper) = problem.bounds();
@@ -892,9 +937,13 @@ impl Asking {
     fn next_run(&mut self, problem: &Problem, residuals: Vec<f64>) -> Option<Fit> {
         let ended = self.ended.take().expect("an end");
         self.messages.push(None);
+        let cost = 0.5 * crate::loss::dot(&residuals, &residuals);
+        let mut trace = ended.trace;
+        record(&mut trace, ended.iterations, cost);
         self.runs.push(Fit {
             values: problem.parameter_values(&ended.x),
-            cost: 0.5 * crate::loss::dot(&residuals, &residuals),
+            cost,
+            trace,
             residuals,
             x: ended.x,
             iterations: ended.iterations,

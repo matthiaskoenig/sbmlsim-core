@@ -143,6 +143,25 @@ test("a page fits the problem of the demo as the command line does", async (t) =
     assert.ok(steps.length >= fit.iterations, `${steps.length}`);
     assert.equal(steps.at(-1).simulations, fit.simulations);
     assert.ok(steps.every((step, k) => step.step === k + 1 && step.start === 0));
+    // the trace of a run: its cost at the start and after every iteration, the last its cost
+    assert.ok(fit.trace instanceof Float64Array);
+    assert.equal(fit.trace.length, fit.iterations + 1);
+    assert.equal(fit.trace.at(-1), fit.cost);
+    assert.deepEqual(fit.runs[0].trace, fit.trace);
+    assert.ok(Math.abs(fit.trace[0] - fit.offset + nominal.llh) < 1e-9 * Math.abs(nominal.llh), `${fit.trace[0]}`);
+    assert.ok(fit.trace.every((cost, k) => k === 0 || cost <= fit.trace[k - 1]), `${fit.trace}`);
+    // every step reports the cost of the iteration its run is at, from its first evaluation on
+    assert.equal(steps[0].cost, null);
+    assert.equal(steps[0].iteration, null);
+    for (const step of steps.filter(({ cost }) => cost !== null)) {
+      assert.equal(step.cost, fit.trace[step.iteration], `${step.step}`);
+      assert.equal(step.objective, step.cost - fit.offset);
+    }
+    // the step which ends the run says so
+    assert.deepEqual(steps.map(({ done }) => done), [...Array(steps.length - 1).fill(false), true]);
+    assert.equal(steps.at(-1).iteration, fit.iterations);
+    assert.equal(steps.at(-1).cost, fit.cost);
+    assert.equal(steps.at(-1).objective, fit.objective);
     if (!cliHasPetab()) {
       if (process.env.SBMLSIM_CORE_REQUIRE_CASES) throw new Error("the command line has no command petab");
       t.diagnostic("the command line has no command petab (build it with --features native)");
@@ -196,8 +215,12 @@ test("a pool fits a problem with the bits of the loader", async () => {
 test("a fit of several starts gives the best of their runs", async () => {
   const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO) });
   try {
-    const fit = await problem.fit({ starts: 4, seed: 1 });
+    const ended = [];
+    const fit = await problem.fit({ starts: 4, seed: 1, onStep: (step) => step.done && ended.push(step) });
     assert.equal(fit.runs.length, 4);
+    // every run reports its end once, with its cost
+    assert.deepEqual(ended.map(({ start }) => start).sort(), [0, 1, 2, 3]);
+    for (const step of ended) assert.equal(step.cost, fit.runs[step.start].cost);
     assert.deepEqual(fit.runs[0].start, problem.nominal);
     for (const run of fit.runs.slice(1)) {
       for (const [k, value] of run.start.entries()) {
@@ -223,6 +246,34 @@ test("a fit of several starts gives the best of their runs", async () => {
   }
 });
 
+test("a start whose engine fails is a failed run, and the fit fails when every start does", async () => {
+  const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO) });
+  const simulate = problem.engine.simulate.bind(problem.engine);
+  let calls = 0;
+  let failing = (call) => call === 3;
+  problem.engine.simulate = async (planned, signal) => {
+    calls += 1;
+    const call = calls;
+    const results = await simulate(planned, signal);
+    return failing(call) ? results.map(() => ({ error: "the engine broke", kind: "engine" })) : results;
+  };
+  try {
+    const fit = await problem.fit({ starts: 2, seed: 1 });
+    const failed = fit.runs.filter((run) => run.status === "Failed");
+    assert.equal(failed.length, 1);
+    assert.match(failed[0].error, /the engine broke/);
+    assert.equal(failed[0].objective, Infinity);
+    assert.deepEqual(failed[0].trace, new Float64Array());
+    const other = fit.runs.find((run) => run.status !== "Failed");
+    assert.equal(other.error, null);
+    assert.equal(fit.objective, other.objective);
+    failing = () => true;
+    await assert.rejects(problem.fit({ starts: 2, seed: 1 }), /the engine broke/);
+  } finally {
+    problem.close();
+  }
+});
+
 test("a fit which is aborted answers with the point it reached", async () => {
   const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO) });
   try {
@@ -236,6 +287,8 @@ test("a fit which is aborted answers with the point it reached", async () => {
     });
     assert.equal(fit.status, "UserRequested");
     assert.ok(fit.iterations < full.iterations, `${fit.iterations} ${full.iterations}`);
+    assert.equal(fit.trace.length, fit.iterations + 1);
+    assert.deepEqual(fit.trace, full.trace.subarray(0, fit.trace.length));
     const stopped = await problem.fit({ maxSeconds: 0 });
     assert.equal(stopped.status, "UserRequested");
   } finally {
