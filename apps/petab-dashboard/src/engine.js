@@ -21,7 +21,7 @@ export class Engine {
   /** The worker, made once. */
   get thread() {
     if (!this.worker) {
-      this.worker = new Worker(new URL("./worker/fit.worker.js", import.meta.url), { name: "petab-fit" });
+      this.worker = new Worker(new URL("./worker/fit.worker.js", import.meta.url), { name: "petab-fit", type: "module" });
       this.worker.onmessage = ({ data }) => this.receive(data);
       this.worker.onerror = (event) => {
         event.preventDefault?.();

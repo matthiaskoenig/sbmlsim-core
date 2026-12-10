@@ -6,7 +6,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   base: "./",
   plugins: [vue()],
-  worker: { format: "iife" },
+  worker: { format: "es" },
   build: {
     outDir: process.env.PETAB_DASHBOARD_OUT ?? "dist",
     emptyOutDir: true,

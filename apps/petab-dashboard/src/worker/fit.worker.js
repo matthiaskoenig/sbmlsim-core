@@ -1,7 +1,8 @@
 // The worker a problem is opened and fitted in: it compiles the models and runs the optimizer,
 // whose simulations run on a pool of workers of its own, so the page stays responsive during a
-// fit. A classic worker (Vite builds it as one script), so `importScripts` loads the inline host
-// of sbmlsim-core, whose URL and the URL of the runtime the page sends with its first message.
+// fit. A module worker, as Vite serves it in development and builds it; the inline host of
+// sbmlsim-core, a classic script whose URL and the URL of the runtime the page sends with its
+// first message, runs in its global scope (an indirect eval, the `importScripts` of a module).
 
 import { openProblem, runFit } from "../core/fitcore.js";
 
@@ -27,8 +28,12 @@ async function bytes(url) {
 async function load({ hostUrl, runtimeUrl }) {
   if (core) return;
   post("stage", { text: "Loading the engine" });
-  self.importScripts(hostUrl);
+  const answer = await fetch(hostUrl);
+  if (!answer.ok) throw new Error(`${hostUrl} did not load (${answer.status})`);
+  // the script defines `sbmlsimCore` in the global scope, as `importScripts` would
+  (0, eval)(`${await answer.text()}\n//# sourceURL=${hostUrl}`);
   core = self.sbmlsimCore;
+  if (!core) throw new Error(`${hostUrl} is no inline build of sbmlsim-core`);
   const [engine, mathlib, compiler] = await Promise.all(
     ["engine", "mathlib", "compiler"].map((name) => bytes(new URL(`${name}.wasm`, runtimeUrl))),
   );
