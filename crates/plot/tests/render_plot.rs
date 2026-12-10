@@ -451,6 +451,44 @@ fn log_axis_drops_nonpositive() {
 }
 
 #[test]
+fn ticks_of_a_tiny_relative_span_are_distinct_above_an_offset() {
+    // the waterfall of a fit whose runs end within 2e-8 of the best one: a log axis from 1 to
+    // 1.00000002, whose ticks are written above the offset 1 with the multiplier of what
+    // remains, not as 1.00000002×10^0
+    let json = figure(
+        LINEAR,
+        r#"{"scale": "log", "label": "cost"}"#,
+        r#"{"id": "c", "kind": "curve", "x": [0, 1, 2], "y": [1, 1.00000001, 1.00000002],
+            "style": {"marker": {"type": "circle"}}}"#,
+    );
+    let svg = render(&json);
+    let doc = Document::parse(&svg).unwrap();
+    let in_y = |n: &Node| n.ancestors().any(|a| a.attribute("data-axis") == Some("y"));
+    let labels: Vec<String> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text") && inside(*n, "charton-tick-label") && in_y(n))
+        .map(|n| {
+            n.descendants()
+                .filter(|t| t.is_text())
+                .filter_map(|t| t.text())
+                .collect::<String>()
+        })
+        .collect();
+    assert!(labels.len() >= 3, "{labels:?}");
+    let distinct: std::collections::HashSet<&String> = labels.iter().collect();
+    assert_eq!(distinct.len(), labels.len(), "{labels:?}");
+    for label in &labels {
+        assert!(label.len() <= 4 && !label.contains('\u{d7}'), "{labels:?}");
+    }
+    let multiplier: String = doc
+        .descendants()
+        .filter(|n| n.is_text() && inside(*n, "sbmlsim-axis-multiplier") && in_y(n))
+        .filter_map(|n| n.text())
+        .collect();
+    assert!(multiplier.contains("+ 1"), "{multiplier}");
+}
+
+#[test]
 fn log_axis_max_decades() {
     let ys: Vec<String> = (-12..=2).map(|k| format!("1e{k}")).collect();
     let xs: Vec<String> = (0..ys.len()).map(|i| i.to_string()).collect();
@@ -519,11 +557,12 @@ fn exact_ends_of_an_axis() {
 
 #[test]
 fn axis_title_clears_the_inter_width_of_the_tick_labels() {
-    // tick labels like 123456.8, which Charton's estimate measures 15 % short
+    // tick labels like -0.00012, which Charton's estimate measures short (labels like
+    // 123456.8 have an offset since 0.80.0, the ticks above it are short)
     let json = figure(
         LINEAR,
         r#"{"label": "amount", "unit": "mmol"}"#,
-        r#"{"id": "c", "kind": "curve", "x": [0, 1], "y": [123456.7, 123457.9]}"#,
+        r#"{"id": "c", "kind": "curve", "x": [0, 1], "y": [-0.00019, -0.00011]}"#,
     );
     let svg = render(&json);
     let doc = Document::parse(&svg).unwrap();
