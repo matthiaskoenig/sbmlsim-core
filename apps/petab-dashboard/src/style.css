@@ -1,0 +1,450 @@
+/* The look of the dashboard: the indigo of the documentation (zensical, Material), light and
+   dark by `data-theme` on the root, which follows the documentation or the system. */
+
+:root {
+  --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: "JetBrains Mono", "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 8px;
+  --radius-small: 5px;
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f6f7fb;
+  --surface-strong: #eceef6;
+  --raised: #ffffff;
+  --border: #dfe2ec;
+  --border-strong: #c7cbda;
+  --text: #1b1f24;
+  --muted: #5d6474;
+  --faint: #8a90a0;
+  --accent: #3f51b5;
+  --accent-strong: #303f9f;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(63, 81, 181, 0.09);
+  --accent-softer: rgba(63, 81, 181, 0.05);
+  --highlight: rgba(255, 193, 7, 0.22);
+  --danger: #c62828;
+  --danger-soft: rgba(198, 40, 40, 0.08);
+  --ok: #2e7d32;
+  --ok-soft: rgba(46, 125, 50, 0.1);
+  --warn: #b26a00;
+  --warn-soft: rgba(178, 106, 0, 0.1);
+  --shadow: 0 1px 2px rgba(20, 24, 40, 0.06), 0 2px 8px rgba(20, 24, 40, 0.05);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e2029;
+  --surface: #252833;
+  --surface-strong: #2d3140;
+  --raised: #2a2d39;
+  --border: #383c4c;
+  --border-strong: #4a4f63;
+  --text: #e3e5ee;
+  --muted: #a3a9bc;
+  --faint: #7c8296;
+  --accent: #8c9eff;
+  --accent-strong: #aab6ff;
+  --accent-text: #11142a;
+  --accent-soft: rgba(140, 158, 255, 0.14);
+  --accent-softer: rgba(140, 158, 255, 0.07);
+  --highlight: rgba(255, 202, 40, 0.16);
+  --danger: #ff8a80;
+  --danger-soft: rgba(255, 138, 128, 0.12);
+  --ok: #81c784;
+  --ok-soft: rgba(129, 199, 132, 0.13);
+  --warn: #ffb74d;
+  --warn-soft: rgba(255, 183, 77, 0.12);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 10px rgba(0, 0, 0, 0.2);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  min-height: 100vh;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--accent);
+}
+
+code,
+.mono {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* buttons */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--raised);
+  cursor: pointer;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-softer);
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+.button.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.button.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+.button.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.button.quiet:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-strong);
+  border-color: transparent;
+}
+
+.button.small {
+  min-height: 1.85rem;
+  padding: 0.15rem 0.6rem;
+  font-size: 0.9em;
+}
+
+.icon {
+  width: 1.05em;
+  height: 1.05em;
+  flex: none;
+}
+
+/* cards */
+.card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.card-head h2,
+.card-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.card-body {
+  padding: 1rem;
+}
+
+.card-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+h2.section {
+  margin: 0 0 0.6rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* the alerts of errors and notes */
+.alert {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+}
+
+.alert.warn {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.alert-title {
+  margin: 0 0 0.15rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.alert.warn .alert-title {
+  color: var(--warn);
+}
+
+.alert-message {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.alert .button {
+  margin-left: auto;
+}
+
+/* the empty states */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  padding: 2.5rem 1rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.empty strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.empty .icon {
+  width: 2rem;
+  height: 2rem;
+  color: var(--faint);
+}
+
+/* the spinner of a running step */
+.spinner {
+  width: 1em;
+  height: 1em;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  flex: none;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+/* badges */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: var(--surface-strong);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.badge.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.badge.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.badge.accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* form fields */
+.field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.field > span {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.field input[type="number"],
+.field input[type="text"],
+.field select,
+.input {
+  width: 100%;
+  min-height: 2.15rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background: var(--bg);
+}
+
+.field input::placeholder,
+.input::placeholder {
+  color: var(--faint);
+}
+
+.field input:focus,
+.field select:focus,
+.input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.field.invalid input,
+.field.invalid select {
+  border-color: var(--danger);
+}
+
+.field-error {
+  font-size: 0.8rem;
+  color: var(--danger);
+}
+
+.field-hint {
+  font-size: 0.78rem;
+  color: var(--faint);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+}
+
+.check input {
+  accent-color: var(--accent);
+  width: 1rem;
+  height: 1rem;
+}
+
+/* numbers in tables and counters */
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* the figures of plot.wasm: the colours of the page instead of the light ones of the SVG */
+.figure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.figure .charton-background rect {
+  fill: transparent;
+}
+
+.figure .charton-tick-label text,
+.figure .sbmlsim-legend-entry text {
+  fill: var(--muted);
+}
+
+.figure .charton-axis-title text,
+.figure .sbmlsim-figure > text {
+  fill: var(--text);
+}
+
+.figure .charton-axis-line *,
+.figure .charton-tick,
+.figure .charton-tick * {
+  stroke: var(--border-strong);
+}
+
+.figure .charton-grid * {
+  stroke: var(--border);
+}
+
+.figure .sbmlsim-legend-frame {
+  fill: var(--raised);
+  stroke: var(--border);
+}
+
+.sbmlsim-tooltip {
+  background: var(--raised) !important;
+  color: var(--text) !important;
+  border-color: var(--border) !important;
+}
+
+.sbmlsim-tooltip-name {
+  color: var(--muted) !important;
+}
+
+/* visually hidden, for readers of the screen */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

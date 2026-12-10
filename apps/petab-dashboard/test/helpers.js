@@ -1,7 +1,7 @@
 // What the tests share: the example problems as `openPetab` gives their tables, read here from
 // the files of `examples/` with the reading of the engine (cells trimmed, short rows filled).
 
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -59,4 +59,14 @@ export function exampleFiles(id) {
       .filter((name) => /\.(ya?ml|tsv|xml)$/.test(name))
       .map((name) => [name, readFileSync(path.join(dir, name), "utf8")]),
   );
+}
+
+/** The runtime of the dashboard (`npm run assets`), or `null` when it is not written. */
+export function runtimeDir() {
+  const dir = process.env.SBMLSIM_CORE_RUNTIME ? process.env.SBMLSIM_CORE_RUNTIME : path.join(APP, "public", "runtime");
+  const present = ["engine.wasm", "mathlib.wasm", "compiler.wasm", "plot.wasm"].every((name) => existsSync(path.join(dir, name)));
+  if (!present && process.env.PETAB_DASHBOARD_REQUIRE_RUNTIME) {
+    throw new Error(`${dir} has no runtime: run 'npm run assets'`);
+  }
+  return present ? dir : null;
 }
