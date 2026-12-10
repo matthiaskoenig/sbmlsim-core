@@ -496,6 +496,7 @@ pub(crate) fn held(document: &FitProblem) -> Vec<bool> {
         .iter()
         .map(|p| {
             !p.external
+                && !p.noise
                 && document.groups.iter().any(|group| {
                     !group.mappings.is_empty() && !group.targets.iter().any(|t| t.parameter == p.id)
                 })
@@ -1110,6 +1111,13 @@ fn planned(resolved: &Resolved<'_>, of: Of, seed: Option<u64>) -> Result<Planned
                     crate::names::external_holder(&parameter.id),
                     parameter.start,
                 ));
+            }
+            // an estimated noise parameter is a constant of every model of the fit of its own
+            // id, which the noise of the mappings which name it reads and every condition sets
+            for parameter in document.parameters.iter().filter(|p| p.noise) {
+                entities
+                    .constants
+                    .push((parameter.id.clone(), parameter.start));
             }
             let written = crate::entities::with_entities(&resolved.sbml[at], &entities)?;
             Ok(FitModel {
