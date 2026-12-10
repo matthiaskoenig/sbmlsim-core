@@ -46,6 +46,18 @@ export class PreparedPoolSimulation {
   close() { poolPlanStates.get(this).close(); }
 }
 
+/**
+ * The error of a job which ran past its deadline (`deadlineMs`, counted from its dispatch): its
+ * name is `TimeoutError`, and `deadlineMs` the deadline it ran past.
+ */
+export class DeadlineError extends Error {
+  constructor(deadlineMs) {
+    super(`worker deadline exceeded (${deadlineMs} ms)`);
+    this.name = "TimeoutError";
+    this.deadlineMs = deadlineMs;
+  }
+}
+
 /** The URL of the script of a worker, next to this module. */
 export const WORKER_URL = new URL("./worker.mjs", import.meta.url);
 
@@ -278,11 +290,7 @@ export async function createPool({
         try {
           slot ??= spawn();
           slot.job = job;
-          if (job.deadlineMs > 0) job.timer = setTimeout(() => {
-            const error = new Error(`worker deadline exceeded (${job.deadlineMs} ms)`);
-            error.name = "TimeoutError";
-            retire(slot, error);
-          }, job.deadlineMs);
+          if (job.deadlineMs > 0) job.timer = setTimeout(() => retire(slot, new DeadlineError(job.deadlineMs)), job.deadlineMs);
           if (!slot.models.has(job.key)) {
             if (slot.models.size >= maxWorkerModels) {
               const oldest = slot.models.values().next().value;
