@@ -2,6 +2,7 @@
 //! `sbmlsim.units`, with the formats of the numbers of python they write.
 
 use super::algebra::{Definition, KINDS, Unit, pow, reorder};
+use crate::AVOGADRO;
 
 /// The symbol of pint of a unit kind, `Units._symbols`, the kind itself for the others.
 fn symbol(kind: usize) -> &'static str {
@@ -138,26 +139,17 @@ pub(crate) fn general(x: f64) -> String {
     }
 }
 
-/// The Avogadro constant of a document of SBML Level 3 of a version, `Units._avogadro`:
-/// 6.02214179e23 of Version 1, the exact value of the SI, 6.02214076e23, of Version 2.
-fn avogadro(version: u32) -> f64 {
-    if version >= 2 {
-        6.022_140_76e23
-    } else {
-        6.022_141_79e23
-    }
-}
-
-/// `Units._unit_to_str`: a unit without the sign of its exponent, of a document of a version.
-fn unit_to_str(u: &Unit, version: u32) -> String {
+/// `Units._unit_to_str`: a unit without the sign of its exponent.
+fn unit_to_str(u: &Unit) -> String {
     let name = KINDS.get(u.kind).copied().unwrap_or("");
     let mut symbol = symbol(u.kind);
     let mut multiplier = u.multiplier;
     if name == "avogadro" {
-        // the dimensionless count of the specification, the constant of the version of the
-        // document, which is no name of pint
+        // the dimensionless count of the specification, which is no name of pint: the constant
+        // 6.02214179e23 of SBML Level 3 Version 1 and of Version 2 (Release 1 and 2), as
+        // libsbml 5.22 converts it, the value of the csymbol `avogadro`
         symbol = "";
-        multiplier *= avogadro(version);
+        multiplier *= AVOGADRO;
     } else if name == "celsius" {
         // in a product, a power or with a factor a degree Celsius is a step of its scale, the
         // size of a kelvin, as pint reads `degC/min`; alone it is the temperature on that
@@ -233,7 +225,7 @@ fn unit_to_str(u: &Unit, version: u32) -> String {
     }
 }
 
-/// `Units.udef_to_str`: a unit definition of a document of a version as a unit expression of
+/// `Units.udef_to_str`: a unit definition as a unit expression of
 /// pint, e.g. `mmol/min`. A degree Celsius alone (the kind, exponent, multiplier and scale of
 /// one) is `degC`, the temperature on its scale (`Units._is_celsius`).
 ///
@@ -242,7 +234,7 @@ fn unit_to_str(u: &Unit, version: u32) -> String {
 /// unit: the unit of a quantity of unknown units, as an entity without units has. sbmlsim and
 /// sbmlsim-core both write it so (sbmlsim before 0.69 and the description before 0.67 wrote
 /// the text `1/(l^nan * (nan*mol)^nan * min)` of its numbers).
-pub(crate) fn udef_to_str(ud: &Definition, version: u32) -> String {
+pub(crate) fn udef_to_str(ud: &Definition) -> String {
     if ud
         .iter()
         .any(|u| !u.exponent.is_finite() || !u.multiplier.is_finite())
@@ -262,7 +254,7 @@ pub(crate) fn udef_to_str(ud: &Definition, version: u32) -> String {
     let mut nom = Vec::new();
     let mut denom = Vec::new();
     for u in &ud {
-        let term = unit_to_str(u, version);
+        let term = unit_to_str(u);
         if term.is_empty() {
             continue;
         }
@@ -371,14 +363,14 @@ mod tests {
     #[test]
     fn unit_definitions_are_written_as_sbmlsim_writes_them() {
         let mmol_per_min = vec![u("second", -1.0, 0, 60.0), u("mole", 1.0, -3, 1.0)];
-        assert_eq!(udef_to_str(&mmol_per_min, 2), "mmol/min");
+        assert_eq!(udef_to_str(&mmol_per_min), "mmol/min");
         assert_eq!(
-            udef_to_str(&vec![u("kilogram", 1.0, -3, 1.0)], 2),
+            udef_to_str(&vec![u("kilogram", 1.0, -3, 1.0)]),
             "(10^-3*kg)"
         );
-        assert_eq!(udef_to_str(&vec![u("second", 1.0, 0, 2.5)], 2), "(2.5*s)");
-        assert_eq!(udef_to_str(&vec![u("metre", 0.5, 0, 1.0)], 2), "m^0.5");
-        assert_eq!(udef_to_str(&vec![u("dimensionless", 1.0, 0, 1.0)], 2), "");
+        assert_eq!(udef_to_str(&vec![u("second", 1.0, 0, 2.5)]), "(2.5*s)");
+        assert_eq!(udef_to_str(&vec![u("metre", 0.5, 0, 1.0)]), "m^0.5");
+        assert_eq!(udef_to_str(&vec![u("dimensionless", 1.0, 0, 1.0)]), "");
         assert_eq!(quotient("mmol", "litre"), "mmol/litre");
     }
 
@@ -386,25 +378,27 @@ mod tests {
     fn a_dimensionless_unit_with_a_factor_multiplies_dimensionless() {
         // the strings of sbmlsim's `Units.udef_to_str`, which pint and the registry read
         assert_eq!(
-            udef_to_str(&vec![u("dimensionless", 1.0, 0, 2.0)], 2),
+            udef_to_str(&vec![u("dimensionless", 1.0, 0, 2.0)]),
             "(2.0*dimensionless)"
         );
         assert_eq!(
-            udef_to_str(
-                &vec![u("dimensionless", 1.0, 0, std::f64::consts::PI / 180.0)],
-                2
-            ),
+            udef_to_str(&vec![u(
+                "dimensionless",
+                1.0,
+                0,
+                std::f64::consts::PI / 180.0
+            )],),
             "(0.017453292519943295*dimensionless)"
         );
         assert_eq!(
-            udef_to_str(&vec![u("dimensionless", 2.0, 0, 2.0)], 2),
+            udef_to_str(&vec![u("dimensionless", 2.0, 0, 2.0)]),
             "(2.0*dimensionless)^2"
         );
         assert_eq!(
-            udef_to_str(
-                &vec![u("dimensionless", 1.0, 0, 0.5), u("second", -1.0, 0, 1.0)],
-                2
-            ),
+            udef_to_str(&vec![
+                u("dimensionless", 1.0, 0, 0.5),
+                u("second", -1.0, 0, 1.0)
+            ],),
             "(0.5*dimensionless)/s"
         );
         assert_eq!(quotient("mmol * s", "l"), "(mmol * s)/l");

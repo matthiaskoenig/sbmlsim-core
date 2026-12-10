@@ -130,8 +130,7 @@ pub(crate) fn model_units(model: &Model) -> ModelUnits {
     // the built in units of a document of Level 1 or 2 are unit definitions of the model, as
     // libsbml's conversion to Level 3 writes them
     let real = definitions.clone();
-    let version = model.version;
-    let (names, defined) = unit_names(&real, version);
+    let (names, defined) = unit_names(&real);
     let id = |uid: Option<&String>| uid.map_or(String::new(), String::clone);
     let mut entries = Vec::new();
     let mut declared = Vec::new();
@@ -208,7 +207,7 @@ pub(crate) fn model_units(model: &Model) -> ModelUnits {
         let Some(math) = &law.math else { continue };
         let ud = Formatter::new(model, &definitions, &law.local_parameters).of(math);
         let uid = matching(&ud, &signatures).map(str::to_string);
-        let text = udef_to_str(&ud, version);
+        let text = udef_to_str(&ud);
         let keys = std::iter::once(r.id.clone()).chain(law.id.clone());
         for key in keys {
             if uid.is_none() {
@@ -286,7 +285,7 @@ pub(crate) fn model_units(model: &Model) -> ModelUnits {
     }
     let definitions = real
         .iter()
-        .map(|(uid, ud)| (uid.clone(), udef_to_str(ud, version)))
+        .map(|(uid, ud)| (uid.clone(), udef_to_str(ud)))
         .collect();
     ModelUnits {
         units,
@@ -334,13 +333,12 @@ fn definitions(model: &Model) -> Vec<(String, Definition)> {
 /// it defines with their expressions, which a registry needs to read them.
 fn unit_names(
     definitions: &[(String, Definition)],
-    version: u32,
 ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
     let registry = Registry::new();
     let mut names = BTreeMap::new();
     let mut defined_names = BTreeMap::new();
     for (uid, ud) in definitions {
-        let expression = udef_to_str(ud, version);
+        let expression = udef_to_str(ud);
         let name = if text::is_pint_unit(&expression) {
             expression
         } else {

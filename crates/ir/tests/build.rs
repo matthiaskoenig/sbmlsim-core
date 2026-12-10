@@ -672,6 +672,23 @@ fn avogadro_is_the_value_of_libroadrunner() {
     assert_eq!(rule(&m, "x"), &num(6.02214179e23));
 }
 
+#[test]
+fn the_unit_kind_avogadro_is_the_constant_of_the_csymbol_in_every_version() {
+    // SBML Level 3 Version 1 and Version 2 both define the unit kind and the csymbol as
+    // 6.02214179e23 times dimensionless, as libsbml 5.22 converts the unit kind
+    let body = r#"<listOfUnitDefinitions><unitDefinition id="per_count"><listOfUnits><unit kind="avogadro" exponent="-1" scale="0" multiplier="1"/></listOfUnits></unitDefinition></listOfUnitDefinitions><listOfParameters><parameter id="c" value="1" units="per_count" constant="true"/></listOfParameters>"#;
+    for version in ["1", "2"] {
+        let xml = format!(
+            r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version{version}/core" level="3" version="{version}"><model id="m">{body}</model></sbml>"#
+        );
+        let m = build(&sbmlsim_sbml::read(&xml).unwrap()).unwrap();
+        assert_eq!(
+            m.unit_definitions[&m.units["c"]], "1/(6.02214179e+23*dimensionless)",
+            "Level 3 Version {version}"
+        );
+    }
+}
+
 /// A parameter `p` and `extra` (rules, initial assignments, events) after it.
 fn parameter_without_value(constant: bool, extra: &str) -> Result<Model, CompileError> {
     build(&doc(

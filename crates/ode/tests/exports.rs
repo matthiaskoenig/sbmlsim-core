@@ -117,3 +117,20 @@ fn documents_list_the_unsupported_constructs_of_a_model() {
         assert!(item.contains("protein"), "{fmt}: {item}");
     }
 }
+
+#[test]
+fn the_csymbol_avogadro_is_the_constant_of_sbml_level_3() {
+    // SBML Level 3 Version 1 and Version 2 define the csymbol as 6.02214179e23, which sbmlode
+    // writes and the SBML Test Suite expects (case 00960), not the value of the SI of 2019
+    for version in ["1", "2"] {
+        let source = format!(
+            r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version{version}/core" level="3" version="{version}"><model id="m"><listOfParameters><parameter id="p" constant="true"/></listOfParameters><listOfInitialAssignments><initialAssignment symbol="p"><math xmlns="http://www.w3.org/1998/Math/MathML"><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/avogadro">avogadro</csymbol></math></initialAssignment></listOfInitialAssignments></model></sbml>"#
+        );
+        let file = export(source.as_bytes(), "python", &RenderOptions::default()).unwrap();
+        assert!(
+            file.content.contains("6.02214179e+23") && !file.content.contains("6.02214076"),
+            "Level 3 Version {version}: {}",
+            file.content
+        );
+    }
+}

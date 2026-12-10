@@ -15,8 +15,10 @@ use sbmlsim_sbml::math::{MAX_MATH_DEPTH, Node, Op as MathOp};
 
 use crate::CompileError;
 
-/// The value of the csymbol `avogadro`, as libroadrunner 2.11 has it (and sbmlsim's
-/// `sbml_math.AVOGADRO`), not the CODATA 2018 value `6.02214076e23`.
+/// The value of the csymbol and of the unit kind `avogadro`, the one SBML Level 3 Version 1 and
+/// Version 2 (Release 1 and 2) define, in every version: libsbml 5.22, libroadrunner 2.11, the
+/// expected results of the SBML Test Suite and sbmlsim's `sbml_math.AVOGADRO` have it too. It
+/// is not the exact value of the SI of 2019, `6.02214076e23`.
 pub const AVOGADRO: f64 = 6.02214179e23;
 
 /// A value an expression reads.
