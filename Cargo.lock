@@ -2763,6 +2763,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sbmlsim-fitplots"
+version = "0.78.0"
+dependencies = [
+ "libm",
+ "sbmlsim-fit",
+ "sbmlsim-plot",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sbmlsim-fitproblem"
 version = "0.78.0"
 dependencies = [
@@ -2879,6 +2892,7 @@ name = "sbmlsim-plot-wasm"
 version = "0.78.0"
 dependencies = [
  "roxmltree 0.20.0",
+ "sbmlsim-fitplots",
  "sbmlsim-plot",
  "serde",
  "serde_json",
@@ -2899,6 +2913,7 @@ dependencies = [
  "sbmlsim-chaos",
  "sbmlsim-compiler",
  "sbmlsim-fit",
+ "sbmlsim-fitplots",
  "sbmlsim-fitproblem",
  "sbmlsim-host",
  "sbmlsim-ir",

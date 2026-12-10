@@ -428,7 +428,8 @@ impl PetabProblemPy {
     /// least `1e-8`, where it gives none. Gives a dict of the values `x`,
     /// PEtab's `objective` (the negative log posterior, the negative log-likelihood of a
     /// problem without priors), the `status` of the optimizer, the `polish_status` of the polish of
-    /// an evolution (`None` without one) and its counts.
+    /// an evolution (`None` without one), its counts and its `trace`, the `cost` at the start
+    /// and after every iteration.
     #[pyo3(signature = (settings=None, *, threads=None))]
     fn fit<'py>(
         &self,
@@ -458,6 +459,7 @@ impl PetabProblemPy {
         out.set_item("iterations", answer.fit.iterations)?;
         out.set_item("evaluations", answer.fit.evaluations)?;
         out.set_item("seconds", answer.fit.seconds)?;
+        out.set_item("trace", answer.fit.trace)?;
         Ok(out)
     }
 

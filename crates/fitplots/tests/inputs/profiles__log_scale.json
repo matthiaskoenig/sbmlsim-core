@@ -1,0 +1,40 @@
+{
+ "threshold": 12.0,
+ "minimum": 10.0,
+ "level": 0.68,
+ "profiles": [
+  {
+   "parameter": "k_abs",
+   "values": [
+    0.05,
+    0.1,
+    0.2,
+    0.5,
+    1.0,
+    2.0
+   ],
+   "objectives": [
+    16.0,
+    12.5,
+    10.0,
+    11.0,
+    13.5,
+    18.0
+   ],
+   "value": 0.2,
+   "objective": 10.0,
+   "lower": 0.01,
+   "upper": 10.0,
+   "unit": "1/hr"
+  },
+  {
+   "parameter": "empty",
+   "values": [],
+   "objectives": [],
+   "value": 1.0,
+   "objective": 10.0,
+   "lower": 0.01,
+   "upper": 100.0
+  }
+ ]
+}

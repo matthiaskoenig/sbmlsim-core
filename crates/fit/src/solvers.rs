@@ -812,12 +812,14 @@ pub(crate) use native::run;
 mod native {
     use basin::{
         ApplicationStop, BoxBounds, ConstraintDescription, ConstraintSet, Constraints,
-        CostFunction, Executor, Gradient,
+        CostFunction, Executor, Gradient, State,
     };
+    use std::sync::{Arc, Mutex, PoisonError};
 
     use super::{finite, gradient_of, sigma_of};
+
     use crate::Settings;
-    use crate::optimize::{Minimum, Stop, budget_of, fault};
+    use crate::optimize::{Minimum, Stop, budget_of, fault, record};
     use crate::problem::{FitError, Problem};
 
     /// A [`Problem`] as a minimization of basin within its bounds: the cost of a point and its
@@ -860,18 +862,26 @@ mod native {
     /// Runs a solver of basin over the cost of a problem from a point with the limits of the
     /// settings, and gives its minimum with the residuals of its best point.
     macro_rules! solve {
-        ($cost:expr, $solver:expr, $from:expr, $settings:expr, $stop:expr) => {{
+        ($cost:expr, $solver:expr, $from:expr, $settings:expr, $stop:expr, $trace:expr) => {{
             let executor = Executor::from_start($cost, $solver, $from.to_vec());
-            solve!(@limits executor, $settings, $stop)
+            solve!(@limits executor, $settings, $stop, $trace)
         }};
-        ($cost:expr, $solver:expr, state $state:expr, $settings:expr, $stop:expr) => {{
+        ($cost:expr, $solver:expr, state $state:expr, $settings:expr, $stop:expr, $trace:expr) => {{
             let executor = Executor::new($cost, $solver, $state);
-            solve!(@limits executor, $settings, $stop)
+            solve!(@limits executor, $settings, $stop, $trace)
         }};
-        (@limits $executor:expr, $settings:expr, $stop:expr) => {{
+        (@limits $executor:expr, $settings:expr, $stop:expr, $trace:expr) => {{
             let settings: &Settings = $settings;
             let stop: Stop = $stop.clone();
-            let mut executor = $executor.max_iter(settings.max_iterations).stop_when(move |_| {
+            let trace: Arc<Mutex<Vec<f64>>> = Arc::clone($trace);
+            // the check of a stop sees the state at the start and at the boundary of every
+            // step: the cost of its best point is the trace of the run
+            let mut executor = $executor.max_iter(settings.max_iterations).stop_when(move |state| {
+                record(
+                    &mut trace.lock().unwrap_or_else(PoisonError::into_inner),
+                    state.iter(),
+                    state.best_cost(),
+                );
                 stop.stopped()
                     .then(|| ApplicationStop::new("the fit was stopped"))
             });
@@ -913,20 +923,24 @@ mod native {
             lower,
             upper,
         };
+        let trace = Arc::new(Mutex::new(Vec::new()));
         let (x, iterations, evaluations, jacobians, status) = problem.install(|| {
             macro_rules! go {
                 ($solver:expr, from $from:expr) => {
-                    solve!(cost, $solver, $from, settings, stop)
+                    solve!(cost, $solver, $from, settings, stop, &trace)
                 };
                 ($solver:expr, state $state:expr) => {
-                    solve!(cost, $solver, state $state, settings, stop)
+                    solve!(cost, $solver, state $state, settings, stop, &trace)
                 };
             }
             Ok::<_, FitError>(super::basin_solver!(settings, run, sigma, from, go))
         })?;
         let residuals = finite(problem.residuals(&x)?);
+        let cost = 0.5 * crate::loss::dot(&residuals, &residuals);
+        let mut trace = std::mem::take(&mut *trace.lock().unwrap_or_else(PoisonError::into_inner));
+        record(&mut trace, iterations, cost);
         Ok(Minimum {
-            cost: 0.5 * crate::loss::dot(&residuals, &residuals),
+            cost,
             x,
             residuals,
             iterations,
@@ -934,6 +948,7 @@ mod native {
             jacobians,
             status,
             polish_status: None,
+            trace,
         })
     }
 }

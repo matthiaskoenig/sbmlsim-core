@@ -938,3 +938,51 @@ fn the_sensitivities_of_the_simulated_values_are_their_derivatives() {
         }
     }
 }
+
+#[test]
+fn the_tables_of_a_problem_are_kept_as_its_files_give_them() {
+    let problem =
+        PetabProblem::read("problem.yaml", &files(PARAMETERS, &exact(0.8, 0.6, 2.0))).unwrap();
+    let tables = &problem.tables;
+    assert_eq!(tables.yaml["format_version"], "2.0.0");
+    assert_eq!(
+        tables.yaml["model_files"]["conversion"]["location"],
+        "model.xml"
+    );
+    assert_eq!(
+        tables.conditions.header,
+        ["conditionId", "targetId", "targetValue"]
+    );
+    assert_eq!(tables.conditions.rows[2], ["dose", "A", "A + 1"]);
+    assert_eq!(tables.parameters.rows.len(), 5);
+    // an empty cell is kept, a column of the file stays where the file has it
+    assert_eq!(tables.parameters.rows[1][5], "");
+    assert_eq!(tables.measurements.rows.len(), problem.measurements.len());
+    assert_eq!(tables.observables.header[0], "observableId");
+    assert_eq!(tables.experiments.header[0], "experimentId");
+    // a problem without mappings has an empty table of them
+    assert!(tables.mappings.header.is_empty() && tables.mappings.rows.is_empty());
+}
+
+#[test]
+fn a_missing_file_is_named() {
+    let mut files = files(PARAMETERS, &exact(0.8, 0.6, 2.0));
+    files.remove("measurements.tsv");
+    let error = PetabProblem::read("problem.yaml", &files).unwrap_err();
+    assert!(error.to_string().contains("'measurements.tsv'"), "{error}");
+}
+
+#[test]
+fn a_problem_of_petab_1_is_refused_by_its_version() {
+    let mut files = files(PARAMETERS, &exact(0.8, 0.6, 2.0));
+    files.insert(
+        "problem.yaml".to_string(),
+        b"format_version: 1\nparameter_file: parameters.tsv\nproblems:\n  - condition_files: [conditions.tsv]\n    measurement_files: [measurements.tsv]\n    observable_files: [observables.tsv]\n    sbml_files: [model.xml]\n"
+            .to_vec(),
+    );
+    let error = PetabProblem::read("problem.yaml", &files).unwrap_err();
+    assert!(matches!(error, PetabError::Unsupported(_)), "{error}");
+    let message = error.to_string();
+    assert!(message.contains("format version 1"), "{message}");
+    assert!(message.contains("petab1to2"), "{message}");
+}

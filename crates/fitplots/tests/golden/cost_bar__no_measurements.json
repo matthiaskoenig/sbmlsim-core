@@ -1,0 +1,73 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 3,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.12
+  },
+  "height": 310.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 3,
+      "elements": [
+        {
+          "anchor": "middle",
+          "axis": "y",
+          "baseline": "center",
+          "coordinates": "axes",
+          "id": "note",
+          "kind": "text",
+          "style": {
+            "color": "#696969",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "no measurements",
+          "x": 0.5,
+          "y": 0.5
+        }
+      ],
+      "id": "costs",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "grid": false,
+        "label": "Cost Σ ((y - f(x)) / σ)²",
+        "label_visible": true,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      },
+      "y": {
+        "grid": false,
+        "label": "Observable",
+        "label_visible": true,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    }
+  ],
+  "title": "Cost per observable",
+  "width": 640.0
+}

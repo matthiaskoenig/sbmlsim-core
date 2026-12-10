@@ -19,8 +19,9 @@ import { BUNDLE_CONTRACT, CORE_VERSION, ENGINE, createPanelEndpoint } from "./pa
 export { BUNDLE_CONTRACT, CORE_VERSION, ENGINE };
 
 // the renderer of the figures, `sbmlsimCore.loadPlot(bytes)` with the bytes of `plot.wasm`
-// (`sbmlsim_core.plot_wasm()`), which a page which embeds everything gets from python
-export { Plot, PlotError, loadPlot } from "./plot.mjs";
+// (`sbmlsim_core.plot_wasm()`), which a page which embeds everything gets from python, and the
+// figures of a fit, `sbmlsimCore.createFitPlots({ plot })`
+export { FIT_PLOTS, Plot, PlotError, createFitPlots, loadPlot } from "./plot.mjs";
 
 // the interaction layer of a figure, `sbmlsimCore.attachFigure(container, plot, spec)`
 export { FigureHandle, attachFigure, formatValue } from "./figure.mjs";

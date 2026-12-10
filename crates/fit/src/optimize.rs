@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 #[cfg(feature = "native")]
 use basin::{
     ApplicationStop, BoxBounds, ConstraintDescription, ConstraintSet, ConstraintSolveError,
-    Constraints, CostFunction, DenseMatrix, Executor, Jacobian, Residual,
+    Constraints, CostFunction, DenseMatrix, Executor, Jacobian, PointState, Residual, State,
 };
 
 use serde::{Deserialize, Serialize};
@@ -566,6 +566,8 @@ pub struct Minimum {
     /// Why the polish of an evolution stopped, a status of the trust region; `None` without a
     /// polish.
     pub polish_status: Option<String>,
+    /// The cost at the start and after every iteration, see [`Fit::trace`].
+    pub trace: Vec<f64>,
 }
 
 /// What a fit found.
@@ -595,6 +597,20 @@ pub struct Fit {
     pub polish_status: Option<String>,
     /// The time the fit took.
     pub seconds: f64,
+    /// The cost of the point of the optimizer at its start and after every iteration (of an
+    /// evolution its best member after every generation, then the iterations of its polish):
+    /// `iterations + 1` costs, the last the `cost` of the fit; empty for a run which failed.
+    pub trace: Vec<f64>,
+}
+
+/// Notes the cost of the point of an optimizer at an iteration in its trace: the trace holds
+/// one cost per iteration, so a cost of an iteration it holds replaces it and the ones after.
+pub(crate) fn record(trace: &mut Vec<f64>, iteration: u64, cost: f64) {
+    let at = usize::try_from(iteration).unwrap_or(usize::MAX);
+    if at < trace.len() {
+        trace.truncate(at);
+    }
+    trace.push(cost);
 }
 
 /// A [`Problem`] as a least squares problem of basin, which its Levenberg-Marquardt fits.
@@ -781,6 +797,7 @@ fn minimum_of(ended: crate::trf::Ended) -> Minimum {
         jacobians: ended.jacobians,
         status: ended.status.name().to_string(),
         polish_status: None,
+        trace: Vec::new(),
     }
 }
 
@@ -818,6 +835,8 @@ pub(crate) struct Driver {
     phase: Phase,
     /// Whether the driver evaluated its first point, before which it does not halt.
     started: bool,
+    /// The cost of its point at its start and after every completed step, see [`Fit::trace`].
+    trace: Vec<f64>,
 }
 
 /// The objective an optimizer steps on: every residual which is not finite is
@@ -900,6 +919,7 @@ impl Driver {
             upper: upper.to_vec(),
             phase,
             started: false,
+            trace: Vec::new(),
         })
     }
 
@@ -927,7 +947,7 @@ impl Driver {
             let next = match &mut self.phase {
                 Phase::Trust(trf) => match trf.step(objective)? {
                     None => None,
-                    Some(ended) => return Ok(minimum_of(ended)),
+                    Some(ended) => return Ok(self.traced(minimum_of(ended))),
                 },
                 Phase::Evolving { evolution, polish } => match evolution.step(objective)? {
                     None => None,
@@ -949,6 +969,7 @@ impl Driver {
                         iterations: evolved.generations,
                         evaluations: evolved.evaluations,
                         jacobians: 0,
+                        trace: Vec::new(),
                     })),
                 },
                 Phase::Polishing { evolved, trf } => match trf.step(objective)? {
@@ -958,7 +979,7 @@ impl Driver {
                         if minimum.residuals.is_empty() {
                             Some(Phase::Residuals(minimum))
                         } else {
-                            return Ok(minimum);
+                            return Ok(self.traced(minimum));
                         }
                     }
                 },
@@ -969,15 +990,44 @@ impl Driver {
                     let mut minimum = minimum.clone();
                     minimum.cost = 0.5 * crate::loss::dot(&residuals, &residuals);
                     minimum.residuals = residuals;
-                    return Ok(minimum);
+                    return Ok(self.traced(minimum));
                 }
             };
             if let Some(next) = next {
                 self.phase = next;
             }
             self.started = true;
+            if let Some((iteration, cost)) = self.position() {
+                record(&mut self.trace, iteration, cost);
+            }
             objective.completed();
         }
+    }
+
+    /// The iteration the optimizer is at and the cost of its point there: of an evolution its
+    /// best member, of its polish the lower of that member and the point of the polish.
+    fn position(&self) -> Option<(u64, f64)> {
+        match &self.phase {
+            Phase::Trust(trf) => trf.position(),
+            Phase::Evolving { evolution, .. } => evolution.position(),
+            Phase::Polishing { evolved, trf } => trf
+                .position()
+                .map(|(iteration, cost)| (evolved.generations + iteration, cost.min(evolved.cost))),
+            Phase::Residuals(minimum) => Some((minimum.iterations, minimum.cost)),
+        }
+    }
+
+    /// The cost at the start and after every completed step, see [`Fit::trace`].
+    pub(crate) fn trace(&self) -> &[f64] {
+        &self.trace
+    }
+
+    /// A minimum the driver ended at with its trace, the last cost the one of the minimum.
+    fn traced(&self, mut minimum: Minimum) -> Minimum {
+        let mut trace = self.trace.clone();
+        record(&mut trace, minimum.iterations, minimum.cost);
+        minimum.trace = trace;
+        minimum
     }
 
     /// Halts the optimizer where it is: the minimum it reached, or `None` before its first
@@ -997,6 +1047,7 @@ impl Driver {
                 iterations: evolved.generations,
                 evaluations: evolved.evaluations,
                 jacobians: 0,
+                trace: Vec::new(),
             }),
             Phase::Polishing { evolved, trf } => trf
                 .stopped(status)
@@ -1007,7 +1058,7 @@ impl Driver {
             self.phase = Phase::Residuals(minimum);
             return None;
         }
-        Some(minimum)
+        Some(self.traced(minimum))
     }
 }
 
@@ -1027,6 +1078,7 @@ fn polished_minimum(evolved: &crate::evolution::Ended, polished: crate::trf::End
         jacobians: polished.jacobians,
         status: evolved.status.name().to_string(),
         polish_status: Some(polished.status.name().to_string()),
+        trace: Vec::new(),
     }
 }
 
@@ -1223,6 +1275,7 @@ pub(crate) fn run(
         status: minimum.status,
         polish_status: minimum.polish_status,
         seconds: began.elapsed().as_secs_f64(),
+        trace: minimum.trace,
     })
 }
 
@@ -1236,9 +1289,18 @@ fn levenberg_marquardt_run(
 ) -> Result<Minimum, FitError> {
     let (lower, upper) = problem.bounds();
     let budget = budget_of(settings);
+    // the check of a stop sees the state at the start and at the boundary of every step: its
+    // cost is the trace of the run
+    let trace = Arc::new(std::sync::Mutex::new(Vec::new()));
     let halt = {
         let stop = stop.clone();
-        move || -> Option<ApplicationStop> {
+        let trace = Arc::clone(&trace);
+        move |state: &PointState<Vec<f64>, f64>| -> Option<ApplicationStop> {
+            let mut trace = trace
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            record(&mut trace, state.iter(), state.cost());
+            drop(trace);
             stop.stopped()
                 .then(|| ApplicationStop::new("the fit was stopped"))
         }
@@ -1251,7 +1313,7 @@ fn levenberg_marquardt_run(
     let mut executor =
         Executor::from_start(least_squares, levenberg_marquardt!(settings), from.to_vec())
             .max_iter(settings.max_iterations)
-            .stop_when(move |_| halt());
+            .stop_when(halt);
     if let Some(budget) = budget {
         executor = executor.max_time(budget);
     }
@@ -1259,8 +1321,15 @@ fn levenberg_marquardt_run(
     let counts = *result.state.counts();
     let x = result.param().clone();
     let residuals = problem.residuals(&x)?;
+    let cost = 0.5 * crate::loss::dot(&residuals, &residuals);
+    let mut trace = std::mem::take(
+        &mut *trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    record(&mut trace, result.iter(), cost);
     Ok(Minimum {
-        cost: 0.5 * crate::loss::dot(&residuals, &residuals),
+        cost,
         x,
         residuals,
         iterations: result.iter(),
@@ -1268,5 +1337,6 @@ fn levenberg_marquardt_run(
         jacobians: counts.jacobian_evals,
         status: format!("{:?}", result.report.code()),
         polish_status: None,
+        trace,
     })
 }

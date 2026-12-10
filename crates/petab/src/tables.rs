@@ -1,8 +1,8 @@
 //! The tables of a problem, files of tab separated values with a header.
 
 /// A table: its header and its rows of cells, every row as long as the header.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Table {
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Table {
     /// The name of the file, for an error.
     pub file: String,
     /// The names of the columns.

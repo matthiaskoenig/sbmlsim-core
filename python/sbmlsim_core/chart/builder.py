@@ -2981,10 +2981,46 @@ class Chart:
         self.thinning = None if thinning is None else _thinning(thinning)
         self.drawing = bool(drawing)
         self.plots: list[ChartPlot] = []
+        # the spec of a chart which is built already, see `from_spec`
+        self._fixed: dict[str, Any] | None = None
         self._element_ids: set[str] = set()
         # the plot of every group of elements, see `ChartPlot.group`
         self._groups: dict[str, str] = {}
         self._created = 0
+
+    @classmethod
+    def from_spec(
+        cls, spec: Mapping[str, Any] | str, *, dpi: float | None = None
+    ) -> Chart:
+        """Create the chart of a spec which is built already.
+
+        The chart draws and saves the spec like any chart, e.g. the figures of
+        a fit of `sbmlsim_core.fitplots`; it takes no plots.
+
+        Args:
+            spec: a spec of `figure/1`, a mapping or its JSON text.
+            dpi: the resolution of its PNG, `DEFAULT_DPI` without.
+
+        Returns:
+            The chart, which holds a copy of the spec.
+
+        Raises:
+            ValueError: for a spec of another contract.
+        """
+        fixed = json.loads(spec) if isinstance(spec, str) else copy.deepcopy(dict(spec))
+        if fixed.get("contract") != FIGURE_CONTRACT:
+            raise ValueError(
+                f"A chart is of a spec of {FIGURE_CONTRACT}, not of "
+                f"'{fixed.get('contract')}'."
+            )
+        chart = cls(
+            fixed.get("width", 504),
+            fixed.get("height", 360),
+            title=fixed.get("title"),
+            dpi=dpi,
+        )
+        chart._fixed = fixed
+        return chart
 
     def plot(
         self,
@@ -3098,8 +3134,11 @@ class Chart:
             The plot, which its methods add elements to.
 
         Raises:
-            ValueError: for an inset of a host of another chart.
+            ValueError: for an inset of a host of another chart, and on a chart
+                of a spec (`from_spec`).
         """
+        if self._fixed is not None:
+            raise ValueError("A chart of a spec (`Chart.from_spec`) takes no plots.")
         frame: dict[str, Any] | None = None
         if frame_color is not None or frame_width is not None:
             frame = {}
@@ -3179,6 +3218,8 @@ class Chart:
 
     def _spec(self, dense: bool) -> dict[str, Any]:
         """Get the spec, the long columns of its lines encoded with `dense`."""
+        if self._fixed is not None:
+            return copy.deepcopy(self._fixed)
         spec: dict[str, Any] = {
             "contract": FIGURE_CONTRACT,
             "width": self.width,

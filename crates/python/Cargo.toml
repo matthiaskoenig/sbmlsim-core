@@ -45,6 +45,8 @@ sbmlsim-sbml = { path = "../sbml" }
 sbmlsim-ir = { path = "../ir" }
 # the figures: their SVG, PNG, geometry and picks (`figure/1`)
 sbmlsim-plot = { path = "../plot", features = ["png"] }
+# the figures of a fit, `sbmlsim_core.fitplots`
+sbmlsim-fitplots = { path = "../fitplots" }
 # The Python simulation engine is native. The separate browser assets support explicit exports.
 sbmlsim-host = { path = "../host", default-features = false, features = ["native", "browser-assets"] }
 # the thinning of the lines of the chart builder, `sbmlsim_core.chart.thinning`

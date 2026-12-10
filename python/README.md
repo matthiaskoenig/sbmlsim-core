@@ -12,7 +12,7 @@ One abi3 wheel per platform for python 3.12 or newer: linux (x86_64, aarch64, ma
 
 ## Compile and simulate
 
-The compiler reads SBML Level 3 (version 1 or 2) core, flat and without a required package but `distrib`, whose uncertainties of a fitted parameter annotate it and are ignored.
+The compiler reads flat SBML core of any level and version; see [Compiling](https://matthiaskoenig.github.io/sbmlsim-core/compiling/) for the supported packages.
 
 ```python
 import sbmlsim_core
@@ -31,7 +31,7 @@ Pass `cache_dir` to `Runtime` to reuse compiled native libraries across processe
 
 `model.wasm` and `model.json` written from `compiled.wasm` and `compiled.wasm_description` are what the JavaScript host loads, so a model compiled in python is simulated in a page without a server. The request and its fields, the errors and the semantics are documented on the [pages of sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/python/).
 
-`sbmlsim_core.web.figure_script()` is the script of a static report whose `<figure data-figure="KEY">` elements hold an inline SVG and the `figure/1` spec of the figure, as a child `<script type="application/json" data-figure-spec="KEY">` or, since 0.74.0, as a script beside the page (`data-figure-spec-src="URL"`, loaded when the figure comes near the viewport): the inline build plus the renderer (`plot_wasm()`) as base64, which makes the figures interactive (legend toggles, selection, read-out), with no network.
+`sbmlsim_core.web.figure_script()` is the script of a static report whose `<figure data-figure="KEY">` elements hold an inline SVG and the `figure/1` spec of the figure, as a child `<script type="application/json" data-figure-spec="KEY">` or as a script beside the page (`data-figure-spec-src="URL"`, loaded when the figure comes near the viewport): the inline build plus the renderer (`plot_wasm()`) as base64, which makes the figures interactive (legend toggles, selection, read-out), with no network.
 
 `sbmlsim_core.chart` builds the figures in python, pure python on numpy: a `Chart` of plots (`ChartPlot`, `ChartAxis`) whose curves, bands, bars, heat maps, contours, texts and colour bars take sequences, numpy arrays, quantities of pint and data arrays of xarray (both optional, read by duck typing), drawn with `chart.svg()`, `chart.png()` or `chart.save("figure.svg")`, see [Charts](https://matthiaskoenig.github.io/sbmlsim-core/chart/).
 

@@ -1,5 +1,6 @@
 """The PEtab v2 problems of `sbmlsim_core.petab`."""
 
+import itertools
 import math
 from pathlib import Path
 from typing import Literal
@@ -174,6 +175,8 @@ def test_a_fit_finds_the_rate_of_the_data() -> None:
     assert answer["objective"] == pytest.approx(
         3 * math.log(math.sqrt(2 * math.pi) * 0.1), abs=1e-6
     )
+    assert len(answer["trace"]) == answer["iterations"] + 1
+    assert answer["trace"][-1] == answer["cost"]
     fit_problem = problem.fit_problem(threads=2)
     cost = fit_problem.cost(fit_problem.start) - problem.cost_offset
     assert cost == pytest.approx(-problem.llh(), rel=1e-9)
@@ -195,6 +198,12 @@ def test_the_starts_of_a_fit_problem_run_next_to_each_other() -> None:
         assert run["cost"] <= run["start_cost"]
         assert run["iterations"] > 0 and run["evaluations"] > 0 and run["jacobians"] > 0
         assert run["seconds"] > 0
+        # the cost at the start and after every iteration, the last the cost of the run
+        trace = run["trace"]
+        assert len(trace) == run["iterations"] + 1
+        assert trace[0] == pytest.approx(run["start_cost"], rel=1e-12)
+        assert trace[-1] == run["cost"]
+        assert all(b <= a for a, b in itertools.pairwise(trace))
     # a run of the same start on one thread is the same fit
     (alone,) = problem.fit_problem(threads=1, jacobian="sensitivities").optimize(
         starts[:1], {"max_iterations": 100}

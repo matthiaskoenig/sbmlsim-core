@@ -1,0 +1,173 @@
+# Fit plots
+
+`sbmlsim-fitplots` builds the figures of a fit as [figure/1](plot.md#the-contract-figure1) specs: the starts of a fit, the agreement of the best fit with the data, the parameters, the profile likelihoods, the correlations and the sensitivity indices.
+
+The input of every plot is plain JSON (the result of a fit, of an evaluation, the rows of the measurement table), so the same results give the same spec in Rust, in python and in a web page.
+
+## Usage
+
+In python every plot is a function of `sbmlsim_core.fitplots` which gives a [Chart](chart.md), drawn and saved like any chart:
+
+```python
+from sbmlsim_core import fitplots, petab
+
+problem = petab.Problem.from_yaml("problem.yaml")
+runs = [problem.fit({"algorithm": "trust_region"})]
+fitplots.waterfall({"runs": runs}).save("waterfall.svg")
+```
+
+`fitplots.spec(plot, input)` gives the spec as a dictionary, `fitplots.PLOTS` the names of the plots. Numpy arrays, numbers which are not finite (`nan` is no value) and a pandas table of measurements (its rows) are read as such.
+
+In JavaScript `plot.wasm` builds them, the renderer which draws the figures in a page:
+
+```js
+import { createFitPlots, loadPlot } from "sbmlsim-core/plot";
+
+const plot = await loadPlot(new URL("./plot.wasm", import.meta.url));
+const { waterfall, goodnessOfFit } = createFitPlots({ plot });
+const fit = await problem.fit({ starts: 20 });
+container.innerHTML = plot.render(waterfall({ runs: fit.runs }));
+const best = await problem.evaluate(fit.x);
+// measurements: the rows of measurements.tsv of the problem, as objects with its column names
+const svg = plot.render(goodnessOfFit({ measurements, simulated: best.simulated, sigma: best.sigma }));
+```
+
+`plot.fitPlot(name, input)` is the same call by the name of the plot; typed arrays and non-finite numbers are read as such. In Rust `sbmlsim_fitplots::build(plot, input)` gives the JSON of the spec and `sbmlsim_fitplots::figure(plot, input)` the `Figure`.
+
+A refused input raises `ValueError` in python and `PlotError` in JavaScript, with the path of the field and what is wrong.
+
+## The plots
+
+| Plot | Python | JavaScript | Input | Shows |
+|---|---|---|---|---|
+| `waterfall` | `waterfall` | `waterfall` | fit | the final objectives of the starts, sorted, converged, stopped and failed starts marked |
+| `traces` | `traces` | `traces` | fit | the cost per iteration of every start, on a log axis of every decade of the costs when every cost is positive |
+| `goodness_of_fit` | `goodness_of_fit` | `goodnessOfFit` | evaluation | prediction against measurement per panel, the identity line and the two-fold lines, n and R² (the coefficient of determination, `1 - SSE/SST`) |
+| `bland_altman` | `bland_altman` | `blandAltman` | evaluation | log ratio against geometric mean (difference against mean for values which are not positive), bias and limits of agreement |
+| `residual_boxplot` | `residual_boxplot` | `residualBoxplot` | evaluation | the residuals of PEtab (weighted by sigma when given) as a box per group with every point |
+| `cost_bar` | `cost_bar` | `costBar` | evaluation | the cost per group with its share of the total, inside a bar long enough for it, and the number of measurements |
+| `parameters` | `parameters` | `parameters` | parameters | the best fit within the bounds on the scale of every parameter, the nominal values, the converged starts, values at a bound |
+| `observables` | `observables` | `observables` | evaluation | data with error bars and the best fit over time per panel |
+| `profiles` | `profiles` | `profiles` | profiles | the profile likelihood of every parameter with the threshold, the interval and the identifiability |
+| `correlation` | `correlation` | `correlation` | correlation | the correlation matrix as a heat map |
+| `sensitivity` | `sensitivity` | `sensitivity` | sensitivity | the first order and total indices with their intervals, a panel per output |
+
+A panel without data says so (`no measurements`, `no trace of the iterations`) instead of showing empty axes. Every title is a default one which `title` replaces, an empty `title` for none; `sensitivity` has no default title.
+
+## Inputs
+
+Every number may be `null` (no value) or a string such as `"Infinity"`. Fields the builders do not read are ignored, so the result of `PetabProblem.fit` and of `evaluate` can be passed as they are.
+
+### Fit
+
+The input of `waterfall` and `traces`, the result of `PetabProblem.fit`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `runs` | list of runs | the starts of the fit |
+| `title` | string | the title |
+
+| Field of a run | Type | Meaning |
+|---|---|---|
+| `objective` | number | the final objective, `null` or not finite for a failed start |
+| `cost` | number | the final cost of the least squares |
+| `status` | string | the status of the optimizer; `SolverConverged`, `RelativeCostTolerance`, `RelativeParamTolerance`, `RelativeCostAndParamTolerance` and `PopulationConverged` are converged, `Failed` failed |
+| `converged` | bool | whether the run converged, over its `status` |
+| `iterations` | int | the iterations |
+| `x` | list of numbers | the final point |
+| `trace` | list | the cost per iteration, numbers or steps `{"cost": ...}` |
+
+### Evaluation
+
+The input of `goodness_of_fit`, `bland_altman`, `residual_boxplot`, `cost_bar` and `observables`: the rows of the measurement table with the result of `evaluate` at the best fit.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `measurements` | list of rows | the measurement table, rows with `observableId`, `experimentId`, `time`, `measurement` and optional `noiseDistribution` |
+| `simulated` | list of numbers | the simulated value of every measurement (`evaluate(x).simulated`), `null` where a simulation failed |
+| `sigma` | list of numbers | the noise of every measurement (`evaluate(x).sigma`); the residuals and the cost are weighted by it |
+| `observables` | list of rows | the observable table, rows with `observableId` and `noiseDistribution`, for the noise of the measurements of every observable |
+| `by` | `observable` or `experiment` | a panel per observable coloured by experiment (default), or the reverse |
+| `curves` | list of curves | simulated curves for `observables`, each `observable`, `experiment`, `time` and `values`; the prediction at the measured times without |
+| `log` | bool | a log axis of the values in `observables` |
+| `title` | string | the title |
+
+The noise of a measurement is `normal`, `laplace`, `log-normal` or `log-laplace`: its `noiseDistribution`, else the one of its observable in `observables`, else `normal`; another name is an error. As PEtab, the residual of a measurement is `(y - f(x)) / sigma`, and of the natural logarithms `(ln y - ln f(x)) / sigma` for a log-normal or log-laplace noise, whose sigma is of the logarithm; a value which is not positive has no residual. `observables` draws the error bars of such a sigma from `y e^-sigma` to `y e^sigma`. The cost of `cost_bar` is the sum of the squared (weighted) residuals. A steady state measurement (`time` `inf`) has no place on a time axis and is left out of `observables`, which notes it.
+
+### Parameters
+
+| Field | Type | Meaning |
+|---|---|---|
+| `parameters` | list of strings | the ids of the estimated parameters |
+| `lower`, `upper` | lists of numbers | the bounds |
+| `x` | list of numbers | the best fit |
+| `nominal` | list of numbers | the nominal values |
+| `scales` | list of strings | `lin`, `log` or `log10` per parameter; without, `log10` for a positive lower and a finite upper bound, as PEtab estimates them |
+| `runs` | list of runs | the runs of the fit, whose converged final points are drawn |
+| `title` | string | the title |
+
+### Profiles
+
+| Field | Type | Meaning |
+|---|---|---|
+| `threshold` | number | the objective below which a value is in the confidence region |
+| `minimum` | number | the objective of the best fit; the lowest of the profiles without |
+| `level` | number | the confidence level, e.g. `0.95`, for the title |
+| `profiles` | list of profiles | a panel each |
+| `columns` | int | the panels per row, 3 by default |
+| `title` | string | the title |
+
+| Field of a profile | Type | Meaning |
+|---|---|---|
+| `parameter` | string | the id of the parameter |
+| `values`, `objectives` | lists of numbers | the points of the profile |
+| `converged` | list of bools | whether each point converged; a failed one is marked at the threshold |
+| `value`, `objective` | number | the best fit, drawn as the optimum |
+| `lower`, `upper` | number | the bounds |
+| `scale` | string | `lin`, `log` or `log10`; the one of the bounds without |
+| `interval` | list of two numbers | the confidence interval, `null` for an open side |
+| `identifiability` | string | `identifiable`, `non_identifiable_lower`, `non_identifiable_upper`, `non_identifiable` or `structural`, which colours the profile |
+| `unit` | string | the unit of the parameter |
+
+### Correlation
+
+| Field | Type | Meaning |
+|---|---|---|
+| `parameters` | list of strings | the rows and columns |
+| `matrix` | list of rows | the correlations, `null` where undefined |
+| `title` | string | the title |
+
+### Sensitivity
+
+| Field | Type | Meaning |
+|---|---|---|
+| `parameters` | list of strings | the parameters |
+| `outputs` | list of outputs | a panel each, `name`, `S1`, `ST` and optional `S1_conf` and `ST_conf` (the keys of `sobol_indices` and `fast_indices`) |
+| `method` | string | `sobol` or `fast`, for the axis label |
+| `title` | string | the title |
+
+## Gallery
+
+The figures of the test inputs of the crate: a fit of the PEtab benchmark problem of Boehm et al. 2014 with eight starts, with synthetic traces, profiles, correlations and indices of its parameters.
+
+![Waterfall](images/fitplots/waterfall.svg)
+
+![Optimizer traces](images/fitplots/traces.svg)
+
+![Goodness of fit](images/fitplots/goodness_of_fit.svg)
+
+![Bland-Altman](images/fitplots/bland_altman.svg)
+
+![Residuals](images/fitplots/residual_boxplot.svg)
+
+![Cost per observable](images/fitplots/cost_bar.svg)
+
+![Parameters](images/fitplots/parameters.svg)
+
+![Observables](images/fitplots/observables.svg)
+
+![Profile likelihoods](images/fitplots/profiles.svg)
+
+![Correlations](images/fitplots/correlation.svg)
+
+![Sensitivity indices](images/fitplots/sensitivity.svg)

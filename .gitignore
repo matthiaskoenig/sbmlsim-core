@@ -17,3 +17,6 @@ uv.lock
 # the design documents and plans of coding agents, no pages of the site
 .superpowers/
 docs/superpowers/
+
+# the build of the PEtab dashboard for the site (apps/petab-dashboard, the docs workflow)
+docs/petab_app/

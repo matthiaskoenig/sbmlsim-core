@@ -264,6 +264,17 @@ impl Trf {
         self.state.as_ref().map(|state| ended(state, status))
     }
 
+    /// The iteration the optimizer is at and the cost of its point there, half the sum of the
+    /// squares of the residuals of the objective; `None` before its first evaluation.
+    pub(crate) fn position(&self) -> Option<(u64, f64)> {
+        self.state.as_ref().map(|state| {
+            (
+                state.iteration,
+                0.5 * crate::loss::dot(&state.f_true, &state.f_true),
+            )
+        })
+    }
+
     /// Runs the next iteration: the evaluation of the start, then one step of the trust
     /// region. Gives where the optimizer ended once it ends.
     ///
