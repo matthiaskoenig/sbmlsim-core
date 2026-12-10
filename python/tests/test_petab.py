@@ -130,6 +130,23 @@ def test_a_problem_is_evaluated_at_its_nominal_values() -> None:
     assert evaluation["failures"] == []
 
 
+def test_the_sensitivities_of_the_simulated_values() -> None:
+    problem = petab.Problem.from_files(
+        files(), "problem.yaml", relative_tolerance=1e-12, absolute_tolerance=1e-14
+    )
+    assert "simulated_sensitivities" not in problem.evaluate(simulation_table=False)
+    evaluation = problem.evaluate([0.4], simulation_table=False, sensitivities=True)
+    assert evaluation["simulated"] == pytest.approx(
+        [math.exp(-0.4 * t) for t in TIMES], rel=1e-9
+    )
+    sensitivities = evaluation["simulated_sensitivities"]
+    assert sensitivities.shape == (3, 1)
+    # dA/dk of A = exp(-k t)
+    expected = [-t * math.exp(-0.4 * t) for t in TIMES]
+    assert sensitivities[:, 0] == pytest.approx(expected, rel=1e-8)
+    assert "simulation_table" not in evaluation
+
+
 def test_a_problem_is_read_from_its_directory(tmp_path: Path) -> None:
     for name, content in files().items():
         (tmp_path / name).write_bytes(content)

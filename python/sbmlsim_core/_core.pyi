@@ -724,9 +724,19 @@ class PetabProblem:
         """The requests of `simulation/1` of every simulation at a point."""
 
     def evaluate(
-        self, x: Sequence[float] | None = None, *, simulation_table: bool = True
+        self,
+        x: Sequence[float] | None = None,
+        *,
+        simulation_table: bool = True,
+        sensitivities: bool = False,
     ) -> dict[str, Any]:
-        """The log-likelihood, chi2, the log priors and the simulations at a point."""
+        """The log-likelihood, chi2, the log priors and the simulations at a point.
+
+        With `sensitivities` (since 0.78.0) the simulations integrate their forward
+        sensitivities, and `simulated_sensitivities` holds the derivatives of `simulated` in
+        the estimated parameters on their linear scale, one row per measurement, `NaN` in the
+        rows of a simulation which failed or refused them (algebraic rules, delays).
+        """
 
     def llh(self, x: Sequence[float] | None = None) -> float:
         """The log-likelihood of PEtab at a point, the nominal values without."""

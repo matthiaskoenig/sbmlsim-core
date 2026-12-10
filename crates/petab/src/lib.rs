@@ -39,7 +39,7 @@ mod execute;
 pub use likelihood::{NoiseDistribution, Prior, PriorKind};
 pub use plan::{
     DataAtChange, Evaluation, ExtensionPolicy, InitialValue, Noise, Options, ParameterScale, Plan,
-    PlanParameter, PlannedMeasurement, PlannedModel, PlannedSimulation,
+    PlanParameter, PlannedMeasurement, PlannedModel, PlannedSimulation, SensitivityLink,
 };
 pub use problem::{Directory, Files, InMemory, PetabProblem};
 
