@@ -21,7 +21,7 @@ The release builds and tests nothing again. It publishes the wheels and the runt
     | `CORE_VERSION` of `js/panels.mjs` | `js/prepack.mjs` at `npm pack`, which runs only while the tag publishes |
     | `compiler` of `testdata/golden/model.json` | `cargo test --all-features -p sbmlsim-host`, job `test-host` of `ci.yml` |
     | header and `CORE_VERSION` of `python/sbmlsim_core/web/sbmlsim-core.js`, the inline build of the JavaScript host | `python/tests/test_web.py`, job `python-bindings` of `ci.yml` |
-    | the examples: the CDN URLs of `js/README.md` and `docs/javascript.md`, the compiler of `docs/simulating.md`, the four `tag = "vX.Y.Z"` git dependencies of `docs/rust.md` | nothing |
+    | the examples: the CDN URLs of `js/README.md` and `docs/javascript.md`, the compiler of `docs/simulating.md`, the four `tag = "vX.Y.Z"` git dependencies and the `sbmlsim-sbml = "x.y"` requirement of `docs/rust.md` | nothing |
 
     A version left behind in the golden model fails `test-host` and with it every job which builds a wheel: half of the checks go red while `testsuite-parity` and `testsuite-cases` stay green.
 
@@ -44,6 +44,7 @@ The release builds and tests nothing again. It publishes the wheels and the runt
     A release is three things, all made by the tag: the python package on PyPI, the package on npm, and the GitHub release `sbmlsim-core x.y.z` with the body of `release-notes/x.y.z.md`. The job `github_release` makes the last one only once both registries carry the version. Nothing of a release is made by hand.
 
 8. Bump the live demo of the documentation, which is vendored from the published npm package and so can only follow the tag: set `NPM_VERSION` of `scripts/demo_assets.py` to the new version, run `uv run scripts/demo_assets.py`, check with `uv run scripts/demo_assets.py --check`, and take `docs/demo/` through a pull request of its own. The page compiles its model with the vendored `compiler.wasm`, so the demo needs no local build. Nothing checks this step either: a demo left behind keeps running the engine of the previous release.
+9. Publish `sbmlsim-sbml` to crates.io by hand (see [The crate on crates.io](#the-crate-on-cratesio)). It versions with the workspace, and `docs/rust.md` names the release as its requirement, so a release which skips this step leaves that example unresolvable.
 
 ### Dry run
 
