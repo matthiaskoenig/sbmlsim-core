@@ -339,13 +339,11 @@ fn the_runs_of_the_second_start_of_hctz_end_where_scipy_ends_from_it_moved() {
 }
 
 #[test]
-fn a_run_of_the_second_start_of_hctz_ends_where_the_noise_of_its_steps_takes_it() {
-    // the run of the second start of `lsq_linear` ends in another minimum than scipy's
-    // (40.38, scipy 28.40): its second step of `GU__HCTZABS_k`, whose column of the jacobian
-    // is below the noise of the integration there, takes the other sign. A start of the same
-    // run moved by `1e-12` of itself ends on scipy's ridge, as scipy's run of a start moved by
-    // `-1e-12` ends at 40.11: where such a run ends is the noise of its steps, not the
-    // optimizer
+fn the_run_of_the_second_start_of_hctz_and_of_it_moved_end_in_scipys_minimum() {
+    // the run of the second start of `lsq_linear` and a start of it moved by `1e-12` of
+    // itself end in scipy's minimum (28.40), although the column of `GU__HCTZABS_k` of the
+    // jacobian is below the noise of the integration on the way there (scipy's run of a start
+    // moved by `-1e-12` ends at 40.11, so where such a run ends is the noise of its steps)
     let case = Case::read("hctz_pk");
     let fit = &case.record["fits"][0];
     assert_eq!(fit["name"], "lsq_linear");
@@ -380,7 +378,7 @@ fn a_run_of_the_second_start_of_hctz_ends_where_the_noise_of_its_steps_takes_it(
     .unwrap();
     let scipy = fit["runs"][1]["cost"].as_f64().unwrap();
     let (at, moved) = (answer.runs[0].cost, answer.runs[1].cost);
-    assert!(relative(at, scipy) > 0.1, "{at}");
+    assert!(relative(at, scipy) <= 1e-4, "{at} {scipy}");
     assert!(relative(moved, scipy) <= 1e-4, "{moved} {scipy}");
 }
 

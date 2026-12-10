@@ -222,6 +222,44 @@ impl FitProblem {
         Ok(out)
     }
 
+    /// The residuals at many points of the search space as **one** batch of the engine: the
+    /// simulations of every point next to each other on the threads of the problem, the GIL
+    /// released, which is how a sampler evaluates the proposals of its walkers or chains. A
+    /// dict of the `residuals`, `(points, n_residuals)`, and whether the integration of a
+    /// condition of a point `failed`, `(points,)`; the residuals of a point are the ones of
+    /// `evaluate` whatever the other points and the threads are.
+    fn evaluate_many<'py>(
+        &self,
+        py: Python<'py>,
+        points: Vec<Vec<f64>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let points = points
+            .into_iter()
+            .map(|x| self.point(x))
+            .collect::<PyResult<Vec<_>>>()?;
+        let n = points.len();
+        let evaluated = py
+            .detach(|| self.problem.residuals_failed(&points))
+            .map_err(fit_error)?;
+        let mut residuals = Vec::with_capacity(n * self.problem.n_residuals());
+        let mut failed = Vec::with_capacity(n);
+        for (values, flag) in evaluated {
+            residuals.extend(values);
+            failed.push(flag);
+        }
+        let shape = (n, self.problem.n_residuals());
+        let residuals =
+            numpy::ndarray::Array2::from_shape_vec(shape, residuals).map_err(|error| {
+                PyValueError::new_err(format!(
+                    "the residuals of the points have no shape: {error}"
+                ))
+            })?;
+        let out = PyDict::new(py);
+        out.set_item("residuals", PyArray2::from_owned_array(py, residuals))?;
+        out.set_item("failed", PyArray1::from_vec(py, failed))?;
+        Ok(out)
+    }
+
     /// The jacobian an optimizer of the problem steps with at a point, `(n_residuals,
     /// parameters)`: the jacobian of the problem, and the difference quotients of the residuals
     /// of a problem which refuses it (`refused_jacobian`).
@@ -239,6 +277,65 @@ impl FitProblem {
             PyValueError::new_err(format!("the jacobian of the fit has no shape: {error}"))
         })?;
         Ok(PyArray2::from_owned_array(py, jacobian))
+    }
+
+    /// Runs the optimizer of the engine from every start, points of the search space, next to
+    /// each other on the threads of the problem, the GIL released: the starts share the pool
+    /// with the simulations of their evaluations, so a start whose evaluation fans out fewer
+    /// experiments than the pool has threads leaves the others to the starts beside it.
+    /// `settings` is the `optimizer` of a request of `fit/1` (the trust region by default).
+    /// Gives one dict per start, in its order: the optimum `x` in the search space, its
+    /// `cost` (half the sum of the squares of the residuals), the `start_cost`, the `status`
+    /// of the optimizer, its `iterations`, `evaluations` and `jacobians` and the `seconds` of
+    /// the run; a run which failed has its `error` instead, `x` the start and the costs `NaN`.
+    #[pyo3(signature = (starts, settings=None))]
+    fn optimize<'py>(
+        &self,
+        py: Python<'py>,
+        starts: Vec<Vec<f64>>,
+        settings: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let settings: sbmlsim_fit::Settings = match settings {
+            None => sbmlsim_fit::Settings::default(),
+            Some(settings) => serde_path_to_error::deserialize(
+                &mut pythonize::Depythonizer::from_object(settings),
+            )
+            .map_err(|error| {
+                PyValueError::new_err(format!("settings: {}: {}", error.path(), error.inner()))
+            })?,
+        };
+        let starts = starts
+            .into_iter()
+            .map(|start| self.point(start))
+            .collect::<PyResult<Vec<_>>>()?;
+        let runs = py.detach(|| self.problem.optimize_starts(&settings, &starts));
+        starts
+            .into_iter()
+            .zip(runs)
+            .map(|(start, run)| {
+                let out = PyDict::new(py);
+                match run {
+                    Ok((start_cost, fit)) => {
+                        out.set_item("x", PyArray1::from_vec(py, fit.x))?;
+                        out.set_item("cost", fit.cost)?;
+                        out.set_item("start_cost", start_cost)?;
+                        out.set_item("status", fit.status)?;
+                        out.set_item("polish_status", fit.polish_status)?;
+                        out.set_item("iterations", fit.iterations)?;
+                        out.set_item("evaluations", fit.evaluations)?;
+                        out.set_item("jacobians", fit.jacobians)?;
+                        out.set_item("seconds", fit.seconds)?;
+                    }
+                    Err(error) => {
+                        out.set_item("x", PyArray1::from_vec(py, start))?;
+                        out.set_item("cost", f64::NAN)?;
+                        out.set_item("start_cost", f64::NAN)?;
+                        out.set_item("error", error.to_string())?;
+                    }
+                }
+                Ok(out)
+            })
+            .collect()
     }
 
     fn __repr__(&self) -> String {

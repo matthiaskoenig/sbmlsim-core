@@ -273,31 +273,34 @@ fn the_profiles_of_the_parameters_of_a_fit_run_on_the_threads_of_its_batch() {
     // the chains of the walk are the two sides of each of the two profiles, four of them, and
     // they run next to each other
     let (problem, at) = fitted(Scale::Log10);
+    let walk_all = || {
+        let began = std::time::Instant::now();
+        let walked = profiles(
+            &problem,
+            &Settings::default(),
+            &at,
+            &[],
+            &walk(),
+            &[],
+            &Stop::new(),
+        )
+        .unwrap();
+        (began.elapsed().as_secs_f64(), walked)
+    };
 
-    let began = std::time::Instant::now();
-    let walked = profiles(
-        &problem,
-        &Settings::default(),
-        &at,
-        &[],
-        &walk(),
-        &[],
-        &Stop::new(),
-    )
-    .unwrap();
-    let took = began.elapsed().as_secs_f64();
-
-    assert_eq!(walked.len(), 2);
-    let chains: Vec<f64> = walked.iter().flat_map(sides).collect();
-    assert_eq!(chains.len(), 4);
-    next_to_each_other(took, &chains, "the walk of the two profiles");
+    next_to_each_other("the walk of the two profiles", || {
+        let (took, walked) = walk_all();
+        assert_eq!(walked.len(), 2);
+        let chains: Vec<f64> = walked.iter().flat_map(sides).collect();
+        assert_eq!(chains.len(), 4);
+        (took, chains)
+    });
     // the two sides of one profile run next to each other as well
-    let one = &walked[0];
-    next_to_each_other(
-        one.seconds,
-        &sides(one),
-        &format!("the profile of {}", one.id),
-    );
+    next_to_each_other("the profile of the first parameter", || {
+        let (_, walked) = walk_all();
+        let one = &walked[0];
+        (one.seconds, sides(one).to_vec())
+    });
 }
 
 /// The seconds of the points below the optimum and the ones above it, the two chains of a
