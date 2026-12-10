@@ -11,6 +11,8 @@ An SBML to WebAssembly compiler and a CVODE/IDA simulation engine with KLU, writ
 
 Documentation: https://matthiaskoenig.github.io/sbmlsim-core/ (built from `docs/` with Zensical: `uvx --from zensical==0.1.0 zensical build --clean`).
 
+The release process and the continuous integration are described in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## What the core is
 
 - The compiler (`crates/compiler`, built on `sbml`, `ir` and `codegen`) turns an SBML core model of any level and version (Level 1, Level 2 and Level 3; flat, no required package but `distrib`, whose uncertainties annotate and are ignored, and `fbc`, whose flux balance constraints the reader keeps and the compiler ignores) into `model.wasm`, with analytic sparse Jacobians, and `model.json`, its description.
