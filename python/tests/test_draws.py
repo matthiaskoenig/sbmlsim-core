@@ -63,6 +63,17 @@ def p(seed: int | None) -> float:
     return float(model().instance().simulate(request_of(seed)).values[0, 1])
 
 
+def drawn(
+    results: list[sbmlsim_core.SimulationOutput | sbmlsim_core.PointError],
+) -> list[float]:
+    """The `p` of every point of a batch, which must all have simulated."""
+    values = []
+    for result in results:
+        assert isinstance(result, sbmlsim_core.SimulationOutput), result
+        values.append(float(result.values[0, 1]))
+    return values
+
+
 def test_the_description_lists_the_draws() -> None:
     assert model().description["draws"] == ["p__0"]
 
@@ -93,12 +104,8 @@ def test_every_point_of_a_prepared_batch_draws_its_own() -> None:
     prepared = model().prepare(request_of(7), varying=["x"])
     points = [[1.0 + i] for i in range(6)]
     with model().batch_executor(threads=2) as executor:
-        first = [
-            float(t.values[0, 1]) for t in executor.simulate_prepared(prepared, points)
-        ]
-        again = [
-            float(t.values[0, 1]) for t in executor.simulate_prepared(prepared, points)
-        ]
+        first = drawn(executor.simulate_prepared(prepared, points))
+        again = drawn(executor.simulate_prepared(prepared, points))
     assert len(set(first)) == len(first), first
     assert all(2.0 < drawn < 4.0 for drawn in first), first
     # the same batch again draws the same, and the point 0 draws as the seed itself
