@@ -217,7 +217,7 @@ fn build_with_history(m: &Sbml, prehistory: bool) -> Result<Model, CompileError>
     b.first_draw = parameters.len();
     let mut initial_entries = b.initial_values()?;
     initial_entries.extend(b.initial_assignments()?);
-    initial_entries.extend(b.draw_parameters(&mut parameters));
+    initial_entries.extend(b.draw_parameters(&mut parameters)?);
     let id_of = |s: Symbol| match s {
         Symbol::State(i) => states[i as usize].id.clone(),
         Symbol::Param(i) => parameters[i as usize].id.clone(),

@@ -300,3 +300,36 @@ fn the_inverse_cdfs_evaluate_to_their_values() {
         assert!(value(&math, 0.5).is_nan(), "{math}");
     }
 }
+
+#[test]
+fn an_id_of_the_model_which_is_a_hidden_parameter_of_a_draw_is_refused() {
+    // the model's own `distrib__u__p__0` would take the value of the request, the hidden one
+    // of the draw stay NaN
+    for id in ["distrib__u__p__0", "distrib__x__p__0"] {
+        let message = error(&format!(
+            "{}{}",
+            parameters(&["p", id]),
+            initials(&[initial("p", &draw("uniform", &["0", "1"]))])
+        ))
+        .to_string();
+        assert!(
+            message.contains(id) && message.contains("p__0"),
+            "{message}"
+        );
+    }
+    // an id of the prefix of no draw of the model is an id as any
+    let m = model(&format!(
+        "{}{}",
+        parameters(&["p", "distrib__u__q__0"]),
+        initials(&[initial("p", &draw("uniform", &["0", "1"]))])
+    ));
+    assert_eq!(
+        ids(&m),
+        [
+            "p",
+            "distrib__u__q__0",
+            "distrib__u__p__0",
+            "distrib__x__p__0"
+        ]
+    );
+}

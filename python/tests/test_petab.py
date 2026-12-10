@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from sbmlsim_core import Runtime, UnsupportedError, petab
+from sbmlsim_core import Runtime, SbmlsimCoreError, UnsupportedError, petab
 
 MODEL = """<?xml version="1.0" encoding="UTF-8"?>
 <sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
@@ -413,3 +413,75 @@ def test_evaluations_share_only_immutable_measurement_metadata() -> None:
     second = problem.evaluate([1.0], simulation_table=False)
     assert second["simulated"][0] != first["simulated"][0]
     assert first["simulated"] == pytest.approx(default["simulated"])
+
+
+def drawing_files() -> dict[str, bytes]:
+    """The problem of the decay whose rate is `k` times `d`, a draw of `uniform(0.5, 1.5)`."""
+    draw = (
+        '<listOfInitialAssignments><initialAssignment symbol="d">'
+        '<math xmlns="http://www.w3.org/1998/Math/MathML"><apply>'
+        '<csymbol encoding="text" definitionURL='
+        '"http://www.sbml.org/sbml/symbols/distrib/uniform">uniform</csymbol>'
+        "<cn>0.5</cn><cn>1.5</cn></apply></math></initialAssignment>"
+        "</listOfInitialAssignments><listOfReactions>"
+    )
+    model = (
+        MODEL.replace(
+            '<parameter id="k" value="0.5" constant="true"/>',
+            '<parameter id="k" value="0.5" constant="true"/>'
+            '<parameter id="d" value="1" constant="true"/>',
+        )
+        .replace("<listOfReactions>", draw)
+        .replace("<ci>k</ci><ci>A</ci>", "<ci>k</ci><ci>d</ci><ci>A</ci>")
+    )
+    return {**files(), "model.xml": model.encode()}
+
+
+def test_the_sensitivities_and_the_starts_of_a_problem_draw_from_its_seed() -> None:
+    def problem(seed: int | None) -> petab.Problem:
+        return petab.Problem.from_files(
+            drawing_files(),
+            "problem.yaml",
+            relative_tolerance=1e-10,
+            absolute_tolerance=1e-12,
+            seed=seed,
+        )
+
+    seeded = problem(7)
+    evaluation = seeded.evaluate([0.4], simulation_table=False, sensitivities=True)
+    assert evaluation["failures"] == []
+    sensitivities = evaluation["simulated_sensitivities"]
+    again = seeded.evaluate([0.4], simulation_table=False, sensitivities=True)
+    assert again["simulated_sensitivities"].tolist() == sensitivities.tolist()
+    other = problem(8).evaluate([0.4], simulation_table=False, sensitivities=True)
+    assert other["simulated_sensitivities"].tolist() != sensitivities.tolist()
+    # the derivative in k of A = exp(-k d t) is -d t A, d the draw of the seed
+    draws = [
+        -s / (t * a)
+        for s, t, a in zip(
+            sensitivities[:, 0], TIMES, evaluation["simulated"], strict=True
+        )
+    ]
+    assert draws == pytest.approx([draws[0]] * len(TIMES), rel=1e-6)
+    assert 0.5 < draws[0] < 1.5
+
+    fit_problem = seeded.fit_problem(threads=2, jacobian="sensitivities")
+    starts = [[math.log10(k)] for k in (0.1, 1.0)]
+    runs = fit_problem.optimize(starts, {"max_iterations": 100})
+    for start, run in zip(starts, runs, strict=True):
+        assert "error" not in run
+        assert run["start_cost"] == pytest.approx(fit_problem.cost(start), rel=1e-12)
+    many = fit_problem.evaluate_many(starts)
+    assert many["failed"].tolist() == [False, False]
+    for start, residuals in zip(starts, many["residuals"], strict=True):
+        assert residuals.tolist() == fit_problem.residuals(start).tolist()
+
+    # without a seed the draws refuse every simulation and its sensitivities
+    unseeded = problem(None)
+    evaluation = unseeded.evaluate([0.4], simulation_table=False, sensitivities=True)
+    assert len(evaluation["failures"]) == 1
+    assert "d__0" in str(evaluation["failures"])
+    assert all(math.isnan(s) for s in evaluation["simulated_sensitivities"][:, 0])
+    # the problem of a fit, whose batches and starts are its conditions, before them
+    with pytest.raises(SbmlsimCoreError, match=r"d__0.*seed"):
+        unseeded.fit_problem(threads=2)

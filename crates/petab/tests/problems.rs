@@ -787,6 +787,104 @@ fn the_conditions_of_a_petab_plan_draw_their_own() {
     assert_eq!(plan.request(1, &nominal).seed, None);
 }
 
+/// The files of the problem whose `k1` is `k1_mean` times `d`, a draw of `uniform(0.5, 1.5)`.
+fn drawing_files(parameters: &str, values: &[f64]) -> InMemory {
+    let mut files = files(parameters, values);
+    let model = MODEL
+        .replace(
+            r#"<parameter id="k1" value="0.8" constant="true"/>"#,
+            r#"<parameter id="k1_mean" value="0.8" constant="true"/><parameter id="d" value="1" constant="true"/><parameter id="k1" value="0.8" constant="true"/>"#,
+        )
+        .replace(
+            "<listOfReactions>",
+            r#"<listOfInitialAssignments>
+      <initialAssignment symbol="d"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/uniform">uniform</csymbol><cn>0.5</cn><cn>1.5</cn></apply></math></initialAssignment>
+    </listOfInitialAssignments>
+    <listOfReactions>"#,
+        )
+        .replace(
+            "<apply><times/><ci>k1</ci><ci>A</ci></apply>",
+            "<apply><times/><ci>k1</ci><ci>d</ci><ci>A</ci></apply>",
+        );
+    files.insert("model.xml".to_string(), model.into_bytes());
+    files
+}
+
+#[test]
+fn the_sensitivities_and_the_starts_of_a_plan_draw_from_its_seeds() {
+    // the requests of the forward sensitivities draw from the child seeds of the plan, as its
+    // other requests, and the starts of a fit of the problem from those of its conditions
+    use sbmlsim_abi::draws::child_seed;
+    let problem =
+        PetabProblem::read("problem.yaml", &drawing_files(PARAMETERS, &[1.0; 12])).unwrap();
+    let seeded = Options {
+        seed: Some(7),
+        ..Options::default()
+    };
+    let executor = Executor::new(Plan::new(&problem, &seeded).unwrap()).unwrap();
+    let x = [0.8, 0.6, 0.05, 2.0];
+    for simulation in 0..2 {
+        let (request, _) = executor.plan().sensitivity_request(simulation, &x).unwrap();
+        assert_eq!(request.seed, Some(child_seed(7, simulation as u64)));
+        assert!(!request.sensitivities.is_empty());
+    }
+    let (evaluation, derivatives) = executor.evaluate_sensitivities(&x).unwrap();
+    assert!(evaluation.failures.is_empty(), "{:?}", evaluation.failures);
+    assert!(derivatives.iter().all(|d| d.is_finite()));
+    assert_eq!(evaluation.simulated, executor.evaluate(&x).simulated);
+    assert_eq!(executor.evaluate_sensitivities(&x).unwrap().1, derivatives);
+    // another seed, other draws
+    let other = Options {
+        seed: Some(8),
+        ..Options::default()
+    };
+    let moved = Executor::new(Plan::new(&problem, &other).unwrap()).unwrap();
+    assert_ne!(moved.evaluate_sensitivities(&x).unwrap().1, derivatives);
+
+    let fit = executor.problem(2).unwrap();
+    let starts = vec![fit.start().to_vec(); 2];
+    let runs = fit.optimize_starts(&Settings::default(), &starts);
+    let (first, second) = (runs[0].as_ref().unwrap(), runs[1].as_ref().unwrap());
+    assert_eq!(first.0, fit.cost(&starts[0]).unwrap());
+    assert_eq!(first.0, second.0);
+    assert_eq!(first.1.x, second.1.x);
+}
+
+#[test]
+fn the_sensitivities_of_a_plan_without_a_seed_refuse_its_draws() {
+    // without a seed every simulation of a model with draws is refused, with its sensitivities
+    // as without, and a parameter of a draw is no parameter of the problem
+    let problem =
+        PetabProblem::read("problem.yaml", &drawing_files(PARAMETERS, &[1.0; 12])).unwrap();
+    let executor = Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap();
+    let x = [0.8, 0.6, 0.05, 2.0];
+    let (evaluation, derivatives) = executor.evaluate_sensitivities(&x).unwrap();
+    assert_eq!(evaluation.failures.len(), 2, "{:?}", evaluation.failures);
+    assert!(
+        evaluation
+            .failures
+            .iter()
+            .all(|f| format!("{f:?}").contains("d__0")),
+        "{:?}",
+        evaluation.failures
+    );
+    assert!(derivatives.iter().all(|d| d.is_nan()));
+
+    let parameters = format!("{PARAMETERS}distrib__u__d__0\t0.01\t0.99\t0.5\ttrue\t\t\n");
+    let problem =
+        PetabProblem::read("problem.yaml", &drawing_files(&parameters, &[1.0; 12])).unwrap();
+    let seeded = Options {
+        seed: Some(7),
+        ..Options::default()
+    };
+    // a parameter of the problem which is not one of a model is added to it, which the
+    // compiler refuses for a hidden parameter of a draw
+    let Err(error) = Executor::new(Plan::new(&problem, &seeded).unwrap()) else {
+        panic!("a hidden parameter of a draw is estimated");
+    };
+    assert!(error.to_string().contains("'distrib__u__d__0'"), "{error}");
+}
+
 #[test]
 fn the_sensitivities_of_the_simulated_values_are_their_derivatives() {
     // the estimated parameters are rates, a noise, a placeholder of an observable and a value

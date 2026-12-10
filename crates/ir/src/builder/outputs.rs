@@ -96,15 +96,27 @@ impl<'m> Builder<'m> {
     }
 
     /// The two hidden parameters of every draw of the initial assignments, pushed behind
-    /// `parameters`, and the initial assignments of their values, see [`crate::draws`].
-    pub(super) fn draw_parameters(&self, parameters: &mut Vec<Entity>) -> Vec<(Symbol, Expr)> {
+    /// `parameters`, and the initial assignments of their values, see [`crate::draws`]. An id
+    /// of the model which is one of them is refused: a request would set the one of the model,
+    /// and the one of the draw stay NaN.
+    pub(super) fn draw_parameters(
+        &self,
+        parameters: &mut Vec<Entity>,
+    ) -> Result<Vec<(Symbol, Expr)>, CompileError> {
         let mut out = Vec::new();
         for (id, draw) in &self.draws {
             let (distrib, args) = draw.as_ref().expect("a draw with its arguments");
             let u = Symbol::Param(index(parameters.len()));
             for prefix in [DRAW_U_PREFIX, DRAW_X_PREFIX] {
+                let hidden = format!("{prefix}{id}");
+                if self.symbols.contains_key(hidden.as_str()) {
+                    return Err(super::invalid(format!(
+                        "the id '{hidden}' of the model is the one of a hidden parameter of the \
+                         draw {id} of distrib"
+                    )));
+                }
                 parameters.push(Entity {
-                    id: format!("{prefix}{id}"),
+                    id: hidden,
                     kind: EntityKind::Parameter,
                     default: f64::NAN,
                     settable: true,
@@ -114,7 +126,7 @@ impl<'m> Builder<'m> {
             let x = Symbol::Param(index(parameters.len() - 1));
             out.push((x, crate::draws::inverse(*distrib, Expr::Symbol(u), args)));
         }
-        out
+        Ok(out)
     }
 
     /// The event `e` of its trigger `t` with the math `math`; a delay or a priority without math
