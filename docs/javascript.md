@@ -999,7 +999,7 @@ Pool limits are configurable in `createPool`:
 
 | Option | Default | Policy |
 | --- | --- | --- |
-| `deadlineMs` | `30000` | Wall-clock deadline from dispatch, covering worker startup, model instantiation and simulation. A timeout rejects with `TimeoutError`, terminates the worker, and lets queued work use a replacement. `0` disables it; a job can override it. Queue waiting and main-thread compilation are excluded. |
+| `deadlineMs` | `30000` | Wall-clock deadline from dispatch, covering worker startup, model instantiation and simulation. A timeout rejects with a `DeadlineError` (exported, its name `TimeoutError`, since 0.78.0), terminates the worker, and lets queued work use a replacement. `0` disables it; a job can override it. Queue waiting and main-thread compilation are excluded. |
 | `hardAbort` | `false` | Terminate and replace a running worker when its signal aborts. |
 | `maxWorkers` | `32` | Reject a larger `workers` option. |
 | `maxQueuedJobs` | `1024` | Reject submissions once this many jobs are waiting; running jobs are additional. |
@@ -1052,9 +1052,10 @@ const response = await endpoint("local:glimepiride/api/models/glimepiride/app", 
 | `maxRunEntries` | maximum completed cached runs, `128` without |
 | `maxInflightRuns` | the most distinct runs which simulate at once, `32` without; a run beyond them waits in the order it was asked for (since 0.63.1; it was refused before) and requests of a run, simulating or waiting, join it |
 | `maxQueuedSimulations` | the most simulations the endpoints of one pool hand to it at once, `MAX_QUEUED_SIMULATIONS` (256) without and at most the `maxQueuedJobs` of the pool; the others wait in the endpoint in the order they were asked for (since 0.63.1) |
+| `deadlineMs` | the deadline of every simulation of the engine in milliseconds, counted from when a worker takes it (the wait in a queue does not count), `0` for none; the `deadlineMs` of the pool without (30 s for a pool of its own). A request sets its own with the header `X-Sbmlsim-Deadline-Ms` (`DEADLINE_HEADER`), a whole number from 0 to 2147483647, else a 422. A simulation past its deadline is a point which failed (`null`, its index in `failed`, a 200), as the service answers a point past its `--timeout`, and its run is kept in no cache. A request which joins the run of another request gets the points of that run, under the deadline of the request which started it (since 0.78.0) |
 | `onError` | called with `{ status, detail, url }` of every answer of a status of 500 or more, whose body carries the same `detail`; `console.error` of the status and the detail without, `null` for none (since 0.63.1) |
 
-`endpoint.close()` terminates the workers of its own pool (not of a pool it was given). The module also exports `CORE_VERSION` (the version of `js/package.json`), `ENGINE` (`"sbmlsim-core <version>"`, the engine a provenance names), `BUNDLE_CONTRACT`, `PANEL_CONTRACT`, `POPULATION_CONTRACT`, `POPULATION_RESULT_CONTRACT` (since 0.65.0), `MAX_RUN_BYTES`, `MAX_ID`, `MAX_DRAWS`, `MAX_GRID`, `MAX_POPULATION_SIMULATIONS` (since 0.65.0), `MAX_QUEUED_SIMULATIONS`, `knobValues(knob, n)`, `canonicalJson(value)` and `sha256Hex(text)`.
+`endpoint.close()` terminates the workers of its own pool (not of a pool it was given). The module also exports `CORE_VERSION` (the version of `js/package.json`), `ENGINE` (`"sbmlsim-core <version>"`, the engine a provenance names), `BUNDLE_CONTRACT`, `PANEL_CONTRACT`, `POPULATION_CONTRACT`, `POPULATION_RESULT_CONTRACT` (since 0.65.0), `MAX_RUN_BYTES`, `MAX_ID`, `MAX_DRAWS`, `MAX_GRID`, `MAX_POPULATION_SIMULATIONS` (since 0.65.0), `MAX_QUEUED_SIMULATIONS`, `DEADLINE_HEADER` (since 0.78.0), `knobValues(knob, n)`, `canonicalJson(value)` and `sha256Hex(text)`.
 
 ### The routes
 

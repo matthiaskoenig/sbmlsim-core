@@ -30,6 +30,11 @@
 //   GET  /api/models/{model}/populations/{id}[?variant=V]  answers[V].populations[id].declaration
 //   POST /api/models/{model}/populations/{id}/simulate     body { values?, scan, variant? }
 //
+// A simulation (a POST) runs every simulation of the engine under the deadline of the endpoint
+// (`deadlineMs`), or under the one of its header `X-Sbmlsim-Deadline-Ms` (since 0.78.0), a whole
+// number of milliseconds from when a worker takes it, 0 for none: a simulation past it is a point
+// which failed, as the service answers a point past its `--timeout`.
+//
 // The points of a knob of `grid` are a count, whose values are the ones `Knob.values` of sbmlsim
 // gives (`knobValues`), or (since 0.56.0) the values themselves, each a value of the knob and
 // given once, which is how a panel and a map panel run the values of a scan of their page
@@ -186,7 +191,7 @@
 // not the hash of the service, whose engine and settings differ.
 
 import { EngineError } from "./loader.mjs";
-import { createPool, defaultWorkers } from "./pool.mjs";
+import { DeadlineError, createPool, defaultWorkers } from "./pool.mjs";
 
 /** The version of sbmlsim-core (`js/package.json`), which the provenance of a run names. */
 export const CORE_VERSION = "0.77.0";
@@ -408,16 +413,37 @@ function route(path) {
   return null;
 }
 
-/** The method, the URL, the body and the signal of the arguments of `fetch`. */
+/** The method, the URL, the headers, the body and the signal of the arguments of `fetch`. */
 async function readInput(input, init) {
   const request = typeof input === "object" && input !== null && typeof input.method === "string" && !(input instanceof URL) ? input : null;
   const url = String(request ? request.url : input);
   const method = String(init.method ?? request?.method ?? "GET").toUpperCase();
+  const headers = new Headers(init.headers ?? request?.headers ?? undefined);
   const signal = init.signal ?? request?.signal ?? undefined;
   let body = init.body ?? null;
   if (body === null && request && method !== "GET" && method !== "HEAD") body = await request.text();
   else if (body !== null && typeof body !== "string") body = await new Response(body).text();
-  return { url, method, signal, body };
+  return { url, method, headers, signal, body };
+}
+
+/** The request header of the deadline of every simulation of a request, see `deadlineOf`. */
+export const DEADLINE_HEADER = "X-Sbmlsim-Deadline-Ms";
+
+/** The most milliseconds of a deadline, the longest delay of `setTimeout`. */
+const MAX_DEADLINE_MS = 2147483647;
+
+/**
+ * The deadline of the simulations of a request (`DEADLINE_HEADER`): a whole number of
+ * milliseconds from 0 (no deadline) to `MAX_DEADLINE_MS`, `fallback` without the header.
+ */
+function deadlineOf(headers, fallback) {
+  const text = headers.get(DEADLINE_HEADER);
+  if (text === null) return fallback;
+  const value = /^\s*\d{1,10}\s*$/.test(text) ? Number(text) : NaN;
+  if (!(value <= MAX_DEADLINE_MS)) {
+    throw new HttpError(422, `The header ${DEADLINE_HEADER} '${text}' is no whole number of milliseconds from 0 to ${MAX_DEADLINE_MS}.`);
+  }
+  return value;
 }
 
 /**
@@ -725,6 +751,16 @@ class Slots {
  * smallest bound of theirs (see `MAX_QUEUED_SIMULATIONS`).
  */
 const poolSlots = new WeakMap();
+
+/**
+ * Whether an error of a simulation is a point which failed, as the service answers it: an error
+ * of the engine (an integration which fails, a fact of the model) or a simulation past its
+ * deadline (`DeadlineError`), which depends on the load of the machine. A run with a failed point
+ * is kept in no cache (`Runs.store`), so the next request of the state runs it again.
+ */
+function failedPoint(error) {
+  return error instanceof EngineError || error instanceof DeadlineError;
+}
 
 /** The slots of the simulations of a pool, at most `capacity` and at most its `maxQueuedJobs`. */
 function simulationSlots(pool, capacity) {
@@ -1441,6 +1477,12 @@ function percentile(sample, share) {
  * - `maxQueuedSimulations`: the most simulations the endpoints of the pool hand to it at once
  *   (`MAX_QUEUED_SIMULATIONS` without), the others wait in the endpoint; at most the
  *   `maxQueuedJobs` of the pool.
+ * - `deadlineMs`: the deadline of every simulation, in milliseconds from when a worker takes it (the
+ *   wait in the queue does not count), 0 for none; the `deadlineMs` of the pool without. A request
+ *   sets its own with the header `X-Sbmlsim-Deadline-Ms` (`DEADLINE_HEADER`). A simulation past
+ *   its deadline is a point which failed, as the service answers it. A request which joins a run
+ *   of another one (the same state, simulating or waiting) gets its points under the deadline of
+ *   the request which started the run.
  * - `onError`: called with `{ status, detail, url }` of every answer of a status of 500 or more,
  *   whose body carries the same `detail`; `console.error` of the detail without, `null` for none.
  *
@@ -1461,6 +1503,7 @@ export function createPanelEndpoint(options) {
     maxRunEntries = 128,
     maxInflightRuns = 32,
     maxQueuedSimulations = MAX_QUEUED_SIMULATIONS,
+    deadlineMs,
     onError = (failure) => globalThis.console?.error(`sbmlsim-core panel endpoint: ${failure.status} ${failure.detail}`),
   } = options;
   if (onError !== null && typeof onError !== "function") throw new Error("onError must be a function or null");
@@ -1468,6 +1511,9 @@ export function createPanelEndpoint(options) {
   const bundleUrl = new URL(String(bundle), globalThis.location?.href);
   for (const [name, value] of Object.entries({ maxRunBytes, maxRunEntries, maxInflightRuns, maxQueuedSimulations })) {
     if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive safe integer`);
+  }
+  if (deadlineMs !== undefined && !(Number.isInteger(deadlineMs) && deadlineMs >= 0 && deadlineMs <= MAX_DEADLINE_MS)) {
+    throw new Error(`deadlineMs must be a whole number from 0 to ${MAX_DEADLINE_MS}`);
   }
   const runs = new Runs(maxRunBytes, maxRunEntries, maxInflightRuns);
   const models = new Map();
@@ -1593,7 +1639,7 @@ export function createPanelEndpoint(options) {
    * engine is a point which failed, any other error fails the run; the simulations wait for a slot
    * of the pool (`MAX_QUEUED_SIMULATIONS`) in the order of the list.
    */
-  const pointsRunner = (pool, info, run, list) => async (runSignal) => {
+  const pointsRunner = (pool, info, run, list, jobs) => async (runSignal) => {
     const slots = simulationSlots(pool, maxQueuedSimulations);
     const output = outputOf(run);
     const steadyState = steadyStateOf(run);
@@ -1611,8 +1657,8 @@ export function createPanelEndpoint(options) {
             selections: info.selections,
             settings: info.settings,
           };
-          return pool.simulate(info.poolKey, request, { signal: runSignal }).catch((error) => {
-            if (error instanceof EngineError) return null;
+          return pool.simulate(info.poolKey, request, { ...jobs, signal: runSignal }).catch((error) => {
+            if (failedPoint(error)) return null;
             throw error;
           });
         }, runSignal),
@@ -1621,7 +1667,7 @@ export function createPanelEndpoint(options) {
   };
 
   /** Runs a simulation of a panel. */
-  const simulate = async (bundleData, pool, model, panel, text, signal) => {
+  const simulate = async (bundleData, pool, model, panel, text, signal, jobs) => {
     const started = globalThis.performance?.now() ?? Date.now();
     const { values, grid, variant, draws } = readBody(text);
     const answer = panelOf(bundleData, model, panel, variant);
@@ -1652,7 +1698,7 @@ export function createPanelEndpoint(options) {
     });
 
     const output = outputOf(run);
-    const runner = (list) => pointsRunner(pool, info, run, list);
+    const runner = (list) => pointsRunner(pool, info, run, list, jobs);
 
     /**
      * The rows of every curve of a list of results, in the order of the list: the row of a
@@ -1812,7 +1858,7 @@ export function createPanelEndpoint(options) {
    * parameter of every knob at its value, its timed changes and its doses, one request of
    * `simulation/1`; `null` for a run which does not integrate.
    */
-  const runState = async (bundleData, pool, id, run, knobs, values, signal) => {
+  const runState = async (bundleData, pool, id, run, knobs, values, signal, jobs) => {
     const info = await abortable(modelOf(bundleData, pool, run.model), signal);
     const state = stateOf(knobs, values);
     const point = { preinit: preinitOf(run, knobs, state, id), changes: changesOf(run, state) };
@@ -1837,14 +1883,14 @@ export function createPanelEndpoint(options) {
                   selections: info.selections,
                   settings: info.settings,
                 },
-                { signal: runSignal },
+                { ...jobs, signal: runSignal },
               ),
             runSignal,
           )
           .then(
             (one) => [one],
             (error) => {
-              if (error instanceof EngineError) return [null];
+              if (failedPoint(error)) return [null];
               throw error;
             },
           ),
@@ -1899,7 +1945,7 @@ export function createPanelEndpoint(options) {
    * point in C order as a panel answers it; every point is a run of one state, which the requests
    * of that state share.
    */
-  const simulateMap = async (bundleData, pool, model, id, text, signal) => {
+  const simulateMap = async (bundleData, pool, model, id, text, signal, jobs) => {
     const started = globalThis.performance?.now() ?? Date.now();
     const { values, grid, variant, draws } = readBody(text);
     const answer = partOf(bundleData, model, "map", id, variant);
@@ -1925,7 +1971,7 @@ export function createPanelEndpoint(options) {
       });
       return state;
     });
-    const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal)));
+    const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal, jobs)));
     const ids = Object.keys(run.curves ?? {});
     const runsOf = results.map((result) => curvesOfRun(id, run, result, ids));
     const failed = results.flatMap((result, index) => (result === null ? [index] : []));
@@ -1991,7 +2037,7 @@ export function createPanelEndpoint(options) {
   };
 
   /** Runs the simulations of a live figure: the curve of every bound element. */
-  const simulateFigure = async (bundleData, pool, model, id, text, signal) => {
+  const simulateFigure = async (bundleData, pool, model, id, text, signal, jobs) => {
     const started = globalThis.performance?.now() ?? Date.now();
     const { variant } = readBody(text);
     const answer = partOf(bundleData, model, "figure", id, variant);
@@ -2002,7 +2048,7 @@ export function createPanelEndpoint(options) {
     const keys = Object.keys(answer.runs ?? {});
     const bindings = declaration.bindings ?? [];
     const results = await Promise.all(
-      keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal)),
+      keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal, jobs)),
     );
     const read = {};
     keys.forEach((key, k) => {
@@ -2095,7 +2141,7 @@ export function createPanelEndpoint(options) {
    * first row; a patient which does not integrate is `null` in every scalar and draw and its index
    * is in `status.failed`.
    */
-  const simulatePopulation = async (bundleData, pool, model, id, text, signal) => {
+  const simulatePopulation = async (bundleData, pool, model, id, text, signal, jobs) => {
     const started = globalThis.performance?.now() ?? Date.now();
     const { values, scan, variant } = readPopulationBody(text);
     const answer = populationOf(bundleData, model, id, variant);
@@ -2128,7 +2174,7 @@ export function createPanelEndpoint(options) {
       return { preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), changes };
     });
     const runKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, points]);
-    const results = await runs.get(runKey, pointsRunner(pool, info, run, points), signal);
+    const results = await runs.get(runKey, pointsRunner(pool, info, run, points, jobs), signal);
 
     // the times of the rows the scalars read, in the time of the simulation: a time of a change
     // after the start twice, the state before the change and after it
@@ -2206,7 +2252,7 @@ export function createPanelEndpoint(options) {
   };
 
   async function endpoint(input, init = {}) {
-    const { url, method, signal, body } = await readInput(input, init ?? {});
+    const { url, method, headers, signal, body } = await readInput(input, init ?? {});
     signal?.throwIfAborted();
     try {
       const at = url.indexOf("/api/");
@@ -2228,9 +2274,11 @@ export function createPanelEndpoint(options) {
       if (target.model !== data.model) throw new HttpError(404, `'${target.model}' is no model of this service.`);
       const runners = { simulate, mapSimulate: simulateMap, figureSimulate: simulateFigure, populationSimulate: simulatePopulation };
       if (target.name in runners) {
+        const deadline = deadlineOf(headers, deadlineMs);
+        const jobs = deadline === undefined ? {} : { deadlineMs: deadline };
         let answer;
         try {
-          answer = await runners[target.name](data, pool, target.model, target.panel, body, signal);
+          answer = await runners[target.name](data, pool, target.model, target.panel, body, signal, jobs);
         } catch (error) {
           if (error instanceof HttpError || error === signal?.reason) throw error;
           const what = { simulate: "panel", mapSimulate: "map panel", figureSimulate: "live figure", populationSimulate: "population panel" }[target.name];

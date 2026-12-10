@@ -947,6 +947,13 @@ var sbmlsimCore = (() => {
       poolPlanStates.get(this).close();
     }
   };
+  var DeadlineError = class extends Error {
+    constructor(deadlineMs) {
+      super(`worker deadline exceeded (${deadlineMs} ms)`);
+      this.name = "TimeoutError";
+      this.deadlineMs = deadlineMs;
+    }
+  };
   var WORKER_URL = new URL("./worker.mjs", "https://sbmlsim-core.invalid/");
   function defaultWorkers() {
     const cores = globalThis.navigator?.hardwareConcurrency ?? 2;
@@ -1149,11 +1156,7 @@ var sbmlsimCore = (() => {
           try {
             slot ??= spawn();
             slot.job = job;
-            if (job.deadlineMs > 0) job.timer = setTimeout(() => {
-              const error = new Error(`worker deadline exceeded (${job.deadlineMs} ms)`);
-              error.name = "TimeoutError";
-              retire(slot, error);
-            }, job.deadlineMs);
+            if (job.deadlineMs > 0) job.timer = setTimeout(() => retire(slot, new DeadlineError(job.deadlineMs)), job.deadlineMs);
             if (!slot.models.has(job.key)) {
               if (slot.models.size >= maxWorkerModels) {
                 const oldest = slot.models.values().next().value;
@@ -1547,11 +1550,23 @@ var sbmlsimCore = (() => {
     const request = typeof input === "object" && input !== null && typeof input.method === "string" && !(input instanceof URL) ? input : null;
     const url = String(request ? request.url : input);
     const method = String(init.method ?? request?.method ?? "GET").toUpperCase();
+    const headers = new Headers(init.headers ?? request?.headers ?? void 0);
     const signal = init.signal ?? request?.signal ?? void 0;
     let body = init.body ?? null;
     if (body === null && request && method !== "GET" && method !== "HEAD") body = await request.text();
     else if (body !== null && typeof body !== "string") body = await new Response(body).text();
-    return { url, method, signal, body };
+    return { url, method, headers, signal, body };
+  }
+  var DEADLINE_HEADER = "X-Sbmlsim-Deadline-Ms";
+  var MAX_DEADLINE_MS = 2147483647;
+  function deadlineOf(headers, fallback) {
+    const text2 = headers.get(DEADLINE_HEADER);
+    if (text2 === null) return fallback;
+    const value = /^\s*\d{1,10}\s*$/.test(text2) ? Number(text2) : NaN;
+    if (!(value <= MAX_DEADLINE_MS)) {
+      throw new HttpError(422, `The header ${DEADLINE_HEADER} '${text2}' is no whole number of milliseconds from 0 to ${MAX_DEADLINE_MS}.`);
+    }
+    return value;
   }
   function readBody(text2) {
     let body;
@@ -1802,6 +1817,9 @@ var sbmlsimCore = (() => {
     }
   };
   var poolSlots = /* @__PURE__ */ new WeakMap();
+  function failedPoint(error) {
+    return error instanceof EngineError || error instanceof DeadlineError;
+  }
   function simulationSlots(pool, capacity) {
     const bound = Math.min(capacity, Number.isSafeInteger(pool.maxQueuedJobs) ? pool.maxQueuedJobs : capacity);
     let slots = poolSlots.get(pool);
@@ -2305,6 +2323,7 @@ var sbmlsimCore = (() => {
       maxRunEntries = 128,
       maxInflightRuns = 32,
       maxQueuedSimulations = MAX_QUEUED_SIMULATIONS,
+      deadlineMs,
       onError = (failure) => globalThis.console?.error(`sbmlsim-core panel endpoint: ${failure.status} ${failure.detail}`)
     } = options;
     if (onError !== null && typeof onError !== "function") throw new Error("onError must be a function or null");
@@ -2312,6 +2331,9 @@ var sbmlsimCore = (() => {
     const bundleUrl = new URL(String(bundle), globalThis.location?.href);
     for (const [name, value] of Object.entries({ maxRunBytes, maxRunEntries, maxInflightRuns, maxQueuedSimulations })) {
       if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive safe integer`);
+    }
+    if (deadlineMs !== void 0 && !(Number.isInteger(deadlineMs) && deadlineMs >= 0 && deadlineMs <= MAX_DEADLINE_MS)) {
+      throw new Error(`deadlineMs must be a whole number from 0 to ${MAX_DEADLINE_MS}`);
     }
     const runs = new Runs(maxRunBytes, maxRunEntries, maxInflightRuns);
     const models = /* @__PURE__ */ new Map();
@@ -2408,7 +2430,7 @@ var sbmlsimCore = (() => {
       }
       return answer;
     };
-    const pointsRunner = (pool, info, run, list) => async (runSignal) => {
+    const pointsRunner = (pool, info, run, list, jobs) => async (runSignal) => {
       const slots = simulationSlots(pool, maxQueuedSimulations);
       const output = outputOf(run);
       const steadyState = steadyStateOf(run);
@@ -2426,15 +2448,15 @@ var sbmlsimCore = (() => {
               selections: info.selections,
               settings: info.settings
             };
-            return pool.simulate(info.poolKey, request, { signal: runSignal }).catch((error) => {
-              if (error instanceof EngineError) return null;
+            return pool.simulate(info.poolKey, request, { ...jobs, signal: runSignal }).catch((error) => {
+              if (failedPoint(error)) return null;
               throw error;
             });
           }, runSignal)
         )
       );
     };
-    const simulate = async (bundleData, pool, model, panel, text2, signal) => {
+    const simulate = async (bundleData, pool, model, panel, text2, signal, jobs) => {
       const started = globalThis.performance?.now() ?? Date.now();
       const { values, grid, variant, draws } = readBody(text2);
       const answer = panelOf(bundleData, model, panel, variant);
@@ -2461,7 +2483,7 @@ var sbmlsimCore = (() => {
         return { preinit: preinitOf(run, knobs, state, `the panel ${panel}`), changes: changesOf(run, state) };
       });
       const output = outputOf(run);
-      const runner = (list) => pointsRunner(pool, info, run, list);
+      const runner = (list) => pointsRunner(pool, info, run, list, jobs);
       const rowsOf = (list) => {
         const out = {};
         const failedAt = [];
@@ -2584,7 +2606,7 @@ var sbmlsimCore = (() => {
       }
       return answer;
     };
-    const runState = async (bundleData, pool, id, run, knobs, values, signal) => {
+    const runState = async (bundleData, pool, id, run, knobs, values, signal, jobs) => {
       const info = await abortable(modelOf(bundleData, pool, run.model), signal);
       const state = stateOf(knobs, values);
       const point = { preinit: preinitOf(run, knobs, state, id), changes: changesOf(run, state) };
@@ -2606,13 +2628,13 @@ var sbmlsimCore = (() => {
               selections: info.selections,
               settings: info.settings
             },
-            { signal: runSignal }
+            { ...jobs, signal: runSignal }
           ),
           runSignal
         ).then(
           (one) => [one],
           (error) => {
-            if (error instanceof EngineError) return [null];
+            if (failedPoint(error)) return [null];
             throw error;
           }
         ),
@@ -2651,7 +2673,7 @@ var sbmlsimCore = (() => {
       checkLimits(values, {}, { ...DEFAULT_LIMITS, ...declaration?.limits });
       return { values, variant };
     };
-    const simulateMap = async (bundleData, pool, model, id, text2, signal) => {
+    const simulateMap = async (bundleData, pool, model, id, text2, signal, jobs) => {
       const started = globalThis.performance?.now() ?? Date.now();
       const { values, grid, variant, draws } = readBody(text2);
       const answer = partOf(bundleData, model, "map", id, variant);
@@ -2675,7 +2697,7 @@ var sbmlsimCore = (() => {
         });
         return state;
       });
-      const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal)));
+      const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal, jobs)));
       const ids = Object.keys(run.curves ?? {});
       const runsOf = results.map((result) => curvesOfRun(id, run, result, ids));
       const failed = results.flatMap((result, index) => result === null ? [index] : []);
@@ -2731,7 +2753,7 @@ var sbmlsimCore = (() => {
       }
       return { simulation: null, points: binding.points, x, y, x_unit: recipe.x.unit ?? null, unit: recipe.y.unit ?? null };
     };
-    const simulateFigure = async (bundleData, pool, model, id, text2, signal) => {
+    const simulateFigure = async (bundleData, pool, model, id, text2, signal, jobs) => {
       const started = globalThis.performance?.now() ?? Date.now();
       const { variant } = readBody(text2);
       const answer = partOf(bundleData, model, "figure", id, variant);
@@ -2742,7 +2764,7 @@ var sbmlsimCore = (() => {
       const keys = Object.keys(answer.runs ?? {});
       const bindings = declaration.bindings ?? [];
       const results = await Promise.all(
-        keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal))
+        keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal, jobs))
       );
       const read = {};
       keys.forEach((key, k) => {
@@ -2820,7 +2842,7 @@ var sbmlsimCore = (() => {
       if (rows !== n) throw new Error(`the run of the population ${id} carries ${rows} rows of scores, not the ${n} patients of its declaration`);
       return answer;
     };
-    const simulatePopulation = async (bundleData, pool, model, id, text2, signal) => {
+    const simulatePopulation = async (bundleData, pool, model, id, text2, signal, jobs) => {
       const started = globalThis.performance?.now() ?? Date.now();
       const { values, scan, variant } = readPopulationBody(text2);
       const answer = populationOf(bundleData, model, id, variant);
@@ -2850,7 +2872,7 @@ var sbmlsimCore = (() => {
         return { preinit: [...preinit].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), changes };
       });
       const runKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, points]);
-      const results = await runs.get(runKey, pointsRunner(pool, info, run, points), signal);
+      const results = await runs.get(runKey, pointsRunner(pool, info, run, points, jobs), signal);
       const doubled = changeTimes(run);
       const times = run.times.flatMap((time) => doubled.has(time) ? [time, time] : [time]);
       const n = points.length;
@@ -2921,7 +2943,7 @@ var sbmlsimCore = (() => {
       };
     };
     async function endpoint(input, init = {}) {
-      const { url, method, signal, body } = await readInput(input, init ?? {});
+      const { url, method, headers, signal, body } = await readInput(input, init ?? {});
       signal?.throwIfAborted();
       try {
         const at = url.indexOf("/api/");
@@ -2943,9 +2965,11 @@ var sbmlsimCore = (() => {
         if (target.model !== data.model) throw new HttpError(404, `'${target.model}' is no model of this service.`);
         const runners = { simulate, mapSimulate: simulateMap, figureSimulate: simulateFigure, populationSimulate: simulatePopulation };
         if (target.name in runners) {
+          const deadline = deadlineOf(headers, deadlineMs);
+          const jobs = deadline === void 0 ? {} : { deadlineMs: deadline };
           let answer2;
           try {
-            answer2 = await runners[target.name](data, pool, target.model, target.panel, body, signal);
+            answer2 = await runners[target.name](data, pool, target.model, target.panel, body, signal, jobs);
           } catch (error) {
             if (error instanceof HttpError || error === signal?.reason) throw error;
             const what = { simulate: "panel", mapSimulate: "map panel", figureSimulate: "live figure", populationSimulate: "population panel" }[target.name];

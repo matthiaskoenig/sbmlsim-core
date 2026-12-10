@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
@@ -24,6 +25,7 @@ import {
   MAX_GRID,
   MAX_KNOBS,
   PANEL_CONTRACT,
+  DEADLINE_HEADER,
   canonicalJson,
   createPanelEndpoint,
   knobValues,
@@ -801,4 +803,49 @@ test("the spec hash of an answer carries the draws it was run with", async () =>
   assert.notEqual(await hash({ draws: 2 }), none);
   assert.notEqual(await hash({ draws: 4 }), await hash({ draws: 2 }));
   assert.equal(await hash({ draws: 2 }), await hash({ draws: 2 }));
+});
+
+/** Workers of which the first one hangs (it never answers), the others are workers of the pool. */
+function firstWorkerHangs() {
+  let count = 0;
+  return (url) => (count++ === 0 ? new Worker("setInterval(() => {}, 1000);", { eval: true }) : nodeWorker(url));
+}
+
+test("a simulation past the deadline of its request is a point which failed, and a queued one runs", async () => {
+  const late = create({ workers: 1, createWorker: firstWorkerHangs() });
+  const headers = { "content-type": "application/json", [DEADLINE_HEADER]: "300" };
+  const started = Date.now();
+  // the first simulation runs on the worker which hangs; the second one waits in the queue
+  // longer than the deadline, which counts from when a worker takes it, and then runs
+  const [first, second] = await Promise.all([
+    simulate(late, "amount", { values: { dose: 0.01 } }, { headers }),
+    simulate(late, "amount", { values: { dose: 0.02 } }, { headers }),
+  ]);
+  assert.ok(Date.now() - started >= 300);
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.body.status, { ok: false, points: 1, failed: [0] });
+  assert.ok(first.body.curves.B[0].every((value) => value === null));
+  assert.equal(second.status, 200);
+  assert.deepEqual(second.body.status, { ok: true, points: 1, failed: [] });
+  // a point past its deadline is kept in no cache: the state runs again
+  const again = await simulate(late, "amount", { values: { dose: 0.01 } }, { headers });
+  assert.deepEqual(again.body.status, { ok: true, points: 1, failed: [] });
+});
+
+test("the deadline of the endpoint is the one of a request without the header", async () => {
+  const late = create({ workers: 1, createWorker: firstWorkerHangs(), deadlineMs: 200 });
+  const { status, body } = await simulate(late, "amount", { values: { dose: 0.02 } });
+  assert.equal(status, 200);
+  assert.deepEqual(body.status, { ok: false, points: 1, failed: [0] });
+  assert.throws(() => createPanelEndpoint({ bundle: pathToFileURL(bundleFile), deadlineMs: -1 }), /deadlineMs must be a whole number/);
+  assert.throws(() => createPanelEndpoint({ bundle: pathToFileURL(bundleFile), deadlineMs: 1.5 }), /deadlineMs must be a whole number/);
+});
+
+test("a deadline of a request which is no whole number of milliseconds is refused", async () => {
+  for (const text of ["-1", "1.5", "soon", "2147483648"]) {
+    const headers = { "content-type": "application/json", [DEADLINE_HEADER]: text };
+    const { status, body } = await simulate(endpoint, "amount", {}, { headers });
+    assert.equal(status, 422, text);
+    assert.match(body.detail, /X-Sbmlsim-Deadline-Ms/);
+  }
 });
