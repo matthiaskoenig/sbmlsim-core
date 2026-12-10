@@ -423,6 +423,7 @@ h2.section {
 }
 
 .figure .charton-tick-label text,
+.figure .sbmlsim-axis-multiplier text,
 .figure .sbmlsim-legend-entry text {
   fill: var(--muted);
 }

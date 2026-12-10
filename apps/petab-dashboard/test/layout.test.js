@@ -165,6 +165,18 @@ describe("themed", () => {
     // the spec of the builder stays as it was
     expect(spec.plots[0].elements[0].style.color).toBe("#000000");
   });
+
+  it("draws the edge of a hollow marker, which is the mark, in the colour of the text", () => {
+    const nominal = { id: "nominal", kind: "curve", style: { color: "#000000", marker: { type: "diamond", fill: "none", edge: "#000000" } } };
+    const dark = themed({ ...spec, plots: [{ ...spec.plots[0], elements: [nominal] }] }, "dark");
+    expect(dark.plots[0].elements[0].style.marker).toEqual({ type: "diamond", fill: "none", edge: DARK.text });
+  });
+
+  it("keeps a white text over a bar white, which reads on the colour of the bar", () => {
+    const share = { id: "share_0", kind: "text", text: "16 (33%)", style: { color: "#ffffff" } };
+    const dark = themed({ ...spec, plots: [{ ...spec.plots[0], elements: [share] }] }, "dark");
+    expect(dark.plots[0].elements[0].style.color).toBe("#ffffff");
+  });
 });
 
 describe("cardSpans", () => {

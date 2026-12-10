@@ -85,41 +85,13 @@ describe("reportInputs", () => {
       x: [2.5, 0.4],
       runs: result.runs,
     });
-    // Perelson's noise is log-normal: its sigma is the one of the logarithm of a measurement,
-    // which weights no difference of the measurement and the prediction themselves
-    for (const key of ["goodness", "bland-altman", "observables"]) {
-      expect(inputs[key].input).toEqual({ measurements: rows, simulated: evaluation.simulated, sigma: rows.map(() => null) });
-    }
-    for (const key of ["residuals", "cost"]) {
-      expect(inputs[key].input).toEqual({
-        measurements: rows.map((row) => ({ ...row, measurement: Math.log(Number(row.measurement)) })),
-        simulated: evaluation.simulated.map(Math.log),
-        sigma: evaluation.sigma,
-      });
+    // the observable table gives the builders the noise of every observable (Perelson's is
+    // log-normal), whose residuals they take of the logarithms
+    for (const key of ["goodness", "bland-altman", "residuals", "cost", "observables"]) {
+      expect(inputs[key].input).toEqual({ measurements: rows, simulated: evaluation.simulated, sigma: evaluation.sigma, observables: tables.observables.rows });
     }
     // the prediction at the times of the measurements: no curves
     expect(inputs.observables.input).not.toHaveProperty("curves");
-  });
-
-  it("gives the measurements of a normal noise and their sigma as they are", () => {
-    const normal = {
-      ...summary,
-      tables: { ...tables, observables: { ...tables.observables, rows: tables.observables.rows.map((row) => ({ ...row, noiseDistribution: "" })) } },
-    };
-    const inputs = reportInputs({ summary: normal, result, evaluation });
-    for (const key of ["goodness", "bland-altman", "residuals", "cost", "observables"]) {
-      expect(inputs[key].input).toEqual({ measurements: rows, simulated: evaluation.simulated, sigma: evaluation.sigma });
-    }
-  });
-
-  it("gives the logarithms of a log-normal noise no value where a measurement or a prediction is not positive", () => {
-    const simulated = evaluation.simulated.map((value, k) => (k === 0 ? 0 : k === 1 ? null : value));
-    const zero = rows.map((row, k) => (k === 2 ? { ...row, measurement: "0" } : row));
-    const inputs = reportInputs({ summary: { ...summary, tables: { ...tables, measurements: { ...tables.measurements, rows: zero } } }, result, evaluation: { ...evaluation, simulated } });
-    const { measurements, simulated: logs } = inputs.residuals.input;
-    expect(logs.slice(0, 2)).toEqual([null, null]);
-    expect(measurements[2].measurement).toBeNull();
-    expect(logs[3]).toBeCloseTo(Math.log(simulated[3]), 12);
   });
 
   it("draws the observables with the dense curves of the prediction when there are", () => {
@@ -187,6 +159,16 @@ describe.skipIf(runtime === null)("reportFigures through plot.wasm", () => {
     expect(figures.waterfall.spec.title).toBe("Waterfall");
     // the failed start is marked, not dropped
     expect(figures.waterfall.spec.plots[0].elements.map(({ id }) => id)).toContain("failed");
+  });
+
+  it("weights the residuals and the cost of a log-normal noise as the ones of the logarithms", () => {
+    const figures = rendered(reportFigures({ summary, result, evaluation, fitPlots }));
+    expect(figures.residuals.spec.plots[0].y.label).toBe("Weighted residual (ln y - ln f(x)) / σ");
+    const points = figures.residuals.spec.plots[0].elements.find(({ id }) => id === "points_0");
+    const expected = rows.map((row, k) => (Math.log(Number(row.measurement)) - Math.log(evaluation.simulated[k])) / evaluation.sigma[k]);
+    expect(points.y.length).toBe(expected.length);
+    points.y.forEach((value, k) => expect(value).toBeCloseTo(expected[k], 10));
+    expect(figures.cost.spec.plots[0].x.label).toBe("Cost Σ ((ln y - ln f(x)) / σ)²");
   });
 
   it("shows every decade of the traces, which a fit from a far start spans more than six of", () => {

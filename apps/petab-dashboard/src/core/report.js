@@ -31,7 +31,8 @@ const EVALUATED = ["goodness", "bland-altman", "residuals", "cost", "observables
  *
  * @param {object} options
  * @param {object} options.summary the summary of the problem (`summaryOf`): its estimated
- *   `parameters` and its `tables`, whose measurement rows are in the order of the evaluation
+ *   `parameters` and its `tables`, whose measurement rows are in the order of the evaluation and
+ *   whose observable rows give the noise distribution of every observable
  * @param {object} options.result the result of the fit: its `runs` with their `trace`, its `best`
  *   and the `evaluationError` of a best point which could not be evaluated
  * @param {object|null} options.evaluation the evaluation of the best point (`simulated`, `sigma`)
@@ -67,71 +68,14 @@ export function reportInputs({ summary, result, evaluation, curves = null }) {
     for (const key of EVALUATED) inputs[key] = note;
     return inputs;
   }
-  const { linear, weighted } = evaluatedInputs(summary.tables, evaluation);
-  for (const key of ["goodness", "bland-altman", "observables"]) inputs[key] = { input: linear };
-  for (const key of ["residuals", "cost"]) inputs[key] = { input: weighted };
-  // the seam of the dense prediction: the curves replace the prediction at the measured times
-  if (curves) inputs.observables = { input: { ...linear, curves } };
-  return inputs;
-}
-
-/** The noise distributions of PEtab of the logarithm of a measurement. */
-const LOGARITHMIC = new Set(["log-normal", "log-laplace"]);
-
-/** The natural logarithm of a positive number, `null` for any other value. */
-function ln(value) {
-  const number = value === null || value === undefined || value === "" ? Number.NaN : Number(value);
-  return number > 0 && Number.isFinite(number) ? Math.log(number) : null;
-}
-
-/**
- * The inputs of the plots of the evaluation: `linear`, the measurements and the prediction as
- * they are, and `weighted`, the ones the sigma of their noise weights. The sigma of a log-normal
- * or log-laplace noise is the one of the logarithm of a measurement: the weighted residuals and
- * the cost of such measurements are the ones of their logarithms, as the likelihood of PEtab
- * takes them, and their sigma draws no error bar on the linear axes of the other plots.
- */
-function evaluatedInputs(tables, evaluation) {
-  const rows = tables.measurements.rows;
+  // the observable table gives the noise of every observable, whose residuals the builders
+  // take of the logarithms for a log-normal or log-laplace noise, as PEtab does
   const { simulated, sigma } = evaluation;
-  const noise = new Map((tables.observables?.rows ?? []).map((row) => [row.observableId, String(row.noiseDistribution ?? "").trim()]));
-  const logarithmic = rows.map((row) => LOGARITHMIC.has(noise.get(row.observableId)));
-  if (!logarithmic.some(Boolean)) {
-    const plain = { measurements: rows, simulated, sigma };
-    return { linear: plain, weighted: plain };
-  }
-  const values = Array.from(simulated);
-  return {
-    linear: { measurements: rows, simulated, sigma: Array.from(sigma, (value, k) => (logarithmic[k] ? null : value)) },
-    weighted: {
-      measurements: rows.map((row, k) => (logarithmic[k] ? { ...row, measurement: ln(row.measurement) } : row)),
-      simulated: values.map((value, k) => (logarithmic[k] ? ln(value) : value)),
-      sigma,
-    },
-  };
-}
-
-/**
- * The traces with every decade of their costs: a log axis shows six decades below its largest
- * value where it is not told otherwise, and the builder does not tell it, so the end of a fit
- * from a far start (a cost of 1e14 at the start, 1e2 at the end) would be cut off.
- */
-function everyDecade(spec, runs) {
-  const plot = spec.plots[0];
-  if (plot?.y?.scale !== "log" || plot.y.max_decades !== undefined) return spec;
-  let low = Infinity;
-  let high = -Infinity;
-  for (const { trace } of runs) {
-    for (const cost of trace) {
-      if (Number.isFinite(cost) && cost > 0) {
-        low = Math.min(low, cost);
-        high = Math.max(high, cost);
-      }
-    }
-  }
-  if (!(high > low)) return spec;
-  const decades = Math.max(1, Math.ceil(Math.log10(high / low)) + 1);
-  return { ...spec, plots: [{ ...plot, y: { ...plot.y, max_decades: decades } }, ...spec.plots.slice(1)] };
+  const input = { measurements: summary.tables.measurements.rows, simulated, sigma, observables: summary.tables.observables?.rows ?? [] };
+  for (const key of EVALUATED) inputs[key] = { input };
+  // the seam of the dense prediction: the curves replace the prediction at the measured times
+  if (curves) inputs.observables = { input: { ...input, curves } };
+  return inputs;
 }
 
 /**
@@ -152,8 +96,7 @@ export function reportFigures({ summary, result, evaluation, curves = null, fitP
     const { input, note } = inputs[key];
     if (note) return { ...figure, note };
     try {
-      const spec = fitPlots[builder](input);
-      return { ...figure, spec: key === "traces" ? everyDecade(spec, input.runs) : spec };
+      return { ...figure, spec: fitPlots[builder](input) };
     } catch (error) {
       return { ...figure, error: error.message };
     }

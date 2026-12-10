@@ -151,17 +151,22 @@ const DARKENED = { "#000000": DARK.text, "#1b1f24": DARK.text, "#696969": DARK.m
 /** The fields of an element and of its style which hold a colour (docs/plot.md). */
 const COLOURS = new Set(["color", "fill", "edge", "edge_color", "stroke", "median_color", "missing", "fill_alt", "background"]);
 
-/** An element and its style with their colours in the ones of a dark page; nothing else changes. */
-function recolour(value) {
-  if (Array.isArray(value)) return value.map(recolour);
+/**
+ * An element and its style with their colours in the ones of a dark page; nothing else changes.
+ * A white text is one over a bar (the share of a cost), which stays white on its colour.
+ */
+function recolour(value, text = false) {
+  if (Array.isArray(value)) return value.map((item) => recolour(item, text));
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => {
-      if (typeof item !== "string") return [key, recolour(item)];
+      if (typeof item !== "string") return [key, recolour(item, text)];
       if (!COLOURS.has(key)) return [key, item];
       const colour = item.toLowerCase();
-      // the edge of a marker or a bar is the paper around it, as white is on a light page
-      if (colour === "#000000" && (key === "edge" || key === "edge_color")) return [key, DARK.paper];
+      // the edge of a marker or a bar is the paper around it, as white is on a light page; the
+      // edge of a hollow marker is the mark itself
+      if (colour === "#000000" && (key === "edge" || key === "edge_color")) return [key, value.fill === "none" ? DARK.text : DARK.paper];
+      if (text && colour === "#ffffff") return [key, item];
       return [key, DARKENED[colour] ?? item];
     }),
   );
@@ -179,5 +184,5 @@ function recolour(value) {
  */
 export function themed(spec, theme) {
   if (theme !== "dark") return spec;
-  return { ...spec, plots: spec.plots.map((plot) => ({ ...plot, elements: (plot.elements ?? []).map(recolour) })) };
+  return { ...spec, plots: spec.plots.map((plot) => ({ ...plot, elements: (plot.elements ?? []).map((element) => recolour(element, element.kind === "text")) })) };
 }

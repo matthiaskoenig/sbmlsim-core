@@ -20,7 +20,7 @@ The results are the best parameters within their bounds, every run with its stat
 - Fit quality: goodness of fit, Bland-Altman, the weighted residuals and the cost per observable.
 - Parameters and observables: the best fit within the bounds, and the data with the prediction of the best fit at the times of the measurements.
 
-A plot expands to the full window (Escape closes it) and downloads as SVG and PNG, as the fit report lays it out. The residuals and the cost of a log-normal or log-laplace noise are the ones of the logarithms of the measurements, which its sigma weights.
+A plot expands to the full window (Escape closes it) and downloads as SVG and PNG, as the fit report lays it out. The plots take the noise of every observable from its observable table, so the residuals and the cost of a log-normal or log-laplace noise are the ones of the logarithms, which its sigma weights.
 
 An empty field of the settings is the default of the engine, which the field shows: the trust region with the tolerances of the integrator, at least `1e-8`, and 100 iterations. Advanced shows every setting of the chosen optimizer: the tolerances of the cost, the step and the gradient, and of a differential evolution its population, its seed, the factor or the dither of its mutation, its crossover, the tolerances of its convergence and its polish.
 
