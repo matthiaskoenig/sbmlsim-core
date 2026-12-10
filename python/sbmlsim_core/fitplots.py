@@ -1,0 +1,188 @@
+"""The figures of a fit: waterfall, traces, agreement, residuals, parameters, profiles, indices.
+
+The crate `sbmlsim-fitplots` builds them from plain results, the same specs as
+`createFitPlots` of the JavaScript package, and every function gives a `Chart`, which draws
+and saves them:
+
+```python
+from sbmlsim_core import fitplots, petab
+
+problem = petab.Problem.from_yaml("problem.yaml")
+answer = problem.fit({"algorithm": "trust_region"})
+fitplots.waterfall({"runs": [answer]}).save("waterfall.svg")
+```
+
+Each function takes the input of its plot, a mapping (see the page Fit plots of the
+documentation): numpy arrays and numbers are read as such, a value which is not finite as
+well (`nan` as no value), and a table of pandas (`measurements`) as its rows. `spec` gives
+the spec as a dictionary, `PLOTS` the names of the plots.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Mapping
+from typing import Any
+
+from sbmlsim_core._core import FIT_PLOTS, fitplot
+from sbmlsim_core.chart import Chart
+
+PLOTS: tuple[str, ...] = tuple(FIT_PLOTS)
+"""The plots, the names of the functions of this module."""
+
+__all__ = [
+    "PLOTS",
+    "bland_altman",
+    "chart",
+    "correlation",
+    "cost_bar",
+    "goodness_of_fit",
+    "observables",
+    "parameters",
+    "profiles",
+    "residual_boxplot",
+    "sensitivity",
+    "spec",
+    "traces",
+    "waterfall",
+]
+
+
+def _plain(value: Any) -> Any:
+    """Get a value as JSON holds it.
+
+    A number which is not finite becomes what the crate reads (`nan` `None`, the infinities
+    the texts `Infinity` and `-Infinity`), an array of numpy its list, a numpy scalar its
+    number and a table (`to_dict(orient="records")`) its rows.
+    """
+    if isinstance(value, float):
+        if math.isnan(value):
+            return None
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        return value
+    if isinstance(value, str | bool | int) or value is None:
+        return value
+    if isinstance(value, Mapping):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if hasattr(value, "to_dict") and hasattr(value, "columns"):
+        return [_plain(row) for row in value.to_dict(orient="records")]
+    if hasattr(value, "tolist"):
+        return _plain(value.tolist())
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    raise TypeError(f"The input of a fit plot has a {type(value).__name__}: {value!r}.")
+
+
+def spec(plot: str, input: Mapping[str, Any]) -> dict[str, Any]:
+    """Get the `figure/1` spec of a plot of a fit.
+
+    Args:
+        plot: the plot, one of `PLOTS`.
+        input: the input of the plot.
+
+    Returns:
+        The spec, as `Chart.spec` gives it.
+
+    Raises:
+        ValueError: for a plot which is not known and an input which is refused, with the
+            path of the field and what is wrong.
+    """
+    text = json.dumps(_plain(input), allow_nan=False, separators=(",", ":"))
+    return json.loads(fitplot(plot, text))
+
+
+def chart(plot: str, input: Mapping[str, Any]) -> Chart:
+    """Get the chart of a plot of a fit, see `spec`."""
+    return Chart.from_spec(spec(plot, input))
+
+
+def waterfall(input: Mapping[str, Any]) -> Chart:
+    """The final objectives of the starts of a fit, sorted, the converged and failed marked.
+
+    The input has `runs`, the runs of a fit (`objective`, `status`).
+    """
+    return chart("waterfall", input)
+
+
+def traces(input: Mapping[str, Any]) -> Chart:
+    """The cost per iteration of every start of a fit, on a log axis.
+
+    The input has `runs`, whose `trace` is the cost per iteration.
+    """
+    return chart("traces", input)
+
+
+def goodness_of_fit(input: Mapping[str, Any]) -> Chart:
+    """The prediction against the measurement per observable, with the identity line.
+
+    The input has `measurements` and `simulated`, optional `sigma` and `by`.
+    """
+    return chart("goodness_of_fit", input)
+
+
+def bland_altman(input: Mapping[str, Any]) -> Chart:
+    """The difference of prediction and measurement against their mean per observable.
+
+    The input is the one of `goodness_of_fit`.
+    """
+    return chart("bland_altman", input)
+
+
+def residual_boxplot(input: Mapping[str, Any]) -> Chart:
+    """The (weighted) residuals as a box per observable or experiment.
+
+    The input is the one of `goodness_of_fit`.
+    """
+    return chart("residual_boxplot", input)
+
+
+def cost_bar(input: Mapping[str, Any]) -> Chart:
+    """The cost per observable or experiment and its share, with the number of measurements.
+
+    The input is the one of `goodness_of_fit`.
+    """
+    return chart("cost_bar", input)
+
+
+def parameters(input: Mapping[str, Any]) -> Chart:
+    """The best fit within the bounds on the scale of every parameter, with the nominal values.
+
+    The input has `parameters`, `lower`, `upper` and `x`, optional `nominal`, `scales` and
+    `runs`.
+    """
+    return chart("parameters", input)
+
+
+def observables(input: Mapping[str, Any]) -> Chart:
+    """The data and the best fit over time per observable or experiment.
+
+    The input is the one of `goodness_of_fit`, with optional `curves`.
+    """
+    return chart("observables", input)
+
+
+def profiles(input: Mapping[str, Any]) -> Chart:
+    """The profile likelihoods of the parameters with the threshold of their confidence.
+
+    The input has `threshold` and `profiles`.
+    """
+    return chart("profiles", input)
+
+
+def correlation(input: Mapping[str, Any]) -> Chart:
+    """The correlations of the parameters as a heat map.
+
+    The input has `parameters` and `matrix`.
+    """
+    return chart("correlation", input)
+
+
+def sensitivity(input: Mapping[str, Any]) -> Chart:
+    """The first order and total sensitivity indices per output as bars.
+
+    The input has `parameters` and `outputs` (`name`, `S1`, `ST`, optional `S1_conf` and
+    `ST_conf`).
+    """
+    return chart("sensitivity", input)

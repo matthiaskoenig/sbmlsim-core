@@ -67,6 +67,7 @@ mod chaos;
 mod compile;
 mod errors;
 mod fit;
+mod fitplots;
 mod fitproblem;
 mod info;
 mod ode;
@@ -109,6 +110,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("FIT_FAILED_RUN", sbmlsim_fit::FAILED_RUN)?;
     m.add("FIGURE_CONTRACT", sbmlsim_plot::FIGURE_CONTRACT)?;
     m.add("COLOR_SCALES", sbmlsim_plot::COLOR_SCALES.to_vec())?;
+    m.add("FIT_PLOTS", sbmlsim_fitplots::PLOTS.to_vec())?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     // the allocator this build routes its allocations through, which is not the same on
     // every platform: see `mod allocator`
@@ -191,6 +193,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(plot::pick, m)?)?;
     m.add_function(wrap_pyfunction!(plot::color_scale, m)?)?;
     m.add_function(wrap_pyfunction!(plot::image_png, m)?)?;
+    m.add_function(wrap_pyfunction!(fitplots::fitplot, m)?)?;
     m.add_function(wrap_pyfunction!(thin::thin_kept_points, m)?)?;
     // the statistics of the analyses, `sbmlsim_core.stats`
     stats::register(m)?;
