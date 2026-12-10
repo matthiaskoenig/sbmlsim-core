@@ -237,6 +237,66 @@ export function withSeed(text, digits) {
   return text === "{}" ? `{"seed":${digits}}` : `${text.slice(0, -1)},"seed":${digits}}`;
 }
 
+// A seed of a request or an answer is a `u64` of JSON, which a double holds exactly only up to
+// 2^53, and the child seeds of the conditions of a document are almost all past it. The text of
+// JSON carries such an integer as a string of a mark and its digits from the parse to the
+// reviver, and from the replacer back to the text. The mark is U+0001, which JSON writes as an
+// escape, and 64 random bits of the call, so no string of the value holds it but by a chance of
+// 2^-64.
+
+/** A field "seed" of an integer of 16 digits or more, past the integers a double holds or close. */
+const BIG_SEED = /("seed"\s*:\s*)([0-9]{16,})(?=\s*[,}\]])/g;
+
+/** The mark of a call: its text as a string of JavaScript and as an escape of JSON. */
+function u64Mark() {
+  const bits = Array.from(globalThis.crypto.getRandomValues(new Uint32Array(2)), (word) =>
+    word.toString(16).padStart(8, "0"),
+  ).join("");
+  return { text: `\u0001u64:${bits}:`, json: `\\u0001u64:${bits}:` };
+}
+
+/** An integer of the digits `digits`: a number up to 2^53, a `BigInt` past it. */
+function integerOf(digits) {
+  const value = Number(digits);
+  return Number.isSafeInteger(value) ? value : BigInt(digits);
+}
+
+/**
+ * The value of the JSON `text`, as `JSON.parse`, whose fields `seed` past 2^53 are `BigInt`s of
+ * their exact value, not the double nearest them; `stringifyJson` writes them back as they were.
+ *
+ * @param {string} text the JSON
+ * @returns {any} its value
+ */
+export function parseJson(text) {
+  BIG_SEED.lastIndex = 0;
+  if (!BIG_SEED.test(text)) return JSON.parse(text);
+  const mark = u64Mark();
+  return JSON.parse(text.replace(BIG_SEED, (_, field, digits) => `${field}"${mark.json}${digits}"`), (_key, value) =>
+    typeof value === "string" && value.startsWith(mark.text) ? integerOf(value.slice(mark.text.length)) : value,
+  );
+}
+
+/**
+ * The JSON text of `value`, as `JSON.stringify`, which writes a `BigInt` as the number of its
+ * digits (a seed of `u64` past 2^53, see `parseJson`), where `JSON.stringify` throws.
+ *
+ * @param {any} value the value
+ * @param {(key: string, value: any) => any} [replacer] a replacer of `JSON.stringify`, before
+ * @returns {string} its JSON
+ */
+export function stringifyJson(value, replacer) {
+  let mark;
+  const text = JSON.stringify(value, function replace(key, item) {
+    const replaced = replacer === undefined ? item : replacer.call(this, key, item);
+    if (typeof replaced !== "bigint") return replaced;
+    mark ??= u64Mark();
+    return `${mark.text}${replaced}`;
+  });
+  if (mark === undefined) return text;
+  return text.replaceAll(new RegExp(`"\\${mark.json}(-?[0-9]+)"`, "g"), "$1");
+}
+
 /** The doubles of the little-endian bytes of an answer. */
 function toDoubles(bytes) {
   if (LITTLE_ENDIAN) return new Float64Array(bytes.buffer, bytes.byteOffset, bytes.length / 8);
@@ -556,7 +616,7 @@ export function callHandle(compiler, name, head, inputs, fail) {
     const [first, second] = buffers.results(out, 2);
     const text = new TextDecoder().decode(first);
     if (status !== 1) throw fail(JSON.parse(text));
-    return { json: text === "" ? null : JSON.parse(text), bytes: second };
+    return { json: text === "" ? null : parseJson(text), bytes: second };
   });
 }
 

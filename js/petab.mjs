@@ -29,7 +29,7 @@
 // engine of the page, on the workers of a pool next to each other, and tells their results.
 // The optimizer and its evaluations are the ones of `sbmlsim-core petab --fit`.
 
-import { encodeResults, seedDigits, withSeed } from "./calls.mjs";
+import { encodeResults, parseJson, seedDigits, withSeed } from "./calls.mjs";
 import { withBuffers } from "./compile.mjs";
 import { EngineError } from "./loader.mjs";
 
@@ -143,7 +143,7 @@ class Interface {
     const { status, answers } = this.call(name, head, inputs, 2);
     const text = new TextDecoder().decode(answers[0]);
     if (status !== 1) throw new PetabError(text || `${name} failed`);
-    return JSON.parse(text);
+    return parseJson(text);
   }
 }
 

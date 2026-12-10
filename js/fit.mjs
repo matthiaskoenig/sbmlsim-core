@@ -26,7 +26,7 @@
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 
-import { askTell, callJson, documentInput, drawSeed, seedDigits, withSeed } from "./calls.mjs";
+import { askTell, callJson, documentInput, drawSeed, parseJson, seedDigits, withSeed } from "./calls.mjs";
 import { FIT_FAILED_RUN, FitProblemError, build, fitRequest } from "./fitproblem.mjs";
 
 /** The error of a call which failed. */
@@ -45,7 +45,7 @@ function noObserve() {
 /** Opens the analyses of a document, the handle; `fitted` the values of a fit, `draws` the seed of the draws. */
 function open(compiler, document, models, request, fitted, draws) {
   const text = withSeed(documentInput(document, models, { analysis: request, fitted }), seedDigits(draws, "drawSeed"));
-  return JSON.parse(callJson(compiler, "fitproblem_analysis_open", text, fail).text).analysis;
+  return parseJson(callJson(compiler, "fitproblem_analysis_open", text, fail).text).analysis;
 }
 
 /** Runs the analyses of a handle ask/tell, and closes it. */
@@ -183,6 +183,8 @@ export async function predictiveCheck(document, models, parameters, variability,
 export async function fit(document, models, options = {}) {
   const { compiler, simulate, observe, signal, identifiability, drawSeed: draws, ...fitOptions } = options;
   if (typeof simulate !== "function") throw new TypeError("a fit is given the function simulate");
+  // refused by the name of its option, before the build names it the seed of a fit problem
+  seedDigits(draws, "drawSeed");
   const built = build(document, models, { compiler, fit: fitOptions, seed: draws });
   const drawing = Object.entries(built.draws ?? {});
   if (drawing.length > 0 && (draws === undefined || draws === null)) {

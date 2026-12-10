@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 
+import { parseJson, stringifyJson } from "../calls.mjs";
 import { EngineError } from "../loader.mjs";
 import { compileSbml, loaderRuntime, readModel, request } from "./helpers.mjs";
 
@@ -60,4 +61,28 @@ test("a stepper draws from its seed", () => {
     () => instance.stepper(),
     (error) => error instanceof EngineError && /p__0.*seed/.test(error.message),
   );
+});
+
+test("a seed past 2^53 reaches the engine to the bit, as a bigint or as the text of JSON", () => {
+  // a child seed of 7: a double holds 10475110756359772160, the nearest to it
+  const seed = 10475110756359771709n;
+  const index = instance.description.parameters.findIndex((e) => e.id === "p");
+  const exact = instance.stepper({ seed }).parameters[index];
+  assert.equal(p({ seed }), exact);
+  const text = stringifyJson(request({ end: 1, output: { uniform: { steps: 1 } }, selections: ["p"], seed }));
+  assert.match(text, /"seed":10475110756359771709\b/);
+  assert.equal(instance.simulate(text).values[1], exact);
+  const plan = instance.prepare(text);
+  assert.equal(instance.simulatePrepared(plan).values[1], exact);
+  plan.close();
+  assert.notEqual(p({ seed: 10475110756359772160n }), exact);
+});
+
+test("the JSON of a seed past 2^53 keeps it, and every other value as JSON.parse and JSON.stringify", () => {
+  const text = '{"a":[{"seed":10475110756359771709},{"seed":7}],"s":"\\"seed\\":12345678901234567890","x":1.5}';
+  const value = parseJson(text);
+  assert.deepEqual(value, { a: [{ seed: 10475110756359771709n }, { seed: 7 }], s: '"seed":12345678901234567890', x: 1.5 });
+  assert.equal(stringifyJson(value), text);
+  assert.equal(parseJson('{"seed":1000000000000000}').seed, 1e15);
+  assert.equal(stringifyJson({ seed: 2n ** 64n - 1n, n: [1, "\u0001u64:2"] }), '{"seed":18446744073709551615,"n":[1,"\\u0001u64:2"]}');
 });

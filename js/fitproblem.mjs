@@ -24,7 +24,17 @@
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 
-import { answerNumber, askTell, callHandle, callJson, documentInput, seedDigits, withSeed } from "./calls.mjs";
+import {
+  answerNumber,
+  askTell,
+  callHandle,
+  callJson,
+  documentInput,
+  parseJson,
+  seedDigits,
+  stringifyJson,
+  withSeed,
+} from "./calls.mjs";
 
 /** The contract of the document of a fit of sbmlsim. */
 export const FITPROBLEM_CONTRACT = "fitproblem/1";
@@ -96,7 +106,7 @@ function callHandleOf(compiler, name, head, inputs) {
  */
 export function build(document, models, { compiler, fit, seed } = {}) {
   const input = withSeed(inputText(document, models, { fit }), seedDigits(seed, "the seed of a fit problem"));
-  return JSON.parse(callJson(compiler, "fitproblem_build", input, fail).text);
+  return parseJson(callJson(compiler, "fitproblem_build", input, fail).text);
 }
 
 /**
@@ -109,7 +119,7 @@ export function build(document, models, { compiler, fit, seed } = {}) {
  * @throws {FitProblemError} for a document which does not fit its models
  */
 export function plans(document, models, { compiler } = {}) {
-  return JSON.parse(callJson(compiler, "fitproblem_plans", inputText(document, models), fail).text);
+  return parseJson(callJson(compiler, "fitproblem_plans", inputText(document, models), fail).text);
 }
 
 /**
@@ -177,7 +187,7 @@ export async function fitRequest(
   { compiler, simulate, observe, models = ["model"], signal } = {},
 ) {
   if (typeof simulate !== "function") throw new TypeError("a fit is given the function simulate");
-  const input = new TextEncoder().encode(JSON.stringify({ request, models }));
+  const input = new TextEncoder().encode(stringifyJson({ request, models }));
   const { json: opened } = callHandleOf(compiler, "fitproblem_fit_open", [], [input]);
   const handle = opened.fit;
   try {

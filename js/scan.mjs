@@ -26,7 +26,7 @@
 // bytes of its doubles, so the values of the result are `Float64Array`s with `NaN` and the
 // infinities as the values they are.
 
-import { bytesOf, doublesOf as doubles, encodeObserved, questionOf } from "./calls.mjs";
+import { bytesOf, doublesOf as doubles, encodeObserved, parseJson, questionOf, stringifyJson } from "./calls.mjs";
 import { EngineError } from "./loader.mjs";
 
 /** The contract of the request of a scan. */
@@ -149,7 +149,7 @@ class ModuleCalls {
       deallocate(out, 16);
       for (const [pointer, length] of buffers) if (pointer !== 0) deallocate(pointer, length);
     }
-    const json = JSON.parse(text);
+    const json = parseJson(text);
     if (status !== 1) throw new ScanError(json.kind, json.message, json.point);
     return { json, values };
   }
@@ -162,7 +162,7 @@ class OpenScan extends ModuleCalls {
     super(exports);
     this.closed = false;
     const encoder = new TextEncoder();
-    const text = typeof request === "string" ? request : JSON.stringify(request);
+    const text = typeof request === "string" ? request : stringifyJson(request);
     const answer = this.call("scan_open", [], [
       encoder.encode(text),
       encoder.encode(description === undefined ? "" : descriptionText(description)),
@@ -506,7 +506,7 @@ function referenceCalls(compiler) {
 
 /** The JSON text of a request `references/1`: a text as it is, an object as its JSON. */
 function referencesText(request) {
-  return typeof request === "string" ? request : JSON.stringify(request);
+  return typeof request === "string" ? request : stringifyJson(request);
 }
 
 /**

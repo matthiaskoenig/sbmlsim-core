@@ -31,6 +31,7 @@
 // `addEventListener` (the events `message` and `error` of a Web Worker) or `on` (the events
 // `message` and `error` of a worker thread, whose `message` gives the data itself).
 
+import { stringifyJson } from "./calls.mjs";
 import { EngineError, createRuntime, validateModelBytes, MAX_MEMORY_PAGES, ENGINE_SECTION } from "./loader.mjs";
 
 const poolPlanStates = new WeakMap();
@@ -380,7 +381,7 @@ export async function createPool({
       if (closed) throw new Error("the pool is closed");
       if (!models.has(key)) throw new Error(`the pool has no model ${key}`);
       if (plans.size >= 32) throw new Error("prepared request limit reached (32)");
-      const text = typeof request === "string" ? request : JSON.stringify(request);
+      const text = typeof request === "string" ? request : stringifyJson(request);
       const bytes = checkTextSize(text, maxRequestBytes, "request");
       const varyingText = JSON.stringify(varying);
       const varyingBytes = checkTextSize(varyingText, maxRequestBytes, "varying");
@@ -431,7 +432,7 @@ export async function createPool({
         if (queue.size >= maxQueuedJobs) throw new Error(`pool queue limit reached (${maxQueuedJobs})`);
         signal?.throwIfAborted();
         const prepared = request?.[preparedJob];
-        const text = prepared ? "" : typeof request === "string" ? request : JSON.stringify(request, (_key, value) => {
+        const text = prepared ? "" : typeof request === "string" ? request : stringifyJson(request, (_key, value) => {
           if (typeof value === "function" || typeof value === "symbol") {
             throw new DOMException("request values could not be cloned", "DataCloneError");
           }
