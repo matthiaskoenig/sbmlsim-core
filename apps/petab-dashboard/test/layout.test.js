@@ -1,0 +1,205 @@
+// The layout of a plot of the report in its card or in the full window: the panels of a grid of
+// panels flow into the columns which fit, the axis labels on the outer panels, a legend at the
+// right moves below a narrow figure, and the figure is as wide as its box with its legends.
+
+import path from "node:path";
+import { readFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { loadPlot } from "../../../js/plot.mjs";
+import { DARK, cardSpans, layoutSpec, sizeFigure, spansRow, themed } from "../src/core/layout.js";
+import { runtimeDir } from "./helpers.js";
+
+/** A grid of `n` panels as sbmlsim-fitplots lays them out: three columns of 330 by 330 pixels. */
+function panels(n, { legend = true } = {}) {
+  const columns = Math.min(3, n);
+  const rows = Math.ceil(n / columns);
+  return {
+    contract: "figure/1",
+    width: 330 * columns,
+    height: rows === 1 ? 360 : 690,
+    title: "Goodness of fit",
+    grid: { rows, columns, wspace: 0.3, hspace: 0.3 },
+    ...(legend ? { legends: [{ groups: ["a"], position: "right", title: "experiment", frame: false }] } : {}),
+    plots: Array.from({ length: n }, (_, k) => ({
+      id: `panel_${k}`,
+      row: Math.floor(k / columns),
+      column: k % columns,
+      row_span: 1,
+      column_span: 1,
+      title: `observable ${k}`,
+      x: { label: "Measurement y", scale: "linear", label_visible: k + columns >= n },
+      y: { label: "Prediction f(x)", scale: "linear", label_visible: k % columns === 0 },
+      elements: [{ id: `points_${k}`, kind: "curve", x: [1, 2], y: [1, 2], label: "a", legend: "a" }],
+    })),
+  };
+}
+
+const single = {
+  contract: "figure/1",
+  width: 400,
+  height: 400,
+  title: "Waterfall",
+  grid: { rows: 1, columns: 1 },
+  plots: [{ id: "waterfall", row: 0, column: 0, x: { label: "start" }, y: { label: "objective" }, elements: [] }],
+};
+
+const place = (spec) => spec.plots.map(({ row, column }) => [row, column]);
+const labels = (spec) => spec.plots.map(({ x, y }) => [x.label_visible, y.label_visible]);
+
+describe("layoutSpec", () => {
+  it("draws a single plot at the width of its box and its own height, without its title in a card", () => {
+    const spec = layoutSpec(single, { width: 520 });
+    expect(spec).toMatchObject({ width: 520, height: 400 });
+    expect(spec).not.toHaveProperty("title");
+    expect(layoutSpec(single, { width: 520, titled: true }).title).toBe("Waterfall");
+    // the spec of the builder stays as it was
+    expect(single.width).toBe(400);
+  });
+
+  it("lays a figure out at no less than 70 % of its width, which a narrower box scales down", () => {
+    expect(layoutSpec(single, { width: 200 }).width).toBe(280);
+    expect(layoutSpec({ ...single, width: 680 }, { width: 343 }).width).toBe(476);
+    expect(layoutSpec(single, { width: 300 }).width).toBe(300);
+  });
+
+  it("flows the panels of a grid into the columns which fit, the labels on the outer panels", () => {
+    const wide = layoutSpec(panels(4), { width: 1300 });
+    expect(wide.grid).toMatchObject({ rows: 1, columns: 4 });
+    expect(wide.height).toBe(345);
+    expect(labels(wide)).toEqual([[true, true], [true, false], [true, false], [true, false]]);
+
+    const two = layoutSpec(panels(4), { width: 700 });
+    expect(two.grid).toMatchObject({ rows: 2, columns: 2 });
+    expect(place(two)).toEqual([[0, 0], [0, 1], [1, 0], [1, 1]]);
+    expect(two.height).toBe(690);
+    expect(labels(two)).toEqual([[false, true], [false, false], [true, true], [true, false]]);
+
+    const three = layoutSpec(panels(3), { width: 400 });
+    expect(three.grid).toMatchObject({ rows: 3, columns: 1 });
+    expect(three.height).toBe(1080);
+    expect(labels(three)).toEqual([[false, true], [false, true], [true, true]]);
+  });
+
+  it("moves a legend at the right below a narrow figure", () => {
+    expect(layoutSpec(panels(2), { width: 900 }).legends[0].position).toBe("right");
+    expect(layoutSpec(panels(2), { width: 420 }).legends[0].position).toBe("bottom");
+  });
+
+  it("fills the full window with the panels as near to their shape as the window allows", () => {
+    const spec = layoutSpec(panels(4), { width: 1800, height: 900, expanded: true });
+    // the head of the window shows the title; a row of four panels is not taller than their shape
+    expect(spec).toMatchObject({ width: 1800, height: Math.round((450 / (330 / 345)) * 1.25) });
+    expect(spec).not.toHaveProperty("title");
+    expect(spec.grid).toMatchObject({ rows: 1, columns: 4 });
+    const tall = layoutSpec(panels(4), { width: 900, height: 900, expanded: true });
+    expect(tall.grid).toMatchObject({ rows: 2, columns: 2 });
+    expect(layoutSpec(single, { width: 1200, height: 800, expanded: true })).toMatchObject({ width: 1200, height: 800 });
+    // a little larger panels do not make up for an empty cell
+    expect(layoutSpec(panels(3), { width: 1200, height: 900, expanded: true }).grid).toMatchObject({ rows: 1, columns: 3 });
+  });
+
+  it("draws no panel of the full window much taller than the builder's", () => {
+    // three panels of 330 by 360 in a row of 1800 by 1000: 600 wide, at most 1.25 times as tall as their shape
+    const spec = layoutSpec(panels(3), { width: 1800, height: 1000, expanded: true });
+    expect(spec.grid).toMatchObject({ rows: 1, columns: 3 });
+    expect(spec.height).toBe(Math.round((600 / (330 / 360)) * 1.25));
+    expect(layoutSpec(single, { width: 400, height: 1000, expanded: true }).height).toBe(500);
+  });
+
+  it("keeps the layout of plots which span columns", () => {
+    const spanning = {
+      ...panels(2, { legend: false }),
+      grid: { rows: 1, columns: 3 },
+      plots: panels(2).plots.map((p, k) => ({ ...p, column: k === 0 ? 0 : 2, column_span: k === 0 ? 2 : 1 })),
+    };
+    const spec = layoutSpec(spanning, { width: 400 });
+    expect(spec.grid).toEqual(spanning.grid);
+    expect(place(spec)).toEqual(place(spanning));
+  });
+});
+
+describe("spansRow", () => {
+  it("gives a card of the whole row to a grid of panels and to a wide figure", () => {
+    expect(spansRow(panels(3))).toBe(true);
+    expect(spansRow(panels(1))).toBe(false);
+    expect(spansRow(single)).toBe(false);
+    expect(spansRow({ ...single, width: 800 })).toBe(false);
+    expect(spansRow({ ...single, width: 1000 })).toBe(true);
+  });
+});
+
+describe("themed", () => {
+  const spec = {
+    ...single,
+    plots: [
+      {
+        ...single.plots[0],
+        elements: [
+          { id: "identity", kind: "curve", style: { color: "#000000", line: { type: "solid" } } },
+          { id: "data", kind: "curve", style: { color: "#000000", marker: { type: "square", fill: "#000000", edge: "#000000" } } },
+          { id: "twofold", kind: "curve", style: { color: "#8B0000" } },
+          { id: "points", kind: "curve", style: { color: "#1f77b4", marker: { edge: "#000000", fill: "#ffffff" } } },
+          { id: "note", kind: "text", text: "#000000 is no colour here", style: { color: "#696969" } },
+          { id: "bounds", kind: "bar", style: { color: "#c8c8c8" } },
+        ],
+      },
+    ],
+  };
+
+  it("keeps a spec of the light theme as it is", () => {
+    expect(themed(spec, "light")).toBe(spec);
+  });
+
+  it("draws black, dark grey and dark red in the colours of a dark page, the edges of markers in its paper", () => {
+    const [identity, data, twofold, points, note, bounds] = themed(spec, "dark").plots[0].elements;
+    expect(identity.style.color).toBe(DARK.text);
+    expect(data.style.marker).toEqual({ type: "square", fill: DARK.text, edge: DARK.paper });
+    expect(twofold.style.color).toBe(DARK.red);
+    expect(points.style).toEqual({ color: "#1f77b4", marker: { edge: DARK.paper, fill: DARK.paper } });
+    expect(note).toMatchObject({ text: "#000000 is no colour here", style: { color: DARK.muted } });
+    expect(bounds.style.color).toBe(DARK.grey);
+    // the spec of the builder stays as it was
+    expect(spec.plots[0].elements[0].style.color).toBe("#000000");
+  });
+});
+
+describe("cardSpans", () => {
+  it("gives the whole row to a wide card and to a card which would be alone in its row of two", () => {
+    expect(cardSpans([false, false])).toEqual([false, false]);
+    expect(cardSpans([false, true])).toEqual([true, true]);
+    expect(cardSpans([true, false, false, false])).toEqual([true, false, false, true]);
+    expect(cardSpans([true, true, false, false])).toEqual([true, true, false, false]);
+    expect(cardSpans([false, true, false, false, true])).toEqual([true, true, false, false, true]);
+    expect(cardSpans([])).toEqual([]);
+  });
+});
+
+const runtime = runtimeDir();
+
+describe.skipIf(runtime === null)("sizeFigure through plot.wasm", () => {
+  let plot;
+  beforeAll(async () => {
+    plot = await loadPlot(readFileSync(path.join(runtime, "plot.wasm")));
+  });
+
+  it("gives a spec whose figure with its legend is as wide as the box", () => {
+    const spec = panels(3);
+    spec.plots.forEach((p) => (p.elements[0].label = "a long name of an experiment"));
+    for (const width of [1100, 760, 380]) {
+      const sized = sizeFigure(spec, { width }, plot);
+      const { width: drawn } = plot.geometry(sized);
+      expect(drawn).toBeLessThanOrEqual(width + 0.5);
+      expect(drawn).toBeGreaterThan(width - 40);
+    }
+  });
+
+  it("gives a spec whose figure with its legend fills the full window and no more", () => {
+    const spec = panels(4);
+    spec.legends[0].position = "bottom";
+    const sized = sizeFigure(spec, { width: 1200, height: 700, expanded: true }, plot);
+    const drawn = plot.geometry(sized);
+    expect(drawn.height).toBeLessThanOrEqual(700.5);
+    expect(drawn.height).toBeGreaterThan(660);
+  });
+});

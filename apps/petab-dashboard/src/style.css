@@ -447,6 +447,18 @@ h2.section {
   stroke: var(--border);
 }
 
+.figure .charton-title text,
+.figure .sbmlsim-figure-title text,
+.figure .sbmlsim-row-title text,
+.figure .sbmlsim-legend-title {
+  fill: var(--text);
+}
+
+.figure .sbmlsim-text-box {
+  fill: var(--raised);
+  stroke: var(--border-strong);
+}
+
 .sbmlsim-tooltip {
   background: var(--raised) !important;
   color: var(--text) !important;

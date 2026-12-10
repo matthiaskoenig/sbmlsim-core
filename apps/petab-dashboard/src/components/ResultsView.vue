@@ -1,12 +1,17 @@
 <script setup>
 // The result of the last fit: its metrics, the best parameters within their bounds, every run,
-// and the plots of the fit report (`reportFigures`, the seam of sbmlsim-fitplots).
-import { computed, inject, shallowRef, watch } from "vue";
+// and the plots of the fit report of sbmlsim-fitplots (`reportFigures`) in groups, each of which
+// expands to the full window and downloads as SVG and PNG.
+import { computed, inject, nextTick, ref, shallowRef, watch } from "vue";
 
 import { columnFormat, formatDuration, formatNumber } from "../core/format.js";
-import { REPORT_PLOTS, reportFigures } from "../core/report.js";
+import { cardSpans, spansRow } from "../core/layout.js";
+import { REPORT_GROUPS, reportFigures } from "../core/report.js";
+import { downloadBlob, fileName, pngOf } from "../download.js";
+import { loadHost, loadRenderer } from "../runtime.js";
 import FigureView from "./FigureView.vue";
 import Icon from "./Icon.vue";
+import ReportPlot from "./ReportPlot.vue";
 
 const { state } = inject("store");
 const result = computed(() => state.result);
@@ -64,18 +69,61 @@ const runs = computed(() =>
 );
 
 const figures = shallowRef([]);
+const reportError = ref(null);
+const drawing = ref(false);
 watch(
   result,
   async (current) => {
     figures.value = [];
-    const drawn = await reportFigures({ summary: summary.value, result: current, evaluation: current.evaluation });
-    if (state.result === current) figures.value = drawn;
+    reportError.value = null;
+    drawing.value = true;
+    try {
+      const [core, plot] = await Promise.all([loadHost(), loadRenderer()]);
+      if (state.result !== current) return;
+      figures.value = reportFigures({
+        summary: summary.value,
+        result: current,
+        evaluation: current.evaluation,
+        // the dense prediction of the best fit, once the engine gives one; the prediction at the
+        // times of the measurements without
+        curves: current.curves ?? null,
+        fitPlots: core.createFitPlots({ plot }),
+      });
+    } catch (error) {
+      if (state.result === current) reportError.value = error.message;
+    } finally {
+      if (state.result === current) drawing.value = false;
+    }
   },
   { immediate: true },
 );
-const slots = computed(() =>
-  REPORT_PLOTS.map((plot) => ({ ...plot, figure: figures.value.find(({ key }) => key === plot.key) ?? null })),
+
+/** The plots by group, those of a grid of panels, wide or alone in a card of the whole row. */
+const groups = computed(() =>
+  REPORT_GROUPS.map((group) => {
+    const shown = figures.value.filter((figure) => figure.group === group.key);
+    const spans = cardSpans(shown.map((figure) => figure.spec !== null && spansRow(figure.spec)));
+    return { ...group, figures: shown.map((figure, k) => ({ figure, wide: spans[k] })) };
+  }),
 );
+
+/** Downloads a plot as SVG or PNG, as its builder lays it out for a report, with its title. */
+async function downloadFigure(figure, format) {
+  const plot = await loadRenderer();
+  const svg = plot.render(figure.spec);
+  const name = fileName(state.problem.title, figure.key);
+  if (format === "svg") downloadBlob(new Blob([svg], { type: "image/svg+xml" }), `${name}.svg`);
+  else downloadBlob(await pngOf(svg, plot.geometry(figure.spec)), `${name}.png`);
+}
+
+const dialog = ref(null);
+const expanded = shallowRef(null);
+
+async function expand(figure) {
+  expanded.value = figure;
+  await nextTick();
+  dialog.value?.showModal();
+}
 
 function download() {
   const payload = {
@@ -84,13 +132,7 @@ function download() {
     settings: { ...state.settings },
     result: result.value,
   };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `${state.problem.title.replace(/[^\w.-]+/g, "_")}-fit.json`;
-  link.click();
-  // released once the browser took the download, which a release right after the click cancels
-  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), `${fileName(state.problem.title, "fit")}.json`);
 }
 </script>
 
@@ -195,20 +237,39 @@ function download() {
       </section>
     </div>
 
-    <section>
-      <h2 class="section">Fit report</h2>
+    <div v-if="reportError" class="alert">
+      <Icon name="alert" />
+      <div>
+        <p class="alert-title">The plots of the fit report could not be drawn</p>
+        <p class="alert-message">{{ reportError }}</p>
+      </div>
+    </div>
+    <div v-else-if="drawing" class="drawing"><span class="spinner"></span>Drawing the plots of the fit report</div>
+    <section v-for="group in groups" v-else :key="group.key" class="report-group" :aria-label="group.title">
+      <h2 class="section">{{ group.title }}</h2>
       <div class="report">
-        <article v-for="slot in slots" :key="slot.key" class="card plot" :class="{ placeholder: !slot.figure }">
-          <div class="card-head"><h3>{{ slot.title }}</h3></div>
-          <FigureView v-if="slot.figure" :spec="slot.figure.spec" :height="300" :label="slot.title" />
-          <div v-else class="empty">
-            <Icon name="chart" />
-            <span>{{ slot.note }}</span>
-            <span class="soon">Not drawn yet</span>
-          </div>
-        </article>
+        <ReportPlot v-for="{ figure, wide } in group.figures" :key="figure.key" :figure="figure" :wide="wide"
+          @expand="expand(figure)" @download="(format) => downloadFigure(figure, format)" />
       </div>
     </section>
+
+    <dialog ref="dialog" class="expanded-plot" :aria-label="expanded?.title" @close="expanded = null">
+      <template v-if="expanded">
+        <div class="expanded-head">
+          <h2>{{ expanded.title }}</h2>
+          <div class="tools">
+            <button class="button small" type="button" @click="downloadFigure(expanded, 'svg')"><Icon name="download" />SVG</button>
+            <button class="button small" type="button" @click="downloadFigure(expanded, 'png')"><Icon name="download" />PNG</button>
+            <button class="button quiet small" type="button" title="Close (Escape)" aria-label="Close" @click="dialog.close()">
+              <Icon name="close" />
+            </button>
+          </div>
+        </div>
+        <div class="expanded-body" tabindex="-1" autofocus>
+          <FigureView :spec="expanded.spec" layout expanded :label="expanded.title" />
+        </div>
+      </template>
+    </dialog>
   </div>
 </template>
 
@@ -362,34 +423,73 @@ function download() {
   background: var(--warn);
 }
 
+.drawing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 2rem;
+  color: var(--muted);
+}
+
 .report {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.9rem;
+  align-items: start;
 }
 
-.plot h3 {
-  font-size: 0.9rem;
+.expanded-plot {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--raised);
+  color: var(--text);
 }
 
-.plot.placeholder {
-  box-shadow: none;
-  border-style: dashed;
-  background: transparent;
+.expanded-plot[open] {
+  display: flex;
+  flex-direction: column;
 }
 
-.plot .empty {
-  padding: 1.75rem 1rem;
-  font-size: 0.86rem;
+.expanded-plot::backdrop {
+  background: rgba(10, 12, 20, 0.5);
 }
 
-.soon {
-  font-size: 0.75rem;
-  color: var(--faint);
+.expanded-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.expanded-head h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.expanded-head .tools {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.expanded-body {
+  flex: 1;
+  min-height: 0;
+  outline: none;
+  padding: 1rem 1.25rem;
 }
 
 @media (max-width: 960px) {
-  .two {
+  .two,
+  .report {
     grid-template-columns: minmax(0, 1fr);
   }
 }
