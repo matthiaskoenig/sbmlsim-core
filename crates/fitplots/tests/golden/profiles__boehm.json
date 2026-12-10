@@ -1,0 +1,944 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 3,
+    "hspace": 0.3,
+    "rows": 2,
+    "wspace": 0.3
+  },
+  "height": 570.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "legends": [
+    {
+      "frame": false,
+      "groups": [
+        "profile",
+        "optimum",
+        "threshold",
+        "minimum",
+        "failed"
+      ],
+      "position": "right"
+    }
+  ],
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "from": [
+            137.02199770000001,
+            137.02199770000001
+          ],
+          "id": "interval_0",
+          "kind": "area",
+          "style": {
+            "color": "#2ca02c",
+            "fill": {
+              "color": "#2ca02c",
+              "opacity": 0.12
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "to": [
+            152.6219977,
+            152.6219977
+          ],
+          "x": [
+            3.39769,
+            4.99769
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "bound_0_0",
+          "kind": "rule",
+          "orientation": "vertical",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "solid",
+              "width": 0.8
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -5.0
+        },
+        {
+          "axis": "y",
+          "id": "bound_0_1",
+          "kind": "rule",
+          "orientation": "vertical",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "solid",
+              "width": 0.8
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 5.0
+        },
+        {
+          "axis": "y",
+          "id": "threshold_0",
+          "kind": "rule",
+          "label": "threshold",
+          "legend": "threshold",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 140.1427267
+        },
+        {
+          "axis": "y",
+          "id": "minimum_0",
+          "kind": "rule",
+          "label": "minimal objective",
+          "legend": "minimum",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "dotted",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 138.2219977
+        },
+        {
+          "axis": "y",
+          "id": "profile_0",
+          "kind": "curve",
+          "label": "profile",
+          "legend": "profile",
+          "style": {
+            "color": "#2ca02c",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 5.0,
+              "type": "circle"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            2.19769,
+            2.44769,
+            2.69769,
+            2.94769,
+            3.19769,
+            3.44769,
+            3.69769,
+            3.94769,
+            4.19769,
+            4.44769,
+            4.69769,
+            4.94769
+          ],
+          "y": [
+            150.2219977,
+            147.4094977,
+            144.9719977,
+            142.9094977,
+            141.2219977,
+            139.9094977,
+            138.9719977,
+            138.4094977,
+            138.2219977,
+            138.4094977,
+            138.9719977,
+            139.9094977
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "optimum_0",
+          "kind": "curve",
+          "label": "optimum",
+          "legend": "optimum",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 11.0,
+              "type": "diamond"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            4.19769
+          ],
+          "y": [
+            138.2219977
+          ]
+        }
+      ],
+      "id": "profile_0",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "log10_k_phos: identifiable",
+      "x": {
+        "grid": true,
+        "label": "log10_k_phos",
+        "label_visible": true,
+        "max": 6.0,
+        "min": -6.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Objective",
+        "label_visible": true,
+        "max": 152.6219977,
+        "min": 137.02199770000001,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 1,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "from": [
+            137.02199770000001,
+            137.02199770000001
+          ],
+          "id": "interval_1",
+          "kind": "area",
+          "style": {
+            "color": "#ff7f0e",
+            "fill": {
+              "color": "#ff7f0e",
+              "opacity": 0.12
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "to": [
+            152.6219977,
+            152.6219977
+          ],
+          "x": [
+            -5.0,
+            -4.1997
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "bound_1_0",
+          "kind": "rule",
+          "orientation": "vertical",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "solid",
+              "width": 0.8
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -5.0
+        },
+        {
+          "axis": "y",
+          "id": "bound_1_1",
+          "kind": "rule",
+          "orientation": "vertical",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "solid",
+              "width": 0.8
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 5.0
+        },
+        {
+          "axis": "y",
+          "id": "threshold_1",
+          "kind": "rule",
+          "label": "threshold",
+          "legend": "threshold",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 140.1427267
+        },
+        {
+          "axis": "y",
+          "id": "minimum_1",
+          "kind": "rule",
+          "label": "minimal objective",
+          "legend": "minimum",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "dotted",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 138.2219977
+        },
+        {
+          "axis": "y",
+          "id": "profile_1",
+          "kind": "curve",
+          "label": "profile",
+          "legend": "profile",
+          "style": {
+            "color": "#ff7f0e",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 5.0,
+              "type": "circle"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -4.9997,
+            -4.7497,
+            -4.4997,
+            -4.2497,
+            -3.9997,
+            -3.7497,
+            -3.4997,
+            -3.2497,
+            -2.9997
+          ],
+          "y": [
+            138.2219977,
+            138.4094977,
+            138.9719977,
+            139.9094977,
+            141.2219977,
+            142.9094977,
+            144.9719977,
+            147.4094977,
+            150.2219977
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "optimum_1",
+          "kind": "curve",
+          "label": "optimum",
+          "legend": "optimum",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 11.0,
+              "type": "diamond"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -4.9997
+          ],
+          "y": [
+            138.2219977
+          ]
+        }
+      ],
+      "id": "profile_1",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "log10_k_exp_hetero: non-identifiable (lower)",
+      "x": {
+        "grid": true,
+        "label": "log10_k_exp_hetero",
+        "label_visible": true,
+        "max": 6.0,
+        "min": -6.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Objective",
+        "label_visible": false,
+        "max": 152.6219977,
+        "min": 137.02199770000001,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 2,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "from": [
+            137.02199770000001,
+            137.02199770000001
+          ],
+          "id": "interval_2",
+          "kind": "area",
+          "style": {
+            "color": "#2ca02c",
+            "fill": {
+              "color": "#2ca02c",
+              "opacity": 0.12
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "to": [
+            152.6219977,
+            152.6219977
+          ],
+          "x": [
+            -3.00971,
+            -1.40971
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "bound_2_0",
+          "kind": "rule",
+          "orientation": "vertical",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "solid",
+              "width": 0.8
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -5.0
+        },
+        {
+          "axis": "y",
+          "id": "bound_2_1",
+          "kind": "rule",
+          "orientation": "vertical",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "solid",
+              "width": 0.8
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 5.0
+        },
+        {
+          "axis": "y",
+          "id": "threshold_2",
+          "kind": "rule",
+          "label": "threshold",
+          "legend": "threshold",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 140.1427267
+        },
+        {
+          "axis": "y",
+          "id": "minimum_2",
+          "kind": "rule",
+          "label": "minimal objective",
+          "legend": "minimum",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "dotted",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 138.2219977
+        },
+        {
+          "axis": "y",
+          "id": "profile_2",
+          "kind": "curve",
+          "label": "profile",
+          "legend": "profile",
+          "style": {
+            "color": "#2ca02c",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 5.0,
+              "type": "circle"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -4.20971,
+            -3.95971,
+            -3.70971,
+            -3.45971,
+            -3.20971,
+            -2.95971,
+            -2.70971,
+            -2.45971,
+            -2.20971,
+            -1.95971,
+            -1.70971,
+            -1.20971,
+            -0.95971,
+            -0.70971,
+            -0.20971
+          ],
+          "y": [
+            150.2219977,
+            147.4094977,
+            144.9719977,
+            142.9094977,
+            141.2219977,
+            139.9094977,
+            138.9719977,
+            138.4094977,
+            138.2219977,
+            138.4094977,
+            138.9719977,
+            141.2219977,
+            142.9094977,
+            144.9719977,
+            150.2219977
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "failed_2",
+          "kind": "curve",
+          "label": "failed",
+          "legend": "failed",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 1.5,
+              "size": 7.0,
+              "type": "x"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -1.45971,
+            -0.45971
+          ],
+          "y": [
+            140.1427267,
+            140.1427267
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "optimum_2",
+          "kind": "curve",
+          "label": "optimum",
+          "legend": "optimum",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 11.0,
+              "type": "diamond"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -2.20971
+          ],
+          "y": [
+            138.2219977
+          ]
+        }
+      ],
+      "id": "profile_2",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "log10_k_exp_homo: identifiable",
+      "x": {
+        "grid": true,
+        "label": "log10_k_exp_homo",
+        "label_visible": true,
+        "max": 6.0,
+        "min": -6.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Objective",
+        "label_visible": false,
+        "max": 152.6219977,
+        "min": 137.02199770000001,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "from": [
+            138.0299248,
+            138.0299248
+          ],
+          "id": "interval_3",
+          "kind": "area",
+          "style": {
+            "color": "#9467bd",
+            "fill": {
+              "color": "#9467bd",
+              "opacity": 0.12
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "to": [
+            140.5268725,
+            140.5268725
+          ],
+          "x": [
+            -5.0,
+            5.0
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "bound_3_0",
+          "kind": "rule",
+          "orientation": "vertical",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "solid",
+              "width": 0.8
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -5.0
+        },
+        {
+          "axis": "y",
+          "id": "bound_3_1",
+          "kind": "rule",
+          "orientation": "vertical",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "solid",
+              "width": 0.8
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 5.0
+        },
+        {
+          "axis": "y",
+          "id": "threshold_3",
+          "kind": "rule",
+          "label": "threshold",
+          "legend": "threshold",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 140.1427267
+        },
+        {
+          "axis": "y",
+          "id": "minimum_3",
+          "kind": "rule",
+          "label": "minimal objective",
+          "legend": "minimum",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "dotted",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 138.2219977
+        },
+        {
+          "axis": "y",
+          "id": "profile_3",
+          "kind": "curve",
+          "label": "profile",
+          "legend": "profile",
+          "style": {
+            "color": "#9467bd",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 5.0,
+              "type": "circle"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            2.99011,
+            3.24011,
+            3.49011,
+            3.74011,
+            3.99011,
+            4.24011,
+            4.49011,
+            4.74011,
+            4.99011
+          ],
+          "y": [
+            138.2259977,
+            138.2254977,
+            138.2249977,
+            138.2244977,
+            138.2239977,
+            138.2234977,
+            138.2229977,
+            138.2224977,
+            138.2219977
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "optimum_3",
+          "kind": "curve",
+          "label": "optimum",
+          "legend": "optimum",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 11.0,
+              "type": "diamond"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            4.99011
+          ],
+          "y": [
+            138.2219977
+          ]
+        }
+      ],
+      "id": "profile_3",
+      "legend": true,
+      "row": 1,
+      "row_span": 1,
+      "title": "log10_k_imp_homo: structurally non-identifiable",
+      "x": {
+        "grid": true,
+        "label": "log10_k_imp_homo",
+        "label_visible": true,
+        "max": 6.0,
+        "min": -6.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Objective",
+        "label_visible": true,
+        "max": 140.5268725,
+        "min": 138.0299248,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    }
+  ],
+  "title": "Profile likelihood (95%, threshold 140.1)",
+  "width": 990.0
+}

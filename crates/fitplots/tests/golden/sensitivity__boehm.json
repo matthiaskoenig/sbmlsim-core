@@ -1,0 +1,425 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 3,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.15
+  },
+  "height": 294.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "legends": [
+    {
+      "frame": false,
+      "groups": [
+        "S1",
+        "ST"
+      ],
+      "position": "right"
+    }
+  ],
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "err": [
+            0.04,
+            0.05,
+            0.06,
+            0.07,
+            0.08,
+            0.09
+          ],
+          "error_cap": 3.0,
+          "height": [
+            0.482,
+            0.258,
+            0.344,
+            0.442,
+            0.108,
+            0.499
+          ],
+          "horizontal": true,
+          "id": "S1_0",
+          "kind": "bar",
+          "label": "first order S1",
+          "legend": "S1",
+          "style": {
+            "color": "#2a78d6",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            -0.2,
+            0.8,
+            1.8,
+            2.8,
+            3.8,
+            4.8
+          ]
+        },
+        {
+          "axis": "y",
+          "err": [
+            0.05,
+            0.06,
+            0.07,
+            0.08,
+            0.09,
+            0.1
+          ],
+          "error_cap": 3.0,
+          "height": [
+            0.611,
+            0.367,
+            0.414,
+            0.588,
+            0.116,
+            0.641
+          ],
+          "horizontal": true,
+          "id": "ST_0",
+          "kind": "bar",
+          "label": "total order ST",
+          "legend": "ST",
+          "style": {
+            "color": "#eb6834",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            0.2,
+            1.2,
+            2.2,
+            3.2,
+            4.2,
+            5.2
+          ]
+        }
+      ],
+      "id": "sensitivity_0",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "objective",
+      "x": {
+        "grid": true,
+        "label": "Sobol index",
+        "label_visible": true,
+        "max": 1.0,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo",
+          "log10_k_imp_hetero",
+          "log10_k_imp_homo",
+          "log10_k_phos"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 1,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "err": [
+            0.04,
+            0.05,
+            0.06,
+            0.07,
+            0.08,
+            0.09
+          ],
+          "error_cap": 3.0,
+          "height": [
+            0.373,
+            0.497,
+            0.289,
+            0.111,
+            0.438,
+            0.472
+          ],
+          "horizontal": true,
+          "id": "S1_1",
+          "kind": "bar",
+          "label": "first order S1",
+          "legend": "S1",
+          "style": {
+            "color": "#2a78d6",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            -0.2,
+            0.8,
+            1.8,
+            2.8,
+            3.8,
+            4.8
+          ]
+        },
+        {
+          "axis": "y",
+          "err": [
+            0.05,
+            0.06,
+            0.07,
+            0.08,
+            0.09,
+            0.1
+          ],
+          "error_cap": 3.0,
+          "height": [
+            0.39,
+            0.619,
+            0.435,
+            0.183,
+            0.488,
+            0.611
+          ],
+          "horizontal": true,
+          "id": "ST_1",
+          "kind": "bar",
+          "label": "total order ST",
+          "legend": "ST",
+          "style": {
+            "color": "#eb6834",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            0.2,
+            1.2,
+            2.2,
+            3.2,
+            4.2,
+            5.2
+          ]
+        }
+      ],
+      "id": "sensitivity_1",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "pSTAT5A_rel",
+      "x": {
+        "grid": true,
+        "label": "Sobol index",
+        "label_visible": true,
+        "max": 1.0,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo",
+          "log10_k_imp_hetero",
+          "log10_k_imp_homo",
+          "log10_k_phos"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    },
+    {
+      "column": 2,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "err": [
+            0.04,
+            0.05,
+            0.06,
+            0.07,
+            0.08,
+            0.09
+          ],
+          "error_cap": 3.0,
+          "height": [
+            0.0789,
+            0.156,
+            0.229,
+            0.296,
+            null,
+            0.407
+          ],
+          "horizontal": true,
+          "id": "S1_2",
+          "kind": "bar",
+          "label": "first order S1",
+          "legend": "S1",
+          "style": {
+            "color": "#2a78d6",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            -0.2,
+            0.8,
+            1.8,
+            2.8,
+            3.8,
+            4.8
+          ]
+        },
+        {
+          "axis": "y",
+          "err": [
+            0.05,
+            0.06,
+            0.07,
+            0.08,
+            0.09,
+            0.1
+          ],
+          "error_cap": 3.0,
+          "height": [
+            0.221,
+            0.289,
+            0.35,
+            0.401,
+            null,
+            0.474
+          ],
+          "horizontal": true,
+          "id": "ST_2",
+          "kind": "bar",
+          "label": "total order ST",
+          "legend": "ST",
+          "style": {
+            "color": "#eb6834",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "width": 0.4,
+          "x": [
+            0.2,
+            1.2,
+            2.2,
+            3.2,
+            4.2,
+            5.2
+          ]
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "baseline": "center",
+          "id": "na_2_4",
+          "kind": "text",
+          "style": {
+            "color": "#696969",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "n/a",
+          "x": 0.02,
+          "y": 4.0
+        }
+      ],
+      "id": "sensitivity_2",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "pSTAT5B_rel",
+      "x": {
+        "grid": true,
+        "label": "Sobol index",
+        "label_visible": true,
+        "max": 1.0,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo",
+          "log10_k_imp_hetero",
+          "log10_k_imp_homo",
+          "log10_k_phos"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    }
+  ],
+  "width": 1051.55615234375
+}

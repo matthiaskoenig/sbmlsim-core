@@ -1,0 +1,231 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 3,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.12
+  },
+  "height": 310.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 2,
+      "elements": [
+        {
+          "axis": "y",
+          "height": [
+            9.885476614555479,
+            14.860898476093894,
+            10.337159135213316,
+            null
+          ],
+          "horizontal": true,
+          "id": "cost",
+          "kind": "bar",
+          "style": {
+            "color": "#1f77b4",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.8
+          },
+          "width": 0.7,
+          "x": [
+            0.0,
+            1.0,
+            2.0,
+            3.0
+          ]
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "baseline": "center",
+          "id": "share_0",
+          "kind": "text",
+          "size": 10.0,
+          "style": {
+            "color": "#000000",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "9.89 (28%)",
+          "x": 10.182694584077357,
+          "y": 0.0
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "baseline": "center",
+          "id": "share_1",
+          "kind": "text",
+          "size": 10.0,
+          "style": {
+            "color": "#000000",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "14.9 (42%)",
+          "x": 15.158116445615772,
+          "y": 1.0
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "baseline": "center",
+          "id": "share_2",
+          "kind": "text",
+          "size": 10.0,
+          "style": {
+            "color": "#000000",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "10.3 (29%)",
+          "x": 10.634377104735194,
+          "y": 2.0
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "baseline": "center",
+          "id": "share_3",
+          "kind": "text",
+          "size": 10.0,
+          "style": {
+            "color": "#696969",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "n/a",
+          "x": 0.2972179695218779,
+          "y": 3.0
+        }
+      ],
+      "id": "costs",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "grid": true,
+        "label": "Cost Σ ((y - f(x)) / σ)²",
+        "label_visible": true,
+        "max": 17.99468395524694,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "pSTAT5A_rel",
+          "pSTAT5B_rel",
+          "rSTAT5A_rel",
+          "missing_obs"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 2,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "height": [
+            16.0,
+            16.0,
+            16.0,
+            1.0
+          ],
+          "horizontal": true,
+          "id": "count",
+          "kind": "bar",
+          "style": {
+            "color": "#808080",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.8
+          },
+          "width": 0.7,
+          "x": [
+            0.0,
+            1.0,
+            2.0,
+            3.0
+          ]
+        }
+      ],
+      "id": "counts",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "grid": true,
+        "label": "Measurements",
+        "label_visible": true,
+        "max": 17.6,
+        "min": 0.0,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "pSTAT5A_rel",
+          "pSTAT5B_rel",
+          "rSTAT5A_rel",
+          "missing_obs"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    }
+  ],
+  "title": "Cost per observable",
+  "width": 667.93359375
+}

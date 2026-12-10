@@ -1,0 +1,30 @@
+[package]
+name = "sbmlsim-fitplots"
+description = "The plots of a fit as figure/1 specs: waterfall, traces, goodness of fit, Bland-Altman, residuals, costs, parameters, observables, profiles, correlations and sensitivities"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+# not on crates.io, as the rest of the workspace
+publish = false
+
+[lib]
+name = "sbmlsim_fitplots"
+
+[dependencies]
+# the transcendental functions of the same bits on every target, natively and in plot.wasm
+libm = "0.2"
+# the types of the figure spec `figure/1`, which every builder fills and the renderer validates;
+# no feature: the builders are in `plot.wasm` too
+sbmlsim-plot = { path = "../plot" }
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error = "0.1.20"
+thiserror.workspace = true
+
+[dev-dependencies]
+# the PNG of every golden case, `cargo run --example shots`, to look at
+sbmlsim-plot = { path = "../plot", features = ["png"] }
+# the statuses of a converged run, held to the vocabulary of the optimizers
+sbmlsim-fit = { path = "../fit", default-features = false }

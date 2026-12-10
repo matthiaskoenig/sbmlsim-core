@@ -29,6 +29,7 @@ members = [
     "crates/fitproblem",
     "crates/cli",
     "crates/plot",
+    "crates/fitplots",
     "crates/plot-wasm",
     "crates/python",
     "crates/wasm",

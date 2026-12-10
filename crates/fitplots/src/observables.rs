@@ -1,0 +1,200 @@
+//! The observables with their data and the prediction of the best fit (the curves of the figure
+//! of a fit mapping of the fit report of sbmlsim), a panel per observable (or experiment).
+
+use sbmlsim_plot::{AxisScale, ElementKind, Errors, LineType, MarkerType};
+
+use crate::Built;
+use crate::agreement::panels;
+use crate::build::{
+    BLACK, curve, edged_marker_style, extent, labelled, line_style, padded, title_of,
+};
+use crate::input::{Evaluation, Group};
+use crate::points::{NO_EXPERIMENT, Points};
+use crate::runs::empty;
+
+/// The observables over time: the measurements of every experiment as squares with the sigma of
+/// their noise as error bars, and the prediction of the best fit as a line in the same colour,
+/// the given simulated curves or else the simulated values at the measured times (hollow
+/// circles on the line). With `log` the values are on a logarithmic axis, on which a value
+/// which is not positive is a gap. A measurement of a steady state (time `inf`) has no place on
+/// the axis of time and is left out.
+pub fn observables(e: &Evaluation) -> Built {
+    let points = Points::of(e)?;
+    for c in e.curves.iter().flatten() {
+        if c.time.len() != c.values.len() {
+            return Err(format!(
+                "the curve of {} in {} has {} times and {} values",
+                c.observable,
+                curve_experiment(c),
+                c.time.len(),
+                c.values.len()
+            ));
+        }
+    }
+    let title = title_of(&e.title, "Observables");
+    let shown = |v: f64| {
+        if e.log && (v.is_nan() || v <= 0.0) {
+            f64::NAN
+        } else {
+            v
+        }
+    };
+    let f = panels(
+        &points,
+        title,
+        &["data", "fit"],
+        |k, mut p| {
+            p.y.label = Some("Value".to_owned());
+            if e.log {
+                p.y.scale = AxisScale::Log;
+            }
+            let mut steady = 0usize;
+            let mut drawn = false;
+            // the values the axis holds: the data and the prediction, not the error bars,
+            // which a sigma as large as the values would let take the panel
+            let mut values: Vec<f64> = Vec::new();
+            for color in 0..points.colors.len() {
+                let mut of: Vec<_> = points
+                    .of_group(k)
+                    .filter(|q| q.color == color)
+                    .filter(|q| {
+                        let finite = q.time.is_finite();
+                        if !finite {
+                            steady += 1;
+                        }
+                        finite
+                    })
+                    .collect();
+                if of.is_empty() {
+                    continue;
+                }
+                drawn = true;
+                // the order of time, ties in the order of the measurements
+                of.sort_by(|a, b| a.time.total_cmp(&b.time));
+                let hex = points.color(color);
+                let name = &points.colors[color];
+                let (observable, experiment) = match points.by {
+                    Group::Observable => (&points.groups[k], name),
+                    Group::Experiment => (name, &points.groups[k]),
+                };
+                let given = e
+                    .curves
+                    .iter()
+                    .flatten()
+                    .find(|c| &c.observable == observable && curve_experiment(c) == experiment);
+                values.extend(
+                    of.iter()
+                        .flat_map(|q| [shown(q.measured), shown(q.simulated)]),
+                );
+                if let Some(c) = given {
+                    values.extend(c.values.iter().map(|v| shown(*v)));
+                }
+                let mut fit = match given {
+                    Some(c) => curve(
+                        format!("fit_{k}_{color}"),
+                        c.time.clone(),
+                        c.values.iter().map(|v| shown(*v)).collect(),
+                        line_style(&hex, LineType::Solid, 2.0),
+                    ),
+                    None => {
+                        let mut style = line_style(&hex, LineType::Solid, 2.0);
+                        style.marker.kind = MarkerType::Circle;
+                        style.marker.size = 6.0;
+                        style.marker.fill = Some("none".to_owned());
+                        style.marker.edge = Some(hex.clone());
+                        style.marker.edge_width = 1.5;
+                        curve(
+                            format!("fit_{k}_{color}"),
+                            of.iter().map(|q| q.time).collect(),
+                            of.iter().map(|q| shown(q.simulated)).collect(),
+                            style,
+                        )
+                    }
+                };
+                fit.style.opacity = 0.9;
+                // a single colour (one experiment) is the data in black and the best fit in
+                // colour, several are the data and the best fit of every colour in its colour
+                let single = points.colors.len() == 1;
+                fit = if single {
+                    labelled(fit, "best fit", "fit")
+                } else {
+                    labelled(fit, name, &points.color_group(color))
+                };
+                let mut data = curve(
+                    format!("data_{k}_{color}"),
+                    of.iter().map(|q| q.time).collect(),
+                    of.iter().map(|q| shown(q.measured)).collect(),
+                    edged_marker_style(
+                        if single { BLACK } else { &hex },
+                        MarkerType::Square,
+                        7.0,
+                        1.0,
+                    ),
+                );
+                if points.weighted
+                    && let ElementKind::Curve {
+                        yerr, error_width, ..
+                    } = &mut data.kind
+                {
+                    *yerr = Some(Errors::Symmetric(of.iter().map(|q| q.sigma).collect()));
+                    *error_width = Some(1.0);
+                }
+                if single {
+                    data = labelled(data, "data", "data");
+                } else {
+                    data.legend = Some(points.color_group(color));
+                }
+                p.elements.push(fit);
+                p.elements.push(data);
+            }
+            // an error bar longer than the span of the values of the panel would cross it from
+            // edge to edge and say nothing of a single point: such error bars are left out
+            let span = extent(&values).map_or(0.0, |(lo, hi)| hi - lo);
+            let widest_sigma = points
+                .of_group(k)
+                .map(|q| q.sigma)
+                .filter(|s| s.is_finite())
+                .fold(0.0, f64::max);
+            if widest_sigma > span {
+                for el in &mut p.elements {
+                    if let ElementKind::Curve {
+                        yerr, error_width, ..
+                    } = &mut el.kind
+                    {
+                        *yerr = None;
+                        *error_width = None;
+                    }
+                }
+            }
+            if let Some((lo, hi)) = extent(&values) {
+                let (lo, hi) = if e.log {
+                    (lo / 1.5, hi * 1.5)
+                } else {
+                    padded(lo, hi, 0.08)
+                };
+                p.y.min = Some(lo);
+                p.y.max = Some(hi);
+            }
+            if !drawn {
+                let message = if steady > 0 {
+                    "only steady-state measurements"
+                } else {
+                    "no measurements"
+                };
+                empty(&mut p, &format!("note_{k}"), message);
+            }
+            p
+        },
+        ("Time", "Value"),
+    );
+    Ok(f)
+}
+
+/// The experiment of a curve as the points name it: none (absent or empty) is
+/// [`NO_EXPERIMENT`], as for a measurement.
+fn curve_experiment(c: &crate::input::Curve) -> &str {
+    c.experiment
+        .as_deref()
+        .filter(|x| !x.is_empty())
+        .unwrap_or(NO_EXPERIMENT)
+}

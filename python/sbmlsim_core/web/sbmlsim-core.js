@@ -27,6 +27,7 @@ var sbmlsimCore = (() => {
     ChaosError: () => ChaosError,
     CompileError: () => CompileError,
     ENGINE: () => ENGINE,
+    FIT_PLOTS: () => FIT_PLOTS,
     FigureHandle: () => FigureHandle,
     PetabError: () => PetabError,
     Plot: () => Plot,
@@ -41,6 +42,7 @@ var sbmlsimCore = (() => {
     boxStats: () => boxStats,
     createChaos: () => createChaos,
     createCompiler: () => createCompiler,
+    createFitPlots: () => createFitPlots,
     createInlineEndpoint: () => createInlineEndpoint,
     createPool: () => createPool,
     createRuntime: () => createRuntime,
@@ -3677,6 +3679,7 @@ var sbmlsimCore = (() => {
     "geometry",
     "pick",
     "colors",
+    "fitplot",
     "prepare",
     "render_prepared",
     "geometry_prepared",
@@ -3797,6 +3800,15 @@ var sbmlsimCore = (() => {
     const text2 = typeof spec === "string" ? spec : JSON.stringify(spec);
     if (typeof text2 !== "string") throw new TypeError("the spec is not JSON");
     return text2;
+  }
+  function plainValue(_key, value) {
+    if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return Array.from(value, plainNumber);
+    return typeof value === "number" ? plainNumber(value) : value;
+  }
+  function plainNumber(value) {
+    if (typeof value !== "number" || Number.isFinite(value)) return value;
+    if (Number.isNaN(value)) return null;
+    return value > 0 ? "Infinity" : "-Infinity";
   }
   var Plot = class {
     #exports;
@@ -3967,6 +3979,22 @@ var sbmlsimCore = (() => {
       return JSON.parse(this.#call(request, (p, n, out) => this.#exports.colors(p, n, out)));
     }
     /**
+     * The `figure/1` spec of a plot of a fit, built by `sbmlsim-fitplots` in the module: the spec
+     * the python package builds (`sbmlsim_core.fitplots`), which `render` draws. The input is the
+     * one of the plot (see `docs/fitplots.md`); typed arrays and numbers which are not finite are
+     * read as such, a `NaN` as no value.
+     *
+     * @param {string} name the plot, a key of `FIT_PLOTS` (`"waterfall"`, `"goodness_of_fit"`, ...)
+     * @param {object} input the input of the plot
+     * @returns {object} the spec
+     * @throws {PlotError} with what is wrong for a plot which is not known or an input which is
+     *   refused
+     */
+    fitPlot(name, input) {
+      const request = JSON.stringify({ plot: name, input }, plainValue);
+      return JSON.parse(this.#call(request, (p, n, out) => this.#exports.fitplot(p, n, out)));
+    }
+    /**
      * Parses a spec and plans its layout once, for the many answers of a pointer moving over it.
      *
      * @param {object|string} spec a `figure/1` spec
@@ -4005,6 +4033,27 @@ var sbmlsimCore = (() => {
     } catch {
     }
   });
+  var FIT_PLOTS = Object.freeze({
+    waterfall: "waterfall",
+    traces: "traces",
+    goodness_of_fit: "goodnessOfFit",
+    bland_altman: "blandAltman",
+    residual_boxplot: "residualBoxplot",
+    cost_bar: "costBar",
+    parameters: "parameters",
+    observables: "observables",
+    profiles: "profiles",
+    correlation: "correlation",
+    sensitivity: "sensitivity"
+  });
+  function createFitPlots({ plot } = {}) {
+    if (!(plot instanceof Plot)) throw new TypeError("createFitPlots needs the Plot of loadPlot");
+    return Object.freeze(
+      Object.fromEntries(
+        Object.entries(FIT_PLOTS).map(([name, method]) => [method, (input) => plot.fitPlot(name, input)])
+      )
+    );
+  }
   var PreparedFigure = class {
     #plot;
     #handle;

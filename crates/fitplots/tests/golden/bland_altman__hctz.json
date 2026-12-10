@@ -1,0 +1,857 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 3,
+    "hspace": 0.3,
+    "rows": 2,
+    "wspace": 0.3
+  },
+  "height": 690.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "legends": [
+    {
+      "frame": false,
+      "groups": [
+        "Beermann1976_training__sim0",
+        "Beermann1976_training__sim1",
+        "line:identity",
+        "line:bias",
+        "line:limits"
+      ],
+      "position": "right",
+      "title": "experiment"
+    }
+  ],
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "from": [
+            -0.0002724049698300377,
+            -0.0002724049698300377
+          ],
+          "id": "band_0",
+          "kind": "area",
+          "style": {
+            "color": "#000000",
+            "fill": {
+              "color": "#000000",
+              "opacity": 0.12
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "to": [
+            0.00012796425770373606,
+            0.00012796425770373606
+          ],
+          "x": [
+            -5.777628485052066e-6,
+            0.00007799798454820289
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "identity_0",
+          "kind": "rule",
+          "label": "no difference",
+          "legend": "line:identity",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 0.0
+        },
+        {
+          "axis": "y",
+          "id": "bias_0",
+          "kind": "rule",
+          "label": "bias",
+          "legend": "line:bias",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashdot",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -0.00007222035606315082
+        },
+        {
+          "axis": "y",
+          "id": "limit_0_0",
+          "kind": "rule",
+          "label": "limits of agreement",
+          "legend": "line:limits",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -0.0002724049698300377
+        },
+        {
+          "axis": "y",
+          "id": "limit_0_1",
+          "kind": "rule",
+          "label": "limits of agreement",
+          "legend": "line:limits",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 0.00012796425770373606
+        },
+        {
+          "axis": "y",
+          "id": "points_0_0",
+          "kind": "curve",
+          "label": "Beermann1976_training__sim0",
+          "legend": "Beermann1976_training__sim0",
+          "style": {
+            "color": "#1f77b4",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 1.0,
+              "size": 9.0,
+              "type": "circle"
+            },
+            "opacity": 0.7
+          },
+          "x": [
+            0.0,
+            0.00007222035606315082
+          ],
+          "y": [
+            0.0,
+            -0.00014444071212630163
+          ]
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "box": {
+            "edge": "#999999",
+            "fill": "#ffffff",
+            "opacity": 0.9
+          },
+          "id": "metrics_0",
+          "kind": "text",
+          "loc": "upper_right",
+          "size": 11.0,
+          "style": {
+            "color": "#000000",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "bias -7.22e-05\nLoA -0.000272 to 0.000128\nn = 2"
+        }
+      ],
+      "id": "panel_0",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "fm_hctz_iv1_5_feces",
+      "x": {
+        "grid": true,
+        "label": "Mean (f(x) + y) / 2",
+        "label_visible": false,
+        "max": 0.00007799798454820289,
+        "min": -5.777628485052066e-6,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Difference f(x) - y",
+        "label_visible": true,
+        "max": 0.0002993222870881912,
+        "min": -0.0003044345080327396,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 1,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "from": [
+            -0.0022172497544305394,
+            -0.0022172497544305394
+          ],
+          "id": "band_1",
+          "kind": "area",
+          "style": {
+            "color": "#000000",
+            "fill": {
+              "color": "#000000",
+              "opacity": 0.12
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "to": [
+            0.0010415695394490145,
+            0.0010415695394490145
+          ],
+          "x": [
+            -0.00004702720859926101,
+            0.0006348673160900235
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "identity_1",
+          "kind": "rule",
+          "label": "no difference",
+          "legend": "line:identity",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 0.0
+        },
+        {
+          "axis": "y",
+          "id": "bias_1",
+          "kind": "rule",
+          "label": "bias",
+          "legend": "line:bias",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashdot",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -0.0005878401074907626
+        },
+        {
+          "axis": "y",
+          "id": "limit_1_0",
+          "kind": "rule",
+          "label": "limits of agreement",
+          "legend": "line:limits",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -0.0022172497544305394
+        },
+        {
+          "axis": "y",
+          "id": "limit_1_1",
+          "kind": "rule",
+          "label": "limits of agreement",
+          "legend": "line:limits",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 0.0010415695394490145
+        },
+        {
+          "axis": "y",
+          "id": "points_1_1",
+          "kind": "curve",
+          "label": "Beermann1976_training__sim1",
+          "legend": "Beermann1976_training__sim1",
+          "style": {
+            "color": "#ff7f0e",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 1.0,
+              "size": 9.0,
+              "type": "circle"
+            },
+            "opacity": 0.7
+          },
+          "x": [
+            0.0,
+            0.0005878401074907626
+          ],
+          "y": [
+            0.0,
+            -0.0011756802149815251
+          ]
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "box": {
+            "edge": "#999999",
+            "fill": "#ffffff",
+            "opacity": 0.9
+          },
+          "id": "metrics_1",
+          "kind": "text",
+          "loc": "upper_right",
+          "size": 11.0,
+          "style": {
+            "color": "#000000",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "bias -0.000588\nLoA -0.00222 to 0.00104\nn = 2"
+        }
+      ],
+      "id": "panel_1",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "fm_hctz_iv35_4_feces",
+      "x": {
+        "grid": true,
+        "label": "Mean (f(x) + y) / 2",
+        "label_visible": true,
+        "max": 0.0006348673160900235,
+        "min": -0.00004702720859926101,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Difference f(x) - y",
+        "label_visible": false,
+        "max": 0.0024363441972294637,
+        "min": -0.0024779552979409037,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 2,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "from": [
+            -0.0009128725165505738,
+            -0.0009128725165505738
+          ],
+          "id": "band_2",
+          "kind": "area",
+          "style": {
+            "color": "#000000",
+            "fill": {
+              "color": "#000000",
+              "opacity": 0.12
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "to": [
+            0.0007670460155988326,
+            0.0007670460155988326
+          ],
+          "x": [
+            -0.0002547030712798119,
+            0.0034384914622774604
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "identity_2",
+          "kind": "rule",
+          "label": "no difference",
+          "legend": "line:identity",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 0.0
+        },
+        {
+          "axis": "y",
+          "id": "bias_2",
+          "kind": "rule",
+          "label": "bias",
+          "legend": "line:bias",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashdot",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -0.00007291325047587063
+        },
+        {
+          "axis": "y",
+          "id": "limit_2_0",
+          "kind": "rule",
+          "label": "limits of agreement",
+          "legend": "line:limits",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -0.0009128725165505738
+        },
+        {
+          "axis": "y",
+          "id": "limit_2_1",
+          "kind": "rule",
+          "label": "limits of agreement",
+          "legend": "line:limits",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 0.0007670460155988326
+        },
+        {
+          "axis": "y",
+          "id": "points_2_0",
+          "kind": "curve",
+          "label": "Beermann1976_training__sim0",
+          "legend": "Beermann1976_training__sim0",
+          "style": {
+            "color": "#1f77b4",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 1.0,
+              "size": 9.0,
+              "type": "circle"
+            },
+            "opacity": 0.7
+          },
+          "x": [
+            0.0,
+            0.002222461484716157,
+            0.0031837883909976487
+          ],
+          "y": [
+            0.0,
+            -0.0005332429694323145,
+            0.00031450321800470266
+          ]
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "box": {
+            "edge": "#999999",
+            "fill": "#ffffff",
+            "opacity": 0.9
+          },
+          "id": "metrics_2",
+          "kind": "text",
+          "loc": "upper_right",
+          "size": 11.0,
+          "style": {
+            "color": "#000000",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "bias -7.29e-05\nLoA -0.000913 to 0.000767\nn = 3"
+        }
+      ],
+      "id": "panel_2",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "fm_hctz_iv1_5_urine",
+      "x": {
+        "grid": true,
+        "label": "Mean (f(x) + y) / 2",
+        "label_visible": true,
+        "max": 0.0034384914622774604,
+        "min": -0.0002547030712798119,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Difference f(x) - y",
+        "label_visible": false,
+        "max": 0.0014860511473587788,
+        "min": -0.0010472659991225264,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "from": [
+            -0.022588722614162237,
+            -0.022588722614162237
+          ],
+          "id": "band_3",
+          "kind": "area",
+          "style": {
+            "color": "#000000",
+            "fill": {
+              "color": "#000000",
+              "opacity": 0.12
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "to": [
+            0.021747150763305665,
+            0.021747150763305665
+          ],
+          "x": [
+            -0.009094421283170978,
+            0.1227746873228082
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "identity_3",
+          "kind": "rule",
+          "label": "no difference",
+          "legend": "line:identity",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 0.0
+        },
+        {
+          "axis": "y",
+          "id": "bias_3",
+          "kind": "rule",
+          "label": "bias",
+          "legend": "line:bias",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashdot",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -0.000420785925428286
+        },
+        {
+          "axis": "y",
+          "id": "limit_3_0",
+          "kind": "rule",
+          "label": "limits of agreement",
+          "legend": "line:limits",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -0.022588722614162237
+        },
+        {
+          "axis": "y",
+          "id": "limit_3_1",
+          "kind": "rule",
+          "label": "limits of agreement",
+          "legend": "line:limits",
+          "orientation": "horizontal",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.2
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 0.021747150763305665
+        },
+        {
+          "axis": "y",
+          "id": "points_3_1",
+          "kind": "curve",
+          "label": "Beermann1976_training__sim1",
+          "legend": "Beermann1976_training__sim1",
+          "style": {
+            "color": "#ff7f0e",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 1.0,
+              "size": 9.0,
+              "type": "circle"
+            },
+            "opacity": 0.7
+          },
+          "x": [
+            0.0,
+            0.07672813977158213,
+            0.11336876603963722,
+            0.11368026603963723
+          ],
+          "y": [
+            0.0,
+            -0.016547079543164256,
+            0.007120467920725557,
+            0.007743467920725555
+          ]
+        },
+        {
+          "anchor": "start",
+          "axis": "y",
+          "box": {
+            "edge": "#999999",
+            "fill": "#ffffff",
+            "opacity": 0.9
+          },
+          "id": "metrics_3",
+          "kind": "text",
+          "loc": "upper_right",
+          "size": 11.0,
+          "style": {
+            "color": "#000000",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "bias -0.000421\nLoA -0.0226 to 0.0217\nn = 4"
+        }
+      ],
+      "id": "panel_3",
+      "legend": true,
+      "row": 1,
+      "row_span": 1,
+      "title": "fm_hctz_iv35_4_urine",
+      "x": {
+        "grid": true,
+        "label": "Mean (f(x) + y) / 2",
+        "label_visible": true,
+        "max": 0.1227746873228082,
+        "min": -0.009094421283170978,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Difference f(x) - y",
+        "label_visible": true,
+        "max": 0.04072290456886193,
+        "min": -0.02613559248435967,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    }
+  ],
+  "title": "Bland-Altman",
+  "width": 990.0
+}

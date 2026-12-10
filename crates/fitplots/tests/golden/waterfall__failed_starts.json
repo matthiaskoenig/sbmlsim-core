@@ -1,0 +1,152 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 1,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.3
+  },
+  "height": 400.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "id": "objectives",
+          "kind": "curve",
+          "style": {
+            "color": "#808080",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            1.0,
+            2.0,
+            3.0
+          ],
+          "y": [
+            1.0,
+            17.510565100000008,
+            21.58787369999999
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "converged",
+          "kind": "curve",
+          "label": "converged (3)",
+          "legend": "converged",
+          "style": {
+            "color": "#2ca02c",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 1.0,
+              "size": 8.0,
+              "type": "circle"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            1.0,
+            2.0,
+            3.0
+          ],
+          "y": [
+            1.0,
+            17.510565100000008,
+            21.58787369999999
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "failed",
+          "kind": "curve",
+          "label": "failed (2)",
+          "legend": "failed",
+          "style": {
+            "color": "#d62728",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 2.0,
+              "size": 9.0,
+              "type": "x"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            4.0,
+            5.0
+          ],
+          "y": [
+            64.76362109999997,
+            64.76362109999997
+          ]
+        }
+      ],
+      "id": "waterfall",
+      "legend": true,
+      "legend_loc": "upper_left",
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "grid": true,
+        "label": "Index (ordered start)",
+        "label_visible": true,
+        "max": 5.5,
+        "min": 0.5,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks": [
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0
+        ],
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Objective - best objective + 1",
+        "label_visible": true,
+        "max": 129.52724219999993,
+        "min": 0.5,
+        "reverse": false,
+        "scale": "log",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    }
+  ],
+  "title": "Waterfall",
+  "width": 400.0
+}

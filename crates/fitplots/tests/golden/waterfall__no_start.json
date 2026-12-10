@@ -1,0 +1,78 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 1,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.3
+  },
+  "height": 400.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "anchor": "middle",
+          "axis": "y",
+          "baseline": "center",
+          "coordinates": "axes",
+          "id": "note",
+          "kind": "text",
+          "style": {
+            "color": "#696969",
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": "no starts",
+          "x": 0.5,
+          "y": 0.5
+        }
+      ],
+      "id": "waterfall",
+      "legend": false,
+      "legend_loc": "upper_left",
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "grid": false,
+        "label": "Index (ordered start)",
+        "label_visible": true,
+        "max": 1.5,
+        "min": 0.5,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      },
+      "y": {
+        "grid": false,
+        "label": "Objective - best objective + 1",
+        "label_visible": true,
+        "max": 3.0,
+        "min": 0.5,
+        "reverse": false,
+        "scale": "log",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    }
+  ],
+  "title": "Waterfall",
+  "width": 400.0
+}
