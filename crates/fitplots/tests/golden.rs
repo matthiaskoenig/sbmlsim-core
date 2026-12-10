@@ -104,3 +104,30 @@ fn every_golden_spec_has_an_input() {
         );
     }
 }
+
+/// The figures of the page `docs/fitplots.md` are the SVG of the case `boehm` of every plot,
+/// so the page shows what the builders draw.
+#[test]
+fn the_figures_of_the_docs_are_those_of_the_builders() {
+    let bless = std::env::var_os("FITPLOTS_BLESS").is_some();
+    let images = root().join("../../../docs/images/fitplots");
+    let mut failures = Vec::new();
+    for plot in sbmlsim_fitplots::PLOTS {
+        let input = fs::read_to_string(root().join("inputs").join(format!("{plot}__boehm.json")))
+            .unwrap_or_else(|e| panic!("{plot}__boehm.json: {e}"));
+        let figure = sbmlsim_fitplots::figure(plot, &input).expect("a figure");
+        let svg = sbmlsim_plot::render_svg(&figure);
+        let path = images.join(format!("{plot}.svg"));
+        if bless {
+            fs::create_dir_all(&images).expect("docs/images/fitplots");
+            fs::write(&path, &svg).expect("the figure is written");
+        } else if fs::read_to_string(&path).ok().as_deref() != Some(svg.as_str()) {
+            failures.push(format!("{} differs", path.display()));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{}\n(FITPLOTS_BLESS=1 writes them anew)",
+        failures.join("\n")
+    );
+}

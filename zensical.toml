@@ -39,6 +39,7 @@ nav = [
   { "Figures and charts" = [
     { "Figures" = "plot.md" },
     { "Charts" = "chart.md" },
+    { "Fit plots" = "fitplots.md" },
   ] },
   { "Language bindings" = [
     { "Python" = "python.md" },
