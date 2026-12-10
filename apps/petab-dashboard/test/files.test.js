@@ -4,7 +4,7 @@
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
-import { UploadError, problemFiles, unzip } from "../src/core/files.js";
+import { UploadError, problemFiles, readUpload, unzip } from "../src/core/files.js";
 
 const entry = (path, text) => ({ path, data: text });
 
@@ -54,5 +54,19 @@ describe("unzip", () => {
 
   it("refuses bytes which are no zip", () => {
     expect(() => unzip(strToU8("no zip"))).toThrow(UploadError);
+  });
+});
+
+describe("readUpload", () => {
+  it("reads chosen files, dropped files with their paths and zips, and leaves out the rest", async () => {
+    const zip = zipSync({ "inner/problem.yaml": strToU8("format_version: 2.0.0\n") });
+    const entries = await readUpload([
+      new File(["a\tb\n"], "measurements.tsv"),
+      { file: new File(["<sbml/>"], "model.xml"), path: "folder/model.xml" },
+      new File([zip], "problem.zip"),
+      new File(["x"], "notes.txt"),
+    ]);
+    expect(entries.map(({ path }) => path)).toEqual(["measurements.tsv", "folder/model.xml", "inner/problem.yaml"]);
+    expect(entries[0].data).toBe("a\tb\n");
   });
 });

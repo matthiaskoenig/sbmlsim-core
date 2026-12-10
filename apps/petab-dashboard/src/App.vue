@@ -1,0 +1,350 @@
+<script setup>
+// The shell of the dashboard: the header with the open problem, the tabs of its views, the
+// error of the last action, and the views.
+import { computed, onBeforeUnmount, onMounted, provide, ref } from "vue";
+
+import FitView from "./components/FitView.vue";
+import Icon from "./components/Icon.vue";
+import ProblemView from "./components/ProblemView.vue";
+import ResultsView from "./components/ResultsView.vue";
+import TablesView from "./components/TablesView.vue";
+import { Engine } from "./engine.js";
+import { createStore, VIEWS } from "./store.js";
+
+const store = createStore({ engine: new Engine(), cores: navigator.hardwareConcurrency || 4 });
+provide("store", store);
+const { state } = store;
+
+const embedded = window.self !== window.top;
+const fullscreen = ref(false);
+
+const enabled = computed(() => ({
+  problem: true,
+  tables: Boolean(state.problem),
+  fit: Boolean(state.problem),
+  results: Boolean(state.result),
+}));
+
+const chips = computed(() => {
+  const summary = state.problem?.summary;
+  if (!summary) return [];
+  return [
+    [summary.models.length, summary.models.length === 1 ? "model" : "models"],
+    [summary.measurements, "measurements"],
+    [summary.simulations, summary.simulations === 1 ? "simulation" : "simulations"],
+    [summary.parameters.length, "estimated"],
+  ];
+});
+
+function show(view) {
+  if (enabled.value[view]) state.view = view;
+}
+
+function onKey(event, k) {
+  const keys = VIEWS.filter(({ key }) => enabled.value[key]).map(({ key }) => key);
+  const at = keys.indexOf(VIEWS[k].key);
+  if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+  const next = keys[(at + (event.key === "ArrowRight" ? 1 : keys.length - 1)) % keys.length];
+  show(next);
+  document.getElementById(`tab-${next}`)?.focus();
+}
+
+async function toggleFullscreen() {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else await document.documentElement.requestFullscreen?.();
+}
+
+const onFullscreen = () => (fullscreen.value = Boolean(document.fullscreenElement));
+onMounted(() => document.addEventListener("fullscreenchange", onFullscreen));
+onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscreen));
+</script>
+
+<template>
+  <div class="shell" :class="{ embedded }">
+    <header class="top">
+      <div class="brand">
+        <span class="logo" aria-hidden="true"><Icon name="chart" /></span>
+        <div class="brand-text">
+          <span class="brand-name">PEtab dashboard</span>
+          <span class="brand-sub">sbmlsim-core in the browser</span>
+        </div>
+      </div>
+      <div v-if="state.problem" class="current" :title="state.problem.title">
+        <span class="current-title">{{ state.problem.title }}</span>
+        <span class="chips">
+          <span v-for="[value, label] in chips" :key="label" class="chip"><b>{{ value }}</b> {{ label }}</span>
+        </span>
+      </div>
+      <div class="top-actions">
+        <a v-if="embedded" class="button quiet small" href="./" target="_blank" rel="noopener" title="Open in a new tab">
+          <Icon name="external" /><span class="hide-narrow">New tab</span>
+        </a>
+        <button v-if="embedded" class="button quiet small" type="button" :title="fullscreen ? 'Leave full screen' : 'Full screen'"
+          @click="toggleFullscreen">
+          <Icon :name="fullscreen ? 'collapse' : 'expand'" /><span class="hide-narrow">{{ fullscreen ? "Exit" : "Full screen" }}</span>
+        </button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button v-for="(view, k) in VIEWS" :id="`tab-${view.key}`" :key="view.key" class="tab" type="button" role="tab"
+        :aria-selected="state.view === view.key" :tabindex="state.view === view.key ? 0 : -1"
+        :disabled="!enabled[view.key]" @click="show(view.key)" @keydown="onKey($event, k)">
+        {{ view.label }}
+        <span v-if="view.key === 'fit' && state.busy === 'fitting'" class="spinner tab-spinner" aria-label="running"></span>
+        <span v-else-if="view.key === 'results' && state.result" class="tab-dot" aria-hidden="true"></span>
+      </button>
+    </nav>
+
+    <main class="main" role="tabpanel" :aria-labelledby="`tab-${state.view}`">
+      <div v-if="state.error" class="alert" role="alert">
+        <Icon name="alert" />
+        <div>
+          <p class="alert-title">{{ state.error.title }}</p>
+          <p class="alert-message">{{ state.error.message }}</p>
+        </div>
+        <button class="button quiet small" type="button" aria-label="Dismiss" @click="store.dismissError()">
+          <Icon name="close" />
+        </button>
+      </div>
+      <ProblemView v-if="state.view === 'problem'" />
+      <TablesView v-else-if="state.view === 'tables' && state.problem" :key="state.problem.title + state.problem.yaml" />
+      <FitView v-else-if="state.view === 'fit' && state.problem" />
+      <ResultsView v-else-if="state.view === 'results' && state.result" />
+    </main>
+  </div>
+</template>
+
+<style scoped>
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 0.7rem 1.5rem;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+:root[data-theme="dark"] .top {
+  background: var(--surface-strong);
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: none;
+}
+
+.logo {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.logo .icon {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+.brand-text {
+  display: grid;
+  line-height: 1.2;
+}
+
+.brand-name {
+  font-weight: 650;
+  font-size: 1rem;
+}
+
+.brand-sub {
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+
+.current {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding-left: 1.25rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+:root[data-theme="dark"] .current {
+  border-left-color: var(--border);
+}
+
+.current-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 4rem;
+}
+
+.chips {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.chip {
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .chip {
+  background: var(--accent-soft);
+}
+
+.chip b {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.top-actions {
+  display: flex;
+  gap: 0.25rem;
+  margin-left: auto;
+  flex: none;
+}
+
+.top .button.quiet {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.top .button.quiet:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 0.25rem;
+  padding: 0 1.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.7rem 0.9rem;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab::after {
+  content: "";
+  position: absolute;
+  left: 0.6rem;
+  right: 0.6rem;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: transparent;
+}
+
+.tab:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.tab[aria-selected="true"] {
+  color: var(--accent);
+}
+
+.tab[aria-selected="true"]::after {
+  background: var(--accent);
+}
+
+.tab:disabled {
+  color: var(--faint);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.tab-spinner {
+  width: 0.8rem;
+  height: 0.8rem;
+}
+
+.tab-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.main {
+  display: grid;
+  gap: 1.25rem;
+  align-content: start;
+  width: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 1.25rem 1.5rem 2.5rem;
+  flex: 1;
+}
+
+@media (max-width: 760px) {
+  .top {
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    padding: 0.6rem 1rem;
+  }
+
+  .current {
+    order: 3;
+    flex-basis: 100%;
+    padding-left: 0;
+    border-left: 0;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .chips {
+    flex-wrap: wrap;
+  }
+
+  .tabs {
+    padding: 0 0.5rem;
+  }
+
+  .main {
+    padding: 1rem 0.75rem 2rem;
+  }
+
+  .hide-narrow,
+  .brand-sub {
+    display: none;
+  }
+}
+</style>

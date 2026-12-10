@@ -182,7 +182,8 @@ export function createStore({ engine, cores = 4 }) {
       // the traces of the runs, exact where a step was not posted
       result.runs.forEach((run, k) => {
         state.fit.traces[k] = [...run.trace];
-        state.fit.done[k] = true;
+        // a run which a cancel or the time limit stopped did not finish
+        state.fit.done[k] = run.status !== "UserRequested";
       });
       state.fit.best = result.best.index;
       state.fit.seconds = result.seconds;

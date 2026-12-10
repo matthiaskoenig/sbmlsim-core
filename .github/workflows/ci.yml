@@ -246,6 +246,16 @@ jobs:
         run: |
           target/release/sbmlsim-core runtime -o js/runtime
           cd js && npm pack --dry-run
+      - name: The PEtab dashboard (its tests against the runtime of this build, and its build)
+        working-directory: apps/petab-dashboard
+        env:
+          # the tests of the engine and of plot.wasm fail without the runtime instead of skipping
+          PETAB_DASHBOARD_REQUIRE_RUNTIME: "1"
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/assets.mjs --cli "$GITHUB_WORKSPACE/target/release/sbmlsim-core"
+          npm test
+          npm run build
   testsuite-parity:
     # the whole SBML Test Suite against the baseline (testdata/testsuite_baseline.json), with the
     # repeat checks, in the three modes of the Jacobian and the optimizer: a case which passes or

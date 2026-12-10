@@ -238,6 +238,19 @@ h2.section {
   color: var(--warn);
 }
 
+.alert > .icon {
+  margin-top: 0.2rem;
+  color: var(--danger);
+}
+
+.alert.warn > .icon {
+  color: var(--warn);
+}
+
+.alert-message::first-letter {
+  text-transform: uppercase;
+}
+
 .alert-message {
   margin: 0;
   overflow-wrap: anywhere;

@@ -22,8 +22,16 @@ const ROOT = path.resolve(APP, "..", "..");
 const OUT = path.join(APP, "public", "runtime");
 const INLINE = path.join(ROOT, "python", "sbmlsim_core", "web", "sbmlsim-core.js");
 
-/** The files of `sbmlsim-core runtime -o` the dashboard serves. */
-const RUNTIME = ["engine.wasm", "mathlib.wasm", "compiler.wasm", "plot.wasm", "THIRD_PARTY.md"];
+/** The files of `sbmlsim-core runtime -o` the dashboard serves, by their names there and here: the
+ * notices as text, which the site of the docs would render as a page of its own. */
+const RUNTIME = {
+  "engine.wasm": "engine.wasm",
+  "mathlib.wasm": "mathlib.wasm",
+  "compiler.wasm": "compiler.wasm",
+  "plot.wasm": "plot.wasm",
+  "THIRD_PARTY.md": "THIRD_PARTY.txt",
+};
+const SERVED = Object.values(RUNTIME);
 /** The name of the inline build in the runtime of the dashboard. */
 const HOST = "sbmlsim-core.js";
 /** The digests of the files, which `--check` compares. */
@@ -56,10 +64,10 @@ function cli() {
 }
 
 function check() {
-  const missing = [...RUNTIME, HOST, DIGESTS].filter((name) => !existsSync(path.join(OUT, name)));
+  const missing = [...SERVED, HOST, DIGESTS].filter((name) => !existsSync(path.join(OUT, name)));
   if (missing.length > 0) fail(`public/runtime has no ${missing.join(", ")}: run 'npm run assets'`);
   const recorded = JSON.parse(readFileSync(path.join(OUT, DIGESTS), "utf8"));
-  for (const name of [...RUNTIME, HOST]) {
+  for (const name of [...SERVED, HOST]) {
     if (recorded[name] !== digest(path.join(OUT, name))) fail(`public/runtime/${name} was changed: run 'npm run assets'`);
   }
   if (recorded[HOST] !== digest(INLINE)) {
@@ -76,19 +84,21 @@ function write() {
     execFileSync(cli(), ["runtime", "-o", temporary], { stdio: ["ignore", "ignore", "inherit"] });
     runtime = temporary;
   }
+  if (path.resolve(runtime) === OUT) fail("the runtime to copy is public/runtime itself");
   try {
-    mkdirSync(OUT, { recursive: true });
     const digests = {};
-    for (const name of RUNTIME) {
+    rmSync(OUT, { recursive: true, force: true });
+    mkdirSync(OUT, { recursive: true });
+    for (const [name, served] of Object.entries(RUNTIME)) {
       const source = path.join(runtime, name);
       if (!existsSync(source)) fail(`${runtime} has no ${name}`);
-      copyFileSync(source, path.join(OUT, name));
-      digests[name] = digest(source);
+      copyFileSync(source, path.join(OUT, served));
+      digests[served] = digest(source);
     }
     copyFileSync(INLINE, path.join(OUT, HOST));
     digests[HOST] = digest(INLINE);
     writeFileSync(path.join(OUT, DIGESTS), `${JSON.stringify(digests, null, 2)}\n`);
-    console.log(`assets: wrote ${[...RUNTIME, HOST].join(", ")} to public/runtime`);
+    console.log(`assets: wrote ${[...SERVED, HOST].join(", ")} to public/runtime`);
   } finally {
     if (temporary) rmSync(temporary, { recursive: true, force: true });
   }

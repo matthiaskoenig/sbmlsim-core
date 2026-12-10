@@ -100,13 +100,15 @@ export function unzip(bytes) {
  * The entries of the files a reader chose or dropped: a zip is unpacked, a file of a folder
  * keeps its path in the folder.
  *
- * @param {Iterable<File>} chosen the files
+ * @param {Iterable<File|{file: File, path: string}>} chosen the files, a dropped one with its
+ *   path in the dropped folder
  * @returns {Promise<{path: string, data: string|Uint8Array}[]>} the entries
  */
 export async function readUpload(chosen) {
   const entries = [];
-  for (const file of chosen) {
-    const path = file.webkitRelativePath || file.relativePath || file.name;
+  for (const item of chosen) {
+    const file = item.file ?? item;
+    const path = item.path || file.webkitRelativePath || file.name;
     if (/\.zip$/i.test(file.name)) {
       entries.push(...unzip(new Uint8Array(await file.arrayBuffer())));
     } else if (PETAB_FILE.test(file.name)) {

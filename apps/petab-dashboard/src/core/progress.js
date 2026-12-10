@@ -20,6 +20,13 @@ function iterationTicks(last) {
   return ticks;
 }
 
+/** The decades of positive values, so a log axis shows the costs of the starts and of the optimum. */
+function decades(values) {
+  const low = values.reduce((a, b) => Math.min(a, b), Infinity);
+  const high = values.reduce((a, b) => Math.max(a, b), -Infinity);
+  return Math.max(1, Math.ceil(Math.log10(high / low)) + 1);
+}
+
 /**
  * The figure of the cost against the iteration of every start.
  *
@@ -43,7 +50,7 @@ export function progressSpec(traces, { best, width = 640, height = 300 } = {}) {
       y.push(cost);
     }
     if (x.length === 0) continue;
-    values.push(...y);
+    for (const value of y) values.push(value);
     last = Math.max(last, x.at(-1));
     const stressed = start === best;
     elements.push({
@@ -73,7 +80,9 @@ export function progressSpec(traces, { best, width = 640, height = 300 } = {}) {
         row: 0,
         column: 0,
         x: { label: "iteration", min: 0, max: last, ticks: iterationTicks(last) },
-        y: { label: "cost", scale: log ? "log" : "linear", grid: true },
+        y: log
+          ? { label: "cost", scale: "log", grid: true, max_decades: decades(values) }
+          : { label: "cost", scale: "linear", grid: true },
         legend: Array.from(traces).length <= LEGEND_MOST,
         legend_loc: "upper_right",
         elements,

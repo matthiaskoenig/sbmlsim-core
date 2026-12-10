@@ -29,6 +29,7 @@ nav = [
     { "Fitting" = "fitting.md" },
     { "Fit problems" = "fitproblem.md" },
     { "PEtab" = "petab.md" },
+    { "PEtab in the browser" = "petab_dashboard.md" },
   ] },
   { "Uncertainty quantification" = [
     { "Sensitivity analysis" = "sensitivity.md" },

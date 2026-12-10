@@ -40,6 +40,12 @@ describe("progressSpec", () => {
     expect(long.ticks.every(Number.isInteger)).toBe(true);
   });
 
+  it("shows every decade of the costs on its log axis, the start of 1e14 and the optimum of 1e2", () => {
+    const y = progressSpec([[3e14, 1e9, 138.2]]).plots[0].y;
+    expect(y.max_decades).toBeGreaterThanOrEqual(Math.log10(3e14 / 138.2));
+    expect(progressSpec([[5, 5]]).plots[0].y.max_decades).toBeGreaterThanOrEqual(1);
+  });
+
   it("draws a cost which is not positive on a linear axis", () => {
     expect(progressSpec([[1, 0]]).plots[0].y.scale).toBe("linear");
   });
