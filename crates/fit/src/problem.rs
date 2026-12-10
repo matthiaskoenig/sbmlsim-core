@@ -28,6 +28,25 @@ use crate::reduction::{Column, Reduction};
 /// residual would end the run.
 pub const FAILED_RESIDUAL: f64 = 1e3;
 
+/// The residuals of a point of the search space and whether the integration of a condition
+/// of it failed.
+#[cfg(feature = "native")]
+type PointResiduals = (Vec<f64>, bool);
+
+/// The residuals and the jacobian of a point of the search space out of one batch of the
+/// engine, [`Problem::linearize`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Linearized {
+    /// The residuals of the point, as [`Problem::residuals`].
+    pub residuals: Vec<f64>,
+    /// The jacobian of the residuals, row major (`n_residuals * parameters`), as
+    /// [`Problem::jacobian`].
+    pub jacobian: Vec<f64>,
+    /// Whether the integration of a condition of the point failed, whose rows are then
+    /// [`FAILED_RESIDUAL`] and whose block of the jacobian says nothing.
+    pub failed: bool,
+}
+
 /// The relative step of the finite differences of a jacobian, the `diff_step` of sbmlsim.
 ///
 /// A simulation is exact only to the tolerance of its integrator, so a step below the square
@@ -3791,9 +3810,47 @@ impl Problem {
     #[cfg(feature = "native")]
     pub fn optimizer_jacobian(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
         match self.jacobian {
-            JacobianChoice::DifferenceQuotient => self.jacobian_of_differences(x),
-            _ => self.jacobian_of_sensitivities(x),
+            JacobianChoice::DifferenceQuotient => Ok(self.jacobian_of_differences(x)?.0),
+            _ => Ok(self.jacobian_of_sensitivities(x, false)?.0),
         }
+    }
+
+    /// The residuals and the jacobian of [`Problem::jacobian`] at a point of the search space
+    /// out of **one** batch of the engine, with whether the integration of a condition of the
+    /// point failed ([`Problem::residuals_failed`]).
+    ///
+    /// The jacobian of either kind simulates the point itself: the forward sensitivities
+    /// integrate the states along with their derivatives, and the finite differences run the
+    /// point before the columns of its steps. Its residuals are read off those simulations, so
+    /// a caller which needs both (the value and the gradient of an objective) runs the batch of
+    /// the jacobian alone instead of that batch and one of [`Problem::residuals`]. The
+    /// residuals of the finite differences are the ones of [`Problem::residuals`]; the ones of
+    /// the sensitivities are those of the integration of the sensitivities, which agree with
+    /// [`Problem::residuals`] to the tolerances of the integrator.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::jacobian`].
+    #[cfg(feature = "native")]
+    pub fn linearize(&self, x: &[f64]) -> Result<Linearized, FitError> {
+        if let Some(message) = &self.refused_jacobian {
+            return Err(FitError::Request(message.clone()));
+        }
+        let (jacobian, residuals, failed) = match self.jacobian {
+            JacobianChoice::DifferenceQuotient => self.jacobian_of_differences(x)?,
+            _ => {
+                let (jacobian, residuals) = self.jacobian_of_sensitivities(x, true)?;
+                let (residuals, failed) = residuals.ok_or_else(|| {
+                    FitError::Point("the sensitivities gave no residuals".to_string())
+                })?;
+                (jacobian, residuals, failed)
+            }
+        };
+        Ok(Linearized {
+            residuals,
+            jacobian,
+            failed,
+        })
     }
 
     /// The jacobian out of the forward sensitivities of the conditions: one simulation per
@@ -3807,11 +3864,18 @@ impl Problem {
     /// on the thread which simulated it, as its residuals are, so the sensitivities of a
     /// table never leave it either.
     ///
+    /// With `with_residuals`, the residuals of the point as well, read off the tables of the
+    /// sensitivities ([`Problem::residuals_and_jacobian`]).
+    ///
     /// # Errors
     ///
     /// As [`Problem::residuals`].
     #[cfg(feature = "native")]
-    fn jacobian_of_sensitivities(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
+    fn jacobian_of_sensitivities(
+        &self,
+        x: &[f64],
+        with_residuals: bool,
+    ) -> Result<(Vec<f64>, Option<PointResiduals>), FitError> {
         let k = self.free.len();
         let values = self.values(x);
         let factors: Vec<Option<(usize, f64)>> = self
@@ -3849,10 +3913,11 @@ impl Problem {
                     shot.point
                         .block(&table, &shot.point.links(&factors, shot.values), k)?;
                 // the residuals of the curves before the loss, whose derivative the rows of a
-                // fit of a loss are multiplied by
-                let output = match self.loss {
-                    Some(_) => Some(shot.point.residuals(&table)?),
-                    None => None,
+                // fit of a loss are multiplied by, and the residuals a caller asked for
+                let output = if self.loss.is_some() || with_residuals {
+                    Some(shot.point.residuals(&table)?)
+                } else {
+                    None
                 };
                 Ok((block, output))
             },
@@ -3893,7 +3958,18 @@ impl Problem {
                 }
             }
         }
-        Ok(jacobian)
+        let residuals = if with_residuals {
+            // the outputs of the conditions which failed are `None`, whose rows are
+            // `FAILED_RESIDUAL`, as in `Problem::residuals_failed`
+            let failed = outputs.iter().any(Option::is_none);
+            let residuals = self
+                .evaluated(&[(values.as_slice(), outputs.as_slice())])?
+                .remove(0);
+            Some((residuals, failed))
+        } else {
+            None
+        };
+        Ok((jacobian, residuals))
     }
 
     /// The jacobian by the finite differences of the residuals: the column of a parameter is
@@ -3911,8 +3987,10 @@ impl Problem {
     /// # Errors
     ///
     /// As [`Problem::residuals`].
+    /// Gives the jacobian, the residuals of the point itself, the first evaluation of the
+    /// batch, and whether the integration of a condition of the point failed.
     #[cfg(feature = "native")]
-    fn jacobian_of_differences(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
+    fn jacobian_of_differences(&self, x: &[f64]) -> Result<(Vec<f64>, Vec<f64>, bool), FitError> {
         let (steps, moved) = self.differences(x);
         let mut shots: Vec<Shot<'_>> = Vec::with_capacity(moved.len() * self.points.len());
         for values in &moved {
@@ -3932,8 +4010,10 @@ impl Problem {
             .map(Vec::as_slice)
             .zip(outputs.chunks(self.points.len()))
             .collect();
-        let residuals = self.evaluated(&evaluations)?;
-        Ok(self.difference_quotient(&steps, &residuals))
+        let failed = outputs[..self.points.len()].iter().any(Option::is_none);
+        let mut residuals = self.evaluated(&evaluations)?;
+        let jacobian = self.difference_quotient(&steps, &residuals);
+        Ok((jacobian, residuals.swap_remove(0), failed))
     }
 
     /// The steps of the finite differences of a point of the search space ([`Problem::step`])

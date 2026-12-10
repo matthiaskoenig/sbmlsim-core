@@ -209,3 +209,33 @@ fn a_problem_which_holds_a_parameter_takes_the_sensitivities_of_the_others() {
     let apart = apart(&jacobian, &central(&held, &x));
     assert!(apart < 1e-6, "the jacobian of the held fit is {apart} off");
 }
+
+#[test]
+fn a_linearization_is_the_residuals_and_the_jacobian_of_one_batch() {
+    let mut differences = pair(0.5, 2.0, Scale::Log10);
+    differences.jacobian = JacobianChoice::DifferenceQuotient;
+    for (definition, simulations) in [(sensitive(Scale::Log10), 1), (differences, 3)] {
+        let problem = Problem::new(definition, model(), 2).unwrap();
+        let x = problem.start();
+        let residuals = problem.residuals(&x).unwrap();
+        let jacobian = problem.jacobian(&x).unwrap();
+
+        let before = problem.simulations();
+        let linearized = problem.linearize(&x).unwrap();
+
+        assert_eq!(
+            problem.simulations() - before,
+            simulations,
+            "a linearization of {:?} is not the batch of its jacobian",
+            problem.jacobian_of()
+        );
+        assert!(!linearized.failed);
+        assert_eq!(linearized.jacobian, jacobian);
+        let apart = apart(&linearized.residuals, &residuals);
+        assert!(
+            apart < 1e-6,
+            "the residuals of a linearization of {:?} are {apart} off the residuals",
+            problem.jacobian_of()
+        );
+    }
+}

@@ -154,6 +154,60 @@ def test_a_fit_finds_the_rate_of_the_data() -> None:
     assert cost == pytest.approx(-problem.llh(), rel=1e-9)
 
 
+@pytest.mark.parametrize("parameter_jacobian", [False, True])
+def test_the_sensitivities_of_a_fit_problem_are_the_derivatives(
+    parameter_jacobian: bool,
+) -> None:
+    problem = petab.Problem.from_files(
+        files(),
+        "problem.yaml",
+        relative_tolerance=1e-10,
+        absolute_tolerance=1e-12,
+        parameter_jacobian=parameter_jacobian,
+    )
+    fit_problem = problem.fit_problem(threads=2, jacobian="sensitivities")
+    assert fit_problem.jacobian_of == "sensitivities"
+    # positive finite bounds: the rate is searched as its decadic logarithm
+    assert fit_problem.scales == ["log10"]
+    z = math.log10(0.5)
+    evaluation = fit_problem.evaluate([z], jacobian=True)
+    assert not evaluation["failed"]
+    residuals = evaluation["residuals"]
+    jacobian = evaluation["jacobian"]
+    assert jacobian is not None
+    assert jacobian.shape == (fit_problem.n_residuals, 1)
+    assert residuals == pytest.approx(fit_problem.residuals([z]), rel=1e-6, abs=1e-9)
+    # the residual (y - m) / sigma of exp(-k t), k = 10^z: d/dz = -t k ln(10) y / sigma
+    expected = [-t * 0.5 * math.log(10.0) * math.exp(-0.5 * t) / 0.1 for t in TIMES]
+    assert [abs(row[0]) for row in jacobian[: len(TIMES)]] == pytest.approx(
+        [abs(value) for value in expected], rel=1e-6
+    )
+    # one batch: the residuals are read off the simulations of the sensitivities
+    before = fit_problem.simulations
+    fit_problem.evaluate([z], jacobian=True)
+    assert fit_problem.simulations - before == problem.n_simulations
+
+
+def test_a_fit_problem_evaluates_without_a_jacobian() -> None:
+    problem = petab.Problem.from_files(files(), "problem.yaml")
+    fit_problem = problem.fit_problem(threads=2, jacobian="difference_quotient")
+    assert fit_problem.jacobian_of == "difference_quotient"
+    x = fit_problem.start
+    evaluation = fit_problem.evaluate(x)
+    assert evaluation["jacobian"] is None
+    assert not evaluation["failed"]
+    assert list(evaluation["residuals"]) == list(fit_problem.residuals(x))
+    with_jacobian = fit_problem.evaluate(x, jacobian=True)
+    assert list(with_jacobian["residuals"]) == list(fit_problem.residuals(x))
+    assert with_jacobian["jacobian"] == pytest.approx(fit_problem.jacobian(x))
+
+
+def test_a_fit_problem_refuses_an_unknown_jacobian() -> None:
+    problem = petab.Problem.from_files(files(), "problem.yaml")
+    with pytest.raises(ValueError, match="jacobian"):
+        problem.fit_problem(jacobian="analytic")  # ty: ignore[invalid-argument-type]
+
+
 def test_a_required_extension_is_refused() -> None:
     content = files()
     content["problem.yaml"] += (

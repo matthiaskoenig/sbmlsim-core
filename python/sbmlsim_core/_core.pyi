@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from os import PathLike
 from pathlib import Path
-from typing import Any, Literal, SupportsFloat, overload
+from typing import Any, Literal, SupportsFloat, TypedDict, overload
 
 import numpy
 import numpy.typing
@@ -562,6 +562,16 @@ class LoadedModel:
     ) -> list[SimulationOutput | PointError]:
         """Simulates every request on `threads` threads, in the order of the requests."""
 
+class FitEvaluation(TypedDict):
+    """The evaluation of a point of a `FitProblem`, `FitProblem.evaluate` (since 0.77.0)."""
+
+    residuals: numpy.typing.NDArray[numpy.float64]
+    """The residuals of the point, as `FitProblem.residuals`."""
+    jacobian: numpy.typing.NDArray[numpy.float64] | None
+    """The jacobian of the point, as `FitProblem.jacobian`; `None` unless asked for."""
+    failed: bool
+    """Whether the integration of a condition of the point failed."""
+
 class FitProblem:
     """The objective of a fit of the engine: the residuals and the jacobian of a point."""
 
@@ -584,6 +594,14 @@ class FitProblem:
     @property
     def bounds(self) -> tuple[list[float], list[float]]:
         """The bounds of the parameters in that space."""
+
+    @property
+    def scales(self) -> list[Literal["lin", "log", "log10"]]:
+        """The scale an optimizer searches every parameter on, in the order of the point.
+
+        `values` maps a point of that space to the linear scale; the columns of `jacobian`
+        are the derivatives in the point of that space (since 0.77.0).
+        """
 
     @property
     def jacobian_of(self) -> str:
@@ -615,6 +633,14 @@ class FitProblem:
     def jacobian(self, x: Sequence[float]) -> numpy.typing.NDArray[numpy.float64]:
         """The jacobian at a point, `(n_residuals, parameters)`, one batch of the engine."""
 
+    def evaluate(self, x: Sequence[float], *, jacobian: bool = False) -> FitEvaluation:
+        """The residuals, the jacobian with `jacobian` and the failure at a point.
+
+        One batch of the engine: the simulations of the jacobian give the residuals of the
+        point as well. `failed` says whether the integration of a condition failed, whose
+        residuals are then `FAILED_RESIDUAL` (since 0.77.0).
+        """
+
     def optimizer_jacobian(
         self, x: Sequence[float]
     ) -> numpy.typing.NDArray[numpy.float64]:
@@ -642,11 +668,14 @@ class PetabProblem:
         data_at_change: str | None = None,
         extension: str = "read",
         runtime: Runtime | None = None,
+        parameter_jacobian: bool = False,
     ) -> PetabProblem:
         """Reads a problem from its YAML file, with the files it names next to it.
 
         `runtime` is the runtime its models are loaded into (since 0.54.1), whose deadline and
         memory bound apply to its simulations; a runtime of the default deadline without.
+        `parameter_jacobian` compiles the models with the analytic parameter Jacobian, which
+        the sensitivities of `fit_problem(jacobian="sensitivities")` integrate (since 0.77.0).
         """
 
     @staticmethod
@@ -659,6 +688,7 @@ class PetabProblem:
         data_at_change: str | None = None,
         extension: str = "read",
         runtime: Runtime | None = None,
+        parameter_jacobian: bool = False,
     ) -> PetabProblem:
         """Reads a problem from the contents of its files, by their names."""
 
@@ -701,8 +731,17 @@ class PetabProblem:
     def llh(self, x: Sequence[float] | None = None) -> float:
         """The log-likelihood of PEtab at a point, the nominal values without."""
 
-    def fit_problem(self, *, threads: int | None = None) -> FitProblem:
-        """The problem of the fit of the engine, for an optimizer of python."""
+    def fit_problem(
+        self,
+        *,
+        threads: int | None = None,
+        jacobian: Literal["auto", "sensitivities", "difference_quotient"] = "auto",
+    ) -> FitProblem:
+        """The problem of the fit of the engine, for an optimizer of python.
+
+        `jacobian` is where its jacobian comes from (since 0.77.0): `auto`, what is fastest,
+        `sensitivities`, the forward sensitivities, or `difference_quotient`.
+        """
 
     def fit(
         self, settings: Mapping[str, Any] | None = None, *, threads: int | None = None

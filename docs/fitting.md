@@ -607,9 +607,12 @@ for _ in range(20):
 print(problem.parameters, problem.values(x), problem.cost(x))
 ```
 
-`FitProblem` carries `parameters`, `n_residuals`, `threads`, `start` and `bounds` (the space of
-the search), and answers `values(x)`, `step(at, x)`, `residuals(x)`, `cost(x)` and
-`jacobian(x)`. The conditions are prepared and the rows of every measurement resolved once,
+`FitProblem` carries `parameters`, `n_residuals`, `threads`, `start`, `bounds` and `scales` (the
+space of the search, `"lin"`, `"log"` or `"log10"` per parameter, since 0.77.0), and answers
+`values(x)`, `step(at, x)`, `residuals(x)`, `cost(x)` and `jacobian(x)`. `evaluate(x,
+jacobian=True)` (since 0.77.0) gives the residuals and the jacobian of a point out of the one
+batch of the jacobian, whose simulations simulate the point itself, and whether an integration
+failed, for an optimizer which asks for the value and the gradient of a point together. The conditions are prepared and the rows of every measurement resolved once,
 when the problem is built.
 
 ## Rust
