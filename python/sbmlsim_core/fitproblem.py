@@ -201,6 +201,7 @@ def build(
     *,
     runtime: Runtime | None = None,
     fit: Mapping[str, Any] | None = None,
+    seed: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The requests `fit/1` of a document `fitproblem/1` (a mapping or its JSON text).
 
@@ -217,6 +218,10 @@ def build(
     (see the page Fitting of the documentation); an argument the engine does not run is
     refused by its name.
 
+    `seed` is the seed of the draws of distrib of the models: every condition draws from the
+    child seed of its index, the same at every point of the search; none without it, which a
+    model with draws refuses when it is simulated.
+
     Returns `{"cost": ..., "evaluation": ..., "evaluation_error": ...}`, see the module;
     every number of a request is a float, an infinite noise the float `inf`. `evaluation` is
     `None` where a validation or outlier mapping is no curve of a request (e.g. the flags of
@@ -226,7 +231,7 @@ def build(
     `FitProblemError` for a document which cannot be planned.
     """
     options = None if fit is None else json.dumps(_texts(dict(fit)), allow_nan=False)
-    built = fitproblem_build(_text(document), dict(models), options)
+    built = fitproblem_build(_text(document), dict(models), options, seed)
     for name in ("cost", "evaluation"):
         planned = built[name]
         if planned is not None:

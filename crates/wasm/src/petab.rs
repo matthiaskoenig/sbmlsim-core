@@ -81,6 +81,8 @@ struct OpenOptions {
     absolute_tolerance: Option<f64>,
     data_at_change: Option<String>,
     extension: Option<String>,
+    /// The seed of the draws of distrib of the models, see `sbmlsim_petab::Options::seed`.
+    seed: Option<u64>,
 }
 
 /// A request of a simulation of the plan and the index of its model.
@@ -179,6 +181,7 @@ pub fn open(request: &[u8]) -> Result<String, String> {
         .collect();
     let mut options = Options::default();
     let o = request.options;
+    options.seed = o.seed;
     if o.relative_tolerance.is_some() || o.absolute_tolerance.is_some() {
         let mut settings = IntegratorSettings {
             relative_tolerance: 1e-8,

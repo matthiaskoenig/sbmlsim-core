@@ -743,3 +743,22 @@ fn a_negated_curve_of_a_likelihood_is_refused() {
         "the refusal"
     );
 }
+
+#[test]
+fn a_draw_is_no_fitted_parameter() {
+    // the parameters of a draw of distrib are drawn from the seed of a condition
+    for id in ["distrib__u__p__0", "distrib__x__p__0"] {
+        let definition = Definition {
+            parameters: vec![Parameter {
+                id: id.to_string(),
+                ..parameter()
+            }],
+            ..definition()
+        };
+        let message = refusal(definition);
+        assert!(
+            message.contains(id) && message.contains("draw"),
+            "{message}"
+        );
+    }
+}

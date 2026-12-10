@@ -176,10 +176,13 @@ impl PetabProblemPy {
     /// deadline of 30 s. `parameter_jacobian` compiles the models with the analytic parameter
     /// Jacobian, which the forward sensitivities of `fit_problem(jacobian="sensitivities")`
     /// integrate instead of a difference quotient of `df/dp`: faster and exact for them, at
-    /// the cost of a longer compilation.
+    /// the cost of a longer compilation. `seed` (an integer of [0, 2^64)) is the seed of the
+    /// draws of distrib of the models: every simulation of the plan draws from the child seed
+    /// of its index, at every evaluation the same; none without it, which a model with draws
+    /// refuses.
     #[staticmethod]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read", runtime=None, parameter_jacobian=false))]
+    #[pyo3(signature = (yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read", runtime=None, parameter_jacobian=false, seed=None))]
     fn from_yaml(
         py: Python<'_>,
         yaml: std::path::PathBuf,
@@ -189,6 +192,7 @@ impl PetabProblemPy {
         extension: &str,
         runtime: Option<PyRef<'_, Runtime>>,
         parameter_jacobian: bool,
+        seed: Option<Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let mut options = options(
             relative_tolerance,
@@ -197,6 +201,7 @@ impl PetabProblemPy {
             extension,
         )?;
         options.parameter_jacobian = parameter_jacobian;
+        options.seed = seed.as_ref().map(crate::sensitivity::seed_of).transpose()?;
         let runtime = runtime.as_deref().map(Runtime::host);
         py.detach(|| {
             let problem = PetabProblem::from_path(yaml).map_err(petab_error)?;
@@ -207,7 +212,7 @@ impl PetabProblemPy {
     /// Reads a problem from the contents of its files, by their names: the YAML file `yaml`
     /// and every file it names, as `bytes`. The keywords are the ones of `from_yaml`.
     #[staticmethod]
-    #[pyo3(signature = (files, yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read", runtime=None, parameter_jacobian=false))]
+    #[pyo3(signature = (files, yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read", runtime=None, parameter_jacobian=false, seed=None))]
     #[allow(clippy::too_many_arguments)]
     fn from_files(
         py: Python<'_>,
@@ -219,6 +224,7 @@ impl PetabProblemPy {
         extension: &str,
         runtime: Option<PyRef<'_, Runtime>>,
         parameter_jacobian: bool,
+        seed: Option<Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let mut options = options(
             relative_tolerance,
@@ -227,6 +233,7 @@ impl PetabProblemPy {
             extension,
         )?;
         options.parameter_jacobian = parameter_jacobian;
+        options.seed = seed.as_ref().map(crate::sensitivity::seed_of).transpose()?;
         let runtime = runtime.as_deref().map(Runtime::host);
         py.detach(|| {
             let problem = PetabProblem::read(yaml, &files).map_err(petab_error)?;

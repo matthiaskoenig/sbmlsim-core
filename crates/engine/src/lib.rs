@@ -1378,6 +1378,16 @@ fn sensitivities_of(
     if req.sensitivities.is_empty() {
         return Ok(Vec::new());
     }
+    if let Some(id) = req
+        .sensitivities
+        .iter()
+        .find(|id| id.starts_with(DRAW_U_PREFIX) || id.starts_with(DRAW_X_PREFIX))
+    {
+        return Err(request(format!(
+            "{id} is a parameter of a draw of distrib, which the seed of the request draws: it \
+             is no parameter of the forward sensitivities"
+        )));
+    }
     let refuse = |what: &str| {
         Err(EngineError::Unsupported(format!(
             "the forward sensitivities of a simulation of model {} do not carry {what}",

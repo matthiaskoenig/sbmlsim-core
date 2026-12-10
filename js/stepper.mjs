@@ -2,9 +2,11 @@
 // advanced from a given state one interval at a time, which `instance.stepper()` of `loader.mjs`
 // makes, with the members of the stepper of python (`sbmlsim_core.Stepper`) in camelCase:
 //
-//   const stepper = instance.stepper({ settings, changes });  // settings of simulation/1, every
-//                                                             // field left out at its default;
-//                                                             // changes {id: value} or pairs
+//   const stepper = instance.stepper({ settings, changes, seed }); // settings of simulation/1,
+//                                                             // every field left out at its
+//                                                             // default; changes {id: value} or
+//                                                             // pairs; seed of the draws of
+//                                                             // distrib (a number or a BigInt)
 //   const { state, time, steps, rejected } = stepper.advance(t1, { state, t0 });
 //   stepper.setState(state, time); stepper.setParameters({ k: 2 });
 //   stepper.setValues({ "[S]": 2, Vext: 0.3 });              // by selection, in their order
@@ -74,10 +76,11 @@ function stateIdsOf(description) {
 
 /**
  * Creates a stepper of an instance (`instance.stepper()`, see the module comment). Throws an
- * `UnsupportedError` for an engine without steppers, a `TypeError` for changes which are none and
- * an `EngineError` of the kind `request` for what the engine refuses.
+ * `UnsupportedError` for an engine without steppers, a `TypeError` for changes which are none, a
+ * `RangeError` for a seed which is no integer of `[0, 2^64)` and an `EngineError` of the kind
+ * `request` for what the engine refuses (a model with draws of distrib and no seed among it).
  */
-export function createStepper(instance, { settings = {}, changes = {} } = {}) {
+export function createStepper(instance, { settings = {}, changes = {}, seed } = {}) {
   if (!STEPPER_EXPORTS.every((name) => typeof instance.exports[name] === "function")) {
     throw new UnsupportedError("this engine has no steppers");
   }
@@ -90,7 +93,15 @@ export function createStepper(instance, { settings = {}, changes = {} } = {}) {
       throw new TypeError(`the change of ${id} is ${value}, no finite number`);
     }
   }
-  const code = instance.call(instance.exports.engine_stepper_new, JSON.stringify({ settings, changes: pairs }));
+  let input = JSON.stringify({ settings, changes: pairs });
+  if (seed !== undefined && seed !== null) {
+    // the digits of the seed, of 64 bits, which a double does not hold past 2^53
+    const valid =
+      typeof seed === "bigint" ? seed >= 0n && seed < 2n ** 64n : Number.isSafeInteger(seed) && seed >= 0;
+    if (!valid) throw new RangeError(`the seed of a stepper is an integer of [0, 2^64), not ${seed}`);
+    input = `${input.slice(0, -1)},"seed":${seed.toString()}}`;
+  }
+  const code = instance.call(instance.exports.engine_stepper_new, input);
   const { header, values } = instance.valuesOutput(code, "engine_stepper_new");
   const shared = {
     instance,

@@ -97,6 +97,9 @@ pub(crate) struct Input {
     /// see `sbmlsim_fitproblem::Options`.
     #[serde(default)]
     fit: Option<sbmlsim_fitproblem::FitOptions>,
+    /// The seed of the draws of distrib of the models, see `sbmlsim_fitproblem::Options::seed`.
+    #[serde(default)]
+    seed: Option<u64>,
     /// The analyses of the document, which `fitproblem_analysis_open` runs.
     #[serde(default)]
     pub(crate) analysis: Option<sbmlsim_fitproblem::analyses::AnalysisRequest>,
@@ -195,7 +198,7 @@ pub fn build(input: &[u8]) -> Result<String, String> {
     let (input, document, models) = read(input)?;
     let options = sbmlsim_fitproblem::Options {
         fit: input.fit,
-        seed: None,
+        seed: input.seed,
     };
     let built = sbmlsim_fitproblem::build_with(&document, &models, &options).map_err(of_error)?;
     let (evaluation, evaluation_error) = match &built.evaluation {

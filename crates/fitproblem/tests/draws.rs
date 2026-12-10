@@ -91,3 +91,17 @@ fn the_iterations_of_a_fit_keep_their_draws() {
     assert_eq!(a.seed, Some(7));
     assert_eq!(b.seed, Some(7));
 }
+
+#[test]
+fn a_draw_is_no_fitted_parameter() {
+    // a parameter of the document which writes a parameter of a draw is a gap of the problem
+    let case = Case::read(&cases()[0]);
+    let mut document = case.document();
+    document.parameters[0].target = "distrib__u__k__0".to_string();
+    let error = sbmlsim_fitproblem::build(&document, &case.models()).unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains("distrib__u__k__0") && message.contains("draw"),
+        "{message}"
+    );
+}

@@ -350,3 +350,19 @@ fn a_stepper_draws_as_a_simulation_of_its_seed() {
         "{message}"
     );
 }
+
+#[test]
+fn a_draw_is_no_sensitivity_parameter() {
+    let model = uniform_model();
+    for id in ["distrib__u__p__0", "distrib__x__p__0"] {
+        let mut req = request(&["x"], Some(7));
+        req.sensitivities = vec![id.to_string()];
+        let error = native(&model).simulate(&req).unwrap_err();
+        let message = error.to_string();
+        assert!(matches!(error, EngineError::Request(_)), "{error:?}");
+        assert!(
+            message.contains(id) && message.contains("draw"),
+            "{message}"
+        );
+    }
+}

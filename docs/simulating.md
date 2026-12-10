@@ -128,7 +128,7 @@ The CSV has the names of the columns in its first line, then one line per row; a
 | `local_errors` | `false`, or `true` for the local error estimates of the integrator at every row (the native engine only), see below (0.26.0) |
 | `selections` | the ids of the columns after `time`; a leading `"time"` is that column (not repeated), a later `"time"` another copy of the time of the row; empty is `time` followed by every selection of the model |
 | `settings` | the settings of the integrator, below; the defaults of the engine are the ones of roadrunner |
-| `seed` | the seed of the random generator which orders simultaneous events; 1 when it is absent |
+| `seed` | an integer of `[0, 2^64)`: the seed of the draws of distrib of the model (see [Draws of distrib](#draws-of-distrib)) and of the random generator which orders simultaneous events. Optional: a model without draws orders its events as the seed 1 without it, a model with draws refuses a request without it |
 
 The settings of the integrator:
 
@@ -179,6 +179,27 @@ of the simulation as well.
 **The guard of the roots across requests.** The engine guards the restarts at the roots of the discontinuities of the math against roots which chatter (libroadrunner's count of the roots close to the last applied one in an output of times, and the bound of `maximum_num_steps` consecutive stops close to each other in the steps of the integrator), and keeps the state of that guard across a change of a request: the time of the last applied root and the count of the close stops. A caller which splits one simulation at its changes into requests which resume from each other (sbmlsim's fold of a formula at a change) carries that state with `"root_guard"`: the first request the state at the start of the whole simulation (`RootGuardState::fresh(start, end)`, `{"scale": [start, end], "last": start, "restarted_at": "NaN", "root_at": "NaN", "root_far": false, "stop_at": start, "close_stops": 0}`), every later one the state the request before it reported at its end, which a result of a request with the field carries (`root_guard` of the result, the header of the output of `engine.wasm`, `rootGuard` of a table of the loader, `SimulationOutput.root_guard` in python). The guard then counts across the requests as across the changes of the request from the start, and its resolution is the one of the whole simulation (`scale`). A request without the field runs as before: a guard of its own.
 
 For an ODE with compiler-confirmed time-independent rates and selections, the engine can fill a fixed output grid directly from an exact equilibrium. It probes finite, nonnegative initialized states after applying pre-initialization values, with the default solver controls and valid error weights. A state containing negative zero stays on the solver path to preserve its output bits. Older model descriptions without the compiler’s autonomy flag also use the solver. The statistics count this right-hand-side call in `probe_rhs_evals`. When every rate is zero, the engine evaluates the selections once and writes each requested time in its clock columns. Events, changes, delays, algebraic equations, sensitivities, local error estimates, steady-state requests and integrator-step output follow their usual solver paths.
+
+## Draws of distrib
+
+A distribution of the SBML package distrib in an initial assignment (`uniform`, `normal`, `lognormal`, `exponential` as the `<csymbol>` of `http://www.sbml.org/sbml/symbols/distrib/<name>`) is a draw: the engine draws its number once, at the initialization, from the seed of the request.
+
+| distribution | arguments |
+|---|---|
+| `uniform(a, b)` | the bounds |
+| `normal(mean, sd)`, `normal(mean, sd, lower, upper)` | truncated to `[lower, upper]` with four |
+| `lognormal(mu, sigma)`, `lognormal(mu, sigma, lower, upper)` | `mu` and `sigma` of the logarithm, truncated to `[lower, upper]` with four |
+| `exponential(rate)`, `exponential(rate, lower, upper)` | truncated to `[lower, upper]` with three |
+
+Every other distribution of distrib is refused by its name, and so is a draw anywhere else than in an initial assignment (a rule, a kinetic law, an event, also through a function definition which an initial assignment calls as well), naming the element. An infinite bound is no bound on its side; bounds in the wrong order or an interval without mass fail the initialization, naming the draw.
+
+**What a draw compiles to.** Every draw site, counted in pre-order after the function definitions are inlined, becomes two hidden parameters: `distrib__u__<target>__<n>`, the uniform number of the draw, and `distrib__x__<target>__<n>`, its value, the inverse of the cumulative distribution at `u` (the inverse normal of the math library, the same bits natively and in WebAssembly; the upper tail of a truncated distribution taken from the survival function, so a narrow interval far out keeps its precision). The id of the draw is `<target>__<n>`, which `draws` of `model.json` lists.
+
+**The seed.** Before the initialization the engine sets every `distrib__u__<id>` to the number of the seed and the id: xoshiro256++ seeded through SplitMix64 from the seed and the hash of the id, so a draw depends on the seed and its id alone, not on the order of the model, and adding a draw elsewhere leaves the others. A pre-initialization value of `distrib__u__<id>` (or a varying target of a prepared request) pins the draw. A model with draws and no seed is refused before the integration, with an error which names the draws; the core never picks a seed itself, its host does (sbmlsim draws one when its user gives none). The initial values of a model without a request (the initial selections of a loaded model) are refused for a model with draws as well.
+
+**Child seeds.** What turns one request into many simulations gives the simulation `i` the seed `child_seed(seed, i)` (`sbmlsim_abi::draws`), the simulation 0 the seed itself: every point of a scan (`seed` of `scan/1`, the flat index of the point), every simulation of a PEtab plan and every condition of a fit problem (`seed` of their options). The iterations of a fit never change the draws: an evaluation is the same condition with other parameters and the same seed, so the cost is a function of the parameters alone. The prepared points of a batch keep the seed of their request, being the same simulation at other values. A stepper is a simulation of its own and takes the seed of a request (`seed` of `stepper()`), so a host which runs many (the cells of a tissue) gives each one its own, as it does for the requests it sends.
+
+**Refusals.** A draw parameter is no target of the forward sensitivities (the sensitivities and the Jacobians treat the draws as constants) and no parameter of a fit. The C target runs inside the engine, which fills the draw parameters as for `model.wasm`, so it draws the same numbers; the CUDA target and the QFunction take no draws per point and refuse a model with draws ([#377](https://github.com/matthiaskoenig/sbmlsim-core/issues/377)).
 
 ## Forward sensitivities
 
@@ -329,6 +350,7 @@ cached per engine and reused across compatible simulations.
 | `initial_assignments` | the ids of the parameters, compartments and species references whose value as loaded an initial assignment computes, omitted when there is none |
 | `time_dependent` | `true` when a math of the model reads the time or a delay, or an event has a delay, omitted otherwise |
 | `autonomous` | `true` when the compiler proves that rates and selections are independent of time and history. Omitted when unproven, including in older descriptions. |
+| `draws` | the ids of the draws of distrib of the model (`<target>__<n>`), in their order, omitted when there is none: a model with draws needs a seed, see [Draws of distrib](#draws-of-distrib) |
 
 An entity of `states` and `parameters` is `{"id", "kind", "initial", "settable"}`: its SBML id; its kind, `"compartment"`, `"parameter"`, `"species_reference"` or `{"species": {"compartment", "has_only_substance_units", "stores_concentration"}}`; its initial value as loaded (a value which is not finite is the string `"NaN"`, `"inf"` or `"-inf"`, since JSON has no such numbers); and whether a change or the pre-initialization may set it (the target of an assignment rule and the unknown of an algebraic rule may not, and the refusal names the rule which determines the entity).
 

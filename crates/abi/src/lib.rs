@@ -104,6 +104,12 @@
 //! [`SimulationRequest`] (0.12.0) with the `sensitivities` of a [`SimulationResult`], both
 //! absent by default, which an engine before 0.12.0 refuses the same way.
 //!
+//! The `seed` of `simulation/1` is optional, changed in place after 0.77.0: absent is none,
+//! not the seed 1. A model without draws of distrib orders its events as the seed 1 without
+//! one ([`DEFAULT_SEED`]), so its results keep their bits; a model with draws refuses a request
+//! without a seed (see [`draws`]: the draws, the child seeds of a request which fans out into
+//! many simulations, the refusals).
+//!
 //! Additions of `model/2` since its release, which a description of a release before reads as
 //! it did: the [`ModelDescription::time_unit`], the [`ModelDescription::initial_assignments`],
 //! [`ModelDescription::time_dependent`] and [`ModelDescription::unit_definitions`] (0.45.0),
@@ -111,6 +117,10 @@
 //! of a model from its description alone, and which a reader before 0.45.0 refuses as unknown
 //! fields. Since 0.45.0 the [`ModelDescription::units`] are the units sbmlsim names, not the
 //! factor expressions of the compiler.
+//!
+//! The [`ModelDescription::draws`] of `model/2`, changed in place after 0.77.0: the ids of the
+//! draws of distrib of the model, absent when there is none, which tells a host that the model
+//! needs a seed; a reader before refuses it as an unknown field.
 //!
 //! A batched kernel (`kernel/2`, [`KERNEL_CONTRACT`]) is a model of ordinary differential
 //! equations together with the Rosenbrock integrator RODAS4 of the QFunction target of the C

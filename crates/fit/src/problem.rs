@@ -1,5 +1,6 @@
 //! The problem of a fit: its definition, its residuals and its jacobian on the batch.
 
+use sbmlsim_abi::draws::{DRAW_U_PREFIX, DRAW_X_PREFIX};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -4622,39 +4623,46 @@ fn check_parameters(parameters: &[Parameter]) -> Result<(), FitError> {
         return Err(FitError::Empty("parameter"));
     }
     for parameter in parameters {
-        let fault = if parameter.lower.is_nan() || parameter.upper.is_nan() {
-            Some("has a bound which is NaN".to_string())
-        } else if parameter.lower > parameter.upper
-            || (parameter.lower == parameter.upper && !parameter.lower.is_finite())
-        {
-            // equal finite bounds hold the parameter at its value, which an evaluation reads
-            // and an optimizer refuses (`optimize::run`)
-            Some(format!(
-                "has the bounds [{}, {}], which are not increasing",
-                parameter.lower, parameter.upper
-            ))
-        } else if !parameter.start.is_finite()
-            || parameter.start < parameter.lower
-            || parameter.start > parameter.upper
-        {
-            Some(format!(
-                "starts at {}, outside its bounds [{}, {}]",
-                parameter.start, parameter.lower, parameter.upper
-            ))
-        } else if parameter.scale.positive() && parameter.lower < 0.0 {
-            Some(format!(
-                "is searched on a logarithmic scale and has the lower bound {}, which is \
+        let fault =
+            if parameter.id.starts_with(DRAW_U_PREFIX) || parameter.id.starts_with(DRAW_X_PREFIX) {
+                Some(
+                "is a parameter of a draw of distrib, which the seed of its condition draws: it \
+                 is no parameter of a fit"
+                    .to_string(),
+            )
+            } else if parameter.lower.is_nan() || parameter.upper.is_nan() {
+                Some("has a bound which is NaN".to_string())
+            } else if parameter.lower > parameter.upper
+                || (parameter.lower == parameter.upper && !parameter.lower.is_finite())
+            {
+                // equal finite bounds hold the parameter at its value, which an evaluation reads
+                // and an optimizer refuses (`optimize::run`)
+                Some(format!(
+                    "has the bounds [{}, {}], which are not increasing",
+                    parameter.lower, parameter.upper
+                ))
+            } else if !parameter.start.is_finite()
+                || parameter.start < parameter.lower
+                || parameter.start > parameter.upper
+            {
+                Some(format!(
+                    "starts at {}, outside its bounds [{}, {}]",
+                    parameter.start, parameter.lower, parameter.upper
+                ))
+            } else if parameter.scale.positive() && parameter.lower < 0.0 {
+                Some(format!(
+                    "is searched on a logarithmic scale and has the lower bound {}, which is \
                  negative",
-                parameter.lower
-            ))
-        } else if parameter.scale.positive() && parameter.start <= 0.0 {
-            Some(format!(
-                "is searched on a logarithmic scale and starts at {}, which has no logarithm",
-                parameter.start
-            ))
-        } else {
-            None
-        };
+                    parameter.lower
+                ))
+            } else if parameter.scale.positive() && parameter.start <= 0.0 {
+                Some(format!(
+                    "is searched on a logarithmic scale and starts at {}, which has no logarithm",
+                    parameter.start
+                ))
+            } else {
+                None
+            };
         if let Some(message) = fault {
             return Err(FitError::Parameter {
                 id: parameter.id.clone(),

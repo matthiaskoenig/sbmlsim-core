@@ -377,7 +377,7 @@ An instance is one model in one engine, for one thread:
 | `instance.stats()` | the statistics of the integrator of the last simulation, by the names of `STATS_NAMES`: the first `STATS_COUNTS` are counts, the ones after them the times and steps of the state of the solver |
 | `instance.wasiCalls()` | the calls of the engine into WASI; the engine calls none while it loads or simulates |
 | `instance.memoryBytes()` | the size of the memory of the instance |
-| `instance.stepper({ settings, changes })` | a stepper of the model in the memory of the instance, advanced one interval at a time ([A stepper](#a-stepper)) |
+| `instance.stepper({ settings, changes, seed })` | a stepper of the model in the memory of the instance, advanced one interval at a time ([A stepper](#a-stepper)) |
 
 An error of the engine is an `EngineError` with `kind` (`load`, `request`, `unsupported`, `integration` with `flag` and `time`, or `internal`); an instance which trapped (`internal`) is not used again. The engine gets WASI preview1 stubs: `fd_write` writes to the console, `proc_exit` throws a `WasiExit`, the environment is empty and the clock and the random bytes throw. The module also exports `toCsv` and `formatNumber` (the CSV of the command line), `MODEL_CONTRACT`, `ENGINE_OUTPUT_FORMAT`, `MAX_MEMORY_PAGES` (65536 pages, 4 GiB), `STATS_NAMES`, `Stepper` and `MAX_STEPPERS`.
 
@@ -1179,7 +1179,7 @@ The inline build (`js/inline.mjs`, built with esbuild by `node js/build.mjs` int
 
 ## A stepper
 
-`instance.stepper({ settings, changes })` (since 0.49.0) is a model of an instance advanced from a given state one interval at a time, with the members of the stepper of python in camelCase ([Python](python.md#a-stepper) has the semantics, [Rust](rust.md#a-stepper) the events across intervals): `settings` are the settings of the integrator of `simulation/1`, every field left out at its default, and `changes` the pre-initialization values of a request (an object, a `Map` or pairs of id and value).
+`instance.stepper({ settings, changes, seed })` (since 0.49.0) is a model of an instance advanced from a given state one interval at a time, with the members of the stepper of python in camelCase ([Python](python.md#a-stepper) has the semantics, [Rust](rust.md#a-stepper) the events across intervals): `settings` are the settings of the integrator of `simulation/1`, every field left out at its default, and `changes` the pre-initialization values of a request (an object, a `Map` or pairs of id and value). `seed` is the seed of a request, a number or a `BigInt` of `[0, 2^64)`: the draws of distrib of the model come from it, and a model with draws refuses a stepper without one ([Draws of distrib](simulating.md#draws-of-distrib)).
 
 ```javascript
 const stepper = instance.stepper({

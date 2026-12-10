@@ -149,6 +149,7 @@ def fitproblem_build(
         str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
     ],
     fit: str | None = None,
+    seed: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The requests `fit/1` of the cost and of the evaluation of the JSON text of a document.
 
@@ -674,6 +675,7 @@ class PetabProblem:
         extension: str = "read",
         runtime: Runtime | None = None,
         parameter_jacobian: bool = False,
+        seed: int | None = None,
     ) -> PetabProblem:
         """Reads a problem from its YAML file, with the files it names next to it.
 
@@ -681,6 +683,8 @@ class PetabProblem:
         memory bound apply to its simulations; a runtime of the default deadline without.
         `parameter_jacobian` compiles the models with the analytic parameter Jacobian, which
         the sensitivities of `fit_problem(jacobian="sensitivities")` integrate (since 0.77.0).
+        `seed` is the seed of the draws of distrib of the models: every simulation of the plan
+        draws from the child seed of its index, at every evaluation the same.
         """
 
     @staticmethod
@@ -694,6 +698,7 @@ class PetabProblem:
         extension: str = "read",
         runtime: Runtime | None = None,
         parameter_jacobian: bool = False,
+        seed: int | None = None,
     ) -> PetabProblem:
         """Reads a problem from the contents of its files, by their names."""
 

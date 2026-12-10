@@ -15,6 +15,7 @@
 //! external parameter is a parameter of a document only where a group derives values of the
 //! host, which read it.
 
+use sbmlsim_abi::draws::{DRAW_U_PREFIX, DRAW_X_PREFIX};
 use sbmlsim_scan::{Assigned, CompiledFormula, ModelInfo, Plan};
 use sbmlsim_stats::python::{python_repr, python_str_list};
 
@@ -102,6 +103,18 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>) -> Vec<Gap> {
         .iter()
         .any(|group| group.derived.as_ref().is_some_and(|d| !d.is_empty()));
     for parameter in &document.parameters {
+        if parameter.target.starts_with(DRAW_U_PREFIX)
+            || parameter.target.starts_with(DRAW_X_PREFIX)
+        {
+            gaps.push(Gap::new(
+                "parameter",
+                format!(
+                    "the parameter '{}' writes '{}', a parameter of a draw of distrib, which the \
+                     seed of a condition draws and a fit does not fit",
+                    parameter.id, parameter.target
+                ),
+            ));
+        }
         if parameter.external && !derives {
             gaps.push(Gap::new(
                 "parameter",

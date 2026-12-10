@@ -100,7 +100,7 @@ function yamlName(names, yaml) {
 }
 
 /** The options of `petab_open` from those of `openPetab`. */
-function openOptions({ relativeTolerance, absoluteTolerance, dataAtChange, extension, ...rest }) {
+function openOptions({ relativeTolerance, absoluteTolerance, dataAtChange, extension, seed, ...rest }) {
   const unknown = Object.keys(rest);
   if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
   const options = {};
@@ -108,6 +108,7 @@ function openOptions({ relativeTolerance, absoluteTolerance, dataAtChange, exten
   if (absoluteTolerance !== undefined) options.absolute_tolerance = absoluteTolerance;
   if (dataAtChange !== undefined) options.data_at_change = dataAtChange;
   if (extension !== undefined) options.extension = extension;
+  if (seed !== undefined) options.seed = seed;
   return options;
 }
 
@@ -579,9 +580,11 @@ class PoolEngine {
  *   file, the tables and the SBML of the models, as text or as the bytes of their UTF-8
  * @param {string} [options.yaml] the name of the YAML file, without it the one file of `.yaml`
  *   or `.yml`
- * @param {{relativeTolerance?: number, absoluteTolerance?: number, dataAtChange?: "after"|"before", extension?: "read"|"ignore"}} [options.options]
+ * @param {{relativeTolerance?: number, absoluteTolerance?: number, dataAtChange?: "after"|"before", extension?: "read"|"ignore", seed?: number}} [options.options]
  *   the tolerances of the integrator, the state a measurement at a change reads and whether
- *   the extension of sbmlsim is read, as `sbmlsim_core.petab.Problem.from_files` takes them
+ *   the extension of sbmlsim is read, as `sbmlsim_core.petab.Problem.from_files` takes them, and
+ *   the seed of the draws of distrib of the models (every simulation of the plan drawing from the
+ *   child seed of its index)
  * @returns {Promise<PetabProblem>} the problem, its models compiled and loaded
  * @throws {PetabError} for a problem which is not read, planned or compiled
  */

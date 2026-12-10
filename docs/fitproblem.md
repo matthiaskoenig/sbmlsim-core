@@ -99,6 +99,8 @@ A model is its SBML or `{sbml, description}`. The answers are the ones of python
 
 ## The fit of a document
 
+The draws of distrib of the models come from the option `seed` of `build` (`Options::seed` in Rust, `seed=` in python, `{seed}` in JavaScript): every condition draws from the child seed of the index of its point among the points of every group, the same in the request of the cost and of the evaluation and at every point of the search, so the cost is a function of the parameters alone ([Draws of distrib](simulating.md#draws-of-distrib)). A parameter which writes a draw is a gap. Without a seed a model with draws refuses its simulations; `DocumentProblem` passes none yet.
+
 A fit of the document as sbmlsim runs it is the option `fit` of `build` (`Options::fit` in Rust, `fit=` in python, `{fit}` in JavaScript): the request of the cost carries its optimizer and the start of every run, so the engine fits the document from the starts sbmlsim draws:
 
 ```python
