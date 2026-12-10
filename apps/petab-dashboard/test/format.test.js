@@ -52,5 +52,6 @@ describe("columnFormat", () => {
     const values = columnFormat([1.6934, 0.0057335], 5);
     expect([1.6934, 0.0057335].map(values)).toEqual(["1.6934", "0.0057"]);
     expect(columnFormat([0, 2.5], 3)(0)).toBe("0.00");
+    expect([0, 31.2, 0.195].map(columnFormat([0, 31.2, 0.195], 3))).toEqual(["0", "3.12e+1", "1.95e-1"]);
   });
 });

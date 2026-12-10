@@ -1237,6 +1237,7 @@ class ChartPlot:
         err: Errors | None = None,
         error_cap: float = 0.0,
         error_width: float | None = None,
+        error_color: str | None = None,
         horizontal: bool = False,
         bar_width: float | None = None,
         base: Values | None = None,
@@ -1266,6 +1267,8 @@ class ChartPlot:
                 bars in pixels, as of `curve`; 0 for none.
             error_width: the width of the lines of the error bars in pixels,
                 `None` for the 1 pixel of the renderer.
+            error_color: the color of the error bars (matplotlib's
+                `ecolor`), the ink of the axes and the titles for `None`.
             horizontal: whether the bars are horizontal.
             bar_width: the width of a bar in units of the axis of the
                 positions, the default of the renderer for `None`.
@@ -1309,6 +1312,8 @@ class ChartPlot:
             data["error_cap"] = cap
         if (lines := _error_width(error_width)) is not None:
             data["error_width"] = lines
+        if error_color is not None:
+            data["error_color"] = _hex(error_color, "error bar")
         data["horizontal"] = bool(horizontal)
         if bar_width is not None:
             data["width"] = float(bar_width)

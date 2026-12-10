@@ -105,7 +105,30 @@ pub fn correlation(c: &Correlation) -> Built {
     let mut f = figure(width, height, 1, 1);
     f.title = title;
     f.plots.push(p);
+    if n > 0 {
+        square(&mut f);
+    }
     Ok(f)
+}
+
+/// The figure narrowed or lowered until its panel is a square, which the square matrix then
+/// fills: the equal aspect of a panel of another shape widens the limits of one axis, whose line
+/// would run past the matrix. The size of the figure is rounded to a hundredth of a pixel, so
+/// the spec is the same wherever the layout is computed.
+fn square(f: &mut sbmlsim_plot::Figure) {
+    for _ in 0..4 {
+        let rect = sbmlsim_plot::geometry(f).plots[0].rect;
+        let excess = rect.width - rect.height;
+        if excess.abs() < 0.01 {
+            return;
+        }
+        let hundredths = |v: f64| (v * 100.0).round() / 100.0;
+        if excess > 0.0 {
+            f.width = hundredths(f.width - excess);
+        } else {
+            f.height = hundredths(f.height + excess);
+        }
+    }
 }
 
 use crate::input::Correlation;

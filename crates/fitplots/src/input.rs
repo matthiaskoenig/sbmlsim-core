@@ -480,14 +480,16 @@ pub struct Correlation {
     pub title: Option<String>,
 }
 
-/// The global sensitivity indices of outputs (the objective, observables) to the parameters.
+/// The global sensitivity of outputs (the objective, observables) to the parameters: the indices
+/// of Sobol or FAST, or the elementary effects of Morris.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct Sensitivity {
     /// The ids of the parameters.
     pub parameters: Vec<String>,
     /// The indices of every output, a panel each.
     pub outputs: Vec<SensitivityOutput>,
-    /// The method, `sobol` or `fast`, for the label of the axis.
+    /// The method, `sobol`, `fast` or `morris`: the indices of `morris` are its `mu_star` and
+    /// `sigma`, those of the others `S1` and `ST`.
     #[serde(default)]
     pub method: Option<String>,
     /// The title of the figure, none without.
@@ -495,16 +497,16 @@ pub struct Sensitivity {
     pub title: Option<String>,
 }
 
-/// The indices of one output, the keys of `sobol_indices` and `fast_indices`.
+/// The indices of one output, the keys of `sobol_indices`, `fast_indices` and `morris_effects`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SensitivityOutput {
     /// The name of the output.
     pub name: String,
     /// The first order indices, one per parameter.
-    #[serde(rename = "S1", deserialize_with = "numbers")]
+    #[serde(rename = "S1", default, deserialize_with = "numbers")]
     pub first: Vec<f64>,
     /// The total order indices, one per parameter.
-    #[serde(rename = "ST", deserialize_with = "numbers")]
+    #[serde(rename = "ST", default, deserialize_with = "numbers")]
     pub total: Vec<f64>,
     /// The half widths of the confidence intervals of the first order indices.
     #[serde(
@@ -522,4 +524,13 @@ pub struct SensitivityOutput {
         deserialize_with = "optional_numbers"
     )]
     pub total_conf: Option<Vec<f64>>,
+    /// The means of the absolute elementary effects of Morris, one per parameter.
+    #[serde(alias = "muStar", default, deserialize_with = "numbers")]
+    pub mu_star: Vec<f64>,
+    /// The standard deviations of the elementary effects of Morris, one per parameter.
+    #[serde(default, deserialize_with = "numbers")]
+    pub sigma: Vec<f64>,
+    /// The half widths of the confidence intervals of `mu_star`.
+    #[serde(alias = "muStarConf", default, deserialize_with = "optional_numbers")]
+    pub mu_star_conf: Option<Vec<f64>>,
 }

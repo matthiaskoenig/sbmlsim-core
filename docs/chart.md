@@ -270,7 +270,7 @@ chart
 
 - **Images**: `plot.image(image, (x0, x1, y0, y1))` draws a raster image (PNG bytes, base64 or an RGB(A) array; `sbmlsim_core.image_png`) under the other elements, like `imshow`.
 - **Drawing order**: every element takes `z` (`zorder`).
-- **Edges**: bars and histograms take `edge_color` and `edge_width`. A box takes `median_opacity`.
+- **Edges**: bars and histograms take `edge_color` and `edge_width`, and bars `error_color` for their error bars. A box takes `median_opacity`.
 - **Legend placement and fonts**: figure legends take `position="top"` or a `column`; legends take `size`, `weight`, `frame` (plot: `legend_size`, `legend_weight`, `legend_family`, `legend_frame`); a `legend_anchor` outside the panel reserves room.
 - **Colour bars below a row**: `placement="bottom"`, `tick_side`. Fonts take `colorbar_tick`, `colorbar_label_weight`; axes `tick_weight`, `label_size`.
 

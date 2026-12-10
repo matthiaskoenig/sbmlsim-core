@@ -1026,12 +1026,13 @@ def test_box_and_error_widths() -> None:
     stats = [{"low_whisker": 0, "q1": 1, "median": 2, "q3": 3, "high_whisker": 4}]
     plot.box([-0.2], stats, box_width=0.35)
     plot.curve([0, 1], [1, 2], yerr=[0.5, 0.5], error_width=2)
-    plot.bar([0, 1], [1, 2], err=[0.1, 0.1], error_width=1.5)
+    plot.bar([0, 1], [1, 2], err=[0.1, 0.1], error_width=1.5, error_color="white")
 
     box, curve, bar = chart.spec()["plots"][0]["elements"]
     assert box["width"] == 0.35
     assert curve["error_width"] == 2.0
     assert bar["error_width"] == 1.5
+    assert bar["error_color"] == "#ffffff"
     chart.svg()
     plain = Chart()
     plain.plot().curve([0, 1], [1, 2], yerr=[0.5, 0.5])

@@ -912,6 +912,7 @@ fn kind_fields(kind: &str) -> Option<&'static [&'static str]> {
             "width",
             "error_cap",
             "error_width",
+            "error_color",
             "base",
             "edge_color",
             "edge_width",
@@ -1425,6 +1426,10 @@ pub enum ElementKind {
         /// matplotlib's `elinewidth`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error_width: Option<f64>,
+        /// The colour of the error bars `#rrggbb` (since 0.79.0; matplotlib's `ecolor`), the
+        /// ink of the axes and the titles by default: a spec of a dark page gives its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_color: Option<String>,
         /// Where every bar starts, one per bar (since 0.33.0; matplotlib's `bottom`, `left` of
         /// horizontal bars): a bar runs from its base to its base and its height, its error bar
         /// at its end, so bars stack; 0 by default.
@@ -2860,12 +2865,14 @@ fn check_kind(p: &str, kind: &ElementKind) -> Result<(), SpecError> {
             width,
             error_cap,
             error_width,
+            error_color,
             base,
             edge_color,
             edge_width,
             ..
         } => {
             check_edge(p, edge_color, *edge_width)?;
+            check_color(format!("{p}.error_color"), error_color)?;
             check_cap(p, *error_cap)?;
             check_error_width(p, *error_width)?;
             same_len(p, "height", height.len(), "x", x.len())?;

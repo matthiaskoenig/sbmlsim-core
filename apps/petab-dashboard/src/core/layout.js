@@ -26,6 +26,21 @@ function flows(spec) {
   return plots.length >= 2 && plots.every((p) => (p.row_span ?? 1) === 1 && (p.column_span ?? 1) === 1);
 }
 
+/**
+ * Which axes the panels of a grid share, whose ticks the builder shows on the outer panels only
+ * (the parameters of the panels of the sensitivity in a row): the ticks of `y` where only the
+ * panels of the first column show them, of `x` where only the panels of the last row do.
+ */
+function sharedTicks(spec) {
+  const shows = (axis) => axis?.ticks_visible !== false;
+  const last = spec.grid.rows - 1;
+  const inner = (outer, axis) => {
+    const others = spec.plots.filter((plot) => !outer(plot));
+    return others.length > 0 && others.every((plot) => !shows(plot[axis])) && spec.plots.filter(outer).every((plot) => shows(plot[axis]));
+  };
+  return { x: inner((plot) => plot.row === last, "x"), y: inner((plot) => plot.column === 0, "y") };
+}
+
 /** Whether a figure takes a card of the whole row: a grid of panels, or a wide figure. */
 export function spansRow(spec) {
   return flows(spec) || spec.width > WIDE;
@@ -77,13 +92,17 @@ export function layoutSpec(spec, { width, height, expanded = false, titled = fal
     const shape = spec.width / spec.grid.columns / (spec.height / spec.grid.rows);
     if (expanded) out.height = Math.round(Math.min(height, ((rows * width) / columns / shape) * TALLEST));
     else out.height = Math.round((spec.height / spec.grid.rows) * rows);
-    out.plots = spec.plots.map((plot, k) => ({
-      ...plot,
-      row: Math.floor(k / columns),
-      column: k % columns,
-      x: { ...plot.x, label_visible: k + columns >= n },
-      y: { ...plot.y, label_visible: k % columns === 0 },
-    }));
+    const shared = sharedTicks(spec);
+    out.plots = spec.plots.map((plot, k) => {
+      const [first, last] = [k % columns === 0, k + columns >= n];
+      return {
+        ...plot,
+        row: Math.floor(k / columns),
+        column: k % columns,
+        x: { ...plot.x, label_visible: last, ...(shared.x ? { ticks_visible: last } : {}) },
+        y: { ...plot.y, label_visible: first, ...(shared.y ? { ticks_visible: first } : {}) },
+      };
+    });
   }
   if (narrow && spec.legends) {
     out.legends = spec.legends.map((legend) => (legend.position === "right" ? { ...legend, position: "bottom" } : legend));
@@ -107,14 +126,42 @@ export function sizeFigure(spec, box, plot) {
   const wider = drawn.width - first.width;
   // in the full window the legends below grow the figure beyond the height of the window
   const taller = box.expanded ? drawn.height - first.height : 0;
-  if (wider <= 0.5 && taller <= 0.5) return first;
+  if (wider <= 0.5 && taller <= 0.5) return squared(first, box, plot);
   // the legends stay where the box puts them, which a figure narrowed by them would move below
-  return layoutSpec(spec, {
+  const sized = layoutSpec(spec, {
     narrow: box.width < NARROW,
     ...box,
     width: Math.max(160, box.width - Math.max(0, wider)),
     ...(box.expanded ? { height: Math.max(160, box.height - Math.max(0, taller)) } : {}),
   });
+  return squared(sized, box, plot);
+}
+
+/**
+ * The spec of a single plot of equal axes (the correlations) with a square panel, which its
+ * square matrix fills: a panel of another shape widens the limits of one axis, whose line then
+ * runs past the matrix. The figure is lower where its panel is higher than wide, and narrower
+ * where it is wider than high: in a card no higher than the builder draws it, so a few
+ * parameters keep their cells of the builder, in the full window no higher than the window.
+ *
+ * @param {object} spec the spec laid out for its box
+ * @param {object} box the box of `layoutSpec`
+ * @param {{geometry: (spec: object) => {plots: {rect: {width: number, height: number}}[]}}} plot the renderer
+ * @returns {object} the spec
+ */
+function squared(spec, box, plot) {
+  if (flows(spec) || spec.plots?.length !== 1 || spec.plots[0].aspect !== "equal") return spec;
+  const highest = box.expanded ? box.height : spec.height;
+  let out = spec;
+  // the margins of the labels hardly depend on the size: a second step takes up what is left
+  for (let step = 0; step < 3; step += 1) {
+    const { rect } = plot.geometry(out).plots[0];
+    const excess = rect.width - rect.height;
+    if (Math.abs(excess) < 0.5) break;
+    if (out.height + excess > highest) out = { ...out, width: Math.round(out.width - excess) };
+    else out = { ...out, height: Math.round(out.height + excess) };
+  }
+  return out;
 }
 
 /**
@@ -149,7 +196,7 @@ export const DARK = { text: "#e3e5ee", muted: "#a3a9bc", paper: "#2a2d39", red: 
 const DARKENED = { "#000000": DARK.text, "#1b1f24": DARK.text, "#696969": DARK.muted, "#8b0000": DARK.red, "#c8c8c8": DARK.grey, "#ffffff": DARK.paper };
 
 /** The fields of an element and of its style which hold a colour (docs/plot.md). */
-const COLOURS = new Set(["color", "fill", "edge", "edge_color", "stroke", "median_color", "missing", "fill_alt", "background"]);
+const COLOURS = new Set(["color", "fill", "edge", "edge_color", "error_color", "stroke", "median_color", "missing", "fill_alt", "background"]);
 
 /**
  * An element and its style with their colours in the ones of a dark page; nothing else changes.

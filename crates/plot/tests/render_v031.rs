@@ -306,6 +306,64 @@ fn large_values_of_a_linear_axis_have_a_multiplier() {
     assert_eq!(text(m[0]), "\u{d7}106");
 }
 
+/// The error bars of bars are in the ink of the theme, or in their `error_color`, which a spec
+/// for a dark page gives.
+#[test]
+fn the_error_bars_of_bars_take_their_colour() {
+    let bars = |extra: &str| {
+        format!(
+            r#"{{"id": "b", "kind": "bar", "x": [0, 1], "height": [1, 2], "err": [0.2, 0.3],
+                "error_cap": 3 {extra}}}"#
+        )
+    };
+    let ink = render_svg(&spec(&figure("{}", "{}", "", &bars(""))));
+    assert!(ink.contains(r##"fill="none" stroke="#1b1f24""##), "{ink}");
+    let light = render_svg(&spec(&figure(
+        "{}",
+        "{}",
+        "",
+        &bars(r##", "error_color": "#e6e8eb""##),
+    )));
+    assert!(light.contains(r##"stroke="#e6e8eb""##), "{light}");
+    assert!(!light.contains(r##"fill="none" stroke="#1b1f24""##));
+    let wrong = parse(&figure(
+        "{}",
+        "{}",
+        "",
+        &bars(r#", "error_color": "white""#),
+    ));
+    assert!(wrong.unwrap_err().to_string().contains("error_color"));
+}
+
+/// The title of the bottom axis goes below the line of the multiplier, so the two never meet,
+/// however narrow the axis and however long its title.
+#[test]
+fn the_title_of_an_axis_with_a_multiplier_is_below_it() {
+    let curve = r#"{"id": "c", "kind": "curve", "x": [1e6, 9e14], "y": [0, 1]}"#;
+    let x = r#"{"label": "Elementary effect of a parameter on the output"}"#;
+    let narrow = figure(x, "{}", "", curve).replace(r#""width": 500"#, r#""width": 220"#);
+    let svg = render_svg(&spec(&narrow));
+    let doc = Document::parse(&svg).unwrap();
+    let multiplier = groups(&doc, "sbmlsim-axis-multiplier")[0]
+        .descendants()
+        .find(|n| n.has_tag_name("text"))
+        .unwrap();
+    let title = groups(&doc, "charton-axis-title")
+        .into_iter()
+        .flat_map(|g| g.descendants().filter(|n| n.has_tag_name("text")))
+        .find(|t| text(*t).starts_with("Elementary"))
+        .unwrap();
+    // both hang from their y, the multiplier one tick label high
+    assert!(
+        num(title, "y") >= num(multiplier, "y") + 11.0,
+        "title at {}, multiplier at {}",
+        num(title, "y"),
+        num(multiplier, "y")
+    );
+    // and the figure keeps the room of both: the title ends inside it
+    assert!(num(title, "y") + 13.0 <= 400.0 + 1e-9);
+}
+
 #[test]
 fn a_tick_label_of_a_colour_bar_has_its_lines() {
     let bar = r#""colorbar": {"scale": {"name": "viridis", "low": 0, "high": 1},

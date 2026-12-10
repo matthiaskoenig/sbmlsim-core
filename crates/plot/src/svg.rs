@@ -752,10 +752,16 @@ impl<'a> PlotWriter<'a> {
         let Some(title) = hooks.title.clone() else {
             return;
         };
+        // the title of the bottom axis goes below the line of its multiplier (since 0.79.0)
+        let below = if self.axis == Some(AxisKind::X) && hooks.multiplier.is_some() {
+            hooks.tick_size + MULTIPLIER_GAP
+        } else {
+            0.0
+        };
         let (size, gap, depth, weight) = (
             hooks.title_size,
             self.hooks.title_gap,
-            hooks.labels_depth,
+            hooks.labels_depth + below,
             self.hooks.title_weight,
         );
         let b = &mut self.body;

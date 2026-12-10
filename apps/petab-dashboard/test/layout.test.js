@@ -81,6 +81,17 @@ describe("layoutSpec", () => {
     expect(labels(three)).toEqual([[false, true], [false, true], [true, true]]);
   });
 
+  it("shows the ticks of an axis the panels share on the outer panels where they flow", () => {
+    // the panels of the sensitivity in a row: the parameters on the first one only
+    const row = panels(3);
+    row.plots.forEach((plot) => (plot.y.ticks_visible = plot.column === 0));
+    const flowed = layoutSpec(row, { width: 700 });
+    expect(flowed.plots.map(({ y }) => y.ticks_visible)).toEqual([true, false, true]);
+    // ticks the builder shows on every panel stay on every panel
+    const own = layoutSpec(panels(3), { width: 700 });
+    expect(own.plots.map(({ y }) => y.ticks_visible)).toEqual([undefined, undefined, undefined]);
+  });
+
   it("moves a legend at the right below a narrow figure", () => {
     expect(layoutSpec(panels(2), { width: 900 }).legends[0].position).toBe("right");
     expect(layoutSpec(panels(2), { width: 420 }).legends[0].position).toBe("bottom");
@@ -172,6 +183,12 @@ describe("themed", () => {
     expect(dark.plots[0].elements[0].style.marker).toEqual({ type: "diamond", fill: "none", edge: DARK.text });
   });
 
+  it("draws the black error bars of bars in the colour of the text", () => {
+    const indices = { id: "S1_0", kind: "bar", x: [0], height: [0.5], err: [0.1], error_color: "#000000", style: { color: "#2a78d6" } };
+    const dark = themed({ ...spec, plots: [{ ...spec.plots[0], elements: [indices] }] }, "dark");
+    expect(dark.plots[0].elements[0]).toMatchObject({ error_color: DARK.text, style: { color: "#2a78d6" } });
+  });
+
   it("keeps a white text over a bar white, which reads on the colour of the bar", () => {
     const share = { id: "share_0", kind: "text", text: "16 (33%)", style: { color: "#ffffff" } };
     const dark = themed({ ...spec, plots: [{ ...spec.plots[0], elements: [share] }] }, "dark");
@@ -206,6 +223,18 @@ describe.skipIf(runtime === null)("sizeFigure through plot.wasm", () => {
       const { width: drawn } = plot.geometry(sized);
       expect(drawn).toBeLessThanOrEqual(width + 0.5);
       expect(drawn).toBeGreaterThan(width - 40);
+    }
+  });
+
+  it("gives a plot of equal axes a square panel in a card and in the full window", () => {
+    const names = ["log10_Epo_degradation_BaF3", "log10_k_exp_hetero", "log10_k_phos"];
+    const spec = plot.fitPlot("correlation", { parameters: names, matrix: names.map((_, i) => names.map((_, j) => (i === j ? 1 : 0.2))) });
+    for (const box of [{ width: 1300 }, { width: 640 }, { width: 350 }, { width: 1400, height: 600, expanded: true }, { width: 500, height: 900, expanded: true }]) {
+      const sized = sizeFigure(spec, box, plot);
+      const { rect } = plot.geometry(sized).plots[0];
+      expect(Math.abs(rect.width - rect.height), JSON.stringify(box)).toBeLessThan(1);
+      expect(sized.height).toBeLessThanOrEqual(box.expanded ? box.height : spec.height);
+      expect(sized.width).toBeLessThanOrEqual(box.width);
     }
   });
 

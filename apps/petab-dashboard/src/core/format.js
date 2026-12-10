@@ -31,7 +31,8 @@ function special(value) {
  * The format of a column of numbers: every value with the same decimals, which give its largest
  * magnitude `significant` digits, so the column lines up on its decimal point; a column of the
  * very large or very small, or of values over so many decades that those decimals would show
- * a value which is not zero without two significant digits, in exponents of `significant` digits.
+ * a value which is not zero without two significant digits, in exponents of `significant` digits
+ * (and a zero as `0`).
  *
  * @param {ArrayLike<number|null>} values the values of the column
  * @param {number} significant the digits of its largest value
@@ -52,7 +53,8 @@ export function columnFormat(values, significant) {
     const text = special(value);
     if (text !== null) return text;
     const number = Number(value);
-    if (exponent) return number.toExponential(significant - 1);
+    // a zero has no exponent, which the column shows as it is
+    if (exponent) return number === 0 ? "0" : number.toExponential(significant - 1);
     return number.toFixed(decimals);
   };
 }

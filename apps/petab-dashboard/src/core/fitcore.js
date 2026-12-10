@@ -1,5 +1,5 @@
 // The engine side of the dashboard: it opens a PEtab v2 problem with the inline host of
-// sbmlsim-core on a pool of workers and fits it. It knows nothing of the page, so the worker of
+// sbmlsim-core on a pool of workers, fits it and analyses a point of it. It knows nothing of the page, so the worker of
 // the dashboard and a test drive the same code; the host comes in as `core`, the object the
 // inline build defines (`sbmlsimCore`).
 
@@ -155,8 +155,13 @@ function plainEvaluation(evaluation) {
   };
 }
 
+/** A point of a profile without the point of every parameter, which the page does not show. */
+function profilePoint({ parameter, upwards, value, objective, converged, scansDone, scans }) {
+  return { parameter, upwards, value, objective, converged, scansDone, scans };
+}
+
 /**
- * The problem a page has open and its fits: what the worker of the dashboard runs. A problem
+ * The problem a page has open, its fits and its analyses: what the worker of the dashboard runs. A problem
  * replaces the open one only once it opened, so a problem which is refused leaves the open one
  * as it was.
  *
@@ -183,18 +188,72 @@ export function createSession({ core, wasm, createWorker }) {
     },
 
     /**
-     * Fits the open problem (`runFit`) and evaluates its best point: the result with its
-     * `evaluation`, or `null` and the `evaluationError` where the evaluation failed.
+     * Fits the open problem (`runFit`), evaluates its best point and predicts its dense curves:
+     * the result with its `evaluation`, or `null` and the `evaluationError` where the evaluation
+     * failed, and its `curves` (`problem.predict`), `null` where there is no best point or the
+     * prediction failed, so the observables show the prediction at the measured times.
      */
     async fit({ options, signal, onStep, onStage }) {
-      if (!opened) throw new Error("no problem is open");
-      const result = await runFit({ problem: opened.problem, options, signal, onStep });
+      const { problem } = this.opened();
+      const result = await runFit({ problem, options, signal, onStep });
       onStage?.("Evaluating the best fit");
+      let evaluation = null;
+      let evaluationError = null;
       try {
-        return { ...result, evaluation: plainEvaluation(await opened.problem.evaluate(result.best.x)), evaluationError: null };
+        evaluation = plainEvaluation(await problem.evaluate(result.best.x));
       } catch (error) {
-        return { ...result, evaluation: null, evaluationError: error.message };
+        evaluationError = error.message;
       }
+      let curves = null;
+      if (evaluation) {
+        onStage?.("Predicting the observables of the best fit");
+        try {
+          // plain arrays, as the rest of the result, which the page downloads as JSON
+          curves = (await problem.predict(result.best.x)).map((curve) => ({ ...curve, time: Array.from(curve.time), values: Array.from(curve.values) }));
+        } catch {
+          curves = null;
+        }
+      }
+      return { ...result, evaluation, evaluationError, curves };
+    },
+
+    /** The Fisher information at `x` (`problem.fisher`). */
+    async fisher({ x, options = {}, signal }) {
+      return this.opened().problem.fisher(x, { ...options, ...(signal ? { signal } : {}) });
+    },
+
+    /**
+     * The profiles at `x` (`problem.profile`): the objective of the point first (`onMinimum`),
+     * the `minimum` given or the one of the Fisher information there, then every point as it is
+     * walked (`onPoint`, without the point of every parameter). The objective is the one of the
+     * fit and of the profiles, without the uniform priors of the bounds which the evaluation of
+     * a point adds.
+     */
+    async profile({ x, minimum = null, options = {}, signal, onMinimum, onPoint, onStage }) {
+      const { problem } = this.opened();
+      let objective = minimum;
+      if (!Number.isFinite(objective)) {
+        onStage?.("Evaluating the point");
+        ({ objective } = await problem.fisher(x, signal ? { signal } : {}));
+      }
+      onMinimum?.(objective);
+      onStage?.("Walking the profiles");
+      return problem.profile(x, {
+        ...options,
+        ...(signal ? { signal } : {}),
+        ...(onPoint ? { onPoint: (point) => onPoint(profilePoint(point)) } : {}),
+      });
+    },
+
+    /** The global sensitivity over the bounds (`problem.sensitivity`), its progress by batch. */
+    async sensitivity({ options = {}, signal, onProgress }) {
+      return this.opened().problem.sensitivity({ ...options, ...(signal ? { signal } : {}), ...(onProgress ? { onProgress } : {}) });
+    },
+
+    /** The open problem, or the refusal of an action without one. */
+    opened() {
+      if (!opened) throw new Error("no problem is open");
+      return opened;
     },
 
     async close() {

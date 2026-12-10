@@ -1,12 +1,14 @@
 <script setup>
 // The shell of the dashboard: the header with the open problem, the tabs of its views, the
 // error of the last action, and the views.
-import { computed, onBeforeUnmount, onMounted, provide, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 
 import FitView from "./components/FitView.vue";
 import Icon from "./components/Icon.vue";
+import IdentifiabilityView from "./components/IdentifiabilityView.vue";
 import ProblemView from "./components/ProblemView.vue";
 import ResultsView from "./components/ResultsView.vue";
+import SensitivityView from "./components/SensitivityView.vue";
 import TablesView from "./components/TablesView.vue";
 import { Engine } from "./engine.js";
 import { createStore, VIEWS } from "./store.js";
@@ -23,7 +25,12 @@ const enabled = computed(() => ({
   tables: Boolean(state.problem),
   fit: Boolean(state.problem),
   results: Boolean(state.result),
+  identifiability: Boolean(state.problem),
+  sensitivity: Boolean(state.problem),
 }));
+
+/** The view whose work runs: its tab shows a spinner. */
+const RUNS = { fitting: "fit", fisher: "identifiability", profile: "identifiability", sensitivity: "sensitivity" };
 
 const chips = computed(() => {
   const summary = state.problem?.summary;
@@ -35,6 +42,15 @@ const chips = computed(() => {
     [summary.parameters.length, "estimated"],
   ];
 });
+
+// the tab of the view shown is in sight, also where the tabs scroll on a narrow screen
+watch(
+  () => state.view,
+  async (view) => {
+    await nextTick();
+    document.getElementById(`tab-${view}`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  },
+);
 
 function show(view) {
   if (enabled.value[view]) state.view = view;
@@ -91,7 +107,7 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
         :aria-selected="state.view === view.key" :tabindex="state.view === view.key ? 0 : -1"
         :disabled="!enabled[view.key]" @click="show(view.key)" @keydown="onKey($event, k)">
         {{ view.label }}
-        <span v-if="view.key === 'fit' && state.busy === 'fitting'" class="spinner tab-spinner"><span class="sr-only">running</span></span>
+        <span v-if="RUNS[state.busy] === view.key" class="spinner tab-spinner"><span class="sr-only">running</span></span>
         <span v-else-if="view.key === 'results' && state.result" class="tab-dot" aria-hidden="true"></span>
       </button>
     </nav>
@@ -111,6 +127,8 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
       <TablesView v-else-if="state.view === 'tables' && state.problem" :key="state.problem.title + state.problem.yaml" />
       <FitView v-else-if="state.view === 'fit' && state.problem" />
       <ResultsView v-else-if="state.view === 'results' && state.result" />
+      <IdentifiabilityView v-else-if="state.view === 'identifiability' && state.problem && state.analysisSettings" />
+      <SensitivityView v-else-if="state.view === 'sensitivity' && state.problem && state.analysisSettings" />
     </main>
   </div>
 </template>
@@ -335,7 +353,12 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   }
 
   .tabs {
+    gap: 0;
     padding: 0 0.5rem;
+  }
+
+  .tab {
+    padding-inline: 0.65rem;
   }
 
   .main {

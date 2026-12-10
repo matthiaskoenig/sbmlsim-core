@@ -2,8 +2,10 @@
 // from a sub-path, driven in headless Chrome over the DevTools protocol. It opens Boehm, fits it
 // from two starts, checks that the results show the eight plots of the fit report in their
 // groups, expands a plot to the full window and closes it with Escape, downloads a plot as SVG
-// and as PNG, and draws the report in the dark theme and on a narrow screen, with no error or
-// warning in the console.
+// and as PNG, and draws the report in the dark theme and on a narrow screen; there it analyses the
+// best fit: the Fisher information with its correlations, the profiles of two parameters, the
+// Sobol indices of a small design and the elementary effects of Morris, with no error or warning
+// in the console.
 //
 //   npm run build && npm run check:browser
 //   node scripts/browser-check.mjs --chrome /usr/bin/chromium --dist dist
@@ -285,6 +287,54 @@ async function main() {
       "the plots at the width of a narrow screen",
     );
     step("the plots fit a narrow screen");
+
+    // the analyses at the best fit, on the narrow screen in the dark theme
+    const tab = (key) => click(`document.getElementById("tab-${key}")`);
+    // no black and no ink of the light theme, such as the error bars of bars, on the dark page
+    const fitsNarrow = `document.documentElement.scrollWidth <= 390 && document.querySelectorAll(".plot svg.sbmlsim-figure [fill='#000000'], .plot svg.sbmlsim-figure [stroke='#000000']").length === 0
+      && [...document.querySelectorAll(".plot svg.sbmlsim-figure .sbmlsim-element path")].every((path) => getComputedStyle(path).stroke !== "rgb(27, 31, 36)")`;
+    await tab("identifiability");
+    await until(`document.querySelector("[data-plot=correlation] svg.sbmlsim-figure")`, "the correlations of the Fisher information");
+    const point = await evaluate(`document.querySelector(".point").textContent`);
+    if (!point.includes("best fit")) throw new Error(`the analyses are not at the best fit: ${point}`);
+    const fisherRows = await evaluate(`document.querySelectorAll("[aria-labelledby=fisher-title] tbody tr").length`);
+    if (fisherRows !== 9) throw new Error(`the Fisher information has ${fisherRows} rows, not 9`);
+    step("the identifiability shows the Fisher information and the correlations at the best fit");
+
+    await click(button("None"));
+    await until(`[...document.querySelectorAll("input[name=profileParameters]")].every((box) => !box.checked)`, "no parameter chosen");
+    for (const id of ["log10_k_phos", "log10_sd_pSTAT5A_rel"]) {
+      await click(`document.querySelector("input[name=profileParameters][value=${id}]")`);
+      await until(`document.querySelector("input[name=profileParameters][value=${id}]").checked`, `${id} chosen`);
+    }
+    await evaluate(`(() => { const input = document.querySelector("input[name=maxPoints]"); input.value = "6"; input.dispatchEvent(new Event("input")); return true; })()`);
+    await click(button("Profile"));
+    await until(`document.querySelectorAll(".profile-result tbody tr").length === 2 && document.querySelector("[data-plot=profiles] svg.sbmlsim-figure")`, "the profiles of two parameters");
+    await until(fitsNarrow, "the profiles at the width of a narrow screen in the dark theme");
+    step("the profiles of two parameters draw with their intervals");
+
+    await tab("sensitivity");
+    await until(`document.querySelector("input[name=samples]")`, "the form of the sensitivity");
+    await evaluate(`(() => { const input = document.querySelector("input[name=samples]"); input.value = "16"; input.dispatchEvent(new Event("input")); return true; })()`);
+    await click(button("Analyse"));
+    await until(`document.querySelector("[data-plot=sensitivity] svg.sbmlsim-figure")`, "the Sobol indices");
+    // 16 base samples of Saltelli's design of 9 parameters: 16 × (9 + 2) points
+    const counters = await evaluate(`Object.fromEntries([...document.querySelectorAll(".counters div")].map((d) => [d.querySelector("dt").textContent, d.querySelector("dd").textContent.trim()]))`);
+    if (counters.Points !== "176 / 176" || counters.Failed !== "0") throw new Error(`the counters of the sensitivity are ${JSON.stringify(counters)}`);
+    await until(fitsNarrow, "the Sobol indices at the width of a narrow screen in the dark theme");
+    step("the Sobol indices of a small design draw with their failed points");
+
+    await evaluate(`(() => { const select = document.querySelector("select[name=method]"); select.value = "morris"; select.dispatchEvent(new Event("change")); return true; })()`);
+    await until(`document.querySelector("input[name=samples]").placeholder === "64"`, "the trajectories of Morris");
+    await evaluate(`(() => { const input = document.querySelector("input[name=samples]"); input.value = "4"; input.dispatchEvent(new Event("input")); return true; })()`);
+    await click(button("Analyse"));
+    // 4 trajectories of 9 parameters: 4 × (9 + 1) points, the effects on the objective as a plot and a table
+    await until(
+      `document.querySelector(".counters dd")?.textContent.trim() === "40 / 40" && document.querySelector("[data-plot=sensitivity] svg.sbmlsim-figure [data-legend=mu_star]") && document.querySelectorAll(".sensitivity-result table tbody tr").length === 9`,
+      "the elementary effects of Morris",
+    );
+    await until(fitsNarrow, "the elementary effects at the width of a narrow screen in the dark theme");
+    step("the elementary effects of Morris draw as a plot above their table");
 
     if (problems.length > 0) throw new Error(`the console has errors:\n${problems.join("\n")}`);
     step("no error or warning in the console");

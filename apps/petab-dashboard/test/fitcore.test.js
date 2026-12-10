@@ -1,7 +1,9 @@
 // The engine side of the dashboard against the runtime of the build and the inline host, as the
 // worker of the page runs it: every example opens within its reference, one fits from two starts
-// with the cost of every step, stops when it is cancelled, and an upload which is not a problem
-// of PEtab v2 is refused with what is wrong.
+// with the cost of every step and the dense curves of its best point, stops when it is cancelled,
+// analyses a point (the Fisher information, the profiles with their points as they come, the
+// global sensitivity with its progress), and an upload which is not a problem of PEtab v2 is
+// refused with what is wrong.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -178,6 +180,95 @@ describe.skipIf(runtime === null)("the fit of the dashboard", () => {
     } finally {
       await session.close();
     }
+  });
+
+  it("predicts the dense curves of the best point of a fit, and keeps the fit where the prediction fails", async () => {
+    const session = createSession({ core, wasm, createWorker: () => new Worker(core.WORKER_SOURCE, { eval: true }) });
+    try {
+      await session.open({ files: exampleFiles("Perelson_Science1996"), yaml: "problem.yaml", workers: 2 });
+      const result = await session.fit({ options: { starts: 1, maxIterations: 2 } });
+      expect(result.curves.length).toBeGreaterThan(0);
+      const [curve] = result.curves;
+      expect(curve).toMatchObject({ observable: expect.any(String) });
+      expect(curve.time.length).toBeGreaterThanOrEqual(200);
+      expect(curve.values.length).toBe(curve.time.length);
+      expect(Array.isArray(curve.time) && Array.isArray(curve.values)).toBe(true);
+      session.problem.predict = async () => {
+        throw new Error("the prediction broke");
+      };
+      const fallback = await session.fit({ options: { starts: 1, maxIterations: 2 } });
+      expect(fallback.curves).toBeNull();
+      expect(fallback.evaluation).not.toBeNull();
+    } finally {
+      await session.close();
+    }
+  });
+
+  describe("the analyses of a session", () => {
+    let session;
+    let x;
+
+    beforeAll(async () => {
+      session = createSession({ core, wasm, createWorker: () => new Worker(core.WORKER_SOURCE, { eval: true }) });
+      const { summary } = await session.open({ files: exampleFiles("Boehm_JProteomeRes2014"), yaml: "problem.yaml", workers: 2 });
+      x = summary.parameters.map(({ nominal }) => nominal);
+    });
+
+    afterAll(() => session?.close());
+
+    it("give the Fisher information at a point with the intervals of the level", async () => {
+      const fisher = await session.fisher({ x, options: { level: 0.9 } });
+      expect(fisher.parameters).toHaveLength(9);
+      expect(fisher.level).toBe(0.9);
+      expect(fisher.standardErrors).toHaveLength(9);
+      expect(fisher.correlation).toHaveLength(9);
+    });
+
+    it("profile two parameters with the objective of the point first and every point as it comes", async () => {
+      const points = [];
+      let minimum = null;
+      const profiles = await session.profile({
+        x,
+        options: { parameters: ["log10_Epo_degradation_BaF3", "log10_k_exp_hetero"], maxPoints: 3 },
+        onMinimum: (value) => (minimum = value),
+        onPoint: (point) => points.push(point),
+      });
+      // the objective of the profiles at their point, which a lower one of a profile replaces
+      expect(minimum).toBeCloseTo((await session.fisher({ x })).objective, 9);
+      expect(profiles.minimum).toBeLessThanOrEqual(minimum + 1e-9);
+      expect(profiles.profiles.map(({ parameter }) => parameter)).toEqual(["log10_Epo_degradation_BaF3", "log10_k_exp_hetero"]);
+      expect(points.length).toBeGreaterThan(0);
+      expect(points.at(-1)).toMatchObject({ scansDone: 4, scans: 4 });
+      expect(points[0].x).toBeUndefined();
+    });
+
+    it("profile from the objective of the point given", async () => {
+      let minimum = null;
+      await session.profile({ x, minimum: 123, options: { parameters: ["log10_k_phos"], maxPoints: 2 }, onMinimum: (value) => (minimum = value) });
+      expect(minimum).toBe(123);
+    });
+
+    it("stop a profile which is cancelled, with the reason of the abort", async () => {
+      const controller = new AbortController();
+      const running = session.profile({ x, options: { parameters: ["log10_k_exp_hetero"] }, signal: controller.signal, onPoint: () => controller.abort() });
+      await expect(running).rejects.toMatchObject({ name: "AbortError" });
+    });
+
+    it("give the Sobol indices of the objective with the progress of every batch", async () => {
+      const progress = [];
+      const sobol = await session.sensitivity({ options: { method: "sobol", samples: 8 }, onProgress: (p) => progress.push(p) });
+      expect(sobol.method).toBe("sobol");
+      expect(sobol.outputs[0].name).toBe("objective");
+      expect(sobol.outputs[0].S1).toHaveLength(9);
+      expect(sobol.evaluations).toBe(8 * (9 + 2));
+      expect(progress.at(-1)).toMatchObject({ done: sobol.evaluations, total: sobol.evaluations });
+    });
+
+    it("give the elementary effects of Morris of an observable", async () => {
+      const morris = await session.sensitivity({ options: { method: "morris", samples: 4, objective: false, observables: ["pSTAT5A_rel"] } });
+      expect(morris.outputs.map(({ name }) => name)).toEqual(["pSTAT5A_rel"]);
+      expect(morris.outputs[0].muStar).toHaveLength(9);
+    });
   });
 
   it("names the file a problem lacks, and refuses a problem of PEtab v1", async () => {
