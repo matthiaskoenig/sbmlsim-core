@@ -886,3 +886,34 @@ test("a deadline of a request which is no whole number of milliseconds is refuse
     assert.match(body.detail, /X-Sbmlsim-Deadline-Ms/);
   }
 });
+
+test("the model keys of one compiled model share it in the pool", async () => {
+  // as sbmlsim writes a variant, every model key of it names one compiled model: the pool
+  // compiles it once and a worker instantiates it once, whichever key a run names
+  const dir = tempDir("sbmlsim-core-panel-aliases-");
+  cpSync(path.dirname(bundleFile), dir, { recursive: true });
+  const data = JSON.parse(readFileSync(bundleFile, "utf8"));
+  data.models.alias = { ...data.models[PANEL_MODEL] };
+  for (const answers of Object.values(data.answers)) answers.panels.conc.run.model = "alias";
+  const file = path.join(dir, "bundle.json");
+  writeFileSync(file, JSON.stringify(data));
+  const pool = await createPool({ ...runtimeBytes(), workers: 2, createWorker: nodeWorker });
+  closing.push(pool);
+  const added = [];
+  const shared = create({
+    bundle: pathToFileURL(file),
+    pool: {
+      maxQueuedJobs: pool.maxQueuedJobs,
+      hasModel: (key) => pool.hasModel(key),
+      addModel: (key, ...args) => {
+        added.push(key);
+        return pool.addModel(key, ...args);
+      },
+      simulate: (...args) => pool.simulate(...args),
+    },
+  });
+  const [amount, conc] = await Promise.all([simulate(shared, "amount"), simulate(shared, "conc")]);
+  assert.equal(added.length, 1);
+  assert.deepEqual(bits(amount.body.curves.B[0]), bits(column(mainThread(), "B")));
+  assert.deepEqual(bits(conc.body.curves["[A]"][0]), bits(column(mainThread(), "[A]", 1000)));
+});
