@@ -1,10 +1,13 @@
 # Charts
 
-`sbmlsim_core.chart` builds the figures of the contract [figure/1](plot.md#the-contract-figure1) in python: a `Chart` is a grid of plots, and its spec is drawn by the renderer of the package, `sbmlsim_core.render_svg` and `render_png`. It is the chart builder of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/plotting/), which re-exports it as `sbmlsim.plot.Chart`, and it is here so that a package which sbmlsim depends on draws charts as well. The module is pure python and needs numpy only, as the package does: quantities of [pint](https://pint.readthedocs.io) and data arrays of [xarray](https://docs.xarray.dev) are read when they are given, and neither is imported by the chart.
+`sbmlsim_core.chart` builds [figure/1](plot.md#the-contract-figure1) specs in python: a `Chart` is a grid of plots, drawn by the renderer of the package (`sbmlsim_core.render_svg`, `render_png`). [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/plotting/) re-exports it as `sbmlsim.plot.Chart`. It needs numpy only and reads [pint](https://pint.readthedocs.io) quantities and [xarray](https://docs.xarray.dev) data arrays.
 
 ## The chart builder
 
-A `Chart` is a grid of plots, `chart.plot(row, column, x=..., y=...)` adds one, and the methods of a plot add elements: `curve` (lines, markers and error bars), `band`, `area`, `bar`, `box`, `violin`, `histogram`, `heatmap`, `contour`, `text`, `arrow`, `rule`, `polygon` and `colorbar`. Each returns the id of its element. The data are sequences, numpy arrays, quantities or data arrays. An axis, `ChartAxis(label=..., unit=...)`, converts the quantities on it to its unit, takes the unit of the first quantity when it has none and takes the `name` of a data array as its label, and the renderer shows it as `<label> [<unit>]`, the unit in the short form of pint (`h` for `hr`, `ng/ml` for `nanogram / milliliter`, `sbmlsim_core.chart.short_unit`). A chart is saved by the suffix of its path, `.svg`, `.png` (with `dpi=`, and `threads=`, the threads the PNG is drawn on, every CPU of the process by default, the number of the variable `SBMLSIM_CORE_PNG_THREADS` without, 1 in a worker of a pool of processes; the PNG is the same on any number, since 0.50.0) or `.json`, its spec, and `chart.png(dpi=..., threads=...)` gives the bytes of the PNG; every file is written atomically:
+`chart.plot(row, column, x=..., y=...)` adds a plot. Its methods add elements and return their id: `curve` (lines, markers, error bars), `band`, `area`, `bar`, `box`, `violin`, `histogram`, `heatmap`, `contour`, `text`, `arrow`, `rule`, `polygon`, `polygons`, `image` and `colorbar`. Data are sequences, numpy arrays, quantities or data arrays.
+
+- **Axes**: `ChartAxis(label=..., unit=...)` converts quantities to its unit (default: that of the first quantity), takes a data array's `name` as label, and shows `<label> [<unit>]`, the unit in pint's short form (`short_unit`).
+- **Saving**: `chart.save(path)` writes `.svg`, `.png` (`dpi=`, `threads=`) or `.json` (the spec), atomically; `chart.png(...)` returns PNG bytes. `threads` defaults to all CPUs, capped by `SBMLSIM_CORE_PNG_THREADS`; pass 1 in a process pool worker. The PNG is identical on any number of threads.
 
 ```python
 import numpy as np
@@ -34,9 +37,17 @@ chart.save("elimination.json")
 
 ![Output figure](images/chart/chart-01.svg)
 
-A plot can have several colour bars: every `plot.colorbar(scale, low, high, label=...)` adds one, stacked right of the panel. A bar takes the part of its colour map it shows (`start`, `end`, from 0 to 1), its `ticks` and their `tick_labels`, and `categorical=True` draws one band per integer from `low` to `high`, labelled by `tick_labels`. `chart.plot(legend_swatches={group: {...}})` draws the swatch of a legend group in a style of its own, the style keywords of `curve`, e.g. the middle colour of lines which differ in colour. A text, a title or a label breaks its lines at `\n`, a tick label too. The fonts of a chart take the sizes `title`, `label`, `tick`, `tick_y` (the y axes and the colour bars), `legend` and `plot_title` (the titles of the plots, `label` without) and the weights `title_weight`, `label_weight`, `tick_weight` and `legend_weight`, `normal` or `bold`: `Chart(fonts={"label": 13, "label_weight": "bold"})`.
+### Colour bars, fonts and heat maps
 
-A heat map and a colour bar take the sequential and the diverging colour maps of matplotlib by their names, in the case of matplotlib or in lower case (`Blues`, `Reds`, `PuRd`, `YlOrRd`, `RdBu`, ...), each also reversed (`Blues_r`); `sbmlsim_core.COLOR_SCALES` lists them, and a value has the colour matplotlib gives it. A heat map places its cells on the categories of its axes, or with `x_edges` and `y_edges` between edges on numeric axes, which stay numeric, so a space-time heat map shares its time with a curve below it. `ChartAxis(line_visible=False)` hides the line of an axis, and `chart.plot(aspect="equal")` makes a unit of y as long as a unit of x by widening the limits of one axis, so a lobule is a regular hexagon without measuring the panel. Error bars take caps of matplotlib's `capsize` in pixels (`error_cap=`: a cap reaches that far to each side of its bar and is twice as long, since 0.37.0; before as long), a text its `size` and `weight`, and a text keeps its runs of spaces. The panel of a plot is at least 20 pixels over its span, so a grid of many thin columns fits its chart as long as its plots span several of them:
+- **Colour bars**: `plot.colorbar(scale, low, high, label=...)` stacks one right of the panel; `start`/`end` (0 to 1) crop the map, `ticks`/`tick_labels` set ticks, `categorical=True` draws one band per integer.
+- **Legend swatches**: `chart.plot(legend_swatches={group: {...}})` styles a group's swatch with `curve` keywords.
+- **Line breaks**: texts, titles, labels and tick labels break at `\n`.
+- **Fonts**: `Chart(fonts=...)` takes sizes `title`, `label`, `tick`, `tick_y` (y axes and colour bars), `legend`, `plot_title` and weights `title_weight`, `label_weight`, `tick_weight`, `legend_weight` (`normal`/`bold`).
+- **Colour maps**: matplotlib's sequential and diverging maps by name, any case (`Blues`, `RdBu`, `Blues_r`, ...), listed in `sbmlsim_core.COLOR_SCALES`.
+- **Heat maps** place cells on categories, or between `x_edges`/`y_edges` on numeric axes.
+- **Axes and aspect**: `ChartAxis(line_visible=False)` hides an axis line; `chart.plot(aspect="equal")` equalizes x and y units.
+- **Error caps and texts**: `error_cap=` is `capsize` in pixels; texts take `size` and `weight`.
+- **Thin columns**: a panel is at least 20 pixels wide over its span, so a grid of many thin columns fits.
 
 ```python
 import numpy as np
@@ -93,7 +104,14 @@ chart
 
 ![Output figure](images/chart/chart-02.svg)
 
-A colour map is a name or the colours of a map at positions, `[(0.0, color), (0.3, color), ..., (1.0, color)]`, as matplotlib's `LinearSegmentedColormap.from_list`, wherever a scale is taken (`colorbar`, `heatmap`). A colour bar takes `marks`, lines across it at values such as the default of the scan, and goes right of its panel (`placement="right"`), above the panels of its row (`"top"`, centred over them, `length` its share of their width, matplotlib's `shrink`, and `thickness` in pixels) or into its panel (`"inset"`, at a `loc` of the legend locations, which a legend at `best` goes around). An axis takes the values of its `ticks` and their `tick_labels`, so a time axis ticks every 24 hours; the renderer ticks a log axis at round values, its decades or 1, 2 and 5 of a decade, written plainly unless they are large or small (since 0.50.0), and the ticks of large or small values of a linear axis with a multiplier at the end of the axis, as matplotlib. A curve takes the markers of matplotlib (`MARKERS`: `triangle_down`, `star`, `x_filled`, `thin_diamond`, ...), half filled with `marker_fill_style` (`left`, `right`, `bottom`, `top`) and the fill of the other half `marker_fill_alt`, and the width of its error bars, `error_width`; a box its width, `box_width`. A plot takes a `legend_title` and `legend_columns` (matplotlib's `ncol`, inside or outside), and a chart a legend below the grid, `Chart(legend_position="bottom", legend_columns=3, legend_title=...)`, of the entries of all plots. A text takes `family="monospace"`, every character 0.6 of its size wide, so a table of lines padded with spaces keeps its columns; the signs of units (`mg⋅l⁻¹`, `µmol·min⁻¹`, `±`, `≤`) are measured and drawn in every format:
+### Custom colour maps, ticks, markers and legends
+
+- **Custom colour maps**: a scale is a name or `[(0.0, color), ..., (1.0, color)]` (`LinearSegmentedColormap.from_list`).
+- **Colour bar marks and placement**: `marks` draw lines across a bar. `placement` is `"right"` (default), `"top"` (above its row; `length` as share of width, `thickness` in pixels) or `"inset"` (at a legend `loc`).
+- **Ticks**: an axis takes `ticks` and `tick_labels`. Log axes tick at decades with minor ticks, or at 1, 2 and 5 below three decades; very large or small linear ticks get a multiplier, as in matplotlib.
+- **Markers**: matplotlib's markers (`MARKERS`), half filled via `marker_fill_style` and `marker_fill_alt`; `error_width`, `box_width`.
+- **Legends**: a plot takes `legend_title` and `legend_columns`; `Chart(legend_position="bottom", ...)` draws one legend of all plots below the grid.
+- **Monospace and unit signs**: `family="monospace"` keeps padded columns aligned; unit signs (`mg⋅l⁻¹`, `±`) draw in every format.
 
 ```python
 import numpy as np
@@ -157,7 +175,18 @@ chart
 
 ![Output figure](images/chart/chart-03.svg)
 
-Since 0.33.0 error bars take their two sides apart, `yerr=(low, high)` or `{"low": ..., "high": ...}`, a value which is not finite a side which is not drawn, so a median with its quantiles or an SD above the mean alone is drawn as matplotlib draws it. `plot.contour(x, y, values, levels, scale=..., labels=True)` draws contour lines with their labels inline, as matplotlib's `contour` and `clabel`, and with `filled=True` the bands between the levels, as `contourf`; a scale takes `gamma`, matplotlib's `PowerNorm`. `plot.arrow(x, y, x_from, y_from, text=...)` draws an arrow from a tail to a head, matplotlib's `annotate`, with an `open`, a `filled` or no `head`, or a filled arrow with a `body`. A text takes a `rotation`, a vertical anchor `baseline`, a `box` behind it and a `loc` in a corner of the panel (matplotlib's `AnchoredText`); every text draws `_{...}` as a subscript and `^{...}` as a superscript. A curve, a polygon, a text and an arrow take `coordinates="axes"`, fractions of the panel, and `clip=False`, drawn over the whole figure, e.g. the slashes of a broken axis. `chart.plot(inset=(host, (x, y, width, height)))` puts a plot into the panel of another one (matplotlib's `inset_axes`), `frame_color` and `frame_width` draw all four sides of a panel, `x2=ChartAxis(...)` a second x axis on top (`twiny`) and `ChartAxis(tick_label_color=...)` colours the tick labels, one colour or one per tick. Bars and histograms stack on their `base` (matplotlib's `bottom`), a histogram draws its bars without seams, a box takes the colour of its median and the opacity of its whiskers, and the markers `octagon` and `tri_down`, `tri_up`, `tri_left`, `tri_right` join the others. A plot takes further `legends` of the groups they list (each with its `title` and `loc`), a `legend_anchor` (matplotlib's `bbox_to_anchor`) and `legend_tuples`, groups whose swatch shows the markers of all their elements; a chart takes `legends` of the figure, right of the grid or below it, and `row_titles`, and its fonts `plot_title_weight`, `colorbar_label` and `legend_family`. A colour bar takes triangles at its ends (`extend`), spans `rows` of the grid, and goes along the top of its panel as a strip (`placement="strip"`) or in place of the panel (`"panel"`). A log axis has its decades and its minor ticks, or 1, 2 and 5 of a decade over a span of less than three decades, and a legend at `best` takes the place matplotlib takes where it covers no data, else it goes outside (since 0.50.0):
+### Error bars, contours, arrows and insets
+
+- **Asymmetric error bars**: `yerr=(low, high)` or `{"low": ..., "high": ...}`; a non-finite value omits that side.
+- **Contours**: `plot.contour(x, y, values, levels, scale=..., labels=True)`; `filled=True` fills between levels. A scale takes `gamma` (`PowerNorm`).
+- **Arrows**: `plot.arrow(x, y, x_from, y_from, text=...)` with an `open`, `filled` or no `head`, or a `body`.
+- **Texts** take `rotation`, `baseline`, `box` and a corner `loc`; `_{...}` and `^{...}` are sub- and superscripts.
+- **Axes coordinates and clipping**: curves, polygons, texts and arrows take `coordinates="axes"` (fractions of the panel) and `clip=False` (drawn over the whole figure).
+- **Insets, frames and a top axis**: `chart.plot(inset=(host, (x, y, width, height)))`; `frame_color`, `frame_width`; `x2=ChartAxis(...)` adds a top x axis; `tick_label_color` (one or per tick).
+- **Stacks and boxes**: bars and histograms stack on `base`; boxes take a median colour and whisker opacity. Also markers `octagon` and `tri_down`/`up`/`left`/`right`.
+- **More legends**: a plot takes further `legends` (`title`, `loc`), `legend_anchor` (`bbox_to_anchor`) and `legend_tuples`. A chart takes figure `legends` and `row_titles`; fonts take `plot_title_weight`, `colorbar_label`, `legend_family`.
+- **More colour bars**: `extend` adds end triangles, `rows` spans rows, `placement="strip"` runs along the panel top, `"panel"` replaces the panel.
+- **`best`**: a legend at `best` goes where matplotlib puts it if that covers no data, else outside.
 
 ```python
 import numpy as np
@@ -237,7 +266,13 @@ chart
 
 ![Output figure](images/chart/chart-04.svg)
 
-Since 0.34.0 `plot.image(image, (x0, x1, y0, y1))` draws a raster image over a rectangle of the axes, matplotlib's `imshow` with its `extent`, `origin` and `interpolation`, under the other elements of the plot, e.g. the scan of a figure of a study under the data digitized from it: the bytes of a PNG, its base64, or an RGB(A) array of bytes or of shares of 1 (`sbmlsim_core.image_png`), embedded in the SVG and drawn in the PNG. Every element takes `z`, matplotlib's `zorder`, which orders the elements of both y axes together. Bars and histograms take `edge_color` and `edge_width` (white edges between stacked bars), and the legend shows the edge of a bin; a box takes `median_opacity`. A legend of the figure goes above the grid (`position="top"`) and under or over a `column` of the grid, every legend takes its `size`, `weight` and `frame` (`legend_size`, `legend_weight`, `legend_family` and `legend_frame` of a plot, matplotlib's `fontsize` and `frameon`), and a `legend_anchor` beyond the panel reserves its room. A colour bar goes below the panels of its row (`placement="bottom"`) and puts its ticks on the `tick_side` it is given, the fonts take `colorbar_tick` and `colorbar_label_weight`, and an axis takes its `tick_weight` and `label_size`:
+### Images, drawing order and edges
+
+- **Images**: `plot.image(image, (x0, x1, y0, y1))` draws a raster image (PNG bytes, base64 or an RGB(A) array; `sbmlsim_core.image_png`) under the other elements, like `imshow`.
+- **Drawing order**: every element takes `z` (`zorder`).
+- **Edges**: bars and histograms take `edge_color` and `edge_width`. A box takes `median_opacity`.
+- **Legend placement and fonts**: figure legends take `position="top"` or a `column`; legends take `size`, `weight`, `frame` (plot: `legend_size`, `legend_weight`, `legend_family`, `legend_frame`); a `legend_anchor` outside the panel reserves room.
+- **Colour bars below a row**: `placement="bottom"`, `tick_side`. Fonts take `colorbar_tick`, `colorbar_label_weight`; axes `tick_weight`, `label_size`.
 
 ```python
 import numpy as np
@@ -324,7 +359,9 @@ chart
 
 ![Output figure](images/chart/chart-05.svg)
 
-Since 0.51.0 the median of a band takes a drawing order of its own, `median_z`: the area of a band keeps its `z` and its median line is drawn at `median_z` among the elements of the plot, so the areas of overlapping bands go beneath every line while each median stays visible over the areas of the others. The band stays one element: one legend entry with the swatch of before, one group which its entry toggles, and a pointer on the median reads out the band (its label, `x`, the median and the edges), also where it lies over the area of another band. Without `median_z` the median is drawn with its area as before:
+### Medians of bands
+
+`median_z` draws a band's median at its own drawing order while the area keeps `z`, so overlapping areas stay beneath every median. The band stays one element.
 
 ```python
 import numpy as np
@@ -364,7 +401,13 @@ plot.curve(
 
 ![Output figure](images/chart/chart-06.svg)
 
-Since 0.52.0 polygons are coloured by a value each through a colour scale, `plot.polygons(rings, values, ids=...)`, e.g. the zones of a lobule coloured by a readout: polygon `k` has the rings `rings[k]` (a ring inside another one is a hole), the id `ids[k]` and the value `values[k]`, and is filled with the colour a colour bar of the same scale shows for its value. A value which is not finite is a polygon without a value, drawn in `missing` (a light grey by default), never black or transparent. A readout which is the same everywhere, e.g. at the start of a simulation, is a scale of one value (`low` equal to `high`): every polygon takes the middle colour of the part of the map and the colour bar one tick at its middle. The colours come from the values alone, so a page recolours a drawn map without a new layout, and a click on a polygon of a `pickable` element names its id there (see [JavaScript](javascript.md#draw-a-figure)):
+### Polygons coloured by value
+
+`plot.polygons(rings, values, ids=...)` fills polygon `k` (rings `rings[k]`, a ring inside another is a hole) with the colour a colour bar of the same scale shows for `values[k]`.
+
+- A non-finite value is drawn in `missing` (light grey by default).
+- A scale of one value (`low` equal to `high`) gives every polygon the middle colour and the colour bar one tick.
+- A click on a polygon of a `pickable` element names its id (see [JavaScript](javascript.md#draw-a-figure)).
 
 ```python
 import numpy as np
@@ -409,7 +452,13 @@ for column, (title, values) in enumerate(
 
 ![Output figure](images/chart/chart-07.svg)
 
-A chart shows itself in a notebook, where its SVG is the last expression of a cell. The SVG is the default format of the package, the PNG takes a `dpi` (the resolution is stored in the PNG), and the JSON is the spec of the contract `figure/1`, `chart.spec()` as a dictionary, written compactly by `chart.to_json()` and `chart.save("*.json")` (no space between the tokens, every number the shortest text of its double, so it reads back exactly; indented before 0.78.0), which `sbmlsim_core.render_svg` and the renderer of the JavaScript host draw again. Since 0.78.0 the JSON holds a column of a curve, a band or an area of at least 64 values (`DENSE_COLUMN_LENGTH`) as the base64 of its doubles, `{"f64": "<base64>"}`, which keeps every double bit for bit at about 10.7 bytes per value, so a figure of many draws is about half its decimal JSON; a shorter column, e.g. of data points, stays an array of numbers (see [the columns of 0.78.0](plot.md#the-columns-of-0780)). `chart.spec()` gives every column as an array, and `plain_spec` the same of the JSON: A value which is not finite is a gap in a curve, `null` in the JSON, and so is a value which is not positive on a log axis, which is drawn as a gap and kept as it is in the JSON.
+### Formats
+
+SVG is the default format, and a chart that ends a notebook cell shows as its SVG. PNG stores its `dpi`.
+
+- **JSON** is the `figure/1` spec, `chart.spec()` as a dictionary, written compactly by `chart.to_json()` and `chart.save("*.json")`; numbers read back exactly. `sbmlsim_core.render_svg` and the JavaScript host draw it.
+- **Encoded columns**: a column of a curve, band or area of at least 64 values (`DENSE_COLUMN_LENGTH`) is stored as `{"f64": "<base64>"}` ([Encoded columns](plot.md#encoded-columns)); `plain_spec` and `column_values` decode.
+- **Gaps**: non-finite values, and non-positive ones on log axes, are gaps.
 
 ```python
 import json
@@ -423,12 +472,21 @@ assert plain_spec(saved) == lines.spec()
 y = column_values(saved["plots"][0]["elements"][0]["y"])  # numpy, a gap NaN
 ```
 
-The margins of a plot are measured from its tick labels, so a frame whose labels change width (`0.0012`, then `-0.0025`) or which has no ticks yet moves its axes. Since 0.66.0 an axis keeps the room of its tick labels with `tick_label_room`, the width in pixels of a tick label it reserves room for: `ChartAxis(tick_label_room=48)` lays the axis out as if it had, next to its own labels, a label of 48 pixels on one line at its tick font, rotated by its `tick_rotation`. The margin of its tick labels is then never less than that room, also without ticks and with hidden tick labels or marks, and an x axis reserves half of it right of the panel, where its last label reaches; the plot area stays at the same pixels whatever labels fit into the room. The labels are drawn as before, and a label wider than the room grows the margin as it would without one, so choose the room of the widest label the axis will show, e.g. `sbmlsim_core.text_width("-0.0025", 11)` for labels of seven characters at the default tick size of 11. Since 0.66.1 the room also keeps the band the layout reserves around a label of its width on the left and bottom axes (the tick mark, its padding, the label unrotated and 4 px past it), so such a room holds the axes and the panel where its label puts them, on every side and with `tick_rotation`, whatever narrower labels the axis draws. On the bottom, top and right axes it is the margin the label takes without a room; the left axis measures a label by an estimate of its characters, which `text_width` is never less than for labels of digits, so there the room may be up to 4 px more than the label takes alone, and the exact margin of a label is the left of the panel of `sbmlsim_core.figure_geometry` with it less the one without ticks. Without it the margins are those of the labels, byte for byte as before.
+### Room for tick labels
 
+Margins follow tick label widths, so axes move between frames. `ChartAxis(tick_label_room=48)` reserves room for a 48-pixel label, keeping the panel fixed:
+
+- The margin is never less than the room, even without ticks; an x axis reserves half of it right of the panel.
+- A wider label grows the margin, so size the room for the widest label, e.g. `sbmlsim_core.text_width("-0.0025", 11)`.
+- On the left axis the room may exceed the exact margin by up to 4 px (`sbmlsim_core.figure_geometry` gives it).
 
 ## Drawings
 
-A chart draws a technical drawing, a schematic or a map as well as a plot of data, with three options of the renderer (since 0.55.0). `Chart(drawing=True)` is a drawing: it has no paper, so it is transparent where nothing is drawn, and it is cropped to the panels of its plots, which are laid out to span its `width` and `height`; a plot whose axes draw nothing, from 0 to the width and the height in pixels, is then the whole drawing at one pixel a unit. The colour `currentColor` (any case) is the colour of the text of the page the SVG is placed in, so a drawing in it reads on a light and on a dark page alike; a PNG draws it in the ink of the light theme, `#1b1f24`. `with plot.group(id):` draws the elements added in the block in one group of the SVG, `<g class="sbmlsim-group" data-element="<id>">`, at the place of the first of them, so the outline, the fill and the label of a part are one region a page opens: [sbmlsim-web](https://github.com/matthiaskoenig/sbmlsim-web) takes the `data-element` of a drawing as the key of a region of an app figure. A group belongs to one plot, its id is no id of an element, and its elements keep their own ids, legends and picks.
+A chart can draw a technical drawing, schematic or map:
+
+- **`Chart(drawing=True)`** has no paper and is cropped to its panels; a plot with hidden axes from 0 to the width and height draws at one pixel per unit.
+- **`currentColor`** is the text colour of the page (PNG: `#1b1f24`).
+- **`with plot.group(id):`** puts the block's elements in one SVG group, `<g class="sbmlsim-group" data-element="<id>">`, a region [sbmlsim-web](https://github.com/matthiaskoenig/sbmlsim-web) can open. Its elements keep their ids, legends and picks.
 
 ```python
 import numpy as np
@@ -490,11 +548,11 @@ chart.save("setup.svg")
 
 ## Quantities and data arrays
 
-The chart reads quantities and data arrays by duck typing, so neither pint nor xarray is a dependency of the package:
+Quantities and data arrays are read by duck typing:
 
-- a quantity is an object with `to(unit)`, `magnitude` and `units`, a quantity of pint among them. It is converted by its own registry, `quantity.to(unit)` with the unit of the axis as text, so the units of the registry it was made with are known, those a package defines in a registry of its own included. A quantity of another dimension than its axis raises the `DimensionalityError` of its registry, which names the axis.
-- a data array is an object with `values`, `dims` and `attrs`, a `xarray.DataArray` among them, and `attrs["units"]` is its unit. A data array on an axis of its unit, or on an axis without a unit, which it gives its unit, is taken as it is; one of another unit is converted with the application registry of pint (`pint.get_application_registry()`, which a package with a registry of its own sets with `pint.set_application_registry`), so this conversion needs pint, and without pint it raises a `ValueError` which says so.
-- an axis unit the registry of a quantity does not know is shown as given and takes no quantity, e.g. an international unit of a substance.
+- A **quantity** has `to(unit)`, `magnitude`, `units` and converts with its own registry; a wrong dimension raises its `DimensionalityError`.
+- A **data array** has `values`, `dims` and `attrs`, its unit in `attrs["units"]`. Another unit converts with `pint.get_application_registry()` (`ValueError` without pint); on an axis of its unit or without unit it is used as is.
+- An axis unit unknown to the quantity's registry is shown as given and takes no quantity.
 
 ```python
 import pint
@@ -508,12 +566,12 @@ plot.curve(
 plot.spec()["y"]["unit"]  # "mM", the unit of the first quantity
 ```
 
-The labels of the units are formatted without pint as well: `short_unit` reads the expressions of pint, its long form (`milligram / kilogram / day`) and the short one (`mg/kg/d`, `mg/(kg*d)`, `m**2`, `1/hour`), with the prefixes and the units of pharmacokinetics and physiology, and writes the form `f"{unit:~P}"` of pint (`mg/d/kg`, `m²`, `1/h`). A unit it does not read, one with a factor (`ml/min/(1.73*m**2)`) or a unit of a model, is shown as given.
+`short_unit` writes pint's `f"{unit:~P}"` without pint (`milligram / kilogram / day` -> `mg/d/kg`, `m**2` -> `m²`); a unit it does not read is shown as given.
 
 ## Colours
 
-The chart takes the colour names of matplotlib, without matplotlib (`sbmlsim_core.chart.colors`): a CSS name (`dimgrey`), a base colour of one letter (`k`), a tableau name (`tab:red`), an xkcd name (`xkcd:sky blue`), a colour of the default cycle (`C0` to `C9`, `CYCLE`), hex (`#rgb`, `#rrggbb`, with an alpha `#rrggbbaa`), a grey level as a text (`"0.4"`) and a tuple of floats. The spec holds `#rrggbb`: `normalize_color` converts a name, and an alpha of the colour (`color_alpha`) is multiplied into the opacity of the element or of its fill. `currentColor`, in any case, is kept as `CURRENT_COLOR` (since 0.55.0), the colour of the text of the page, see [Drawings](#drawings). `marker_fill="none"` draws a hollow marker, its edge alone.
+Colours take matplotlib's names without matplotlib (`sbmlsim_core.chart.colors`): CSS, `k`, `tab:red`, `xkcd:sky blue`, `C0`-`C9`, hex with alpha, `"0.4"` and float tuples. The spec holds `#rrggbb` (`normalize_color`); alpha multiplies the opacity. `currentColor` is kept (see [Drawings](#drawings)). `marker_fill="none"` draws a hollow marker.
 
 ## Thinning
 
-A curve of a simulation carries every step of the integrator, thousands of points for a line a few hundred pixels long. `Chart.spec`, and so the JSON and the SVG, thins the lines of the curves, bands and areas to the points which are visibly apart (`sbmlsim_core.chart.thinning`, the algorithm of Ramer, Douglas and Peucker in the coordinates of the panel): a point is left out only when it is within `THIN_TOLERANCE` (1e-4) of the span of the axes of the line drawn without it, a tenth of a pixel of a large panel. The first and the last point, the gaps, the extremes of every column and the points of a curve with markers or error bars are kept, so the limits and the ticks of the axes do not move. `Chart(thinning=None)` keeps every point, `thinning=1e-3` thins more.
+`Chart.spec`, and so the JSON and SVG, thins curves, bands and areas with Ramer-Douglas-Peucker in panel coordinates (`sbmlsim_core.chart.thinning`): a point is dropped only within `THIN_TOLERANCE` (1e-4 of the axis span) of the line without it. Ends, gaps, extremes and curves with markers or error bars are kept. `Chart(thinning=None)` keeps every point, `thinning=1e-3` thins more.
