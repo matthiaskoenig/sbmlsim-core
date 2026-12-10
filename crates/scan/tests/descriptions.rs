@@ -67,3 +67,46 @@ fn a_quantity_is_converted_into_a_unit_of_a_unit_definition() {
         assert!((k - 2.0).abs() < 1e-12, "{k}");
     }
 }
+
+/// The fold model with the parameter `k` a temperature in the unit `temperature`, a degree
+/// Celsius of the kind `kind`.
+fn fold_in_celsius(kind: &str) -> String {
+    sbml("scan_fold.xml")
+        .replace(
+            "<listOfCompartments>",
+            &format!(
+                r#"<listOfUnitDefinitions>
+      <unitDefinition id="temperature">
+        <listOfUnits>
+          <unit kind="{kind}" exponent="1" scale="0" multiplier="1"/>
+        </listOfUnits>
+      </unitDefinition>
+    </listOfUnitDefinitions>
+    <listOfCompartments>"#
+            ),
+        )
+        .replace(
+            r#"id="k" value="0.2""#,
+            r#"id="k" value="0.2" units="temperature""#,
+        )
+}
+
+#[test]
+fn a_temperature_in_the_kind_celsius_libsbml_writes_converts() {
+    // libsbml writes the kind as `Celsius` and reads a kind in any case, so `Celsius` and
+    // `celsius` are both the kind celsius: a temperature on the Celsius scale, which a change
+    // in kelvin converts into
+    for kind in ["Celsius", "celsius"] {
+        let model = compile(&fold_in_celsius(kind));
+        assert_eq!(model.description.units["k"], "degC", "{kind}");
+        let scan = Scan::open(
+            preinit_request(r#"{"value": 310.15, "unit": "kelvin"}"#),
+            model.description.clone(),
+        )
+        .unwrap();
+        let result = Engine::of(&model).result(scan).unwrap();
+        for k in variable(&result, "k") {
+            assert!((k - 37.0).abs() < 1e-12, "{kind}: {k}");
+        }
+    }
+}
