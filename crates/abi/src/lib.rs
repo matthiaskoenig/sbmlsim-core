@@ -193,6 +193,7 @@
 //! [`ENGINE_OUTPUT_FORMAT`], the version of the layout of its output and its counters, which
 //! the hosts check before they use it.
 
+pub mod draws;
 pub mod history;
 mod host_derived;
 mod host_observables;

@@ -12,6 +12,8 @@ authors.workspace = true
 serde.workspace = true
 
 thiserror.workspace = true
+# the stream of xoshiro256++ the engine draws the draws of distrib from
+sbmlsim-sensitivity = { path = "../sensitivity" }
 
 [dev-dependencies]
 serde_json.workspace = true

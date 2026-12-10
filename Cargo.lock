@@ -2605,6 +2605,7 @@ dependencies = [
 name = "sbmlsim-abi"
 version = "0.77.0"
 dependencies = [
+ "sbmlsim-sensitivity",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
