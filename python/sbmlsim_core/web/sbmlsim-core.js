@@ -1359,7 +1359,7 @@ var sbmlsimCore = (() => {
   // panels.mjs
   var CORE_VERSION = "0.77.0";
   var ENGINE = `sbmlsim-core ${CORE_VERSION}`;
-  var BUNDLE_CONTRACT = "panelbundle/5";
+  var BUNDLE_CONTRACT = "panelbundle/6";
   var PANEL_CONTRACT = "panel/2";
   var POPULATION_CONTRACT = "populationpanel/1";
   var POPULATION_RESULT_CONTRACT = "populationresult/1";
@@ -2308,6 +2308,21 @@ var sbmlsimCore = (() => {
     const high = Math.ceil(at);
     return sorted[low] + (at - low) * (sorted[high] - sorted[low]);
   }
+  function checkVariant(bundleData) {
+    const { answers, variant } = bundleData;
+    if (answers === null || typeof answers !== "object" || Array.isArray(answers)) {
+      throw new Error("the bundle has no answers");
+    }
+    if (typeof variant !== "string" || variant === "") {
+      throw new Error("the bundle names no variant whose answers a request without a variant gets");
+    }
+    if (!Object.hasOwn(answers, variant)) {
+      throw new Error(`the variant '${variant}' of the bundle has no answers; its variants are ${pyList(Object.keys(answers).sort())}`);
+    }
+    if (Object.hasOwn(answers, "")) {
+      throw new Error(`the bundle has answers of the key "", which a request without a variant gets from its variant '${variant}'`);
+    }
+  }
   function createPanelEndpoint(options) {
     const {
       bundle,
@@ -2355,6 +2370,7 @@ var sbmlsimCore = (() => {
           if (data?.contract !== BUNDLE_CONTRACT) {
             throw new Error(`the bundle is of the contract ${data?.contract}, not ${BUNDLE_CONTRACT}`);
           }
+          checkVariant(data);
           let pool = givenPool;
           if (!pool) {
             const [engine, mathlib] = await Promise.all([runtimeModule(runtime.engine), runtimeModule(runtime.mathlib)]);
@@ -2412,12 +2428,12 @@ var sbmlsimCore = (() => {
     };
     const answersOf = (bundleData, model, variant) => {
       if (variant.length > MAX_ID) throw new HttpError(422, `The variant is no text of at most ${MAX_ID} characters.`);
-      const answers = bundleData.answers?.[variant];
-      if (!answers) {
-        const variants = Object.keys(bundleData.answers ?? {}).filter((name) => name !== "").sort();
+      const key = variant === "" ? bundleData.variant : variant;
+      if (!Object.hasOwn(bundleData.answers, key)) {
+        const variants = Object.keys(bundleData.answers).sort();
         throw new HttpError(422, `The model '${model}' has no variant '${variant}'; its variants are ${pyList(variants)}.`);
       }
-      return answers;
+      return bundleData.answers[key];
     };
     const panelOf = (bundleData, model, panel, variant) => {
       const answer = answersOf(bundleData, model, variant).panels?.[panel];
