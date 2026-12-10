@@ -648,6 +648,19 @@ class FitProblem:
 
         `jacobian`, and the difference quotients of the residuals of a problem which refuses it.
         """
+    def optimize(
+        self,
+        starts: Sequence[Sequence[float]],
+        settings: Mapping[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Runs the optimizer of the engine from every start, next to each other (0.78.0).
+
+        The starts are points of the search space; they share the threads of the problem
+        with the simulations of their evaluations, the GIL released. `settings` is the
+        `optimizer` of a request of `fit/1`. One dict per start: `x`, `cost`, `start_cost`,
+        `status`, `polish_status`, `iterations`, `evaluations`, `jacobians` and `seconds`, or
+        `error` for a run which failed.
+        """
 
 class PetabProblem:
     """A PEtab v2 problem read, compiled and evaluated in Rust (since 0.38.0).

@@ -178,6 +178,33 @@ def test_a_fit_finds_the_rate_of_the_data() -> None:
     assert cost == pytest.approx(-problem.llh(), rel=1e-9)
 
 
+def test_the_starts_of_a_fit_problem_run_next_to_each_other() -> None:
+    problem = petab.Problem.from_files(
+        files(), "problem.yaml", relative_tolerance=1e-10, absolute_tolerance=1e-12
+    )
+    fit_problem = problem.fit_problem(threads=4, jacobian="sensitivities")
+    assert fit_problem.scales == ["log10"]
+    starts = [[math.log10(k)] for k in (0.02, 0.1, 1.0, 5.0)]
+    runs = fit_problem.optimize(starts, {"max_iterations": 100})
+    assert len(runs) == 4
+    for start, run in zip(starts, runs, strict=True):
+        assert "error" not in run
+        assert 10 ** run["x"][0] == pytest.approx(0.3, rel=1e-5)
+        assert run["start_cost"] == pytest.approx(fit_problem.cost(start), rel=1e-12)
+        assert run["cost"] <= run["start_cost"]
+        assert run["iterations"] > 0 and run["evaluations"] > 0 and run["jacobians"] > 0
+        assert run["seconds"] > 0
+    # a run of the same start on one thread is the same fit
+    (alone,) = problem.fit_problem(threads=1, jacobian="sensitivities").optimize(
+        starts[:1], {"max_iterations": 100}
+    )
+    assert alone["x"][0] == runs[0]["x"][0]
+    with pytest.raises(ValueError, match="settings"):
+        fit_problem.optimize(starts, {"unknown": 1})
+    with pytest.raises(ValueError, match="1 parameters"):
+        fit_problem.optimize([[0.0, 1.0]])
+
+
 @pytest.mark.parametrize("parameter_jacobian", [False, True])
 def test_the_sensitivities_of_a_fit_problem_are_the_derivatives(
     parameter_jacobian: bool,
