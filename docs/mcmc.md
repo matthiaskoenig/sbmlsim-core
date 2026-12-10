@@ -118,4 +118,13 @@ The samplers and the likelihood are the same Rust natively and in `compiler.wasm
 
 ## Benchmark
 
-BENCHMARK
+The problem of Boehm et al. 2014 (9 parameters, one experiment of 48 measurements, `apps/petab-dashboard/examples/Boehm_JProteomeRes2014`), sampled from its best fit with 400 iterations of `seed` 11, `cov0` 1e-3 for the Metropolis chains and 20 walkers for the ensemble. Native is `sbmlsim-core petab --fit --sample` on the native engine on 20 threads, the page `problem.sample` of `petab.mjs` in Node 24 on the loader and on a pool of 4 workers, on one machine of 20 cores which other jobs shared (a load of about 25):
+
+| method | samples | evaluations | native | page, loader | page, pool of 4 |
+|---|---|---|---|---|---|
+| `adaptive_metropolis` | 400 | 228 | 0.13 s, 3053 samples/s | 0.72 s, 553 samples/s | 0.62 s, 650 samples/s |
+| `parallel_tempering` | 1600 | 860 | 0.46 s, 3493 samples/s | 1.41 s, 1137 samples/s | 1.63 s, 983 samples/s |
+| `adaptive_parallel_tempering` | 1600 | 640 | 0.28 s, 5674 samples/s | 1.04 s, 1539 samples/s | 0.92 s, 1741 samples/s |
+| `ensemble` | 8000 | 6545 | 2.69 s, 2972 samples/s | 9.11 s, 878 samples/s | 2.91 s, 2748 samples/s |
+
+A proposal outside of the bounds is not simulated, so the evaluations are fewer than the samples. A batch of the Metropolis samplers is a point per chain, one to four simulations here, which a pool cannot spread much; the ten walkers of a half of the ensemble run next to each other, and a pool of four workers samples three times as fast as the loader, as fast as the native engine of this problem. The chains of the page are the ones of `--browser` (which took 7.2 s for the ensemble, one simulation after the other on `engine.wasm` in wasmtime) to the bit, and those of the native engine part from them in the last bits, with the same burn-in and effective sample sizes to six digits.
