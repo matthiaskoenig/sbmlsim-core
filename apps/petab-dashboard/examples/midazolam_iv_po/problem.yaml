@@ -1,0 +1,2124 @@
+format_version: 2.0.0
+parameter_files:
+- parameters.tsv
+model_files:
+  model:
+    location: midazolam_body_flat.xml
+    language: sbml
+measurement_files:
+- measurements.tsv
+condition_files:
+- conditions.tsv
+experiment_files:
+- experiments.tsv
+observable_files:
+- observables.tsv
+extensions:
+  sbmlsim:
+    version: 0.8.0
+    required: false
+    opid: PK_20261020_020014__f2901
+    settings:
+      residual: NORMALIZED
+      parameter_scale: LOG10
+      loss_function: LINEAR
+      weighting_curves:
+      - MAPPING
+      - POINTS
+      weighting_points: ERROR_WEIGHTING
+      relative_tolerance: 1.0e-06
+      absolute_tolerance:
+        amount: 1.0e-13
+        concentration: 1.0e-13
+        other: 1.0e-06
+        ids: {}
+        relative: null
+        scales: {}
+      initial_time_step: 0.0
+      data_at_change: before
+      objective: least_squares
+      count_weighting: smallest
+    parameters:
+      GU__Ka_dis_mid:
+        unit: 1/hr
+        start_value: 2.3191324530818127
+      LI__MIDOH_k:
+        unit: 1/min
+        start_value: 0.9561832577325591
+      GU__MIDOH_k:
+        unit: 1/min
+        start_value: 0.18136388450037028
+      Kp_mid:
+        unit: dimensionless
+        start_value: 0.9774293830837086
+      Kpdeep_mid:
+        unit: dimensionless
+        start_value: 0.5663956998052243
+      kdeep_mid:
+        unit: 1/min
+        start_value: 0.017815265546152786
+      LI__MID1OH2GLU_k:
+        unit: 1/min
+        start_value: 1.585764343031419
+      Kp_mid1oh:
+        unit: dimensionless
+        start_value: 0.41939129135553005
+      Kpdeep_mid1oh:
+        unit: dimensionless
+        start_value: 3.482311989620254
+      kdeep_mid1oh:
+        unit: 1/min
+        start_value: 0.01444209686113148
+      KI__MID1OHGLUEX_f:
+        unit: dimensionless
+        start_value: 2.6760975286674524
+    observables:
+      Allonen1981__fm_mid_iv:
+        observable: Allonen1981__fm_mid_iv
+        experiment: Allonen1981
+        mapping: fm_mid_iv
+        kind: training
+        collection: Allonen1981_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.46153846153846156
+        weight_mapping: 6.0
+        model: model
+      Allonen1981__fm_mid_po:
+        observable: Allonen1981__fm_mid_po
+        experiment: Allonen1981
+        mapping: fm_mid_po
+        kind: training
+        collection: Allonen1981_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.5
+        weight_mapping: 6.0
+        model: model
+      Backman1996__fm_mid_po:
+        observable: Backman1996__fm_mid_po
+        experiment: Backman1996
+        mapping: fm_mid_po
+        kind: training
+        collection: Backman1996_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.0
+        weight_mapping: 10.0
+        model: model
+      Backman1998__fm_mid_po:
+        observable: Backman1998__fm_mid_po
+        experiment: Backman1998
+        mapping: fm_mid_po
+        kind: training
+        collection: Backman1998_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.9
+        weight_mapping: 9.0
+        model: model
+      Backman1998__fm_mid1oh_po:
+        observable: Backman1998__fm_mid1oh_po
+        experiment: Backman1998
+        mapping: fm_mid1oh_po
+        kind: training
+        collection: Backman1998_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 0.9
+        weight_mapping: 9.0
+        model: model
+      Bornemann1985__fm_mid_po_7_5:
+        observable: Bornemann1985__fm_mid_po_7_5
+        experiment: Bornemann1985
+        mapping: fm_mid_po_7_5
+        kind: training
+        collection: Bornemann1985_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 0.9230769230769231
+        weight_mapping: 12.0
+        model: model
+      Bornemann1985__fm_mid_po_15:
+        observable: Bornemann1985__fm_mid_po_15
+        experiment: Bornemann1985
+        mapping: fm_mid_po_15
+        kind: training
+        collection: Bornemann1985_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 0.8571428571428571
+        weight_mapping: 12.0
+        model: model
+      Bornemann1985__fm_mid1oh_po_7_5:
+        observable: Bornemann1985__fm_mid1oh_po_7_5
+        experiment: Bornemann1985
+        mapping: fm_mid1oh_po_7_5
+        kind: training
+        collection: Bornemann1985_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.5
+        weight_mapping: 12.0
+        model: model
+      Bornemann1985__fm_mid1oh_po_15:
+        observable: Bornemann1985__fm_mid1oh_po_15
+        experiment: Bornemann1985
+        mapping: fm_mid1oh_po_15
+        kind: training
+        collection: Bornemann1985_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.0909090909090908
+        weight_mapping: 12.0
+        model: model
+      Chung2006__fm_mid_po:
+        observable: Chung2006__fm_mid_po
+        experiment: Chung2006
+        mapping: fm_mid_po
+        kind: training
+        collection: Chung2006_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 2.7142857142857144
+        weight_mapping: 19.0
+        model: model
+      Darwish2008__fm_mid_iv:
+        observable: Darwish2008__fm_mid_iv
+        experiment: Darwish2008
+        mapping: fm_mid_iv
+        kind: training
+        collection: Darwish2008_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.2142857142857142
+        weight_mapping: 17.0
+        model: model
+      Darwish2008__fm_mid_po:
+        observable: Darwish2008__fm_mid_po
+        experiment: Darwish2008
+        mapping: fm_mid_po
+        kind: training
+        collection: Darwish2008_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.2142857142857142
+        weight_mapping: 17.0
+        model: model
+      Dyk2019__fm_mid_po:
+        observable: Dyk2019__fm_mid_po
+        experiment: Dyk2019
+        mapping: fm_mid_po
+        kind: training
+        collection: Dyk2019_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 3.75
+        weight_mapping: 30.0
+        model: model
+      Eap2004__fm_mid_po:
+        observable: Eap2004__fm_mid_po
+        experiment: Eap2004
+        mapping: fm_mid_po
+        kind: training
+        collection: Eap2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.625
+        weight_mapping: 13.0
+        model: model
+      Eap2004__fm_mid1oh_po:
+        observable: Eap2004__fm_mid1oh_po
+        experiment: Eap2004
+        mapping: fm_mid1oh_po
+        kind: training
+        collection: Eap2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.625
+        weight_mapping: 13.0
+        model: model
+      Eap2004__fm_mid_po_low:
+        observable: Eap2004__fm_mid_po_low
+        experiment: Eap2004
+        mapping: fm_mid_po_low
+        kind: training
+        collection: Eap2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.8571428571428572
+        weight_mapping: 13.0
+        model: model
+      Eap2004__fm_mid1oh_po_low:
+        observable: Eap2004__fm_mid1oh_po_low
+        experiment: Eap2004
+        mapping: fm_mid1oh_po_low
+        kind: training
+        collection: Eap2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 2.1666666666666665
+        weight_mapping: 13.0
+        model: model
+      Farkas2007__fm_mid_iv:
+        observable: Farkas2007__fm_mid_iv
+        experiment: Farkas2007
+        mapping: fm_mid_iv
+        kind: training
+        collection: Farkas2007_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.0833333333333333
+        weight_mapping: 13.0
+        model: model
+      Farkas2007__fm_mid_po:
+        observable: Farkas2007__fm_mid_po
+        experiment: Farkas2007
+        mapping: fm_mid_po
+        kind: training
+        collection: Farkas2007_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.1818181818181819
+        weight_mapping: 13.0
+        model: model
+      Greenblatt2003__fm_mid_po:
+        observable: Greenblatt2003__fm_mid_po
+        experiment: Greenblatt2003
+        mapping: fm_mid_po
+        kind: training
+        collection: Greenblatt2003_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 2.5
+        weight_mapping: 25.0
+        model: model
+      Greenblatt2004__fm_mid_iv_1min:
+        observable: Greenblatt2004__fm_mid_iv_1min
+        experiment: Greenblatt2004
+        mapping: fm_mid_iv_1min
+        kind: training
+        collection: Greenblatt2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.4444444444444444
+        weight_mapping: 8.0
+        model: model
+      Greenblatt2004__fm_mid_iv_1hr:
+        observable: Greenblatt2004__fm_mid_iv_1hr
+        experiment: Greenblatt2004
+        mapping: fm_mid_iv_1hr
+        kind: training
+        collection: Greenblatt2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.38095238095238093
+        weight_mapping: 8.0
+        model: model
+      Greenblatt2004__fm_mid_iv_3hr:
+        observable: Greenblatt2004__fm_mid_iv_3hr
+        experiment: Greenblatt2004
+        mapping: fm_mid_iv_3hr
+        kind: training
+        collection: Greenblatt2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.36363636363636365
+        weight_mapping: 8.0
+        model: model
+      KawaguchiSuzuki2017__fm_mid_po:
+        observable: KawaguchiSuzuki2017__fm_mid_po
+        experiment: KawaguchiSuzuki2017
+        mapping: fm_mid_po
+        kind: training
+        collection: KawaguchiSuzuki2017_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.7142857142857142
+        weight_mapping: 12.0
+        model: model
+      KawaguchiSuzuki2017__fm_mid1oh_po:
+        observable: KawaguchiSuzuki2017__fm_mid1oh_po
+        experiment: KawaguchiSuzuki2017
+        mapping: fm_mid1oh_po
+        kind: training
+        collection: KawaguchiSuzuki2017_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.7142857142857142
+        weight_mapping: 12.0
+        model: model
+      Kharasch2004__fm_mid_iv:
+        observable: Kharasch2004__fm_mid_iv
+        experiment: Kharasch2004
+        mapping: fm_mid_iv
+        kind: training
+        collection: Kharasch2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.625
+        weight_mapping: 10.0
+        model: model
+      Kharasch2004__fm_mid_po_alf60:
+        observable: Kharasch2004__fm_mid_po_alf60
+        experiment: Kharasch2004
+        mapping: fm_mid_po_alf60
+        kind: training
+        collection: Kharasch2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.5882352941176471
+        weight_mapping: 10.0
+        model: model
+      Kharasch2004__fm_mid_po_alf23:
+        observable: Kharasch2004__fm_mid_po_alf23
+        experiment: Kharasch2004
+        mapping: fm_mid_po_alf23
+        kind: training
+        collection: Kharasch2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.625
+        weight_mapping: 10.0
+        model: model
+      Kupferschmidt1995__fm_mid_iv:
+        observable: Kupferschmidt1995__fm_mid_iv
+        experiment: Kupferschmidt1995
+        mapping: fm_mid_iv
+        kind: training
+        collection: Kupferschmidt1995_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6666666666666666
+        weight_mapping: 8.0
+        model: model
+      Kupferschmidt1995__fm_mid1oh_iv:
+        observable: Kupferschmidt1995__fm_mid1oh_iv
+        experiment: Kupferschmidt1995
+        mapping: fm_mid1oh_iv
+        kind: training
+        collection: Kupferschmidt1995_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.8888888888888888
+        weight_mapping: 8.0
+        model: model
+      Kupferschmidt1995__fm_mid_po:
+        observable: Kupferschmidt1995__fm_mid_po
+        experiment: Kupferschmidt1995
+        mapping: fm_mid_po
+        kind: training
+        collection: Kupferschmidt1995_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.7272727272727273
+        weight_mapping: 8.0
+        model: model
+      Kupferschmidt1995__fm_mid1oh_po:
+        observable: Kupferschmidt1995__fm_mid1oh_po
+        experiment: Kupferschmidt1995
+        mapping: fm_mid1oh_po
+        kind: training
+        collection: Kupferschmidt1995_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.8888888888888888
+        weight_mapping: 8.0
+        model: model
+      Lee2002__fm_mid_semi_control1:
+        observable: Lee2002__fm_mid_semi_control1
+        experiment: Lee2002
+        mapping: fm_mid_semi_control1
+        kind: training
+        collection: Lee2002_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6
+        weight_mapping: 12.0
+        model: model
+      Lee2002__fm_mid_semi_control2:
+        observable: Lee2002__fm_mid_semi_control2
+        experiment: Lee2002
+        mapping: fm_mid_semi_control2
+        kind: training
+        collection: Lee2002_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.19047619047619047
+        weight_mapping: 4.0
+        model: model
+      Link2008__fm_mid_iv:
+        observable: Link2008__fm_mid_iv
+        experiment: Link2008
+        mapping: fm_mid_iv
+        kind: training
+        collection: Link2008_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6153846153846154
+        weight_mapping: 8.0
+        model: model
+      Link2008__fm_mid1oh_iv:
+        observable: Link2008__fm_mid1oh_iv
+        experiment: Link2008
+        mapping: fm_mid1oh_iv
+        kind: training
+        collection: Link2008_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6153846153846154
+        weight_mapping: 8.0
+        model: model
+      Link2008__fm_mid_po:
+        observable: Link2008__fm_mid_po
+        experiment: Link2008
+        mapping: fm_mid_po
+        kind: training
+        collection: Link2008_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6153846153846154
+        weight_mapping: 8.0
+        model: model
+      Link2008__fm_mid1oh_po:
+        observable: Link2008__fm_mid1oh_po
+        experiment: Link2008
+        mapping: fm_mid1oh_po
+        kind: training
+        collection: Link2008_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6153846153846154
+        weight_mapping: 8.0
+        model: model
+      Ma2009__fm_mid_iv_amb:
+        observable: Ma2009__fm_mid_iv_amb
+        experiment: Ma2009
+        mapping: fm_mid_iv_amb
+        kind: training
+        collection: Ma2009_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.8571428571428572
+        weight_mapping: 13.0
+        model: model
+      Ma2009__fm_mid_iv_sup:
+        observable: Ma2009__fm_mid_iv_sup
+        experiment: Ma2009
+        mapping: fm_mid_iv_sup
+        kind: training
+        collection: Ma2009_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.8571428571428572
+        weight_mapping: 13.0
+        model: model
+      Mandema1992__fm_mid_iv:
+        observable: Mandema1992__fm_mid_iv
+        experiment: Mandema1992
+        mapping: fm_mid_iv
+        kind: training
+        collection: Mandema1992_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.5714285714285714
+        weight_mapping: 8.0
+        model: model
+      Mandema1992__fm_mid_po:
+        observable: Mandema1992__fm_mid_po
+        experiment: Mandema1992
+        mapping: fm_mid_po
+        kind: training
+        collection: Mandema1992_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.7272727272727273
+        weight_mapping: 8.0
+        model: model
+      Mandema1992__fm_mid1oh_iv:
+        observable: Mandema1992__fm_mid1oh_iv
+        experiment: Mandema1992
+        mapping: fm_mid1oh_iv
+        kind: training
+        collection: Mandema1992_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6153846153846154
+        weight_mapping: 8.0
+        model: model
+      Mandema1992__fm_mid1oh:
+        observable: Mandema1992__fm_mid1oh
+        experiment: Mandema1992
+        mapping: fm_mid1oh
+        kind: training
+        collection: Mandema1992_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.5714285714285714
+        weight_mapping: 8.0
+        model: model
+      Mandema1992__fm_mid1oh_po:
+        observable: Mandema1992__fm_mid1oh_po
+        experiment: Mandema1992
+        mapping: fm_mid1oh_po
+        kind: training
+        collection: Mandema1992_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.7272727272727273
+        weight_mapping: 8.0
+        model: model
+      McCrea1999__fm_mid_po_1:
+        observable: McCrea1999__fm_mid_po_1
+        experiment: McCrea1999
+        mapping: fm_mid_po_1
+        kind: training
+        collection: McCrea1999_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.7142857142857142
+        weight_mapping: 12.0
+        model: model
+      McCrea1999__fm_mid_po_2:
+        observable: McCrea1999__fm_mid_po_2
+        experiment: McCrea1999
+        mapping: fm_mid_po_2
+        kind: training
+        collection: McCrea1999_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.7142857142857142
+        weight_mapping: 12.0
+        model: model
+      McCrea1999__fm_mid1oh_po_1:
+        observable: McCrea1999__fm_mid1oh_po_1
+        experiment: McCrea1999
+        mapping: fm_mid1oh_po_1
+        kind: training
+        collection: McCrea1999_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 2.4
+        weight_mapping: 12.0
+        model: model
+      McCrea1999__fm_mid1oh_po_2:
+        observable: McCrea1999__fm_mid1oh_po_2
+        experiment: McCrea1999
+        mapping: fm_mid1oh_po_2
+        kind: training
+        collection: McCrea1999_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1oh]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 2.4
+        weight_mapping: 12.0
+        model: model
+      Olkkola1993__fm_mid_iv:
+        observable: Olkkola1993__fm_mid_iv
+        experiment: Olkkola1993
+        mapping: fm_mid_iv
+        kind: training
+        collection: Olkkola1993_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.5
+        weight_mapping: 6.0
+        model: model
+      Olkkola1993__fm_mid_po:
+        observable: Olkkola1993__fm_mid_po
+        experiment: Olkkola1993
+        mapping: fm_mid_po
+        kind: training
+        collection: Olkkola1993_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.0909090909090908
+        weight_mapping: 12.0
+        model: model
+      Olkkola1994__fm_mid_po:
+        observable: Olkkola1994__fm_mid_po
+        experiment: Olkkola1994
+        mapping: fm_mid_po
+        kind: training
+        collection: Olkkola1994_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.8181818181818182
+        weight_mapping: 9.0
+        model: model
+      Pentikaeinen1989__fm_mid_iv:
+        observable: Pentikaeinen1989__fm_mid_iv
+        experiment: Pentikaeinen1989
+        mapping: fm_mid_iv
+        kind: training
+        collection: Pentikaeinen1989_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.5833333333333334
+        weight_mapping: 7.0
+        model: model
+      Pentikaeinen1989__fm_mid_po:
+        observable: Pentikaeinen1989__fm_mid_po
+        experiment: Pentikaeinen1989
+        mapping: fm_mid_po
+        kind: training
+        collection: Pentikaeinen1989_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.6363636363636364
+        weight_mapping: 7.0
+        model: model
+      Pentikis2007__fm_mid_iv:
+        observable: Pentikis2007__fm_mid_iv
+        experiment: Pentikis2007
+        mapping: fm_mid_iv
+        kind: training
+        collection: Pentikis2007_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.7857142857142858
+        weight_mapping: 25.0
+        model: model
+      Pentikis2007__fm_mid1ohtot_iv:
+        observable: Pentikis2007__fm_mid1ohtot_iv
+        experiment: Pentikis2007
+        mapping: fm_mid1ohtot_iv
+        kind: training
+        collection: Pentikis2007_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1ohtot]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.7857142857142858
+        weight_mapping: 25.0
+        model: model
+      Pentikis2007__fm_mid_po:
+        observable: Pentikis2007__fm_mid_po
+        experiment: Pentikis2007
+        mapping: fm_mid_po
+        kind: training
+        collection: Pentikis2007_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.8571428571428572
+        weight_mapping: 26.0
+        model: model
+      Pentikis2007__fm_mid1ohtot_po:
+        observable: Pentikis2007__fm_mid1ohtot_po
+        experiment: Pentikis2007
+        mapping: fm_mid1ohtot_po
+        kind: training
+        collection: Pentikis2007_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1ohtot]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: null
+        weight_curve: 1.8571428571428572
+        weight_mapping: 26.0
+        model: model
+      Shord2010__fm_mid_iv:
+        observable: Shord2010__fm_mid_iv
+        experiment: Shord2010
+        mapping: fm_mid_iv
+        kind: training
+        collection: Shord2010_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.4285714285714286
+        weight_mapping: 10.0
+        model: model
+      Shord2010__fm_mid_po:
+        observable: Shord2010__fm_mid_po
+        experiment: Shord2010
+        mapping: fm_mid_po
+        kind: training
+        collection: Shord2010_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 1.6666666666666667
+        weight_mapping: 10.0
+        model: model
+      Smith1981__fm_mid_iv:
+        observable: Smith1981__fm_mid_iv
+        experiment: Smith1981
+        mapping: fm_mid_iv
+        kind: training
+        collection: Smith1981_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.46153846153846156
+        weight_mapping: 6.0
+        model: model
+      Smith1981__fm_mid_po_sol:
+        observable: Smith1981__fm_mid_po_sol
+        experiment: Smith1981
+        mapping: fm_mid_po_sol
+        kind: training
+        collection: Smith1981_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.46153846153846156
+        weight_mapping: 6.0
+        model: model
+      Smith1981__fm_mid_po_tab:
+        observable: Smith1981__fm_mid_po_tab
+        experiment: Smith1981
+        mapping: fm_mid_po_tab
+        kind: training
+        collection: Smith1981_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.5454545454545454
+        weight_mapping: 6.0
+        model: model
+      Tsunoda1999__fm_mid_iv:
+        observable: Tsunoda1999__fm_mid_iv
+        experiment: Tsunoda1999
+        mapping: fm_mid_iv
+        kind: training
+        collection: Tsunoda1999_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.75
+        weight_mapping: 9.0
+        model: model
+      Tsunoda1999__fm_mid_po:
+        observable: Tsunoda1999__fm_mid_po
+        experiment: Tsunoda1999
+        mapping: fm_mid_po
+        kind: training
+        collection: Tsunoda1999_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.8181818181818182
+        weight_mapping: 9.0
+        model: model
+      Yu2004__fm_mid_iv_33:
+        observable: Yu2004__fm_mid_iv_33
+        experiment: Yu2004
+        mapping: fm_mid_iv_33
+        kind: training
+        collection: Yu2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.7
+        weight_mapping: 7.0
+        model: model
+      Yu2004__fm_mid1ohtot_iv_33:
+        observable: Yu2004__fm_mid1ohtot_iv_33
+        experiment: Yu2004
+        mapping: fm_mid1ohtot_iv_33
+        kind: training
+        collection: Yu2004_training
+        xid_observable: time
+        yid_observable: '[Cveplasma_mid1ohtot]'
+        x_unit: min
+        y_unit: mmol/litre
+        error_type: SD
+        weight_curve: 0.875
+        weight_mapping: 7.0
+        model: model
+    experiments:
+      Allonen1981_training__sim0:
+        collection: Allonen1981_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 430
+          preinit_changes:
+            BW:
+              value: 70
+              unit: kilogram
+            IVDOSE_mid:
+              value: 5.25
+              unit: milligram
+            ti_mid:
+              value: 30
+              unit: second
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Allonen1981_training__sim1:
+        collection: Allonen1981_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 430
+          preinit_changes:
+            BW:
+              value: 70
+              unit: kilogram
+            PODOSE_mid:
+              value: 15
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Backman1996_training:
+        collection: Backman1996_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 610
+          preinit_changes:
+            PODOSE_mid:
+              value: 15
+              unit: milligram
+            BW:
+              value: 71.4
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Backman1998_training:
+        collection: Backman1998_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1200
+          preinit_changes:
+            BW:
+              value: 66.5
+              unit: kilogram
+            PODOSE_mid:
+              value: 15
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Bornemann1985_training__sim0:
+        collection: Bornemann1985_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 500
+          preinit_changes:
+            PODOSE_mid:
+              value: 7.5
+              unit: milligram
+            BW:
+              value: 73
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Bornemann1985_training__sim1:
+        collection: Bornemann1985_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 650
+          preinit_changes:
+            PODOSE_mid:
+              value: 15
+              unit: milligram
+            BW:
+              value: 73
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Chung2006_training:
+        collection: Chung2006_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 500
+          preinit_changes:
+            PODOSE_mid:
+              value: 5.505
+              unit: milligram
+            BW:
+              value: 73.4
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Darwish2008_training__sim0:
+        collection: Darwish2008_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            IVDOSE_mid:
+              value: 2
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Darwish2008_training__sim1:
+        collection: Darwish2008_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            PODOSE_mid:
+              value: 5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Dyk2019_training:
+        collection: Dyk2019_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 420
+          preinit_changes:
+            BW:
+              value: 75.3
+              unit: kilogram
+            PODOSE_mid:
+              value: 1.0
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Eap2004_training__sim0:
+        collection: Eap2004_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 600
+          preinit_changes:
+            BW:
+              value: 62
+              unit: kilogram
+            PODOSE_mid:
+              value: 7.5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Eap2004_training__sim1:
+        collection: Eap2004_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 600
+          preinit_changes:
+            BW:
+              value: 62
+              unit: kilogram
+            PODOSE_mid:
+              value: 0.075
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Farkas2007_training__sim0:
+        collection: Farkas2007_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 800
+          preinit_changes:
+            IVDOSE_mid:
+              value: 2
+              unit: milligram
+            BW:
+              value: 81
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Farkas2007_training__sim1:
+        collection: Farkas2007_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 800
+          preinit_changes:
+            PODOSE_mid:
+              value: 6
+              unit: milligram
+            BW:
+              value: 81
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Greenblatt2003_training:
+        collection: Greenblatt2003_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 600
+          preinit_changes:
+            PODOSE_mid:
+              value: 6
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Greenblatt2004_training__sim0:
+        collection: Greenblatt2004_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1401
+          preinit_changes:
+            BW:
+              value: 78.75
+              unit: kilogram
+            Ri_mid:
+              value: 7.875
+              unit: milligram / minute
+          changes:
+          - times:
+            - 1
+            values:
+              Ri_mid:
+                value: 0
+                unit: milligram / minute
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Greenblatt2004_training__sim1:
+        collection: Greenblatt2004_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1460
+          preinit_changes:
+            BW:
+              value: 78.75
+              unit: kilogram
+            Ri_mid:
+              value: 0.13125
+              unit: milligram / minute
+          changes:
+          - times:
+            - 60
+            values:
+              Ri_mid:
+                value: 0
+                unit: milligram / minute
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Greenblatt2004_training__sim2:
+        collection: Greenblatt2004_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1480
+          preinit_changes:
+            BW:
+              value: 78.75
+              unit: kilogram
+            Ri_mid:
+              value: 0.04375
+              unit: milligram / minute
+          changes:
+          - times:
+            - 180
+            values:
+              Ri_mid:
+                value: 0
+                unit: milligram / minute
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      KawaguchiSuzuki2017_training:
+        collection: KawaguchiSuzuki2017_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 600
+          preinit_changes:
+            PODOSE_mid:
+              value: 5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Kharasch2004_training__sim0:
+        collection: Kharasch2004_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 900
+          preinit_changes:
+            BW:
+              value: 74
+              unit: kilogram
+            IVDOSE_mid:
+              value: 1
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Kharasch2004_training__sim1:
+        collection: Kharasch2004_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 900
+          preinit_changes:
+            BW:
+              value: 74
+              unit: kilogram
+            PODOSE_mid:
+              value: 3
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Kupferschmidt1995_training__sim0:
+        collection: Kupferschmidt1995_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            IVDOSE_mid:
+              value: 5
+              unit: milligram
+            BW:
+              value: 70
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Kupferschmidt1995_training__sim1:
+        collection: Kupferschmidt1995_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            PODOSE_mid:
+              value: 15
+              unit: milligram
+            BW:
+              value: 70
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Lee2002_training__sim0:
+        collection: Lee2002_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 750
+          preinit_changes:
+            PODOSE_mid:
+              value: 5
+              unit: milligram
+            BW:
+              value: 75
+              unit: kilogram
+          changes:
+          - times:
+            - 360
+            values:
+              Ri_mid:
+                value: 0.06666666666666667
+                unit: milligram / minute
+          - times:
+            - 390
+            values:
+              Ri_mid:
+                value: 0
+                unit: milligram / minute
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Lee2002_training__sim1:
+        collection: Lee2002_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 750
+          preinit_changes:
+            PODOSE_mid:
+              value: 5
+              unit: milligram
+            BW:
+              value: 66.1
+              unit: kilogram
+          changes:
+          - times:
+            - 360
+            values:
+              Ri_mid:
+                value: 0.06666666666666667
+                unit: milligram / minute
+          - times:
+            - 390
+            values:
+              Ri_mid:
+                value: 0
+                unit: milligram / minute
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Link2008_training__sim0:
+        collection: Link2008_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            IVDOSE_mid:
+              value: 2
+              unit: milligram
+            BW:
+              value: 70
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Link2008_training__sim1:
+        collection: Link2008_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            PODOSE_mid:
+              value: 7.5
+              unit: milligram
+            BW:
+              value: 70
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Ma2009_training:
+        collection: Ma2009_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 400
+          preinit_changes:
+            IVDOSE_mid:
+              value: 1.875
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Mandema1992_training__sim0:
+        collection: Mandema1992_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 315
+          preinit_changes:
+            BW:
+              value: 69
+              unit: kilogram
+            Ri_mid:
+              value: 0.46
+              unit: milligram / minute
+          changes:
+          - times:
+            - 11.7
+            values:
+              Ri_mid:
+                value: 0
+                unit: milligram / minute
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Mandema1992_training__sim1:
+        collection: Mandema1992_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 315
+          preinit_changes:
+            PODOSE_mid:
+              value: 7.5
+              unit: milligram
+            BW:
+              value: 69
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Mandema1992_training__sim2:
+        collection: Mandema1992_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 315
+          preinit_changes:
+            Ri_mid1oh:
+              value: 0.69
+              unit: milligram / minute
+            BW:
+              value: 69
+              unit: kilogram
+          changes:
+          - times:
+            - 11.7
+            values:
+              Ri_mid1oh:
+                value: 0
+                unit: milligram / minute
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      McCrea1999_training:
+        collection: McCrea1999_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            PODOSE_mid:
+              value: 2
+              unit: milligram
+            BW:
+              value: 79.5
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Olkkola1993_training__sim0:
+        collection: Olkkola1993_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1100
+          preinit_changes:
+            IVDOSE_mid:
+              value: 3.1500000000000004
+              unit: milligram
+            ti_mid:
+              value: 60
+              unit: second
+            BW:
+              value: 63
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Olkkola1993_training__sim1:
+        collection: Olkkola1993_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1100
+          preinit_changes:
+            PODOSE_mid:
+              value: 15
+              unit: milligram
+            BW:
+              value: 61.5
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Olkkola1994_training:
+        collection: Olkkola1994_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1080
+          preinit_changes:
+            BW:
+              value: 68.5
+              unit: kilogram
+            PODOSE_mid:
+              value: 7.5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Pentikaeinen1989_training__sim0:
+        collection: Pentikaeinen1989_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            BW:
+              value: 79.4
+              unit: kilogram
+            IVDOSE_mid:
+              value: 7.5
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Pentikaeinen1989_training__sim1:
+        collection: Pentikaeinen1989_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            BW:
+              value: 79.4
+              unit: kilogram
+            PODOSE_mid:
+              value: 15
+              unit: milligram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Pentikis2007_training__sim0:
+        collection: Pentikis2007_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 900
+          preinit_changes:
+            Ri_mid:
+              value: 0.06666666666666667
+              unit: milligram / minute
+            BW:
+              value: 72
+              unit: kilogram
+          changes:
+          - times:
+            - 30
+            values:
+              Ri_mid:
+                value: 0
+                unit: milligram / minute
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Pentikis2007_training__sim1:
+        collection: Pentikis2007_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 900
+          preinit_changes:
+            PODOSE_mid:
+              value: 6
+              unit: milligram
+            BW:
+              value: 72
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Shord2010_training__sim0:
+        collection: Shord2010_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 900
+          preinit_changes:
+            IVDOSE_mid:
+              value: 1.7600000000000002
+              unit: milligram
+            BW:
+              value: 70.4
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Shord2010_training__sim1:
+        collection: Shord2010_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 900
+          preinit_changes:
+            PODOSE_mid:
+              value: 2
+              unit: milligram
+            BW:
+              value: 70.4
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Smith1981_training__sim0:
+        collection: Smith1981_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 600
+          preinit_changes:
+            IVDOSE_mid:
+              value: 5
+              unit: milligram
+            BW:
+              value: 72.5
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Smith1981_training__sim1:
+        collection: Smith1981_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 600
+          preinit_changes:
+            PODOSE_mid:
+              value: 10
+              unit: milligram
+            BW:
+              value: 72.5
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Tsunoda1999_training__sim0:
+        collection: Tsunoda1999_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            IVDOSE_mid:
+              value: 2
+              unit: milligram
+            BW:
+              value: 71.6
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Tsunoda1999_training__sim1:
+        collection: Tsunoda1999_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            PODOSE_mid:
+              value: 6
+              unit: milligram
+            BW:
+              value: 71.6
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+      Yu2004_training:
+        collection: Yu2004_training
+        simulation:
+          type: Simulation
+          time_unit: min
+          start: 0.0
+          end: 1500
+          preinit_changes:
+            IVDOSE_mid:
+              value: 1
+              unit: milligram
+            ti_mid:
+              value: 60
+              unit: second
+            BW:
+              value: 66.9
+              unit: kilogram
+          changes: []
+          presimulation: null
+          times: null
+          steps: null
+          time_shift: 0.0
+    collections:
+      Allonen1981_training:
+        experiment_class: Allonen1981
+        kind: training
+        use_mapping_weights: true
+      Backman1996_training:
+        experiment_class: Backman1996
+        kind: training
+        use_mapping_weights: true
+      Backman1998_training:
+        experiment_class: Backman1998
+        kind: training
+        use_mapping_weights: true
+      Bornemann1985_training:
+        experiment_class: Bornemann1985
+        kind: training
+        use_mapping_weights: true
+      Chung2006_training:
+        experiment_class: Chung2006
+        kind: training
+        use_mapping_weights: true
+      Darwish2008_training:
+        experiment_class: Darwish2008
+        kind: training
+        use_mapping_weights: true
+      Dyk2019_training:
+        experiment_class: Dyk2019
+        kind: training
+        use_mapping_weights: true
+      Eap2004_training:
+        experiment_class: Eap2004
+        kind: training
+        use_mapping_weights: true
+      Farkas2007_training:
+        experiment_class: Farkas2007
+        kind: training
+        use_mapping_weights: true
+      Greenblatt2003_training:
+        experiment_class: Greenblatt2003
+        kind: training
+        use_mapping_weights: true
+      Greenblatt2004_training:
+        experiment_class: Greenblatt2004
+        kind: training
+        use_mapping_weights: true
+      KawaguchiSuzuki2017_training:
+        experiment_class: KawaguchiSuzuki2017
+        kind: training
+        use_mapping_weights: true
+      Kharasch2004_training:
+        experiment_class: Kharasch2004
+        kind: training
+        use_mapping_weights: true
+      Kupferschmidt1995_training:
+        experiment_class: Kupferschmidt1995
+        kind: training
+        use_mapping_weights: true
+      Lee2002_training:
+        experiment_class: Lee2002
+        kind: training
+        use_mapping_weights: true
+      Link2008_training:
+        experiment_class: Link2008
+        kind: training
+        use_mapping_weights: true
+      Ma2009_training:
+        experiment_class: Ma2009
+        kind: training
+        use_mapping_weights: true
+      Mandema1992_training:
+        experiment_class: Mandema1992
+        kind: training
+        use_mapping_weights: true
+      McCrea1999_training:
+        experiment_class: McCrea1999
+        kind: training
+        use_mapping_weights: true
+      Olkkola1993_training:
+        experiment_class: Olkkola1993
+        kind: training
+        use_mapping_weights: true
+      Olkkola1994_training:
+        experiment_class: Olkkola1994
+        kind: training
+        use_mapping_weights: true
+      Pentikaeinen1989_training:
+        experiment_class: Pentikaeinen1989
+        kind: training
+        use_mapping_weights: true
+      Pentikis2007_training:
+        experiment_class: Pentikis2007
+        kind: training
+        use_mapping_weights: true
+      Shord2010_training:
+        experiment_class: Shord2010
+        kind: training
+        use_mapping_weights: true
+      Smith1981_training:
+        experiment_class: Smith1981
+        kind: training
+        use_mapping_weights: true
+      Tsunoda1999_training:
+        experiment_class: Tsunoda1999
+        kind: training
+        use_mapping_weights: true
+      Yu2004_training:
+        experiment_class: Yu2004
+        kind: training
+        use_mapping_weights: true
+    models:
+      model:
+        sid: null
+        changes: {}
+        units: {}
+    inputs: {}
+    gaps:
+    - id: units
+      kind: extension
+      sbmlsim: pint units on the parameters, the observables and the data
+      petab: '-'
+      detail: the data is converted to the units of the model, which is what the objective
+        uses, and the units are written to the extension. A tool which reads the problem
+        without the extension gets the numbers in model units, which is what PEtab
+        assumes anyway
+    - id: fit-settings
+      kind: extension
+      sbmlsim: '`FitSettings`, i.e. the residual type, the parameter scale the optimizer
+        searches in, the loss function, the weighting of curves and points and the
+        tolerances of the integrator'
+      petab: '`noiseDistribution` per observable, the objective is the negative log
+        likelihood. The `parameterScale` column of v1 is gone in v2, which says the
+        scale is a property of the optimization and not of the problem'
+      detail: 'the settings go to the extension, which is required because of them:
+        a tool which reads the problem without the settings optimizes a different
+        objective on the same data. The bounds and the start values are written on
+        the linear scale, i.e. in the units of the model, which is what they are in
+        `sbmlsim` as well'
+    - id: weights
+      kind: lossy
+      sbmlsim: a weight per curve and a weight per point, `ERROR_WEIGHTING` weights
+        a point with `|y/sd|`, i.e. the inverse coefficient of variation, and a count
+        which differs per row weights a point with the count of its row (`count_weighting`)
+      petab: '`noiseParameters` per measurement, i.e. the standard deviation'
+      detail: the standard deviation of the data is written as the noise parameter,
+        which is the closest PEtab has. The weights of `sbmlsim` are not a standard
+        deviation, so the objective of a tool which reads the problem differs from
+        the objective of the fit; the weights themselves are in the extension, the
+        count of every measurement of a mapping weighted by the counts of its rows
+        included
+    - id: output-times
+      kind: lossy
+      sbmlsim: the output of a `Simulation`, i.e. the steps of the integrator, exact
+        `times` or a grid of `steps`
+      petab: the simulation is evaluated at the times of the measurements
+      detail: the grid goes to the extension so that `sbmlsim` simulates as before;
+        another tool simulates the measurement times, which is the same fit with fewer
+        output points
+    - id: measurement-at-change
+      kind: extension
+      sbmlsim: a data point at the time of a change after the start is compared with
+        the state before the change (`FitSettings.data_at_change`, `before` by default),
+        e.g. cumulative urine at the end of a collection which a change empties, except
+        the first point of a curve with data at a later time, the start of a collection
+      petab: a measurement at the time of a change of the condition is the value after
+        the change
+      detail: the setting goes to the extension, so `sbmlsim` compares these measurements
+        as before when it reads the problem, while another tool compares them with
+        the state after the change. The export logs the measurements which take the
+        state before a change; a fit with `data_at_change='after'` or whose data at
+        a change are all first points of their curves has no such gap
+    - id: selections
+      kind: lossy
+      sbmlsim: a fit is a set of `SimulationExperiment` classes, and the selections
+        of a task are the observables of its experiment
+      petab: a problem is one set of tables, the experiment a measurement belongs
+        to is not part of it
+      detail: the reader builds one simulation experiment for the problem, so a task
+        selects the observables of the whole problem and not those of the experiment
+        it came from
+    role: training
+    skipped: {}
+    prior_correlation: null

@@ -730,7 +730,7 @@ best.runs;      // every fit, in the order of the starts; `best` is the one of t
 | `maxSeconds`, `signal` | stop at the next step with the best point (`status` `UserRequested`) |
 | `onStep` | called after every step with `start`, `step`, `simulations`, `seconds` |
 
-The answer carries `x`, `objective`, `cost` (objective plus the `offset` of [the fit](petab.md#the-fit)), `iterations`, `evaluations`, `jacobians`, `status` ([the answer](fitting.md#the-answer)), `simulations`, `start`, `seconds` and `runs`. The page yields between steps, so it stays responsive. On a pool, the simulations of all starts together stay within its `maxQueuedJobs`. The jacobian is forward differences.
+The answer carries `x`, `objective`, `cost` (objective plus the `offset` of [the fit](petab.md#the-fit)), `iterations`, `evaluations`, `jacobians`, `status` ([the answer](fitting.md#the-answer)), `simulations`, `start`, `seconds` and `runs`. The page yields between steps, so it stays responsive. On a pool, the simulations of all starts, of the analyses and of every other caller of the pool together stay within its `maxQueuedJobs`. The jacobian is forward differences.
 
 ### The analyses of a problem
 

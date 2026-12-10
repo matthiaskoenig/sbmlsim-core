@@ -132,6 +132,90 @@ function remoteError(fields) {
 }
 
 /**
+ * A count of slots taken in the order they were asked for: `acquire(signal)` resolves to the
+ * function which gives the slot back once one is free, and rejects with the reason of `signal`
+ * when it aborts while it waits, which leaves the queue. The capacity may be lowered while
+ * slots are taken; the ones beyond it are given back without being handed on.
+ */
+export class Slots {
+  constructor(capacity) {
+    this.capacity = capacity;
+    this.taken = 0;
+    this.waiting = [];
+  }
+
+  acquire(signal) {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    if (this.taken < this.capacity && this.waiting.length === 0) {
+      this.taken += 1;
+      return Promise.resolve(this.releaser());
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, signal, onAbort: null };
+      if (signal) {
+        waiter.onAbort = () => {
+          const at = this.waiting.indexOf(waiter);
+          if (at >= 0) this.waiting.splice(at, 1);
+          reject(signal.reason);
+        };
+        signal.addEventListener("abort", waiter.onAbort, { once: true });
+      }
+      this.waiting.push(waiter);
+    });
+  }
+
+  /** The function which gives one slot back, once. */
+  releaser() {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.taken -= 1;
+      while (this.taken < this.capacity && this.waiting.length > 0) {
+        const waiter = this.waiting.shift();
+        if (waiter.signal) waiter.signal.removeEventListener("abort", waiter.onAbort);
+        this.taken += 1;
+        waiter.resolve(this.releaser());
+      }
+    };
+  }
+
+  /** Runs `task()` in a slot, which is given back when its promise settles. */
+  async run(task, signal) {
+    const release = await this.acquire(signal);
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  }
+}
+
+/**
+ * The slots of the simulations the callers of one pool hand to it at once, shared by every
+ * caller of that pool, so a pool given to several callers never gets more jobs than the smallest
+ * bound of theirs (see `MAX_QUEUED_SIMULATIONS` of `panels.mjs`).
+ */
+const poolSlots = new WeakMap();
+
+/**
+ * The slots of the simulations of a pool, at most `capacity` and at most its `maxQueuedJobs`,
+ * shared by every caller of the pool: the endpoints of panels and the fits of PEtab problems
+ * which simulate on one pool take their turns in its queue instead of overflowing it.
+ */
+export function simulationSlots(pool, capacity) {
+  const bound = Math.min(capacity, Number.isSafeInteger(pool.maxQueuedJobs) ? pool.maxQueuedJobs : capacity);
+  let slots = poolSlots.get(pool);
+  if (!slots) {
+    slots = new Slots(bound);
+    poolSlots.set(pool, slots);
+  } else if (bound < slots.capacity) {
+    slots.capacity = bound;
+  }
+  return slots;
+}
+
+/**
  * Creates a pool of workers. `engine` and `mathlib` are `WebAssembly.Module`s or their bytes,
  * checked and compiled here once; `workers` is the most workers (`defaultWorkers()` without),
  * `createWorker(url)` creates one (a module worker of the browser without), `workerUrl` is the

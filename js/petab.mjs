@@ -39,6 +39,7 @@
 import { bytesOf, camel, encodeResults, parseJson, seedDigits, stringifyJson, withSeed } from "./calls.mjs";
 import { withBuffers } from "./compile.mjs";
 import { EngineError } from "./loader.mjs";
+import { simulationSlots } from "./pool.mjs";
 
 /** The exports of `compiler.wasm` a problem needs. */
 const PETAB_EXPORTS = [
@@ -79,7 +80,7 @@ const ANALYSIS_EXPORTS = [
 /** The most simulations a global sensitivity hands the engine at once. */
 const SENSITIVITY_BATCH = 1024;
 
-/** The most simulations of a problem on a pool at once, over all its evaluations. */
+/** The most simulations of the problems on a pool which are in its queue at once. */
 const POOL_WINDOW = 256;
 
 /** A problem which `compiler.wasm` refuses to read, plan or compile, with its message. */
@@ -169,30 +170,6 @@ class Interface {
     const text = new TextDecoder().decode(answers[0]);
     if (status !== 1) throw new PetabError(text || `${name} failed`);
     return parseJson(text);
-  }
-}
-
-/**
- * A limit of the tasks which run at once, shared by every caller: the evaluations of the
- * starts of a fit, which run side by side, together stay within the queue of a pool.
- */
-class Limiter {
-  constructor(size) {
-    this.size = size;
-    this.running = 0;
-    this.waiting = [];
-  }
-
-  async run(task) {
-    if (this.running >= this.size) await new Promise((resolve) => this.waiting.push(resolve));
-    else this.running += 1;
-    try {
-      return await task();
-    } finally {
-      const next = this.waiting.shift();
-      if (next) next();
-      else this.running -= 1;
-    }
   }
 }
 
@@ -946,8 +923,6 @@ class PoolEngine {
     const id = nextPoolKey;
     nextPoolKey += 1;
     this.keys = compiled.map((_, k) => `petab-${id}-${k}`);
-    // the simulations which run or wait on the pool stay within the queue it takes
-    this.limiter = new Limiter(Math.max(1, Math.min(POOL_WINDOW, pool.maxQueuedJobs ?? POOL_WINDOW)));
   }
 
   async open() {
@@ -957,16 +932,19 @@ class PoolEngine {
   }
 
   async simulate(planned, signal) {
+    // the slots of the pool are shared by every caller of it, so the starts of a fit, which
+    // simulate at once, take their turns in its queue instead of overflowing it
+    const slots = simulationSlots(this.pool, POOL_WINDOW);
     return Promise.all(
       planned.map(({ model, request }) =>
-        this.limiter.run(async () => {
+        slots.run(async () => {
           try {
             return await this.pool.simulate(this.keys[model], request, { signal });
           } catch (error) {
             if (!isFailure(error)) throw error;
             return { error: error.message, kind: error.kind };
           }
-        }),
+        }, signal),
       ),
     );
   }

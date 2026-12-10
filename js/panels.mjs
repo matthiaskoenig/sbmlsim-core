@@ -197,7 +197,7 @@
 // not the hash of the service, whose engine and settings differ.
 
 import { EngineError } from "./loader.mjs";
-import { DeadlineError, createPool, defaultWorkers } from "./pool.mjs";
+import { DeadlineError, Slots, createPool, defaultWorkers, simulationSlots } from "./pool.mjs";
 
 /** The version of sbmlsim-core (`js/package.json`), which the provenance of a run names. */
 export const CORE_VERSION = "0.78.0";
@@ -692,73 +692,6 @@ function product(axes) {
 }
 
 /**
- * A count of slots taken in the order they were asked for: `acquire(signal)` resolves to the
- * function which gives the slot back once one is free, and rejects with the reason of `signal`
- * when it aborts while it waits, which leaves the queue. The capacity may be lowered while
- * slots are taken; the ones beyond it are given back without being handed on.
- */
-class Slots {
-  constructor(capacity) {
-    this.capacity = capacity;
-    this.taken = 0;
-    this.waiting = [];
-  }
-
-  acquire(signal) {
-    if (signal?.aborted) return Promise.reject(signal.reason);
-    if (this.taken < this.capacity && this.waiting.length === 0) {
-      this.taken += 1;
-      return Promise.resolve(this.releaser());
-    }
-    return new Promise((resolve, reject) => {
-      const waiter = { resolve, reject, signal, onAbort: null };
-      if (signal) {
-        waiter.onAbort = () => {
-          const at = this.waiting.indexOf(waiter);
-          if (at >= 0) this.waiting.splice(at, 1);
-          reject(signal.reason);
-        };
-        signal.addEventListener("abort", waiter.onAbort, { once: true });
-      }
-      this.waiting.push(waiter);
-    });
-  }
-
-  /** The function which gives one slot back, once. */
-  releaser() {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.taken -= 1;
-      while (this.taken < this.capacity && this.waiting.length > 0) {
-        const waiter = this.waiting.shift();
-        if (waiter.signal) waiter.signal.removeEventListener("abort", waiter.onAbort);
-        this.taken += 1;
-        waiter.resolve(this.releaser());
-      }
-    };
-  }
-
-  /** Runs `task()` in a slot, which is given back when its promise settles. */
-  async run(task, signal) {
-    const release = await this.acquire(signal);
-    try {
-      return await task();
-    } finally {
-      release();
-    }
-  }
-}
-
-/**
- * The slots of the simulations the endpoints of one pool hand to it at once, shared by every
- * endpoint of that pool, so a pool given to several endpoints never gets more jobs than the
- * smallest bound of theirs (see `MAX_QUEUED_SIMULATIONS`).
- */
-const poolSlots = new WeakMap();
-
-/**
  * Whether an error of a simulation is a point which failed, as the service answers it: an error
  * of the engine (an integration which fails, a fact of the model) or a simulation past its
  * deadline (`DeadlineError`), which depends on the load of the machine. A run with a failed point
@@ -766,19 +699,6 @@ const poolSlots = new WeakMap();
  */
 function failedPoint(error) {
   return error instanceof EngineError || error instanceof DeadlineError;
-}
-
-/** The slots of the simulations of a pool, at most `capacity` and at most its `maxQueuedJobs`. */
-function simulationSlots(pool, capacity) {
-  const bound = Math.min(capacity, Number.isSafeInteger(pool.maxQueuedJobs) ? pool.maxQueuedJobs : capacity);
-  let slots = poolSlots.get(pool);
-  if (!slots) {
-    slots = new Slots(bound);
-    poolSlots.set(pool, slots);
-  } else if (bound < slots.capacity) {
-    slots.capacity = bound;
-  }
-  return slots;
 }
 
 /** The runs of the points of a model, shared by the requests of one state (see the module comment). */

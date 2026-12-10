@@ -1,0 +1,138 @@
+conditionId	targetId	targetValue
+Coskun2018_training__sim0__tc0	BW	71.9
+Coskun2018_training__sim0__tc0	SCDOSE_tir	0.25
+Coskun2018_training__sim1__tc0	BW	71.9
+Coskun2018_training__sim1__tc0	SCDOSE_tir	0.5
+Coskun2018_training__sim2__tc0	BW	71.9
+Coskun2018_training__sim2__tc0	SCDOSE_tir	1.0
+Coskun2018_training__sim3__tc0	BW	71.9
+Coskun2018_training__sim3__tc0	SCDOSE_tir	2.5
+Coskun2018_training__sim4__tc0	BW	71.9
+Coskun2018_training__sim4__tc0	SCDOSE_tir	5.0
+Coskun2018_training__sim5__tc0	BW	71.9
+Coskun2018_training__sim5__tc0	SCDOSE_tir	8.0
+Coskun2018_training__sim6__tc0	BW	71.1
+Coskun2018_training__sim6__tc0	SCDOSE_tir	0.5
+Coskun2018_training__sim6__tc1	SCDOSE_tir	SCDOSE_tir + 0.5
+Coskun2018_training__sim6__tc2	SCDOSE_tir	SCDOSE_tir + 0.5
+Coskun2018_training__sim6__tc3	SCDOSE_tir	SCDOSE_tir + 0.5
+Coskun2018_training__sim7__tc0	BW	71.1
+Coskun2018_training__sim7__tc0	SCDOSE_tir	1.5
+Coskun2018_training__sim7__tc1	SCDOSE_tir	SCDOSE_tir + 1.5
+Coskun2018_training__sim7__tc2	SCDOSE_tir	SCDOSE_tir + 1.5
+Coskun2018_training__sim7__tc3	SCDOSE_tir	SCDOSE_tir + 1.5
+Coskun2018_training__sim8__tc0	BW	71.1
+Coskun2018_training__sim8__tc0	SCDOSE_tir	4.5
+Coskun2018_training__sim8__tc1	SCDOSE_tir	SCDOSE_tir + 4.5
+Coskun2018_training__sim8__tc2	SCDOSE_tir	SCDOSE_tir + 4.5
+Coskun2018_training__sim8__tc3	SCDOSE_tir	SCDOSE_tir + 4.5
+Coskun2018_training__sim9__tc0	BW	71.1
+Coskun2018_training__sim9__tc0	SCDOSE_tir	5.0
+Coskun2018_training__sim9__tc1	SCDOSE_tir	SCDOSE_tir + 5
+Coskun2018_training__sim9__tc2	SCDOSE_tir	SCDOSE_tir + 8
+Coskun2018_training__sim9__tc3	SCDOSE_tir	SCDOSE_tir + 10
+Feng2023_training__sim0__tc0	BW	65.0
+Feng2023_training__sim0__tc0	SCDOSE_tir	2.5
+Feng2023_training__sim1__tc0	BW	65.0
+Feng2023_training__sim1__tc0	SCDOSE_tir	2.5
+Feng2023_training__sim1__tc1	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim1__tc2	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim1__tc3	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim1__tc4	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim1__tc5	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim1__tc6	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim1__tc7	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim2__tc0	BW	65.0
+Feng2023_training__sim2__tc0	SCDOSE_tir	2.5
+Feng2023_training__sim2__tc1	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim2__tc2	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim2__tc3	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim2__tc4	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim2__tc5	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim2__tc6	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim2__tc7	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim2__tc8	SCDOSE_tir	SCDOSE_tir + 7.5
+Feng2023_training__sim2__tc9	SCDOSE_tir	SCDOSE_tir + 7.5
+Feng2023_training__sim2__tc10	SCDOSE_tir	SCDOSE_tir + 7.5
+Feng2023_training__sim2__tc11	SCDOSE_tir	SCDOSE_tir + 7.5
+Feng2023_training__sim2__tc12	SCDOSE_tir	SCDOSE_tir + 10
+Feng2023_training__sim2__tc13	SCDOSE_tir	SCDOSE_tir + 10
+Feng2023_training__sim2__tc14	SCDOSE_tir	SCDOSE_tir + 10
+Feng2023_training__sim2__tc15	SCDOSE_tir	SCDOSE_tir + 10
+Feng2023_training__sim3__tc0	BW	67.6
+Feng2023_training__sim3__tc0	SCDOSE_tir	2.5
+Feng2023_training__sim4__tc0	BW	67.6
+Feng2023_training__sim4__tc0	SCDOSE_tir	2.5
+Feng2023_training__sim4__tc1	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim4__tc2	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim4__tc3	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim4__tc4	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim4__tc5	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim4__tc6	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim4__tc7	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim5__tc0	BW	67.6
+Feng2023_training__sim5__tc0	SCDOSE_tir	2.5
+Feng2023_training__sim5__tc1	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim5__tc2	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim5__tc3	SCDOSE_tir	SCDOSE_tir + 2.5
+Feng2023_training__sim5__tc4	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim5__tc5	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim5__tc6	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim5__tc7	SCDOSE_tir	SCDOSE_tir + 5
+Feng2023_training__sim5__tc8	SCDOSE_tir	SCDOSE_tir + 7.5
+Feng2023_training__sim5__tc9	SCDOSE_tir	SCDOSE_tir + 7.5
+Feng2023_training__sim5__tc10	SCDOSE_tir	SCDOSE_tir + 7.5
+Feng2023_training__sim5__tc11	SCDOSE_tir	SCDOSE_tir + 7.5
+Feng2023_training__sim5__tc12	SCDOSE_tir	SCDOSE_tir + 10
+Feng2023_training__sim5__tc13	SCDOSE_tir	SCDOSE_tir + 10
+Feng2023_training__sim5__tc14	SCDOSE_tir	SCDOSE_tir + 10
+Feng2023_training__sim5__tc15	SCDOSE_tir	SCDOSE_tir + 10
+Feng2023_training__sim5__tc16	SCDOSE_tir	SCDOSE_tir + 12.5
+Feng2023_training__sim5__tc17	SCDOSE_tir	SCDOSE_tir + 12.5
+Feng2023_training__sim5__tc18	SCDOSE_tir	SCDOSE_tir + 12.5
+Feng2023_training__sim5__tc19	SCDOSE_tir	SCDOSE_tir + 12.5
+Feng2023_training__sim5__tc20	SCDOSE_tir	SCDOSE_tir + 15
+Feng2023_training__sim5__tc21	SCDOSE_tir	SCDOSE_tir + 15
+Feng2023_training__sim5__tc22	SCDOSE_tir	SCDOSE_tir + 15
+Feng2023_training__sim5__tc23	SCDOSE_tir	SCDOSE_tir + 15
+Furihata2022_training__sim0__tc0	BW	75.4
+Furihata2022_training__sim0__tc0	SCDOSE_tir	5.0
+Furihata2022_training__sim1__tc0	BW	75.4
+Furihata2022_training__sim1__tc0	SCDOSE_tir	5.0
+Furihata2022_training__sim1__tc1	SCDOSE_tir	SCDOSE_tir + 5
+Furihata2022_training__sim1__tc2	SCDOSE_tir	SCDOSE_tir + 5
+Furihata2022_training__sim1__tc3	SCDOSE_tir	SCDOSE_tir + 5
+Furihata2022_training__sim1__tc4	SCDOSE_tir	SCDOSE_tir + 5
+Furihata2022_training__sim1__tc5	SCDOSE_tir	SCDOSE_tir + 5
+Furihata2022_training__sim1__tc6	SCDOSE_tir	SCDOSE_tir + 5
+Furihata2022_training__sim1__tc7	SCDOSE_tir	SCDOSE_tir + 5
+Furihata2022_training__sim2__tc0	BW	74.9
+Furihata2022_training__sim2__tc0	SCDOSE_tir	2.5
+Furihata2022_training__sim3__tc0	BW	74.9
+Furihata2022_training__sim3__tc0	SCDOSE_tir	2.5
+Furihata2022_training__sim3__tc1	SCDOSE_tir	SCDOSE_tir + 2.5
+Furihata2022_training__sim3__tc2	SCDOSE_tir	SCDOSE_tir + 5
+Furihata2022_training__sim3__tc3	SCDOSE_tir	SCDOSE_tir + 5
+Furihata2022_training__sim3__tc4	SCDOSE_tir	SCDOSE_tir + 10
+Furihata2022_training__sim3__tc5	SCDOSE_tir	SCDOSE_tir + 10
+Furihata2022_training__sim3__tc6	SCDOSE_tir	SCDOSE_tir + 10
+Furihata2022_training__sim3__tc7	SCDOSE_tir	SCDOSE_tir + 10
+Furihata2022_training__sim4__tc0	BW	73.3
+Furihata2022_training__sim4__tc0	SCDOSE_tir	5.0
+Furihata2022_training__sim5__tc0	BW	73.3
+Furihata2022_training__sim5__tc0	SCDOSE_tir	5.0
+Furihata2022_training__sim5__tc1	SCDOSE_tir	SCDOSE_tir + 5
+Furihata2022_training__sim5__tc2	SCDOSE_tir	SCDOSE_tir + 10
+Furihata2022_training__sim5__tc3	SCDOSE_tir	SCDOSE_tir + 10
+Furihata2022_training__sim5__tc4	SCDOSE_tir	SCDOSE_tir + 10
+Furihata2022_training__sim5__tc5	SCDOSE_tir	SCDOSE_tir + 10
+Furihata2022_training__sim5__tc6	SCDOSE_tir	SCDOSE_tir + 15
+Furihata2022_training__sim5__tc7	SCDOSE_tir	SCDOSE_tir + 15
+Martin2024_training__tc0	BW	78.6
+Martin2024_training__tc0	SCDOSE_tir	2.9
+Urva2021_training__tc0	BW	88.0
+Urva2021_training__tc0	SCDOSE_tir	5.0
+Urva2021_training__tc0	KI__f_renal_function	1.003960396039604
+Urva2022_training__tc0	BW	96.72
+Urva2022_training__tc0	SCDOSE_tir	5.0
+Urva2022_training__tc0	f_cirrhosis	0.0

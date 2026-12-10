@@ -43,4 +43,14 @@ describe("columnFormat", () => {
     expect(columnFormat([], 4)(2)).toBe("2.000");
     expect(columnFormat([0, 0], 4)(0)).toBe("0.000");
   });
+
+  it("uses exponents for a column over so many decades that a value would lose its digits", () => {
+    // the bounds of a pharmacokinetic problem: 0.01 is no 0.0 next to 60
+    const bounds = columnFormat([0.5, 60, 0.01, 10], 3);
+    expect([0.5, 60, 0.01, 10].map(bounds)).toEqual(["5.00e-1", "6.00e+1", "1.00e-2", "1.00e+1"]);
+    // two significant digits of the smallest are enough for the decimals of the largest
+    const values = columnFormat([1.6934, 0.0057335], 5);
+    expect([1.6934, 0.0057335].map(values)).toEqual(["1.6934", "0.0057"]);
+    expect(columnFormat([0, 2.5], 3)(0)).toBe("0.00");
+  });
 });

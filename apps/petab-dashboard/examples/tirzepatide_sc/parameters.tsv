@@ -1,0 +1,7 @@
+parameterId	parameterName	lowerBound	upperBound	nominalValue	estimate	priorDistribution	priorParameters
+Ksc_tir		0.0002	0.01	0.0014250176989114515	true		
+TIR2TM_k		0.0002	0.003	0.0006337010215867556	true		
+Kp_tir		0.005	0.5	0.03554719140834634	true		
+Kp_tm		0.01	10.0	0.1469003006190772	true		
+KI__TMEX_f		0.0001	1.0	0.012164448642719618	true		
+LI__TMBEX_k		1e-06	0.01	0.0003844465082075737	true		
