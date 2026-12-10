@@ -27,11 +27,14 @@
 //! 5. [`analyses`] are the profile likelihood, the Fisher information, the global sensitivity
 //!    and the prediction of a problem at a point, and [`sample`] samples its posterior by
 //!    Markov chain Monte Carlo (`sample/1`), natively and ask/tell for a host which simulates.
+//! 6. [`ensemble`] predicts an ensemble of points (samples, points of profiles, runs of a
+//!    multistart) and summarizes it as prediction bands, natively and ask/tell.
 //!
 //! The semantics are the ones of the specification of PEtab v2; [`Plan`] says how each of them
 //! maps onto a request of the engine, and `docs/petab.md` what is supported.
 
 pub mod analyses;
+pub mod ensemble;
 pub mod likelihood;
 pub mod math;
 mod plan;

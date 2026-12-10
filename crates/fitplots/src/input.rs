@@ -319,6 +319,74 @@ pub struct Evaluation {
     pub title: Option<String>,
 }
 
+/// The prediction bands of an ensemble over the measurements: the answer of the prediction of
+/// an ensemble of a PEtab problem (`predict_ensemble`) with the rows of the measurement table.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct PredictionBands {
+    /// The rows of the measurement table, drawn as the data; none without.
+    #[serde(default)]
+    pub measurements: Vec<Measurement>,
+    /// The curves of the ensemble, each with the summary of its prediction and optionally of
+    /// its observation.
+    pub curves: Vec<BandCurve>,
+    /// Whether the bands of the observation (the prediction with the noise of the
+    /// measurements) are drawn; those of every curve which carries them without.
+    #[serde(default)]
+    pub observation: Option<bool>,
+    /// What the panels are of, observables by default.
+    #[serde(default)]
+    pub by: Group,
+    /// A logarithmic axis of the values.
+    #[serde(default)]
+    pub log: bool,
+    /// The title of the figure, a default one without; an empty one for none.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+/// The summary of the ensemble of an observable in an experiment over time.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct BandCurve {
+    /// The observable.
+    pub observable: String,
+    /// The experiment; absent for none.
+    #[serde(default)]
+    pub experiment: Option<String>,
+    /// The times.
+    #[serde(deserialize_with = "numbers")]
+    pub time: Vec<f64>,
+    /// The summary of the predictions of the members.
+    pub prediction: BandSummary,
+    /// The summary of the observation, the predictions with the noise of the measurements.
+    #[serde(default)]
+    pub observation: Option<BandSummary>,
+}
+
+/// The median and the central bands of an ensemble at every time.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct BandSummary {
+    /// The median.
+    #[serde(deserialize_with = "numbers")]
+    pub median: Vec<f64>,
+    /// The bands of the levels.
+    #[serde(default)]
+    pub bands: Vec<BandLevel>,
+}
+
+/// The central band of a level.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct BandLevel {
+    /// The level, e.g. `0.95`.
+    #[serde(deserialize_with = "number")]
+    pub level: f64,
+    /// The lower quantile at every time.
+    #[serde(deserialize_with = "numbers")]
+    pub lower: Vec<f64>,
+    /// The upper quantile at every time.
+    #[serde(deserialize_with = "numbers")]
+    pub upper: Vec<f64>,
+}
+
 /// A simulated curve of an observable in an experiment.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Curve {

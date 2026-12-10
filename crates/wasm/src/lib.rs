@@ -27,7 +27,8 @@
 //!    the interface is a slice of bytes of exactly its length, so one function frees them all.
 //!
 //! The features `petab` and `fit` add the calls of a PEtab problem and its fit ([`petab`]), its
-//! analyses ([`petab_analyses`]) and the sampling of its posterior ([`petab_sample`]), and
+//! analyses ([`petab_analyses`]), the sampling of its posterior ([`petab_sample`]) and the
+//! prediction bands of an ensemble ([`petab_ensemble`]), and
 //! the feature `stats` the statistics of the analyses, `stats_call` ([`stats`]), and the feature
 //! `sampling` the distributions, the distrib formulas, the domains, the designs and the local
 //! index, `sampling_call` ([`sampling`]), the feature `sensitivity` the global sensitivity
@@ -76,6 +77,8 @@ mod host;
 pub mod petab;
 #[cfg(feature = "fit")]
 pub mod petab_analyses;
+#[cfg(feature = "petab")]
+pub mod petab_ensemble;
 #[cfg(feature = "petab")]
 pub mod petab_sample;
 #[cfg(feature = "sampling")]
