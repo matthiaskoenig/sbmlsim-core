@@ -9,16 +9,14 @@ cargo run -p sbmlsim-cli -- compile crates/host/tests/decay.xml -o decay-model
 
 | option | what it does |
 |---|---|
-| `-o`, `--output <DIR>` | the directory to write `model.wasm` and `model.json` into |
-| `--no-optimize` | skip the optimizer: the same results, a larger and slower module |
-| `--no-parameter-jacobian` | omit the analytic parameter derivatives and their cached constants; forward sensitivities then use numerical parameter derivatives |
-| `--driven <ID>,...` | drive these species, separated by commas or with the flag repeated (`--driven S_ext,P_ext` or `--driven S_ext --driven P_ext`); see [Driven species](semantics.md#driven-species) |
-| `--cache-dir <DIR>` | reuse portable compiler artifacts for identical SBML, options and compiler sources |
-| `--kernel` | write the [batched kernel](#a-batched-kernel) (`kernel.wasm` and `kernel.json`) instead; not combinable with `--no-optimize`, `--no-parameter-jacobian` or `--cache-dir` |
+| `-o`, `--output <DIR>` | directory for `model.wasm` and `model.json` |
+| `--no-optimize` | skip the optimizer: same results, larger and slower module |
+| `--no-parameter-jacobian` | omit analytic parameter derivatives; forward sensitivities then use numerical ones |
+| `--driven <ID>,...` | drive these species (`--driven S_ext,P_ext` or the flag repeated); see [Driven species](semantics.md#driven-species) |
+| `--cache-dir <DIR>` | reuse compiled modules for identical SBML, options and compiler |
+| `--kernel` | write the [batched kernel](#a-batched-kernel) (`kernel.wasm`, `kernel.json`) instead; not combinable with `--no-optimize`, `--no-parameter-jacobian` or `--cache-dir` |
 
-A driven species leaves the states and follows the path `ID__value + ID__slope * (time - driven__t_ref)` of three parameters wherever the math reads it (its concentration, or its amount with `hasOnlySubstanceUnits`); the state `ID__exchange` accumulates the amount the model gave to it (negative for what it took). In Rust this is `CompileOptions::driven` of `sbmlsim_compiler`; the description lists the species in `driven` ([`model/2`](simulating.md#the-description-model2)).
-
-**The cache.** `sbmlsim-core compile model.xml -o model-dir --cache-dir .cache/models` caches the portable WebAssembly module and its description, before wasmtime compiles machine code. Entries include a fingerprint of the compiler sources and dependencies, carry checksums and are published atomically; a missing, corrupt or unavailable entry falls back to compilation. The cache holds no simulation state. Python has the same option, `compile_sbml(sbml, cache_dir=path)`; without it, compilation is uncached.
+**The cache.** `--cache-dir` (Python: `compile_sbml(sbml, cache_dir=path)`) caches the portable module and its description. A missing or corrupt entry falls back to compilation.
 
 <svg class="core-diagram" viewBox="0 12 840 304" xmlns="http://www.w3.org/2000/svg" role="img"
      aria-label="A model of any SBML level and version goes into the compiler as it stands, prepared with prepare_model.py only for a flat L3V2 file. The compiler takes SBML core of every level, flattens the comp package and reads the uncertainties of the distrib package as annotation and its draws in initial assignments, and writes model.wasm, which imports the memory of the engine and the functions of mathlib and exports the contract model/2, and model.json, which describes the states and selections, the units as text and the Jacobian with the reason when it is not analytic. Another required package, a fast reaction, an unknown identifier, a cycle of assignment rules and a draw of distrib outside an initial assignment are refused, each named with the element which caused it.">
@@ -78,91 +76,94 @@ A driven species leaves the states and follows the path `ID__value + ID__slope *
 
 ## Algebraic rules
 
-Models with algebraic rules use SUNDIALS IDA. The compiler matches each equation to an eligible nonconstant variable and appends these unknowns to the state vector (`n_algebraic` of [the description](simulating.md#the-description-model2) is their count). Variables determined by assignment rules, rate rules or reactions keep their roles. An overdetermined algebraic system is a compile error. IDA integrates regular index-1 systems, whose algebraic equations have a nonsingular Jacobian with respect to the matched unknowns along the solution.
+Models with algebraic rules use IDA (BDF, whatever the `stiff` setting). The compiler matches each equation to a nonconstant variable and appends these unknowns to the state vector (`n_algebraic` of [the description](simulating.md#the-description-model2)). Variables determined by assignment rules, rate rules or reactions keep their roles. An overdetermined system is a compile error. IDA integrates regular index-1 systems.
 
-- Algebraic variables are determined by their constraints. Their SBML initial values are guesses for the consistency solve; changes and `preinit` target the independent variables.
-- Constraints are solved before the initial output and event triggers, and after changes and event assignments. Initial assignments and species concentration conversions use the consistent algebraic values. Purely algebraic models are supported.
-- Analytic and difference Jacobians and the dense and KLU linear solvers are available. IDA uses BDF regardless of the `stiff` setting of a request.
+- SBML initial values of algebraic variables are guesses for the consistency solve; changes and `preinit` target the independent variables.
+- Constraints are solved before the initial output and event triggers, and after changes and event assignments. Purely algebraic models are supported.
+- Analytic and difference Jacobians and the dense and KLU solvers are available.
 
 ## What the compiler reads
 
-The reader (`crates/sbml`) takes SBML core of every level and version (Level 1 Versions 1 and 2, Level 2 Versions 1 to 5, Level 3 Versions 1 and 2) and reads all of them into the Level 3 model, including the defaults of the older levels, their built-in units, `<stoichiometryMath>` and the infix formulas of Level 1. Nothing behind the reader knows the level of the file.
+SBML core of every level and version (L1V1-2, L2V1-5, L3V1-2) with the defaults and built-in units of older levels, `<stoichiometryMath>` and Level 1 infix formulas.
 
 **Packages.**
 
-- A package with `required="false"` (layout, render, fbc annotations, ...) is ignored.
-- A package with `required="true"` is refused (`the required package spatial is not supported`), since a model read without what the package computes is another model. Exceptions are `comp`, which the reader [flattens](#composed-models), and `distrib`.
-- `distrib` is read by its namespace URI, never by its prefix. Its uncertainties (`listOfUncertainties`, `uncertainty`, `listOfUncertParameters`, `uncertParameter`, `uncertSpan`: the whole package as libsbml implements it) only annotate the model and are ignored; the models of pkdb_models write one for every fitted parameter (profile likelihood confidence interval, Fisher information standard error, distribution of the draws). Any other element of the namespace is refused by name (`<drawFromDistribution> of the namespace ... is not supported`), so no element that computes is dropped; this includes `<distrib:drawFromDistribution>` of the drafts of the package.
-- The `<csymbol>` of a distribution in a math (`http://www.sbml.org/sbml/symbols/distrib/normal`) is read: `uniform`, `normal`, `lognormal` and `exponential` in an initial assignment are draws from the seed of the request (see [Draws of distrib](simulating.md#draws-of-distrib)); every other distribution, and a draw outside an initial assignment, is refused by name.
+- `required="false"` (layout, render, fbc, ...): ignored.
+- `required="true"`: refused (`the required package spatial is not supported`), except `comp`, which is [flattened](#composed-models), and `distrib`.
+- `distrib` uncertainties (`listOfUncertainties` and its children) are ignored annotations. Any other element of the namespace is refused by name, including `<distrib:drawFromDistribution>` of the drafts.
+- A distribution `<csymbol>` in math: `uniform`, `normal`, `lognormal` and `exponential` in an initial assignment are draws from the seed of the request ([Draws of distrib](simulating.md#draws-of-distrib)); other distributions, and draws outside an initial assignment, are refused by name.
 
-**Units** pass through as text; nothing is computed with them. A unit definition becomes a unit expression that a registry such as pint parses (`0.001*mole*(60*second)**-1`), and the reader also keeps the units of a definition as written (kind, exponent, scale and multiplier of every `<unit>`), which a unit conversion of the model needs. The `units` of `model.json` are written as sbmlsim names them (`mmol/min`, see [Units](units.md)), with the unit libsbml derives for each kinetic law, for a Level 3 document. A document of an older level is named as read into Level 3, which is close to, but not, the libsbml conversion sbmlsim applies first (time `s` where sbmlsim has `second`, a species without units where sbmlsim has the predefined `substance`).
+**Units** pass through as text, nothing is computed with them. A unit definition becomes an expression a registry such as pint parses (`0.001*mole*(60*second)**-1`); the `<unit>` parts are also kept as written. The `units` of `model.json` are named as sbmlsim names them (`mmol/min`, see [Units](units.md)), with the unit libsbml derives for each kinetic law of a Level 3 document. Older levels are named as read into Level 3 (time `s` where sbmlsim has `second`, a species without units where sbmlsim has `substance`).
 
-**Refusals and missing math.** An unsupported feature is refused with its element, and so is a model that is not valid SBML (an unknown identifier, a cycle of assignment rules). In the SBML Test Suite the only remaining refusals are fast reactions (see [Test suite](testsuite.md)). Missing math is handled as libroadrunner 2.11 handles it: a rule or an initial assignment without math is ignored, an event without a trigger is ignored, a delay or a priority without math is none; a kinetic law without math, a call of a function definition without math and an empty `<math>` are refused.
+**Refusals and missing math.** Unsupported features and invalid SBML (an unknown identifier, a cycle of assignment rules) are refused, naming the element. In the SBML Test Suite only fast reactions are refused ([Test suite](testsuite.md)). Missing math follows libroadrunner:
 
-An `<apply>` whose only child is an `<apply>` is read as that child, as libSBML does (`Beer_MolBioSystems2014` of the PEtab benchmark collection has one); an `<apply>` whose operator is an `<apply>` with arguments (a higher-order function, which SBML MathML does not have) is refused.
+| missing | result |
+|---|---|
+| math of a rule or initial assignment, trigger of an event | element ignored |
+| math of a delay or priority | none |
+| math of a kinetic law or a called function definition, empty `<math>` | refused |
 
-**Size limits.** Compilation bounds function expansion, generated discontinuity roots and analytic derivatives before large intermediate expressions are built. Deep alias chains and expanding function substitutions are compile errors. Wide XOR conditions use sequential temporaries instead of duplicating the accumulated expression. If analytic differentiation exceeds its budget, `auto` uses the colored difference quotient and records the reason; an explicitly requested analytic Jacobian is refused. An explicitly requested difference quotient skips building analytic derivatives.
+An `<apply>` whose only child is an `<apply>` is read as that child; one whose operator is an `<apply>` with arguments is refused.
+
+**Size limits.** Function expansion, discontinuity roots and analytic derivatives are bounded; deep alias chains and expanding substitutions are compile errors. If analytic differentiation exceeds its budget, `auto` uses the colored difference quotient and records the reason; an explicitly requested analytic Jacobian is refused.
 
 ### Composed models
 
-The reader flattens a composed model of the package `comp` into the SBML core model it means, as the package specification and libSBML's flattening describe:
+A `comp` model is flattened into the core model it means, as libSBML flattens it:
 
-- Every submodel is flattened first. The ids of its elements and unit definitions and its meta ids get the submodel id and two underscores as prefix (`sub__x`, `outer__inner__x`), the ids libSBML gives them; a local parameter keeps its own.
-- A deletion removes its element. A replaced element is removed and every reference names its replacement; with a `conversionFactor`, a math reads the replacing element divided by the factor and an assignment assigns its math times the factor. A `replacedBy` gives the element of the submodel the id of the one it replaces.
-- The time and extent of a submodel are converted by its `timeConversionFactor` and `extentConversionFactor`.
-- A reference names an element by its id, meta id, unit or port, and an element of a nested submodel by a `<comp:sBaseRef>`.
-- An external model definition is the document its `comp:source` names, relative to the naming document. `sbmlsim-core compile` and the PEtab problems read it beside the model; `sbmlsim_sbml::read_with` reads it through a caller function; `sbmlsim_sbml::flatten_comp` writes the flattened document as text. The compiler of a text alone has no file and refuses it.
+- Ids and meta ids of a submodel get its id and two underscores as prefix (`sub__x`, `outer__inner__x`); local parameters keep theirs.
+- A deletion removes its element. A replaced element is removed and references name its replacement; with a `conversionFactor`, math reads the replacement divided by the factor and an assignment assigns its math times the factor. `replacedBy` gives the submodel element the replaced id.
+- `timeConversionFactor` and `extentConversionFactor` convert time and extent of a submodel.
+- References name an element by id, meta id, unit or port; a nested element by `<comp:sBaseRef>`.
+- An external model definition is read from `comp:source`, relative to the naming document, by `sbmlsim-core compile` and PEtab problems; `sbmlsim_sbml::read_with` reads it through a caller function, `sbmlsim_sbml::flatten_comp` writes the flattened document. Compiling a text alone refuses it.
 
-The 125 cases of the comp package of the SBML Test Suite pass from their composed models (`sbmlsim-core testsuite --comp`, see [Test suite](testsuite.md)).
+All 125 comp cases of the SBML Test Suite pass (`sbmlsim-core testsuite --comp`).
 
 ## What the compiler writes
 
-`model.wasm` imports the memory of the engine (`env.memory`) and the functions of `mathlib.wasm` it calls (`math.*`), and exports the functions of `model/2`: defaults and initialization, the right hand side, the Jacobian, the root functions of the triggers and of the math discontinuities, the event functions, the selections and the vector sizes.
+`model.wasm` imports the engine memory (`env.memory`) and the `mathlib.wasm` functions it calls (`math.*`), and exports `model/2`: initialization, right hand side, Jacobian, root functions of triggers and discontinuities, event functions, selections and sizes. Math is emitted as written, with libroadrunner's meaning of every operator; the optimizer applies only rewrites exact in binary64, so results do not change.
 
-The expressions are emitted as written, without fast math, reassociation or constant folding (`q / 49` is one division by `49`), with the meaning libroadrunner gives every operator. The optimizer folds constants, applies only rewrites that are exact in binary64, and computes the parameter-only subexpressions once per parameter change (the constants of the model), so it gives the bits of the code as written.
+The state vector is libroadrunner's: targets of rate rules in rule order, then species changed by reactions in species order. A species is stored as its amount (selection `S`; `[S]` is its concentration), except a concentration species that is a rule target.
 
-The state vector is libroadrunner's: first the targets of rate rules in rule order, then every species that reactions change in species order. A species is stored as its amount (selection `S`; `[S]` is its concentration), except a concentration species that is the target of a rule, which stores its concentration, as in libroadrunner.
-
-The Jacobian is analytic, on its sparsity pattern. A model whose math has an operator without a derivative the compiler writes gets the colored sparse difference quotient instead, computed by the engine, and the description names the operator and the element as the `reason`. The engine also falls back to it when an analytic Jacobian has a non-finite entry at a call (e.g. `sqrt(x)` at `x = 0`).
+The Jacobian is analytic and sparse. Without a derivative for an operator, the engine uses the colored sparse difference quotient and the description names the operator and element as `reason`. The engine also falls back to it when the analytic Jacobian has a non-finite entry (`sqrt(x)` at `x = 0`).
 
 ## A batched kernel
 
-`--kernel` compiles the batched kernel of a model: the ODE model together with its integrator in one WebAssembly module (contract `kernel/2`). It is for a caller that advances many instances of one model at once, such as the cells of a tissue in a page, where a call per cell and step into `engine.wasm` would cost more than the step itself:
+`--kernel` compiles the ODE model together with its integrator into one module (contract `kernel/2`), for advancing many instances of one model at once, such as the cells of a tissue:
 
 ```bash
 sbmlsim-core compile model.xml --kernel -o kernel-dir   # kernel.wasm and kernel.json
 sbmlsim-core compile model.xml --kernel --driven S_ext,P_ext -o kernel-dir
 ```
 
-The integrator is that of the [QFunction target](rust.md#the-qfunction-target): RODAS4 with its step control and first step, and a dense LU decomposition of the Jacobian. The kernel imports the memory of its caller (`env.memory`) and the mathlib functions it calls (`math.*`), as `model.wasm` does. Its three exports take byte offsets into that memory (each a multiple of 8) of `f64` arrays holding the values of the points one after the other:
+The integrator is that of the [QFunction target](rust.md#the-qfunction-target): RODAS4 with a dense LU. The kernel imports `env.memory` and `math.*`. Its exports take byte offsets (multiples of 8) of `f64` arrays holding the points one after the other:
 
 | export | what it does |
 |---|---|
-| `sbmlsim_kernel_init(n, parameters, state) -> i32` | initializes `n` points at time 0. A parameter that is NaN is not given and gets its SBML value and its initial assignment (or the initial value of its assignment rule); every other one is fixed, like a `preinit` value. The states get their SBML values and initial assignments. Passing the parameters of an initialized engine reproduces its states; passing NaN for all but the parameters a caller changes reproduces its parameters as well. |
-| `sbmlsim_kernel_advance(n, state, parameters, control, counts, context, scratch) -> i32` | RODAS4 step attempts for every point that is neither done nor failed, until it is done or failed, at most `attempts` per call; returns the number of failed points |
-| `sbmlsim_kernel_assign(n, state, parameters, control) -> i32` | evaluates every assignment rule of each point, in dependency order, at the time of the point (its `t` in `control`) and its states, and writes each target into its slot in `parameters` (the parameters of `assigned_ids`), as `model_assign` does after a change: the values of outputs that are rule targets after an advance |
+| `sbmlsim_kernel_init(n, parameters, state) -> i32` | initializes `n` points at time 0. A NaN parameter gets its SBML value and initial assignment (or the initial value of its assignment rule); others are fixed, like `preinit`. States get SBML values and initial assignments. |
+| `sbmlsim_kernel_advance(n, state, parameters, control, counts, context, scratch) -> i32` | step attempts for every point neither done nor failed, at most `attempts` per call; returns the number of failed points |
+| `sbmlsim_kernel_assign(n, state, parameters, control) -> i32` | evaluates every assignment rule at the point's `t` and states, writing the targets (`assigned_ids`) into `parameters` |
 
-**Left to the caller.**
+| array | per point |
+|---|---|
+| `control` | `t`, `h`, `done`, `failed` |
+| `counts` | accepted steps, rejected attempts (cumulative) |
+| `context` | five values in all: `t1`, `rtol`, `atol`, `h_min`, `attempts` |
+| `scratch` | `scratch_per_point` values |
 
-- A state change (such as `[S_ext]`) is not an argument of `init`: write the state after `init` (as an amount where the state is one, converted with its compartment). Initial assignments that read that state are not evaluated again.
-- A parameter that is an assignment rule target and is given finite keeps its value in `parameters`, but the right hand side computes the rule, so the value does not affect the integration.
-- `advance` leaves the rule targets in `parameters` unchanged, since the right hand side computes every rule it reads. To read such a target as an output (a rule of a state or of the time), call `assign` after `advance`. `assign` reads the states, the other parameters and the controls and writes only the rule targets (always parameters, never integrated states). A rule of parameters alone gives the value `init` gave.
+- A state change (such as `[S_ext]`) is written after `init`, as an amount where the state is one; initial assignments reading it are not evaluated again.
+- `advance` leaves rule targets in `parameters` unchanged; call `assign` to read them as outputs. A finite value given for a rule target does not affect integration.
+- **Driven species** (`--driven`, `KernelOptions::driven`) are listed as `model.driven` with `model.t_ref` in `kernel.json`. Before an `advance`, write each species' path parameters and 0 into `X__exchange`; after it, the accumulator holds the amount exchanged. Any parameter may change between calls.
+- All exports return -1 and change nothing for a negative `n`, a misaligned pointer, an array past the memory end, or (for `advance`) a non-finite `t1`, a non-positive or non-finite `rtol`, `atol` or `h_min`, or `attempts` not a whole number of at least 1.
+- The kernel never grows memory: it serves any number of points in a memory the caller sizes. One call for all points or one per point give the same bits.
 
-**Driven species.** With `--driven` (`KernelOptions::driven` of `sbmlsim_compiler::compile_kernel`) the kernel drives the species as the model does: `kernel.json` lists them in its model description (`model.driven`) with the reference time parameter (`model.t_ref`), at indices of `parameter_ids` and `state_ids`. The drive goes through the parameters, so the arrays and exports are those of a kernel without driven species. Before an `advance`, write the path `X__value + X__slope * (t - driven__t_ref)` of every species into the parameters of each point and 0 into its accumulator `X__exchange`; after the `advance` the accumulator holds the amount exchanged over the interval. Every call recomputes the constants behind the parameters of every point, so a path, or any other parameter, may change between calls.
+**`kernel.json`**: `version`, `state_ids`, `parameter_ids`, `assigned_ids` (in dependency order), control and counts sizes (4 and 2), `scratch_per_point`, and `model` (the C target description).
 
-**Arrays.** `control` holds `t`, `h`, `done` and `failed` per point; `counts` the accepted steps and rejected step attempts (cumulative); `context` the five values `t1`, `rtol`, `atol`, `h_min` and `attempts` (the context of the QFunction); `scratch` `scratch_per_point` values per point, the work of the integrator.
-
-The three functions return -1 and change nothing for invalid arguments: a negative `n`, a pointer that is not a multiple of 8, an array past the end of the memory, and, for `advance`, a context whose `t1` is not finite, whose `rtol`, `atol` or `h_min` is not finite and positive, or whose `attempts` is not a whole number of at least 1.
-
-The kernel has no data segment and no global and never grows the memory, so one kernel serves any number of points in a memory the caller sizes. A point's steps depend only on the point: one call for all points and one call per point give the same bits. Points are advanced one after the other (no SIMD yet).
-
-**`kernel.json`** is the description: the contract (`version`), the ids of the states and parameters of a point in order (`state_ids`, `parameter_ids`), the parameters `assign` writes in its dependency order (`assigned_ids`), the sizes of the control and counts of a point (4 and 2), `scratch_per_point`, and the model description (`model`, that of the C target).
-
-The kernel refuses what the QFunction refuses, naming the feature: events, delays, algebraic rules, a model without states or without an analytic Jacobian. Its math is that of `model.wasm` with mathlib, so a point agrees with the QFunction of the C target within the integration tolerances (on the cell model of `testdata/models` by the same steps, states within about `1e-14` relative), not bitwise, since the C library computes the math functions differently in the last bits.
+The kernel refuses what the QFunction refuses, naming the feature: events, delays, algebraic rules, a model without states or without an analytic Jacobian. It agrees with the QFunction of the C target within integration tolerances, not bitwise.
 
 ## Preparing a model
 
-A model is compiled as it is. Where a flat L3V2 file is wanted, e.g. for the benchmark against roadrunner, `scripts/prepare_model.py` (libsbml, run with uv) writes one:
+A model is compiled as it is. Where a flat L3V2 file is wanted, e.g. for the benchmark against roadrunner, `scripts/prepare_model.py` writes one:
 
 ```bash
 uv run scripts/prepare_model.py model.xml -o prepared.xml
@@ -170,21 +171,14 @@ sbmlsim-core compile prepared.xml -o model-dir
 ```
 
 - `comp` is flattened with libsbml.
-- The elements and annotations of `distrib` are stripped. Its uncertainties (`<distrib:listOfUncertainties>` of fitted parameters) are metadata and do not change a simulation. A distribution in a math (`normal(0, 1)` as a csymbol) is a draw, which roadrunner, the reference of the benchmarks, does not draw as the engine does, so such a model is refused with a non-zero exit, naming the element (`initialAssignment of x (normal)`).
-- The model is converted to L3V2. The compiler does not need this, but it keeps prepared models comparable.
-- The rest (non-required packages such as `fbc` and `layout`, notes, annotations) is kept.
+- `distrib` elements and annotations are stripped; a distribution in math is refused with a non-zero exit, naming the element (`initialAssignment of x (normal)`).
+- The model is converted to L3V2; everything else (`fbc`, `layout`, notes, annotations) is kept.
 
-With `--bench bench/models.toml` the script prepares every benchmark model from its `source` into its `sbml`, with the absolute tolerance of every state as roadrunner scales the scalar one (`<name>.atol.json`); see [Running the benchmark](benchmarks.md#running-the-benchmark-against-roadrunner).
+`--bench bench/models.toml` prepares every benchmark model, with per-state absolute tolerances (`<name>.atol.json`); see [Running the benchmark](benchmarks.md#running-the-benchmark-against-roadrunner).
 
 ## The compiler in a browser
 
-The compiler crates (`sbmlsim-abi`, `sbmlsim-sbml`, `sbmlsim-ir`, `sbmlsim-codegen`, `sbmlsim-compiler`) do no file system or OS access, so they build for `wasm32-unknown-unknown`, which CI checks:
-
-```bash
-cargo build -p sbmlsim-compiler --target wasm32-unknown-unknown --release
-```
-
-`sbmlsim-wasm` (`crates/wasm`) is that build with a C ABI, `compiler.wasm` of the release, and `sbmlsim-core/compile` is its JavaScript host ([JavaScript](javascript.md#the-compiler)):
+The compiler builds for `wasm32-unknown-unknown` as `compiler.wasm`, and `sbmlsim-core/compile` is its JavaScript host ([JavaScript](javascript.md#the-compiler)):
 
 ```js
 import { createCompiler } from "sbmlsim-core/compile";
@@ -193,6 +187,6 @@ const compiler = await createCompiler({ compiler: compilerWasm });
 const { wasm, description } = compiler.compile(sbmlText);
 ```
 
-`compiler.compileKernel(sbmlText)` gives the [batched kernel](#a-batched-kernel), the bytes of `sbmlsim-core compile --kernel`, which `sbmlsim-core/kernel` instantiates ([JavaScript](javascript.md#the-batched-kernel)). Both take driven species like `--driven`: `compiler.compile(sbmlText, { driven: ["S_ext"] })` and `compiler.compileKernel(sbmlText, { driven: ["S_ext"] })`.
+`compiler.compileKernel(sbmlText)` gives the [batched kernel](#a-batched-kernel), which `sbmlsim-core/kernel` instantiates ([JavaScript](javascript.md#the-batched-kernel)). Both take `{ driven: ["S_ext"] }`.
 
-A page thus compiles a model of any level and version and runs it with the engine, without a server. The module is `sbmlsim-core/runtime/compiler.wasm` of the npm package, `compiler.wasm` of `sbmlsim-core runtime -o DIR`, and the key `compiler` of `sbmlsim_core.runtime_wasm()` in the Python package. The [live simulation](javascript.md#a-live-simulation-in-this-page) of this documentation compiles its SBML with it.
+The module is `sbmlsim-core/runtime/compiler.wasm` of the npm package, `compiler.wasm` of `sbmlsim-core runtime -o DIR`, and the key `compiler` of `sbmlsim_core.runtime_wasm()` in Python. The [live simulation](javascript.md#a-live-simulation-in-this-page) of this documentation uses it to compile and run a model without a server.
