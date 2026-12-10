@@ -218,7 +218,7 @@ const problem = await openPetab({ compiler, runtime, files }); // {name: text or
 const { llh, chi2, logPrior, simulationTable } = await problem.evaluate();
 ```
 
-`problem.fit()` fits in a page (feature `fit` of `sbmlsim-wasm`, on by default) through `petab_fit_open`, `petab_fit_ask`, `petab_fit_tell`, `petab_fit_stop` and `petab_fit_close`, see [`sbmlsim_fit::Asking`](fitting.md#a-fit-whose-host-simulates). Its Jacobian is finite differences. See [JavaScript](javascript.md#petab-problems) for the interface and timings.
+`problem.fit()` fits in a page (feature `fit` of `sbmlsim-wasm`, on by default) through `petab_fit_open`, `petab_fit_ask`, `petab_fit_tell`, `petab_fit_stop` and `petab_fit_close`, see [`sbmlsim_fit::Asking`](fitting.md#a-fit-whose-host-simulates). Its Jacobian is finite differences. See [JavaScript](javascript.md#petab-problems) for the interface.
 
 ## Not supported yet
 
