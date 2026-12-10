@@ -316,3 +316,37 @@ fn the_initial_selections_of_a_model_with_draws_need_a_seed() {
         "{message}"
     );
 }
+
+#[test]
+fn a_stepper_draws_as_a_simulation_of_its_seed() {
+    // a stepper is a simulation of its own: its seed is the one of the request it would be,
+    // and a host which runs many (the cells of a tissue) gives each one its own
+    let model = uniform_model();
+    let loaded = std::sync::Arc::new(runtime().load(&model.wasm, &model.description).unwrap());
+    let p = model
+        .description
+        .parameters
+        .iter()
+        .position(|e| e.id == "p")
+        .unwrap();
+    let simulated = first_row(&model, &["p"], Some(7))[0];
+    let seven = loaded.stepper(Default::default(), &[], Some(7)).unwrap();
+    assert_eq!(seven.parameters()[p].to_bits(), simulated.to_bits());
+    let again = loaded.stepper(Default::default(), &[], Some(7)).unwrap();
+    assert_eq!(again.parameters()[p].to_bits(), simulated.to_bits());
+    let eight = loaded.stepper(Default::default(), &[], Some(8)).unwrap();
+    assert_ne!(eight.parameters()[p], simulated);
+    // a copy keeps the draws of its stepper
+    assert_eq!(
+        seven.copy().unwrap().parameters()[p].to_bits(),
+        simulated.to_bits()
+    );
+    let Err(error) = loaded.stepper(Default::default(), &[], None) else {
+        panic!("a stepper without a seed is refused");
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("p__0") && message.contains("seed"),
+        "{message}"
+    );
+}

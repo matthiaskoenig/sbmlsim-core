@@ -512,8 +512,13 @@ class LoadedModel:
         self,
         settings: Mapping[str, Any] | None = None,
         changes: Mapping[str, float] | Sequence[tuple[str, float]] | None = None,
+        *,
+        seed: int | None = None,
     ) -> Stepper:
-        """A stepper of the model, initialized with `changes` (since 0.49.0)."""
+        """A stepper of the model, initialized with `changes` (since 0.49.0).
+
+        `seed` draws the draws of distrib of the model; a model with draws needs one.
+        """
 
     def prepare(
         self, request: dict[str, Any], *, varying: Sequence[str] = ...

@@ -7,6 +7,7 @@
 //! curves are every evaluated mapping (training, validation and outlier data), which a report
 //! of a fit evaluates. Validation and outlier data never enter the cost.
 
+use sbmlsim_abi::draws::child_seed;
 use sbmlsim_abi::{ModelDescription, SimulationRequest};
 use sbmlsim_fit::{
     ConditionRequest, CurveRequest, DerivedRequest, FIT_CONTRACT, FitRequest, ParameterRequest,
@@ -309,6 +310,13 @@ pub struct Options {
     /// of every run ([`crate::fit_run`]); the defaults of [`sbmlsim_fit::Settings`] and the
     /// start of the parameters without.
     pub fit: Option<crate::FitOptions>,
+    /// The seed of the draws of distrib of the models: every condition is a simulation of its
+    /// own, the point `k` of the group `g` (the point 0 of a group which is no scan) drawing
+    /// from `child_seed(seed, i)` (`sbmlsim_abi::draws`) of its index `i` among the points of
+    /// every group in their order, the same in the request of the cost and of the evaluation
+    /// and at every point of the search. None without it, which a model with draws refuses
+    /// when it is simulated.
+    pub seed: Option<u64>,
 }
 
 /// Builds the two requests of a document against its models with the fit of `options`, see
@@ -333,7 +341,7 @@ pub fn build_with(
     if !found.is_empty() {
         return Err(FitProblemError::gaps(&document.id, found));
     }
-    let mut cost = planned(&resolved, Of::Cost)?;
+    let mut cost = planned(&resolved, Of::Cost, options.seed)?;
     if let Some(fit) = &options.fit {
         if fit.indices.is_some() {
             // the runs of a request are numbered by its starts, which an evolution draws its
@@ -349,7 +357,7 @@ pub fn build_with(
     }
     Ok(Built {
         cost,
-        evaluation: planned(&resolved, Of::Evaluation)
+        evaluation: planned(&resolved, Of::Evaluation, options.seed)
             .map_err(|err| evaluation_error(&document.id, err)),
     })
 }
@@ -797,7 +805,7 @@ fn entities_of(
 }
 
 /// A request of the document, see the module.
-fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> {
+fn planned(resolved: &Resolved<'_>, of: Of, seed: Option<u64>) -> Result<Planned, FitProblemError> {
     let document = resolved.document;
     let parts: Vec<Vec<Part>> = (0..document.mappings.len())
         .map(|k| {
@@ -828,6 +836,17 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
     // the group of every condition and its curve, in the order of the conditions
     let mut groups_of: Vec<usize> = Vec::new();
     let mut curves_of: Vec<ConditionCurve> = Vec::new();
+    // the index of the first point of every group among the points of every group, which
+    // numbers the seeds of the conditions alike in the cost and in the evaluation
+    let first_points: Vec<usize> = resolved
+        .groups
+        .iter()
+        .scan(0, |next, gp| {
+            let first = *next;
+            *next += gp.points.as_ref().map_or(1, |points| points.flat.len());
+            Some(first)
+        })
+        .collect();
     for (g, group) in document.groups.iter().enumerate() {
         let selected = selected_of(resolved, g, of);
         if selected.is_empty() {
@@ -909,6 +928,9 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
                 &free,
                 &mut expressions[at],
             )?;
+            // the condition draws from the child seed of the index of its point
+            let seed = seed.map(|seed| child_seed(seed, (first_points[g] + point) as u64));
+            request.seed = seed;
             let curve = match &gp.kept {
                 Some(_) => CurveOutput::Own,
                 None => {
@@ -927,6 +949,7 @@ fn planned(resolved: &Resolved<'_>, of: Of) -> Result<Planned, FitProblemError> 
                         &free,
                         &mut scratch,
                     )?;
+                    own_request.seed = seed;
                     hold(&mut own_request, &held);
                     if scratch.len() == expressions[at].len() {
                         CurveOutput::Request(Box::new(own_request))

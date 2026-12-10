@@ -210,15 +210,20 @@ impl LoadedModel {
     /// a request (a dict or pairs of id and value, in their order: `S` the amount of a species,
     /// `[S]` its concentration, any other id the value of its entity). Raises `ValueError` for
     /// settings or changes which are none and `RequestError` for an id which is no entity of the
-    /// model and for settings the engine refuses. A model with delays is refused.
-    #[pyo3(signature = (settings=None, changes=None))]
+    /// model and for settings the engine refuses. A model with delays is refused. `seed` (an
+    /// integer of [0, 2^64)) is the seed of a request: the draws of distrib of the model come
+    /// from it, and a model with draws and no seed is refused. A stepper is a simulation of
+    /// its own, so every stepper of a tissue gets a seed of its own.
+    #[pyo3(signature = (settings=None, changes=None, *, seed=None))]
     fn stepper(
         &self,
         py: Python<'_>,
         settings: Option<Bound<'_, PyAny>>,
         changes: Option<Bound<'_, PyAny>>,
+        seed: Option<Bound<'_, PyAny>>,
     ) -> PyResult<crate::stepper::Stepper> {
-        crate::stepper::Stepper::create(py, &self.model, settings.as_ref(), changes.as_ref())
+        let seed = seed.as_ref().map(crate::sensitivity::seed_of).transpose()?;
+        crate::stepper::Stepper::create(py, &self.model, settings.as_ref(), changes.as_ref(), seed)
     }
 
     /// Validates a reusable request and ordered numeric input IDs.

@@ -382,6 +382,7 @@ pub fn driven_against_steppers(
                 desc.clone(),
                 settings.clone(),
                 &changes,
+                None,
             )
             .unwrap()
         })
@@ -546,6 +547,7 @@ pub fn steppers(sbml: &str, sets: &[Vec<(String, f64)>]) -> Vec<sbmlsim_engine::
                 description.clone(),
                 settings.clone(),
                 set,
+                None,
             )
             .unwrap()
         })

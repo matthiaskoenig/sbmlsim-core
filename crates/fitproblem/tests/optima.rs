@@ -82,7 +82,15 @@ fn fits_of(name: &str) -> Vec<Fitted> {
             arguments: arguments_of(&runs[0]),
             indices: None,
         };
-        let built = build_with(&document, &case.models(), &Options { fit: Some(options) }).unwrap();
+        let built = build_with(
+            &document,
+            &case.models(),
+            &Options {
+                fit: Some(options),
+                ..Options::default()
+            },
+        )
+        .unwrap();
         // the starts of the seed are the ones of sbmlsim, which every run records
         if algorithm == FitAlgorithm::LeastSquare {
             for (k, run) in runs.iter().enumerate() {
@@ -362,7 +370,10 @@ fn a_run_of_the_second_start_of_hctz_ends_where_the_noise_of_its_steps_takes_it(
     let built = build_with(
         &case.document(),
         &case.models(),
-        &Options { fit: Some(options) },
+        &Options {
+            fit: Some(options),
+            ..Options::default()
+        },
     )
     .unwrap();
     let mut request = built.cost.request.clone();
@@ -433,7 +444,15 @@ fn decay_fits() -> Vec<sbmlsim_fitproblem::Built> {
             arguments: arguments.as_object().unwrap().clone(),
             indices: None,
         };
-        let built = build_with(&document, &case.models(), &Options { fit: Some(options) }).unwrap();
+        let built = build_with(
+            &document,
+            &case.models(),
+            &Options {
+                fit: Some(options),
+                ..Options::default()
+            },
+        )
+        .unwrap();
         fits.push(built);
     }
     fits

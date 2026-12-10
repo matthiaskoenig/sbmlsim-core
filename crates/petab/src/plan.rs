@@ -98,6 +98,13 @@ pub struct Options {
     /// instead of a difference quotient of `df/dp`: faster and exact for them, and a longer
     /// compilation for every other use, so off by default.
     pub parameter_jacobian: bool,
+    /// The seed of the draws of distrib of the models: the simulation `i` of the plan (an
+    /// experiment, or the condition of a problem without them) is a simulation of its own and
+    /// draws from `child_seed(seed, i)` (`sbmlsim_abi::draws`), the simulation 0 from the seed
+    /// itself, and every evaluation of a simulation from the same seed, so the cost is a
+    /// function of the estimated parameters alone. None without it, which a model with draws
+    /// refuses when it is simulated.
+    pub seed: Option<u64>,
 }
 
 /// The scale a fit searches a parameter on, which PEtab v2 does not hold and the extension
@@ -989,7 +996,10 @@ impl Plan {
                 before_events: false,
                 selections,
                 settings: integrator.clone(),
-                seed: None,
+                // the simulation of the index `simulations.len()` draws from its child seed
+                seed: options
+                    .seed
+                    .map(|seed| sbmlsim_abi::draws::child_seed(seed, simulations.len() as u64)),
                 sensitivities: Vec::new(),
                 local_errors: false,
                 root_guard: None,

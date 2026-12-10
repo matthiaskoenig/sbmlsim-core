@@ -761,3 +761,28 @@ fn a_composed_model_is_read_with_its_external_documents() {
     let error = PetabProblem::read("problem.yaml", &files).unwrap_err();
     assert!(error.to_string().contains("conversion.xml"), "{error}");
 }
+
+#[test]
+fn the_conditions_of_a_petab_plan_draw_their_own() {
+    // the simulation i of a plan draws from the child seed i of the seed of its options, the
+    // simulation 0 from the seed itself, and every evaluation of a simulation from the same
+    use sbmlsim_abi::draws::child_seed;
+    let problem = PetabProblem::read("problem.yaml", &files(PARAMETERS, &[1.0; 12])).unwrap();
+    let options = Options {
+        seed: Some(7),
+        ..Options::default()
+    };
+    let plan = Plan::new(&problem, &options).unwrap();
+    let nominal = plan.nominal();
+    let other: Vec<f64> = nominal.iter().map(|x| x * 1.5).collect();
+    assert_eq!(plan.simulations.len(), 2);
+    for simulation in 0..2 {
+        let seed = Some(child_seed(7, simulation as u64));
+        assert_eq!(plan.request(simulation, &nominal).seed, seed);
+        assert_eq!(plan.request(simulation, &other).seed, seed);
+    }
+    assert_eq!(plan.request(0, &nominal).seed, Some(7));
+    // without a seed none
+    let plan = Plan::new(&problem, &Options::default()).unwrap();
+    assert_eq!(plan.request(1, &nominal).seed, None);
+}

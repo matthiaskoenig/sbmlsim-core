@@ -73,6 +73,7 @@ fn a_chain_of_advances_gives_the_same_bits_everywhere() {
         robertson.description(),
         settings(),
         &[],
+        None,
     )
     .unwrap();
     let times: Vec<f64> = (0..=40).map(|k| 0.4 * 1.5f64.powi(k) - 0.4).collect();
@@ -86,6 +87,7 @@ fn a_chain_of_advances_gives_the_same_bits_everywhere() {
         model.description(),
         settings(),
         &[],
+        None,
     )
     .unwrap();
     let times: Vec<f64> = (0..=30).map(|k| 0.25 * f64::from(k)).collect();

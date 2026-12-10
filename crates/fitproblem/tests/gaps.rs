@@ -750,7 +750,10 @@ fn a_differential_evolution_of_an_infinite_bound_is_refused_when_it_is_built() {
     let err = build_with(
         &case.document(),
         &case.models(),
-        &Options { fit: Some(options) },
+        &Options {
+            fit: Some(options),
+            ..Options::default()
+        },
     )
     .unwrap_err();
     assert_eq!(err.kind, ErrorKind::Unsupported);

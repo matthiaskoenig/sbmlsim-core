@@ -273,22 +273,26 @@ fn planned_dict<'py>(py: Python<'py>, planned: Planned) -> PyResult<Bound<'py, P
 /// (the number of the rows of the priors, the last ones) and `models` (the `FitModel` of every
 /// model by its id). `fit`, the JSON text of the options of a fit of the document
 /// (`sbmlsim_fitproblem::FitOptions`), gives the request of the cost the optimizer and the
-/// starts of that fit.
+/// starts of that fit. `seed` (an integer of [0, 2^64)) is the seed of the draws of distrib of
+/// the models: every condition draws from the child seed of its index; none without it, which
+/// a model with draws refuses when it is simulated.
 ///
 /// Raises `FitProblemError` for a document which cannot be planned, the gaps of a problem the
 /// engine does not fit among them, and for options of a fit it does not run.
 #[pyfunction]
-#[pyo3(signature = (document, models, fit=None))]
+#[pyo3(signature = (document, models, fit=None, seed=None))]
 pub(crate) fn fitproblem_build<'py>(
     py: Python<'py>,
     document: &str,
     models: &Bound<'py, PyDict>,
     fit: Option<&str>,
+    seed: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let document = document_of(document)?;
     let models = models_of(py, models)?;
     let options = sbmlsim_fitproblem::Options {
         fit: fit.map(fit_options).transpose()?,
+        seed: seed.as_ref().map(crate::sensitivity::seed_of).transpose()?,
     };
     let built = py
         .detach(|| sbmlsim_fitproblem::build_with(&document, &models, &options))

@@ -443,7 +443,15 @@ fn a_fit_of_a_document_analyses_its_best_run() {
     let models = case.models();
     let options: FitOptions =
         serde_json::from_value(serde_json::json!({"seed": 5, "size": 2})).unwrap();
-    let built = build_with(&document, &models, &Options { fit: Some(options) }).unwrap();
+    let built = build_with(
+        &document,
+        &models,
+        &Options {
+            fit: Some(options),
+            ..Options::default()
+        },
+    )
+    .unwrap();
     let analyses = Analyses::new(&document, &built).unwrap();
     let request = AnalysisRequest {
         fisher: Some(FisherOptions::default()),
@@ -500,7 +508,15 @@ fn what_an_analysis_cannot_run_is_refused_before_the_first_start() {
         let models = case.models();
         let options: FitOptions =
             serde_json::from_value(serde_json::json!({"seed": 5, "size": 2})).unwrap();
-        let built = build_with(&document, &models, &Options { fit: Some(options) }).unwrap();
+        let built = build_with(
+            &document,
+            &models,
+            &Options {
+                fit: Some(options),
+                ..Options::default()
+            },
+        )
+        .unwrap();
         let analyses = Analyses::new(&document, &built).unwrap();
         let evaluation = built.evaluation.as_ref().ok().map(loaded);
         let observe: std::sync::Arc<sbmlsim_fit::Observe> =

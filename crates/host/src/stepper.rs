@@ -72,7 +72,8 @@ fn instantiation(error: anyhow::Error) -> EngineError {
 
 impl LoadedModel {
     /// A stepper of this model in a store of its own, initialized with `changes` as the
-    /// pre-initialization values of a request, see [`Stepper::new`].
+    /// pre-initialization values of a request and with the seed `seed` of a request, see
+    /// [`Stepper::new`].
     ///
     /// # Errors
     ///
@@ -81,6 +82,7 @@ impl LoadedModel {
         self: &Arc<Self>,
         settings: IntegratorSettings,
         changes: &[(String, f64)],
+        seed: Option<u64>,
     ) -> Result<NativeStepper, EngineError> {
         let native = self.stepper_model()?;
         native.store.begin();
@@ -89,6 +91,7 @@ impl LoadedModel {
             Arc::clone(self.shared_description()),
             settings,
             changes,
+            seed,
         )?;
         Ok(NativeStepper {
             stepper,

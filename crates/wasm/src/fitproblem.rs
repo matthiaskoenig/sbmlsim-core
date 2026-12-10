@@ -193,7 +193,10 @@ fn planned_json(planned: &Planned) -> Result<Value, String> {
 /// The JSON of the error, see the module.
 pub fn build(input: &[u8]) -> Result<String, String> {
     let (input, document, models) = read(input)?;
-    let options = sbmlsim_fitproblem::Options { fit: input.fit };
+    let options = sbmlsim_fitproblem::Options {
+        fit: input.fit,
+        seed: None,
+    };
     let built = sbmlsim_fitproblem::build_with(&document, &models, &options).map_err(of_error)?;
     let (evaluation, evaluation_error) = match &built.evaluation {
         Ok(evaluation) => (planned_json(evaluation)?, Value::Null),

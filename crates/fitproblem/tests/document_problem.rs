@@ -1027,6 +1027,7 @@ fn the_runs_of_some_indices_are_the_runs_of_the_whole_fit() {
             &case.models(),
             &Options {
                 fit: Some(options(some)),
+                ..Options::default()
             },
         )
         .unwrap_err();

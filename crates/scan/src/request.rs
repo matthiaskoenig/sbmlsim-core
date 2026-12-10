@@ -441,6 +441,12 @@ pub struct ScanRequest {
     /// which the registry of every model of the scan reads, as the registry of the host does.
     #[serde(default, skip_serializing_if = "Ordered::is_empty")]
     pub units: Ordered<String>,
+    /// The seed of the scan: every point is a simulation of its own, the point of the flat
+    /// index `i` in C order drawing the draws of distrib of its model from
+    /// `child_seed(seed, i)` (`sbmlsim_abi::draws`), the point 0 from the seed itself, whatever
+    /// block of points runs. None when it is absent, which a model with draws refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
 }
 
 /// What a point which fails does.

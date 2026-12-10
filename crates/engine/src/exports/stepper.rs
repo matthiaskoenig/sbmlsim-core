@@ -95,6 +95,9 @@ struct NewInput {
     settings: serde_json::Map<String, serde_json::Value>,
     #[serde(default)]
     changes: Vec<(String, f64)>,
+    /// The seed of the stepper, see [`Stepper::new`]; none when it is absent.
+    #[serde(default)]
+    seed: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -334,7 +337,13 @@ pub unsafe extern "C" fn engine_stepper_new(ptr: i32, len: i32) -> i32 {
         let reserved = reserve(headroom(&description))?;
         // the allocations of the creation take the memory reserved for them
         drop(creating);
-        let stepper = Stepper::new(Box::new(model), description, settings, &given.changes)?;
+        let stepper = Stepper::new(
+            Box::new(model),
+            description,
+            settings,
+            &given.changes,
+            given.seed,
+        )?;
         let (time, state) = (stepper.time(), stepper.state().to_vec());
         let id = insert(stepper, reserved, 0)?;
         Ok(values_output(&CreatedHeader { stepper: id, time }, &state))
