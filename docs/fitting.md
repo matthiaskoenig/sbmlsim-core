@@ -1,8 +1,8 @@
 # Fitting
 
-A parameter fit of a compiled model is a request of the contract `fit/1`: the parameters to vary, the conditions to simulate, the curves they are measured against, an optimizer and the starts to run. The engine runs the whole fit and answers with the optimum, the counts of the optimizer and, when the request asks for it, how well the data determines that optimum.
+A parameter fit of a compiled model is a request of the contract `fit/1`: the parameters to vary, the conditions to simulate, the measured curves, an optimizer and its starts. The engine runs the whole fit and answers with the optimum, the counts of the optimizer and, on request, how well the data determines the optimum. [Fit problems](fitproblem.md) builds these requests from a fit document of sbmlsim, and [PEtab](petab.md) from a PEtab v2 problem.
 
-A fit is a batch problem. One evaluation of its objective is one simulation per condition, at the same parameters, and the Jacobian of a step of a least squares optimizer is that evaluation once per parameter at the point shifted in it, so `parameters * conditions` simulations which do not depend on each other, and a generation of a differential evolution one evaluation per member. Every one of them is one fan out over the threads of the engine ([Reusing Python batch workers](simulating.md#reusing-python-batch-workers) is the same pool), the residuals of a point are computed on the thread of the point, and a fit in python holds no GIL while it runs.
+A fit is a batch problem. One evaluation of the objective is one simulation per condition. The Jacobian of a least squares step is `parameters * conditions` independent simulations at shifted points, and a generation of a differential evolution is one evaluation per member. Each of these is one fan-out over the threads of the engine (the pool of [Reusing Python batch workers](simulating.md#reusing-python-batch-workers)), the residuals of a point are computed on its thread, and a fit in Python holds no GIL while it runs.
 
 ## The command line
 
@@ -13,7 +13,7 @@ stdout without `-o`):
 sbmlsim-core fit crates/host/tests/decay-model fit.json -o answer.json [--threads 8]
 ```
 
-It prints one line per fit, with the interval of every parameter it profiled:
+It prints one line per fit, with the interval of every profiled parameter:
 
 ```
 k = 0.300000 [0.283746, 0.316945], y = 1.000000 [0.966070, 1.032069] after 8 evaluations in 0.013 s, cost 9.510899e-18 (SolverConverged): answer.json
@@ -53,52 +53,54 @@ k = 0.300000 [0.283746, 0.316945], y = 1.000000 [0.966070, 1.032069] after 8 eva
 |---|---|
 | `contract` | `"fit/1"` |
 | `parameters` | the parameters to vary, below; at least one |
-| `conditions` | the conditions to simulate, each an `id` and a `request` of [`simulation/1`](simulating.md#the-request-simulation1); the output of a request cannot be `"integrator_steps"`, because the rows of a condition are resolved once |
+| `conditions` | the conditions to simulate, below. The output of a condition cannot be `"integrator_steps"`, since its rows are resolved once, unless every curve of it is a [reduction](#the-reduction-of-a-curve) |
 | `curves` | the measurements, below; at least one |
-| `optimizer` | which optimizer runs and for how long, below |
-| `starts` | the starts to run, each a value per parameter on the linear scale; the `start` of every parameter when it is empty. Every start is run, next to the others on the threads of the batch, and the best of them is the answer |
-| `threads` | the threads of the batch of an evaluation; the CPUs of the machine when it is absent, and what a caller gives takes precedence |
-| `jacobian` | where the jacobian of a step comes from: `"auto"` (the default, below), `"sensitivities"`, `"difference_quotient"` or `"central_differences"` |
-| `priors` | a prior per parameter, below; empty or absent for a fit which has none |
-| `prior_correlation` | the correlation of a group of priors, below; nothing of it when it is absent |
-| `identifiability` | how well the data determines the optimum, below; nothing of it when it is absent |
-| `loss` | the loss of the residuals of the curves of a least squares fit, sbmlsim's `loss_function`: `"soft_l1"`, `"cauchy"` or `"arctan"`, every residual of a curve `sign(r) √ρ(r²)` of the residual `r` before it with the `ρ` of scipy, so the cost of the fit is `0.5 Σ ρ(r²)` and the residuals, the cost and the jacobian a fit answers are the ones through the loss (the jacobian of the sensitivities times the derivative of the loss); the rows of the priors have none, and a curve of a likelihood refuses it. Absent, or `"linear"`, the residuals as they are |
+| `optimizer` | which optimizer runs and for how long, see [the optimizer](#the-optimizer) |
+| `starts` | the starts, each one value per parameter on the linear scale; empty means the `start` of every parameter. Every start runs, in parallel on the threads of the batch, and the best one is the answer |
+| `threads` | the threads of the batch; the CPUs of the machine when absent. A thread count the caller passes takes precedence |
+| `jacobian` | the source of the Jacobian of a step: `"auto"` (default), `"sensitivities"`, `"difference_quotient"` or `"central_differences"`, see [the jacobian of a step](#the-jacobian-of-a-step) |
+| `priors` | one prior per parameter, see [the priors](#the-priors); empty or absent for none |
+| `prior_correlation` | a group of correlated priors, see [the priors](#the-priors); absent for none |
+| `identifiability` | how well the data determines the optimum, see [the identifiability](#the-identifiability); absent for none |
+| `loss` | the robust loss of the curve residuals of a least squares fit, sbmlsim's `loss_function`: `"soft_l1"`, `"cauchy"` or `"arctan"`. Each residual `r` becomes `sign(r) √ρ(r²)` with the `ρ` of scipy, so the cost is `0.5 Σ ρ(r²)`, and the answered residuals, cost and Jacobian are the ones after the loss (the Jacobian of the sensitivities times the derivative of the loss). Prior rows have no loss, and a likelihood curve refuses it. Absent or `"linear"`: the residuals as they are |
 
 The parameters:
 
 | field | what it holds |
 |---|---|
-| `id` | the id of the parameter, a target a request can set (`preinit`): a parameter of the model, the amount of a species, a compartment |
-| `start` | where the fit starts, between the bounds |
-| `lower`, `upper` | the bounds, which every point of the search stays inside. A bound may be infinite (since 0.40.0; `-inf`, `inf`, which a host of python or Rust passes; JSON has no infinity), a parameter which is not bounded on that side: the least squares optimizers search such a space as they search a box, and a differential evolution, which draws its population in the box, refuses it |
-| `scale` | `"lin"` (the default), `"log"` or `"log10"`: the space the optimizer searches in. A parameter of a concentration, a rate or a volume is fitted on a logarithmic scale, where a step is a share of the value and not an absolute amount; its lower bound must not be negative and its start positive, and a lower bound of zero is a search space which is not bounded below, the logarithm maps the positive values onto the real line. A point of the search space at a bound is the bound itself in the model, the way back from the logarithm is not exact |
+| `id` | the target the fit sets, as a request sets it (`preinit`): a model parameter, the amount of a species or a compartment |
+| `start` | the start value, between the bounds |
+| `lower`, `upper` | the bounds, which every point of the search stays inside. A bound may be infinite (`-inf`, `inf`, which Python and Rust pass; JSON has no infinity): the least squares optimizers search such a space as they search a box, and a differential evolution, which draws its population in the box, refuses it |
+| `scale` | `"lin"` (default), `"log"` or `"log10"`: the space the optimizer searches. A concentration, a rate or a volume is fitted on a logarithmic scale, where a step is a fraction of the value. Its lower bound must not be negative and its start must be positive; a lower bound of zero leaves the search unbounded below. A search point at a bound is exactly the bound in the model, although the inverse of the logarithm is not exact |
 
 The conditions:
 
 | field | what it holds |
 |---|---|
-| `id` | the id of the condition, which the curves read it by |
-| `request` | the simulation, a request of `simulation/1` whose output is the times of the data of its curves |
-| `model` | the id of the model the condition simulates, one of the models of the fit; absent for a fit of one model, which every condition simulates (see below) |
-| `derived` | the values of the condition which follow the parameters of the fit, each a linear form over them, absent for a condition of numbers alone (see below) |
-| `pinned` | the parameters of the fit whose targets the condition holds at a value of its own, each the `parameter` (its position in `parameters`) and its `value`; absent for a condition every parameter reaches (see [the points of a scan](#the-points-of-a-scan)) |
+| `id` | the id the curves read the condition by |
+| `request` | the simulation, a request of [`simulation/1`](simulating.md#the-request-simulation1) whose output includes the times of the data of its curves |
+| `model` | the id of the model the condition simulates; absent in a fit of one model, see [several models](#several-models) |
+| `derived` | values that follow the parameters of the fit, see [derived values](#derived-values); absent for none |
+| `pinned` | parameters whose target the condition holds at its own value, each a `parameter` (its position in `parameters`) and a `value`, see [the points of a scan](#the-points-of-a-scan); absent for none |
+| `derive` | targets whose values the host derives at every evaluation, see [derived values of the host](fitproblem.md#derived-values-of-the-host). The Jacobian is then the finite differences, and `"sensitivities"` is refused; absent for none |
 
-A fit of one model needs no `model` of its conditions, and a fit of several, e.g. of the data
-of two builds of a model or of a model of two species, names the model of every condition:
-`sbmlsim_core.fit_models` and `Problem::of_models` take the models by the id their conditions
-name them by, a condition which names a model the fit has not or names none although the fit
-has several is refused before anything is simulated, and a thread of the fit holds an instance
-of every model its points met, so a fit of two models is twice the memory of a fit of one. The
-parameters of a fit are the same in every model it reads: a parameter is one value of the
-search, applied to its target in the model of every condition it reaches.
+### Several models
 
-A value of a request of `simulation/1` is a number, so a condition whose value is a parameter
-the fit estimates, e.g. the initial amount of a species which a PEtab condition assigns an
-estimated parameter, cannot carry it as one: a number folded when the request was built holds
-that value where the fit started while the optimizer moves the parameter. Such a value is a
-`derived` value of its condition instead, which the fit evaluates at the values the optimizer
-is at and sets on its target as a pre-initialization of the condition, before every
-simulation:
+A fit of one model needs no `model` on its conditions. A fit of several, e.g. of the data of two
+builds of a model or of a model of two species, names the model of every condition:
+`sbmlsim_core.fit_models` and `Problem::of_models` take the models keyed by those ids. A condition
+that names a model the fit does not have, or names none when the fit has several, is refused
+before anything is simulated. The parameters are shared: a parameter is one value of the search,
+applied to its target in the model of every condition it reaches. Each thread holds an instance
+of every model its points met, so a fit of two models takes twice the memory of a fit of one.
+
+### Derived values
+
+A value of a `simulation/1` request is a number, so it cannot follow an estimated parameter, e.g.
+the initial amount of a species that a PEtab condition assigns from an estimated parameter: a
+number folded into the request keeps the start value while the optimizer moves the parameter.
+Such a value is a `derived` value of the condition. The fit evaluates it at the current values of
+the parameters and sets it on its target as a pre-initialization before every simulation:
 
 ```json
 {
@@ -112,43 +114,71 @@ simulation:
 
 | field | what it holds |
 |---|---|
-| `target` | the entity of the model the value is set on, a settable selection, which must be no parameter of the fit and no other derived value of the same condition |
-| `constant` | the constant term of the linear form, `0` when it is absent |
-| `terms` | the terms over the parameters, each the `parameter` (its position in `parameters`) and its `factor`; empty for a value which is a constant |
-| `expression` | an expression of the parameters added to the linear form, absent for a linear form |
+| `target` | the entity the value is set on, a settable selection; no parameter of the fit and no other derived value of the same condition |
+| `constant` | the constant term of the linear form, `0` when absent |
+| `terms` | the terms over the parameters, each a `parameter` (its position in `parameters`) and a `factor`; empty for a constant value |
+| `expression` | an expression of the parameters added to the linear form; absent for a linear form |
 
-The value is `constant + Σ factor * parameter` on the linear scale of the parameters, whatever scale an optimizer searches them in. Its derivative in a parameter is the factor of its term, so a fit of `"sensitivities"` takes the forward sensitivities of its target, which is a varying target of the condition like the target of a parameter, and the chain rule: the column of a parameter is the sensitivity of its own target, unless the condition pins it, plus the sensitivity of the target of every derived value times the factor of its term of the parameter. That is as exact as the column of a parameter without derived values, and a target whose sensitivity the engine refuses refuses the condition. A value which is no linear form of the parameters, e.g. the product of two of them, carries an `expression`: the expression of a formula reduction (see below) whose argument `k` is the value of the parameter `k` on the linear scale, e.g. `{"apply": {"op": "times", "args": [{"argument": 0}, {"argument": 0}]}}`, evaluated with its operations as written and added to the linear form (the value is the expression alone where the constant is zero and there is no term); its derivatives are the chain rule of the expression (forward mode). Any other value is a derived value of a `Definition` in Rust alone: its `form` (the trait `sbmlsim_fit::Form`, code of the host) gives the value and its partial derivatives at the values of the parameters, which the fit adds to the linear form and takes the chain rule over, as it takes the factors of the terms; the fit of a PEtab problem passes the formula of a value of a first period this way (see [PEtab](petab.md#the-fit)).
+The value is `constant + Σ factor * parameter`, on the linear scale of the parameters whatever
+scale the optimizer searches in.
 
-The curves:
+- **Derivatives.** With `"sensitivities"` the fit integrates the forward sensitivities of the
+  target, which varies like the target of a parameter, and applies the chain rule: the column of a
+  parameter is the sensitivity of its own target (unless the condition pins it) plus the
+  sensitivity of every derived target times the factor of its term. This is as exact as a column
+  without derived values. A target whose sensitivity the engine refuses refuses the condition.
+- **Expressions.** A value that is no linear form, e.g. the product of two parameters, carries an
+  `expression` in the syntax of a [`formula` reduction](#the-reduction-of-a-curve), whose argument
+  `k` is the value of parameter `k` on the linear scale, e.g.
+  `{"apply": {"op": "times", "args": [{"argument": 0}, {"argument": 0}]}}`. It is evaluated with
+  its operations as written and added to the linear form (it is the whole value when the constant
+  is zero and there are no terms); its derivatives are the chain rule of the expression (forward
+  mode).
+- **Forms of the host (Rust only).** Any other value is a derived value of a `Definition`: its
+  `form` (the trait `sbmlsim_fit::Form`) gives the value and its partial derivatives at the values
+  of the parameters, which the fit adds to the linear form and carries through the chain rule. The
+  fit of a PEtab problem passes the formula of a value of the first period this way (see
+  [PEtab](petab.md#the-fit)).
+
+### The curves
 
 | field | what it holds |
 |---|---|
-| `id` | a name of the curve for an error message (optional) |
+| `id` | a name of the curve for error messages (optional) |
 | `condition` | the `id` of the condition it measures; none for a curve over a `dimension` |
-| `column` | the selection of that condition it measures; the condition has to select it |
-| `times` | the times of the measurements, every one an output time of the condition (within 1e-9 relative). A fit interpolates nothing: the condition is asked for the times of its data |
+| `column` | the measured selection, which the condition has to select |
+| `times` | the times of the measurements, each an output time of the condition (within 1e-9 relative). A fit interpolates nothing: ask the condition for the times of the data |
 | `values` | the measurements, one per time |
-| `noise` | the noise of every measurement, which its residual is divided by; 1 for every one of them when it is absent. It is the standard deviation of the measurement for a curve without a `likelihood` and for the `normal` and `log-normal` kinds, and the scale of its distribution for the `laplace` and `log-laplace` kinds, whose standard deviation is `sqrt(2)` times it. A curve of a concentration and one of a volume are weighted against each other by the deviation of their measurements, and the threshold of an identifiability analysis is a rise of the cost which only means something when the residuals are scaled this way. A positive infinity is a measurement which carries no information (a caller whose weight of a point is 0 gives `reference / sqrt(0)`): its residual is `0.0` and its row of the jacobian is zeros, so the residuals and the jacobian keep the alignment of the problem. Zero, a negative value and `NaN` are refused |
-| `likelihood` | which likelihood the curve is, below; absent is the weighted least squares of `noise`. A curve with one has **two** residuals per measurement |
-| `weight` | a weight of the whole curve, 1 by default; a residual is multiplied by it, so a weight of 2 counts the curve four times in the cost. sbmlsim gives every curve the weight 1 and its weight `w` of a measurement (the one of the mapping times the one of the point) as the noise `1 / sqrt(w)`, so its residual is multiplied by `sqrt(w)` |
-| `negated` | whether the residuals of the curve are negated, `(measured - simulated) / noise`; false by default. sbmlsim's normalized residual divides by the mean of the data, `(simulated - measured) / mean * sqrt(w)`: the data of a negative mean (a change from a baseline) has the positive noise `|mean| / sqrt(w)` and a negated curve, so its residuals and the rows of its jacobian are sbmlsim's by sign. A curve of a likelihood is never negated |
-| `reduction` | a value of the whole column the measurements are compared with instead of the column at their rows, below; absent for a curve of rows |
-| `dimension` | the points of a dimension of a scan the curve interpolates over, each a condition, see [the points of a scan](#the-points-of-a-scan); absent for a curve of its `condition` |
-| `after_change` | whether a measurement reads the state after a change of its condition rather than the one before it, one flag per time in their order; every measurement reads the state before a change when it is absent. The output of a condition has two rows of the time of a change after its start, the state before the change and the state after it, and a measurement reads the first of them unless its flag says otherwise. A chain of a change and the events it fired has more than two rows of that time, of which a true flag reads the last, the state after the whole chain. This is the `after` of the measurements of PEtab, which a problem read without an extension of its own uses |
+| `noise` | the noise that divides the residual of each measurement; 1 when absent. For least squares and the `normal` and `log-normal` likelihoods it is the standard deviation; for `laplace` and `log-laplace` the scale, whose standard deviation is `sqrt(2)` times it. Dividing by the noise weights a curve of a concentration against one of a volume, and is what makes the threshold of an identifiability analysis meaningful. A positive infinity is a measurement without information (a caller whose weight of a point is 0 gives `reference / sqrt(0)`): its residual is `0.0` and its Jacobian row zeros, so the alignment of the rows is kept. Zero, negative values and `NaN` are refused |
+| `likelihood` | the likelihood of the curve, see [the likelihood of a curve](#the-likelihood-of-a-curve); absent for weighted least squares. A curve with one has **two** residuals per measurement |
+| `weight` | the weight of the whole curve, 1 by default, which multiplies each residual: a weight of 2 counts the curve four times in the cost. sbmlsim gives every curve weight 1 and turns its weight `w` of a measurement (mapping weight times point weight) into the noise `1 / sqrt(w)` |
+| `negated` | negates the residuals to `(measured - simulated) / noise`; false by default. sbmlsim's normalized residual `(simulated - measured) / mean * sqrt(w)` of data with a negative mean (a change from a baseline) is the noise `abs(mean) / sqrt(w)` with `negated: true`, which matches its residuals and Jacobian rows by sign. A likelihood curve is never negated |
+| `baseline` | subtracts the prediction of the first measurement from every prediction, sbmlsim's `absolute_to_baseline` and `normalized_to_baseline` residuals; the Jacobian is the one of the difference. Refused on a likelihood curve and on a curve over a dimension; false by default |
+| `reduction` | a value of the whole column the measurements are compared with, instead of the column at their rows, see [the reduction of a curve](#the-reduction-of-a-curve); absent for a curve of rows |
+| `skip` | times of rows of the condition that the reduction skips, the rows a host added at changes for its timecourses (matched by their bits, without `time_shift`; a time of no row is refused). Read by `max`, `min`, `mean`, `at` and a `pk` of fixed doses, refused on other curves; empty by default |
+| `dimension` | the points of a scan dimension the curve interpolates over, see [the points of a scan](#the-points-of-a-scan); absent for a curve of its `condition` |
+| `after_change` | one flag per time: whether the measurement reads the state after a change at its time instead of the state before; all false when absent. The output has two rows at the time of a change after the start, before and after it, and a measurement reads the first. A change followed by the events it fired has more rows at that time, and a true flag reads the last, after the whole chain. This is the `after` of the PEtab measurements, which a problem read without its sbmlsim extension uses |
 
-The cost of a point of the search space is half the sum of the squares of its residuals, and a
-residual is `(simulated - measured) / noise * weight`. A condition whose integration
-fails scores every residual of its curves at 1e3 instead, which is finite and large, so an
-optimizer walks away from a region it cannot integrate instead of ending the fit. The same holds
-at the start values of the parameters, which the fit simulates once to resolve its curves
-against the columns and the output times of every condition: a condition whose integration
-fails there has its curves resolved against the table of every evaluation instead, so a fit
-whose starts do not integrate is built and its runs go on; a refusal of the engine at the start
-(an invalid request, an unsupported model) is an error of the request.
+### The cost
+
+The cost of a point is half the sum of the squares of its residuals, each
+`(simulated - measured) / noise * weight`.
+
+A condition whose integration fails scores every residual of its curves at `1e3`
+(`FAILED_RESIDUAL`), finite and large, so the optimizer walks away from a region it cannot
+integrate instead of ending the fit. The fit simulates once at the start values to resolve its
+curves against the columns and output times of every condition. A condition that fails to
+integrate there has its curves resolved at every evaluation instead, so the fit is built and its
+runs go on. A refusal of the engine at the start (an invalid request, an unsupported model) is an
+error of the request.
 
 ### The reduction of a curve
 
-The data of a study is often a value per simulation rather than a timecourse: the largest concentration, the mean over a dosing interval, the amount at the end of a collection or a parameter of the non-compartmental analysis of a concentration (the area under the curve, the half-life). Such a value depends on every row of the column and on the times of the rows, so a curve which reads it carries a `reduction` and is compared with the reduced column:
+Study data is often one value per simulation rather than a timecourse: the largest
+concentration, the mean over a dosing interval, the amount at the end of a collection or a
+parameter of a non-compartmental analysis (the area under the curve, the half-life). Such a value
+depends on every row of the column and on their times, so the curve carries a `reduction` and is
+compared with the reduced column:
 
 ```json
 { "condition": "control", "column": "C", "values": [2.6], "noise": [0.3], "reduction": { "kind": "max" } }
@@ -156,25 +186,57 @@ The data of a study is often a value per simulation rather than a timecourse: th
 
 | `kind` | the value | its fields |
 |---|---|---|
-| `max`, `min` | the largest or the smallest value of the column over its rows of a finite time, ignoring `NaN` | `factor` |
-| `mean` | the trapezoid integral of the column over its rows of a finite time divided by the time between the first and the last of them, the value of the last row for a simulation of one time point; the two rows of a change at its time are an interval without time | `factor`, `time_shift` |
-| `at` | the column interpolated linearly at the `times` of the curve, one per measurement, with the jumps of sbmlsim (`grid_weights` of `sbmlsim.result.timecourse`): rows of one time are a jump, a time before a jump is interpolated toward the state before it, a time at a jump sees the state after it unless its flag of `before` says otherwise, and the rows after a jump at most `tolerance` apart are a chain of jumps; a time outside of the rows is refused when the problem is built | `factor`, `time_shift`, `tolerance`, `changes`, `before` |
-| `pk` | the `parameter` of the non-compartmental analysis of pkpdutils (the kernel `pkpdutils-core`, which the python package runs as well) of the column: the `batch` of one sample of its contract `batch/1` with the units, the doses and the route of the analysis, whose time points and values the engine replaces with the rows of every simulation, and the `options` of the analysis; the state before a change at one of `changes` is left out, the sample is padded with `NaN` to the next power of two of its time points and to at least 16, as sbmlsim pads it, and a parameter the analysis does not derive is refused when the problem is built; with `dose_column` (since 0.48.0) the amount of every dose of the batch is the value of that column at the last row of the time of the dose, the state after the change which gives it, so the analysis follows a dose the fit moves, and its derivative the sensitivity of the dose | `factor`, `time_shift`, `changes`, `parameter`, `batch`, `options`, `dose_column` |
-| `host` | the value of a function of the host (sbmlsim's `Custom` observable), which the host answers at every evaluation: the engine asks it with the finite time points of the table of the condition plus `time_shift` and the `columns` of its `symbols`, in the shapes of the round of the observables of a scan (`{"observables", "points": [{"index", "time", "columns"}], "scalars"}`, answered by `{"values", "errors"}`, one point per condition of a curve of the host, every observable at every point); a value per simulation, or with `at` (the fields of `at` but `factor`) a value per time point interpolated at the `times` of the curve; a function which fails on a point fails its curve there. The host answers through the function of a native problem (`observe` of `fit_problem` and `fit_problem_of_models`, `Problem::with_host`) or in a round of a fit driven ask/tell (`Ask::Observe`); the jacobian is the one of the finite differences, and a request of `"sensitivities"` is refused | `observable`, `symbols`, `columns`, `factor`, `time_shift`, `at` |
+| `max`, `min` | the largest or smallest value of the column over its rows of a finite time, ignoring `NaN` | `factor` |
+| `mean` | the trapezoid integral of the column over its rows of a finite time, divided by the time between the first and the last of them; the value of the last row for a simulation of one time point. The two rows of a change are an interval of zero length | `factor`, `time_shift` |
+| `at` | the column interpolated linearly at the `times` of the curve, one per measurement, with the jumps of sbmlsim (`grid_weights` of `sbmlsim.result.timecourse`): rows of one time are a jump, a time before a jump interpolates toward the state before it, a time at a jump sees the state after it unless its flag in `before` says otherwise, and rows after a jump at most `tolerance` apart are a chain of jumps. A time outside the rows is refused when the problem is built | `factor`, `time_shift`, `tolerance`, `changes`, `before` |
+| `pk` | a `parameter` of the non-compartmental analysis of pkpdutils (the kernel `pkpdutils-core`, which its Python package runs as well). `batch` is one sample of its contract `batch/1` with the units, doses and route of the analysis; the engine replaces its time points and values with the rows of every simulation. `options` are the options of the analysis. The state before a change at one of `changes` is left out, and the sample is padded with `NaN` to the next power of two of its time points, at least 16, as sbmlsim pads it. A parameter the analysis does not derive is refused when the problem is built. With `dose_column`, the amount of every dose is that column at the last row of the dose time (the state after the change that gives it), so the analysis follows a dose the fit moves, and its derivative is the sensitivity of the dose | `factor`, `time_shift`, `changes`, `parameter`, `batch`, `options`, `dose_column` |
+| `host` | a function of the host (sbmlsim's `Custom` observable), evaluated at every evaluation. The engine sends the finite time points of the condition's table plus `time_shift` and the `columns` of its `symbols`, in the shape of the observables round of a scan (`{"observables", "points": [{"index", "time", "columns"}], "scalars"}`, answered by `{"values", "errors"}`; one point per condition of a host curve, every observable at every point). One value per simulation, or with `at` (the fields of `at` without `factor`) a timecourse interpolated at the `times` of the curve. A function that fails on a point fails its curve there. The host answers through `observe` of `fit_problem` and `fit_problem_of_models`, `Problem::with_host`, or a round `Ask::Observe` of a fit driven ask/tell. The Jacobian is the finite differences, and `"sensitivities"` is refused | `observable`, `symbols`, `columns`, `factor`, `time_shift`, `at` |
+| `formula` | a formula of columns at a row and of the reductions `max`, `min`, `mean` and `at` of columns, below | `factor`, `expression`, `arguments`, `at` |
 
-`factor` multiplies the reduced value (1 when it is absent), as a host multiplies the value of a formula by the factor of the unit it declares. Every time of a reduction is the time of the table plus `time_shift` (0 when it is absent): a host whose data is on a shifted axis reduces on the shifted times, and gives `changes` (the times of the changes after the start), the `times` of `at` and the times of the doses of a `pk` batch on that axis as well. A reduction other than `at` has no `times`, and every one of its measurements is compared with the one reduced value. A curve of a reduction reads no `after_change` and no `noise_column`, which are values at a row, and a request which carries them is refused; a `likelihood` with a `noise` is the likelihood of the reduced value.
+`factor` multiplies the reduced value (1 when absent), as a host multiplies a formula by the factor
+of its declared unit. Every time of a reduction is the time of the table plus `time_shift` (0 when
+absent): a host whose data is on a shifted axis gives `changes` (the times of the changes after
+the start), the `times` of `at` and the dose times of a `pk` batch on that axis too. A reduction
+other than `at` has no `times`, and each of its measurements is compared with the one reduced
+value. A reduction curve refuses `after_change` and `noise_column`, which are values at a row; a
+`likelihood` with a `noise` is the likelihood of the reduced value.
 
-The rows of a curve of a reduction are not resolved when the problem is built, so a condition all of whose curves are reductions may output the steps of the integrator, which is the output a host keeps for a reduction: its value depends on the rows it is computed over.
+The rows of a reduction curve are not resolved when the problem is built, so a condition whose
+curves are all reductions may output the steps of the integrator, which is the output a host keeps
+for a reduction.
 
-The jacobian of a reduction is the reduction of the forward sensitivities of the column: the sensitivity at the row of the extremum of `max` and `min` (the first of a tie), the trapezoid mean of the sensitivities, the sensitivities interpolated with the weights of `at`. The analysis of `pk` is no linear function of the column, so its row of the jacobian is the central difference of the analysis along the sensitivity of every parameter, `(P(c + h s) - P(c - h s)) / 2h`, with a step `h` which moves the column by `1e-6` of its largest absolute value: two analyses per parameter and no simulation, where a difference quotient of the condition costs a simulation per parameter. On the steps of the integrator a sensitivity is the better derivative of the two, since the steps move with the parameters, which a difference of the residuals sees as well.
+The Jacobian of a reduction is the reduction of the forward sensitivities of the column: the
+sensitivity at the row of the extremum of `max` and `min` (the first of a tie), the trapezoid mean
+of the sensitivities, the sensitivities interpolated with the weights of `at`. A `pk` analysis is
+no linear function of the column, so its Jacobian row is the central difference of the analysis
+along the sensitivity of every parameter, `(P(c + h s) - P(c - h s)) / 2h`, with a step `h` that
+moves the column by `1e-6` of its largest absolute value: two analyses per parameter and no
+simulation. On the steps of the integrator the sensitivities are the better derivative, since the
+steps move with the parameters, which a difference of the residuals sees.
 
-The kinds of a reduction are `max`, `min`, `mean`, `at`, `pk`, `host` (see above) and `formula`, a formula of the columns at a row and of the reductions `max`, `min`, `mean` and `at` of columns (`max(A) - min(A)`, a value per simulation, or `A / max(A)`, a timecourse interpolated at the times of the curve, or with `at.over` the position of an argument which is a column at a row, a timecourse over that column: the formula at every row interpolated at the x of every measurement, the `times` of the curve, over the values of that column at the rows, `numpy.interp` in the order of the rows operation for operation, an x outside of the first and the last value of the column refused when the problem is built and a failed curve (`FAILED_RESIDUAL`) at a point of the search, its derivative following the sensitivities of both columns; on the steps of the integrator the problem has no jacobian of the engine, see `Problem::jacobian`), whose expression is a tree of `{"number"}`, `{"argument"}` and `{"apply": {"op", "args"}}` over the operations `plus`, `minus`, `times`, `divide`, `power`, `exp`, `ln`, `log10`, `sqrt` and `abs`, evaluated as written. A release before 0.32.0 has no such constant and does not deny the field, so it would read the column at the rows of the times instead: a host reads the constant before it sends a reduction.
+A `formula` is a value per simulation (`max(A) - min(A)`), or with `at` a timecourse interpolated
+at the times of the curve (`A / max(A)`). Each of its `arguments` is a `column`, read at the row,
+or the `reduction` of a column (`max`, `min`, `mean`, or `at` of one `time`, with its own `skip`).
+With `at.over`, the position of an argument that is a column at a row, it is a timecourse over that
+column: the formula at every row, interpolated at the x of every measurement (the `times` of the
+curve) over the values of that column, as `numpy.interp` operation for operation. An x outside
+the first and last value of the column is refused when the problem is built and fails the curve
+(`FAILED_RESIDUAL`) at a point of the search; the derivative follows the sensitivities of both
+columns, and on the steps of the integrator the problem has no Jacobian of the engine (see
+`Problem::jacobian`). The `expression` is a tree of `{"number"}`, `{"argument"}` and
+`{"apply": {"op", "args"}}` over the operations `plus`, `minus`, `times`, `divide`, `power`, `exp`,
+`ln`, `log10`, `sqrt` and `abs`, evaluated as written.
 
 ### The points of a scan
 
-A host fits a scan as one condition per point, and two things of a scan are no curve of one condition.
+A host fits a scan as one condition per point, and two features of a scan are no curve of one
+condition.
 
-The data of a study is not always measured at a point of a scan: the cmax of a dose between two doses of a scan, the amount in the urine of a subject whose renal function lies between two points of a scan of the renal function. sbmlsim compares such a measurement with the line between the values of the two points at the x of the measurement, `numpy.interp`, and a curve over a `dimension` is that line between two conditions:
+**Data between points.** A measurement of a study is not always at a point of a scan: the Cmax of
+a dose between two doses of the scan, or the urine amount of a subject whose renal function lies
+between two points. sbmlsim compares it with the line between the values of the two points at the
+x of the measurement (`numpy.interp`), and a curve over a `dimension` is that line between two
+conditions:
 
 ```json
 {
@@ -192,28 +254,40 @@ The data of a study is not always measured at a point of a scan: the cmax of a d
 
 | field | what it holds |
 |---|---|
-| `conditions` | the `id` of the condition of every point, in the order of their values; at least two, every one of them once |
+| `conditions` | the `id` of the condition of every point, in the order of their values; at least two, each once |
 | `values` | the value of the dimension at every point, finite and strictly increasing |
 | `x` | the value of the dimension of every measurement, between the first and the last of `values` |
-| `reductions` | the reduction of the curve in the condition of every point, one per point, for a curve whose reduction is not the same at every point, e.g. a `pk` whose batch carries the dose of the point; the curve then carries no `reduction` of its own. Absent, every point reads the `reduction` of the curve, or its column at the rows of its `times` |
+| `reductions` | one reduction per point, for a curve whose reduction differs between points, e.g. a `pk` whose batch carries the dose of the point; the curve then has no `reduction` of its own. Absent, every point reads the `reduction` of the curve, or its column at the rows of its `times` |
 
-A measurement between two points is compared with `slope * (x - x0) + y0` of the slope `(y1 - y0) / (x1 - x0)` of what the curve reads in the conditions of the two points, the arithmetic of `numpy.interp` operation for operation, so the residuals of a host which interpolates with numpy are the ones of the engine bitwise. A measurement at the value of a point, and one at the last point, is compared with what the curve reads in the condition of that point alone. What a curve reads in a condition is what a curve of that condition alone would read: the column at the row of the time of a measurement, or its reduction. The row of the jacobian of a measurement is the same line between the derivatives of the two points. A curve over a dimension names no `condition` and carries no `noise_column`, which is a value of one condition; the conditions of the points are only the points a curve reads, and two points next to each other on the dimension stay next to each other among them.
+A measurement between two points is compared with `slope * (x - x0) + y0`, with the slope
+`(y1 - y0) / (x1 - x0)` of what the curve reads in the two conditions, the arithmetic of
+`numpy.interp` operation for operation, so a host that interpolates with numpy gets the residuals
+of the engine bitwise. A measurement at a point, and at the last point, is compared with that
+point alone. What a curve reads in a condition is what a curve of that condition alone would
+read: the column at the row of the measurement time, or its reduction. The Jacobian row is the
+same line between the derivatives of the two points. A curve over a dimension has no `condition`
+and no `noise_column`.
 
-A dimension of a scan may set the target of a parameter of the fit. The engine sets a parameter on its target in every condition, over the values of the request of the condition, while a host whose dimension wins over the parameter, as sbmlsim's does, simulates the point with the value of the point. Such a condition pins the parameter:
+**Pinned parameters.** A dimension of a scan may set the target of a fit parameter. The engine sets
+a parameter on its target in every condition, over the values of the request, while a host whose
+dimension wins, as sbmlsim's does, simulates the point with the value of the point. Such a
+condition pins the parameter:
 
 ```json
 { "id": "rate 0.2", "request": { "...": "..." }, "pinned": [{ "parameter": 0, "value": 0.2 }] }
 ```
 
-The target of a pinned parameter holds the `value` of the pin in that condition, on the linear scale, so the parameter has no effect on the condition and its column of the jacobian of the curves of the condition is zero. A parameter is pinned at most once per condition, at a finite value. A `derived` value of the condition reads the value of the parameter and not the pin.
+The target holds the `value` of the pin (linear scale) in that condition, so the parameter has no
+effect there and its Jacobian column for the curves of the condition is zero. A parameter is
+pinned at most once per condition, at a finite value. A `derived` value of the condition reads
+the parameter, not the pin.
 
 ### The likelihood of a curve
 
-A curve without a `likelihood` is a weighted least squares, which says nothing about the noise
-of its measurements beyond dividing by it. A fit which estimates that noise needs more: the
-scale of a density normalizes it as well as scaling the deviation, so an objective which only
-divides by the scale is smaller the larger the scale, and an optimizer free to move it walks it
-to infinity. The `likelihood` of a curve is that normalization.
+A curve without a `likelihood` is weighted least squares, which only divides by the noise. A fit
+that estimates the noise needs more: the scale of a density also normalizes it, so an objective
+that only divides by the scale shrinks as the scale grows, and an optimizer walks it to infinity.
+The `likelihood` of a curve adds that normalization.
 
 ```json
 {
@@ -228,13 +302,12 @@ to infinity. The `likelihood` of a curve is that normalization.
 
 | field | what it holds |
 |---|---|
-| `distribution` | which likelihood it is, one of `"normal"`, `"log-normal"`, `"laplace"` and `"log-laplace"`; required, and any other string is refused when the request is read |
-| `noise_column` | the selection of the condition whose value in the row of a measurement is the noise of that measurement, which the condition has to select; absent means the noise is the `noise` of the curve. A noise which follows the parameters or the simulation is one more selection and no second simulation. A `noise_column` together with a `noise` is refused, and so is a likelihood with neither: a standard deviation of 1 is no noise model |
+| `distribution` | `"normal"`, `"log-normal"`, `"laplace"` or `"log-laplace"`; required, any other string is refused when the request is read |
+| `noise_column` | the selection of the condition whose value at the row of a measurement is its noise; the condition has to select it. Absent, the noise is the `noise` of the curve. A noise that follows the parameters or the simulation is one more selection and no second simulation. A `noise_column` together with a `noise` is refused, and so is a likelihood with neither: a standard deviation of 1 is no noise model |
 
-A curve with a likelihood has **twice** its measurements as residuals, laid out
-`[data..., scale...]` per curve, with the curves in the order of the request, in the
-`residuals` of the answer and in the rows of the jacobian alike. With `sigma` the noise of a
-measurement and `value` its measured value:
+A likelihood curve has **twice** its measurements as residuals, laid out `[data..., scale...]`
+per curve, curves in request order, in the `residuals` of the answer and in the Jacobian rows
+alike. With `sigma` the noise of a measurement and `value` its measured value:
 
 ```text
 r      = (column - value) / sigma
@@ -244,32 +317,30 @@ offset = 100 + (log ? max(-2 value, 0) : 0)
 scale  = sqrt(max(2 term + offset, 0))
 ```
 
-both multiplied by the weight of the curve. Half the sum of the squares of
-the two rows is the negative log-likelihood of the measurement **plus `0.5 * offset`**, which
-the host subtracts: the engine never does, because the offset of a measurement of a log kind
-depends on that measurement's own value. The constant 100 keeps the term under the root
-positive for the noise a real fit meets, and a noise so small that `2 term + offset` is still
-negative gives a scale row of `0.0`.
+Both rows are multiplied by the weight of the curve. Half the sum of squares of the two rows is
+the negative log-likelihood of the measurement **plus `0.5 * offset`**, which the host subtracts;
+the engine does not, because the offset of a log kind depends on the measured value. The constant
+100 keeps the term under the root positive for any realistic noise; a noise so small that
+`2 term + offset` is still negative gives a scale row of `0.0`.
 
-The rows of the jacobian are the chain rule of the two, with `dsigma` the sensitivity of the
-noise column, which is zero for a fixed `noise`:
+The Jacobian rows are the chain rule of the two, with `dsigma` the sensitivity of the noise
+column (zero for a fixed `noise`):
 
 ```text
 ddata  = (dcolumn - r dsigma) / sigma      // and / sqrt(2 |r|) for a Laplace kind, 0 where r == 0
 dscale = scale > 0 ? (dsigma / sigma) / scale : 0
 ```
 
-A measurement whose noise is a positive infinity carries no information under a likelihood
-exactly as it does without one: both of its residuals are `±0.0` and both of its rows of the
-jacobian are zeros, so it keeps its place in the vector. A noise which is zero, negative or
-`NaN` is a failed measurement, which scores 1e3 in both of its rows.
+A measurement with infinite noise carries no information, as without a likelihood: both residuals
+are `±0.0` and both Jacobian rows zeros. A noise that is zero, negative or `NaN` is a failed
+measurement, which scores `1e3` in both rows.
 
 ### The priors
 
-A prior turns a fit into a maximum a posteriori estimate: the engine appends a residual row per
-prior after every curve row, so that half the sum of the squares of the whole vector is the
-negative log posterior of the fit up to a constant per prior which the host subtracts. A prior
-is a function of the values of the parameters alone, so none of these rows costs a simulation.
+A prior turns a fit into a maximum a posteriori estimate: the engine appends one residual row per
+prior after every curve row, so that half the sum of squares of the whole vector is the negative
+log posterior up to a constant per prior, which the host subtracts. A prior depends on the
+parameter values alone, so its rows cost no simulation.
 
 ```json
 {
@@ -281,12 +352,12 @@ is a function of the values of the parameters alone, so none of these rows costs
 
 | field | what it holds |
 |---|---|
-| `parameter` | the position of the parameter in `parameters`, which carries at most one prior and must be no member of `prior_correlation` |
-| `kind` | one of the eleven of PEtab v2: `"normal"`, `"log-normal"`, `"uniform"`, `"log-uniform"`, `"laplace"`, `"log-laplace"`, `"cauchy"`, `"gamma"`, `"chisquare"`, `"exponential"` and `"rayleigh"` (the last five since 0.40.0) |
-| `parameters` | the numbers of PEtab for that kind, two of them or one of `chisquare`, `exponential` and `rayleigh`, below |
-| `offset` | the `c` of the row, the constant the host wants the cost measured from. Twice the largest log density between the bounds makes the row zero at the mode of the prior, where it is a distance from the mode, which a least squares optimizer steps to as it steps to the optimum of a curve |
-| `normalizer` | the log of the mass of the prior between `lower` and `upper`, which the engine subtracts from the density of the kind to get the truncated one; `0` for a prior the host does not truncate. The engine integrates nothing: a truncation is this one number |
-| `lower`, `upper` | increasing, infinite where the bound of the parameter is, and they have to cover the bounds of the parameter, since the row is `NaN` outside them and an optimizer searches the whole box. Wider bounds than the parameter's are accepted |
+| `parameter` | the position of the parameter in `parameters`; at most one prior per parameter, and no member of `prior_correlation` |
+| `kind` | one of the eleven of PEtab v2: `"normal"`, `"log-normal"`, `"uniform"`, `"log-uniform"`, `"laplace"`, `"log-laplace"`, `"cauchy"`, `"gamma"`, `"chisquare"`, `"exponential"` and `"rayleigh"` |
+| `parameters` | the PEtab numbers of the kind, two, or one for `chisquare`, `exponential` and `rayleigh`, below |
+| `offset` | the `c` of the row, the constant the cost is measured from. Twice the largest log density between the bounds makes the row zero at the mode, a distance from the mode that a least squares optimizer steps toward like the optimum of a curve |
+| `normalizer` | the log of the mass of the prior between `lower` and `upper`, subtracted from the density to truncate it; `0` for no truncation. The engine integrates nothing: a truncation is this one number |
+| `lower`, `upper` | increasing, infinite where the bound of the parameter is, and covering the bounds of the parameter, since the row is `NaN` outside them and an optimizer searches the whole box. Wider bounds are accepted |
 
 | `kind` | `parameters` | the density |
 |---|---|---|
@@ -302,16 +373,15 @@ is a function of the values of the parameters alone, so none of these rows costs
 | `exponential` | the scale `b`, the inverse of the rate, positive | `exp(-x / b) / b` for `x >= 0` |
 | `rayleigh` | the scale `s`, positive | `x exp(-x^2 / (2 s^2)) / s^2` for `x >= 0` |
 
-The row of a prior is `sqrt(max(offset - 2 (log_density(x) - normalizer), 0))`, and its one
-non-zero column of the jacobian is `-(d log_density / dx) / row` times the derivative of the
-scale the parameter is searched in, or `0` where the maximum clipped the square to zero. The
-row is `NaN`, with a zero column, for a value outside `[lower, upper]`, for a `NaN` value and
-for a density of zero (a uniform prior outside its own support, a log kind at a value which is
-not positive, a kind of a value which is not negative below zero) and for one which is not
-bounded (a gamma kind of a shape below one at zero). A value **at** a bound is a value of the
-prior, since an optimizer sits at a bound.
+The row of a prior is `sqrt(max(offset - 2 (log_density(x) - normalizer), 0))`. Its one non-zero
+Jacobian column is `-(d log_density / dx) / row` times the derivative of the search scale, or `0`
+where the maximum clipped the square to zero. The row is `NaN`, with a zero column, for a value
+outside `[lower, upper]`, a `NaN` value, a density of zero (a uniform prior outside its support, a
+log kind at a non-positive value, a kind of non-negative values below zero) and an unbounded
+density (a gamma of shape below one at zero). A value **at** a bound is valid, since an optimizer
+sits at a bound.
 
-Priors which are not independent are one `prior_correlation`, a Gaussian copula over the normal
+Priors that are not independent form one `prior_correlation`, a Gaussian copula over the normal
 scores of its members:
 
 ```json
@@ -331,22 +401,21 @@ scores of its members:
 
 | field | what it holds |
 |---|---|
-| `parameters` | the `k` positions of its members in `parameters`, each at most once and none of them a `parameter` of `priors`; one member is allowed, none is refused |
+| `parameters` | the `k` positions of its members in `parameters`, each at most once and none with an entry in `priors`; one member is allowed, none is refused |
 | `log` | whether a member is read as its logarithm, one flag per member |
-| `location`, `scale` | the location and the scale of the normal score of every member, `scale` positive and finite |
+| `location`, `scale` | the location and scale of the normal score of every member; `scale` positive and finite |
 | `inverse` | the inverse of the lower Cholesky factor of the correlation, `k` rows of `k` values. A wrong row count and a ragged row are refused |
-| `offsets` | one offset per **logarithmic** member, in the order of those members; `[]` when none of them is logarithmic |
-| `lower`, `upper` | the bounds of every member, finite, increasing and positive where `log` is true. They are checked and are no term of the rows: a whitened score outside them is an ordinary number of the multivariate normal, and an optimizer searches a parameter between its own bounds |
+| `offsets` | one offset per **logarithmic** member, in member order; `[]` when there is none |
+| `lower`, `upper` | the bounds of every member, finite, increasing and positive where `log` is true. They are checked, but are no term of the rows: a whitened score outside them is an ordinary value of the multivariate normal, and the optimizer searches a parameter between its own bounds |
 
-With `v_i` the value of a member or its logarithm where `log[i]`, its score is
-`z_i = (v_i - location_i) / scale_i`, and the group adds `k` whitened rows
-`w_i = Σ_j inverse[i][j] z_j` followed by one row `sqrt(max(offsets_k + 2 ln(x_i), 0))` per
-logarithmic member in ascending order of `i`. All of the whitened rows are `NaN` when any score
-is not finite. The `Σ ln(scale) + ln(det L) + k ln(2 pi) / 2` of the density is not subtracted
-by the engine and belongs in the offsets of the host, and the engine normalizes no truncation
-of a correlated group.
+With `v_i` the value of a member, or its logarithm where `log[i]`, its score is
+`z_i = (v_i - location_i) / scale_i`. The group adds `k` whitened rows
+`w_i = Σ_j inverse[i][j] z_j`, then one row `sqrt(max(offsets_k + 2 ln(x_i), 0))` per logarithmic
+member in ascending order of `i`. All whitened rows are `NaN` when any score is not finite. The
+engine does not subtract `Σ ln(scale) + ln(det L) + k ln(2 pi) / 2`, which belongs in the offsets
+of the host, and normalizes no truncation of a correlated group.
 
-The rows of the whole problem are therefore, in this order:
+The rows of the whole problem are, in this order:
 
 ```text
 [ every curve row, curve by curve ]    (a curve with a likelihood: its data rows, then its scale rows)
@@ -355,8 +424,8 @@ The rows of the whole problem are therefore, in this order:
 [ one row per logarithmic member of `prior_correlation` ]
 ```
 
-A host which wants the rows of its data alone takes the ones before the priors, whose number
-its own request determines.
+A host that wants the rows of its data alone takes the ones before the priors, whose number its
+own request determines.
 
 ### The optimizer
 
@@ -364,36 +433,81 @@ its own request determines.
 { "algorithm": { "differential_evolution": { "seed": 7, "population": 20, "polish": true } }, "max_iterations": 200, "max_seconds": 600.0 }
 ```
 
-The optimizers are the ones of scipy which sbmlsim runs, with scipy's semantics (since 0.48.0): the trust region reflective of `scipy.optimize.least_squares` (`trf` with the exact solver of its subproblem) and the differential evolution of `scipy.optimize.differential_evolution` (`best1bin`, `updating="deferred"`) with the least squares polish of sbmlsim. Their optima agree with scipy's within the tolerances of the optimizer, not to the bit: the singular value decomposition of the trust region is a Jacobi one of the crate and not LAPACK's, and an evolution draws from the streams of sbmlsim-core and not from numpy. One rule of the trust region is not scipy's, kept from the optimizer of basin before 0.48.0: a start whose norm is at most `1e-6` of the box of the finite bounds takes the initial radius one, the one scipy takes for a start of zero, where scipy takes the scaled norm of the start, which collapses the radius of a start next to zero (the optimum `x = 1e-16` of a parameter which is 1 on a logarithmic scale, which a profile of another parameter fits again) below the rounding of the start, so the run would end where it began. Every run gives the same bits on every target and for any number of threads.
+The optimizers are the ones of scipy that sbmlsim runs, with scipy's semantics: the trust region
+reflective method of `scipy.optimize.least_squares` (`trf` with the exact solver of its
+subproblem) and the differential evolution of `scipy.optimize.differential_evolution`
+(`best1bin`, `updating="deferred"`) with the least squares polish of sbmlsim. Their optima agree
+with scipy's within the tolerances of the optimizer, not to the bit: the singular value
+decomposition is a Jacobi one of the crate, not LAPACK's, and an evolution draws from the random
+streams of sbmlsim-core, not numpy's. Every run gives the same bits on every target and for any
+number of threads.
+
+One rule of the trust region differs from scipy: a start whose norm is at most `1e-6` of the box
+of the finite bounds takes the initial radius one, which scipy takes only for a start of zero.
+scipy's scaled norm of such a start would collapse the radius below the rounding of the start
+(e.g. `x = 1e-16`, the optimum of a parameter that is 1 on a log scale, which a profile of another
+parameter fits again), and the run would end where it began.
 
 | field | default | what it sets |
 |---|---|---|
 | `algorithm` | `"trust_region"` | which optimizer runs, below |
 | `max_iterations` | 100 | the iterations, or the generations of a differential evolution (`maxiter`) |
-| `max_seconds` | none | a budget of the whole run; the answer is the best point it reached (`"MaxTime"`) |
-| `gradient_tolerance` | 1e-8 | `gtol`: a run converges where the scaled gradient `‖g ⊙ v‖∞` is below it, `g = Jᵀr` and `v` the scaling of Coleman and Li; zero for no test |
-| `step_tolerance` | none | `xtol`: a run converges at a step `‖dx‖ < xtol (xtol + ‖x‖)`, tested on every trial step, an accepted one or not, as scipy does; no test of the step when it is absent |
-| `cost_tolerance` | none | `ftol`: a run converges at a reduction of the cost `dF < ftol F` of a step whose actual reduction is more than a quarter of the predicted one; no test of the cost when it is absent |
-| `max_evaluations` | 100 per parameter | `max_nfev`: the evaluations of the residuals of a trust region, the points of a difference quotient not counted |
-| `loss` | `"linear"` | the robust loss of the trust region, scipy's `loss`: `"linear"`, `"soft_l1"`, `"huber"`, `"cauchy"` or `"arctan"`. It changes the steps of the optimizer (the residuals and the jacobian scaled by `ρ'` and `ρ''` as scipy scales them), not the residuals of the fit, whose cost a fit answers; the loss of the residuals themselves is the `loss` of the request (see [The request](#the-request-fit1)) |
-| `f_scale` | 1 | the scale of the residuals of the robust loss, scipy's `f_scale`: the cost is `0.5 C² Σ ρ(r² / C²)` |
-| `x_scale` | 1 | the scale of the parameters, scipy's `x_scale`: a number, one per parameter, or `"jac"`, the inverse norms of the columns of the jacobian, never smaller than they were |
-| `automatic_diff_step` | none | base perturbation scaled by `max(1, abs(x))`; a fit problem supplies `sqrt(rtol)` here unless the caller specifies `diff_step` |
-| `diff_step` | none | the relative step of the forward differences of the jacobian, scipy's `diff_step`, see below |
+| `max_seconds` | none | a time budget for the whole run; the answer is the best point reached (`"MaxTime"`) |
+| `gradient_tolerance` | 1e-8 | `gtol`: converged when the scaled gradient `‖g ⊙ v‖∞` is below it, with `g = Jᵀr` and `v` the scaling of Coleman and Li; zero for no test |
+| `step_tolerance` | none | `xtol`: converged at a step `‖dx‖ < xtol (xtol + ‖x‖)`, tested on every trial step, accepted or not, as in scipy; no test when absent |
+| `cost_tolerance` | none | `ftol`: converged at a cost reduction `dF < ftol F` of a step whose actual reduction is more than a quarter of the predicted one; no test when absent |
+| `max_evaluations` | 100 per parameter | `max_nfev`: the residual evaluations of a trust region, not counting the points of a difference quotient |
+| `loss` | `"linear"` | the robust loss of the trust region, scipy's `loss`: `"linear"`, `"soft_l1"`, `"huber"`, `"cauchy"` or `"arctan"`. It changes the steps (residuals and Jacobian scaled by `ρ'` and `ρ''` as in scipy), not the residuals of the fit or the answered cost. The loss of the residuals themselves is the `loss` of [the request](#the-request-fit1) |
+| `f_scale` | 1 | the residual scale of the robust loss, scipy's `f_scale`: the cost is `0.5 C² Σ ρ(r² / C²)` |
+| `x_scale` | 1 | the parameter scale, scipy's `x_scale`: a number, one per parameter, or `"jac"`, the inverse norms of the Jacobian columns, never smaller than before |
+| `automatic_diff_step` | none | a base step of the forward differences, scaled by `max(1, abs(x))`; a [fit problem](fitproblem.md#the-fit-of-a-document) sets `sqrt(rtol)` here unless the caller gives `diff_step` |
+| `diff_step` | none | the relative step of the forward differences of the Jacobian, scipy's `diff_step`, see below |
 
-A residual which is not finite, e.g. the half-life of a `PK` analysis without a terminal phase or an observable of the host which answers `NaN`, is the failure residual `FAILED_RESIDUAL` (`1e3`) for the optimizers, the failure of its point as a failed integration is, as sbmlsim scores it (since 0.48.0): a run which starts there, or a member of a population which lands there, goes on where scipy would refuse the start of the run. The trust region takes the row of the jacobian of the sensitivities of every failure residual as zero (since 0.48.0), the derivative of the constant, as the rows of a failed integration are and as the difference quotients of such a row are, and not the derivative of the formula where it has no value; the jacobian a problem answers keeps the derivatives, so an analysis of such a point is refused for its rows which are no numbers.
+A residual that is not finite, e.g. the half-life of a `pk` analysis without a terminal phase or
+a host observable that answers `NaN`, is `FAILED_RESIDUAL` (`1e3`) for the optimizers, a failure
+of its point like a failed integration, as sbmlsim scores it. A run that starts there, or a member
+that lands there, goes on where scipy would refuse the start. The trust region takes the Jacobian
+row of the sensitivities of every failure residual as zero, the derivative of the constant, as for
+a failed integration and for the difference quotients of such a row. The Jacobian a problem
+answers keeps the derivatives, so an analysis of such a point is refused for its rows that are no
+numbers.
 
-A simulation is exact only to the relative tolerance of its integrator, so the cost of a fit carries a noise of about that size, and the last iterations of a run without `step_tolerance` and `cost_tolerance` chase that noise rather than end at a step or a change of the cost they call small enough. sbmlsim gives all three the relative tolerance of its integrator, at least `1e-8` (`default_tolerance`), and so does the fit of a [PEtab problem](petab.md#the-fit) where its settings give none.
+A simulation is exact only to the relative tolerance of its integrator, so the cost carries noise
+of about that size, and the last iterations of a run without `step_tolerance` and
+`cost_tolerance` chase that noise. sbmlsim gives all three tolerances the relative tolerance of
+its integrator, at least `1e-8` (`default_tolerance`), and so does the fit of a [PEtab
+problem](petab.md#the-fit) whose settings give none.
 
 | `algorithm` | what it does |
 |---|---|
-| `"trust_region"` | trust region reflective, the `trf` of `scipy.optimize.least_squares`, which keeps its steps inside the bounds by reflecting them; without any finite bound it is scipy's `trf_no_bounds`. The default |
-| `"levenberg_marquardt"` | the Levenberg-Marquardt of a box of [basin](https://crates.io/crates/basin), which solves a damped normal equation per step. It reads `max_iterations`, `max_seconds` and the three tolerances, which are basin's and not scipy's, and a `loss`, an `f_scale`, an `x_scale`, a `diff_step` or a `max_evaluations` of it, which it would ignore, is refused by its name (since 0.48.0) |
-| `{"differential_evolution": {...}}` | the differential evolution of scipy, the global search of a fit whose optimum is unknown. A generation of its population is one batch of the engine and none of its members needs a derivative. Its population is drawn in the box of the bounds, so a parameter whose bound is not finite in the space it is searched in is refused. It minimizes the least squares of its members, so a robust `loss` of it, which its polish alone would minimize, is refused (since 0.48.0); `x_scale`, `diff_step` and `max_evaluations` are the ones of its polish |
+| `"trust_region"` | the trust region reflective method, `trf` of `scipy.optimize.least_squares`, which keeps its steps inside the bounds by reflecting them; scipy's `trf_no_bounds` without any finite bound. The default |
+| `"levenberg_marquardt"` | the Levenberg-Marquardt of a box of [basin](https://crates.io/crates/basin), which solves a damped normal equation per step. It reads `max_iterations`, `max_seconds` and the three tolerances, which are basin's and not scipy's; `loss`, `f_scale`, `x_scale`, `diff_step` and `max_evaluations`, which it would ignore, are refused by name |
+| `{"differential_evolution": {...}}` | the differential evolution of scipy, the global search for a fit whose optimum is unknown. A generation is one batch of the engine, and no member needs a derivative. The population is drawn in the box of the bounds, so a parameter whose bound is not finite in its search space is refused. It minimizes the least squares of its members, so a robust `loss`, which only its polish would minimize, is refused; `x_scale`, `diff_step` and `max_evaluations` apply to its polish |
 
-The block of a differential evolution, scipy's defaults where it gives none: `seed` (0 by default; the same seed gives the same fit whatever the threads are, and the run `k` of a fit of several starts draws from the stream of the seed advanced by `k · 2⁹⁶` draws), `population` (the members, `max(5, 15 · parameters)` by default, scipy's `popsize` 15), `f` (a fixed factor of the mutation) or `dither` (the range a factor is drawn from per generation, `[0.5, 1]`, scipy's `mutation`; a factor and both ends of a range are in scipy's `[0, 2)`, since 0.48.0), `cr` (the crossover, 0.7, scipy's `recombination`), `tol` and `atol` (0.01 and 0: the evolution converges where the standard deviation of the costs of its population is within `atol + tol |mean|`), and `polish` (true: the trust region of the least squares fields of the settings from the best member, whose optimum replaces it when it converged to a lower cost, as scipy keeps a polish; its iterations are limited by `max_evaluations` and not by the generations, and its counts are added to the ones of the evolution; its status is the `polish_status` of the run, while the `status` of the run is the one of the population). The population starts as a Latin hypercube of the stream of the seed, a generation mutates every member into `best + F (r₀ − r₁)` of two other members, crosses it over and keeps a trial whose cost is not larger than the one of its member.
+The block of a differential evolution, with scipy's defaults where it gives none:
 
-The jacobian of a least squares run is the forward difference of the residuals of scipy's `2-point`, one batch of `parameters * conditions` simulations at the shifted points, the residuals of the point being known: the step of a parameter is `diff_step · sign(x) · |x|` in the space it is searched (a step which is no step in floating point falls back to `√ε · sign(x) · max(1, |x|)`), reversed where it would cross a bound it fits inside of, and the difference is taken over the step the point really took. Without `diff_step` every step is `1e-3 · sign(x) · max(1, |x|)`, which is not smaller than `1e-3` next to zero, where a relative step measures the noise of the integrator; a `diff_step` of zero is scipy's default, `√ε · sign(x) · max(1, |x|)`.
+| field | default | what it sets |
+|---|---|---|
+| `seed` | 0 | the same seed gives the same fit for any number of threads; run `k` of a fit of several starts draws from the stream of the seed advanced by `k · 2⁹⁶` draws |
+| `population` | `max(5, 15 · parameters)` | the members (scipy's `popsize` 15) |
+| `f` | none | a fixed factor of the mutation |
+| `dither` | `[0.5, 1]` | the range the factor is drawn from per generation (scipy's `mutation`); a factor and both ends of a range lie in scipy's `[0, 2)` |
+| `cr` | 0.7 | the crossover, scipy's `recombination` |
+| `tol`, `atol` | 0.01, 0 | converged when the standard deviation of the population costs is within `atol + tol * abs(mean)` |
+| `polish` | true | the trust region of the least squares fields of the settings from the best member; its optimum replaces the member when it converged to a lower cost, as scipy keeps a polish. Its iterations are limited by `max_evaluations`, not by the generations, and its counts are added to the evolution's. Its status is the `polish_status` of the run; the `status` of the run is the population's |
+
+The population starts as a Latin hypercube from the stream of the seed. A generation mutates every
+member into `best + F (r₀ − r₁)` of two other members, crosses it over and keeps a trial whose
+cost is not larger than its member's.
+
+The Jacobian of a least squares run is the forward difference of the residuals (scipy's
+`2-point`): one batch of `parameters * conditions` simulations at the shifted points, the
+residuals of the point being known. The step of a parameter is `diff_step · sign(x) · |x|` in its
+search space (a step that vanishes in floating point falls back to `√ε · sign(x) · max(1, |x|)`),
+reversed where it would cross a bound it fits inside, and the difference is taken over the step
+actually taken. Without `diff_step` every step is `1e-3 · sign(x) · max(1, |x|)`, at least `1e-3`
+next to zero, where a relative step would measure the noise of the integrator. A `diff_step` of
+zero is scipy's default, `√ε · sign(x) · max(1, |x|)`.
 
 ### The identifiability
 
@@ -401,100 +515,81 @@ The jacobian of a least squares run is the forward difference of the residuals o
 { "parameters": ["k"], "walk": { "points": 50, "step": 0.1, "min_step": 0.01, "max_step": 1.0, "factor": 2.0, "rise": 0.2, "delta": 1.920729410347062 }, "profiles": true, "fisher": true }
 ```
 
-An optimum is not an answer until the data is known to determine it. Both ways of saying how
-well it does run on the batch of the fit itself:
+An optimum is not an answer until the data is known to determine it. Both analyses run on the
+batch of the fit itself.
 
-- **The profile of the likelihood** of a parameter holds it at a value and fits the others
-  again, stepping away from the optimum in the space the parameter is searched (a decade for
-  a parameter of the scale `log10`) until the cost of those fits rises by `delta` above the
-  optimum, which is where the profile bounds the parameter; `delta` is
-  `chi2(0.95, 1) / 2 = 1.9207...` by default, which is the 95 % interval of a cost that is
-  half a sum of squares. The step follows the rise of the cost: the first one is `step`, a
-  step which raises the cost by more than `rise` of `delta` is reduced by `factor` and walked
-  again, down to `min_step`, and one which raises it by less than that fraction of `rise` is
-  enlarged, up to `max_step`, so the points lie where the profile bends and not where it is
-  flat, and a side has about `1 / rise` points below the threshold. A profile is locally
-  quadratic in the step, so a step which is walked again is not reduced by `factor` but by
-  the curvature its own rise gives: the step whose rise is half of what the walk allows is
-  `step * sqrt(rise * delta / (2 * paid))` of the rise it paid, which reaches the scale of
-  the profile in one correction where a fixed factor pays a fit of the other parameters for
-  every factor of two it comes down; `factor` is what a step which rises slowly is enlarged
-  by. A side which does not reach the threshold walks `points` points or the bound of the
-  parameter, whichever comes first, which is what a parameter the data says nothing about
-  does. The fit of a point starts from the
-  optimum of the point before it, so a profile of a real model costs about one fit per point
-  and not more, the fits of the steps which were walked again included.
-  The two sides of a profile and the profiles of the parameters do not depend on each other
-  and run next to each other on the threads of the batch, which is what fills a pool a fit of
-  few conditions leaves idle: the profiles of three parameters of a fit of two conditions are
-  2.2 times faster that way on 20 threads.
-A caller which has the optimum of a fit already, e.g. the best run of a fit which ran
-before, walks the profiles around that point: the fit of the request starts there and runs
-`max_iterations: 0`, so it takes no step and its answer is that point, and the `optimizer`
-of the identifiability fits the other parameters at the points of the profiles.
+**The profile likelihood** of a parameter holds it at a value and fits the others again, stepping
+away from the optimum in its search space (a decade for `log10`) until the cost rises by `delta`
+above the optimum, where the profile bounds the parameter. `delta` defaults to
+`chi2(0.95, 1) / 2 = 1.9207...`, the 95 % interval of a cost that is half a sum of squares.
 
-- **The Fisher information** is `JᵀJ` of the residuals at the optimum, one Jacobian and the
-  linear algebra of a `parameters x parameters` matrix. Its inverse is the covariance of the
-  parameters, its diagonal their standard errors and its scaled form their correlations, in
-  the space the parameters are searched. It holds where the cost is a parabola around the
-  optimum, and it is singular exactly when the data does not determine every direction.
-  Its residuals are **every** residual of the problem, the prior rows included, so for a fit
-  which carries priors it is the precision of the posterior, the information of the data plus
-  the curvature of the priors, and an interval of its errors is a credible interval of the
-  posterior and not a confidence interval of the estimate; for a fit without priors the two are
-  one number and it is the confidence interval. A host which wants the information of the data
-  alone asks for the `jacobian` at the optimum and drops its trailing prior rows, whose number
-  its own request determines.
+- The step follows the rise of the cost. The first is `step`. A step that raises the cost by more
+  than `rise` of `delta` is walked again with a smaller step, down to `min_step`; one that raises
+  it by less is enlarged by `factor`, up to `max_step`. The points lie where the profile bends,
+  and a side has about `1 / rise` points below the threshold.
+- A profile is locally quadratic, so a step walked again is not divided by `factor` but set from
+  its own rise: `step * sqrt(rise * delta / (2 * paid))` of the rise it paid, the step whose rise
+  is half of what the walk allows. This reaches the scale of the profile in one correction.
+- A side that does not reach the threshold walks `points` points or to the bound of the
+  parameter, whichever comes first, as for a parameter the data says nothing about.
+- The fit of a point starts from the optimum of the point before, so a profile costs about one
+  fit per point, retried steps included.
+- The two sides of a profile and the profiles of the parameters run in parallel on the threads of
+  the batch, which fills the pool a fit of few conditions leaves idle: the profiles of three
+  parameters of a fit of two conditions are 2.2 times faster that way on 20 threads.
+
+To profile around an optimum found earlier, e.g. the best run of a previous fit, start the
+request there with `max_iterations: 0`: the fit takes no step and answers that point, and the
+`optimizer` of the identifiability fits the other parameters at the points of the profiles.
+
+**The Fisher information** is `JᵀJ` of the residuals at the optimum: one Jacobian and the linear
+algebra of a `parameters x parameters` matrix. Its inverse is the covariance of the parameters,
+its diagonal gives their standard errors and its scaled form their correlations, in the search
+space. It holds where the cost is a parabola around the optimum, and it is singular exactly when
+the data does not determine every direction. It uses **every** residual of the problem, prior
+rows included, so for a fit with priors it is the precision of the posterior (the information of
+the data plus the curvature of the priors) and its intervals are credible intervals of the
+posterior; without priors they are confidence intervals of the estimate. A host that wants the
+information of the data alone asks for the `jacobian` at the optimum and drops the trailing prior
+rows.
 
 | field | default | what it sets |
 |---|---|---|
 | `parameters` | every parameter | the ids to profile, in the order of the profiles |
-| `walk` | `{"points": 50, "step": 0.1, "min_step": 0.01, "max_step": 1.0, "factor": 2.0, "rise": 0.2, "delta": 1.9207...}` | what a profile walks, above |
-| `steps` | the `step` of the walk | the first step of every parameter of `parameters`, in its order and in the space it is searched: a caller which knows the scale of a parameter, e.g. from the standard error of the Fisher information of the optimum, starts its walk there instead of at one step for every parameter |
+| `walk` | `{"points": 50, "step": 0.1, "min_step": 0.01, "max_step": 1.0, "factor": 2.0, "rise": 0.2, "delta": 1.9207...}` | the walk of a profile, above |
+| `steps` | the `step` of the walk | the first step of every parameter of `parameters`, in its order and search space, e.g. from the standard errors of the Fisher information of the optimum |
 | `optimizer` | the one of the fit | the optimizer of the points of a profile, which fit the other parameters |
-| `profiles` | true | whether the profiles are walked at all, which is a fit per point of every one of them |
-| `fisher` | true | whether the Fisher information is computed, which is one Jacobian |
+| `profiles` | true | whether to walk the profiles, a fit per point |
+| `fisher` | true | whether to compute the Fisher information, one Jacobian |
 
-A fit which asks for the Fisher information of a problem which has no jacobian of the engine (an interpolation over another column than the time on the steps of the integrator) is refused before its first start runs, and not after every start ran (since 0.48.0). The fit of a page runs no identifiability of the engine; the analyses of the optimum of a document of sbmlsim (its Fisher information, posterior, metrics, profiles and predictive check) are the ones of [Fit problems](fitproblem.md), in a page as well.
+A fit that asks for the Fisher information of a problem without a Jacobian of the engine (an
+interpolation over another column than the time on the steps of the integrator) is refused before
+its first start runs. The fit in a page runs no identifiability of the engine; the analyses of an
+optimum of an sbmlsim document (Fisher information, posterior, metrics, profiles, predictive
+check) are those of [Fit problems](fitproblem.md#the-analyses-of-a-document), in a page as well.
 
 ## The jacobian of a step
 
-An optimizer of least squares needs the derivative of every residual with respect to every
-parameter, and the engine has two ways of giving it:
+A least squares optimizer needs the derivative of every residual with respect to every parameter.
+With `k` parameters:
 
-- **The finite differences** (`"difference_quotient"`) are one simulation per parameter
-  besides the one of the residuals: `k + 1` simulations of every condition, which the batch
-  runs on every thread at once. A column is a forward difference over a relative step of
-  `1e-3` of the parameter (`DIFF_STEP`, the `diff_step` of sbmlsim), so it carries about 1e-3
-  of itself in error, and every condition of a fit can be differenced, whatever its request
-  holds.
-- **The central differences** (`"central_differences"`, since 0.77.0) are two simulations per
-  parameter besides the one of the residuals: `2k + 1` simulations of every condition, in one
-  batch as well. A column is the central difference over the same relative step, or, where a
-  point of it would cross a bound of the parameter, the one-sided difference of second order
-  on the other side (the `3-point` of scipy), so it carries about 1e-6 of itself in error
-  instead of 1e-3, whatever the conditions hold. It is the jacobian of a model whose
-  sensitivities the engine refuses (an algebraic rule, a delay) for an optimizer
-  which needs accurate derivatives close to its optimum, where a forward difference is mostly
-  its own error. A fit whose simulations a host runs refuses it.
-- **The forward sensitivities** (`"sensitivities"`) are one simulation per condition, which
-  integrates `dy/dp` along with `y` ([forward
-  sensitivities](simulating.md#forward-sensitivities)) and gives the derivative of a residual
-  instead of a difference of two of them, accurate to about 1e-8. A condition whose
-  sensitivities the engine refuses (an algebraic rule, a delay, the iterative linear solver)
-  is refused with the condition and the reason, because a jacobian of two accuracies is worse
-  than either of them.
+| `jacobian` | simulations per condition | accuracy | notes |
+|---|---|---|---|
+| `"difference_quotient"` | `k + 1` | about `1e-3` relative | forward differences over a relative step of `1e-3` (`DIFF_STEP`, the `diff_step` of sbmlsim). Every condition can be differenced, whatever its request holds |
+| `"central_differences"` | `2k + 1` | about `1e-6` relative | central differences over the same step, or the one-sided second order difference on the other side where a point would cross a bound (scipy's `3-point`). The accurate Jacobian of a model whose sensitivities the engine refuses (an algebraic rule, a delay), for an optimizer near its optimum. Refused by a fit whose simulations a host runs |
+| `"sensitivities"` | 1 | about `1e-8` | integrates `dy/dp` along with `y` ([forward sensitivities](simulating.md#forward-sensitivities)). A condition whose sensitivities the engine refuses (an algebraic rule, a delay, the iterative linear solver) is refused with the condition and the reason, since a Jacobian of two accuracies is worse than either |
 
-`"auto"`, the default, takes what is fastest for the model, which is **the differences**: the
-sensitivities of a model are one integration instead of `k + 1`, and `df/dp` inside them is
-the analytic `model_jac_p` of the compiler where the model carries it, but a step of the
-staggered corrector still solves one system per parameter. On hydrochlorothiazide a jacobian
-of the sensitivities is 1.2 times the time of one of the differences, at five, ten, twenty and
-forty parameters alike, and a whole fit of them runs 3.7 times fewer simulations in about the
-same time
+All simulations of a Jacobian are one batch on every thread.
+
+`"auto"`, the default, takes the fastest, which is **the differences**. The sensitivities are one
+integration instead of `k + 1`, and `df/dp` in them is the analytic `model_jac_p` of the compiler
+where the model has it, but a step of the staggered corrector still solves one system per
+parameter. On hydrochlorothiazide a Jacobian of the sensitivities takes 1.2 times as long as one
+of the differences at five to forty parameters, and a whole fit runs 3.7 times fewer simulations
+in about the same time
 ([bench/OPTIMIZATION.md](https://github.com/matthiaskoenig/sbmlsim-core/blob/main/bench/OPTIMIZATION.md)).
-Ask for `"sensitivities"` where the accuracy of the jacobian is what matters, which is the
-Fisher information of an optimum and a profile of a parameter the data barely determines.
+Ask for `"sensitivities"` where accuracy matters: the Fisher information of an optimum and the
+profile of a parameter the data barely determines.
 
 ## The answer
 
@@ -515,9 +610,37 @@ Fisher information of an optimum and a profile of a parameter the data barely de
 }
 ```
 
-`status` is why the optimizer of the best run stopped: of a trust region `SolverConverged` (`gtol`), `RelativeCostTolerance` (`ftol`), `RelativeParamTolerance` (`xtol`), `RelativeCostAndParamTolerance` (both), `MaxEvaluations` (`max_nfev`), `MaxIter`, `MaxTime`, `UserRequested` (a caller stopped the fit) and `SolverFailed` (a jacobian which is not finite, or a singular value decomposition of the subproblem which did not converge in its 64 sweeps); of an evolution the one of its population, `PopulationConverged` or `MaxIter`, which decides whether it converged as scipy's `success` does; of the Levenberg-Marquardt the termination codes of basin. A run which failed with an error of its own, of its optimizer or of the evaluations it asked for (e.g. a function of the host which raised), has the status `Failed` (`sbmlsim_fit::FAILED_RUN`, since 0.48.0) with the error as its `message`, its start as its `values` and an infinite cost, and is reported as every run is; the other runs go on, and the best run is the best of the ones which did not fail. A fit whose every run failed answers with its first run and refuses an identifiability of its optimum; a fit fails as a whole only for an error which is no run's, of its request, its optimizer or its starts. The fit of a page answers alike, run for run: a run whose simulation fails otherwise than its integration, whose optimizer fails or whose host throws (`simulate` or `observe` of `fitRequest`, `Asking::fail` in Rust) fails alone with its message, the other runs go on, and a fit whose every run failed answers with its first run; a failed run carries its start as given, and a host which throws while the fit opens, before any run, fails the fit. A status is always one name, and `sbmlsim_fit::CONVERGED` (`sbmlsim_core.FIT_CONVERGED` in python, since 0.48.0) lists the ones which converged. `polish_status` (since 0.48.0, absent without a polish) is the status of the trust region which polished the evolution of the best run, and every run of `runs` carries its own. `parameters` carries the `value` of every parameter on the linear scale and the `x` it has in the space it was searched, `residuals` the residuals of the optimum in the order of the rows of the problem (the curves, then the priors), and `runs` one entry per start, in the order of the starts. `seconds` is what the runs took, without the identifiability of the optimum. `simulations` is what the fit cost the engine, the simulations of every run and of every profile together, and `jacobian` where the jacobian of a step came from, which is what `"auto"` of the request resolved to and which every run carries as well.
+| field | what it holds |
+|---|---|
+| `status` | why the optimizer of the best run stopped, below |
+| `polish_status` | the status of the trust region that polished the evolution of the best run; absent without a polish. Every run of `runs` carries its own |
+| `cost` | the cost of the optimum |
+| `parameters` | every parameter's `value` on the linear scale and its `x` in the search space |
+| `iterations`, `evaluations`, `jacobians` | the counts of the optimizer |
+| `simulations` | what the fit cost the engine, the simulations of every run and every profile together |
+| `jacobian` | where the Jacobian of a step came from, what `"auto"` resolved to; every run carries it too |
+| `seconds` | the time of the runs, without the identifiability |
+| `residuals` | the residuals of the optimum in [the order of the rows](#the-priors) of the problem (the curves, then the priors) |
+| `runs` | one entry per start, in the order of the starts |
 
-A fit which asked for the identifiability answers with `profiles` and `fisher` as well:
+The status of a trust region is `SolverConverged` (`gtol`), `RelativeCostTolerance` (`ftol`),
+`RelativeParamTolerance` (`xtol`), `RelativeCostAndParamTolerance` (both), `MaxEvaluations`
+(`max_nfev`), `MaxIter`, `MaxTime`, `UserRequested` (a caller stopped the fit) or `SolverFailed` (a
+Jacobian that is not finite, or a singular value decomposition of the subproblem that did not
+converge in its 64 sweeps). An evolution has the status of its population, `PopulationConverged`
+or `MaxIter`, which decides whether it converged as scipy's `success` does. The Levenberg-Marquardt
+has the termination codes of basin. A status is always one name, and `sbmlsim_fit::CONVERGED`
+(`sbmlsim_core.FIT_CONVERGED` in Python) lists the ones that converged.
+
+A run that fails with an error of its own, of its optimizer or of its evaluations (e.g. a host
+function that raised), has the status `Failed` (`sbmlsim_fit::FAILED_RUN`), the error as its
+`message`, its start as its `values` and an infinite cost. The other runs go on, and the best run
+is the best of those that did not fail. A fit whose every run failed answers with its first run
+and refuses an identifiability analysis of its optimum. A fit fails as a whole only for an error
+that belongs to no run: of its request, its optimizer or its starts. A fit in a page reports
+failed runs the same way, see [Fit problems](fitproblem.md#javascript).
+
+A fit that asked for the identifiability answers with `profiles` and `fisher` as well:
 
 ```json
 {
@@ -545,18 +668,17 @@ A fit which asked for the identifiability answers with `profiles` and `fisher` a
 }
 ```
 
-`lower` and `upper` are the values where the profile reaches `threshold`, and `identifiable`
-says whether it reached it on both sides. The crossing is interpolated on the square root of
-the rise of the cost, which is a line in the parameter wherever the cost is a parabola around
-the optimum, so a grid of a few points per side bounds a quadratic profile where the Fisher
-information bounds it (`sqrt(2 * delta) = 1.96` standard errors; in the run above the profile
-gives 0.0239 of a decade and the information 0.0240). On the cost itself the same grid would
-report half the interval. A point of
-a profile carries the `values` the other parameters reached there. The `fisher` of a fit which
-carries priors is the precision of its posterior, see [the
-identifiability](#the-identifiability) above. When the information cannot
-be inverted there is no `covariance`, no `errors` and no `correlation`, and `singular` says so
-and names the parameters whose own information is nothing:
+`lower` and `upper` are where the profile reaches `threshold`, and `identifiable` says whether it
+reached it on both sides. The crossing is interpolated on the square root of the rise of the
+cost, which is linear in the parameter wherever the cost is a parabola, so a few points per side
+bound a quadratic profile where the Fisher information bounds it (`sqrt(2 * delta) = 1.96`
+standard errors; above, the profile gives 0.0239 of a decade and the information 0.0240).
+Interpolating the cost itself would report half the interval. A point of a profile carries the
+`values` the other parameters reached there. The `fisher` of a fit with priors is the precision
+of its posterior, see [the identifiability](#the-identifiability).
+
+When the information cannot be inverted there is no `covariance`, `errors` or `correlation`, and
+`singular` says so and names the parameters with no information of their own:
 
 ```
 the information of the fit cannot be inverted (matrix is not positive definite): the data does not determine ti_hctz, KI__urine_volume, Vfeces
@@ -576,18 +698,17 @@ for parameter in answer["parameters"]:
     print(parameter["id"], parameter["value"])
 ```
 
-`LoadedModel.fit` runs the whole fit in the engine and holds no GIL while it does, so a thread
-of the caller keeps running and `Ctrl-C` ends the fit where it is (the answer of a stopped fit
-is `UserRequested`). The request is a dict of `fit/1` and the answer a dict of the JSON above;
-`sbmlsim_core.FIT_CONTRACT` is the version of the contract this build carries.
+`LoadedModel.fit` runs the whole fit in the engine without the GIL, so the threads of the caller
+keep running, and `Ctrl-C` stops the fit where it is (status `UserRequested`). The request is a
+dict of `fit/1` and the answer a dict of the JSON above; `sbmlsim_core.FIT_CONTRACT` is the
+contract version of the build.
 
-`sbmlsim_core.fit_models(models, request, threads=8)` is the same fit of several models, with
-the loaded models by the id the conditions of the request name them by, and
-`sbmlsim_core.fit_problem_of_models(models, request)` their problem for an optimizer which
-stays in python.
+`sbmlsim_core.fit_models(models, request, threads=8)` is the same fit of [several
+models](#several-models), the loaded models keyed by the ids the conditions name, and
+`sbmlsim_core.fit_problem_of_models(models, request)` gives their problem for an optimizer in
+Python.
 
-A fit of many starts answers when the last of them finished, which is late for a fit of
-minutes, so `on_run` follows it while it runs:
+`on_run` follows a fit of many starts while it runs:
 
 ```python
 answer = model.fit(
@@ -595,14 +716,13 @@ answer = model.fit(
 )
 ```
 
-It is called with the index of a start and the run of it as soon as that run finished, on the
-thread of the caller and with the GIL, while the fit runs on. Every run of a fit which
-finished is reported before it answers, and the runs of a fit which `Ctrl-C` stopped are
-reported before `KeyboardInterrupt` is raised, which is what a caller keeps them by; an error
-the callable raises stops the fit and reaches the caller.
+It is called with the index of a start and its run as soon as the run finished, on the thread of
+the caller and with the GIL, while the fit goes on. Every finished run is reported before the fit
+answers, and the runs of a fit stopped by `Ctrl-C` are reported before `KeyboardInterrupt` is
+raised. An error raised by the callable stops the fit and reaches the caller.
 
-A caller whose optimizer stays in python asks for the objective instead. Every call is one
-batch of the engine and nothing but the values of the parameters crosses:
+An optimizer that stays in Python asks for the objective instead. Every call is one batch of the
+engine, and only the parameter values cross:
 
 ```python
 problem = model.fit_problem(request, threads=8)
@@ -616,23 +736,21 @@ print(problem.parameters, problem.values(x), problem.cost(x))
 ```
 
 `FitProblem` carries `parameters`, `n_residuals`, `threads`, `start`, `bounds` and `scales` (the
-space of the search, `"lin"`, `"log"` or `"log10"` per parameter, since 0.77.0), and answers
-`values(x)`, `step(at, x)`, `residuals(x)`, `cost(x)` and `jacobian(x)`. `evaluate(x,
-jacobian=True)` (since 0.77.0) gives the residuals and the jacobian of a point out of the one
-batch of the jacobian, whose simulations simulate the point itself, and whether an integration
-failed, for an optimizer which asks for the value and the gradient of a point together.
-`evaluate_many(points)` (since 0.78.0) gives the residuals of many points and their failures
-as one batch, the simulations of every point next to each other on the threads, as a sampler
-evaluates the proposals of its walkers. `optimize(starts, settings)` (since 0.78.0) runs the
-optimizer of the engine from every start, next to each other on the threads of the problem
-which the starts share with the simulations of their evaluations, as the starts of a fit of
-`fit/1` do (`Problem::optimize_starts`), and gives the optimum, the cost, the cost at the start,
-the status and the counts of every run, or the error of a run which failed. The conditions are
-prepared and the rows of every measurement resolved once, when the problem is built.
+search space per parameter, `"lin"`, `"log"` or `"log10"`). The conditions are prepared and the
+rows of every measurement resolved once, when the problem is built. It answers:
+
+| method | what it gives |
+|---|---|
+| `values(x)` | the parameter values on the linear scale |
+| `step(at, x)` | the relative step the Jacobian takes for the parameter at position `at` at a point (`1e-3`, pointing away from a bound it would cross) |
+| `residuals(x)`, `cost(x)`, `jacobian(x)` | the residuals, the cost and the Jacobian at a point |
+| `evaluate(x, jacobian=True)` | the residuals and the Jacobian of a point out of the one batch of the Jacobian (whose simulations include the point itself), and whether an integration failed, for an optimizer that asks for the value and the gradient together |
+| `evaluate_many(points)` | the residuals and failures of many points as one batch, their simulations side by side on the threads, as a sampler evaluates the proposals of its walkers |
+| `optimize(starts, settings)` | the optimizer of the engine from every start, in parallel on the threads of the problem, shared with their evaluations as the starts of a `fit/1` fit are (`Problem::optimize_starts`); per run the optimum, the cost, the cost at the start, the status and the counts, or the error of a failed run |
 
 ## Rust
 
-The crate `sbmlsim-fit` is the fit, and the contract is a thin layer over it:
+The crate `sbmlsim-fit` is the fit; the contract is a thin layer over it:
 
 ```rust
 use sbmlsim_fit::{Problem, Settings, Stop, Walk, fisher, profile};
@@ -643,33 +761,32 @@ let walked = profile(&problem, &Settings::default(), &fit.x, 0, &Walk::default()
 let information = fisher(&problem, &fit.x)?;
 ```
 
-`Problem::of_models` is the same problem of several models, which takes them by the id the
-conditions of the definition name them by; `Problem::new` is the fit of one model, whose
-conditions need no id of their own.
-
-`Problem::fixing` is what a profile holds a parameter with: the problem it gives shares the
-conditions, the curves and the pool of the batch of the fit, so a profile of hundreds of points
-prepares and instantiates nothing again. The optimizers are pure Rust with no BLAS, and the
-whole fit runs inside `Workers::install` of [`sbmlsim-batch`](rust.md): a generation of a
-differential evolution and the columns of a difference quotient are one batch of the engine,
-which spreads over its threads and not over a pool of its own. `sbmlsim_fit::minimize` runs
-the same optimizers over any `Objective`, the residuals of points and, where it has one, a
-jacobian of its own.
-What a fit holds next to each other on that pool nests: the starts of a fit, the two sides of
-a profile and the profiles of the parameters each fan their own evaluations out over the same
-threads, and the answer is the same one on one thread and on twenty.
+- `Problem::new` is the fit of one model, whose conditions need no model id; `Problem::of_models`
+  takes several models by the ids the conditions name.
+- `Problem::fixing` holds a parameter fixed for a profile: the problem shares the conditions, the
+  curves and the batch pool of the fit, so a profile of hundreds of points prepares and
+  instantiates nothing again.
+- The optimizers are pure Rust with no BLAS, and the whole fit runs inside `Workers::install` of
+  [`sbmlsim-batch`](rust.md): a generation of a differential evolution and the columns of a
+  difference quotient are one batch of the engine, over its threads, not a pool of their own.
+  The starts of a fit, the sides of a profile and the profiles of the parameters each fan their
+  evaluations out over the same threads, and the answer is the same on one thread and on twenty.
+- `sbmlsim_fit::minimize` runs the same optimizers over any `Objective`: the residuals of points
+  and, if it has one, its own Jacobian.
 
 ### A fit whose host simulates
 
-All of the above is the feature `native` of `sbmlsim-fit` (since 0.40.0), the default: the engine of
-`sbmlsim-host` (wasmtime and the native engine) and the threads of the batch. Without it the
-crate builds for `wasm32-unknown-unknown`, where a host simulates itself, e.g. a page on the
-workers of JavaScript ([PEtab in a page](javascript.md#the-fit-of-a-problem)). The objective is
-separated from the batch there: `Opening::new` checks a definition against the ids of its
-models, the host simulates `Opening::simulations` (the request of every condition at the start,
-the values of its varying targets as pre-initialization values, which is what the prepared
-request of the batch executes) and `Opening::resolve` resolves the curves against its tables.
-`Asking` drives the optimizers over that problem ask/tell:
+All of the above is the default feature `native` of `sbmlsim-fit`: the engine of `sbmlsim-host`
+(wasmtime and the native engine) and the threads of the batch. Without it the crate builds for
+`wasm32-unknown-unknown`, where the host simulates, e.g. a page on JavaScript workers ([PEtab in a
+page](javascript.md#the-fit-of-a-problem)). The objective is separated from the batch:
+
+- `Opening::new` checks a definition against the ids of its models;
+- the host simulates `Opening::simulations`: the request of every condition at the start, with the
+  values of its varying targets as pre-initialization values, which is what the prepared request
+  of the batch executes;
+- `Opening::resolve` resolves the curves against the tables of the host;
+- `Asking` drives the optimizers over that problem ask/tell:
 
 ```rust
 use sbmlsim_fit::{Ask, Asking, Opening, Settings};
@@ -684,34 +801,35 @@ let fit = loop {
 };
 ```
 
-An ask is every simulation of the evaluations a step needs at once: the residuals of a point,
-the `k` shifted points of the finite differences of its jacobian (a table of a host carries no
-sensitivities), the members of a generation of a differential evolution, so the host runs
-them next to each other, and a request of observables of the host asks them in one round for
-all of them. A step which misses an evaluation is abandoned and run again once the host told
-it: the trust region and the evolution from their state before the step, which they change
-only when it completes, the Levenberg-Marquardt of basin, whose solver does not clone, from its
-start, which repeats the arithmetic of the optimizer and no simulation. The time of the
-settings is no limit there (`wasm32-unknown-unknown` has no clock), so a host which simulates
-as the batch does gets the fit of the batch to the bit, its optimum, its cost and its counts:
-`crates/fit/tests/asking.rs` holds the three optimizers to it on the native engine,
+An ask is every simulation a step needs at once: the residuals of a point, the `k` shifted points
+of its finite difference Jacobian (a host table carries no sensitivities) or the members of a
+generation, so the host runs them side by side, and host observables are asked for all of them in
+one round (`Ask::Observe`, answered by `Asking::tell_observed`). A step that misses an evaluation
+is abandoned and run again once the host answered: the trust region and the evolution from their
+state before the step, the Levenberg-Marquardt of basin, whose solver does not clone, from its
+start. This repeats arithmetic and no simulation. A host that cannot simulate a run fails it with
+`Asking::fail`; the other runs go on.
+
+The time limit of the settings does not apply (`wasm32-unknown-unknown` has no clock), so a host
+that simulates as the batch does gets the fit of the batch to the bit: its optimum, its cost and
+its counts. `crates/fit/tests/asking.rs` holds the three optimizers to this on the native engine,
 `crates/fitproblem/tests/optima.rs` a fit of several starts and of a loss, and
-`crates/petab/tests/asking.rs` the fits of the PEtab test suite and of the problem of the live
-demo. `Asking::open` takes the starts of a request (the start of the parameters without), runs
-them one after the other and gives the best run, the first of the lowest cost;
-`Asking::runs` are every run.
+`crates/petab/tests/asking.rs` the fits of the PEtab test suite and of the live demo.
+`Asking::open` takes the starts of a request (the start of the parameters without), runs them one
+after the other and gives the best run, the first of the lowest cost; `Asking::runs` are all runs.
 
 ## What a fit costs
 
-One Jacobian of a fit of hydrochlorothiazide (28 states, 20 conditions, 10 parameters, 220
-simulations) is 7.7 ms on 20 threads, a fit of ten iterations of that model 0.26 s, and a
-profile of one of its parameters, 8 points of a fit of the other nine, 0.91 s. The same
-Jacobian out of the forward sensitivities is 20 simulations and 9.7 ms, and the same fit of
-them 0.28 s and 800 simulations against 2960. A fit of few conditions does not fill a pool of
-20 threads by itself (two conditions keep about five of them busy), which is why the starts and
-the profiles run next to each other on it: four starts of such a fit are 1.2 times faster and
-the profiles of three of its parameters 2.2 times.
-`scripts/fit_timing.py` measures it against the same Jacobian through the python bindings, and
+| work on hydrochlorothiazide (28 states, 20 conditions, 10 parameters), 20 threads | finite differences | sensitivities |
+|---|---|---|
+| one Jacobian | 7.7 ms, 220 simulations | 9.7 ms, 20 simulations |
+| a fit of ten iterations | 0.26 s, 2960 simulations | 0.28 s, 800 simulations |
+| a profile of one parameter (8 points of a fit of the other nine) | 0.91 s | |
+
+A fit of few conditions does not fill a pool of 20 threads (two conditions keep about five busy),
+which is why the starts and the profiles run side by side on it: four starts of such a fit are 1.2
+times faster and the profiles of three of its parameters 2.2 times. `scripts/fit_timing.py`
+measures the same Jacobian through the Python bindings, and
 [bench/OPTIMIZATION.md](https://github.com/matthiaskoenig/sbmlsim-core/blob/main/bench/OPTIMIZATION.md)
-says what the numbers mean: a fit of many conditions is bound by the integration and by how
-well the threads of the machine scale, not by the host it is driven from.
+explains the numbers: a fit of many conditions is bound by the integration and by how well the
+threads of the machine scale, not by the host it is driven from.
