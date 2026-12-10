@@ -278,7 +278,7 @@ The command line prints it (`integration failed at t = 0 (flag -4): ...`); JavaS
 | field | what it holds |
 |---|---|
 | `contract` | `"model/2"` |
-| `compiler` | the compiler and its version, e.g. `"sbmlsim-compiler 0.78.0"` |
+| `compiler` | the compiler and its version, e.g. `"sbmlsim-compiler 0.79.0"` |
 | `id` | model id |
 | `states` | states in state-vector order (the order of `per_state` tolerances) |
 | `n_algebraic` | number of algebraic unknowns at the end of `states`; omitted for ODE models |
@@ -313,7 +313,7 @@ An entity of `states` and `parameters` is `{"id", "kind", "initial", "settable"}
 ```json
 {
   "contract": "model/2",
-  "compiler": "sbmlsim-compiler 0.78.0",
+  "compiler": "sbmlsim-compiler 0.79.0",
   "id": "toy",
   "states": [
     { "id": "A", "kind": { "species": { "compartment": "c", "has_only_substance_units": false, "stores_concentration": false } }, "initial": 20.0, "settable": true }
