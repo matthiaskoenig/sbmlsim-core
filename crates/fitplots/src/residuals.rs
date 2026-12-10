@@ -327,7 +327,7 @@ fn widen_for_texts(f: &mut sbmlsim_plot::Figure) {
     let width = geometry.plots[0].rect.width;
     let plot = &mut f.plots[0];
     let log = plot.x.scale == AxisScale::Log;
-    let t = |v: f64| if log { v.log10() } else { v };
+    let t = |v: f64| if log { libm::log10(v) } else { v };
     let (Some(min), Some(mut max)) = (plot.x.min, plot.x.max) else {
         return;
     };
@@ -344,7 +344,7 @@ fn widen_for_texts(f: &mut sbmlsim_plot::Figure) {
                 continue;
             }
             let end = t(min) + (t(*x) - t(min)) / (1.0 - share);
-            let end = if log { 10f64.powf(end) } else { end };
+            let end = if log { libm::pow(10.0, end) } else { end };
             max = max.max(end);
         }
     }

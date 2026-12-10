@@ -11,8 +11,8 @@ use std::slice;
 
 use sbmlsim_plot::{Geometry, Pick, parse};
 use sbmlsim_plot_wasm::{
-    allocate, colors, deallocate, geometry, geometry_prepared, pick, pick_prepared, prepare,
-    prepared_count, release, render, render_prepared,
+    allocate, colors, deallocate, fitplot, geometry, geometry_prepared, pick, pick_prepared,
+    prepare, prepared_count, release, render, render_prepared,
 };
 
 /// The fixtures of the renderer, `crates/plot/tests/specs/*.json`, by name, sorted.
@@ -346,4 +346,46 @@ fn colors_are_the_fills_of_the_renderer() {
     });
     assert_eq!(status, 0);
     assert!(message.contains("scale"), "{message}");
+}
+
+/// The figures of a fit (`sbmlsim-fitplots`) are built in the module: a request
+/// `{"plot": name, "input": {...}}` gives the golden spec of every input of the crate, the spec
+/// the python package gives, and a request which is wrong is refused with what is wrong.
+#[test]
+fn fitplot_gives_the_golden_specs_of_sbmlsim_fitplots() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fitplots/tests");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(root.join("inputs")).expect("the inputs of sbmlsim-fitplots") {
+        let path = entry.unwrap().path();
+        let stem = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        let (plot, _) = stem.split_once("__").unwrap();
+        let input: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let request = serde_json::json!({"plot": plot, "input": input});
+        // SAFETY: `call` gives the buffers the interface documents
+        let (status, spec) = call(&request.to_string(), |p, n, out| unsafe {
+            fitplot(p, n, out)
+        });
+        assert_eq!(status, 1, "{stem}: {spec}");
+        let golden =
+            std::fs::read_to_string(root.join("golden").join(format!("{stem}.json"))).unwrap();
+        let golden: serde_json::Value = serde_json::from_str(&golden).unwrap();
+        let built: serde_json::Value = serde_json::from_str(&spec).unwrap();
+        assert_eq!(built, golden, "{stem}");
+        parse(&spec).unwrap_or_else(|e| panic!("{stem}: {e}"));
+        checked += 1;
+    }
+    assert!(checked > 10, "{checked} inputs");
+
+    for (request, expected) in [
+        (r#"{"plot": "pie", "input": {}}"#, "pie"),
+        (r#"{"plot": "waterfall", "input": {"runs": 3}}"#, "runs"),
+        (r#"{"input": {}}"#, "plot"),
+        ("not json", "line 1"),
+    ] {
+        // SAFETY: as above
+        let (status, message) = call(request, |p, n, out| unsafe { fitplot(p, n, out) });
+        assert_eq!(status, 0, "{request}");
+        assert!(message.contains(expected), "{request}: {message}");
+    }
 }

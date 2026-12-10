@@ -1,0 +1,12 @@
+# The specs are the same bits natively and in plot.wasm: the transcendental functions are the
+# ones of `libm`, whose results do not depend on the C library of the target.
+disallowed-methods = [
+    { path = "f64::log10", reason = "libm::log10 gives the same bits on every target" },
+    { path = "f64::ln", reason = "libm::log gives the same bits on every target" },
+    { path = "f64::log2", reason = "libm::log2 gives the same bits on every target" },
+    { path = "f64::exp", reason = "libm::exp gives the same bits on every target" },
+    { path = "f64::powf", reason = "libm::pow gives the same bits on every target" },
+    { path = "f64::sin", reason = "libm::sin gives the same bits on every target" },
+    { path = "f64::cos", reason = "libm::cos gives the same bits on every target" },
+    { path = "f64::tan", reason = "libm::tan gives the same bits on every target" },
+]

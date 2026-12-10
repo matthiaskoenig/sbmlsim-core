@@ -9,13 +9,17 @@
 //   const hit = plot.pick(spec, x, y);              // `null` when no point is near
 //   const fills = plot.colors({ scale, values, missing });  // the fills of the polygons of values
 //
+//   // the figures of a fit (`sbmlsim-fitplots`), built by the module from plain results
+//   const { waterfall, goodnessOfFit } = createFitPlots({ plot });
+//   const svg = plot.render(waterfall({ runs: fit.runs }));
+//
 //   // a figure which is asked many times (a pointer moving over it) is prepared once: its spec is
 //   // parsed and its layout planned once, and the handle answers without either
 //   const figure = plot.prepare(spec);
 //   figure.pick(x, y); figure.geometry(); figure.svg(); figure.dispose();
 //
 // `plot.wasm` is the module of `crates/plot-wasm`, built for `wasm32-wasip1`, whose interface is
-// the C ABI of `allocate`, `render`, `geometry`, `pick`, `colors`, `deallocate` and the handles
+// the C ABI of `allocate`, `render`, `geometry`, `pick`, `colors`, `fitplot`, `deallocate` and the handles
 // of `prepare`, `render_prepared`, `geometry_prepared`, `pick_prepared` and `release` (see the
 // documentation of that crate). Every call writes the spec into the memory of the module, calls the function,
 // reads the result and frees every buffer, so nothing outlives a call but the instance.
@@ -40,6 +44,7 @@ const PLOT_EXPORTS = [
   "geometry",
   "pick",
   "colors",
+  "fitplot",
   "prepare",
   "render_prepared",
   "geometry_prepared",
@@ -199,9 +204,25 @@ export function columnValues(column) {
 
 /** The text of a spec: its JSON, or the string it is. */
 function textOf(spec) {
-  const text = typeof spec === "string" ? spec : JSON.stringify(spec);
+  const text = typeof spec === "string" ? spec : JSON.stringify(spec, plainValue);
   if (typeof text !== "string") throw new TypeError("the spec is not JSON");
   return text;
+}
+
+/**
+ * A value as JSON holds it: a typed array as an array, a number which is not finite as what the
+ * module reads (`NaN` as `null`, the infinities as the strings `"Infinity"` and `"-Infinity"`),
+ * where `JSON.stringify` would write `null` for both and an object for a typed array.
+ */
+function plainValue(_key, value) {
+  if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return Array.from(value, plainNumber);
+  return typeof value === "number" ? plainNumber(value) : value;
+}
+
+function plainNumber(value) {
+  if (typeof value !== "number" || Number.isFinite(value)) return value;
+  if (Number.isNaN(value)) return null;
+  return value > 0 ? "Infinity" : "-Infinity";
 }
 
 /** The renderer: one instance of `plot.wasm`, whose calls are synchronous. */
@@ -391,6 +412,23 @@ export class Plot {
   }
 
   /**
+   * The `figure/1` spec of a plot of a fit, built by `sbmlsim-fitplots` in the module: the spec
+   * the python package builds (`sbmlsim_core.fitplots`), which `render` draws. The input is the
+   * one of the plot (see `docs/fitplots.md`); typed arrays and numbers which are not finite are
+   * read as such, a `NaN` as no value.
+   *
+   * @param {string} name the plot, a key of `FIT_PLOTS` (`"waterfall"`, `"goodness_of_fit"`, ...)
+   * @param {object} input the input of the plot
+   * @returns {object} the spec
+   * @throws {PlotError} with what is wrong for a plot which is not known or an input which is
+   *   refused
+   */
+  fitPlot(name, input) {
+    const request = { plot: name, input };
+    return JSON.parse(this.#call(request, (p, n, out) => this.#exports.fitplot(p, n, out)));
+  }
+
+  /**
    * Parses a spec and plans its layout once, for the many answers of a pointer moving over it.
    *
    * @param {object|string} spec a `figure/1` spec
@@ -432,6 +470,42 @@ const REGISTRY = new FinalizationRegistry(({ plot, handle }) => {
     // the instance failed meanwhile: its memory is gone with it
   }
 });
+
+/**
+ * The plots of `sbmlsim-fitplots` by name, with the name of their function of `createFitPlots`.
+ */
+export const FIT_PLOTS = Object.freeze({
+  waterfall: "waterfall",
+  traces: "traces",
+  goodness_of_fit: "goodnessOfFit",
+  bland_altman: "blandAltman",
+  residual_boxplot: "residualBoxplot",
+  cost_bar: "costBar",
+  parameters: "parameters",
+  observables: "observables",
+  profiles: "profiles",
+  correlation: "correlation",
+  sensitivity: "sensitivity",
+});
+
+/**
+ * The figures of a fit as functions, each of which gives the `figure/1` spec of its plot for
+ * its input (`plot.fitPlot(name, input)`): `waterfall({ runs })` and `traces({ runs })` of the
+ * runs of `PetabProblem.fit`, `goodnessOfFit`, `blandAltman`, `residualBoxplot`, `costBar` and
+ * `observables` of the measurements with the result of `PetabProblem.evaluate`, `parameters`,
+ * `profiles`, `correlation` and `sensitivity` (see `docs/fitplots.md`).
+ *
+ * @param {{plot: Plot}} options the renderer of `loadPlot`, whose module builds the specs
+ * @returns {Record<string, (input: object) => object>} the functions by name
+ */
+export function createFitPlots({ plot } = {}) {
+  if (!(plot instanceof Plot)) throw new TypeError("createFitPlots needs the Plot of loadPlot");
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(FIT_PLOTS).map(([name, method]) => [method, (input) => plot.fitPlot(name, input)]),
+    ),
+  );
+}
 
 /** A figure of a `Plot` whose spec is parsed and whose layout is planned, see `Plot.prepare`. */
 export class PreparedFigure {

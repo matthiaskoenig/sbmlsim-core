@@ -480,7 +480,7 @@ pub fn below(labels: &[String], rotation: f64) -> f64 {
         return TEXT_SIZE * 1.4;
     }
     let angle = rotation.to_radians();
-    widest(labels) * angle.sin() + TEXT_SIZE * angle.cos()
+    widest(labels) * libm::sin(angle) + TEXT_SIZE * libm::cos(angle)
 }
 
 /// The width in pixels of the widest of labels at the size of the tick labels.

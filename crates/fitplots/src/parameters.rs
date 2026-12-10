@@ -36,7 +36,7 @@ struct Position {
 
 impl Position {
     fn new(lower: f64, upper: f64, log: bool, values: &[f64]) -> Position {
-        let t = |v: f64| if log { v.log10() } else { v };
+        let t = |v: f64| if log { libm::log10(v) } else { v };
         let shown: Vec<f64> = values
             .iter()
             .map(|v| t(*v))
@@ -56,7 +56,7 @@ impl Position {
     }
 
     fn of(&self, v: f64) -> f64 {
-        let t = if self.log { v.log10() } else { v };
+        let t = if self.log { libm::log10(v) } else { v };
         if self.high.is_nan() || self.low.is_nan() || self.high <= self.low {
             return if t.is_finite() { 0.5 } else { f64::NAN };
         }

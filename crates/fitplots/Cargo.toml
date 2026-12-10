@@ -13,6 +13,8 @@ publish = false
 name = "sbmlsim_fitplots"
 
 [dependencies]
+# the transcendental functions of the same bits on every target, natively and in plot.wasm
+libm = "0.2"
 # the types of the figure spec `figure/1`, which every builder fills and the renderer validates;
 # no feature: the builders are in `plot.wasm` too
 sbmlsim-plot = { path = "../plot" }

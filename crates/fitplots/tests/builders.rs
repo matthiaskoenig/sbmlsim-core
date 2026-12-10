@@ -1,6 +1,9 @@
 //! What every builder draws: its axes, its elements and the values they carry, and the inputs
 //! at the edges (failed starts, a single start, empty groups, nothing to draw).
 
+// the tests compare with tolerances, which the functions of the standard library meet
+#![allow(clippy::disallowed_methods)]
+
 use serde_json::{Value, json};
 
 /// The spec of a plot of an input, as JSON; it renders.

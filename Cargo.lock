@@ -2766,6 +2766,7 @@ dependencies = [
 name = "sbmlsim-fitplots"
 version = "0.78.0"
 dependencies = [
+ "libm",
  "sbmlsim-fit",
  "sbmlsim-plot",
  "serde",
@@ -2891,6 +2892,7 @@ name = "sbmlsim-plot-wasm"
 version = "0.78.0"
 dependencies = [
  "roxmltree 0.20.0",
+ "sbmlsim-fitplots",
  "sbmlsim-plot",
  "serde",
  "serde_json",

@@ -154,6 +154,15 @@ figure.dispose(); // frees it in the module; a disposed figure throws when it is
 
 Since 0.78.0 a column of a spec may be `{"f64": "<base64>"}`, the base64 of its doubles in little endian order, beside an array of numbers and `null`; the renderer reads both, and `columnValues(column)` (`import { columnValues } from "sbmlsim-core/plot"`) gives a `Float64Array` of either, a gap NaN.
 
+The module builds the figures of a fit too (waterfall, optimizer traces, goodness of fit, Bland-Altman, residuals, cost per group, parameters, observables, profile likelihoods, correlations, sensitivity indices), the specs the python package builds; see the [fit plots page](https://matthiaskoenig.github.io/sbmlsim-core/fitplots/):
+
+```js
+import { createFitPlots, loadPlot } from "sbmlsim-core/plot";
+
+const { waterfall, goodnessOfFit } = createFitPlots({ plot });
+const svg = plot.render(waterfall({ runs: fit.runs })); // or plot.fitPlot("waterfall", { runs })
+```
+
 A spec the renderer refuses raises a `PlotError` whose message is `path: what is wrong`, and the `Plot` stays usable. Any other failure out of the module (a panic, which aborts it, a trap, a stack overflow, an exhausted memory) leaves its memory in an unknown state, so that `Plot` is broken: the call throws an `Error` which carries the message of the panic, every later call throws too, and `loadPlot` gives a new instance. A string is a path in Node and a URL in a browser. A page which inlines everything uses `sbmlsimCore.loadPlot` of the inline build with the bytes of `sbmlsim_core.plot_wasm()`.
 
 ## A static app of interactive panels

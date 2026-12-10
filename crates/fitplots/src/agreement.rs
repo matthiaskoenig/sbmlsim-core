@@ -55,7 +55,7 @@ fn is_log(pairs: &[(f64, f64, usize)]) -> bool {
 /// The fold factor of a difference of decimal logarithms, in two decimals (`bias 1.02x`), in
 /// three significant digits where two decimals do not show it.
 fn fold(decades: f64) -> String {
-    let factor = 10f64.powf(decades);
+    let factor = libm::pow(10.0, decades);
     if (0.1..1000.0).contains(&factor) {
         format!("{factor:.2}")
     } else {
@@ -214,7 +214,7 @@ pub fn goodness_of_fit(e: &Evaluation) -> Built {
             if xy.is_empty() {
                 empty(&mut p, &format!("note_{k}"), "no finite values");
             } else {
-                let scaled = |v: f64| if log { v.log10() } else { v };
+                let scaled = |v: f64| if log { libm::log10(v) } else { v };
                 let mx: Vec<f64> = xy.iter().map(|(m, _, _)| scaled(*m)).collect();
                 let sy: Vec<f64> = xy.iter().map(|(_, s, _)| scaled(*s)).collect();
                 let r2 = r_squared(&mx, &sy);
@@ -256,7 +256,7 @@ pub fn bland_altman(e: &Evaluation) -> Built {
                 .iter()
                 .map(|(m, s, c)| {
                     if log {
-                        ((m * s).sqrt(), (s / m).log10(), *c)
+                        ((m * s).sqrt(), libm::log10(s / m), *c)
                     } else {
                         ((m + s) / 2.0, s - m, *c)
                     }
@@ -274,7 +274,7 @@ pub fn bland_altman(e: &Evaluation) -> Built {
             let mut shown_y = ys.clone();
             shown_y.push(0.0);
             if log {
-                shown_y.extend([2f64.log10(), -(2f64.log10())]);
+                shown_y.extend([libm::log10(2.0), -(libm::log10(2.0))]);
             }
             if bias.is_finite() {
                 shown_y.extend([bias - half, bias + half]);
@@ -322,7 +322,7 @@ pub fn bland_altman(e: &Evaluation) -> Built {
                         rule(
                             format!("twofold_{k}_{j}"),
                             Orientation::Horizontal,
-                            sign * 2f64.log10(),
+                            sign * libm::log10(2.0),
                             line_style(TWOFOLD, LineType::Dotted, 2.0),
                         ),
                         "2-fold",
