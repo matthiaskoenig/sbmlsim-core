@@ -559,13 +559,25 @@ fn assignment_outputs_around_a_change_without_event_triggers() {
             assert_eq!(row[1].to_bits(), row[2].to_bits());
         }
     }
-    // Forward sensitivities across a piecewise root are explicitly unsupported.
+    // The forward sensitivities are carried across the piecewise root by the native engine:
+    // `x' = 1` keeps `dx/dx0 = 1`, and `v` is `x` before the time 1 and `2 x` after it.
     req.sensitivities.push("x".into());
     let mut wasm = runtime()
         .instantiate(&model.wasm, &model.description)
         .unwrap();
     let error = wasm.simulate(&req).unwrap_err().to_string();
     assert!(error.contains("output of engine.wasm"), "{error}");
-    let error = native.simulate(&req).unwrap_err().to_string();
-    assert!(error.contains("discontinuities"), "{error}");
+    let result = native.simulate(&req).unwrap();
+    let sensitivities = result.sensitivities.expect("the sensitivities");
+    for (row, expected) in sensitivities
+        .values
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip([1.0, 1.0, 2.0, 2.0, 2.0, 2.0])
+    {
+        assert_eq!(row[0], 0.0);
+        assert!((row[1] - expected).abs() < 1e-8, "{row:?}");
+        assert_eq!(row[1].to_bits(), row[2].to_bits());
+    }
 }

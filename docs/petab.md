@@ -74,7 +74,7 @@ objective = 0.5 * residuals @ residuals - problem.cost_offset
 gradient = jacobian.T @ residuals
 ```
 
-A problem whose experiments carry no forward sensitivities (events, a discontinuity of the math, an algebraic rule, a delay) refuses `jacobian="sensitivities"` with the reason, and its jacobian is the one of the differences.
+A problem whose experiments carry no forward sensitivities (an algebraic rule, a delay) refuses `jacobian="sensitivities"` with the reason, and its jacobian is the one of the differences.
 
 ## How a problem runs on the engine
 

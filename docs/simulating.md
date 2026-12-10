@@ -229,14 +229,28 @@ the sensitivity after it, so a value set to a number has no derivative after the
 number is added to (a dose) keeps it, a form takes the derivatives of its terms, and a
 parameter set to a number no longer depends on the target. The `steady_state` before the start
 and the `steady_state_after` the end are integrations, and the sensitivities are integrated
-with them: the derivatives of the state the integration ends in.
+with them: the derivatives of the state the integration ends in. It ends where the
+sensitivities are steady as well: their rates meet the criterion of the steady state, as what
+a change of the target by its own value (at least 1) moves a state by, since a state which
+starts at its steady state meets it at once while its sensitivities are still on their way.
+
+The events of a model and the discontinuities of its math (a `piecewise`) are carried across
+as well. The time of an event or a discontinuity at the zero of a root function moves with the
+targets, `dτ/dp = -(dg/dy s + dg/dp)/(dg/dt + dg/dy f)`, and the sensitivity jumps by what the
+assignments of the event make of the moved state at the moved time, less the rate after it
+times that shift: `s+ = dh/dp - f+ dτ/dp` for the event assignments `h`, and
+`s+ = s- + (f- - f+) dτ/dp` at a discontinuity, which assigns nothing. A delay moves the time
+of its execution as well, and the values of the time of the trigger are the ones of the moved
+trigger. The engine takes these derivatives as directional differences of the run moved along
+every sensitivity, so they hold for every assignment, priority and delay the model has, and a
+difference quotient of the right hand side stays on the side of a discontinuity its point is
+on.
 
 What a run of sensitivities does not carry is refused and not answered wrongly: the events of
-a model, a discontinuity of its math, an algebraic rule, a delay and the iterative linear
-solver. `engine.wasm` refuses them as well (its
-output format carries the values of a table and nothing else): they are answered by the
-native engine, which the Rust host, the python bindings and the command line of sbmlsim-core
-call as a library.
+a model without states, an algebraic rule, a delay and the iterative linear solver.
+`engine.wasm` refuses a run of sensitivities altogether (its output format carries the values
+of a table and nothing else): such a run is answered by the native engine, which the Rust
+host, the python bindings and the command line of sbmlsim-core call as a library.
 
 ## Local error estimates
 

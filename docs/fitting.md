@@ -474,15 +474,14 @@ parameter, and the engine has two ways of giving it:
   point of it would cross a bound of the parameter, the one-sided difference of second order
   on the other side (the `3-point` of scipy), so it carries about 1e-6 of itself in error
   instead of 1e-3, whatever the conditions hold. It is the jacobian of a model whose
-  sensitivities the engine refuses (its events, a discontinuity of its math) for an optimizer
+  sensitivities the engine refuses (an algebraic rule, a delay) for an optimizer
   which needs accurate derivatives close to its optimum, where a forward difference is mostly
   its own error. A fit whose simulations a host runs refuses it.
 - **The forward sensitivities** (`"sensitivities"`) are one simulation per condition, which
   integrates `dy/dp` along with `y` ([forward
   sensitivities](simulating.md#forward-sensitivities)) and gives the derivative of a residual
   instead of a difference of two of them, accurate to about 1e-8. A condition whose
-  sensitivities the engine refuses (events, a discontinuity of the math, an algebraic rule, a
-  delay, the iterative linear solver)
+  sensitivities the engine refuses (an algebraic rule, a delay, the iterative linear solver)
   is refused with the condition and the reason, because a jacobian of two accuracies is worse
   than either of them.
 

@@ -505,6 +505,13 @@ unsafe extern "C" {
         tret: *mut sunrealtype,
         ySout: *mut N_Vector,
     ) -> c_int;
+    /// The `k`th derivative of the sensitivities at `t` within the last step.
+    pub fn CVodeGetSensDky(
+        cvode_mem: *mut c_void,
+        t: sunrealtype,
+        k: c_int,
+        dkyS: *mut N_Vector,
+    ) -> c_int;
     pub fn CVodeGetSens1(
         cvode_mem: *mut c_void,
         tret: *mut sunrealtype,

@@ -153,6 +153,7 @@ unsafe fn jacobian<'a>(
             pattern,
             &mut p.jac_values,
             &mut p.counts,
+            None,
         );
         p.difference = Some(dq);
     }

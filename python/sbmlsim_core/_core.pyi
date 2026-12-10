@@ -744,7 +744,7 @@ class PetabProblem:
         `jacobian` is where its jacobian comes from (since 0.77.0): `auto`, what is fastest,
         `sensitivities`, the forward sensitivities, `difference_quotient`, the forward
         differences, or `central_differences`, the central differences, for a model whose
-        experiments carry no sensitivities (events, discontinuities).
+        experiments carry no sensitivities (algebraic rules, delays).
         """
 
     def fit(
