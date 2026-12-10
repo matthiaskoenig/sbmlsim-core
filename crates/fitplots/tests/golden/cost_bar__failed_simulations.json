@@ -169,10 +169,10 @@
         {
           "axis": "y",
           "height": [
-            13.0,
-            14.0,
-            14.0,
-            0.0
+            16.0,
+            16.0,
+            16.0,
+            1.0
           ],
           "horizontal": true,
           "id": "count",
@@ -203,7 +203,7 @@
         "grid": true,
         "label": "Measurements",
         "label_visible": true,
-        "max": 15.400000000000002,
+        "max": 17.6,
         "min": 0.0,
         "reverse": false,
         "scale": "linear",

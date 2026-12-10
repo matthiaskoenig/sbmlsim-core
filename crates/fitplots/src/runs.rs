@@ -150,9 +150,9 @@ pub fn waterfall(fit: &Fit) -> Built {
 }
 
 /// The cost of every iteration of every start on a logarithmic axis, the final cost of every
-/// start a black point (`plot_traces` of the fit report). A start without a trace is left out;
-/// a cost which is not positive is a gap on the logarithmic axis, which stays linear when no
-/// cost is positive.
+/// start a black point (`plot_traces` of the fit report). A start without a trace is left out,
+/// a cost which is not finite is a gap, and the axis is linear when a finite cost is not
+/// positive or no cost is.
 pub fn traces(fit: &Fit) -> Built {
     let traces: Vec<(usize, Vec<f64>)> = fit
         .runs
@@ -180,13 +180,7 @@ pub fn traces(fit: &Fit) -> Built {
     for (k, trace) in &traces {
         let shown: Vec<f64> = trace
             .iter()
-            .map(|c| {
-                if log && (c.is_nan() || *c <= 0.0) {
-                    f64::NAN
-                } else {
-                    *c
-                }
-            })
+            .map(|c| if c.is_finite() { *c } else { f64::NAN })
             .collect();
         let iterations: Vec<f64> = (0..shown.len()).map(|i| i as f64).collect();
         let color = category_color(*k, total);

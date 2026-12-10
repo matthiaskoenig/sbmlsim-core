@@ -9,7 +9,7 @@ use crate::build::{
     BLACK, curve, edged_marker_style, extent, labelled, line_style, padded, title_of,
 };
 use crate::input::{Evaluation, Group};
-use crate::points::Points;
+use crate::points::{NO_EXPERIMENT, Points};
 use crate::runs::empty;
 
 /// The observables over time: the measurements of every experiment as squares with the sigma of
@@ -20,6 +20,17 @@ use crate::runs::empty;
 /// the axis of time and is left out.
 pub fn observables(e: &Evaluation) -> Built {
     let points = Points::of(e)?;
+    for c in e.curves.iter().flatten() {
+        if c.time.len() != c.values.len() {
+            return Err(format!(
+                "the curve of {} in {} has {} times and {} values",
+                c.observable,
+                curve_experiment(c),
+                c.time.len(),
+                c.values.len()
+            ));
+        }
+    }
     let title = title_of(&e.title, "Observables");
     let shown = |v: f64| {
         if e.log && (v.is_nan() || v <= 0.0) {
@@ -66,10 +77,11 @@ pub fn observables(e: &Evaluation) -> Built {
                     Group::Observable => (&points.groups[k], name),
                     Group::Experiment => (name, &points.groups[k]),
                 };
-                let given = e.curves.iter().flatten().find(|c| {
-                    &c.observable == observable
-                        && c.experiment.as_deref().unwrap_or("(no experiment)") == experiment
-                });
+                let given = e
+                    .curves
+                    .iter()
+                    .flatten()
+                    .find(|c| &c.observable == observable && curve_experiment(c) == experiment);
                 values.extend(
                     of.iter()
                         .flat_map(|q| [shown(q.measured), shown(q.simulated)]),
@@ -176,4 +188,13 @@ pub fn observables(e: &Evaluation) -> Built {
         ("Time", "Value"),
     );
     Ok(f)
+}
+
+/// The experiment of a curve as the points name it: none (absent or empty) is
+/// [`NO_EXPERIMENT`], as for a measurement.
+fn curve_experiment(c: &crate::input::Curve) -> &str {
+    c.experiment
+        .as_deref()
+        .filter(|x| !x.is_empty())
+        .unwrap_or(NO_EXPERIMENT)
 }

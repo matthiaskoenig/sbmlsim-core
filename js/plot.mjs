@@ -204,15 +204,16 @@ export function columnValues(column) {
 
 /** The text of a spec: its JSON, or the string it is. */
 function textOf(spec) {
-  const text = typeof spec === "string" ? spec : JSON.stringify(spec, plainValue);
+  const text = typeof spec === "string" ? spec : JSON.stringify(spec);
   if (typeof text !== "string") throw new TypeError("the spec is not JSON");
   return text;
 }
 
 /**
- * A value as JSON holds it: a typed array as an array, a number which is not finite as what the
- * module reads (`NaN` as `null`, the infinities as the strings `"Infinity"` and `"-Infinity"`),
- * where `JSON.stringify` would write `null` for both and an object for a typed array.
+ * A value of the input of a fit plot as JSON holds it: a typed array as an array, a number which
+ * is not finite as what `sbmlsim-fitplots` reads (`NaN` as `null`, the infinities as the strings
+ * `"Infinity"` and `"-Infinity"`), where `JSON.stringify` would write `null` for both and an
+ * object for a typed array. A spec keeps `null` for both: the renderer reads no strings there.
  */
 function plainValue(_key, value) {
   if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return Array.from(value, plainNumber);
@@ -424,7 +425,7 @@ export class Plot {
    *   refused
    */
   fitPlot(name, input) {
-    const request = { plot: name, input };
+    const request = JSON.stringify({ plot: name, input }, plainValue);
     return JSON.parse(this.#call(request, (p, n, out) => this.#exports.fitplot(p, n, out)));
   }
 

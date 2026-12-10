@@ -45,6 +45,13 @@ fn x_limits(p: &Profile, log: bool) -> (f64, f64) {
         least
     };
     let hi = if p.upper.is_finite() { p.upper } else { most };
+    // bounds which hold no range on the axis (equal, crossed, not positive on a log axis) give
+    // way to the values
+    let (lo, hi) = if lo < hi && (!log || lo > 0.0) {
+        (lo, hi)
+    } else {
+        (least, most)
+    };
     if !(lo.is_finite() && hi.is_finite()) {
         return if log { (0.1, 10.0) } else { (-1.0, 1.0) };
     }

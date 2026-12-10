@@ -193,7 +193,11 @@ pub fn cost_bar(e: &Evaluation) -> Built {
             }
         })
         .collect();
-    let counts: Vec<f64> = by_group.iter().map(|r| r.len() as f64).collect();
+    // every measurement of a group, a failed simulation included
+    let mut counts = vec![0.0; n];
+    for p in &points.points {
+        counts[p.group] += 1.0;
+    }
     let total: f64 = costs.iter().filter(|c| c.is_finite()).sum();
     let finite: Vec<f64> = costs.iter().copied().filter(|c| c.is_finite()).collect();
     // a bar on a logarithmic axis has no length to read, so the axis is logarithmic only where

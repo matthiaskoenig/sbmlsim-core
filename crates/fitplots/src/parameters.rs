@@ -32,6 +32,8 @@ struct Position {
     log: bool,
     low: f64,
     high: f64,
+    /// Whether the lower and the upper bound are finite on the scale, a side a value can be at.
+    bounded: (bool, bool),
 }
 
 impl Position {
@@ -52,7 +54,12 @@ impl Position {
         } else {
             shown.iter().copied().fold(f64::NEG_INFINITY, f64::max)
         };
-        Position { log, low, high }
+        Position {
+            log,
+            low,
+            high,
+            bounded: (t(lower).is_finite(), t(upper).is_finite()),
+        }
     }
 
     fn of(&self, v: f64) -> f64 {
@@ -115,7 +122,10 @@ pub fn parameters(p: &Parameters) -> Built {
             start_x.push(position.of(x[k]));
             start_y.push(k as f64);
         }
-        if at.is_finite() && (at <= AT_BOUND || at >= 1.0 - AT_BOUND) {
+        let (bounded_low, bounded_high) = position.bounded;
+        if at.is_finite()
+            && ((bounded_low && at <= AT_BOUND) || (bounded_high && at >= 1.0 - AT_BOUND))
+        {
             bound_x.push(at);
             bound_y.push(k as f64);
         }

@@ -45,7 +45,7 @@ pub struct Points {
 }
 
 /// The name of a missing experiment.
-const NO_EXPERIMENT: &str = "(no experiment)";
+pub(crate) const NO_EXPERIMENT: &str = "(no experiment)";
 
 /// The index of a name in names, appended when new.
 fn index_of(names: &mut Vec<String>, name: &str) -> usize {

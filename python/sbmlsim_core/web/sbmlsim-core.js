@@ -3797,7 +3797,7 @@ var sbmlsimCore = (() => {
     return values;
   }
   function textOf(spec) {
-    const text2 = typeof spec === "string" ? spec : JSON.stringify(spec, plainValue);
+    const text2 = typeof spec === "string" ? spec : JSON.stringify(spec);
     if (typeof text2 !== "string") throw new TypeError("the spec is not JSON");
     return text2;
   }
@@ -3991,7 +3991,7 @@ var sbmlsimCore = (() => {
      *   refused
      */
     fitPlot(name, input) {
-      const request = { plot: name, input };
+      const request = JSON.stringify({ plot: name, input }, plainValue);
       return JSON.parse(this.#call(request, (p, n, out) => this.#exports.fitplot(p, n, out)));
     }
     /**

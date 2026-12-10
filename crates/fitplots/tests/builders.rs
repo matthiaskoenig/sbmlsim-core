@@ -574,3 +574,135 @@ fn an_empty_panel_has_no_ticks_and_no_grid() {
         }
     }
 }
+
+#[test]
+fn r_squared_is_the_coefficient_of_determination_of_the_prediction() {
+    // a prediction ten times the measurements correlates perfectly and determines nothing
+    let e = json!({
+        "measurements": [
+            {"observableId": "a", "time": 0, "measurement": 1.0},
+            {"observableId": "a", "time": 1, "measurement": 2.0},
+            {"observableId": "a", "time": 2, "measurement": 4.0},
+        ],
+        "simulated": [10.0, 20.0, 40.0],
+    });
+    let s = spec("goodness_of_fit", e);
+    let text = texts(&s, 0)
+        .into_iter()
+        .find(|t| t.starts_with("n = "))
+        .unwrap();
+    // 1 - SSE / SST = 1 - (81 + 324 + 1296) / (14 / 3 * 2) = -363.5
+    assert_eq!(text, "n = 3\nR² = -363.50");
+}
+
+#[test]
+fn a_panel_of_another_kind_shows_its_own_axis_labels() {
+    // `a` is positive and drawn as a log ratio, `b` has a zero and is drawn as a difference
+    let e = json!({
+        "measurements": [
+            {"observableId": "a", "time": 0, "measurement": 1.0},
+            {"observableId": "a", "time": 1, "measurement": 2.0},
+            {"observableId": "b", "time": 0, "measurement": 0.0},
+            {"observableId": "b", "time": 1, "measurement": 2.0},
+        ],
+        "simulated": [1.1, 1.9, 0.1, 2.2],
+    });
+    let s = spec("bland_altman", e);
+    let (a, b) = (&s["plots"][0], &s["plots"][1]);
+    assert_ne!(a["y"]["label"], b["y"]["label"]);
+    assert_ne!(b["y"]["label_visible"], false, "{}", b["y"]);
+    assert_ne!(b["x"]["label_visible"], false, "{}", b["x"]);
+    // panels of one kind share them: the second column hides its y label
+    let s = spec("bland_altman", evaluation());
+    assert_eq!(s["plots"][1]["y"]["label_visible"], false);
+}
+
+#[test]
+fn a_curve_whose_times_and_values_differ_in_length_is_refused_by_name() {
+    let mut e = evaluation();
+    e["curves"] = json!([{"observable": "A", "experiment": "e1", "time": [0, 1], "values": [1]}]);
+    let error = sbmlsim_fitplots::build("observables", &e.to_string()).unwrap_err();
+    assert!(
+        matches!(error, sbmlsim_fitplots::FitPlotError::Inconsistent { .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("A in e1"), "{error}");
+}
+
+#[test]
+fn a_curve_of_no_experiment_is_the_one_of_measurements_of_no_experiment() {
+    let e = json!({
+        "measurements": [
+            {"observableId": "a", "experimentId": "", "time": 0, "measurement": 1.0},
+            {"observableId": "a", "experimentId": "", "time": 1, "measurement": 2.0},
+        ],
+        "simulated": [1.1, 1.9],
+        "curves": [{"observable": "a", "experiment": "", "time": [0, 0.5, 1], "values": [1, 1.5, 2]}],
+    });
+    let s = spec("observables", e);
+    let fit = of_group(&s, 0, "fit_0_0");
+    assert_eq!(fit[0]["x"].as_array().unwrap().len(), 3, "{}", fit[0]);
+}
+
+#[test]
+fn a_profile_between_equal_bounds_spans_its_values() {
+    let input = json!({"threshold": 12.0, "profiles": [{
+        "parameter": "k", "values": [0.5, 1.0, 2.0], "objectives": [13.0, 10.0, 13.0],
+        "scale": "log10", "lower": 0.0, "upper": 0.0,
+    }]});
+    let s = spec("profiles", input);
+    let x = &s["plots"][0]["x"];
+    assert!(
+        x["min"].as_f64().unwrap() <= 0.5 && x["max"].as_f64().unwrap() >= 2.0,
+        "{x}"
+    );
+}
+
+#[test]
+fn bland_altman_of_tiny_values_draws_their_ratios() {
+    let e = json!({
+        "measurements": [
+            {"observableId": "a", "time": 0, "measurement": 1e-200},
+            {"observableId": "a", "time": 1, "measurement": 2e-200},
+        ],
+        "simulated": [1.1e-200, 1.8e-200],
+    });
+    let s = spec("bland_altman", e);
+    let text = texts(&s, 0)
+        .into_iter()
+        .find(|t| t.starts_with("bias"))
+        .unwrap();
+    assert!(!text.contains("NaN"), "{text}");
+    assert!(s["plots"][0]["x"]["min"].as_f64().unwrap() > 0.0);
+}
+
+#[test]
+fn cost_bar_counts_every_measurement_of_a_group() {
+    let mut e = evaluation();
+    e["simulated"][1] = Value::Null;
+    let s = spec("cost_bar", e);
+    let counts = &of_group(&s, 1, "count")[0]["height"];
+    assert_eq!(counts, &json!([3.0, 3.0]));
+}
+
+#[test]
+fn a_best_fit_is_at_a_bound_only_on_a_finite_side() {
+    let input = json!({
+        "parameters": ["k"], "lower": [0.0], "upper": ["Infinity"],
+        "x": [5.0], "nominal": [1.0], "scales": ["lin"],
+    });
+    let s = spec("parameters", input);
+    assert!(of_group(&s, 0, "at_bound").is_empty(), "{}", s["plots"][0]);
+}
+
+#[test]
+fn the_axis_of_sensitivity_holds_every_error_bar() {
+    let input = json!({"parameters": ["a", "b"], "outputs": [{
+        "name": "y", "S1": [-0.1, 0.2], "ST": [0.5, 0.9], "ST_conf": [0.05, 0.4],
+        "S1_conf": [0.2, 0.0],
+    }]});
+    let s = spec("sensitivity", input);
+    let x = &s["plots"][0]["x"];
+    assert!(x["min"].as_f64().unwrap() <= -0.3, "{x}");
+    assert!(x["max"].as_f64().unwrap() >= 1.3, "{x}");
+}

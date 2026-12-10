@@ -91,3 +91,25 @@ test("a request which is wrong is refused with what is wrong", async () => {
   // a refused request leaves the instance usable
   assert.ok(plot.render(waterfall({ runs: [{ objective: 1 }] })).startsWith("<svg"));
 });
+
+test("a spec with an infinite value still draws it as a gap", async () => {
+  const plot = await loadPlot(wasm());
+  const spec = {
+    contract: "figure/1",
+    width: 300,
+    height: 200,
+    grid: { rows: 1, columns: 1 },
+    plots: [
+      {
+        id: "p",
+        row: 0,
+        column: 0,
+        x: { label: "t" },
+        y: { label: "c" },
+        elements: [{ id: "c", kind: "curve", x: [0, 1, 2], y: [1, Infinity, 4] }],
+      },
+    ],
+  };
+  assert.ok(plot.render(spec).startsWith("<svg"));
+  assert.equal(plot.geometry(spec).plots.length, 1);
+});

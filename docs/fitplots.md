@@ -27,7 +27,8 @@ const plot = await loadPlot(new URL("./plot.wasm", import.meta.url));
 const { waterfall, goodnessOfFit } = createFitPlots({ plot });
 const fit = await problem.fit({ starts: 20 });
 container.innerHTML = plot.render(waterfall({ runs: fit.runs }));
-const best = problem.evaluate(fit.x);
+const best = await problem.evaluate(fit.x);
+// measurements: the rows of measurements.tsv of the problem, as objects with its column names
 const svg = plot.render(goodnessOfFit({ measurements, simulated: best.simulated, sigma: best.sigma }));
 ```
 
@@ -41,7 +42,7 @@ A refused input raises `ValueError` in python and `PlotError` in JavaScript, wit
 |---|---|---|---|---|
 | `waterfall` | `waterfall` | `waterfall` | fit | the final objectives of the starts, sorted, converged, stopped and failed starts marked |
 | `traces` | `traces` | `traces` | fit | the cost per iteration of every start, on a log axis when every cost is positive |
-| `goodness_of_fit` | `goodness_of_fit` | `goodnessOfFit` | evaluation | prediction against measurement per panel, the identity line and the two-fold lines, n and R² |
+| `goodness_of_fit` | `goodness_of_fit` | `goodnessOfFit` | evaluation | prediction against measurement per panel, the identity line and the two-fold lines, n and R² (the coefficient of determination, `1 - SSE/SST`) |
 | `bland_altman` | `bland_altman` | `blandAltman` | evaluation | log ratio against geometric mean (difference against mean for values which are not positive), bias and limits of agreement |
 | `residual_boxplot` | `residual_boxplot` | `residualBoxplot` | evaluation | the residuals (weighted by sigma when given) as a box per group with every point |
 | `cost_bar` | `cost_bar` | `costBar` | evaluation | the cost per group with its share of the total, and the number of measurements |
@@ -51,7 +52,7 @@ A refused input raises `ValueError` in python and `PlotError` in JavaScript, wit
 | `correlation` | `correlation` | `correlation` | correlation | the correlation matrix as a heat map |
 | `sensitivity` | `sensitivity` | `sensitivity` | sensitivity | the first order and total indices with their intervals, a panel per output |
 
-A panel without data says so (`no measurements`, `no trace of the iterations`) instead of showing empty axes. Every title is a default one which `title` replaces, an empty `title` for none.
+A panel without data says so (`no measurements`, `no trace of the iterations`) instead of showing empty axes. Every title is a default one which `title` replaces, an empty `title` for none; `sensitivity` has no default title.
 
 ## Inputs
 

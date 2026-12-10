@@ -63,23 +63,21 @@ fn fold(decades: f64) -> String {
     }
 }
 
-/// The squared correlation of two series, NaN for fewer than three points or no spread.
-fn r_squared(x: &[f64], y: &[f64]) -> f64 {
-    if x.len() < 3 {
+/// The coefficient of determination of a prediction, `1 - SSE / SST`, as `r_squared` of
+/// `sbmlsim-stats` and the report of sbmlsim: negative for a prediction worse than the mean of
+/// the measurements, NaN for fewer than two of them or measurements without spread.
+fn r_squared(measured: &[f64], predicted: &[f64]) -> f64 {
+    if measured.len() < 2 {
         return f64::NAN;
     }
-    let (mx, my) = (mean(x), mean(y));
-    let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
-    for (a, b) in x.iter().zip(y) {
-        sxy += (a - mx) * (b - my);
-        sxx += (a - mx) * (a - mx);
-        syy += (b - my) * (b - my);
-    }
-    if sxx > 0.0 && syy > 0.0 {
-        sxy * sxy / (sxx * syy)
-    } else {
-        f64::NAN
-    }
+    let m = mean(measured);
+    let sst: f64 = measured.iter().map(|y| (y - m) * (y - m)).sum();
+    let sse: f64 = measured
+        .iter()
+        .zip(predicted)
+        .map(|(y, f)| (y - f) * (y - f))
+        .sum();
+    if sst > 0.0 { 1.0 - sse / sst } else { f64::NAN }
 }
 
 /// The figure of the panels of an evaluation, its legend of the colours and of the given lines
@@ -120,6 +118,7 @@ pub(crate) fn panels(
         p.title = Some(name.clone());
         f.plots.push(panel(k, p));
     }
+    show_labels_of_other_kinds(&mut f.plots, columns as usize);
     let colors: Vec<String> = (0..points.colors.len())
         .map(|k| points.color_group(k))
         .collect();
@@ -134,6 +133,24 @@ pub(crate) fn panels(
         )]);
     }
     f
+}
+
+/// Shows the label of an axis of a panel which differs from the label shown for its row (the y
+/// label of the first panel of the row) or its column (the x label of the last panel of the
+/// column): a panel of another kind, e.g. a difference among log ratios in Bland-Altman, says
+/// what it shows.
+fn show_labels_of_other_kinds(plots: &mut [sbmlsim_plot::Plot], columns: usize) {
+    let n = plots.len();
+    for k in 0..n {
+        let first_of_row = k - k % columns;
+        let last_of_column = (k % columns..n).step_by(columns).next_back().unwrap_or(k);
+        if plots[k].y.label != plots[first_of_row].y.label {
+            plots[k].y.label_visible = true;
+        }
+        if plots[k].x.label != plots[last_of_column].x.label {
+            plots[k].x.label_visible = true;
+        }
+    }
 }
 
 /// The points of a panel, a curve of markers per colour, labelled by the name of the colour.
@@ -214,10 +231,10 @@ pub fn goodness_of_fit(e: &Evaluation) -> Built {
             if xy.is_empty() {
                 empty(&mut p, &format!("note_{k}"), "no finite values");
             } else {
-                let scaled = |v: f64| if log { libm::log10(v) } else { v };
-                let mx: Vec<f64> = xy.iter().map(|(m, _, _)| scaled(*m)).collect();
-                let sy: Vec<f64> = xy.iter().map(|(_, s, _)| scaled(*s)).collect();
-                let r2 = r_squared(&mx, &sy);
+                // on the values, not their logarithms, as the report of sbmlsim
+                let measured: Vec<f64> = xy.iter().map(|(m, _, _)| *m).collect();
+                let predicted: Vec<f64> = xy.iter().map(|(_, s, _)| *s).collect();
+                let r2 = r_squared(&measured, &predicted);
                 let mut text = format!("n = {}", xy.len());
                 if r2.is_finite() {
                     text.push_str(&format!("\nR² = {r2:.2}"));
@@ -256,7 +273,7 @@ pub fn bland_altman(e: &Evaluation) -> Built {
                 .iter()
                 .map(|(m, s, c)| {
                     if log {
-                        ((m * s).sqrt(), libm::log10(s / m), *c)
+                        (m.sqrt() * s.sqrt(), libm::log10(*s) - libm::log10(*m), *c)
                     } else {
                         ((m + s) / 2.0, s - m, *c)
                     }

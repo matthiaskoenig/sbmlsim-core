@@ -74,22 +74,23 @@ pub fn sensitivity(s: &Sensitivity) -> Built {
         y.ticks_visible = k % columns as usize == 0;
         let mut x = crate::build::axis(Some(label));
         x.grid = true;
-        let heights: Vec<f64> = o
-            .first
-            .iter()
-            .chain(&o.total)
-            .zip(
-                o.first_conf
-                    .iter()
-                    .flatten()
-                    .chain(o.total_conf.iter().flatten())
-                    .chain(std::iter::repeat(&0.0)),
-            )
-            .map(|(v, c)| v + if c.is_finite() { *c } else { 0.0 })
-            .filter(|v| v.is_finite())
-            .collect();
-        let top = heights.iter().copied().fold(0.0, f64::max);
-        x.min = Some(heights.iter().copied().fold(0.0, f64::min).min(0.0));
+        // the ends of the bars and of their error bars, each series with its own intervals
+        let mut ends: Vec<f64> = Vec::new();
+        for (values, conf) in [(&o.first, &o.first_conf), (&o.total, &o.total_conf)] {
+            for (i, v) in values.iter().enumerate() {
+                let c = conf
+                    .as_ref()
+                    .and_then(|c| c.get(i))
+                    .copied()
+                    .filter(|c| c.is_finite())
+                    .unwrap_or(0.0);
+                ends.extend([v - c, v + c]);
+            }
+        }
+        ends.retain(|v| v.is_finite());
+        let top = ends.iter().copied().fold(0.0, f64::max);
+        let bottom = ends.iter().copied().fold(0.0, f64::min);
+        x.min = Some(if bottom < 0.0 { bottom * 1.05 } else { 0.0 });
         x.max = Some(if top <= 1.0 { 1.0 } else { top * 1.05 });
         let mut p = plot(
             &format!("sensitivity_{k}"),

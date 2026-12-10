@@ -18,9 +18,9 @@ FIT_CONTRACT: str
 FIT_CONVERGED: list[str]
 """The statuses of a run of a fit which converged, scipy's `success`."""
 FIT_FAILED_RUN: str
+"""The status of a run of a fit which failed with an error of its own, its `message` the error."""
 FIT_PLOTS: list[str]
 """The plots of a fit of `fitplot`, `waterfall`, `traces`, `goodness_of_fit`, ..."""
-"""The status of a run of a fit which failed with an error of its own, its `message` the error."""
 MODEL_CONTRACT: str
 PLAN_CONTRACT: str
 FITPROBLEM_CONTRACT: str
