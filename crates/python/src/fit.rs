@@ -222,6 +222,44 @@ impl FitProblem {
         Ok(out)
     }
 
+    /// The residuals at many points of the search space as **one** batch of the engine: the
+    /// simulations of every point next to each other on the threads of the problem, the GIL
+    /// released, which is how a sampler evaluates the proposals of its walkers or chains. A
+    /// dict of the `residuals`, `(points, n_residuals)`, and whether the integration of a
+    /// condition of a point `failed`, `(points,)`; the residuals of a point are the ones of
+    /// `evaluate` whatever the other points and the threads are.
+    fn evaluate_many<'py>(
+        &self,
+        py: Python<'py>,
+        points: Vec<Vec<f64>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let points = points
+            .into_iter()
+            .map(|x| self.point(x))
+            .collect::<PyResult<Vec<_>>>()?;
+        let n = points.len();
+        let evaluated = py
+            .detach(|| self.problem.residuals_failed(&points))
+            .map_err(fit_error)?;
+        let mut residuals = Vec::with_capacity(n * self.problem.n_residuals());
+        let mut failed = Vec::with_capacity(n);
+        for (values, flag) in evaluated {
+            residuals.extend(values);
+            failed.push(flag);
+        }
+        let shape = (n, self.problem.n_residuals());
+        let residuals =
+            numpy::ndarray::Array2::from_shape_vec(shape, residuals).map_err(|error| {
+                PyValueError::new_err(format!(
+                    "the residuals of the points have no shape: {error}"
+                ))
+            })?;
+        let out = PyDict::new(py);
+        out.set_item("residuals", PyArray2::from_owned_array(py, residuals))?;
+        out.set_item("failed", PyArray1::from_vec(py, failed))?;
+        Ok(out)
+    }
+
     /// The jacobian an optimizer of the problem steps with at a point, `(n_residuals,
     /// parameters)`: the jacobian of the problem, and the difference quotients of the residuals
     /// of a problem which refuses it (`refused_jacobian`).
