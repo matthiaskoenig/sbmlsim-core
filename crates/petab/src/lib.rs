@@ -28,6 +28,7 @@
 //! The semantics are the ones of the specification of PEtab v2; [`Plan`] says how each of them
 //! maps onto a request of the engine, and `docs/petab.md` what is supported.
 
+pub mod analyses;
 pub mod likelihood;
 pub mod math;
 mod plan;

@@ -2865,6 +2865,8 @@ dependencies = [
  "sbmlsim-host",
  "sbmlsim-ir",
  "sbmlsim-sbml",
+ "sbmlsim-sensitivity",
+ "sbmlsim-stats",
  "serde",
  "serde_json",
  "serde_norway",

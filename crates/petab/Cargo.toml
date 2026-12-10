@@ -37,6 +37,10 @@ rayon = { version = "1.10", optional = true }
 # the definition of the fit of a plan, whose optimizers a host drives ask/tell without the
 # feature `native`
 sbmlsim-fit = { path = "../fit", default-features = false }
+# the statistics of the Fisher information of the analyses
+sbmlsim-stats = { path = "../stats" }
+# the designs and estimators of the global sensitivity of the analyses
+sbmlsim-sensitivity = { path = "../sensitivity" }
 sbmlsim-host = { path = "../host", default-features = false, features = ["native"], optional = true }
 
 [dev-dependencies]
