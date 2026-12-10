@@ -2641,6 +2641,7 @@ dependencies = [
  "sbmlsim-engine",
  "sbmlsim-host",
  "sbmlsim-ir",
+ "sbmlsim-mathlib",
  "sbmlsim-sbml",
  "serde_json",
  "sha2",
@@ -2970,6 +2971,7 @@ name = "sbmlsim-sensitivity"
 version = "0.77.0"
 dependencies = [
  "libm",
+ "sbmlsim-mathlib",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -2979,6 +2981,7 @@ name = "sbmlsim-stats"
 version = "0.77.0"
 dependencies = [
  "libm",
+ "sbmlsim-mathlib",
  "sbmlsim-sensitivity",
  "serde_json",
  "thiserror 2.0.21",

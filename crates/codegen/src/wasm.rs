@@ -58,6 +58,10 @@ pub(crate) enum MathFn {
     Tanh,
     Factorial,
     Fmod,
+    NormalPpf,
+    NormalCdf,
+    Log1p,
+    Expm1,
 }
 
 impl MathFn {
@@ -78,6 +82,10 @@ impl MathFn {
             MathFn::Tanh => "math_tanh",
             MathFn::Factorial => "math_factorial",
             MathFn::Fmod => "math_fmod",
+            MathFn::NormalPpf => "math_normal_ppf",
+            MathFn::NormalCdf => "math_normal_cdf",
+            MathFn::Log1p => "math_log1p",
+            MathFn::Expm1 => "math_expm1",
         }
     }
 
@@ -1117,9 +1125,17 @@ impl Body<'_> {
             | Op::Tanh
             | Op::Arcsin
             | Op::Arccos
-            | Op::Arctan => {
+            | Op::Arctan
+            | Op::NormalPpf
+            | Op::NormalCdf
+            | Op::Log1p
+            | Op::Expm1 => {
                 let f = match op {
                     Op::Exp => MathFn::Exp,
+                    Op::NormalPpf => MathFn::NormalPpf,
+                    Op::NormalCdf => MathFn::NormalCdf,
+                    Op::Log1p => MathFn::Log1p,
+                    Op::Expm1 => MathFn::Expm1,
                     Op::Ln => MathFn::Log,
                     Op::Factorial => MathFn::Factorial,
                     Op::Sin => MathFn::Sin,

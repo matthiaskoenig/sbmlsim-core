@@ -108,6 +108,14 @@ pub enum Op {
     Min,
     Rem,
     Quotient,
+    /// Internal: the quantile of the standard normal distribution (of the draws of distrib).
+    NormalPpf,
+    /// Internal: the distribution function of the standard normal distribution.
+    NormalCdf,
+    /// Internal: `ln(1 + x)`.
+    Log1p,
+    /// Internal: `e^x - 1`.
+    Expm1,
 }
 
 /// An expression.

@@ -3,6 +3,7 @@
 //! Every `model.wasm` imports these functions under the module name `math`, so a result is bitwise identical on every wasm host. The functions are `exp`, `log` and `pow` of ARM optimized-routines (the ones of glibc and musl, ported without fused multiply add in [`arm`]) and the others of the `libm` crate, never the builtin math of a host or of the compiler (no fast math); the compiler folds constants with the same Rust functions ([`f`]), so native and wasm results are the same bits. The crate does no file system or OS access and `mathlib.wasm` imports nothing.
 
 pub mod arm;
+mod normal;
 
 /// The math functions as plain Rust functions, for native use.
 pub mod f {
@@ -86,6 +87,31 @@ pub mod f {
     pub fn math_fmod(x: f64, y: f64) -> f64 {
         libm::fmod(x, y)
     }
+    /// `ln(1 + x)`, exact for a small `x`.
+    pub fn math_log1p(x: f64) -> f64 {
+        libm::log1p(x)
+    }
+    /// `e^x - 1`, exact for a small `x`.
+    pub fn math_expm1(x: f64) -> f64 {
+        libm::expm1(x)
+    }
+    /// The distribution function of the standard normal distribution, `erf` around zero and
+    /// `erfc` in the tails (the scheme of `ndtr` of scipy), so a tail keeps its relative
+    /// precision.
+    pub fn math_normal_cdf(x: f64) -> f64 {
+        crate::normal::cdf(x)
+    }
+    /// The quantile of the standard normal distribution, the algorithm AS 241 of Wichura: minus
+    /// and plus infinity at zero and one, not a number outside of `[0, 1]`.
+    pub fn math_normal_ppf(p: f64) -> f64 {
+        if p == 0.0 {
+            f64::NEG_INFINITY
+        } else if p == 1.0 {
+            f64::INFINITY
+        } else {
+            crate::normal::quantile(p)
+        }
+    }
     /// `x!` as libroadrunner computes it (`rr_factoriald`): `1` for `x <= 0`, else `x * factorial(x - 1)`.
     ///
     /// The recursion is evaluated innermost first, so the order of the multiplications, and with it every bit, is the one of roadrunner; a non-integer `x` is a product over `x, x - 1, ...` while the term is positive, e.g. `2.5! = 2.5 * 1.5 * 0.5`. Guards where the recursion of roadrunner does not end: `x >= 171` is infinity (the product overflows, and for `x >= 2^53` the recursion would never end since `x - 1 == x`), and infinity gives `1` as roadrunner answers it. NaN gives NaN (roadrunner crashes).
@@ -131,4 +157,5 @@ exports! {
     math_sin(x); math_cos(x); math_tan(x); math_asin(x); math_acos(x); math_atan(x);
     math_sinh(x); math_cosh(x); math_tanh(x); math_asinh(x); math_acosh(x); math_atanh(x);
     math_floor(x); math_ceil(x); math_factorial(x); math_fmod(x, y);
+    math_normal_ppf(x); math_normal_cdf(x); math_log1p(x); math_expm1(x);
 }

@@ -614,6 +614,14 @@ fn times(a: Expr, b: Expr) -> Expr {
     }
 }
 
+/// The density of the standard normal distribution at `x`, `exp(-x^2 / 2) / sqrt(2 pi)`.
+fn normal_density(x: &Expr) -> Expr {
+    times(
+        num(0.398_942_280_401_432_7),
+        call(Op::Exp, &times(num(-0.5), square(x))),
+    )
+}
+
 /// `a * a`.
 fn square(a: &Expr) -> Expr {
     Expr::apply(Op::Times, vec![a.clone(), a.clone()])
@@ -871,6 +879,11 @@ fn apply(
                 (Some(da), Some(db)) => Some(minus(da, second(db))),
             }
         }
+        Op::Log1p => chain(&|u, du| div(du, plus(num(1.0), u.clone())))?,
+        Op::Expm1 => chain(&|u, du| times(call(Op::Exp, u), du))?,
+        // the density of the standard normal distribution, and its inverse for the quantile
+        Op::NormalCdf => chain(&|u, du| times(normal_density(u), du))?,
+        Op::NormalPpf => chain(&|_, du| div(du, normal_density(e)))?,
         Op::Factorial => match d(&args[0])? {
             None => None,
             Some(_) => return Err(Op::Factorial.into()),

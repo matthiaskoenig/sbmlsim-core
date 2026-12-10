@@ -259,6 +259,21 @@ fn literals_fold_into_the_doubles_of_the_code() {
             "{e:?}: {v:?} != {expected:?}"
         );
     }
+    // the operators of the draws of distrib fold with the functions of mathlib
+    use sbmlsim_mathlib::f;
+    type Unary = (Op, f64, fn(f64) -> f64);
+    let unary: [Unary; 4] = [
+        (Op::NormalPpf, 0.975, f::math_normal_ppf),
+        (Op::NormalCdf, -8.0, f::math_normal_cdf),
+        (Op::Log1p, 1e-10, f::math_log1p),
+        (Op::Expm1, 1e-10, f::math_expm1),
+    ];
+    for (op, x, function) in unary {
+        let Expr::Number(v) = fold(&ap(op, vec![n(x)])) else {
+            panic!("{op:?} of a number folds to a number")
+        };
+        assert_eq!(v.to_bits(), function(x).to_bits(), "{op:?}");
+    }
     // relations and boolean operators of literals are booleans
     assert_eq!(
         fold(&ap(Op::Lt, vec![n(f64::NAN), n(1.0)])),

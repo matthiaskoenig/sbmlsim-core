@@ -61,6 +61,10 @@ fn math1(name: &str) -> Option<fn(f64) -> f64> {
         "math_floor" => f::math_floor,
         "math_ceil" => f::math_ceil,
         "math_factorial" => f::math_factorial,
+        "math_normal_ppf" => f::math_normal_ppf,
+        "math_normal_cdf" => f::math_normal_cdf,
+        "math_log1p" => f::math_log1p,
+        "math_expm1" => f::math_expm1,
         _ => return None,
     })
 }
@@ -1434,5 +1438,58 @@ fn kernel_arrays_above_2_gib() {
         );
         assert_eq!(layout.scratch + 8 * spp * n, 1 << 32);
         assert_eq!(kernel.advance_raw(advance), -1);
+    }
+}
+
+#[test]
+fn the_functions_of_the_draws_have_the_bits_of_mathlib() {
+    // the internal operators of the inverse distribution functions of the draws of distrib, in
+    // initial assignments of the batched kernel: the bits of mathlib natively
+    use sbmlsim_ir::{Expr, Op};
+    use sbmlsim_mathlib::f;
+    let sbml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="m">
+<listOfParameters>
+  <parameter id="k" value="0.3" constant="true"/>
+  <parameter id="a" constant="true"/><parameter id="b" constant="true"/>
+  <parameter id="c" constant="true"/><parameter id="d" constant="true"/>
+  <parameter id="x" value="1" constant="false"/>
+</listOfParameters>
+<listOfInitialAssignments>
+  <initialAssignment symbol="a"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>k</ci></math></initialAssignment>
+  <initialAssignment symbol="b"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>k</ci></math></initialAssignment>
+  <initialAssignment symbol="c"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>k</ci></math></initialAssignment>
+  <initialAssignment symbol="d"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci>k</ci></math></initialAssignment>
+</listOfInitialAssignments>
+<listOfRules><rateRule variable="x"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><minus/><ci>x</ci></apply></math></rateRule></listOfRules>
+</model></sbml>"#;
+    let mut m = model(sbml);
+    let k = m.symbol("k").unwrap();
+    let ops = [Op::NormalPpf, Op::NormalCdf, Op::Log1p, Op::Expm1];
+    for (target, op) in ["a", "b", "c", "d"].into_iter().zip(ops) {
+        let symbol = m.symbol(target).unwrap();
+        let assignment = m.initial.iter_mut().find(|a| a.target == symbol).unwrap();
+        assignment.expr = Expr::apply(op, vec![Expr::Symbol(k)]);
+    }
+    let natives: [fn(f64) -> f64; 4] = [
+        f::math_normal_ppf,
+        f::math_normal_cdf,
+        f::math_log1p,
+        f::math_expm1,
+    ];
+    let mut kernel = Kernel::of(&m);
+    let ids = kernel.description.parameter_ids.clone();
+    let at = |id: &str| ids.iter().position(|p| p == id).unwrap();
+    for x in [1e-300, 1e-10, 0.025, 0.3, 0.5, 0.975, 1.0 - 1e-10] {
+        let mut parameters = vec![f64::NAN; ids.len()];
+        parameters[at("k")] = x;
+        kernel.init(&mut parameters);
+        for (target, native) in ["a", "b", "c", "d"].into_iter().zip(natives) {
+            assert_eq!(
+                parameters[at(target)].to_bits(),
+                native(x).to_bits(),
+                "{target} of {x:e}"
+            );
+        }
     }
 }

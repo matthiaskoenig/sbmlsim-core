@@ -327,7 +327,7 @@ fn emitted_module_validates() {
 
 #[test]
 fn imports_only_memory_and_math() {
-    const MATHLIB: [&str; 21] = [
+    const MATHLIB: [&str; 25] = [
         "math_exp",
         "math_log",
         "math_log10",
@@ -349,6 +349,10 @@ fn imports_only_memory_and_math() {
         "math_ceil",
         "math_factorial",
         "math_fmod",
+        "math_normal_ppf",
+        "math_normal_cdf",
+        "math_log1p",
+        "math_expm1",
     ];
     let p = parse(&wasm_of(&small()));
     let (memory, functions): (Vec<_>, Vec<_>) = p
