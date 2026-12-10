@@ -241,6 +241,28 @@ test("a pool evaluates a problem with the bits of the loader", async () => {
   }
 });
 
+test("the starts of a fit on a pool share its queue instead of overflowing it", async () => {
+  // four starts of three parameters ask four simulations each at once, sixteen in all, which a
+  // pool of a queue of two takes in turns; on the loader they are the same fit
+  const runtime = await loaderRuntime();
+  const pool = await createPool({ ...runtime.modules, workers: 1, maxQueuedJobs: 2, createWorker: nodeWorker });
+  try {
+    const here = await openPetab({ compiler: await compiler(), runtime, files: files() });
+    const there = await openPetab({ compiler: await compiler(), pool, files: files() });
+    const options = { starts: 4, seed: 3, maxIterations: 5 };
+    const a = await here.fit(options);
+    const b = await there.fit(options);
+    assert.deepEqual(
+      b.runs.map(({ objective, error }) => [objective, error]),
+      a.runs.map(({ objective, error }) => [objective, error]),
+    );
+    here.close();
+    there.close();
+  } finally {
+    pool.close();
+  }
+});
+
 test("a problem gives its YAML and its tables as its files give them", async () => {
   const directory = path.join(ROOT, "docs", "demo", "conversion");
   const read = (name) => readFileSync(path.join(directory, name), "utf8");
