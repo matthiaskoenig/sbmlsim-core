@@ -10,6 +10,7 @@ import { Worker } from "node:worker_threads";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createSession, openProblem, runFit } from "../src/core/fitcore.js";
+import { defaultSettings, fitRequest } from "../src/core/settings.js";
 import { ROOT, exampleFiles, runtimeDir } from "./helpers.js";
 
 const runtime = runtimeDir();
@@ -69,6 +70,32 @@ describe.skipIf(runtime === null)("the fit of the dashboard", () => {
     expect(new Set(steps.map(({ start }) => start))).toEqual(new Set([0, 1]));
     expect(steps.filter(({ done }) => done)).toHaveLength(2);
     expect(steps.some(({ cost }) => typeof cost === "number")).toBe(true);
+  });
+
+  it("fits with every advanced setting of a differential evolution the form gives", async () => {
+    const { problem } = await open("Perelson_Science1996");
+    const { options, errors } = fitRequest({
+      ...defaultSettings({ cores: 2 }),
+      starts: "1",
+      algorithm: "differentialEvolution",
+      maxIterations: "3",
+      population: "6",
+      evolutionSeed: "2",
+      ditherLow: "0.4",
+      ditherHigh: "0.9",
+      crossover: "0.8",
+      evolutionTolerance: "0.001",
+      evolutionAbsoluteTolerance: "0",
+      polish: true,
+      costTolerance: "1e-6",
+      stepTolerance: "1e-6",
+      gradientTolerance: "1e-6",
+    });
+    expect(errors).toEqual({});
+    const result = await runFit({ problem, options });
+    expect(result.runs).toHaveLength(1);
+    expect(Number.isFinite(result.best.objective)).toBe(true);
+    expect(result.best.trace.length).toBeGreaterThan(1);
   });
 
   it("stops a fit which is cancelled at the next step of every start", async () => {

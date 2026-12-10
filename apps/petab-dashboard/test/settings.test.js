@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { defaultSettings, fitRequest, openRequest } from "../src/core/settings.js";
+import { advancedFields, changedAdvanced, defaultSettings, fitRequest, openRequest } from "../src/core/settings.js";
 
 describe("the settings of a fit", () => {
   it("give the options of the engine's defaults where the fields are empty", () => {
@@ -60,6 +60,70 @@ describe("the settings of a fit", () => {
     });
     const plain = fitRequest({ ...defaultSettings({ cores: 4 }), algorithm: "differentialEvolution" });
     expect(plain.options.algorithm).toEqual({ differentialEvolution: { seed: 0, polish: true } });
+  });
+
+  it("give every setting of a differential evolution, the dither of its mutation and its tolerances", () => {
+    const settings = {
+      ...defaultSettings({ cores: 4 }),
+      algorithm: "differentialEvolution",
+      ditherLow: "0.3",
+      ditherHigh: "1.5",
+      evolutionTolerance: "0.001",
+      evolutionAbsoluteTolerance: "0",
+      costTolerance: "1e-6",
+    };
+    const { options, errors } = fitRequest(settings);
+    expect(errors).toEqual({});
+    expect(options.algorithm).toEqual({
+      differentialEvolution: { seed: 0, dither: [0.3, 1.5], tol: 0.001, atol: 0, polish: true },
+    });
+    // the tolerances of the least squares are the ones of the polish
+    expect(options.costTolerance).toBe(1e-6);
+    // one end of the dither, the default of the other
+    expect(fitRequest({ ...settings, ditherHigh: "" }).options.algorithm.differentialEvolution.dither).toEqual([0.3, 1]);
+    expect(fitRequest({ ...settings, ditherLow: "" }).options.algorithm.differentialEvolution.dither).toEqual([0.5, 1.5]);
+  });
+
+  it("refuse a dither which is no increasing range in [0, 2) and a negative tolerance of the population", () => {
+    const evolution = { ...defaultSettings({ cores: 4 }), algorithm: "differentialEvolution" };
+    expect(fitRequest({ ...evolution, ditherLow: "1.2", ditherHigh: "0.8" }).errors).toEqual({
+      ditherHigh: "a number from the lower end of the dither to 2",
+    });
+    expect(fitRequest({ ...evolution, ditherLow: "0.8" }).errors).toEqual({});
+    expect(fitRequest({ ...evolution, ditherLow: "0.8", ditherHigh: "" }).options.algorithm.differentialEvolution.dither).toEqual([0.8, 1]);
+    expect(fitRequest({ ...evolution, ditherLow: "1.2" }).errors).toEqual({ ditherHigh: "a number from the lower end of the dither to 2" });
+    expect(fitRequest({ ...evolution, ditherHigh: "2" }).errors.ditherHigh).toMatch(/between 0 and 2/);
+    expect(fitRequest({ ...evolution, evolutionTolerance: "-1", evolutionAbsoluteTolerance: "x" }).errors).toEqual({
+      evolutionTolerance: "a number of at least 0",
+      evolutionAbsoluteTolerance: "a number of at least 0",
+    });
+    // the settings of an evolution are not read for another optimizer
+    expect(fitRequest({ ...evolution, algorithm: "trustRegion", ditherHigh: "7" }).errors).toEqual({});
+  });
+
+  it("list the advanced settings of the chosen optimizer and count the ones which are set", () => {
+    expect(advancedFields("trustRegion")).toEqual(["costTolerance", "stepTolerance", "gradientTolerance"]);
+    expect(advancedFields("levenbergMarquardt")).toEqual(["costTolerance", "stepTolerance", "gradientTolerance"]);
+    expect(advancedFields("differentialEvolution")).toEqual([
+      "population",
+      "evolutionSeed",
+      "mutation",
+      "ditherLow",
+      "ditherHigh",
+      "crossover",
+      "evolutionTolerance",
+      "evolutionAbsoluteTolerance",
+      "polish",
+      "costTolerance",
+      "stepTolerance",
+      "gradientTolerance",
+    ]);
+    const settings = defaultSettings({ cores: 4 });
+    expect(changedAdvanced(settings)).toBe(0);
+    expect(changedAdvanced({ ...settings, costTolerance: "1e-6", population: "30" })).toBe(1);
+    const evolution = { ...settings, algorithm: "differentialEvolution", population: "30", polish: false, evolutionSeed: "0" };
+    expect(changedAdvanced(evolution)).toBe(2);
+    expect(changedAdvanced({ ...evolution, evolutionSeed: "4" })).toBe(3);
   });
 
   it("refuse a field which is no value of its kind, by its name", () => {
