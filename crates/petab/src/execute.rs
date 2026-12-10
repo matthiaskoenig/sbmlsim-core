@@ -542,7 +542,7 @@ impl Plan {
             let curve = &mut curves[at];
             curve.times.push(m.time);
             curve.values.push(if m.distribution.logarithmic() {
-                m.value.ln()
+                libm::log(m.value)
             } else {
                 m.value
             });
@@ -701,7 +701,7 @@ impl Plan {
                 let parameter = &self.parameters[k];
                 if parameter.prior.is_none() && (parameter.upper - parameter.lower).is_finite() {
                     // the cost lacks the negative log density of the uniform prior
-                    offset -= (parameter.upper - parameter.lower).ln();
+                    offset -= libm::log(parameter.upper - parameter.lower);
                 }
             }
         }
@@ -810,8 +810,8 @@ fn prior_offset(prior: &crate::Prior, lower: f64, upper: f64) -> Option<f64> {
     }
     let mode = match prior.kind {
         PriorKind::Normal | PriorKind::Laplace | PriorKind::Cauchy => p[0],
-        PriorKind::LogNormal => (p[0] - p[1] * p[1]).exp(),
-        PriorKind::LogLaplace => p[0].exp(),
+        PriorKind::LogNormal => libm::exp(p[0] - p[1] * p[1]),
+        PriorKind::LogLaplace => libm::exp(p[0]),
         PriorKind::Gamma => ((p[0] - 1.0) * p[1]).max(0.0),
         PriorKind::ChiSquare => (p[0] - 2.0).max(0.0),
         PriorKind::Rayleigh => p[0],

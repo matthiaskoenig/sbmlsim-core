@@ -3046,6 +3046,7 @@ dependencies = [
 name = "sbmlsim-wasm"
 version = "0.79.0"
 dependencies = [
+ "libm",
  "sbmlsim-abi",
  "sbmlsim-chaos",
  "sbmlsim-compiler",

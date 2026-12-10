@@ -234,7 +234,7 @@ fn parallel_tempering_visits_both_modes_of_a_bimodal_target() {
         &metropolis,
         &bounds.0,
         &bounds.1,
-        &[start.clone()],
+        std::slice::from_ref(&start),
         densities(bimodal),
     )
     .unwrap();
@@ -254,7 +254,7 @@ fn parallel_tempering_visits_both_modes_of_a_bimodal_target() {
             &settings,
             &bounds.0,
             &bounds.1,
-            &[start.clone()],
+            std::slice::from_ref(&start),
             densities(bimodal),
         )
         .unwrap();

@@ -5180,6 +5180,14 @@ var sbmlsimCore = (() => {
     "petab_predict_requests",
     "petab_predict"
   ];
+  var SAMPLE_EXPORTS = [
+    "petab_sample_open",
+    "petab_sample_ask",
+    "petab_sample_tell",
+    "petab_sample_stop",
+    "petab_sample_close"
+  ];
+  var SAMPLE_METHODS = ["adaptiveMetropolis", "parallelTempering", "adaptiveParallelTempering", "ensemble"];
   var SENSITIVITY_BATCH = 1024;
   var POOL_WINDOW = 256;
   var PetabError = class extends Error {
@@ -5810,6 +5818,116 @@ var sbmlsimCore = (() => {
       const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
       return analysisValue(this.api.json("petab_predict", [this.handle], [told, encoded.bytes]));
     }
+    /**
+     * Samples the posterior of the problem by Markov chain Monte Carlo (`sample/1`): the samplers
+     * of `sbmlsim-mcmc` in `compiler.wasm`, driven ask/tell, whose batches of points the engine
+     * of the problem simulates, on the workers of a pool next to each other. The chains sample
+     * the space of the fit (`log10` of a parameter of positive bounds) inside the bounds, and the
+     * target is the unnormalized log posterior of PEtab, a prior read at the value of its
+     * parameter as pyPESTO reads it. A page which simulates as the command line does
+     * (`sbmlsim-core petab --sample request.json --browser`) samples its chains to the bit.
+     *
+     * @param {ArrayLike<number>|ArrayLike<number>[]} [x] the start (the nominal values without),
+     *   usually the `x` of `fit`, or several starts: one per chain of `adaptiveMetropolis`, one
+     *   per chain of a parallel tempering, the first walkers of an ensemble
+     * @param {object} [options]
+     * @param {"adaptiveMetropolis"|"parallelTempering"|"adaptiveParallelTempering"|"ensemble"} [options.method]
+     *   the sampler (`adaptiveMetropolis`): the adaptive Metropolis algorithm of pyPESTO, its
+     *   parallel tempering with fixed or adaptive temperatures, or the affine-invariant ensemble
+     *   sampler of emcee, `SAMPLE_METHODS`
+     * @param {number} [options.samples] the iterations (1000), each a sample of every chain
+     * @param {number|bigint} [options.seed] the seed of the streams of the chains (0)
+     * @param {number} [options.zscore] the threshold of the Geweke test of the burn-in (2)
+     * @param {number} [options.maxSeconds] the time the sampling may take, measured by the page,
+     *   after which it stops with the samples of the iterations it completed
+     * @param {{decayConstant?: number, thresholdSample?: number, regFactor?: number,
+     *   cov0?: number|number[][], targetAcceptanceRate?: number}} [options.proposal] the adaptive
+     *   proposal of the Metropolis chains (0.51, 1, 1e-6, the identity, 0.234), `cov0` in the
+     *   space of the sampling
+     * @param {{chains?: number, betas?: number[], betaInit?: "betaDecay"|"exponentialDecay",
+     *   alpha?: number, maxTemp?: number, exponent?: number, eta?: number, nu?: number,
+     *   temperLogPosterior?: boolean}} [options.tempering] the inverse temperatures of a parallel
+     *   tempering (4 chains of `betaDecay` of alpha 0.3, `exponentialDecay` of an adaptive one)
+     * @param {{walkers?: number, stretch?: number, ball?: number}} [options.ensemble] the walkers of
+     *   an ensemble (`2 d + 2`, at least `2 d`), the scale of the stretch move (2) and the half
+     *   width of the box around a start they start in, of the width of the bounds (1e-3)
+     * @param {(progress: {iterations: number, evaluations: number, seconds: number,
+     *   acceptance: Float64Array, x: Float64Array[], logPosterior: Float64Array}) => void} [options.onProgress]
+     *   called after the simulations of every batch, with the iterations completed, the
+     *   evaluations, and the rate of acceptance, the point (in the space of the sampling) and the
+     *   log posterior of every chain before the batch
+     * @param {AbortSignal} [options.signal] stops the sampling at its next batch, with the samples
+     *   of the iterations it completed
+     * @returns {Promise<{method: string, parameters: string[], scales: string[],
+     *   lower: Float64Array, upper: Float64Array, chains: {x: Float64Array[], values: Float64Array[],
+     *   logPosterior: Float64Array, logPrior: Float64Array, beta: number, acceptance: number}[],
+     *   swapRates: Float64Array, iterations: number, evaluations: number, stopped: boolean,
+     *   diagnostics: {burnIn: number, burnIns: number[], converged: boolean,
+     *   autocorrelation: Float64Array, ess: Float64Array}, settings: object, seconds: number}>}
+     *   the samples of every chain (of a parallel tempering from the posterior up, `beta` 1
+     *   first), in the space of the sampling (`x`) and in the units of the model (`values`), a
+     *   row per sample, the start first; the rates of the swaps of neighbouring temperatures;
+     *   the burn-in of the Geweke test of pyPESTO and the autocorrelation time and effective
+     *   sample size of every parameter after it, of the chains of the posterior; the settings
+     *   with the defaults of the method
+     */
+    async sample(x, options = {}) {
+      const { method, samples, seed, zscore, maxSeconds, proposal, tempering, ensemble, onProgress, signal, ...rest } = options;
+      const unknown = Object.keys(rest);
+      if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+      this.checkOpen();
+      const missing = SAMPLE_EXPORTS.filter((name) => this.api.exports[name] === void 0);
+      if (missing.length > 0) {
+        throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature petab`);
+      }
+      if (maxSeconds !== void 0 && !(maxSeconds >= 0)) throw new TypeError("maxSeconds is a number of seconds");
+      signal?.throwIfAborted();
+      const settings = {};
+      if (method !== void 0) {
+        if (!SAMPLE_METHODS.includes(method)) throw new TypeError(`method is one of ${SAMPLE_METHODS.join(", ")}`);
+        settings.method = snakeCase(method);
+      }
+      if (samples !== void 0) settings.samples = samples;
+      if (seed !== void 0) settings.seed = BigInt(seedDigits(seed, "seed"));
+      if (zscore !== void 0) settings.zscore = zscore;
+      if (maxSeconds !== void 0) settings.max_seconds = maxSeconds;
+      if (proposal !== void 0) settings.proposal = sampleBlock(proposal, "proposal");
+      if (tempering !== void 0) settings.tempering = sampleBlock(tempering, "tempering");
+      if (ensemble !== void 0) settings.ensemble = sampleBlock(ensemble, "ensemble");
+      const several = x !== void 0 && x !== null && x.length > 0 && typeof x[0] !== "number";
+      const starts = several ? Array.from(x, (start) => this.point(start)) : [];
+      const input = stringifyJson({ x: several ? null : this.point(x), request: { starts, settings } });
+      const { sample: id } = this.api.json("petab_sample_open", [this.handle], [new TextEncoder().encode(input)]);
+      const began = performance.now();
+      let stopped = false;
+      try {
+        for (; ; ) {
+          this.checkOpen();
+          const late = maxSeconds !== void 0 && performance.now() - began >= 1e3 * maxSeconds;
+          if (!stopped && (signal?.aborted || late)) {
+            stopped = true;
+            this.api.exports.petab_sample_stop(id);
+          }
+          const answer = this.api.json("petab_sample_ask", [id], []);
+          if (answer.done !== void 0) return sampleValue(answer.done, (performance.now() - began) / 1e3);
+          const results = await this.engine.simulate(answer.simulate);
+          const encoded = encodeResults(results);
+          const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
+          const { progress } = this.api.json("petab_sample_tell", [id], [told, encoded.bytes]);
+          onProgress?.({
+            iterations: progress.iterations,
+            evaluations: progress.evaluations,
+            seconds: (performance.now() - began) / 1e3,
+            acceptance: numbers(progress.acceptance),
+            x: progress.x.map(numbers),
+            logPosterior: numbers(progress.log_posterior)
+          });
+          await yieldToHost();
+        }
+      } finally {
+        this.api.exports.petab_sample_close(id);
+      }
+    }
     /** Drops the problem, its plan in `compiler.wasm` and its models in the engine. */
     close() {
       if (this.closed) return;
@@ -5852,6 +5970,60 @@ var sbmlsimCore = (() => {
       block[field] = value;
     }
     return Object.keys(block).length > 0 ? { [snakeCase(name)]: block } : snakeCase(name);
+  }
+  function sampleBlock(options, name) {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+      throw new TypeError(`${name} is an object of its options`);
+    }
+    const block = {};
+    for (const [key, value] of Object.entries(options)) {
+      if (value === void 0) continue;
+      if (key === "betaInit") block.beta_init = snakeCase(value);
+      else if (key === "cov0" && typeof value !== "number") block.cov0 = Array.from(value, (row) => Array.from(row));
+      else if (key === "betas") block.betas = Array.from(value);
+      else block[snakeCase(key)] = value;
+    }
+    return block;
+  }
+  function sampleSettingsValue(value) {
+    if (Array.isArray(value) || value === null || typeof value !== "object") return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        camel(key),
+        key === "method" || key === "beta_init" ? camel(item) : sampleSettingsValue(item)
+      ])
+    );
+  }
+  function sampleValue(done, seconds) {
+    const diagnostics = done.diagnostics;
+    return {
+      method: camel(done.method),
+      parameters: done.parameters,
+      scales: done.scales,
+      lower: numbers(done.lower),
+      upper: numbers(done.upper),
+      chains: done.chains.map((chain, k) => ({
+        x: chain.x.map(numbers),
+        values: done.values[k].map(numbers),
+        logPosterior: numbers(chain.log_posterior),
+        logPrior: numbers(chain.log_prior),
+        beta: number(chain.beta),
+        acceptance: number(chain.acceptance)
+      })),
+      swapRates: numbers(done.swap_rates),
+      iterations: done.iterations,
+      evaluations: done.evaluations,
+      stopped: done.stopped,
+      diagnostics: {
+        burnIn: diagnostics.burn_in,
+        burnIns: diagnostics.burn_ins,
+        converged: diagnostics.converged,
+        autocorrelation: numbers(diagnostics.autocorrelation),
+        ess: numbers(diagnostics.ess)
+      },
+      settings: sampleSettingsValue(done.settings),
+      seconds
+    };
   }
   var TABLE_KINDS = ["conditions", "experiments", "observables", "measurements", "parameters", "mappings"];
   function tablesOf(tables) {

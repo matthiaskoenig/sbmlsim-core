@@ -81,7 +81,7 @@ fn values_and_shape(array: &Array<'_>) -> (Vec<f64>, Vec<usize>) {
 }
 
 /// Values as an array of numpy of a shape.
-fn shaped<'py>(
+pub(crate) fn shaped<'py>(
     py: Python<'py>,
     values: Vec<f64>,
     shape: &[usize],

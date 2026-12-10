@@ -53,6 +53,19 @@ impl Method {
         }
     }
 
+    /// The method of a name, as a request writes it.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Method> {
+        [
+            Method::AdaptiveMetropolis,
+            Method::ParallelTempering,
+            Method::AdaptiveParallelTempering,
+            Method::Ensemble,
+        ]
+        .into_iter()
+        .find(|method| method.name() == name)
+    }
+
     /// Whether the method runs adaptive Metropolis chains, alone or tempered.
     #[must_use]
     pub fn metropolis(self) -> bool {

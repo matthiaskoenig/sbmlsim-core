@@ -1,0 +1,121 @@
+# Posterior sampling
+
+This page covers the sampling of the posterior of a [PEtab](petab.md) problem by Markov chain Monte Carlo (`sample/1`): the adaptive Metropolis algorithm, parallel tempering and the affine-invariant ensemble sampler, their diagnostics, and how a page runs them on a pool of workers.
+
+| Rust crate | Python | JavaScript |
+|---|---|---|
+| `sbmlsim-mcmc` (the samplers), `sbmlsim-petab` (`Executor::sample`) | `petab.Problem.sample` | `problem.sample` of `sbmlsim-core/petab` |
+
+The samplers are the ones of [pyPESTO](https://pypesto.readthedocs.io) (`AdaptiveMetropolisSampler`, `ParallelTemperingSampler`, `AdaptiveParallelTemperingSampler`) and of [emcee](https://emcee.readthedocs.io) (`EnsembleSampler` with the stretch move), written in Rust and driven ask/tell: a sampler asks for the log densities of a batch of points and is told them. Every batch is one batch of the engine, so the simulations of a batch run next to each other on every thread, natively and on the workers of a page.
+
+```python
+from sbmlsim_core import petab
+
+problem = petab.Problem.from_yaml("problem.yaml")
+fit = problem.fit()
+answer = problem.sample(fit["x"], method="parallel_tempering", samples=5000, seed=1,
+                        proposal={"cov0": 1e-3})
+answer["x"].shape                  # (4, 5001, d): chains, samples, parameters (log10 scale)
+answer["values"][0]                # the samples of the posterior chain in the units of the model
+answer["diagnostics"]["burn_in"]   # the burn-in of the Geweke test
+answer["diagnostics"]["ess"]       # the effective sample size of every parameter
+```
+
+## What is sampled
+
+**The space.** The chains sample the space of [the fit](petab.md#the-fit): the `log10` of a parameter of positive finite bounds (or the scale of the [extension](petab.md#the-extension-of-sbmlsim)), between its bounds within the support of its prior. A proposal outside of the bounds is rejected without being simulated. A chain's samples are its `x` in this space; `values` are the same samples in the units of the model.
+
+**The target.** The unnormalized log posterior of PEtab, the log-likelihood plus the log priors (`Evaluation::unnorm_log_posterior`). As in pyPESTO, the density of a prior is read at the value of its parameter in the units of the model, without the Jacobian of the transformation into the space of the sampling, and a parameter without a prior is uniform in the space of the sampling: `log10`-uniform for a parameter of that scale. A point whose simulations fail is rejected.
+
+**The starts.** The chains start at a point, usually the best fit, or at several: one chain per start of the adaptive Metropolis sampler, all chains of a parallel tempering at one start or each at its own, and the starts are the first walkers of an ensemble, whose other walkers start uniformly in a small box around them in turn (`ball`, a thousandth of the width of the bounds by default), clipped to the bounds. A start must have a finite log posterior.
+
+## The samplers
+
+| `method` | what it runs | one batch is |
+|---|---|---|
+| `adaptive_metropolis` (default) | the adaptive Metropolis algorithm, one chain per start | the proposals of all chains of an iteration |
+| `parallel_tempering` | adaptive Metropolis chains of decreasing inverse temperatures `beta` that swap their points | the proposals of all chains of an iteration |
+| `adaptive_parallel_tempering` | the same with temperatures that adapt to the rates of the swaps | the proposals of all chains of an iteration |
+| `ensemble` | the affine-invariant ensemble sampler with the stretch move | the proposals of a half of the walkers |
+
+**Adaptive Metropolis** (Haario et al. 2001, with the decay of Andrieu and Thoms 2008, as pyPESTO). A chain proposes a normal step of the covariance of its proposal. After every step the weighted mean and covariance of the chain take its point with the weight `n^-decay_constant`, the scale of the proposal moves towards the `target_acceptance_rate`, and a covariance which is not positive definite is regularized by its smallest eigenvalue plus `reg_factor`. The settings are the block `proposal`:
+
+| setting | default | what it is |
+|---|---|---|
+| `decay_constant` | 0.51 | how fast the adaptation decays, in `[0, 1]`; 0 is no adaptation |
+| `threshold_sample` | 1 | the samples before the adaptation decays |
+| `reg_factor` | 1e-6 | what regularizes a covariance which is not positive definite |
+| `cov0` | the identity | the covariance of the first proposal, a number times the identity or a matrix, in the space of the sampling |
+| `target_acceptance_rate` | 0.234 | the rate the scale of the proposal adapts to |
+
+The identity of pyPESTO is a step of a decade for a parameter of the `log10` scale, which a chain near a sharp optimum rejects for many iterations. A `cov0` of the size of the posterior (`1e-3`, or the covariance of the [Fisher information](petab.md#analyses-at-a-point)) starts the adaptation where it ends.
+
+**Parallel tempering** (Vousden et al. 2016, as pyPESTO). Every chain tempers the likelihood with its `beta` (the posterior with `temper_log_posterior`), the first chain is the posterior (`beta = 1`). After the steps of all chains, neighbours swap their points from the hottest pair down with the probability `exp((beta_1 - beta_2) (E_2 - E_1))` of their energies, the log-likelihoods. The adaptive tempering moves the temperatures of all chains but the last so that the swap rates of the pairs even out. The settings are the block `tempering`:
+
+| setting | default | what it is |
+|---|---|---|
+| `chains` | 4 | the number of chains, one per inverse temperature |
+| `betas` | | the inverse temperatures, from 1 down, none increasing; without, `chains` of them spaced by `beta_init` |
+| `beta_init` | `beta_decay` (`exponential_decay` of the adaptive tempering) | `beta_decay`: `(1 - k / (n - 1))^(1 / alpha)` of Xie et al. 2011 down to 0; `exponential_decay`: the temperatures `linspace(1, max_temp^(1 / exponent), n)^exponent` |
+| `alpha` | 0.3 | the skew of `beta_decay` |
+| `max_temp`, `exponent` | 5e4, 4 | the highest temperature of `exponential_decay` and its exponent |
+| `eta`, `nu` | 100, 1000 | the scale and the decay of the adaptation of the temperatures (adaptive tempering) |
+| `temper_log_posterior` | false | whether the posterior is tempered instead of the likelihood |
+
+The answer echoes the inverse temperatures as `betas`. The proposals of every temperature adapt with the block `proposal`.
+
+**The ensemble** (Goodman and Weare 2010, as emcee). Every iteration splits the walkers at random into two halves; a walker of a half proposes a point on the line through a walker of the other half, stretched by `z` of the density `1 / sqrt(z)` on `[1 / a, a]`, and accepts it with the probability `z^(d - 1) p(new) / p(old)`. The first half moves before the second proposes. The settings are the block `ensemble`: `walkers` (`2 d + 2`, at least `2 d`), `stretch` (the scale `a`, 2) and `ball` (1e-3).
+
+**Settings of every sampler.** `samples` is the number of iterations (1000); every chain has `samples + 1` samples, its start first. `seed` (0) seeds the streams: chain `c` of a Metropolis sampler draws from the stream of `child_seed(seed, c + 1)`, the swaps of a tempering and the whole ensemble from the one of `child_seed(seed, 0)` (the xoshiro256++ streams of sbmlsim-core), so a seed gives the same chains on every target and on any number of threads. `max_seconds` stops the sampling after the batch which passes them, and `zscore` (2) is the threshold of the burn-in. A block of the settings of another method is refused.
+
+## The answer
+
+| field | what it is |
+|---|---|
+| `chains` | every chain: `x` (a row per sample), `log_posterior`, `log_prior`, `beta` and `acceptance`; the chains of a tempering from the posterior up, the walkers of an ensemble, the chains of the starts |
+| `values` | the samples of every chain in the units of the model |
+| `parameters`, `scales`, `lower`, `upper` | the columns of a sample, their scales and the bounds of the space |
+| `swap_rates` | the rate of the accepted swaps of every pair of neighbouring temperatures |
+| `iterations`, `evaluations`, `stopped` | the iterations completed, the points evaluated, and whether the sampling was stopped before its end |
+| `diagnostics` | `burn_in`, `burn_ins`, `converged`, `autocorrelation` and `ess` of the chains of the posterior |
+| `settings`, `seconds` | the settings with the defaults of the method, and the time |
+
+A stopped sampling answers the samples of the iterations it completed, the same as the first iterations of the sampling which was not stopped.
+
+**Diagnostics.** The chains of the posterior are every chain but those of a temperature above 1. The burn-in of a chain is the sequential Geweke test of pyPESTO (`burn_in_by_sequential_geweke`, Ballnus et al. 2017): the chain without its first `i n / 20` samples is tested for equal means of its first tenth and its last half, the p-values of the parameters combined by Bonferroni, and the burn-in is the first start Holm's procedure of the level `2 (1 - Phi(zscore))` does not reject. The `burn_in` is the largest of the chains; a chain which passes no start is not `converged`. After the burn-in, `autocorrelation` is the integrated autocorrelation time of every parameter with the automatic window of Sokal as emcee estimates it (`c = 5`, of the mean autocorrelation function of the chains), and `ess` the samples of all chains after the burn-in divided by it.
+
+## In Rust
+
+`Executor::sample(&starts, &settings)` of `sbmlsim-petab` samples a problem natively, every batch one `Executor::evaluate_many`; `SampleRequest` and `SampleAnswer` are the request and the answer of `sample/1`. The samplers themselves know nothing of PEtab: a `Sampler` of `sbmlsim-mcmc` samples any log density inside a box, asking for batches of points and told their `LogDensity` (the log posterior and its log prior, of which the tempering tempers the difference; a density which is not finite rejects its point):
+
+```rust
+use sbmlsim_mcmc::{Ask, LogDensity, Method, SampleSettings, Sampler};
+
+let settings = SampleSettings { method: Method::Ensemble, samples: 2000, seed: 1, ..Default::default() };
+let mut sampler = Sampler::new(&settings, &[-5.0, -5.0], &[5.0, 5.0], &[vec![0.0, 0.0]])?;
+while let Ask::Evaluate(points) = sampler.ask() {
+    let densities: Vec<LogDensity> = points
+        .iter()
+        .map(|x| LogDensity::of(-0.5 * (x[0] * x[0] + x[1] * x[1])))
+        .collect();
+    sampler.tell(&densities)?;
+}
+let chains = sampler.chains(); // the samples, the acceptance and the diagnostics
+```
+
+`sampler.stop()` ends a sampling at its next ask with the samples so far, and `sbmlsim_mcmc::diagnostics` has the Geweke test, the autocorrelation times and the effective sample sizes for chains of any origin.
+
+## In a page
+
+`problem.sample(x, options)` of `petab.mjs` runs the sampler in `compiler.wasm` and simulates every batch on the engine of the problem, on a pool next to each other. Its options are the settings in camel case (`method: "parallelTempering"`, `proposal: { cov0: 1e-3 }`, `tempering: { betaInit: "exponentialDecay" }`, `maxSeconds`), with `onProgress`, called after every batch, and `signal`, which stops the sampling at its next batch with the samples so far. See [JavaScript](javascript.md#the-sampling-of-the-posterior).
+
+The samplers and the likelihood are the same Rust natively and in `compiler.wasm`, with every logarithm and exponential of `libm`, so a sampling told the same simulations samples the same chains to the bit, which the tests of `sbmlsim-petab` and `sbmlsim-wasm` check. The simulations of a page run on `engine.wasm`, and those of `Executor::sample` (and of python) on the native engine, whose doubles may differ in their last bits; an adaptive proposal carries such a difference on, so a native chain and the chain of a page part after some iterations, as samples of the same posterior. `sbmlsim-core petab problem.yaml --sample request.json --browser` samples with the simulations on `engine.wasm`, one after the other, and gives the chains of a page to the bit, which the tests of the JavaScript host compare with a page on the loader and on a pool. `request.json` is a request of `sample/1`:
+
+```json
+{"contract": "sample/1", "starts": [[0.5, 0.3]],
+ "settings": {"method": "ensemble", "samples": 2000, "seed": 1}}
+```
+
+## Benchmark
+
+BENCHMARK

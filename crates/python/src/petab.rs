@@ -612,6 +612,83 @@ impl PetabProblemPy {
         to_python(py, &curves)
     }
 
+    /// Samples the posterior by Markov chain Monte Carlo (`sample/1`): the samplers of
+    /// `sbmlsim-mcmc` on the evaluations of the problem, every batch of points one batch of the
+    /// engine on all threads, the same chains on any number of them. The chains sample the
+    /// space of the fit (`log10` of a parameter of positive bounds) inside the bounds, and the
+    /// target is the unnormalized log posterior of PEtab, a prior read at the value of its
+    /// parameter as pyPESTO reads it.
+    ///
+    /// The chains start at `x` (the nominal values without), usually the best fit, or at
+    /// `starts`: one chain per start of `"adaptive_metropolis"`, one start per chain of a
+    /// parallel tempering, the first walkers of an ensemble. `method` is
+    /// `"adaptive_metropolis"`, `"parallel_tempering"`, `"adaptive_parallel_tempering"` or
+    /// `"ensemble"`, `samples` the iterations, `proposal` the adaptive proposal of the
+    /// Metropolis chains (`decay_constant`, `threshold_sample`, `reg_factor`, `cov0`,
+    /// `target_acceptance_rate`), `tempering` the temperatures (`chains`, `betas`,
+    /// `beta_init`, `alpha`, `max_temp`, `exponent`, `eta`, `nu`, `temper_log_posterior`) and
+    /// `ensemble` the walkers (`walkers`, `stretch`, `ball`). A sampling of `max_seconds` stops
+    /// after the batch which passes them, with the samples of the iterations it completed.
+    ///
+    /// Gives a dict of the samples as arrays of numpy: `x` (in the space of the sampling) and
+    /// `values` (in the units of the model) of the shape `(chains, iterations + 1, parameters)`,
+    /// `log_posterior` and `log_prior` of `(chains, iterations + 1)`, the `betas` and the
+    /// `acceptance` of every chain and the `swap_rates` of neighbouring temperatures, with the
+    /// `diagnostics` of the chains of the posterior (`burn_in`, `burn_ins`, `converged`,
+    /// `autocorrelation`, `ess`), the `parameters`, `scales`, `lower` and `upper` bounds of the
+    /// space, `iterations`, `evaluations`, `stopped`, the `settings` with the defaults of the
+    /// method and the `seconds`.
+    #[pyo3(signature = (x=None, *, starts=None, method="adaptive_metropolis", samples=1000, seed=0, zscore=2.0, max_seconds=None, proposal=None, tempering=None, ensemble=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn sample<'py>(
+        &self,
+        py: Python<'py>,
+        x: Option<Vec<f64>>,
+        starts: Option<Vec<Vec<f64>>>,
+        method: &str,
+        samples: usize,
+        seed: u64,
+        zscore: f64,
+        max_seconds: Option<f64>,
+        proposal: Option<&Bound<'_, PyAny>>,
+        tempering: Option<&Bound<'_, PyAny>>,
+        ensemble: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        use sbmlsim_petab::sample::{Method, SampleSettings};
+        let method = match Method::from_name(method) {
+            Some(method) => method,
+            None => {
+                return Err(PyValueError::new_err(format!(
+                    "method: {method:?} is none of {}",
+                    Method::NAMES.map(|name| format!("{name:?}")).join(", ")
+                )));
+            }
+        };
+        let starts = match (x, starts) {
+            (Some(_), Some(_)) => {
+                return Err(PyValueError::new_err(
+                    "the chains start at x or at starts, not at both",
+                ));
+            }
+            (_, Some(starts)) => starts,
+            (x, None) => vec![self.point(x)?],
+        };
+        let settings = SampleSettings {
+            method,
+            samples,
+            seed,
+            max_seconds,
+            zscore,
+            proposal: optional_python(proposal, "proposal")?,
+            tempering: optional_python(tempering, "tempering")?,
+            ensemble: optional_python(ensemble, "ensemble")?,
+        };
+        let answer = py
+            .detach(|| self.executor.sample(&starts, &settings))
+            .map_err(petab_error)?;
+        sample_dict(py, answer)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Problem(parameters={}, measurements={}, simulations={}, models={})",
@@ -637,6 +714,89 @@ fn from_python<T: serde::de::DeserializeOwned + Default>(
                 })
         }
     }
+}
+
+/// A block of the settings of a request read from python, `None` without one.
+fn optional_python<T: serde::de::DeserializeOwned + Default>(
+    value: Option<&Bound<'_, PyAny>>,
+    name: &str,
+) -> PyResult<Option<T>> {
+    value
+        .map(|value| from_python(Some(value), name))
+        .transpose()
+}
+
+/// The answer of a sampling as a dict of arrays of numpy, see `PetabProblem.sample`.
+fn sample_dict(
+    py: Python<'_>,
+    answer: sbmlsim_petab::sample::SampleAnswer,
+) -> PyResult<Bound<'_, PyDict>> {
+    use crate::sampling::shaped;
+    let chains = &answer.chains;
+    let c = chains.chains.len();
+    let n = chains.iterations + 1;
+    let d = answer.parameters.len();
+    let flat = |rows: &mut dyn Iterator<Item = &Vec<f64>>| -> Vec<f64> {
+        rows.flat_map(|row| row.iter().copied()).collect()
+    };
+    let x = flat(&mut chains.chains.iter().flat_map(|chain| chain.x.iter()));
+    let values = flat(&mut answer.values.iter().flatten());
+    let column = |of: fn(&sbmlsim_petab::sample::Chain) -> &Vec<f64>| -> Vec<f64> {
+        chains
+            .chains
+            .iter()
+            .flat_map(|chain| of(chain).iter().copied())
+            .collect()
+    };
+    let out = PyDict::new(py);
+    out.set_item("contract", &answer.contract)?;
+    out.set_item("method", chains.method.name())?;
+    out.set_item("parameters", &answer.parameters)?;
+    out.set_item("scales", &answer.scales)?;
+    out.set_item("lower", PyArray1::from_vec(py, answer.lower.clone()))?;
+    out.set_item("upper", PyArray1::from_vec(py, answer.upper.clone()))?;
+    out.set_item("x", shaped(py, x, &[c, n, d])?)?;
+    out.set_item("values", shaped(py, values, &[c, n, d])?)?;
+    out.set_item(
+        "log_posterior",
+        shaped(py, column(|chain| &chain.log_posterior), &[c, n])?,
+    )?;
+    out.set_item(
+        "log_prior",
+        shaped(py, column(|chain| &chain.log_prior), &[c, n])?,
+    )?;
+    out.set_item(
+        "betas",
+        PyArray1::from_vec(py, chains.chains.iter().map(|chain| chain.beta).collect()),
+    )?;
+    out.set_item(
+        "acceptance",
+        PyArray1::from_vec(
+            py,
+            chains.chains.iter().map(|chain| chain.acceptance).collect(),
+        ),
+    )?;
+    out.set_item(
+        "swap_rates",
+        PyArray1::from_vec(py, chains.swap_rates.clone()),
+    )?;
+    out.set_item("iterations", chains.iterations)?;
+    out.set_item("evaluations", chains.evaluations)?;
+    out.set_item("stopped", chains.stopped)?;
+    let diagnostics = PyDict::new(py);
+    let found = &chains.diagnostics;
+    diagnostics.set_item("burn_in", found.burn_in)?;
+    diagnostics.set_item("burn_ins", &found.burn_ins)?;
+    diagnostics.set_item("converged", found.converged)?;
+    diagnostics.set_item(
+        "autocorrelation",
+        PyArray1::from_vec(py, found.autocorrelation.clone()),
+    )?;
+    diagnostics.set_item("ess", PyArray1::from_vec(py, found.ess.clone()))?;
+    out.set_item("diagnostics", diagnostics)?;
+    out.set_item("settings", to_python(py, &answer.settings)?)?;
+    out.set_item("seconds", answer.seconds)?;
+    Ok(out)
 }
 
 /// An answer as the dicts, lists and floats of python.

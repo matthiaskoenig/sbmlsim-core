@@ -90,7 +90,10 @@ fn a_sampling_keeps_to_the_bounds_and_gives_the_values_of_its_samples() {
     let executor = Executor::new(conversion()).unwrap();
     let x = fitted(&executor);
     let answer = executor
-        .sample(&[x.clone()], &settings_of(Method::AdaptiveMetropolis, 3000))
+        .sample(
+            std::slice::from_ref(&x),
+            &settings_of(Method::AdaptiveMetropolis, 3000),
+        )
         .unwrap();
     assert_eq!(answer.contract, "sample/1");
     assert_eq!(answer.parameters, ["k1", "k2"]);
@@ -242,14 +245,16 @@ fn the_chains_of_a_page_are_the_ones_of_the_batch_to_the_bit() {
     let x = vec![0.5, 0.3];
     for method in METHODS {
         let settings = settings_of(method, 300);
-        let native = executor.sample(&[x.clone()], &settings).unwrap();
-        let page = asked(&plan, &[x.clone()], &settings, None);
+        let native = executor
+            .sample(std::slice::from_ref(&x), &settings)
+            .unwrap();
+        let page = asked(&plan, std::slice::from_ref(&x), &settings, None);
         assert_eq!(page.chains, native.chains, "{}", method.name());
         assert_eq!(page.values, native.values);
         assert_eq!(page.settings, native.settings);
         // a page which stops answers the iterations it completed, the start of the chains
         // of the batch
-        let stopped = asked(&plan, &[x.clone()], &settings, Some(60));
+        let stopped = asked(&plan, std::slice::from_ref(&x), &settings, Some(60));
         assert!(stopped.chains.stopped);
         let n = stopped.chains.iterations + 1;
         assert!(n > 20 && n < 60, "{} {n}", method.name());
@@ -328,7 +333,9 @@ fn the_samplers_sample_boehm_from_its_best_fit() {
                 ..EnsembleSettings::default()
             });
         }
-        let answer = executor.sample(&[x.clone()], &settings).unwrap();
+        let answer = executor
+            .sample(std::slice::from_ref(&x), &settings)
+            .unwrap();
         let chains = &answer.chains;
         let samples = chains.chains.len() * chains.iterations;
         assert_eq!(chains.iterations, 400);

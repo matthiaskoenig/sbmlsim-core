@@ -82,6 +82,8 @@ sbmlsim-scan = { path = "../scan", optional = true }
 sbmlsim-fitproblem = { path = "../fitproblem", optional = true }
 
 [dev-dependencies]
+# the values of the samples of a sampling, `10^x` of libm
+libm = "0.2"
 # the values of `sampling_call`, `sensitivity_call` and `chaos_call` held to the ones of the
 # crates natively
 sbmlsim-sampling = { path = "../sampling" }
