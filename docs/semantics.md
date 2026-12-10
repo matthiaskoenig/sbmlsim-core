@@ -52,12 +52,12 @@ let exchanged = stepper.state()[d.exchange as usize]; // mmol, negative for what
 
 ## Known differences to libroadrunner
 
-- `piecewise` roots use continuous root functions of the operands (`a - b`, `min`/`max` for `and`/`or`), libroadrunner the branch booleans; both stop where the selected branch changes. Kinetic laws with local parameters get them too; in libroadrunner they get none.
-- In an output of integrator steps, `maximum_num_steps` consecutive stops (steps, roots, stop times) within the time resolution (1e-9 times the magnitude of the times) end the run with `CV_TOO_MUCH_WORK`; libroadrunner has no such bound.
+- `piecewise` roots use continuous root functions of the operands (`a - b`, `min`/`max` for `and`/`or`), libroadrunner the branch booleans; both stop where the selected branch changes.
+- In an output of integrator steps, `maximum_num_steps` consecutive stops (steps, roots, stop times) within the time resolution (1e-9 times the magnitude of the times) end the run with `CV_TOO_MUCH_WORK`; libroadrunner has no such bound, and its `maximum_num_steps` restarts at every root return, so chattering roots can run unbounded ([roadrunner#1505](https://github.com/sys-bio/roadrunner/issues/1505)).
 - Root functions in the rounding noise of zero do not stall the run as in libroadrunner. Root finding without progress ends with flag -1001: 100 consecutive returns at zeros that do not advance the time, or 100000 root function evaluations without a step in one integrator call.
-- libroadrunner's count of close roots also suppresses the events of an ignored root; here it decides only restarts at discontinuity roots.
+- libroadrunner's count of close roots also suppresses the events of an ignored root, so close events can be dropped silently ([roadrunner#1504](https://github.com/sys-bio/roadrunner/issues/1504)); here it decides only restarts at discontinuity roots.
 - In an output of integrator steps:
     - the two rows of a root are at its exact time; libroadrunner writes them at `t - tol` and `t + tol`, which sbmlsim moves half way between for a model with events;
     - triggers at a step are evaluated at its time only: an event executes at its root, as in roadrunner;
     - a model with events leaves out rows within the time resolution before the end of a segment, a change or the end, since an event there belongs to the chain at that end (`grid_weights`); libroadrunner writes them.
-- A segment shorter than CVODE can integrate (below two roundings of the time, `CV_TOO_CLOSE`, or below 1e-145) is not integrated; its state is the one at its start. In an output of integrator steps, a change too close to the end has its rows at its time and the end gets a row of its own.
+- A segment shorter than CVODE can integrate (below two roundings of the time, `CV_TOO_CLOSE`, or below 1e-145) is not integrated; its state is the one at its start (libroadrunner fails or returns NaN there, [roadrunner#1506](https://github.com/sys-bio/roadrunner/issues/1506)). In an output of integrator steps, a change too close to the end has its rows at its time and the end gets a row of its own.
