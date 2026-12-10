@@ -178,6 +178,9 @@ pub enum FitError {
     /// The request of a fit of the contract `fit/1` does not resolve.
     #[error("the request of the fit {0}")]
     Request(String),
+    /// The inner problem of a hierarchical fit does not fit the fit, see [`crate::Inner`].
+    #[error("the inner problem of the fit {0}")]
+    Inner(String),
 }
 
 /// Where the jacobian of the residuals of a fit comes from.
@@ -1196,19 +1199,19 @@ struct ResolvedLikelihood {
 /// The two residual rows of one measurement of a curve of a likelihood and what their
 /// derivatives are built from, see [`Resolved::rows_of`].
 #[derive(Clone, Copy, Debug)]
-struct Rows {
+pub(crate) struct Rows {
     /// The standard deviation of the measurement, which is positive and may be infinite.
-    sigma: f64,
+    pub(crate) sigma: f64,
     /// The deviation of the measurement over it, `(column - value) / sigma`.
-    r: f64,
+    pub(crate) r: f64,
     /// The residual of the data, without the weight of the curve.
-    data: f64,
+    pub(crate) data: f64,
     /// The root of `2 |r|`, which the residual of the data of a Laplace kind is with the
     /// sign of `r`, and which the derivative of that residual divides by.
     deviation_root: f64,
     /// The root of `2 term + offset`, the residual of the scale of the noise, without the
     /// weight of the curve as well; its derivative divides by it.
-    scale_root: f64,
+    pub(crate) scale_root: f64,
 }
 
 /// Whether a number is a standard deviation of a measurement at runtime: positive, where an
@@ -1510,7 +1513,12 @@ impl Resolved {
 /// The two residual rows of a measurement of a curve of a likelihood of the noise `kind`
 /// and the standard deviation `sigma`, see [`Resolved::rows_of`]; `None` for a standard
 /// deviation which is none.
-fn measurement_rows(kind: NoiseKind, sigma: f64, value: f64, prediction: f64) -> Option<Rows> {
+pub(crate) fn measurement_rows(
+    kind: NoiseKind,
+    sigma: f64,
+    value: f64,
+    prediction: f64,
+) -> Option<Rows> {
     if !usable_sigma(sigma) {
         return None;
     }
@@ -2448,6 +2456,12 @@ pub struct Problem {
     refused_jacobian: Option<String>,
     /// The loss of the residuals of its curves.
     loss: Option<ResidualLoss>,
+    /// The inner problem of a hierarchical fit, which its residuals are profiled over, see
+    /// [`Problem::with_inner`]; `None` for a fit of every parameter.
+    inner: Option<crate::inner::Shared>,
+    /// The condition and the first row in the residuals of every curve of the definition,
+    /// `None` for a curve over a dimension, which the rows of an inner problem name.
+    curve_rows: Arc<Vec<Option<(usize, usize)>>>,
     /// The pool of the batch, shared with those problems as well: the instance of a thread is
     /// made once, whatever is fitted on it; `None` for a problem whose tables a host hands in
     /// ([`Opening::resolve`]), which evaluates nothing itself.
@@ -2503,6 +2517,8 @@ pub struct Opening {
     refused_jacobian: Option<String>,
     /// The loss of the residuals of its curves.
     loss: Option<ResidualLoss>,
+    /// The inner problem of a hierarchical fit, see [`Opening::with_inner`].
+    inner: Option<crate::Inner>,
 }
 
 /// Why a fit has no jacobian of the engine: a curve which interpolates over another column than
@@ -2660,7 +2676,21 @@ impl Opening {
             models: ats,
             refused_jacobian,
             loss,
+            inner: None,
         })
+    }
+
+    /// The same opening with the inner problem of a hierarchical fit, which the problem it
+    /// resolves to profiles its residuals over, see [`Problem::with_inner`].
+    ///
+    /// # Errors
+    ///
+    /// An inner problem which does not check by itself ([`crate::Inner::check`]); one which
+    /// does not fit the curves is refused where the problem is resolved.
+    pub fn with_inner(mut self, inner: crate::Inner) -> Result<Opening, FitError> {
+        inner.check()?;
+        self.inner = Some(inner);
+        Ok(self)
     }
 
     /// Whether a condition of the definition has targets whose values the host derives
@@ -2829,6 +2859,7 @@ impl Opening {
             models: ats,
             refused_jacobian,
             loss,
+            inner,
             ..
         } = self;
         #[cfg(not(feature = "native"))]
@@ -2879,6 +2910,7 @@ impl Opening {
         }
         let mut n_residuals = 0;
         let mut interpolated = Vec::new();
+        let mut curve_rows = Vec::with_capacity(curves.len());
         for (at, curve) in curves.iter().enumerate() {
             let fault = |message: String| FitError::Curve { at, message };
             if curve.condition >= points.len() {
@@ -2916,8 +2948,10 @@ impl Opening {
                 }
                 n_residuals += over.n_rows();
                 interpolated.push(over);
+                curve_rows.push(None);
                 continue;
             }
+            curve_rows.push(Some((curve.condition, n_residuals)));
             let resolved = resolve(at, curve, tables[curve.condition].as_ref(), n_residuals)?;
             let point = &mut points[curve.condition];
             if let Some(deferred) = &mut point.deferred {
@@ -2934,7 +2968,7 @@ impl Opening {
         // fit of the same data are the ones of its least squares and then the ones of its
         // priors, whatever the priors are
         n_residuals += priors.n_rows();
-        Ok(Problem {
+        let problem = Problem {
             slots: (0..parameters.len())
                 .map(|at| Slot::Free {
                     at,
@@ -2952,9 +2986,15 @@ impl Opening {
             derive: None,
             refused_jacobian,
             loss,
+            inner: None,
+            curve_rows: Arc::new(curve_rows),
             #[cfg(feature = "native")]
             workers,
-        })
+        };
+        match inner {
+            Some(inner) => problem.with_inner(inner),
+            None => Ok(problem),
+        }
     }
 }
 
@@ -3234,6 +3274,8 @@ impl Problem {
             derive: self.derive.clone(),
             refused_jacobian: self.refused_jacobian.clone(),
             loss: self.loss,
+            inner: self.inner.clone(),
+            curve_rows: self.curve_rows.clone(),
             #[cfg(feature = "native")]
             workers: self.workers.clone(),
         })
@@ -3273,6 +3315,147 @@ impl Problem {
     #[must_use]
     pub fn derives(&self) -> bool {
         self.points.iter().any(|point| !point.derive.is_empty())
+    }
+
+    /// The same problem with the inner problem of a hierarchical fit: offsets, scaling factors
+    /// and standard deviations of the noise of measurements which are no parameters of the
+    /// search, solved in closed form at every evaluation, see [`crate::Inner`]. The residuals
+    /// of the inner measurements are then the two rows of their normal likelihood at the
+    /// optimum of the inner parameters, and their jacobian the total derivative of those rows,
+    /// on every path of the problem: the batch, the sensitivities, the finite differences and
+    /// the evaluations a host tells.
+    ///
+    /// # Errors
+    ///
+    /// An inner problem which does not check ([`crate::Inner::check`]), a row of a curve the
+    /// fit has not, of a curve over a dimension or of a curve which is no least squares of its
+    /// column itself (no likelihood, reduction or baseline, a weight of one, values of zero
+    /// and a noise of one), and a problem with a loss of its residuals.
+    pub fn with_inner(mut self, inner: crate::Inner) -> Result<Problem, FitError> {
+        if self.loss.is_some() {
+            return Err(FitError::Inner(
+                "is profiled over a fit with a loss of its residuals, whose rows are those of \
+                 a likelihood"
+                    .to_string(),
+            ));
+        }
+        let profiled = inner.resolve(|(curve, point)| {
+            let fault = |message: &str| {
+                FitError::Inner(format!(
+                    "reads the point {point} of the curve {curve}, {message}"
+                ))
+            };
+            let (condition, offset) = self
+                .curve_rows
+                .get(curve)
+                .ok_or_else(|| fault("which the fit has not"))?
+                .ok_or_else(|| fault("a curve over a dimension"))?;
+            let resolved = self.points[condition]
+                .curves
+                .iter()
+                .find(|resolved| resolved.offset == offset)
+                .ok_or_else(|| fault("which the fit has not"))?;
+            let plain = resolved.likelihood.is_none()
+                && resolved.reduction.is_none()
+                && !resolved.baseline
+                && resolved.weight == 1.0
+                && resolved.values.iter().all(|value| *value == 0.0)
+                && resolved.noise.iter().all(|noise| *noise == 1.0);
+            if !plain {
+                return Err(fault(
+                    "which is no least squares of its column itself (no likelihood, reduction \
+                     or baseline, a weight of one, values of zero and a noise of one)",
+                ));
+            }
+            if point >= resolved.values.len() {
+                return Err(fault("which the curve has not"));
+            }
+            Ok((offset + point, condition))
+        })?;
+        self.inner = Some(Arc::new(profiled));
+        Ok(self)
+    }
+
+    /// The ids of the inner parameters of a hierarchical fit, in the order of
+    /// [`crate::Inner::parameters`]; empty for a fit of every parameter.
+    #[must_use]
+    pub fn inner_ids(&self) -> Vec<String> {
+        self.inner
+            .as_ref()
+            .map_or_else(Vec::new, |inner| inner.ids())
+    }
+
+    /// The inner parameters of a hierarchical fit at their optimum at a point whose
+    /// simulations a host ran: the values of the varying targets of the point
+    /// ([`Problem::values`]) and the table of the simulation of every condition there
+    /// ([`Problem::simulation`], `None` for a failed integration), what the residuals of that
+    /// point were profiled over. `None` for a fit without an inner problem, where a condition
+    /// of an inner measurement failed and for a table which is not the one of its condition.
+    #[must_use]
+    pub fn inner_values(
+        &self,
+        values: &[f64],
+        tables: &[Option<SimulationResult>],
+    ) -> Option<Vec<f64>> {
+        if tables.len() != self.points.len() {
+            return None;
+        }
+        let outputs: Vec<Option<Vec<f64>>> = tables
+            .iter()
+            .enumerate()
+            .map(|(condition, table)| {
+                table
+                    .as_ref()
+                    .map(|table| self.output_of(condition, table).ok())
+            })
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .collect();
+        self.inner_of_outputs(values, &outputs)
+    }
+
+    /// [`Problem::inner_values`] of the outputs of the conditions ([`Problem::output_of`]).
+    fn inner_of_outputs(&self, values: &[f64], outputs: &[Option<Vec<f64>>]) -> Option<Vec<f64>> {
+        let inner = self.inner.as_ref()?;
+        if inner.failed(outputs) {
+            return None;
+        }
+        Some(inner.values(&self.residuals_of(values, outputs)))
+    }
+
+    /// The inner parameters of a hierarchical fit at their optimum at a point of the search
+    /// space, out of one batch of its conditions, see [`Problem::inner_values`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::residuals`], a fit without an inner problem and a point where a
+    /// condition of an inner measurement fails to integrate.
+    #[cfg(feature = "native")]
+    pub fn inner_at(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
+        if self.inner.is_none() {
+            return Err(FitError::Inner(
+                "is none: the fit has no inner problem".to_string(),
+            ));
+        }
+        let values = self.values(x);
+        let shots: Vec<Shot<'_>> = self
+            .points
+            .iter()
+            .enumerate()
+            .map(|(condition, point)| Shot {
+                point,
+                condition,
+                values: &values,
+            })
+            .collect();
+        let outputs = self.run(&shots)?;
+        self.inner_of_outputs(&values, &outputs).ok_or_else(|| {
+            FitError::Inner(
+                "has no optimum at the point: a condition of an inner measurement fails to \
+                 integrate there"
+                    .to_string(),
+            )
+        })
     }
 
     /// The parameters of the fit, in the order of the vector of an optimizer.
@@ -3507,15 +3690,20 @@ impl Problem {
                 self.write_host(into, e, outputs[e], &question, &answer);
             }
         }
-        for into in &mut residuals {
-            self.through_loss(into);
+        for (into, outputs) in residuals.iter_mut().zip(&outputs) {
+            self.finish(into, outputs);
         }
         Ok(residuals)
     }
 
-    /// The residuals of the curves through the loss of the problem, once every row of them is
-    /// written, the ones of the host included; the rows of the priors have no loss.
-    pub(crate) fn through_loss(&self, residuals: &mut [f64]) {
+    /// The residuals of an evaluation once every row of its curves is written, the ones of the
+    /// host included, from the outputs of its conditions: profiled over the inner problem of a
+    /// hierarchical fit ([`Problem::with_inner`]) and through the loss of the problem; the rows
+    /// of the priors have no loss.
+    pub(crate) fn finish(&self, residuals: &mut [f64], outputs: &[Option<Vec<f64>>]) {
+        if let Some(inner) = &self.inner {
+            inner.profile(residuals, inner.failed(outputs));
+        }
         if let Some(loss) = self.loss {
             let at = self.priors_at();
             for value in &mut residuals[..at] {
@@ -4027,8 +4215,9 @@ impl Problem {
                     shot.point
                         .block(&table, &shot.point.links(&factors, shot.values), k)?;
                 // the residuals of the curves before the loss, whose derivative the rows of a
-                // fit of a loss are multiplied by, and the residuals a caller asked for
-                let output = if self.loss.is_some() || with_residuals {
+                // fit of a loss are multiplied by, the ones an inner problem is profiled from,
+                // and the residuals a caller asked for
+                let output = if self.loss.is_some() || self.inner.is_some() || with_residuals {
                     Some(shot.point.residuals(&table)?)
                 } else {
                     None
@@ -4060,6 +4249,12 @@ impl Problem {
         }
         for curve in self.interpolated.iter() {
             curve.write_block(&mut jacobian, &self.points, &blocks, k);
+        }
+        if let Some(inner) = &self.inner {
+            // the total derivatives of the rows of the inner measurements, from the rows
+            // before the inner problem; a fit with an inner problem has no loss
+            let raw = self.residuals_of(&values, &outputs);
+            inner.profile_jacobian(&raw, &mut jacobian, k, inner.failed(&outputs));
         }
         if let Some(loss) = self.loss {
             // the chain rule of the loss: a row of a curve times the derivative of the loss at

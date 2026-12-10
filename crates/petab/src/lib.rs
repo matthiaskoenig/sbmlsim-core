@@ -32,6 +32,7 @@
 //! maps onto a request of the engine, and `docs/petab.md` what is supported.
 
 pub mod analyses;
+pub mod hierarchical;
 pub mod likelihood;
 pub mod math;
 mod plan;
@@ -41,6 +42,7 @@ mod tables;
 
 mod execute;
 
+pub use hierarchical::{Hierarchical, InnerMeasurementPlan, InnerPlan};
 pub use likelihood::{NoiseDistribution, Prior, PriorKind};
 pub use plan::{
     DataAtChange, Evaluation, ExtensionPolicy, InitialValue, Noise, Options, ParameterScale, Plan,

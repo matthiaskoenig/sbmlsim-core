@@ -60,6 +60,7 @@ mod evolution;
 mod formula;
 #[cfg(feature = "native")]
 mod identifiability;
+mod inner;
 mod loss;
 pub mod numbers;
 mod objective;
@@ -90,6 +91,7 @@ pub use derive::{ASK_DERIVE, Derive};
 pub use formula::{Expression, Op};
 #[cfg(feature = "native")]
 pub use identifiability::{Fisher, Profile, ProfilePoint, fisher, profile, profiles};
+pub use inner::{Inner, InnerKind, InnerMeasurement, InnerNoise, InnerParameter};
 pub use loss::{Loss, ResidualLoss};
 pub use objective::Objective;
 pub use optimize::{Algorithm, Evolution, Fit, Minimum, Settings, Stop, minimize};

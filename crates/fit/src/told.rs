@@ -268,7 +268,7 @@ impl Telling {
             if let Some((question, answer)) = answered {
                 problem.write_host(&mut residuals, e, outputs, question, answer);
             }
-            problem.through_loss(&mut residuals);
+            problem.finish(&mut residuals, outputs);
             let failed = outputs.iter().any(Option::is_none);
             self.told.insert(key(point), (residuals, failed));
         }
