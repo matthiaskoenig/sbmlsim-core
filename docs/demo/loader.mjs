@@ -41,6 +41,7 @@
 // finite as the string "NaN", "inf" or "-inf" (JSON has no such numbers), which `JSON.parse`
 // keeps as a string and `JSON.stringify` writes back, and the engine reads.
 
+import { parseJson, stringifyJson } from "./calls.mjs";
 import { createStepper } from "./stepper.mjs";
 
 export { MAX_STEPPERS, Stepper } from "./stepper.mjs";
@@ -374,7 +375,7 @@ function checkModel(modelModule, mathlibModule) {
 
 /** The JSON text of a description, request or other value. */
 function jsonText(value) {
-  return typeof value === "string" ? value : JSON.stringify(value);
+  return typeof value === "string" ? value : stringifyJson(value);
 }
 
 /**
@@ -602,7 +603,7 @@ class Instance {
     }
     if (this.trapped) throw new EngineError("internal", "the instance trapped before and is not used again");
     if (this.plans.size >= 32) throw new EngineError("request", "prepared request limit reached (32)");
-    const code = this.call(this.exports.engine_prepare, jsonText({ request: typeof request === "string" ? JSON.parse(request) : request, varying }));
+    const code = this.call(this.exports.engine_prepare, jsonText({ request: typeof request === "string" ? parseJson(request) : request, varying }));
     const output = this.output();
     if (code !== 0) throw output.error ?? new EngineError("internal", "engine_prepare failed without an error");
     const { prepared: handle, n_values: nValues } = output.header;
