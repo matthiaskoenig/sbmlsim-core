@@ -697,7 +697,7 @@ fn a_profile_refuses_an_optimizer_which_cannot_fit_its_points() {
     let (executor, x) = fitted();
     for optimizer in [
         Settings {
-            algorithm: sbmlsim_fit::Algorithm::LevenbergMarquardt,
+            algorithm: sbmlsim_fit::Algorithm::LevenbergMarquardt(Default::default()),
             ..Settings::default()
         },
         Settings {

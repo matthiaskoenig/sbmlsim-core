@@ -36,7 +36,10 @@ fn a_parameter_without_bounds_is_fitted() {
             (scale.to_search(lower), scale.to_search(upper)),
             "the bounds of the search space"
         );
-        for algorithm in [Algorithm::TrustRegion, Algorithm::LevenbergMarquardt] {
+        for algorithm in [
+            Algorithm::TrustRegion,
+            Algorithm::LevenbergMarquardt(Default::default()),
+        ] {
             let fit = problem
                 .optimize(&Settings {
                     algorithm,

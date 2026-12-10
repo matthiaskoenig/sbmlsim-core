@@ -19,12 +19,19 @@
 //! - a generation of a differential evolution is one evaluation per member, which are asked
 //!   for together, since the members of a generation do not depend on each other.
 //!
+//! - the gradient of an optimizer of basin (L-BFGS-B, TNC, SLSQP) is the residuals and the
+//!   jacobian of the differences of its point, asked for as the ones of the
+//!   Levenberg-Marquardt, and a generation of a population of basin (CMA-ES, the particle
+//!   swarm, DIRECT) is one evaluation per member, asked for together.
+//!
 //! An optimizer runs a step in one call and cannot wait inside it, so a step which misses an
 //! evaluation is abandoned and run again once the host told it. The trust region and the
 //! evolution (`crate::trf`, `crate::evolution`) change only when a step completes, so they
-//! run again from the step before; the Levenberg-Marquardt of basin, whose solver does not
-//! clone, runs again from its start, which repeats the arithmetic of the optimizer and none of
-//! the simulations: every evaluation it took is kept.
+//! run again from the step before; the optimizers of basin, whose solvers do not clone, run
+//! again from their start, step by step as the executor of the batch runs them, which repeats
+//! the arithmetic of the optimizer and none of the simulations: every evaluation it took is
+//! kept. A population is given a placeholder for every member the host has not told, so that
+//! its step reaches every member of the generation; the step is abandoned all the same.
 //!
 //! The loop of a step is the one of the batch: the iteration limit, then the convergence of
 //! the optimizer, then the step. The time of the settings is no limit here, as a module of
@@ -42,9 +49,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use basin::{
     ApplicationStop, BoxBounds, ConstraintDescription, ConstraintSet, ConstraintSolveError,
-    Constraints, CostFunction, CountsMirror, DenseMatrix, EvalCounts, ExecutionLimit, InitialState,
-    Jacobian, PointState, Problem as Wrapped, Residual, Solver, State, Termination,
-    TerminationReport, TerminationStage,
+    Constraints, CostFunction, CountsMirror, DenseMatrix, EvalCounts, ExecutionLimit, Executor,
+    Gradient, InitialState, Jacobian, PointState, Problem as Wrapped, Residual, Solver, State,
+    StepOutcome, Termination, TerminationReport, TerminationStage,
 };
 use sbmlsim_abi::{EngineError, HostObservables, HostObserved, SimulationResult};
 
@@ -527,6 +534,251 @@ where
     }
 }
 
+/// The cost of a point whose residuals a host has not told yet, which a population which asks
+/// for all of its members together is given in the meantime: the cost of a point whose every
+/// residual failed. The attempt is abandoned once the step ends.
+fn placeholder(problem: &Problem) -> f64 {
+    0.5 * problem.n_residuals() as f64 * crate::FAILED_RESIDUAL * crate::FAILED_RESIDUAL
+}
+
+/// The problem of an attempt of an optimizer of basin besides the Levenberg-Marquardt: the
+/// cost of the fit of the evaluations of the host and its gradient `Jᵀ r`, as the batch
+/// evaluates them ([`crate::solvers`]).
+///
+/// An optimizer which evaluates a population (`collect`) is given a placeholder for every
+/// member the host has not told, so that the attempt goes on to the end of the step and every
+/// member of the generation is asked for together; any other misses its first point.
+struct Minimized {
+    told: Told,
+    collect: bool,
+}
+
+impl Minimized {
+    /// The residuals of a point as the optimizers see them, or a miss.
+    fn residuals(&self, x: &[f64]) -> Option<Vec<f64>> {
+        let mut evaluations = lock(&self.told.evaluations);
+        if let Some(residuals) = evaluations.residuals.get(&key(x)) {
+            return Some(crate::solvers::finite(residuals.clone()));
+        }
+        evaluations.miss(Wanted::Residuals(x.to_vec()));
+        None
+    }
+}
+
+impl CostFunction for Minimized {
+    type Param = Vec<f64>;
+    type Output = f64;
+    type Error = Pending;
+
+    fn cost(&self, x: &Vec<f64>) -> Result<f64, Pending> {
+        match self.residuals(x) {
+            Some(residuals) => Ok(0.5 * crate::loss::dot(&residuals, &residuals)),
+            None if self.collect => Ok(placeholder(&self.told.problem)),
+            None => Err(Pending),
+        }
+    }
+}
+
+impl Gradient for Minimized {
+    type Gradient = Vec<f64>;
+
+    /// The gradient out of the residuals and the jacobian of the differences of a point,
+    /// asked for together as the residuals and the jacobian of the Levenberg-Marquardt are.
+    fn gradient(&self, x: &Vec<f64>) -> Result<Vec<f64>, Pending> {
+        let (residuals, jacobian) = {
+            let k = key(x);
+            let mut evaluations = lock(&self.told.evaluations);
+            match (evaluations.residuals.get(&k), evaluations.jacobians.get(&k)) {
+                (Some(residuals), Some(jacobian)) => (residuals.clone(), jacobian.clone()),
+                _ => {
+                    evaluations.miss(Wanted::Residuals(x.clone()));
+                    evaluations.miss(Wanted::Jacobian(x.clone()));
+                    return Err(Pending);
+                }
+            }
+        };
+        let residuals = crate::solvers::finite(residuals);
+        Ok(crate::solvers::gradient_of(jacobian, &residuals, x.len()))
+    }
+}
+
+impl Constraints for Minimized {
+    type Set = ConstraintSet<BoxBounds<Vec<f64>>>;
+
+    fn constraints(&self) -> <Self::Set as ConstraintDescription>::Borrowed<'_> {
+        self.told.constraints()
+    }
+}
+
+/// An optimizer of basin besides the Levenberg-Marquardt ([`crate::solvers`]), which runs
+/// again from its start on every attempt, as the Levenberg-Marquardt does.
+struct Basin {
+    settings: Settings,
+    start: Vec<f64>,
+    /// The index of the run, which the seed of a stochastic optimizer derives from.
+    run: u64,
+    /// The trace of its last attempt, whose steps are the ones of every attempt before it.
+    trace: Vec<f64>,
+}
+
+impl Run for Basin {
+    fn advance(
+        &mut self,
+        problem: &Arc<Problem>,
+        evaluations: &Shared,
+        stop: bool,
+    ) -> Result<Progress, FitError> {
+        let told = Told::new(problem, evaluations);
+        let sigma = crate::solvers::sigma_of(&told.lower, &told.upper);
+        // the optimizers whose step evaluates a generation whose members do not depend on
+        // each other
+        let collect = matches!(
+            self.settings.algorithm,
+            Algorithm::CmaEs(_) | Algorithm::ParticleSwarm(_) | Algorithm::Direct(_)
+        );
+        let minimized = Minimized { told, collect };
+        let settings = &self.settings;
+        self.trace.clear();
+        let trace = &mut self.trace;
+        macro_rules! go {
+            ($solver:expr, from $from:expr) => {
+                stepped(
+                    Executor::from_start(minimized, $solver, $from.to_vec()),
+                    settings,
+                    evaluations,
+                    stop,
+                    trace,
+                )
+            };
+            ($solver:expr, state $state:expr) => {
+                stepped(
+                    Executor::new(minimized, $solver, $state),
+                    settings,
+                    evaluations,
+                    stop,
+                    trace,
+                )
+            };
+        }
+        crate::solvers::basin_solver!(settings, self.run, sigma, &self.start, go)
+    }
+
+    fn trace(&self) -> &[f64] {
+        &self.trace
+    }
+}
+
+/// The end of an optimizer of basin at a state: its best point, with the termination of its
+/// report.
+fn ended_at<S>(
+    state: &S,
+    counts: EvalCounts,
+    termination: Termination<f64>,
+    stage: TerminationStage,
+    trace: &[f64],
+) -> Progress
+where
+    S: State<Param = Vec<f64>, Float = f64>,
+{
+    let report = TerminationReport::new(termination, stage, state.iter());
+    Progress::Ended(Ended {
+        x: state.best_param().clone(),
+        residuals: None,
+        iterations: state.iter(),
+        evaluations: counts.cost_evals + counts.residual_evals,
+        jacobians: counts.gradient_evals + counts.jacobian_evals,
+        status: format!("{:?}", report.code()),
+        polish_status: None,
+        trace: trace.to_vec(),
+    })
+}
+
+/// A step of an optimizer of basin which misses evaluations: the host is asked for them, or,
+/// for a fit which is stopped, the optimizer ends at the state before the step.
+fn missing_step<S>(before: Option<(S, EvalCounts)>, evaluations: &Shared, trace: &[f64]) -> Progress
+where
+    S: State<Param = Vec<f64>, Float = f64>,
+{
+    match before {
+        None => Progress::Missing,
+        Some((state, counts)) => {
+            lock(evaluations).missed.clear();
+            let termination = Termination::Application(ApplicationStop::new("the fit was stopped"));
+            ended_at(
+                &state,
+                counts,
+                termination,
+                TerminationStage::Boundary,
+                trace,
+            )
+        }
+    }
+}
+
+/// An attempt of an optimizer of basin from its start, step by step as the executor of the
+/// batch runs it ([`Executor::into_stepper`]), as far as the evaluations of the host reach. The
+/// limits are the ones of the batch but its time, as a module of `wasm32-unknown-unknown` has
+/// no clock: a host stops a fit by its own ([`Asking::stop`]).
+fn stepped<So, S>(
+    executor: Executor<Minimized, S, So>,
+    settings: &Settings,
+    evaluations: &Shared,
+    stop: bool,
+    trace: &mut Vec<f64>,
+) -> Result<Progress, FitError>
+where
+    So: Solver<Minimized, S, Error = ConstraintSolveError<Pending>>,
+    S: State<Param = Vec<f64>, Float = f64> + CountsMirror + Clone,
+{
+    let mut executor = executor.max_iter(settings.max_iterations);
+    if let Some(limit) = settings.max_evaluations {
+        executor = executor.max_cost_evals(limit);
+    }
+    let missed_any = || !lock(evaluations).missed.is_empty();
+    let mut stepper = match executor.into_stepper() {
+        Ok(stepper) => stepper,
+        Err(_) if missed_any() => return Ok(Progress::Missing),
+        Err(error) => {
+            missed(error)?;
+            return Ok(Progress::Missing);
+        }
+    };
+    if missed_any() {
+        return Ok(Progress::Missing);
+    }
+    // the cost of the best point at the start and after every step, as the check of a stop of
+    // the batch sees it
+    record(trace, stepper.state().iter(), stepper.state().best_cost());
+    loop {
+        let before = stop.then(|| (stepper.state().clone(), *stepper.counts()));
+        match stepper.step() {
+            Ok(_) if missed_any() => return Ok(missing_step(before, evaluations, trace)),
+            Ok(StepOutcome::Continue) => {
+                record(trace, stepper.state().iter(), stepper.state().best_cost());
+            }
+            Ok(StepOutcome::Stopped(report)) => {
+                let state = stepper.state();
+                let counts: EvalCounts = *stepper.counts();
+                return Ok(Progress::Ended(Ended {
+                    x: state.best_param().clone(),
+                    residuals: None,
+                    iterations: state.iter(),
+                    evaluations: counts.cost_evals + counts.residual_evals,
+                    jacobians: counts.gradient_evals + counts.jacobian_evals,
+                    status: format!("{:?}", report.code()),
+                    polish_status: None,
+                    trace: trace.clone(),
+                }));
+            }
+            Err(_) if missed_any() => return Ok(missing_step(before, evaluations, trace)),
+            Err(error) => {
+                missed(error)?;
+                return Ok(missing_step(before, evaluations, trace));
+            }
+        }
+    }
+}
+
 /// The phase of a fit.
 enum Phase {
     /// The tables of the conditions at the start are asked for, against which the definition
@@ -881,9 +1133,15 @@ impl Asking {
                 let index = self.runs.len();
                 let from = self.points[index].clone();
                 self.run = Some(match self.settings.algorithm {
-                    Algorithm::LevenbergMarquardt => Box::new(Marquardt {
+                    Algorithm::LevenbergMarquardt(_) => Box::new(Marquardt {
                         settings: self.settings.clone(),
                         start: from,
+                        trace: Vec::new(),
+                    }),
+                    algorithm if algorithm.of_solvers() => Box::new(Basin {
+                        settings: self.settings.clone(),
+                        start: from,
+                        run: index as u64,
                         trace: Vec::new(),
                     }),
                     _ => {

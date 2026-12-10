@@ -107,6 +107,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SIMULATION_CONTRACT", SIMULATION_CONTRACT)?;
     m.add("FIT_CONTRACT", sbmlsim_fit::FIT_CONTRACT)?;
     m.add("FIT_CONVERGED", sbmlsim_fit::CONVERGED.to_vec())?;
+    m.add("FIT_METHODS", fit_methods(m.py())?)?;
     m.add("FIT_FAILED_RUN", sbmlsim_fit::FAILED_RUN)?;
     m.add("FIGURE_CONTRACT", sbmlsim_plot::FIGURE_CONTRACT)?;
     m.add("COLOR_SCALES", sbmlsim_plot::COLOR_SCALES.to_vec())?;
@@ -245,4 +246,22 @@ fn runtime_wasm(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 #[pyfunction]
 fn plot_wasm(py: Python<'_>) -> Bound<'_, PyBytes> {
     PyBytes::new(py, sbmlsim_host::PLOT_WASM)
+}
+
+/// The optimizers of a fit by their names (`sbmlsim_fit::METHODS`): their `kind`, the fields of
+/// the settings they read (`settings`), the fields of their block (`options`), whether they
+/// start at the start of a run (`uses_start`) and whether they need finite bounds
+/// (`finite_bounds`).
+fn fit_methods(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
+    let methods = pyo3::types::PyDict::new(py);
+    for method in sbmlsim_fit::METHODS {
+        let entry = pyo3::types::PyDict::new(py);
+        entry.set_item("kind", method.kind)?;
+        entry.set_item("settings", method.settings.to_vec())?;
+        entry.set_item("options", method.options.to_vec())?;
+        entry.set_item("uses_start", method.uses_start)?;
+        entry.set_item("finite_bounds", method.finite_bounds)?;
+        methods.set_item(method.name, entry)?;
+    }
+    Ok(methods)
 }

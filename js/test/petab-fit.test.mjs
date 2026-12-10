@@ -18,6 +18,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { createCompiler } from "../compile.mjs";
+import { FIT_METHODS } from "../fitproblem.mjs";
 import { openPetab } from "../petab.mjs";
 import { createPool } from "../pool.mjs";
 import { ROOT, cli, compilerWasm, loaderRuntime, nodeWorker } from "./helpers.mjs";
@@ -197,7 +198,14 @@ test("a pool fits a problem with the bits of the loader", async () => {
   try {
     const here = await openPetab({ compiler: await compiler(), runtime, files: filesOf(DEMO) });
     const there = await openPetab({ compiler: await compiler(), pool, files: filesOf(DEMO) });
-    for (const options of [{}, { algorithm: "levenbergMarquardt" }, { starts: 3, seed: 5 }]) {
+    for (const options of [
+      {},
+      { algorithm: "levenbergMarquardt" },
+      { starts: 3, seed: 5 },
+      // a generation of a population is one step on the workers
+      { algorithm: { cmaEs: { seed: 3 } }, maxIterations: 20 },
+      { algorithm: "lbfgsb", maxIterations: 20 },
+    ]) {
       const a = await here.fit(options);
       const b = await there.fit(options);
       assert.deepEqual(b.x, a.x);
@@ -241,6 +249,36 @@ test("a fit of several starts gives the best of their runs", async () => {
     assert.match(evolution.polishStatus, CONVERGED_OR_GRADIENT);
     assert.throws(() => problem.starts([[1]]), /estimates 2 parameters/);
     await assert.rejects(problem.fit({ maxIteration: 3 }), /unknown options maxIteration/);
+  } finally {
+    problem.close();
+  }
+});
+
+test("every optimizer of fit/1 fits a problem of a page", async () => {
+  const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO) });
+  try {
+    const best = await problem.fit();
+    const camel = (name) => name.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+    for (const [name, method] of Object.entries(FIT_METHODS)) {
+      const fit = await problem.fit({ algorithm: camel(name), maxIterations: 60 });
+      assert.ok(fit.evaluations > 0 && fit.simulations > 0, `${name}: ${fit.status}`);
+      assert.equal(fit.jacobians > 0, method.kind !== "derivative_free" && method.kind !== "global" || name === "differential_evolution", name);
+      // the demo has one minimum, which every optimizer finds
+      const apart = Math.abs(fit.objective - best.objective) / Math.max(Math.abs(best.objective), 1);
+      assert.ok(apart < 1e-3, `${name}: the objective ${fit.objective} != ${best.objective} (${fit.status})`);
+    }
+    // the options of an optimizer in camel case
+    const swarm = await problem.fit({ algorithm: { particleSwarm: { seed: 4, swarmSize: 12 } }, maxIterations: 5 });
+    assert.equal(swarm.iterations, 5);
+    await assert.rejects(problem.fit({ algorithm: "bfgs" }), /algorithm is one of trustRegion, levenbergMarquardt/);
+    await assert.rejects(problem.fit({ algorithm: "nelder_mead" }), /algorithm is one of/);
+    await assert.rejects(
+      problem.fit({ algorithm: { tnc: { maxCGIterations: 3 } } }),
+      /the algorithm tnc has no option maxCGIterations; its options are memory, maxCgIterations/,
+    );
+    await assert.rejects(problem.fit({ algorithm: { lbfgsb: {}, tnc: {} } }), /algorithm is one of/);
+    // a setting an optimizer would ignore is refused by its name
+    await assert.rejects(problem.fit({ algorithm: "bobyqa", stepTolerance: 1e-6 }), /step_tolerance, which the optimizer bobyqa would ignore/);
   } finally {
     problem.close();
   }

@@ -73,17 +73,27 @@ pub(crate) enum Status {
 pub const FAILED_RUN: &str = "Failed";
 
 /// The statuses of a fit whose optimizer converged, scipy's `success`: the trust region at its
-/// `gtol`, `ftol`, `xtol` or both of the latter, and a differential evolution whose population
-/// converged. The status of a run is always one name, of an evolution the one of its
+/// `gtol`, `ftol`, `xtol` or both of the latter, a differential evolution whose population
+/// converged, and the convergence tests of the optimizers of basin. The status of a run is always one name, of an evolution the one of its
 /// population, and the status of its polish a field of its own (`polish_status`). The one
 /// vocabulary of the statuses a host reads, the `CONVERGED` of sbmlsim's `fit_core` among
 /// them.
-pub const CONVERGED: [&str; 5] = [
+pub const CONVERGED: [&str; 14] = [
     "SolverConverged",
     "RelativeCostTolerance",
     "RelativeParamTolerance",
     "RelativeCostAndParamTolerance",
     "PopulationConverged",
+    // the convergences of the optimizers of basin ([`crate::solvers`])
+    "GradientTolerance",
+    "RelativeGradientTolerance",
+    "ProjectedGradientTolerance",
+    "ParamTolerance",
+    "CostTolerance",
+    "SimplexTolerance",
+    "CmaEsTolerance",
+    "RhoTolerance",
+    "MeshTolerance",
 ];
 
 impl Status {
@@ -877,7 +887,7 @@ fn solve_lsq_trust_region(
 /// `J^T f` of the failure residuals. The difference quotients of such a row are zero by
 /// themselves. The jacobian a problem answers keeps its rows, so an analysis of a point which
 /// failed is refused for them.
-fn without_failed_rows(mut jacobian: Vec<f64>, f: &[f64]) -> Vec<f64> {
+pub(crate) fn without_failed_rows(mut jacobian: Vec<f64>, f: &[f64]) -> Vec<f64> {
     if f.is_empty() {
         return jacobian;
     }

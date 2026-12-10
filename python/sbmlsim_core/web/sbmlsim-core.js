@@ -5034,6 +5034,124 @@ var sbmlsimCore = (() => {
     return handles;
   }
 
+  // fitproblem.mjs
+  var FIT_CONVERGED = Object.freeze([
+    "SolverConverged",
+    "RelativeCostTolerance",
+    "RelativeParamTolerance",
+    "RelativeCostAndParamTolerance",
+    "PopulationConverged",
+    "GradientTolerance",
+    "RelativeGradientTolerance",
+    "ProjectedGradientTolerance",
+    "ParamTolerance",
+    "CostTolerance",
+    "SimplexTolerance",
+    "CmaEsTolerance",
+    "RhoTolerance",
+    "MeshTolerance"
+  ]);
+  var FIT_METHODS = Object.freeze({
+    trust_region: Object.freeze({
+      kind: "least_squares",
+      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "loss", "f_scale", "x_scale", "diff_step", "automatic_diff_step"]),
+      options: Object.freeze([]),
+      uses_start: true,
+      finite_bounds: false
+    }),
+    levenberg_marquardt: Object.freeze({
+      kind: "least_squares",
+      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance"]),
+      options: Object.freeze(["tau", "rstep", "theta"]),
+      uses_start: true,
+      finite_bounds: false
+    }),
+    differential_evolution: Object.freeze({
+      kind: "global",
+      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "x_scale", "diff_step", "automatic_diff_step"]),
+      options: Object.freeze(["seed", "population", "f", "dither", "cr", "tol", "atol", "polish"]),
+      uses_start: false,
+      finite_bounds: true
+    }),
+    lbfgsb: Object.freeze({
+      kind: "gradient",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations", "gradient_tolerance", "cost_tolerance"]),
+      options: Object.freeze(["memory"]),
+      uses_start: true,
+      finite_bounds: false
+    }),
+    tnc: Object.freeze({
+      kind: "gradient",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations", "gradient_tolerance"]),
+      options: Object.freeze(["memory", "max_cg_iterations", "cg_tolerance", "difference_step"]),
+      uses_start: true,
+      finite_bounds: false
+    }),
+    slsqp: Object.freeze({
+      kind: "gradient",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+      options: Object.freeze(["accuracy", "max_subproblem_iterations"]),
+      uses_start: true,
+      finite_bounds: false
+    }),
+    bobyqa: Object.freeze({
+      kind: "derivative_free",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+      options: Object.freeze(["initial_radius", "final_radius", "interpolation_points"]),
+      uses_start: true,
+      finite_bounds: false
+    }),
+    cobyla: Object.freeze({
+      kind: "derivative_free",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+      options: Object.freeze(["initial_radius", "final_radius"]),
+      uses_start: true,
+      finite_bounds: false
+    }),
+    nelder_mead: Object.freeze({
+      kind: "derivative_free",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+      options: Object.freeze(["adaptive", "simplex_size_tolerance", "simplex_cost_tolerance"]),
+      uses_start: true,
+      finite_bounds: false
+    }),
+    mads: Object.freeze({
+      kind: "derivative_free",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+      options: Object.freeze(["initial_poll_size", "minimum_poll_size"]),
+      uses_start: true,
+      finite_bounds: false
+    }),
+    cma_es: Object.freeze({
+      kind: "global",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+      options: Object.freeze(["seed", "sigma", "population", "distribution_tolerance"]),
+      uses_start: true,
+      finite_bounds: false
+    }),
+    particle_swarm: Object.freeze({
+      kind: "global",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+      options: Object.freeze(["seed", "swarm_size", "inertia", "cognitive", "social"]),
+      uses_start: false,
+      finite_bounds: true
+    }),
+    direct: Object.freeze({
+      kind: "global",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+      options: Object.freeze(["epsilon", "radius_tolerance", "volume_tolerance"]),
+      uses_start: false,
+      finite_bounds: true
+    }),
+    gbnm: Object.freeze({
+      kind: "global",
+      settings: Object.freeze(["max_iterations", "max_seconds", "max_evaluations"]),
+      options: Object.freeze(["seed", "restart_candidates", "initial_simplex_fraction"]),
+      uses_start: true,
+      finite_bounds: true
+    })
+  });
+
   // petab.mjs
   var PETAB_EXPORTS = [
     "allocate",
@@ -5255,10 +5373,19 @@ var sbmlsimCore = (() => {
      *   uniformly in the space the optimizer searches (`log10` of a parameter of positive bounds)
      *   with `seed`; the nominal values alone without it
      * @param {number} [options.seed] the seed of the drawn starts (0)
-     * @param {"trustRegion"|"levenbergMarquardt"|{differentialEvolution: object}} [options.algorithm]
-     *   the optimizer, trust region reflective by default; a differential evolution takes
-     *   `{ seed, population, f, cr, polish }`
+     * @param {string|object} [options.algorithm] the optimizer, trust region reflective
+     *   (`"trustRegion"`) by default: the name in camel case of one of `FIT_METHODS` of
+     *   `fitproblem.mjs` (`"levenbergMarquardt"`, `"lbfgsb"`, `"tnc"`, `"slsqp"`, `"bobyqa"`,
+     *   `"cobyla"`, `"nelderMead"`, `"mads"`, `"cmaEs"`, `"particleSwarm"`, `"direct"`,
+     *   `"gbnm"`), or a block of that name with its options in camel case
+     *   (`{ differentialEvolution: { seed, population, f, cr, polish } }`,
+     *   `{ cmaEs: { seed: 7, population: 12 } }`), see the optimizers of `fit/1`. A generation of
+     *   a population (`differentialEvolution`, `cmaEs`, `particleSwarm`, `direct`) is one step
+     *   whose simulations run next to each other on the workers; an optimizer refuses a setting
+     *   it would ignore
      * @param {number} [options.maxIterations] the iterations of a fit (100)
+     * @param {number} [options.maxEvaluations] the evaluations of the cost a fit may take, the
+     *   `max_evaluations` of `fit/1` (`max_nfev` of the trust region)
      * @param {number} [options.gradientTolerance] the tolerance of the scaled gradient (`gtol`)
      * @param {number} [options.stepTolerance] the relative tolerance of the step (`xtol`)
      * @param {number} [options.costTolerance] the relative tolerance of the cost (`ftol`); each
@@ -5691,6 +5818,41 @@ var sbmlsimCore = (() => {
       this.engine.close();
     }
   };
+  function snakeCase(name) {
+    return name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+  }
+  function camelCase(name) {
+    return name.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+  }
+  function fitAlgorithm(algorithm) {
+    const names = Object.keys(FIT_METHODS).map(camelCase);
+    const known = `algorithm is one of ${names.join(", ")}, or a block of one of them with its options`;
+    let name = algorithm;
+    let options = {};
+    if (typeof algorithm !== "string") {
+      const keys = algorithm !== null && typeof algorithm === "object" ? Object.keys(algorithm) : [];
+      if (keys.length !== 1) throw new TypeError(known);
+      [name] = keys;
+      options = algorithm[name] ?? {};
+      if (typeof options !== "object" || Array.isArray(options)) {
+        throw new TypeError(`the options of the algorithm ${name} are an object`);
+      }
+    }
+    const method = FIT_METHODS[snakeCase(name)];
+    if (method === void 0 || camelCase(snakeCase(name)) !== name) throw new TypeError(known);
+    const block = {};
+    for (const [key, value] of Object.entries(options)) {
+      const field = snakeCase(key);
+      if (!method.options.includes(field) || camelCase(field) !== key) {
+        const own = method.options.map(camelCase);
+        throw new TypeError(
+          `the algorithm ${name} has no option ${key}; its options are ${own.length > 0 ? own.join(", ") : "none"}`
+        );
+      }
+      block[field] = value;
+    }
+    return Object.keys(block).length > 0 ? { [snakeCase(name)]: block } : snakeCase(name);
+  }
   var TABLE_KINDS = ["conditions", "experiments", "observables", "measurements", "parameters", "mappings"];
   function tablesOf(tables) {
     const out = { yaml: tables.yaml };
@@ -5703,18 +5865,21 @@ var sbmlsimCore = (() => {
     }
     return out;
   }
-  function fitSettings({ algorithm, maxIterations, gradientTolerance, stepTolerance, costTolerance, ...rest }) {
+  function fitSettings({
+    algorithm,
+    maxIterations,
+    maxEvaluations,
+    gradientTolerance,
+    stepTolerance,
+    costTolerance,
+    ...rest
+  }) {
     const unknown = Object.keys(rest);
     if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
     const settings = {};
-    if (algorithm === "trustRegion") settings.algorithm = "trust_region";
-    else if (algorithm === "levenbergMarquardt") settings.algorithm = "levenberg_marquardt";
-    else if (algorithm?.differentialEvolution !== void 0) {
-      settings.algorithm = { differential_evolution: algorithm.differentialEvolution };
-    } else if (algorithm !== void 0) {
-      throw new TypeError("algorithm is trustRegion, levenbergMarquardt or { differentialEvolution }");
-    }
+    if (algorithm !== void 0) settings.algorithm = fitAlgorithm(algorithm);
     if (maxIterations !== void 0) settings.max_iterations = maxIterations;
+    if (maxEvaluations !== void 0) settings.max_evaluations = maxEvaluations;
     if (gradientTolerance !== void 0) settings.gradient_tolerance = gradientTolerance;
     if (stepTolerance !== void 0) settings.step_tolerance = stepTolerance;
     if (costTolerance !== void 0) settings.cost_tolerance = costTolerance;

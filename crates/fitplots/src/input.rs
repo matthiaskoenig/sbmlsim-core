@@ -81,14 +81,23 @@ fn nan() -> f64 {
 }
 
 /// The statuses of a run whose optimizer converged (`FIT_CONVERGED` of the python package,
-/// `CONVERGED` of `sbmlsim-fit`): the trust region at a tolerance and a differential evolution
-/// whose population converged.
-pub const CONVERGED: [&str; 5] = [
+/// `CONVERGED` of `sbmlsim-fit`): the trust region at a tolerance, a differential evolution
+/// whose population converged, and the convergences of the optimizers of basin.
+pub const CONVERGED: [&str; 14] = [
     "SolverConverged",
     "RelativeCostTolerance",
     "RelativeParamTolerance",
     "RelativeCostAndParamTolerance",
     "PopulationConverged",
+    "GradientTolerance",
+    "RelativeGradientTolerance",
+    "ProjectedGradientTolerance",
+    "ParamTolerance",
+    "CostTolerance",
+    "SimplexTolerance",
+    "CmaEsTolerance",
+    "RhoTolerance",
+    "MeshTolerance",
 ];
 
 /// A fit of several starts: the result of `PetabProblem.fit`, whose other fields are ignored.
