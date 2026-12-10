@@ -57,7 +57,7 @@ pub struct FitAnswer {
     /// The ids of the inner parameters of a hierarchical fit, whose values in `x` are their
     /// optimum at the outer ones ([`Executor::fit_hierarchical`]); empty for a fit of every
     /// parameter.
-    pub inner: Vec<String>,
+    pub inner_parameters: Vec<String>,
 }
 
 #[cfg(feature = "native")]
@@ -1025,7 +1025,7 @@ impl Executor {
             x: fit.values.clone(),
             objective: fit.cost - offset,
             fit,
-            inner: Vec::new(),
+            inner_parameters: Vec::new(),
         })
     }
 
@@ -1069,16 +1069,21 @@ impl Executor {
         let fit = problem
             .optimize(&self.plan.fit_settings(settings))
             .map_err(|err| PetabError::Engine(err.to_string()))?;
-        let inner = match problem.inner_at(&fit.x) {
-            Ok(values) => values,
-            // a run which failed has no optimum of the inner parameters: they keep their start
-            Err(_) => self.plan.inner_start(&start)?,
+        // a run which failed, and a point whose simulation fails, has no optimum of the inner
+        // parameters: they keep their start
+        let inner = match fit.status == sbmlsim_fit::FAILED_RUN {
+            true => None,
+            false => problem.inner_at(&fit.x).ok(),
+        };
+        let inner = match inner {
+            Some(values) => values,
+            None => self.plan.inner_start(&start)?,
         };
         Ok(FitAnswer {
             x: self.plan.hierarchical_point(&fit.values, &inner)?,
             objective: fit.cost - offset,
             fit,
-            inner: problem.inner_ids(),
+            inner_parameters: problem.inner_ids(),
         })
     }
 }

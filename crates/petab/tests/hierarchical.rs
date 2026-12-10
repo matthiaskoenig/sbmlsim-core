@@ -13,7 +13,9 @@
 //!   one: an offset of a noise which moves with the outer parameters,
 //! - `obs_d = B` of the noise `sigma_d`: a sigma alone.
 //!
-//! Its data is the simulation at known values with a noise of fixed draws. The hierarchical
+//! The problem is the one of `tests/data/hierarchical`, which the tests of the JavaScript host
+//! fit as well. Its data is the simulation at known values with a noise of fixed draws (a
+//! standard deviation of 0.05). The hierarchical
 //! fit searches `k1`, `k2` and `sd_c`, the full fit those and the six inner parameters, and
 //! both reach the same optimum.
 
@@ -24,172 +26,45 @@ use sbmlsim_fit::{Ask, Asking, JacobianChoice, Opening, Settings, Simulation};
 use sbmlsim_host::{ModuleCache, NativeCRuntime};
 use sbmlsim_petab::{Executor, Hierarchical, InMemory, Options, PetabProblem, Plan};
 
-const MODEL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
-  <model id="conversion">
-    <listOfCompartments>
-      <compartment id="c" size="1" constant="true"/>
-    </listOfCompartments>
-    <listOfSpecies>
-      <species id="A" compartment="c" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
-      <species id="B" compartment="c" initialConcentration="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
-    </listOfSpecies>
-    <listOfParameters>
-      <parameter id="k1" value="0.8" constant="true"/>
-      <parameter id="k2" value="0.6" constant="true"/>
-    </listOfParameters>
-    <listOfReactions>
-      <reaction id="forward" reversible="false">
-        <listOfReactants><speciesReference species="A" stoichiometry="1" constant="true"/></listOfReactants>
-        <listOfProducts><speciesReference species="B" stoichiometry="1" constant="true"/></listOfProducts>
-        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>k1</ci><ci>A</ci></apply></math></kineticLaw>
-      </reaction>
-      <reaction id="backward" reversible="false">
-        <listOfReactants><speciesReference species="B" stoichiometry="1" constant="true"/></listOfReactants>
-        <listOfProducts><speciesReference species="A" stoichiometry="1" constant="true"/></listOfProducts>
-        <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><ci>k2</ci><ci>B</ci></apply></math></kineticLaw>
-      </reaction>
-    </listOfReactions>
-  </model>
-</sbml>"#;
+/// The directory of the problem.
+fn directory() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hierarchical")
+}
 
-const YAML: &str = "format_version: 2.0.0
-parameter_files: [parameters.tsv]
-model_files:
-  conversion: {location: model.xml, language: sbml}
-condition_files: [conditions.tsv]
-experiment_files: [experiments.tsv]
-observable_files: [observables.tsv]
-measurement_files: [measurements.tsv]
-extensions:
-  sbmlsim:
-    version: 0.1.0
-    required: false
-    parameters:
-      scale_b: {parameter_type: scaling}
-";
-
-const CONDITIONS: &str = "conditionId\ttargetId\ttargetValue
-low\tA\t1
-high\tA\t2
-";
-
-const EXPERIMENTS: &str = "experimentId\ttime\tconditionId
-e1\t0\tlow
-e2\t0\thigh
-";
-
-const OBSERVABLES: &str = "observableId\tobservableFormula\tnoiseFormula\tnoiseDistribution\tobservablePlaceholders\tnoisePlaceholders
-obs_a\tobservableParameter1_obs_a * A + observableParameter2_obs_a\tnoiseParameter1_obs_a\tnormal\tobservableParameter1_obs_a;observableParameter2_obs_a\tnoiseParameter1_obs_a
-obs_b\tscale_b * B\t0.05\tnormal\t\t
-obs_c\tA + B + offset_c\tsd_c\tnormal\t\t
-obs_d\tB\tsigma_d\tnormal\t\t
-";
-
-/// The parameter table: `k1`, `k2` and `sd_c` are outer parameters, the others inner ones,
-/// `scale_b` by the extension.
-const PARAMETERS: &str =
-    "parameterId\tlowerBound\tupperBound\tnominalValue\testimate\tparameterType
-k1\t0.01\t10\t0.5\ttrue\t
-k2\t0.01\t10\t0.5\ttrue\t
-sd_c\t0.001\t10\t0.1\ttrue\t
-scale_a\t0.01\t100\t1\ttrue\tscaling
-offset_a\t-10\t10\t0\ttrue\toffset
-sigma_a\t0.001\t10\t0.1\ttrue\tsigma
-scale_b\t0.01\t100\t1\ttrue\t
-offset_c\t-10\t10\t0\ttrue\toffset
-sigma_d\t0.001\t10\t0.1\ttrue\tsigma
-";
-
-const TIMES: [f64; 6] = [0.0, 0.5, 1.0, 2.0, 4.0, 8.0];
-
-/// The measurements as `(observable, experiment, time)`, in the order of the table.
-fn measured() -> Vec<(&'static str, &'static str, f64)> {
-    let mut out = Vec::new();
-    for experiment in ["e1", "e2"] {
-        for observable in ["obs_a", "obs_b", "obs_c", "obs_d"] {
-            for time in TIMES {
-                out.push((observable, experiment, time));
+/// The files of the problem, the text of a file replaced by `changes` of `(file, from, to)`.
+fn files(changes: &[(&str, &str, &str)]) -> InMemory {
+    let mut files: InMemory = HashMap::new();
+    for entry in std::fs::read_dir(directory()).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        for (file, from, to) in changes {
+            if *file == name {
+                assert!(text.contains(from), "{name}: {from}");
+                text = text.replace(from, to);
             }
         }
+        files.insert(name, text.into_bytes());
     }
-    out
+    files
 }
 
-fn measurements(values: &[f64]) -> String {
-    let mut table =
-        "observableId\texperimentId\ttime\tmeasurement\tobservableParameters\tnoiseParameters\n"
-            .to_string();
-    for ((observable, experiment, time), value) in measured().iter().zip(values) {
-        let (parameters, noise) = match *observable {
-            "obs_a" => ("scale_a;offset_a", "sigma_a"),
-            _ => ("", ""),
-        };
-        table.push_str(&format!(
-            "{observable}\t{experiment}\t{time}\t{value}\t{parameters}\t{noise}\n"
-        ));
-    }
-    table
-}
-
-fn files(observables: &str, parameters: &str, values: &[f64]) -> InMemory {
-    [
-        ("problem.yaml", YAML.to_string()),
-        ("model.xml", MODEL.to_string()),
-        ("conditions.tsv", CONDITIONS.to_string()),
-        ("experiments.tsv", EXPERIMENTS.to_string()),
-        ("observables.tsv", observables.to_string()),
-        ("measurements.tsv", measurements(values)),
-        ("parameters.tsv", parameters.to_string()),
-    ]
-    .into_iter()
-    .map(|(name, text)| (name.to_string(), text.into_bytes()))
-    .collect()
-}
-
-fn plan_of(observables: &str, parameters: &str, values: &[f64]) -> Plan {
-    let problem =
-        PetabProblem::read("problem.yaml", &files(observables, parameters, values)).unwrap();
+fn plan_of(changes: &[(&str, &str, &str)]) -> Plan {
+    let problem = PetabProblem::read("problem.yaml", &files(changes)).unwrap();
     Plan::new(&problem, &Options::default()).unwrap()
 }
 
-/// The values the data is simulated at, in the order of the estimated parameters.
+fn executor() -> Executor {
+    let problem = PetabProblem::from_path(directory().join("problem.yaml")).unwrap();
+    Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap()
+}
+
+/// The values the data was simulated at, in the order of the estimated parameters, with a
+/// noise of a standard deviation of 0.05 on every measurement.
 const TRUTH: [f64; 9] = [0.8, 0.3, 0.05, 2.5, 0.4, 0.05, 3.0, 1.2, 0.05];
 
-/// Draws of a standard normal, the same in every run.
-fn draws(n: usize) -> Vec<f64> {
-    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
-    let mut uniform = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state >> 11) as f64 / (1u64 << 53) as f64
-    };
-    (0..n)
-        .map(|_| {
-            let (u, v) = (uniform().max(1e-12), uniform());
-            (-2.0 * u.ln()).sqrt() * (2.0 * std::f64::consts::PI * v).cos()
-        })
-        .collect()
-}
-
-/// The problem with its data: the simulation at [`TRUTH`] with a noise of the standard
-/// deviation of every observable.
-fn executor() -> Executor {
-    let n = measured().len();
-    let placeholder = plan_of(OBSERVABLES, PARAMETERS, &vec![0.0; n]);
-    let simulated = Executor::new(placeholder)
-        .unwrap()
-        .evaluate(&TRUTH)
-        .simulated;
-    let noise = draws(n);
-    let values: Vec<f64> = simulated
-        .iter()
-        .zip(&noise)
-        .map(|(value, draw)| value + 0.05 * draw)
-        .collect();
-    Executor::new(plan_of(OBSERVABLES, PARAMETERS, &values)).unwrap()
-}
+/// The measurements of the problem.
+const MEASUREMENTS: usize = 48;
 
 fn settings() -> Settings {
     Settings {
@@ -226,7 +101,7 @@ fn the_plan_reads_the_inner_parameters_of_the_column_and_the_extension() {
         .map(|p| p.id.as_str())
         .collect();
     assert_eq!(outer, ["k1", "k2", "sd_c"]);
-    assert_eq!(problem.measurements.len(), measured().len());
+    assert_eq!(problem.measurements.len(), MEASUREMENTS);
 }
 
 #[test]
@@ -238,7 +113,7 @@ fn the_hierarchical_fit_reaches_the_optimum_of_the_full_fit() {
     assert_eq!(full.fit.values.len(), 9);
     assert_eq!(hierarchical.fit.values.len(), 3);
     assert_eq!(
-        hierarchical.inner,
+        hierarchical.inner_parameters,
         [
             "scale_a", "offset_a", "sigma_a", "scale_b", "offset_c", "sigma_d"
         ]
@@ -387,92 +262,84 @@ fn the_hierarchical_fit_asked_for_its_simulations_is_the_one_of_the_batch() {
 /// hierarchical fit is refused, naming the parameter and the rule.
 #[test]
 fn a_hierarchical_fit_is_refused_by_name() {
-    let n = measured().len();
-    let refusal = |observables: &str, parameters: &str| -> String {
-        let plan = plan_of(observables, parameters, &vec![1.0; n]);
+    let refusal = |changes: &[(&str, &str, &str)]| -> String {
+        let plan = plan_of(changes);
         assert!(plan.definition(&plan.nominal()).is_ok());
         match &plan.hierarchical {
             Hierarchical::Refused(message) => message.clone(),
             other => panic!("not refused: {other:?}"),
         }
     };
-    let laplace = OBSERVABLES.replace("obs_d\tB\tsigma_d\tnormal", "obs_d\tB\tsigma_d\tlaplace");
-    let message = refusal(&laplace, PARAMETERS);
+    let observables = "observables.tsv";
+    let parameters = "parameters.tsv";
+    let message = refusal(&[(
+        observables,
+        "obs_d\tB\tsigma_d\tnormal",
+        "obs_d\tB\tsigma_d\tlaplace",
+    )]);
     assert!(
         message.contains("'obs_d'") && message.contains("laplace"),
         "{message}"
     );
-    let nonlinear = OBSERVABLES.replace("scale_b * B", "B ^ scale_b");
-    let message = refusal(&nonlinear, PARAMETERS);
+    let message = refusal(&[(observables, "scale_b * B", "B ^ scale_b")]);
     assert!(
         message.contains("'scale_b'") && message.contains("linearly"),
         "{message}"
     );
-    let unscaled = OBSERVABLES.replace("scale_b * B", "scale_b * B + A");
-    let message = refusal(&unscaled, PARAMETERS);
+    let message = refusal(&[(observables, "scale_b * B", "scale_b * B + A")]);
     assert!(
         message.contains("'scale_b'") && message.contains("not constant"),
         "{message}"
     );
-    let sigma = OBSERVABLES.replace("obs_d\tB\tsigma_d", "obs_d\tB\t2 * sigma_d");
-    let message = refusal(&sigma, PARAMETERS);
+    let message = refusal(&[(observables, "obs_d\tB\tsigma_d", "obs_d\tB\t2 * sigma_d")]);
     assert!(
         message.contains("'sigma_d'") && message.contains("sigma alone"),
         "{message}"
     );
-    let relative = OBSERVABLES.replace(
-        "obs_c\tA + B + offset_c\tsd_c",
-        "obs_c\tA + B + offset_c\tsd_c * obs_c",
-    );
-    let message = refusal(&relative, PARAMETERS);
+    let message = refusal(&[(observables, "offset_c\tsd_c", "offset_c\tsd_c * obs_c")]);
     assert!(
         message.contains("'obs_c'") && message.contains("reads the observable"),
         "{message}"
     );
-    let unknown = PARAMETERS.replace(
+    let message = refusal(&[(
+        parameters,
         "sigma_d\t0.001\t10\t0.1\ttrue\tsigma",
         "sigma_d\t0.001\t10\t0.1\ttrue\tordinal",
-    );
-    let message = refusal(OBSERVABLES, &unknown);
+    )]);
     assert!(
         message.contains("'sigma_d'") && message.contains("'ordinal'"),
         "{message}"
     );
-    let entity = PARAMETERS.replace(
+    let message = refusal(&[(
+        parameters,
         "k1\t0.01\t10\t0.5\ttrue\t",
         "k1\t0.01\t10\t0.5\ttrue\tscaling",
-    );
-    let message = refusal(OBSERVABLES, &entity);
+    )]);
     assert!(
         message.contains("'k1'") && message.contains("entity of the model"),
         "{message}"
     );
     // a fixed parameter of a type is a parameter as any other
-    let fixed = PARAMETERS.replace(
+    let plan = plan_of(&[(
+        parameters,
         "sigma_d\t0.001\t10\t0.1\ttrue\tsigma",
         "sigma_d\t0.001\t10\t0.1\tfalse\tsigma",
-    );
-    let plan = plan_of(OBSERVABLES, &fixed, &vec![1.0; n]);
+    )]);
     let Hierarchical::Ready(inner) = &plan.hierarchical else {
         panic!("{:?}", plan.hierarchical)
     };
     assert_eq!(inner.parameters.len(), 5);
     // a problem which marks nothing has no hierarchical fit
-    let none = PARAMETERS
-        .replace("scaling", "")
-        .replace("offset\n", "\n")
-        .replace("sigma\n", "\n");
-    let unmarked = YAML.replace(
-        "      scale_b: {parameter_type: scaling}\n",
-        "      scale_b: {scale: lin}\n",
-    );
-    let mut files = files(OBSERVABLES, &none, &vec![1.0; n]);
-    files.insert("problem.yaml".to_string(), unmarked.into_bytes());
-    let plan = Plan::new(
-        &PetabProblem::read("problem.yaml", &files).unwrap(),
-        &Options::default(),
-    )
-    .unwrap();
+    let plan = plan_of(&[
+        (parameters, "\tscaling\n", "\t\n"),
+        (parameters, "\toffset\n", "\t\n"),
+        (parameters, "\tsigma\n", "\t\n"),
+        (
+            "problem.yaml",
+            "scale_b: {parameter_type: scaling}",
+            "scale_b: {scale: lin}",
+        ),
+    ]);
     assert!(
         matches!(plan.hierarchical, Hierarchical::None),
         "{:?}",
@@ -503,7 +370,7 @@ fn the_inner_parameters_are_the_optimum_of_the_likelihood() {
         .enumerate()
         .map(|(position, k)| (plan.parameters[*k].id.as_str(), position))
         .collect();
-    for id in &fit.inner {
+    for id in &fit.inner_parameters {
         for step in [-1e-4, 1e-4] {
             let mut moved = fit.x.clone();
             let position = positions[id.as_str()];
@@ -512,4 +379,138 @@ fn the_inner_parameters_are_the_optimum_of_the_likelihood() {
             assert!(there <= at, "{id}: {there} > {at}");
         }
     }
+}
+
+/// `Fujita_SciSignal2010` of the PEtab benchmark collection, when it is downloaded (see
+/// `tests/benchmark.rs`): 19 estimated parameters, three of them the scaling factors of
+/// relative data, which a copy marks with the column `parameterType`.
+///
+/// The closed form of the scalings is the optimum of the full fit: at the outer parameters of
+/// the optimum of the fit of all 19, the scalings of the inner problem are the ones that fit
+/// found and the objective of the hierarchical problem is its objective, a little lower, as the
+/// full fit stops at the tolerance of its cost (`1e-8`) before its scalings are exactly at
+/// their optimum. The hierarchical fit
+/// searches 16 parameters and reaches that optimum. The problem has a valley which neither fit
+/// walks to its end in the iterations it takes: only the product of `init_EGFR` and
+/// `scaling_pEGFR_tot` is determined, and the objective falls by less than 0.2 as `init_EGFR`
+/// climbs to its upper bound, so the two fits stop at points of that valley a little apart.
+#[test]
+fn the_hierarchical_fit_of_a_benchmark_problem_reaches_the_optimum_of_the_full_fit() {
+    let Some(directory) = benchmark("Fujita_SciSignal2010") else {
+        eprintln!("the PEtab benchmark collection is not downloaded: skipped");
+        return;
+    };
+    let mut files: InMemory = HashMap::new();
+    for entry in std::fs::read_dir(&directory).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        if name == "parameters.tsv" {
+            // the scaling factors marked as such, the column pyPESTO reads
+            text = text
+                .lines()
+                .enumerate()
+                .map(|(k, line)| match (k, line.starts_with("scaling_")) {
+                    (0, _) => format!("{line}\tparameterType\n"),
+                    (_, true) => format!("{line}\tscaling\n"),
+                    (_, false) => format!("{line}\t\n"),
+                })
+                .collect();
+        }
+        files.insert(name, text.into_bytes());
+    }
+    let problem = PetabProblem::read("problem.yaml", &files).unwrap();
+    let executor = Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap();
+    let plan = executor.plan();
+    let settings = Settings::default();
+    let started = std::time::Instant::now();
+    let full = executor.fit(&settings, 4).unwrap();
+    let full_seconds = started.elapsed().as_secs_f64();
+    let started = std::time::Instant::now();
+    let hierarchical = executor.fit_hierarchical(&settings, 4).unwrap();
+    let hierarchical_seconds = started.elapsed().as_secs_f64();
+    eprintln!(
+        "full: {} after {} iterations, {} evaluations in {full_seconds:.2} s ({}); hierarchical: \
+         {} after {} iterations, {} evaluations in {hierarchical_seconds:.2} s ({})",
+        full.objective,
+        full.fit.iterations,
+        full.fit.evaluations,
+        full.fit.status,
+        hierarchical.objective,
+        hierarchical.fit.iterations,
+        hierarchical.fit.evaluations,
+        hierarchical.fit.status,
+    );
+    assert_eq!(full.fit.values.len(), 19);
+    assert_eq!(hierarchical.fit.values.len(), 16);
+    assert_eq!(
+        hierarchical.inner_parameters,
+        ["scaling_pAkt_tot", "scaling_pEGFR_tot", "scaling_pS6_tot"]
+    );
+    // the inner problem at the outer optimum of the full fit is that optimum
+    let estimated = plan.estimated();
+    let is_scaling = |position: usize| {
+        plan.parameters[estimated[position]]
+            .id
+            .starts_with("scaling_")
+    };
+    let outer: Vec<f64> = (0..estimated.len())
+        .filter(|&position| !is_scaling(position))
+        .map(|position| full.x[position])
+        .collect();
+    let problem = executor
+        .hierarchical_problem(&full.x, JacobianChoice::Auto, 4)
+        .unwrap();
+    let x = problem.start();
+    let profiled = problem.cost(&x).unwrap() - plan.cost_offset().unwrap();
+    assert!(
+        profiled <= full.objective + 1e-9 * full.objective.abs()
+            && full.objective - profiled < 1e-5 * full.objective.abs(),
+        "{profiled} != {}",
+        full.objective
+    );
+    let inner = problem.inner_at(&x).unwrap();
+    let point = plan.hierarchical_point(&outer, &inner).unwrap();
+    for (position, (a, b)) in full.x.iter().zip(&point).enumerate() {
+        assert!(
+            (a - b).abs() < 1e-3 * a.abs(),
+            "{}: {a} != {b}",
+            plan.parameters[estimated[position]].id
+        );
+    }
+    // the hierarchical fit reaches it, at a point of the valley at least as good
+    assert!(
+        hierarchical.objective < full.objective + 1e-6 * full.objective.abs()
+            && (hierarchical.objective - full.objective).abs() < 0.05,
+        "{} != {}",
+        hierarchical.objective,
+        full.objective
+    );
+    let evaluation = executor.evaluate(&hierarchical.x);
+    assert!(
+        (hierarchical.objective + evaluation.llh).abs() < 1e-9 * hierarchical.objective.abs(),
+        "{} != {}",
+        hierarchical.objective,
+        -evaluation.llh
+    );
+}
+
+/// A problem of the PEtab benchmark collection converted to v2, where `tests/benchmark.rs`
+/// finds it.
+fn benchmark(name: &str) -> Option<std::path::PathBuf> {
+    const COMMIT: &str = "c44d5ede9bf979db5aa8ae4e94fc31fba9776675";
+    let root = match std::env::var("SBMLSIM_BENCHMARK_PATH") {
+        Ok(path) => std::path::PathBuf::from(path),
+        Err(_) => std::env::var("XDG_CACHE_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|_| {
+                std::env::var("HOME").map(|home| std::path::PathBuf::from(home).join(".cache"))
+            })
+            .ok()?
+            .join("sbmlsim")
+            .join("petab-benchmark")
+            .join(COMMIT),
+    };
+    let path = root.join("v2").join(name);
+    path.join("problem.yaml").is_file().then_some(path)
 }

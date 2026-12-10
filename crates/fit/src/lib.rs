@@ -37,6 +37,9 @@
 //! - [`profiling`] walks the profiles of sbmlsim's adaptive walk over any source of residuals,
 //!   one which asks a host for them as well: the analyses of a document `fitproblem/1` and of a
 //!   PEtab problem.
+//! - [`Inner`] is the inner problem of a hierarchical fit ([`Problem::with_inner`]): offsets,
+//!   scaling factors and standard deviations of measurements solved in closed form at every
+//!   evaluation, the optimizer searching the other parameters.
 //!
 //! The parameters live on a scale ([`Scale`]): an optimizer searches the logarithm of a
 //! parameter whose bounds span decades, which is what a fit of a PBPK model does, and the

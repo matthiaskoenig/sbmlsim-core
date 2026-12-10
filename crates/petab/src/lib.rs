@@ -23,7 +23,9 @@
 //!    it as well.
 //! 4. With the feature `native` (the default), [`Executor`] compiles the models and simulates
 //!    the requests on the engine, and [`Executor::problem`] is the problem of `sbmlsim-fit`
-//!    whose optimizers fit the parameters of the problem.
+//!    whose optimizers fit the parameters of the problem; [`Executor::fit_hierarchical`] fits
+//!    it with the offsets, scalings and sigmas it marks solved in closed form
+//!    ([`hierarchical`]).
 //! 5. [`analyses`] are the profile likelihood, the Fisher information, the global sensitivity
 //!    and the prediction of a problem at a point, and [`sample`] samples its posterior by
 //!    Markov chain Monte Carlo (`sample/1`), natively and ask/tell for a host which simulates.

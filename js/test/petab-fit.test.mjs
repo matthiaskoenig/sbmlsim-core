@@ -42,6 +42,12 @@ const NO_MINIMUM = new Set(["v2.0.0/sbml/0015", "v2.0.0/sbml/0021", "v1.0.0-conv
 /** The conversion problem of the live demo of the documentation. */
 const DEMO = path.join(ROOT, "docs", "demo", "conversion");
 
+/**
+ * The problem of relative data of the tests of the hierarchical fit of `sbmlsim-petab`
+ * (`crates/petab/tests/hierarchical.rs`): offsets, scalings and sigmas of its observables.
+ */
+const HIERARCHICAL = path.join(ROOT, "crates", "petab", "tests", "data", "hierarchical");
+
 /** The files of a problem in a directory, by their names. */
 function filesOf(directory) {
   const files = {};
@@ -68,8 +74,8 @@ function cliHasPetab() {
 }
 
 /** The fit of the command line: the values by id, the objective, the evaluations, the status. */
-function cliFit(yaml) {
-  const output = execFileSync(cli(), ["petab", yaml, "--fit", "--threads", "2"], {
+function cliFit(yaml, flags = []) {
+  const output = execFileSync(cli(), ["petab", yaml, "--fit", ...flags, "--threads", "2"], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -170,6 +176,49 @@ test("a page fits the problem of the demo as the command line does", async (t) =
     }
     const expected = cliFit(path.join(DEMO, "problem.yaml"));
     await assertCliFit(problem, fit, expected, "demo");
+  } finally {
+    problem.close();
+  }
+});
+
+test("a page fits a problem hierarchically as the command line does", async (t) => {
+  const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(HIERARCHICAL) });
+  try {
+    const steps = [];
+    const fit = await problem.fit({ hierarchical: true, maxIterations: 500, onStep: (step) => steps.push(step) });
+    const full = await problem.fit({ maxIterations: 500 });
+    assert.deepEqual(fit.innerParameters, ["scale_a", "offset_a", "sigma_a", "scale_b", "offset_c", "sigma_d"]);
+    assert.deepEqual(full.innerParameters, []);
+    // every estimated parameter, the inner ones at their optimum: the optimum of the full fit
+    assert.equal(fit.x.length, problem.parameters.length);
+    assert.ok(Math.abs(fit.objective - full.objective) < 1e-6 * Math.abs(full.objective), `${fit.objective} ${full.objective}`);
+    assert.ok(fit.x.every((value, k) => Math.abs(value - full.x[k]) < 1e-3 * Math.max(Math.abs(value), 1)), `${fit.x} ${full.x}`);
+    assert.ok(fit.iterations < full.iterations, `${fit.iterations} ${full.iterations}`);
+    const evaluation = await problem.evaluate(fit.x);
+    assert.ok(Math.abs(fit.objective + evaluation.llh) < 1e-9 * Math.abs(fit.objective), `${fit.objective} ${evaluation.llh}`);
+    // the last step simulates the optimum for its inner parameters, and ends the run
+    assert.equal(steps.at(-1).done, true);
+    assert.equal(steps.at(-1).cost, fit.cost);
+    assert.equal(steps.at(-1).simulations, fit.simulations);
+    await assert.rejects(problem.fit({ hierarchical: "yes" }), /hierarchical is a boolean/);
+    if (!cliHasPetab()) {
+      if (process.env.SBMLSIM_CORE_REQUIRE_CASES) throw new Error("the command line has no command petab");
+      t.diagnostic("the command line has no command petab (build it with --features native)");
+      return;
+    }
+    const expected = cliFit(path.join(HIERARCHICAL, "problem.yaml"), ["--hierarchical"]);
+    const record = {};
+    await assertCliFit(problem, await problem.fit({ hierarchical: true }), expected, "hierarchical", record);
+    t.diagnostic(`the same as the command line to the bit: ${record.exact === 1}`);
+  } finally {
+    problem.close();
+  }
+});
+
+test("a hierarchical fit of a problem which marks no inner parameter is refused", async () => {
+  const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO) });
+  try {
+    await assert.rejects(problem.fit({ hierarchical: true }), /marks no estimated parameter/);
   } finally {
     problem.close();
   }

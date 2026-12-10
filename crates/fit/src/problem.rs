@@ -3400,17 +3400,13 @@ impl Problem {
         if tables.len() != self.points.len() {
             return None;
         }
-        let outputs: Vec<Option<Vec<f64>>> = tables
-            .iter()
-            .enumerate()
-            .map(|(condition, table)| {
-                table
-                    .as_ref()
-                    .map(|table| self.output_of(condition, table).ok())
-            })
-            .collect::<Option<Vec<_>>>()?
-            .into_iter()
-            .collect();
+        let mut outputs: Vec<Option<Vec<f64>>> = Vec::with_capacity(tables.len());
+        for (condition, table) in tables.iter().enumerate() {
+            outputs.push(match table {
+                None => None,
+                Some(table) => Some(self.output_of(condition, table).ok()?),
+            });
+        }
         self.inner_of_outputs(values, &outputs)
     }
 
@@ -4251,10 +4247,30 @@ impl Problem {
             curve.write_block(&mut jacobian, &self.points, &blocks, k);
         }
         if let Some(inner) = &self.inner {
+            // a condition whose sensitivities fail to integrate is simulated without them: the
+            // inner optimum reads the simulated values of every measurement of its groups, and
+            // the rows of that condition have no derivative, as the rows of a condition whose
+            // sensitivities fail have none in a fit without an inner problem
+            let mut complete = outputs.clone();
+            let missing: Vec<Shot<'_>> = shots
+                .iter()
+                .zip(&outputs)
+                .filter(|(_, output)| output.is_none())
+                .map(|(shot, _)| Shot {
+                    point: shot.point,
+                    condition: shot.condition,
+                    values: &values,
+                })
+                .collect();
+            if !missing.is_empty() {
+                for (shot, output) in missing.iter().zip(self.run(&missing)?) {
+                    complete[shot.condition] = output;
+                }
+            }
             // the total derivatives of the rows of the inner measurements, from the rows
             // before the inner problem; a fit with an inner problem has no loss
-            let raw = self.residuals_of(&values, &outputs);
-            inner.profile_jacobian(&raw, &mut jacobian, k, inner.failed(&outputs));
+            let raw = self.residuals_of(&values, &complete);
+            inner.profile_jacobian(&raw, &mut jacobian, k, inner.failed(&complete));
         }
         if let Some(loss) = self.loss {
             // the chain rule of the loss: a row of a curve times the derivative of the loss at

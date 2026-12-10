@@ -196,7 +196,9 @@ pub(crate) struct Profiled {
 }
 
 /// The inner parameters at their optimum for the simulated values of one evaluation, and
-/// what the rows and their derivatives are made of.
+/// what the rows and their derivatives are made of (the latter read by the jacobian of the
+/// sensitivities, which a page does not compute).
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 struct Solution {
     /// The value of every inner parameter.
     values: Vec<f64>,
@@ -605,8 +607,10 @@ impl Profiled {
                 // a simulation of a constant value over the measurements of the pair cannot
                 // tell its offset from its scaling: the offset takes its neutral value, as
                 // pyPESTO does, and the scaling its optimum there
-                let singular =
-                    !(det > 1e-12 * sums.wyy * sums.w) || !s.is_finite() || !b.is_finite();
+                let singular = det.is_nan()
+                    || det <= 1e-12 * sums.wyy * sums.w
+                    || !s.is_finite()
+                    || !b.is_finite();
                 if singular {
                     let (b, _) = clip(InnerKind::Offset.neutral(), offset);
                     let (s, free) = scaling_at(b, scaling);
@@ -692,6 +696,7 @@ impl Profiled {
     /// [`Profiled::profile`], with the derivatives of the inner optimum, from the residuals
     /// before the inner problem (`raw`). The rows are zero where a condition of an inner
     /// measurement failed, as the rows of a failed condition are.
+    #[cfg(any(feature = "native", test))]
     #[allow(clippy::similar_names, clippy::too_many_lines)]
     pub(crate) fn profile_jacobian(
         &self,
