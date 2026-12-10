@@ -1,0 +1,573 @@
+//! What every builder draws: its axes, its elements and the values they carry, and the inputs
+//! at the edges (failed starts, a single start, empty groups, nothing to draw).
+
+use serde_json::{Value, json};
+
+/// The spec of a plot of an input, as JSON; it renders.
+fn spec(plot: &str, input: Value) -> Value {
+    let text =
+        sbmlsim_fitplots::build(plot, &input.to_string()).unwrap_or_else(|e| panic!("{plot}: {e}"));
+    let figure = sbmlsim_plot::parse(&text).unwrap_or_else(|e| panic!("{plot}: {e}"));
+    let svg = sbmlsim_plot::render_svg(&figure);
+    assert!(
+        svg.starts_with("<svg") && !svg.contains("NaN"),
+        "{plot}: {svg}"
+    );
+    serde_json::from_str(&text).unwrap()
+}
+
+/// The elements of the plot `k`.
+fn elements(spec: &Value, k: usize) -> &Vec<Value> {
+    spec["plots"][k]["elements"].as_array().expect("elements")
+}
+
+/// The element of a legend group (or id) in the plot `k`.
+fn of_group<'a>(spec: &'a Value, k: usize, group: &str) -> Vec<&'a Value> {
+    elements(spec, k)
+        .iter()
+        .filter(|e| e["legend"] == group || e["id"] == group)
+        .collect()
+}
+
+/// The numbers of a column, a gap NaN.
+fn numbers(column: &Value) -> Vec<f64> {
+    column
+        .as_array()
+        .expect("a column")
+        .iter()
+        .map(|v| v.as_f64().unwrap_or(f64::NAN))
+        .collect()
+}
+
+fn texts(spec: &Value, k: usize) -> Vec<String> {
+    elements(spec, k)
+        .iter()
+        .filter(|e| e["kind"] == "text")
+        .map(|e| e["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn runs() -> Value {
+    json!([
+        {"objective": 12.0, "cost": 12.0, "status": "SolverConverged", "iterations": 8,
+         "x": [0.1, 2.0], "trace": [40.0, 20.0, 12.5, 12.0]},
+        {"objective": 10.0, "cost": 10.0, "status": "RelativeCostTolerance", "iterations": 5,
+         "x": [0.2, 1.0], "trace": [{"cost": 30.0}, {"cost": 11.0}, {"cost": 10.0}]},
+        {"objective": 15.0, "cost": 15.0, "status": "MaxIterations", "iterations": 100,
+         "x": [0.3, 3.0], "trace": [50.0, 15.0]},
+        {"objective": null, "cost": null, "status": "Failed", "iterations": 0, "x": [0.4, 4.0]}
+    ])
+}
+
+#[test]
+fn waterfall_sorts_the_starts_relative_to_the_best_on_a_log_axis() {
+    let s = spec("waterfall", json!({"runs": runs()}));
+    let plot = &s["plots"][0];
+    assert_eq!(plot["y"]["scale"], "log");
+    let line = &of_group(&s, 0, "objectives")[0];
+    assert_eq!(numbers(&line["x"]), vec![1.0, 2.0, 3.0]);
+    assert_eq!(numbers(&line["y"]), vec![1.0, 3.0, 6.0]);
+    let converged = &of_group(&s, 0, "converged")[0];
+    assert_eq!(converged["label"], "converged (2)");
+    assert_eq!(numbers(&converged["x"]), vec![1.0, 2.0]);
+    let stopped = &of_group(&s, 0, "stopped")[0];
+    assert_eq!(stopped["label"], "not converged (1)");
+    assert_eq!(numbers(&stopped["x"]), vec![3.0]);
+    // a failed start has no objective: a cross near the top of the axis, after the others
+    let failed = &of_group(&s, 0, "failed")[0];
+    assert_eq!(failed["label"], "failed (1)");
+    assert_eq!(numbers(&failed["x"]), vec![4.0]);
+    let top = plot["y"]["max"].as_f64().unwrap();
+    let y = numbers(&failed["y"])[0];
+    assert!(y > 6.0 && y < top, "{y} within (6, {top})");
+}
+
+#[test]
+fn waterfall_of_a_single_start_and_of_failed_starts_only() {
+    let one = spec(
+        "waterfall",
+        json!({"runs": [{"objective": -3.5, "status": "SolverConverged"}]}),
+    );
+    assert_eq!(numbers(&of_group(&one, 0, "converged")[0]["y"]), vec![1.0]);
+    let failed = spec(
+        "waterfall",
+        json!({"runs": [{"objective": null}, {"objective": "inf", "status": "Failed"}]}),
+    );
+    assert_eq!(of_group(&failed, 0, "failed")[0]["label"], "failed (2)");
+    assert!(
+        texts(&failed, 0).iter().any(|t| t.contains("no start")),
+        "{failed}"
+    );
+    let none = spec("waterfall", json!({"runs": []}));
+    assert!(texts(&none, 0).iter().any(|t| t.contains("no start")));
+}
+
+#[test]
+fn traces_draw_the_cost_of_every_iteration_and_the_final_cost() {
+    let s = spec("traces", json!({"runs": runs()}));
+    assert_eq!(s["plots"][0]["y"]["scale"], "log");
+    let curves: Vec<_> = elements(&s, 0)
+        .iter()
+        .filter(|e| e["id"].as_str().unwrap().starts_with("trace_"))
+        .collect();
+    assert_eq!(curves.len(), 3, "a curve per start with a trace");
+    assert_eq!(numbers(&curves[0]["x"]), vec![0.0, 1.0, 2.0, 3.0]);
+    assert_eq!(numbers(&curves[1]["y"]), vec![30.0, 11.0, 10.0]);
+    let ends: Vec<_> = elements(&s, 0)
+        .iter()
+        .filter(|e| e["id"].as_str().unwrap().starts_with("end_"))
+        .collect();
+    assert_eq!(ends.len(), 3);
+    assert_eq!(ends[2]["style"]["color"], "#000000");
+    assert_eq!(numbers(&ends[2]["y"]), vec![15.0]);
+}
+
+#[test]
+fn traces_without_any_trace_say_so() {
+    let s = spec("traces", json!({"runs": [{"objective": 1.0}]}));
+    assert!(texts(&s, 0).iter().any(|t| t.contains("no trace")));
+    // a cost of zero has no logarithm: the axis stays linear
+    let zero = spec(
+        "traces",
+        json!({"runs": [{"objective": 0.0, "trace": [1.0, 0.0]}]}),
+    );
+    assert_eq!(zero["plots"][0]["y"]["scale"], "linear");
+}
+
+fn evaluation() -> Value {
+    json!({
+        "measurements": [
+            {"observableId": "A", "experimentId": "e1", "time": 0, "measurement": 1.0},
+            {"observableId": "A", "experimentId": "e1", "time": "1", "measurement": 2.0},
+            {"observableId": "A", "experimentId": "e2", "time": 2, "measurement": 4.0},
+            {"observableId": "B", "experimentId": "e1", "time": 0, "measurement": 10.0},
+            {"observableId": "B", "experimentId": "e2", "time": 1, "measurement": 20.0},
+            {"observableId": "B", "experimentId": "e2", "time": 2, "measurement": 40.0}
+        ],
+        "simulated": [1.1, 1.9, 4.4, 9.0, 22.0, 38.0],
+        "sigma": [0.1, 0.1, 0.2, 1.0, 2.0, 2.0]
+    })
+}
+
+#[test]
+fn goodness_of_fit_has_a_square_log_panel_per_observable_with_the_identity() {
+    let s = spec("goodness_of_fit", evaluation());
+    assert_eq!(s["plots"].as_array().unwrap().len(), 2);
+    let a = &s["plots"][0];
+    assert_eq!(a["title"], "A");
+    assert_eq!(a["x"]["scale"], "log");
+    assert_eq!(a["x"]["min"], a["y"]["min"]);
+    assert_eq!(a["x"]["max"], a["y"]["max"]);
+    let identity = &of_group(&s, 0, "line:identity")[0];
+    assert_eq!(identity["style"]["color"], "#000000");
+    assert_eq!(numbers(&identity["x"]), numbers(&identity["y"]));
+    assert_eq!(of_group(&s, 0, "line:twofold").len(), 2);
+    let e1 = &of_group(&s, 0, "e1")[0];
+    assert_eq!(numbers(&e1["x"]), vec![1.0, 2.0]);
+    assert_eq!(numbers(&e1["y"]), vec![1.1, 1.9]);
+    // the experiments, the identity and twofold in one legend right of the panels
+    let groups = &s["legends"][0]["groups"];
+    assert_eq!(
+        groups,
+        &json!(["e1", "e2", "line:identity", "line:twofold"])
+    );
+}
+
+#[test]
+fn goodness_of_fit_of_values_which_are_not_positive_is_linear_without_twofold() {
+    let mut e = evaluation();
+    e["measurements"][0]["measurement"] = json!(-1.0);
+    let s = spec("goodness_of_fit", e);
+    assert_eq!(s["plots"][0]["x"]["scale"], "linear");
+    assert!(of_group(&s, 0, "line:twofold").is_empty());
+    assert_eq!(s["plots"][1]["x"]["scale"], "log");
+}
+
+#[test]
+fn goodness_of_fit_by_experiment_has_a_panel_per_experiment() {
+    let mut e = evaluation();
+    e["by"] = json!("experiment");
+    let s = spec("goodness_of_fit", e);
+    let titles: Vec<_> = s["plots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["title"].clone())
+        .collect();
+    assert_eq!(titles, vec![json!("e1"), json!("e2")]);
+}
+
+#[test]
+fn bland_altman_draws_the_log_ratio_with_its_agreement() {
+    let s = spec("bland_altman", evaluation());
+    let a = &s["plots"][0];
+    assert_eq!(a["x"]["scale"], "log");
+    assert_eq!(a["y"]["label"], "log10(f(x) / y)");
+    let e1 = &of_group(&s, 0, "e1")[0];
+    let y = numbers(&e1["y"]);
+    assert!((y[0] - (1.1f64 / 1.0).log10()).abs() < 1e-12);
+    let x = numbers(&e1["x"]);
+    assert!((x[1] - (2.0f64 * 1.9).sqrt()).abs() < 1e-12);
+    assert_eq!(of_group(&s, 0, "line:bias").len(), 1);
+    assert_eq!(of_group(&s, 0, "line:limits").len(), 2);
+    assert!(texts(&s, 0).iter().any(|t| t.contains("bias")));
+}
+
+#[test]
+fn bland_altman_of_values_which_are_not_positive_is_the_difference() {
+    let mut e = evaluation();
+    e["measurements"][3]["measurement"] = json!(0.0);
+    let s = spec("bland_altman", e);
+    let b = &s["plots"][1];
+    assert_eq!(b["x"]["scale"], "linear");
+    assert_eq!(b["y"]["label"], "Difference f(x) - y");
+}
+
+#[test]
+fn residual_boxplot_has_a_box_per_observable_and_marks_an_empty_one() {
+    let mut e = evaluation();
+    e["measurements"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"observableId": "C", "experimentId": "e1", "time": 0, "measurement": 1.0}));
+    e["simulated"].as_array_mut().unwrap().push(Value::Null);
+    e["sigma"].as_array_mut().unwrap().push(json!(1.0));
+    let s = spec("residual_boxplot", e);
+    let plot = &s["plots"][0];
+    assert_eq!(plot["x"]["categories"], json!(["A", "B", "C"]));
+    let boxes: Vec<_> = elements(&s, 0)
+        .iter()
+        .filter(|e| e["kind"] == "box")
+        .collect();
+    assert_eq!(boxes.len(), 2, "no box of C, whose residual is no number");
+    // the weighted residual (y - f(x)) / sigma
+    let median = boxes[0]["stats"][0]["median"].as_f64().unwrap();
+    assert!((median - (-1.0)).abs() < 1e-9, "{median}");
+    assert!(texts(&s, 0).contains(&"n/a".to_owned()));
+}
+
+#[test]
+fn cost_bar_sums_the_squared_weighted_residuals_per_group() {
+    let s = spec("cost_bar", evaluation());
+    let bars: Vec<_> = elements(&s, 0)
+        .iter()
+        .filter(|e| e["kind"] == "bar")
+        .collect();
+    let heights = numbers(&bars[0]["height"]);
+    let a = 1.0 + 1.0 + 4.0;
+    let b = 1.0 + 1.0 + 1.0;
+    assert!(
+        (heights[0] - a).abs() < 1e-9 && (heights[1] - b).abs() < 1e-9,
+        "{heights:?}"
+    );
+    assert_eq!(bars[0]["horizontal"], true);
+    let counts = elements(&s, 1).iter().find(|e| e["kind"] == "bar").unwrap();
+    assert_eq!(numbers(&counts["height"]), vec![3.0, 3.0]);
+}
+
+#[test]
+fn an_evaluation_of_wrong_lengths_is_refused() {
+    let mut e = evaluation();
+    e["simulated"].as_array_mut().unwrap().pop();
+    let error = sbmlsim_fitplots::build("goodness_of_fit", &e.to_string()).unwrap_err();
+    assert!(
+        error.to_string().contains("6 measurements and 5 simulated"),
+        "{error}"
+    );
+}
+
+#[test]
+fn parameters_place_the_best_fit_within_the_bounds_on_their_scale() {
+    let s = spec(
+        "parameters",
+        json!({"parameters": ["k1", "k2", "offset"], "lower": [1e-3, 0.1, -5.0],
+               "upper": [1e3, 10.0, 5.0], "nominal": [1.0, 1.0, 0.0], "x": [1e2, 9.95, 2.5],
+               "scales": ["log10", "lin", "lin"],
+               "runs": [{"objective": 1.0, "status": "SolverConverged", "x": [10.0, 5.0, 0.0]},
+                        {"objective": 2.0, "status": "PopulationConverged", "x": [1.0, 2.0, 1.0]},
+                        {"objective": null, "status": "Failed", "x": [1.0, 2.0, 1.0]}]}),
+    );
+    let plot = &s["plots"][0];
+    assert_eq!(
+        plot["y"]["categories"],
+        json!(["k1 (log10)", "k2", "offset"])
+    );
+    let best = &of_group(&s, 0, "best")[0];
+    let x = numbers(&best["x"]);
+    assert!(
+        (x[0] - 5.0 / 6.0).abs() < 1e-12,
+        "log10 of 1e2 within [1e-3, 1e3]: {x:?}"
+    );
+    assert!((x[2] - 0.75).abs() < 1e-12);
+    let nominal = &of_group(&s, 0, "nominal")[0];
+    assert!((numbers(&nominal["x"])[0] - 0.5).abs() < 1e-12);
+    // within 1 % of a bound is marked
+    let at_bound = &of_group(&s, 0, "at_bound")[0];
+    assert_eq!(numbers(&at_bound["y"]), vec![1.0]);
+    assert!(
+        texts(&s, 0).iter().any(|t| t == "100  [0.001, 1000]"),
+        "{:?}",
+        texts(&s, 0)
+    );
+    // the final points of the converged starts, not of the failed one
+    let starts = &of_group(&s, 0, "starts")[0];
+    assert_eq!(numbers(&starts["x"]).len(), 2 * 3);
+    let error = sbmlsim_fitplots::build(
+        "parameters",
+        &json!({"parameters": ["a", "b"], "lower": [0, 0], "upper": [1, 1], "x": [0.5, 0.5],
+                "runs": [{"objective": 1.0, "x": [0.5]}]})
+        .to_string(),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("run 0 has 1 values of x"),
+        "{error}"
+    );
+}
+
+#[test]
+fn observables_draw_the_data_and_the_prediction_per_observable() {
+    let s = spec("observables", evaluation());
+    assert_eq!(s["plots"].as_array().unwrap().len(), 2);
+    let data = &of_group(&s, 0, "data_0_0")[0];
+    assert_eq!(numbers(&data["x"]), vec![0.0, 1.0]);
+    assert_eq!(numbers(&data["y"]), vec![1.0, 2.0]);
+    assert_eq!(numbers(&data["yerr"]), vec![0.1, 0.1]);
+    let fit = &of_group(&s, 0, "fit_0_0")[0];
+    assert_eq!(numbers(&fit["x"]), vec![0.0, 1.0]);
+    assert_eq!(numbers(&fit["y"]), vec![1.1, 1.9]);
+    assert_eq!(fit["legend"], "e1");
+}
+
+#[test]
+fn observables_draw_given_curves() {
+    let mut e = evaluation();
+    e["curves"] = json!([{"observable": "A", "experiment": "e1", "time": [0, 0.5, 1], "values": [1.1, 1.5, 1.9]}]);
+    let s = spec("observables", e);
+    let fit = &of_group(&s, 0, "fit_0_0")[0];
+    assert_eq!(numbers(&fit["x"]), vec![0.0, 0.5, 1.0]);
+}
+
+fn profile(parameter: &str) -> Value {
+    json!({"parameter": parameter, "values": [0.5, 0.8, 1.0, 1.5, 2.0],
+           "objectives": [14.0, 11.0, 10.0, 11.5, 15.0], "converged": [true, true, true, true, false],
+           "value": 1.0, "objective": 10.0, "lower": 0.1, "upper": 10.0,
+           "interval": [0.6, 1.7], "identifiability": "identifiable"})
+}
+
+#[test]
+fn profiles_draw_a_panel_per_parameter_with_the_threshold() {
+    let s = spec(
+        "profiles",
+        json!({"threshold": 11.92, "minimum": 10.0, "level": 0.95,
+               "profiles": [profile("k1"), profile("k2")]}),
+    );
+    assert_eq!(s["plots"].as_array().unwrap().len(), 2);
+    assert_eq!(s["plots"][0]["title"], "k1: identifiable");
+    assert_eq!(s["plots"][0]["x"]["scale"], "log");
+    let threshold = &of_group(&s, 0, "threshold")[0];
+    assert_eq!(threshold["value"], 11.92);
+    let curve = &of_group(&s, 0, "profile")[0];
+    assert_eq!(numbers(&curve["x"]).len(), 4, "the converged points");
+    assert_eq!(curve["style"]["color"], "#2ca02c");
+    let failed = &of_group(&s, 0, "failed")[0];
+    assert_eq!(numbers(&failed["y"]), vec![11.92]);
+    assert!(s["title"].as_str().unwrap().contains("95%"));
+}
+
+#[test]
+fn correlation_is_a_heatmap_of_minus_one_to_one() {
+    let s = spec(
+        "correlation",
+        json!({"parameters": ["a", "b"], "matrix": [[1.0, -0.5], [-0.5, 1.0]]}),
+    );
+    let heat = &elements(&s, 0)[0];
+    assert_eq!(heat["kind"], "heatmap");
+    assert_eq!(heat["scale"]["low"], -1.0);
+    assert_eq!(heat["scale"]["high"], 1.0);
+    assert_eq!(heat["text"][0][1], "-0.50");
+    let error = sbmlsim_fitplots::build(
+        "correlation",
+        &json!({"parameters": ["a"], "matrix": [[1.0, 2.0]]}).to_string(),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("1 parameters"), "{error}");
+}
+
+#[test]
+fn sensitivity_draws_first_and_total_order_bars_per_output() {
+    let s = spec(
+        "sensitivity",
+        json!({"parameters": ["k1", "k2"], "method": "sobol",
+               "outputs": [{"name": "objective", "S1": [0.6, null], "ST": [0.7, null],
+                            "S1_conf": [0.05, null], "ST_conf": [0.06, null]},
+                           {"name": "A", "S1": [0.1, 0.8], "ST": [0.2, 0.9]}]}),
+    );
+    assert_eq!(s["plots"].as_array().unwrap().len(), 2);
+    let first = &of_group(&s, 0, "S1")[0];
+    assert_eq!(first["style"]["color"], "#2a78d6");
+    assert_eq!(numbers(&first["x"]), vec![-0.2, 0.8]);
+    assert_eq!(of_group(&s, 0, "ST")[0]["style"]["color"], "#eb6834");
+    assert!(texts(&s, 0).contains(&"n/a".to_owned()));
+    assert_eq!(first["horizontal"], true);
+    assert_eq!(s["plots"][0]["x"]["label"], "Sobol index");
+    assert_eq!(s["plots"][0]["y"]["categories"], json!(["k1", "k2"]));
+    assert_eq!(s["legends"][0]["groups"], json!(["S1", "ST"]));
+}
+
+#[test]
+fn unknown_plots_and_wrong_inputs_are_refused_with_their_path() {
+    let error = sbmlsim_fitplots::build("pie", "{}").unwrap_err();
+    assert!(error.to_string().contains("waterfall"), "{error}");
+    let error =
+        sbmlsim_fitplots::build("waterfall", r#"{"runs": [{"objective": "x"}]}"#).unwrap_err();
+    assert!(error.to_string().contains("runs[0].objective"), "{error}");
+}
+
+#[test]
+fn the_converged_statuses_are_the_ones_of_the_optimizers() {
+    assert_eq!(sbmlsim_fitplots::input::CONVERGED, sbmlsim_fit::CONVERGED);
+}
+
+#[test]
+fn an_evaluation_without_experiments_draws_no_legend_of_them() {
+    let mut e = evaluation();
+    for m in e["measurements"].as_array_mut().unwrap() {
+        m["experimentId"] = json!("");
+    }
+    let s = spec("goodness_of_fit", e.clone());
+    assert_eq!(
+        s["legends"][0]["groups"],
+        json!(["line:identity", "line:twofold"])
+    );
+    assert!(s["legends"][0].get("title").is_none());
+    // the observables of a single experiment: black data and the best fit
+    let o = spec("observables", e);
+    let data = &of_group(&o, 0, "data_0_0")[0];
+    assert_eq!(data["style"]["color"], "#000000");
+    assert_eq!(data["label"], "data");
+    assert_eq!(o["legends"][0]["groups"], json!(["data", "fit"]));
+}
+
+#[test]
+fn bland_altman_states_fold_factors_in_two_decimals() {
+    let s = spec("bland_altman", evaluation());
+    let text = texts(&s, 0)
+        .into_iter()
+        .find(|t| t.starts_with("bias"))
+        .unwrap();
+    assert_eq!(text, "bias 1.05x\nLoA 0.89-1.24x\nn = 3");
+}
+
+#[test]
+fn residual_boxes_have_no_outliers_of_their_own_since_every_point_is_drawn() {
+    let mut e = evaluation();
+    for k in 0..8 {
+        e["measurements"].as_array_mut().unwrap().push(
+            json!({"observableId": "A", "experimentId": "e1", "time": 3 + k, "measurement": 1.0}),
+        );
+        e["simulated"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(if k == 0 { 50.0 } else { 1.0 }));
+        e["sigma"].as_array_mut().unwrap().push(json!(0.1));
+    }
+    let s = spec("residual_boxplot", e);
+    for b in elements(&s, 0).iter().filter(|e| e["kind"] == "box") {
+        assert_eq!(b["stats"][0]["outliers"], json!([]));
+    }
+}
+
+#[test]
+fn cost_bars_are_linear_unless_they_span_two_decades() {
+    let s = spec("cost_bar", evaluation());
+    assert_eq!(s["plots"][0]["x"]["scale"], "linear");
+    assert_eq!(s["plots"][0]["x"]["min"], 0.0);
+    let mut e = evaluation();
+    e["simulated"][3] = json!(10.001);
+    e["simulated"][4] = json!(20.001);
+    e["simulated"][5] = json!(40.001);
+    let wide = spec("cost_bar", e);
+    assert_eq!(wide["plots"][0]["x"]["scale"], "log");
+}
+
+/// The pixel of a value of a scale of a plot, from its left edge.
+fn pixel(value: f64, scale: &sbmlsim_plot::Scale, rect: &sbmlsim_plot::PixelRect) -> f64 {
+    let t = |v: f64| {
+        if scale.kind == sbmlsim_plot::AxisScale::Log {
+            v.log10()
+        } else {
+            v
+        }
+    };
+    rect.x + (t(value) - t(scale.low)) / (t(scale.high) - t(scale.low)) * rect.width
+}
+
+#[test]
+fn the_shares_of_the_cost_bars_fit_into_their_panel() {
+    let mut wide = evaluation();
+    wide["simulated"][3] = json!(10.001);
+    wide["simulated"][4] = json!(20.001);
+    wide["simulated"][5] = json!(40.001);
+    for e in [evaluation(), wide] {
+        let text = sbmlsim_fitplots::build("cost_bar", &e.to_string()).unwrap();
+        let figure = sbmlsim_plot::parse(&text).unwrap();
+        let geometry = sbmlsim_plot::geometry(&figure);
+        let plot = &geometry.plots[0];
+        let s: Value = serde_json::from_str(&text).unwrap();
+        for t in elements(&s, 0).iter().filter(|e| e["kind"] == "text") {
+            let start = pixel(t["x"].as_f64().unwrap(), &plot.x, &plot.rect);
+            let width = sbmlsim_plot::text_width(t["text"].as_str().unwrap(), 10.0);
+            assert!(
+                start + width <= plot.rect.x + plot.rect.width,
+                "{} ends at {} beyond the panel at {}",
+                t["text"],
+                start + width,
+                plot.rect.x + plot.rect.width
+            );
+        }
+    }
+}
+
+#[test]
+fn the_values_not_the_error_bars_set_the_axis_of_the_observables() {
+    let mut e = evaluation();
+    e["sigma"] = json!([100.0, 100.0, 100.0, 100.0, 100.0, 100.0]);
+    let s = spec("observables", e);
+    let max = s["plots"][0]["y"]["max"].as_f64().unwrap();
+    let min = s["plots"][0]["y"]["min"].as_f64().unwrap();
+    assert!(
+        max > 4.4 && max < 6.0 && min < 1.0 && min > 0.0,
+        "{min} {max}"
+    );
+    // error bars longer than the span of the values of their panel are left out
+    assert!(of_group(&s, 0, "data_0_0")[0].get("yerr").is_none());
+}
+
+#[test]
+fn an_empty_panel_has_no_ticks_and_no_grid() {
+    let empty = json!({"measurements": [], "simulated": []});
+    for (plot, input) in [
+        ("waterfall", json!({"runs": []})),
+        ("traces", json!({"runs": [{"objective": 1.0}]})),
+        ("goodness_of_fit", empty.clone()),
+        ("bland_altman", empty.clone()),
+        ("residual_boxplot", empty.clone()),
+        ("cost_bar", empty.clone()),
+        ("observables", empty),
+        (
+            "parameters",
+            json!({"parameters": [], "lower": [], "upper": [], "x": []}),
+        ),
+        ("profiles", json!({"threshold": 1.0, "profiles": []})),
+        ("correlation", json!({"parameters": [], "matrix": []})),
+        ("sensitivity", json!({"parameters": [], "outputs": []})),
+    ] {
+        let s = spec(plot, input);
+        for axis in ["x", "y"] {
+            let a = &s["plots"][0][axis];
+            assert_eq!(a["ticks_visible"], false, "{plot} {axis}: {a}");
+            assert_eq!(a["grid"], false, "{plot} {axis}: {a}");
+        }
+    }
+}

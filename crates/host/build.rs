@@ -77,6 +77,7 @@ fn main() {
         "ode",
         "plot",
         "plot-wasm",
+        "fitplots",
         "petab",
         "fit",
         "fitproblem",

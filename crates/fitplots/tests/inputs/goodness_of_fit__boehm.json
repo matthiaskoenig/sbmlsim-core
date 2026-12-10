@@ -1,0 +1,392 @@
+{
+ "measurements": [
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "0.0",
+   "measurement": "7.90107299873911"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "2.5",
+   "measurement": "66.3634939682528"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "5.0",
+   "measurement": "81.1713239165337"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "10.0",
+   "measurement": "94.7303080627876"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "15.0",
+   "measurement": "95.1164830493244"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "20.0",
+   "measurement": "91.44171655392"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "30.0",
+   "measurement": "91.2570992263545"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "40.0",
+   "measurement": "93.672297840992"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "50.0",
+   "measurement": "88.754232823019"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "60.0",
+   "measurement": "85.2697032178279"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "80.0",
+   "measurement": "81.1323953369608"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "100.0",
+   "measurement": "76.135928475796"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "120.0",
+   "measurement": "65.2480591250229"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "160.0",
+   "measurement": "42.5996587097166"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "200.0",
+   "measurement": "25.1577975445976"
+  },
+  {
+   "observableId": "pSTAT5A_rel",
+   "experimentId": "",
+   "time": "240.0",
+   "measurement": "15.4301823994994"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "0.0",
+   "measurement": "4.59653334288927"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "2.5",
+   "measurement": "29.6345459874189"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "5.0",
+   "measurement": "46.0438064695701"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "10.0",
+   "measurement": "81.9747336191685"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "15.0",
+   "measurement": "80.5716092952489"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "20.0",
+   "measurement": "79.0357196371442"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "30.0",
+   "measurement": "75.6723803658298"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "40.0",
+   "measurement": "71.6247198618303"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "50.0",
+   "measurement": "69.0628632755742"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "60.0",
+   "measurement": "67.1473843168934"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "80.0",
+   "measurement": "60.8994762938824"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "100.0",
+   "measurement": "54.8092577721492"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "120.0",
+   "measurement": "43.9812899778025"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "160.0",
+   "measurement": "29.7714581636675"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "200.0",
+   "measurement": "20.089016562771"
+  },
+  {
+   "observableId": "pSTAT5B_rel",
+   "experimentId": "",
+   "time": "240.0",
+   "measurement": "10.961845166698"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "0.0",
+   "measurement": "14.7231682180584"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "2.5",
+   "measurement": "33.762342293107"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "5.0",
+   "measurement": "36.7998512942493"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "10.0",
+   "measurement": "49.7176022859654"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "15.0",
+   "measurement": "46.9281200952955"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "20.0",
+   "measurement": "47.8365745550135"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "30.0",
+   "measurement": "46.9287272497385"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "40.0",
+   "measurement": "40.5977529351181"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "50.0",
+   "measurement": "43.783663885071"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "60.0",
+   "measurement": "44.4573876523855"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "80.0",
+   "measurement": "41.3271592618297"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "100.0",
+   "measurement": "41.0627332148332"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "120.0",
+   "measurement": "39.2358300289377"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "160.0",
+   "measurement": "36.6194605442418"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "200.0",
+   "measurement": "34.8937144010561"
+  },
+  {
+   "observableId": "rSTAT5A_rel",
+   "experimentId": "",
+   "time": "240.0",
+   "measurement": "32.2110771608676"
+  }
+ ],
+ "simulated": [
+  0,
+  75.1531,
+  85.2152,
+  90.6687,
+  92.1417,
+  92.5014,
+  91.9625,
+  90.6248,
+  88.7854,
+  86.5224,
+  80.8012,
+  73.5763,
+  65.1042,
+  46.4607,
+  29.513,
+  17.1442,
+  0,
+  40.1633,
+  54.5011,
+  66.286,
+  70.9413,
+  72.9574,
+  73.596,
+  72.0816,
+  69.4344,
+  66.0706,
+  58.0444,
+  49.2209,
+  40.4524,
+  25.2892,
+  14.6573,
+  8.09251,
+  21.2893,
+  34.8288,
+  39.0084,
+  42.2326,
+  43.5001,
+  44.094,
+  44.4532,
+  44.3016,
+  43.8848,
+  43.2986,
+  41.805,
+  40.0831,
+  38.3229,
+  35.2464,
+  33.1837,
+  32.0664
+ ],
+ "sigma": [
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  3.85193,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  6.59017,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215,
+  3.15215
+ ]
+}

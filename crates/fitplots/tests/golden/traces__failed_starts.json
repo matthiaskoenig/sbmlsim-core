@@ -1,0 +1,379 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 1,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.3
+  },
+  "height": 400.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "id": "trace_0",
+          "kind": "curve",
+          "style": {
+            "color": "#1f77b4",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.8
+          },
+          "x": [
+            0.0,
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0,
+            7.0
+          ],
+          "y": [
+            4061.16,
+            3275.39,
+            2885.13,
+            2694.95,
+            2604.6,
+            2563.21,
+            2545.28,
+            2538.22
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "end_0",
+          "kind": "curve",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "circle"
+            },
+            "opacity": 0.8
+          },
+          "x": [
+            7.0
+          ],
+          "y": [
+            2538.22
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "trace_2",
+          "kind": "curve",
+          "style": {
+            "color": "#2ca02c",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.8
+          },
+          "x": [
+            0.0,
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0,
+            7.0,
+            8.0,
+            9.0,
+            10.0,
+            11.0,
+            12.0,
+            13.0,
+            14.0,
+            15.0,
+            16.0,
+            17.0,
+            18.0,
+            19.0,
+            20.0,
+            21.0,
+            22.0,
+            23.0,
+            24.0,
+            25.0,
+            26.0,
+            27.0,
+            28.0
+          ],
+          "y": [
+            5875.88,
+            5330.94,
+            4872.23,
+            4486.45,
+            4162.32,
+            3890.25,
+            3662.12,
+            3471.07,
+            3311.26,
+            3177.76,
+            3066.39,
+            2973.64,
+            2896.51,
+            2832.5,
+            2779.47,
+            2735.63,
+            2699.49,
+            2669.76,
+            2645.38,
+            2625.46,
+            2609.23,
+            2596.07,
+            2585.45,
+            2576.92,
+            2570.12,
+            2564.74,
+            2560.51,
+            2557.24,
+            2554.73
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "end_2",
+          "kind": "curve",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "circle"
+            },
+            "opacity": 0.8
+          },
+          "x": [
+            28.0
+          ],
+          "y": [
+            2554.73
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "trace_3",
+          "kind": "curve",
+          "style": {
+            "color": "#d62728",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.8
+          },
+          "x": [
+            0.0,
+            1.0,
+            2.0
+          ],
+          "y": [
+            6756.41,
+            6439.78,
+            6146.08
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "end_3",
+          "kind": "curve",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "circle"
+            },
+            "opacity": 0.8
+          },
+          "x": [
+            2.0
+          ],
+          "y": [
+            6146.08
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "trace_4",
+          "kind": "curve",
+          "style": {
+            "color": "#9467bd",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 0.8
+          },
+          "x": [
+            0.0,
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0,
+            7.0,
+            8.0,
+            9.0,
+            10.0,
+            11.0,
+            12.0,
+            13.0,
+            14.0,
+            15.0,
+            16.0,
+            17.0,
+            18.0,
+            19.0,
+            20.0,
+            21.0,
+            22.0,
+            23.0,
+            24.0,
+            25.0,
+            26.0,
+            27.0,
+            28.0,
+            29.0,
+            30.0
+          ],
+          "y": [
+            7676.43,
+            6888.32,
+            6217.22,
+            5646.21,
+            5160.74,
+            4748.37,
+            4398.41,
+            4101.69,
+            3850.39,
+            3637.79,
+            3458.14,
+            3306.52,
+            3178.75,
+            3071.22,
+            2980.88,
+            2905.11,
+            2841.68,
+            2788.68,
+            2744.51,
+            2707.79,
+            2677.34,
+            2652.17,
+            2631.44,
+            2614.43,
+            2600.53,
+            2589.24,
+            2580.11,
+            2572.79,
+            2566.97,
+            2562.38,
+            2558.81
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "end_4",
+          "kind": "curve",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "circle"
+            },
+            "opacity": 0.8
+          },
+          "x": [
+            30.0
+          ],
+          "y": [
+            2558.81
+          ]
+        }
+      ],
+      "id": "traces",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "grid": true,
+        "label": "Iteration",
+        "label_visible": true,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Cost",
+        "label_visible": true,
+        "reverse": false,
+        "scale": "log",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    }
+  ],
+  "title": "Optimizer traces",
+  "width": 400.0
+}

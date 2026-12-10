@@ -1,0 +1,344 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 2,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.3
+  },
+  "height": 360.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "legends": [
+    {
+      "frame": false,
+      "groups": [
+        "fm_hctz_iv1_5_feces",
+        "fm_hctz_iv35_4_feces",
+        "fm_hctz_iv1_5_urine",
+        "fm_hctz_iv35_4_urine"
+      ],
+      "position": "right",
+      "title": "observable"
+    }
+  ],
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "id": "fit_0_0",
+          "kind": "curve",
+          "label": "fm_hctz_iv1_5_feces",
+          "legend": "fm_hctz_iv1_5_feces",
+          "style": {
+            "color": "#1f77b4",
+            "line": {
+              "type": "solid",
+              "width": 2.0
+            },
+            "marker": {
+              "edge": "#1f77b4",
+              "edge_width": 1.5,
+              "fill": "none",
+              "size": 6.0,
+              "type": "circle"
+            },
+            "opacity": 0.9
+          },
+          "x": [
+            0.0,
+            10080.0
+          ],
+          "y": [
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "data_0_0",
+          "kind": "curve",
+          "legend": "fm_hctz_iv1_5_feces",
+          "style": {
+            "color": "#1f77b4",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 1.0,
+              "size": 7.0,
+              "type": "square"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            0.0,
+            10080.0
+          ],
+          "y": [
+            0.0,
+            0.00014444071212630163
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "fit_0_2",
+          "kind": "curve",
+          "label": "fm_hctz_iv1_5_urine",
+          "legend": "fm_hctz_iv1_5_urine",
+          "style": {
+            "color": "#2ca02c",
+            "line": {
+              "type": "solid",
+              "width": 2.0
+            },
+            "marker": {
+              "edge": "#2ca02c",
+              "edge_width": 1.5,
+              "fill": "none",
+              "size": 6.0,
+              "type": "circle"
+            },
+            "opacity": 0.9
+          },
+          "x": [
+            0.0,
+            720.0,
+            5760.0
+          ],
+          "y": [
+            0.0,
+            0.00195584,
+            0.00334104
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "data_0_2",
+          "kind": "curve",
+          "legend": "fm_hctz_iv1_5_urine",
+          "style": {
+            "color": "#2ca02c",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 1.0,
+              "size": 7.0,
+              "type": "square"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            0.0,
+            720.0,
+            5760.0
+          ],
+          "y": [
+            0.0,
+            0.0024890829694323145,
+            0.0030265367819952973
+          ]
+        }
+      ],
+      "id": "panel_0",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "Beermann1976_training__sim0",
+      "x": {
+        "grid": true,
+        "label": "Time",
+        "label_visible": true,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Value",
+        "label_visible": true,
+        "max": 0.0036083232,
+        "min": -0.0002672832,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 1,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "id": "fit_1_1",
+          "kind": "curve",
+          "label": "fm_hctz_iv35_4_feces",
+          "legend": "fm_hctz_iv35_4_feces",
+          "style": {
+            "color": "#ff7f0e",
+            "line": {
+              "type": "solid",
+              "width": 2.0
+            },
+            "marker": {
+              "edge": "#ff7f0e",
+              "edge_width": 1.5,
+              "fill": "none",
+              "size": 6.0,
+              "type": "circle"
+            },
+            "opacity": 0.9
+          },
+          "x": [
+            0.0,
+            10080.0
+          ],
+          "y": [
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "data_1_1",
+          "kind": "curve",
+          "legend": "fm_hctz_iv35_4_feces",
+          "style": {
+            "color": "#ff7f0e",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 1.0,
+              "size": 7.0,
+              "type": "square"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            0.0,
+            10080.0
+          ],
+          "y": [
+            0.0,
+            0.0011756802149815251
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "fit_1_3",
+          "kind": "curve",
+          "label": "fm_hctz_iv35_4_urine",
+          "legend": "fm_hctz_iv35_4_urine",
+          "style": {
+            "color": "#d62728",
+            "line": {
+              "type": "solid",
+              "width": 2.0
+            },
+            "marker": {
+              "edge": "#d62728",
+              "edge_width": 1.5,
+              "fill": "none",
+              "size": 6.0,
+              "type": "circle"
+            },
+            "opacity": 0.9
+          },
+          "x": [
+            0.0,
+            720.0,
+            5760.0,
+            10080.0
+          ],
+          "y": [
+            0.0,
+            0.0684546,
+            0.116929,
+            0.117552
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "data_1_3",
+          "kind": "curve",
+          "legend": "fm_hctz_iv35_4_urine",
+          "style": {
+            "color": "#d62728",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 1.0,
+              "size": 7.0,
+              "type": "square"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            0.0,
+            720.0,
+            5760.0,
+            10080.0
+          ],
+          "y": [
+            0.0,
+            0.08500167954316426,
+            0.10980853207927445,
+            0.10980853207927445
+          ]
+        }
+      ],
+      "id": "panel_1",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "Beermann1976_training__sim1",
+      "x": {
+        "grid": true,
+        "label": "Time",
+        "label_visible": true,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Value",
+        "label_visible": false,
+        "max": 0.12695616,
+        "min": -0.00940416,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    }
+  ],
+  "title": "Observables",
+  "width": 660.0
+}
