@@ -412,6 +412,64 @@ def test_the_local_errors_of_a_run(decay):
     )
 
 
+DOSE_SBML = f"""<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="dose">
+    <listOfParameters>
+      <parameter id="x" value="1" constant="false"/>
+      <parameter id="k" value="0.5" constant="true"/>
+      <parameter id="o" value="0.7" constant="true"/>
+      <parameter id="obs" constant="false"/>
+    </listOfParameters>
+    <listOfRules>
+      <rateRule variable="x"><math {MATH}>
+        <apply><times/><cn>-1</cn><ci>k</ci><ci>x</ci></apply></math></rateRule>
+      <assignmentRule variable="obs"><math {MATH}>
+        <apply><plus/><ci>x</ci><apply><times/><cn>2</cn><ci>o</ci></apply></apply>
+      </math></assignmentRule>
+    </listOfRules>
+    <listOfEvents>
+      <event id="dose" useValuesFromTriggerTime="true">
+        <trigger initialValue="false" persistent="true"><math {MATH}>
+          <apply><gt/><csymbol encoding="text"
+            definitionURL="http://www.sbml.org/sbml/symbols/time">time</csymbol>
+            <cn>1.25</cn></apply></math></trigger>
+        <listOfEventAssignments>
+          <eventAssignment variable="x"><math {MATH}>
+            <apply><plus/><ci>x</ci><ci>o</ci></apply></math></eventAssignment>
+        </listOfEventAssignments>
+      </event>
+    </listOfEvents>
+  </model>
+</sbml>"""
+
+
+def test_a_sensitivity_which_the_dynamics_do_not_read_until_an_event(runtime):
+    # x' = -k x from 1, and a dose of o at t = 1.25: the right hand side does not read o, so
+    # its sensitivity is 0 until the dose, which carries it into the state, and
+    # obs = x + 2 o reads it throughout
+    model = runtime.load_compiled(
+        sbmlsim_core.compile_sbml(DOSE_SBML, parameter_jacobian=True)
+    )
+    req = request(end=3.0, steps=6)
+    req["settings"] |= {"relative_tolerance": 1e-10}
+    req["selections"] = ["time", "x", "obs"]
+    req["sensitivities"] = ["k", "o"]
+    out = model.instance().simulate(req)
+    assert out.sensitivities is not None
+    values = out.sensitivities.values
+    time = out.values[:, 0]
+    k, o, at = 0.5, 0.7, 1.25
+    after = time > at
+    dx_dk = -time * numpy.exp(-k * time) - numpy.where(
+        after, o * (time - at) * numpy.exp(-k * (time - at)), 0.0
+    )
+    dx_do = numpy.where(after, numpy.exp(-k * (time - at)), 0.0)
+    numpy.testing.assert_allclose(values[:, 1, 0], dx_dk, rtol=1e-6, atol=1e-9)
+    numpy.testing.assert_allclose(values[:, 1, 1], dx_do, rtol=1e-6, atol=1e-9)
+    numpy.testing.assert_allclose(values[:, 2, 1], dx_do + 2.0, rtol=1e-6, atol=1e-9)
+
+
 def test_the_forward_sensitivities_of_a_run(decay):
     # y' = -k y with y(0) = 1 and k = 0.5, so dy/dk = -t exp(-k t) and
     # d(t_half)/dk = -ln(2) / k^2; `time` is no function of a parameter

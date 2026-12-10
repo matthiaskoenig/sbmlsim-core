@@ -246,6 +246,13 @@ every sensitivity, so they hold for every assignment, priority and delay the mod
 difference quotient of the right hand side stays on the side of a discontinuity its point is
 on.
 
+CVODES integrates only the sensitivities which can move in a segment: one which is 0 at its
+start and along which the right hand side does not move (the analytic `df/dp` of a model
+compiled with `parameter_jacobian` has no entry for its target, as for a parameter of an
+observable alone) stays 0 until the next stop, and the columns which read its target still
+get its derivative. A change or an event which moves it brings it back at the next restart.
+A fit of many parameters of observables integrates a fraction of its sensitivities this way.
+
 What a run of sensitivities does not carry is refused and not answered wrongly: the events of
 a model without states, an algebraic rule, a delay and the iterative linear solver.
 `engine.wasm` refuses a run of sensitivities altogether (its output format carries the values

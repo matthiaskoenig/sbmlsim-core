@@ -966,7 +966,8 @@ pub(crate) struct Jump {
     /// Whether the integration starts again at the stop for a discontinuity of the math,
     /// which carries the sensitivities across it whether an event executes or not.
     discontinuity: bool,
-    /// The moved runs, and the sensitivities a window closes with.
+    /// The moved runs, and the sensitivities a window closes with, which hold the ones before
+    /// it once the sensitivities of the run took them.
     carry: Option<Carry>,
     states: Vec<f64>,
     deltas: Vec<f64>,
@@ -1051,7 +1052,9 @@ impl Jump {
 /// Runs `run`, which executes the events of a stop at `t` (the state `y`, the parameters `p`),
 /// with the moved runs of `sensitivities` (`jump`, `None` for a run without them), and carries
 /// the sensitivities across it ([`crate::jumps`]): where an event executed or the integration
-/// starts again for a discontinuity, `sensitivities` are the ones after the stop.
+/// starts again for a discontinuity, `sensitivities` are the ones after the stop, and the shift
+/// and the rate of `jump` the ones after it, which the next window at the stop starts from.
+/// A window which executes nothing costs the copies of the moved runs alone.
 pub(crate) fn carried<const DAE: bool, R>(
     jump: &mut Option<Jump>,
     events: &mut Events<'_, DAE>,
@@ -1077,6 +1080,12 @@ pub(crate) fn carried<const DAE: bool, R>(
     let result = run(events, y, p);
     let mut carry = events.carry.take().expect("the moved runs");
     let closed = result.and_then(|result| {
+        // a window which executed nothing leaves the sensitivities, and the shift and the
+        // rate they go with, as they were, unless the integration starts again at it for a
+        // discontinuity
+        if !carry.executed() && !jump.discontinuity {
+            return Ok(result);
+        }
         let model = events.model();
         if carry.shifted() {
             rate_after(
@@ -1091,7 +1100,7 @@ pub(crate) fn carried<const DAE: bool, R>(
         } else {
             jump.rate.fill(0.0);
         }
-        let executed = carry.close(
+        carry.close(
             model,
             t,
             y,
@@ -1101,10 +1110,12 @@ pub(crate) fn carried<const DAE: bool, R>(
             &mut jump.deltas,
             &mut jump.shift,
         )?;
-        if executed || jump.discontinuity {
-            sensitivities.states.copy_from_slice(&jump.states);
-            sensitivities.deltas.copy_from_slice(&jump.deltas);
-        }
+        // the sensitivities after the window, and the ones before it in `jump`, for the row of
+        // the state before the events
+        std::mem::swap(&mut sensitivities.states, &mut jump.states);
+        std::mem::swap(&mut sensitivities.deltas, &mut jump.deltas);
+        // the jump of the discontinuity is carried once, the windows after it start from it
+        jump.discontinuity = false;
         Ok(result)
     });
     jump.carry = Some(carry);
@@ -1237,11 +1248,6 @@ impl Outputs<'_> {
             } else {
                 Some(Probe::After)
             };
-            // the sensitivities before the events, of the row of the state before them
-            let mut before_sensitivities = recorder
-                .sensitivities
-                .as_ref()
-                .map(|s| (s.states.clone(), s.deltas.clone()));
             let scratch = &mut *self.scratch;
             let executed = carried(
                 jump,
@@ -1262,9 +1268,16 @@ impl Outputs<'_> {
                 } else {
                     (&y[..m], &p[..])
                 };
-                match &mut before_sensitivities {
-                    Some((states, deltas)) => {
-                        recorder.row_with(t, before, p_before, states, deltas)?;
+                // the sensitivities before the events, which the window left in `jump`
+                match jump {
+                    Some(jump) => {
+                        recorder.row_with(
+                            t,
+                            before,
+                            p_before,
+                            &mut jump.states,
+                            &mut jump.deltas,
+                        )?;
                     }
                     None => recorder.row(t, before, p_before)?,
                 }

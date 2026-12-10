@@ -31,7 +31,7 @@
 //! start, the end) has `τ' = 0` and the jump is the one of the assignments alone.
 //!
 //! An event with a delay executes at the time of its trigger plus its delay, so the moved run
-//! executes it `ε (τ' + d') ` later than the run, where `d'` is the derivative of the delay
+//! executes it `ε (τ' + d')` later than the run, where `d'` is the derivative of the delay
 //! along the direction at the trigger; the values of an event which uses the values of the
 //! time of its trigger are the ones of the moved run at that time. Both are kept with the
 //! pending execution ([`Moved`]): where it executes, the moved run is carried along the rate
@@ -112,6 +112,11 @@ impl Carry {
             rate: vec![0.0; n],
             values: Vec::new(),
         }
+    }
+
+    /// Whether an event executed in the window, since [`Carry::open`].
+    pub fn executed(&self) -> bool {
+        self.executed
     }
 
     /// Whether the time of a moved run is another one than the time of the run.
@@ -247,8 +252,7 @@ impl Carry {
 
     /// Closes the stop at `t` at the state `y` and the parameters `p` of the run after it, from
     /// which it continues with the rate `rate`: the sensitivities after the stop into `states`
-    /// and `deltas`, and the shift the moved runs ended at into `shift`. Returns whether an
-    /// event executed since [`Carry::open`].
+    /// and `deltas`, and the shift the moved runs ended at into `shift`.
     ///
     /// The values the assignment rules derive are the ones of the moved runs at `t`, as the
     /// ones of the run are, so `deltas` differences them at the same time.
@@ -263,7 +267,7 @@ impl Carry {
         states: &mut [f64],
         deltas: &mut [f64],
         shift: &mut [f64],
-    ) -> Result<bool, EngineError> {
+    ) -> Result<(), EngineError> {
         let (k, n, n_p) = (self.k, self.n, self.n_p);
         let width = self.p.len() / k.max(1);
         for a in 0..k {
@@ -282,7 +286,7 @@ impl Carry {
             }
         }
         shift.copy_from_slice(&self.shift);
-        Ok(self.executed)
+        Ok(())
     }
 }
 

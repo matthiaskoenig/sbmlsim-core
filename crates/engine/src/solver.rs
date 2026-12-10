@@ -325,6 +325,10 @@ pub(crate) struct Sensitivity {
     /// The branches of the point of the right hand side, for a model with discontinuities of
     /// its math, whose difference quotients stay on them.
     pub branches: Option<Branches>,
+    /// The sensitivities CVODES integrates in the segment which runs, by their index among
+    /// all of them, see [`Integrator::start_sensitivities`]: the vector `i` of CVODES is the
+    /// sensitivity `active[i]`.
+    pub active: Vec<usize>,
 }
 
 impl Sensitivity {
@@ -359,9 +363,22 @@ impl Sensitivity {
             y: vec![0.0; n],
             p: Vec::new(),
             branches: None,
+            active: Vec::new(),
         };
         sensitivity.set_deltas(deltas);
+        sensitivity.active = (0..sensitivity.steps.len()).collect();
         sensitivity
+    }
+
+    /// Whether the right hand side moves along the sensitivity `at`, `df/dp` of its delta: the
+    /// analytic `df/dp` of a column its chain holds, or a difference quotient wherever its
+    /// delta moves a parameter at all. A sensitivity which starts at 0 and along which the
+    /// right hand side does not move stays at 0 (`d/dt s = df/dy s`).
+    pub fn moves_rate(&self, at: usize) -> bool {
+        match &self.slots {
+            Some(_) => !self.chains[at].is_empty(),
+            None => self.derives[at],
+        }
     }
 
     /// Moves the parameters of every sensitivity by `deltas` (`k * n_p`, row major) from now
@@ -919,7 +936,7 @@ unsafe extern "C" fn sens_rhs(
                 std::slice::from_raw_parts(ys, ns as usize),
                 std::slice::from_raw_parts(ysdot, ns as usize),
             );
-            for (at, (sensitivity, out)) in ys.iter().zip(ysdot).enumerate() {
+            for (integrated, (sensitivity, out)) in ys.iter().zip(ysdot).enumerate() {
                 let s = values(*sensitivity, n);
                 let out = values(*out, n);
                 out.fill(0.0);
@@ -940,6 +957,8 @@ unsafe extern "C" fn sens_rhs(
                 let Some(sensitivity) = &problem.sensitivity else {
                     return -1;
                 };
+                // the sensitivity of this vector of CVODES among all of them
+                let at = sensitivity.active[integrated];
                 if !sensitivity.derives[at] {
                     continue;
                 }
@@ -1164,6 +1183,10 @@ pub(crate) struct Integrator<const DAE: bool, H: crate::delay::Mode = crate::del
     /// Newton iteration of CVODES: it would call the linear solver the Adams method has not
     /// got. Null for a method which has one.
     sens_nonlinear: SUNNonlinearSolver,
+    /// The number of sensitivities CVODES was initialized with (`CVodeSensInit`), and which of
+    /// the `n_sens` of the configuration they are, see [`Integrator::start_sensitivities`].
+    sens_count: usize,
+    active: Vec<usize>,
     /// The user data of the right hand side of the sensitivities, which CVODES keeps as it is
     /// and which this memory owns, see [`SensData`].
     sens_data: Box<SensData>,
@@ -1367,6 +1390,8 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
             sens: ptr::null_mut(),
             sens_initialized: false,
             sens_nonlinear: ptr::null_mut(),
+            sens_count: 0,
+            active: Vec::new(),
             sens_data: Box::new(SensData {
                 problem: ptr::null_mut(),
             }),
@@ -1830,13 +1855,41 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
             ));
         }
         assert_eq!(start.len(), n_sens * n, "the sensitivities of the segment");
+        // the sensitivities which can move in the segment: a sensitivity which starts at 0
+        // and along which the right hand side does not move (a parameter of an observable, a
+        // target nothing of the dynamics reads) stays at 0, CVODES need not integrate it. The
+        // fixed point iteration of the Adams method is made for all of them.
+        let active: Vec<usize> = match problem.sensitivity.as_ref() {
+            Some(sensitivity) if self.sens_nonlinear.is_null() => (0..n_sens)
+                .filter(|&at| {
+                    sensitivity.moves_rate(at)
+                        || start[at * n..(at + 1) * n]
+                            .iter()
+                            .any(|value| *value != 0.0)
+                })
+                .collect(),
+            _ => (0..n_sens).collect(),
+        };
+        // CVODES integrates one sensitivity at least
+        let active = if active.is_empty() { vec![0] } else { active };
         // SAFETY: `sens` is an array of `n_sens` vectors of `n` values owned by this memory;
         // the memory is initialized (`start` ran before this call).
         unsafe {
-            for at in 0..n_sens {
-                values(*self.sens.add(at), n).copy_from_slice(&start[at * n..(at + 1) * n]);
+            for (integrated, &at) in active.iter().enumerate() {
+                values(*self.sens.add(integrated), n).copy_from_slice(&start[at * n..(at + 1) * n]);
             }
-            let n_sens = n_sens as c_int;
+            // CVODES integrates as many sensitivities as it was initialized with: another
+            // number is another initialization
+            if self.sens_initialized && self.sens_count != active.len() {
+                CVodeSensFree(self.mem);
+                self.sens_initialized = false;
+            }
+            self.sens_count = active.len();
+            if let Some(sensitivity) = problem.sensitivity.as_mut() {
+                sensitivity.active.clone_from(&active);
+            }
+            self.active = active;
+            let n_sens = self.sens_count as c_int;
             problem.mem = self.mem;
             let data = (problem as *mut Problem<'_>).cast::<c_void>();
             // the problem of this simulation, which the box of the sensitivities carries and
@@ -1881,9 +1934,7 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
         unsafe {
             let mut t = 0.0;
             self.flag(CVodeGetSens(self.mem, &mut t, self.sens), f64::NAN)?;
-            for at in 0..n_sens {
-                out[at * n..(at + 1) * n].copy_from_slice(values(*self.sens.add(at), n));
-            }
+            self.scatter(out);
         }
         Ok(())
     }
@@ -1899,11 +1950,26 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
         // SAFETY: as in `sensitivities`; `CVodeGetSensDky` writes the vectors of the array.
         unsafe {
             self.flag(CVodeGetSensDky(self.mem, t, 1, self.sens), t)?;
-            for at in 0..n_sens {
-                out[at * n..(at + 1) * n].copy_from_slice(values(*self.sens.add(at), n));
-            }
+            self.scatter(out);
         }
         Ok(())
+    }
+
+    /// The vectors of the sensitivities CVODES integrates into their rows of `out` (`n_sens`
+    /// of `n`, row major), and 0 into the rows of the ones it does not, which stay at 0.
+    ///
+    /// # Safety
+    /// The first `sens_count` vectors of `sens` hold what CVODES wrote.
+    unsafe fn scatter(&self, out: &mut [f64]) {
+        let n = self.config.n;
+        if self.active.len() < self.config.n_sens {
+            out.fill(0.0);
+        }
+        for (integrated, &at) in self.active.iter().enumerate() {
+            // SAFETY: as documented, `integrated < sens_count <= n_sens`.
+            out[at * n..(at + 1) * n]
+                .copy_from_slice(unsafe { values(*self.sens.add(integrated), n) });
+        }
     }
 
     fn scratch_vector(&mut self, slot: usize) -> Result<N_Vector, EngineError> {
