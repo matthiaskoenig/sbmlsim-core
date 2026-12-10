@@ -63,3 +63,18 @@ export function formatDuration(seconds) {
   const minutes = Math.floor(seconds / 60);
   return `${minutes} min ${Math.round(seconds - 60 * minutes)} s`;
 }
+
+/**
+ * The format of a column of numbers which may span decades: `columnFormat` where its values line
+ * up on their decimal point without exponents, else every value of its own magnitude
+ * (`formatNumber`), so one value of a large magnitude leaves the others readable.
+ *
+ * @param {ArrayLike<number|null>} values the values of the column
+ * @param {number} significant the digits of its largest value
+ * @returns {(value: number|null) => string} the text of a value of the column
+ */
+export function readableFormat(values, significant) {
+  const column = columnFormat(values, significant);
+  const exponents = Array.from(values).some((value) => typeof value === "number" && Number.isFinite(value) && column(value).includes("e"));
+  return exponents ? (value) => formatNumber(value, significant) : column;
+}

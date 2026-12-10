@@ -1,8 +1,21 @@
 // The state of the dashboard and what changes it: opening a problem (an example or an upload),
-// fitting it, cancelling the fit. The components read the state and call the actions; the
-// engine (the worker of the fit) comes in from outside, so a test drives the store with its own.
+// fitting it, analysing it (the Fisher information and the profiles at a point, the global
+// sensitivity over the bounds), cancelling what runs. The components read the state and call the
+// actions; the engine (the worker of the fit) comes in from outside, so a test drives the store
+// with its own.
 
-import { markRaw, reactive } from "vue";
+import { computed, markRaw, reactive } from "vue";
+
+import {
+  analysisPoint,
+  createProfileProgress,
+  defaultAnalysisSettings,
+  MAX_POINTS,
+  profileFraction,
+  profileRequest,
+  sensitivityRequest,
+  takeProfilePoints,
+} from "./core/analyses.js";
 
 import { exampleFiles, EXAMPLES } from "./core/examples.js";
 import { problemFiles, readUpload } from "./core/files.js";
@@ -16,7 +29,15 @@ export const VIEWS = [
   { key: "tables", label: "Tables" },
   { key: "fit", label: "Fit" },
   { key: "results", label: "Results" },
+  { key: "identifiability", label: "Identifiability" },
+  { key: "sensitivity", label: "Sensitivity" },
 ];
+
+/** The analyses of a problem, none run yet. */
+const noAnalyses = () => ({ fisher: null, profile: null, sensitivity: null });
+
+/** Whether an error of the engine is the abort of a cancel. */
+const aborted = (error) => error?.name === "AbortError";
 
 /** The ids of the models of a problem with their kind, from the SBML its YAML names. */
 function entitiesOf(files, yaml, tables) {
@@ -53,7 +74,13 @@ export function createStore({ engine, cores = 4 }) {
     errors: {},
     fit: null,
     result: null,
+    analysisSettings: null,
+    analysisErrors: {},
+    analyses: noAnalyses(),
   });
+
+  /** The point the identifiability reads: the best fit, else the nominal values. */
+  const point = computed(() => (state.problem ? analysisPoint({ summary: state.problem.summary, result: state.result }) : null));
 
   /** Opens a problem from its files, closing the one before. */
   async function open({ files, yaml, title, source, example = null }) {
@@ -83,6 +110,9 @@ export function createStore({ engine, cores = 4 }) {
       };
       state.fit = null;
       state.result = null;
+      state.analysisSettings = defaultAnalysisSettings(summary);
+      state.analysisErrors = {};
+      state.analyses = noAnalyses();
       return true;
     } catch (error) {
       // a worker which stopped lost the problem it had open: the next fit opens it again
@@ -180,6 +210,9 @@ export function createStore({ engine, cores = 4 }) {
       error: null,
     };
     state.result = null;
+    // the analyses at the point of the fit before are of a point which is gone
+    state.analyses.fisher = null;
+    state.analyses.profile = null;
     state.busy = "fitting";
     state.error = null;
     try {
@@ -210,15 +243,103 @@ export function createStore({ engine, cores = 4 }) {
     }
   }
 
+  /**
+   * Runs an analysis on the engine as `busy`: the entry of `state.analyses` is made running,
+   * then done with the value, stopped by a cancel, or failed with the refusal of the engine.
+   */
+  async function analyse(key, entry, run) {
+    state.analyses[key] = { status: "running", value: null, error: null, cancelling: false, began: performance.now(), seconds: null, ...entry };
+    const current = state.analyses[key];
+    state.busy = key;
+    state.error = null;
+    try {
+      const value = await run(current);
+      current.value = markRaw(value);
+      current.status = "done";
+      return true;
+    } catch (error) {
+      // a worker which stopped lost the problem: the next action opens it again
+      if (error.lost && state.problem) state.problem.openedWith = null;
+      if (aborted(error)) current.status = "stopped";
+      else {
+        current.status = "failed";
+        current.error = error.message;
+      }
+      return false;
+    } finally {
+      current.cancelling = false;
+      current.seconds = (performance.now() - current.began) / 1000;
+      state.busy = null;
+      state.stage = "";
+    }
+  }
+
+  /** Whether an analysis can start: a problem is open, nothing runs, and its form is right. */
+  function ready(errors, fields) {
+    if (!state.problem || state.busy) return false;
+    const kept = Object.fromEntries(Object.entries(state.analysisErrors).filter(([field]) => !fields.includes(field)));
+    state.analysisErrors = { ...kept, ...errors };
+    return Object.keys(errors).length === 0;
+  }
+
+  /** The Fisher information and the correlations at the point, with the intervals of the level. */
+  async function fisher() {
+    if (!ready({}, [])) return false;
+    const at = point.value;
+    const level = state.analysisSettings.level;
+    return analyse("fisher", { point: markRaw(at), level }, () => engine.fisher(at.x, { level }));
+  }
+
+  /** The profiles of the chosen parameters at the point, their points shown as they come in. */
+  async function profile() {
+    const { options, errors } = profileRequest(state.analysisSettings, state.problem?.summary ?? { parameters: [] });
+    if (!ready(errors, ["profileParameters", "maxPoints"])) return false;
+    const at = point.value;
+    const progress = markRaw(createProfileProgress({ parameters: options.parameters, maxPoints: options.maxPoints ?? MAX_POINTS }));
+    // the objective of the point: of the fit, or of the Fisher information there, else the
+    // engine evaluates it first
+    const fisherDone = state.analyses.fisher?.status === "done" ? state.analyses.fisher.value : null;
+    const minimum = at.objective ?? fisherDone?.objective ?? null;
+    const entry = { point: markRaw(at), options: markRaw(options), level: options.alpha, progress, minimum, fraction: 0, version: 0 };
+    return analyse("profile", entry, (current) =>
+      engine.profile(at.x, options, {
+        minimum,
+        onStage: (text) => (state.stage = text),
+        onMinimum: (minimum) => (current.minimum = minimum),
+        onPoints: (points) => {
+          takeProfilePoints(progress, points);
+          current.fraction = profileFraction(progress);
+          current.version += 1;
+        },
+      }),
+    );
+  }
+
+  /** The global sensitivity of the chosen outputs over the bounds, its batches shown as they end. */
+  async function sensitivity() {
+    const { options, errors } = sensitivityRequest(state.analysisSettings ?? { objective: true, observables: [] }, state.problem?.summary);
+    if (!ready(errors, ["outputs", "samples"])) return false;
+    return analyse("sensitivity", { options: markRaw(options), progress: null }, (current) =>
+      engine.sensitivity(options, {
+        onStage: (text) => (state.stage = text),
+        onProgress: (progress) => (current.progress = progress),
+      }),
+    );
+  }
+
   function cancel() {
-    if (state.busy !== "fitting" || !state.fit) return;
-    state.fit.cancelling = true;
-    engine.cancel();
+    if (state.busy === "fitting" && state.fit) {
+      state.fit.cancelling = true;
+      engine.cancel();
+    } else if (state.analyses[state.busy]) {
+      state.analyses[state.busy].cancelling = true;
+      engine.cancel();
+    }
   }
 
   function dismissError() {
     state.error = null;
   }
 
-  return { state, openExample, openUpload, fit, cancel, dismissError, takeSteps };
+  return { state, point, openExample, openUpload, fit, fisher, profile, sensitivity, cancel, dismissError, takeSteps };
 }

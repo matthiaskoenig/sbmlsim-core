@@ -292,47 +292,6 @@ const startRows = computed(() => {
   color: var(--accent);
 }
 
-.form {
-  display: grid;
-  gap: 1rem;
-}
-
-fieldset {
-  display: grid;
-  gap: 0.6rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-}
-
-legend {
-  margin-bottom: 0.5rem;
-  padding: 0;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.row {
-  display: grid;
-  gap: 0.6rem;
-}
-
-.row.two {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.row.three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.field-hint {
-  margin: 0;
-}
-
 .advanced {
   border: 1px solid var(--border);
   border-radius: var(--radius-small);
@@ -388,17 +347,6 @@ legend {
   color: var(--warn);
 }
 
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0.75rem 1rem;
-  border-top: 1px solid var(--border);
-}
-
-.actions .button {
-  min-width: 9rem;
-}
-
 .progress {
   scroll-margin-top: 3.5rem;
 }
@@ -408,52 +356,6 @@ legend {
   gap: 1rem;
 }
 
-.counters {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
-  gap: 0.6rem;
-  margin: 0;
-}
-
-.counters div {
-  padding: 0.5rem 0.75rem;
-  border-radius: var(--radius-small);
-  background: var(--surface);
-}
-
-.counters dt {
-  font-size: 0.75rem;
-  color: var(--muted);
-}
-
-.counters dd {
-  margin: 0.1rem 0 0;
-  font-size: 1.15rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.counters small {
-  font-size: 0.8rem;
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.bar {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--surface-strong);
-  overflow: hidden;
-}
-
-.bar span {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.3s;
-}
-
 .waiting {
   display: flex;
   align-items: center;
@@ -461,11 +363,6 @@ legend {
   gap: 0.5rem;
   min-height: 300px;
   color: var(--muted);
-}
-
-.spinner.small {
-  width: 0.75rem;
-  height: 0.75rem;
 }
 
 .starts {

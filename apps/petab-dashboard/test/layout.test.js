@@ -81,6 +81,24 @@ describe("layoutSpec", () => {
     expect(labels(three)).toEqual([[false, true], [false, true], [true, true]]);
   });
 
+  it("draws a plot of equal axes narrower than its builder's lower by as much", () => {
+    const square = { ...single, width: 700, height: 600, plots: [{ ...single.plots[0], aspect: "equal" }] };
+    expect(layoutSpec(square, { width: 560 })).toMatchObject({ width: 560, height: 480 });
+    expect(layoutSpec(square, { width: 900 })).toMatchObject({ width: 900, height: 600 });
+    expect(layoutSpec(single, { width: 300 }).height).toBe(400);
+  });
+
+  it("shows the ticks of an axis the panels share on the outer panels where they flow", () => {
+    // the panels of the sensitivity in a row: the parameters on the first one only
+    const row = panels(3);
+    row.plots.forEach((plot) => (plot.y.ticks_visible = plot.column === 0));
+    const flowed = layoutSpec(row, { width: 700 });
+    expect(flowed.plots.map(({ y }) => y.ticks_visible)).toEqual([true, false, true]);
+    // ticks the builder shows on every panel stay on every panel
+    const own = layoutSpec(panels(3), { width: 700 });
+    expect(own.plots.map(({ y }) => y.ticks_visible)).toEqual([undefined, undefined, undefined]);
+  });
+
   it("moves a legend at the right below a narrow figure", () => {
     expect(layoutSpec(panels(2), { width: 900 }).legends[0].position).toBe("right");
     expect(layoutSpec(panels(2), { width: 420 }).legends[0].position).toBe("bottom");

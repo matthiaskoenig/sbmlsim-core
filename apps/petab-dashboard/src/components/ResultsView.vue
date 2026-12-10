@@ -2,18 +2,20 @@
 // The result of the last fit: its metrics, the best parameters within their bounds, every run,
 // and the plots of the fit report of sbmlsim-fitplots (`reportFigures`) in groups, each of which
 // expands to the full window and downloads as SVG and PNG.
-import { computed, inject, nextTick, ref, shallowRef, watch } from "vue";
+import { computed, inject, ref, shallowRef, watch } from "vue";
 
 import { columnFormat, formatDuration, formatNumber } from "../core/format.js";
 import { cardSpans, spansRow } from "../core/layout.js";
 import { REPORT_GROUPS, reportFigures } from "../core/report.js";
-import { downloadBlob, fileName, pngOf } from "../download.js";
+import { downloadBlob, fileName } from "../download.js";
+import { providePlots } from "../plots.js";
 import { loadHost, loadRenderer } from "../runtime.js";
-import FigureView from "./FigureView.vue";
 import Icon from "./Icon.vue";
-import ReportPlot from "./ReportPlot.vue";
+import PlotDialog from "./PlotDialog.vue";
+import PlotGrid from "./PlotGrid.vue";
 
 const { state } = inject("store");
+providePlots(() => state.problem.title);
 const result = computed(() => state.result);
 const summary = computed(() => state.problem.summary);
 
@@ -107,31 +109,6 @@ const groups = computed(() =>
   }),
 );
 
-const downloadError = ref(null);
-
-/** Downloads a plot as SVG or PNG, as its builder lays it out for a report, with its title. */
-async function downloadFigure(figure, format) {
-  downloadError.value = null;
-  try {
-    const plot = await loadRenderer();
-    const svg = plot.render(figure.spec);
-    const name = fileName(state.problem.title, figure.key);
-    if (format === "svg") downloadBlob(new Blob([svg], { type: "image/svg+xml" }), `${name}.svg`);
-    else downloadBlob(await pngOf(svg, plot.geometry(figure.spec)), `${name}.png`);
-  } catch (error) {
-    downloadError.value = { title: `${figure.title} could not be downloaded as ${format.toUpperCase()}`, message: error.message };
-  }
-}
-
-const dialog = ref(null);
-const expanded = shallowRef(null);
-
-async function expand(figure) {
-  expanded.value = figure;
-  await nextTick();
-  dialog.value?.showModal();
-}
-
 function download() {
   const payload = {
     problem: state.problem.title,
@@ -188,7 +165,7 @@ function download() {
       </div>
     </section>
 
-    <div class="two">
+    <div class="pair">
       <section class="card">
         <div class="card-head"><h2>Parameters</h2><span class="card-note">best fit within the bounds</span></div>
         <div class="scroll">
@@ -244,14 +221,7 @@ function download() {
       </section>
     </div>
 
-    <div v-if="downloadError && !expanded" class="alert" role="alert">
-      <Icon name="alert" />
-      <div>
-        <p class="alert-title">{{ downloadError.title }}</p>
-        <p class="alert-message">{{ downloadError.message }}</p>
-      </div>
-      <button class="button quiet small" type="button" aria-label="Dismiss" @click="downloadError = null"><Icon name="close" /></button>
-    </div>
+    <PlotDialog />
     <div v-if="reportError" class="alert">
       <Icon name="alert" />
       <div>
@@ -262,36 +232,9 @@ function download() {
     <div v-else-if="drawing" class="drawing"><span class="spinner"></span>Drawing the plots of the fit report</div>
     <section v-for="group in groups" v-else :key="group.key" class="report-group" :aria-label="group.title">
       <h2 class="section">{{ group.title }}</h2>
-      <div class="report">
-        <ReportPlot v-for="{ figure, wide } in group.figures" :key="figure.key" :figure="figure" :wide="wide"
-          @expand="expand(figure)" @download="(format) => downloadFigure(figure, format)" />
-      </div>
+      <PlotGrid :figures="group.figures" />
     </section>
 
-    <dialog ref="dialog" class="expanded-plot" aria-labelledby="expanded-title" @close="(expanded = null), (downloadError = null)">
-      <template v-if="expanded">
-        <div class="expanded-head">
-          <h2 id="expanded-title">{{ expanded.title }}</h2>
-          <div class="tools">
-            <button class="button small" type="button" @click="downloadFigure(expanded, 'svg')"><Icon name="download" />SVG</button>
-            <button class="button small" type="button" @click="downloadFigure(expanded, 'png')"><Icon name="download" />PNG</button>
-            <button class="button quiet small" type="button" title="Close (Escape)" aria-label="Close" @click="dialog.close()">
-              <Icon name="close" />
-            </button>
-          </div>
-        </div>
-        <div v-if="downloadError" class="alert expanded-alert" role="alert">
-          <Icon name="alert" />
-          <div>
-            <p class="alert-title">{{ downloadError.title }}</p>
-            <p class="alert-message">{{ downloadError.message }}</p>
-          </div>
-        </div>
-        <div class="expanded-body" tabindex="-1" autofocus>
-          <FigureView :spec="expanded.spec" layout expanded :label="expanded.title" />
-        </div>
-      </template>
-    </dialog>
   </div>
 </template>
 
@@ -337,56 +280,6 @@ function download() {
 
 .off {
   color: var(--warn);
-}
-
-.two {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.25rem;
-  align-items: start;
-}
-
-.scroll {
-  max-height: 28rem;
-  overflow: auto;
-}
-
-.grid {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 0.86rem;
-}
-
-.grid th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: 0.45rem 0.85rem;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.grid th.num {
-  text-align: right;
-}
-
-.grid td {
-  padding: 0.38rem 0.85rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.grid tr:last-child td {
-  border-bottom: 0;
-}
-
-.grid tr.best td {
-  background: var(--accent-softer);
 }
 
 .id {
@@ -452,72 +345,5 @@ function download() {
   gap: 0.5rem;
   padding: 2rem;
   color: var(--muted);
-}
-
-.report {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem;
-  align-items: start;
-}
-
-.expanded-plot {
-  width: 100vw;
-  height: 100vh;
-  height: 100dvh;
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: var(--raised);
-  color: var(--text);
-}
-
-.expanded-plot[open] {
-  display: flex;
-  flex-direction: column;
-}
-
-.expanded-plot::backdrop {
-  background: rgba(10, 12, 20, 0.5);
-}
-
-.expanded-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.6rem 1rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.expanded-head h2 {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.expanded-head .tools {
-  display: flex;
-  gap: 0.4rem;
-}
-
-.expanded-alert {
-  margin: 0.75rem 1.25rem 0;
-}
-
-.expanded-body {
-  flex: 1;
-  min-height: 0;
-  outline: none;
-  padding: 1rem 1.25rem;
-}
-
-@media (max-width: 960px) {
-  .two,
-  .report {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

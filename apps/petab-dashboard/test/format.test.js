@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { columnFormat, formatDuration, formatNumber } from "../src/core/format.js";
+import { columnFormat, formatDuration, formatNumber, readableFormat } from "../src/core/format.js";
 
 describe("formatNumber", () => {
   it("shows four significant digits, an exponent for the very large and the very small", () => {
@@ -52,5 +52,14 @@ describe("columnFormat", () => {
     const values = columnFormat([1.6934, 0.0057335], 5);
     expect([1.6934, 0.0057335].map(values)).toEqual(["1.6934", "0.0057"]);
     expect(columnFormat([0, 2.5], 3)(0)).toBe("0.00");
+  });
+});
+
+describe("readableFormat", () => {
+  it("lines a column up on its decimal point where it can, else gives every value its own magnitude", () => {
+    const aligned = readableFormat([-1.5689176, 4.9901, 0.5857553], 5);
+    expect([-1.5689176, 4.9901, 0.5857553].map(aligned)).toEqual(["-1.5689", "4.9901", "0.5858"]);
+    const decades = readableFormat([0.0611, 182518.9, 0.704, 1.9e13], 3);
+    expect([0.0611, 182518.9, 0.704, 1.9e13, 0, null].map(decades)).toEqual(["0.0611", "1.83e+5", "0.704", "1.9e+13", "0", "–"]);
   });
 });

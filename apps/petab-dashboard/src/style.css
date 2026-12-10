@@ -404,6 +404,175 @@ h2.section {
   height: 1rem;
 }
 
+/* the forms of the settings of a fit and of the analyses */
+.form {
+  display: grid;
+  gap: 1rem;
+}
+
+fieldset {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+legend {
+  margin-bottom: 0.5rem;
+  padding: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.row {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.row.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.row.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.field-hint {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.actions .button {
+  min-width: 9rem;
+}
+
+/* the progress of a fit or an analysis: its counters and its bar */
+.counters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.counters div {
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+
+.counters dt {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.counters dd {
+  margin: 0.1rem 0 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.counters small {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-strong);
+  overflow: hidden;
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s;
+}
+
+.spinner.small {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+/* two cards beside each other, one above the other on a narrow screen */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+  align-items: start;
+}
+
+/* the tables of the results and the analyses */
+.scroll {
+  max-height: 28rem;
+  overflow: auto;
+}
+
+.grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.86rem;
+}
+
+.grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.45rem 0.85rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.grid th.num {
+  text-align: right;
+}
+
+.grid td {
+  padding: 0.38rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.grid tr:last-child td {
+  border-bottom: 0;
+}
+
+.grid tr.best td {
+  background: var(--accent-softer);
+}
+
+@media (max-width: 960px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .counters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* numbers in tables and counters */
 .num {
   font-variant-numeric: tabular-nums;
@@ -424,8 +593,18 @@ h2.section {
 
 .figure .charton-tick-label text,
 .figure .sbmlsim-axis-multiplier text,
-.figure .sbmlsim-legend-entry text {
+.figure .sbmlsim-legend-entry text,
+.figure .sbmlsim-colorbar-tick-labels {
   fill: var(--muted);
+}
+
+.figure .sbmlsim-colorbar-label text {
+  fill: var(--text);
+}
+
+.figure .sbmlsim-colorbar > rect[fill="none"],
+.figure .sbmlsim-colorbar-ticks {
+  stroke: var(--border-strong);
 }
 
 .figure .charton-axis-title text,

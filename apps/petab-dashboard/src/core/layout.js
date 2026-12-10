@@ -26,6 +26,21 @@ function flows(spec) {
   return plots.length >= 2 && plots.every((p) => (p.row_span ?? 1) === 1 && (p.column_span ?? 1) === 1);
 }
 
+/**
+ * Which axes the panels of a grid share, whose ticks the builder shows on the outer panels only
+ * (the parameters of the panels of the sensitivity in a row): the ticks of `y` where only the
+ * panels of the first column show them, of `x` where only the panels of the last row do.
+ */
+function sharedTicks(spec) {
+  const shows = (axis) => axis?.ticks_visible !== false;
+  const last = spec.grid.rows - 1;
+  const inner = (outer, axis) => {
+    const others = spec.plots.filter((plot) => !outer(plot));
+    return others.length > 0 && others.every((plot) => !shows(plot[axis])) && spec.plots.filter(outer).every((plot) => shows(plot[axis]));
+  };
+  return { x: inner((plot) => plot.row === last, "x"), y: inner((plot) => plot.column === 0, "y") };
+}
+
 /** Whether a figure takes a card of the whole row: a grid of panels, or a wide figure. */
 export function spansRow(spec) {
   return flows(spec) || spec.width > WIDE;
@@ -69,6 +84,11 @@ export function layoutSpec(spec, { width, height, expanded = false, titled = fal
   const out = { ...spec, width: Math.round(Math.max(width, least)) };
   if (!titled) delete out.title;
   if (expanded) out.height = Math.round(Math.min(height, (width / (spec.width / spec.height)) * TALLEST));
+  // a plot of equal axes (the correlations) narrower than its builder's is lower by as much, so
+  // its square leaves no band above and below it
+  else if (!flows(spec) && out.width < spec.width && (spec.plots ?? []).some((plot) => plot.aspect === "equal")) {
+    out.height = Math.round((spec.height * out.width) / spec.width);
+  }
   if (flows(spec)) {
     const n = spec.plots.length;
     const columns = expanded ? windowColumns(spec, width, height) : Math.max(1, Math.min(n, Math.floor(width / PANEL_WIDTH)));
@@ -77,13 +97,17 @@ export function layoutSpec(spec, { width, height, expanded = false, titled = fal
     const shape = spec.width / spec.grid.columns / (spec.height / spec.grid.rows);
     if (expanded) out.height = Math.round(Math.min(height, ((rows * width) / columns / shape) * TALLEST));
     else out.height = Math.round((spec.height / spec.grid.rows) * rows);
-    out.plots = spec.plots.map((plot, k) => ({
-      ...plot,
-      row: Math.floor(k / columns),
-      column: k % columns,
-      x: { ...plot.x, label_visible: k + columns >= n },
-      y: { ...plot.y, label_visible: k % columns === 0 },
-    }));
+    const shared = sharedTicks(spec);
+    out.plots = spec.plots.map((plot, k) => {
+      const [first, last] = [k % columns === 0, k + columns >= n];
+      return {
+        ...plot,
+        row: Math.floor(k / columns),
+        column: k % columns,
+        x: { ...plot.x, label_visible: last, ...(shared.x ? { ticks_visible: last } : {}) },
+        y: { ...plot.y, label_visible: first, ...(shared.y ? { ticks_visible: first } : {}) },
+      };
+    });
   }
   if (narrow && spec.legends) {
     out.legends = spec.legends.map((legend) => (legend.position === "right" ? { ...legend, position: "bottom" } : legend));

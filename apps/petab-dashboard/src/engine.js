@@ -1,5 +1,6 @@
-// The client of the worker of the fit (`worker/fit.worker.js`): it opens a problem, fits it and
-// cancels a fit. One request at a time; the worker is made at the first one.
+// The client of the worker of the fit (`worker/fit.worker.js`): it opens a problem, fits it,
+// analyses a point of it and cancels what runs. One request at a time; the worker is made at the
+// first one.
 
 import { runtimeUrl } from "./runtime.js";
 
@@ -41,6 +42,9 @@ export class Engine {
     const { kind } = message;
     if (kind === "stage") this.handlers.onStage?.(message.text);
     else if (kind === "steps") this.handlers.onSteps?.(message.steps);
+    else if (kind === "points") this.handlers.onPoints?.(message.points);
+    else if (kind === "minimum") this.handlers.onMinimum?.(message.minimum);
+    else if (kind === "progress") this.handlers.onProgress?.(message.progress);
     else if (kind === "opened") this.settle(null, message);
     else if (kind === "done") this.settle(null, message.result);
     else if (kind === "failed") this.settle(new EngineError(message.name, message.message));
@@ -95,7 +99,42 @@ export class Engine {
     return this.request({ kind: "fit", options }, handlers);
   }
 
-  /** Stops the running fit at its next step. */
+  /**
+   * The Fisher information at a point (`problem.fisher`).
+   *
+   * @param {number[]} x the point
+   * @param {object} options the options of `problem.fisher`
+   */
+  fisher(x, options, handlers = {}) {
+    return this.request({ kind: "fisher", x, options }, handlers);
+  }
+
+  /**
+   * The profiles at a point (`problem.profile`): the objective of the point, then its points
+   * in batches as they are walked.
+   *
+   * @param {number[]} x the point
+   * @param {object} options the options of `problem.profile`
+   * @param {{minimum?: number|null, onStage?: (text: string) => void,
+   *   onMinimum?: (objective: number) => void, onPoints?: (points: object[]) => void}} [handlers]
+   *   the objective of the point where it is known, which the engine evaluates without, and
+   *   the handlers
+   */
+  profile(x, options, { minimum = null, ...handlers } = {}) {
+    return this.request({ kind: "profile", x, minimum, options }, handlers);
+  }
+
+  /**
+   * The global sensitivity over the bounds (`problem.sensitivity`).
+   *
+   * @param {object} options the options of `problem.sensitivity`
+   * @param {{onProgress?: (progress: {done: number, total: number, seconds: number}) => void}} [handlers]
+   */
+  sensitivity(options, handlers = {}) {
+    return this.request({ kind: "sensitivity", options }, handlers);
+  }
+
+  /** Stops the running fit or analysis at its next step. */
   cancel() {
     this.worker?.postMessage({ kind: "cancel" });
   }
