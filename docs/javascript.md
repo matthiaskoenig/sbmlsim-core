@@ -635,7 +635,7 @@ canvas.onpointermove = (e) => show(figure.pick(e.offsetX, e.offsetY));
 figure.dispose();
 ```
 
-- A column of a spec is an array of numbers and `null` (a gap), or `{"f64": "<base64>"}`, the base64 of its doubles in little-endian order, which `Chart.to_json` of the python package writes for long line columns ([the contract](plot.md#the-contract-figure1)). `render`, `prepare`, `attachFigure` and `hydrateFigures` take either form as it is.
+- A column of a spec is an array of numbers and `null` (a gap), or `{"f64": "<base64>"}`, the base64 of its doubles in little-endian order, which `Chart.to_json` of the python package writes for long line columns ([Encoded columns](plot.md#encoded-columns)). `render`, `prepare`, `attachFigure` and `hydrateFigures` take either form as it is.
 - `columnValues(column)` gives a column of either form as a `Float64Array`, a gap as NaN, in browsers and Node alike (`atob` and `DataView`, no `Buffer`).
 - `plot.colors({ scale, values, missing })` gives the `#rrggbb` colours the renderer fills the polygons of a `polygons` element with, one per value, `missing` for a value without one.
 - A refused spec raises a `PlotError`.
