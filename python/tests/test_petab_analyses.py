@@ -149,7 +149,7 @@ def test_the_fisher_information_of_the_sensitivities_is_the_one_of_the_differenc
     assert all(math.isnan(v) for v in exact["intervals"][2])
     assert exact["correlation"][0][0] == pytest.approx(1.0)
     with pytest.raises(ValueError, match="jacobian"):
-        problem.fisher(x, jacobian="forward")
+        problem.fisher(x, jacobian="forward")  # ty: ignore[invalid-argument-type]
 
 
 def ishigami() -> petab.Problem:
@@ -220,7 +220,7 @@ def test_the_elementary_effects_of_a_linear_observable_are_its_slopes() -> None:
     assert y["mu_star"] == pytest.approx([2.0, 4.0], abs=1e-9)
     assert "S1" not in y
     with pytest.raises(ValueError, match="method"):
-        problem.sensitivity(method="fast")
+        problem.sensitivity(method="fast")  # ty: ignore[invalid-argument-type]
 
 
 def test_a_prediction_is_every_observable_on_a_grid_of_times() -> None:
