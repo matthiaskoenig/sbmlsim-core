@@ -5217,11 +5217,11 @@ var sbmlsimCore = (() => {
      * @param {AbortSignal} [options.signal] stops the fits at their next step, with the best
      *   point they reached
      * @param {(step: {start: number, step: number, simulations: number, seconds: number,
-     *   iteration: number|null, cost: number|null, objective: number|null}) => void} [options.onStep]
+     *   iteration: number|null, cost: number|null, objective: number|null, done: boolean}) => void} [options.onStep]
      *   called after the simulations of every step of every fit, with the iteration its optimizer
      *   is at once it took them, the `cost` of its point there and the `objective` of PEtab of
      *   that point (`null` before the fit evaluated its start); a step which ends no iteration
-     *   reports the iteration of the one before
+     *   reports the iteration of the one before, and the last step of a fit is `done`
      * @returns {Promise<{x: Float64Array, objective: number, cost: number, iterations: number,
      *   evaluations: number, jacobians: number, status: string, polishStatus: string|null,
      *   simulations: number, seconds: number, start: Float64Array, trace: Float64Array,
@@ -5328,7 +5328,8 @@ var sbmlsimCore = (() => {
           seconds: (performance.now() - began) / 1e3,
           iteration,
           cost,
-          objective: cost === null ? null : cost - shift
+          objective: cost === null ? null : cost - shift,
+          done: answer.done !== void 0
         });
       }
       const done = answer.done;

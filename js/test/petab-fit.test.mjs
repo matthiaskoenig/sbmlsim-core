@@ -157,6 +157,8 @@ test("a page fits the problem of the demo as the command line does", async (t) =
       assert.equal(step.cost, fit.trace[step.iteration], `${step.step}`);
       assert.equal(step.objective, step.cost - fit.offset);
     }
+    // the step which ends the run says so
+    assert.deepEqual(steps.map(({ done }) => done), [...Array(steps.length - 1).fill(false), true]);
     assert.equal(steps.at(-1).iteration, fit.iterations);
     assert.equal(steps.at(-1).cost, fit.cost);
     assert.equal(steps.at(-1).objective, fit.objective);
@@ -213,8 +215,12 @@ test("a pool fits a problem with the bits of the loader", async () => {
 test("a fit of several starts gives the best of their runs", async () => {
   const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO) });
   try {
-    const fit = await problem.fit({ starts: 4, seed: 1 });
+    const ended = [];
+    const fit = await problem.fit({ starts: 4, seed: 1, onStep: (step) => step.done && ended.push(step) });
     assert.equal(fit.runs.length, 4);
+    // every run reports its end once, with its cost
+    assert.deepEqual(ended.map(({ start }) => start).sort(), [0, 1, 2, 3]);
+    for (const step of ended) assert.equal(step.cost, fit.runs[step.start].cost);
     assert.deepEqual(fit.runs[0].start, problem.nominal);
     for (const run of fit.runs.slice(1)) {
       for (const [k, value] of run.start.entries()) {
