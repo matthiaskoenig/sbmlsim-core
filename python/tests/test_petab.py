@@ -205,7 +205,10 @@ def test_the_starts_of_a_fit_problem_run_next_to_each_other() -> None:
     assert many["failed"].tolist() == [False] * 4
     for start, residuals in zip(starts, many["residuals"], strict=True):
         assert residuals.tolist() == fit_problem.residuals(start).tolist()
-    assert fit_problem.evaluate_many([])["residuals"].shape == (0, fit_problem.n_residuals)
+    assert fit_problem.evaluate_many([])["residuals"].shape == (
+        0,
+        fit_problem.n_residuals,
+    )
     with pytest.raises(ValueError, match="settings"):
         fit_problem.optimize(starts, {"unknown": 1})
     with pytest.raises(ValueError, match="1 parameters"):

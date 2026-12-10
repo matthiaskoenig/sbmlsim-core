@@ -648,9 +648,7 @@ class FitProblem:
 
         `jacobian`, and the difference quotients of the residuals of a problem which refuses it.
         """
-    def evaluate_many(
-        self, points: Sequence[Sequence[float]]
-    ) -> dict[str, Any]:
+    def evaluate_many(self, points: Sequence[Sequence[float]]) -> dict[str, Any]:
         """The residuals at many points as one batch of the engine (0.78.0).
 
         The simulations of every point run next to each other on the threads of the
