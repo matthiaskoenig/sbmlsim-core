@@ -72,9 +72,10 @@ pub struct SimulationRequest {
     /// what `k + 1` runs of a finite difference answer, and to the tolerance of the
     /// integration instead of the step of the difference.
     ///
-    /// A run which cannot carry them is refused ([`crate::SimulationResult::sensitivities`]
-    /// says which): a model of events, of algebraic rules or of delays, and a request of
-    /// changes or of a steady state.
+    /// They are carried across the changes of the request, the events and the discontinuities
+    /// of the math, whose times move along them. A run which cannot carry them is refused
+    /// ([`crate::SimulationResult::sensitivities`] says which): a model of algebraic rules or
+    /// of delays, and the events of a model without states.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sensitivities: Vec<String>,
     /// Whether the result carries the local error estimates of the integrator at every row

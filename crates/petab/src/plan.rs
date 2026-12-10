@@ -93,6 +93,11 @@ pub struct Options {
     pub extension: ExtensionPolicy,
     /// Whether a required extension the crate does not know is ignored instead of refused.
     pub ignore_unknown_extensions: bool,
+    /// Whether the models are compiled with the analytic parameter Jacobian (`model_jac_p`),
+    /// which the forward sensitivities of a fit of the jacobian `sensitivities` integrate
+    /// instead of a difference quotient of `df/dp`: faster and exact for them, and a longer
+    /// compilation for every other use, so off by default.
+    pub parameter_jacobian: bool,
 }
 
 /// The scale a fit searches a parameter on, which PEtab v2 does not hold and the extension
@@ -228,6 +233,11 @@ pub struct Evaluation {
     pub simulated: Vec<f64>,
     /// The scale of the noise of every measurement.
     pub sigma: Vec<f64>,
+    /// The log-likelihood every measurement contributes, in the order of the measurement
+    /// table: 0 for a measurement which is no data of the likelihood, `NaN` where its
+    /// simulation failed. Their sum is `llh`; a sum per experiment weighs the experiments of
+    /// a prediction.
+    pub log_likelihoods: Vec<f64>,
     /// The log-likelihood of the measurements which are data of it.
     pub llh: f64,
     /// The sum of the squared residuals of those measurements in units of their noise.
@@ -259,6 +269,9 @@ pub struct Plan {
     pub simulations: Vec<PlannedSimulation>,
     /// The measurements, in the order of the measurement table.
     pub measurements: Vec<PlannedMeasurement>,
+    /// Whether the models are compiled with the analytic parameter Jacobian,
+    /// [`Options::parameter_jacobian`].
+    pub parameter_jacobian: bool,
 }
 
 /// What an id of a model is.
@@ -1009,13 +1022,15 @@ impl Plan {
             models,
             simulations,
             measurements,
+            parameter_jacobian: options.parameter_jacobian,
         })
     }
 
     /// Compiles a model of the plan, its index in [`Plan::models`], with the parameters and
-    /// rules the plan added to it, without the analytic parameter Jacobian (`model_jac_p`):
-    /// a plan asks for no forward sensitivities (its fit and its gradient take differences of
-    /// its evaluations), and a model without it simulates as the one with it does.
+    /// rules the plan added to it, with the analytic parameter Jacobian (`model_jac_p`) only
+    /// for [`Plan::parameter_jacobian`]: a plan asks for no forward sensitivities by default
+    /// (its fit and its gradient take differences of its evaluations), and a model without it
+    /// simulates as the one with it does.
     ///
     /// # Errors
     ///
@@ -1026,7 +1041,7 @@ impl Plan {
         sbmlsim_compiler::compile_document(
             &planned.document,
             &sbmlsim_compiler::CompileOptions {
-                parameter_jacobian: false,
+                parameter_jacobian: self.parameter_jacobian,
                 ..sbmlsim_compiler::CompileOptions::default()
             },
         )
@@ -1223,11 +1238,13 @@ impl Plan {
         }
         let mut llh = 0.0;
         let mut chi2 = 0.0;
+        let mut log_likelihoods = vec![0.0; n];
         for (k, m) in self.measurements.iter().enumerate() {
             if !m.enters {
                 continue;
             }
-            llh += m.distribution.log_density(m.value, simulated[k], sigma[k]);
+            log_likelihoods[k] = m.distribution.log_density(m.value, simulated[k], sigma[k]);
+            llh += log_likelihoods[k];
             let r = m.distribution.residual(m.value, simulated[k], sigma[k]);
             chi2 += r * r;
         }
@@ -1236,6 +1253,7 @@ impl Plan {
         Evaluation {
             simulated,
             sigma,
+            log_likelihoods,
             llh,
             chi2,
             log_priors,

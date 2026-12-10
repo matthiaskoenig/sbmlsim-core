@@ -114,6 +114,9 @@ def use(sbml: str, request: dict[str, Any], fit: dict[str, Any]) -> None:
     j: numpy.typing.NDArray[numpy.float64] = objective.jacobian(from_point)
     of: str = objective.jacobian_of
     ran: int = objective.simulations
+    scales: list[str] = list(objective.scales)
+    evaluated = objective.evaluate(from_point, jacobian=True)
+    failed: bool = evaluated["failed"]
 
     results: list[SimulationOutput | PointError] = model.simulate_many([request])
     model.simulate_many([request], threads=4)
@@ -485,6 +488,8 @@ def petab_problem(directory: Path, files: Mapping[str, bytes]) -> None:
     evaluation: dict[str, Any] = problem.evaluate(problem.nominal)
     llh: float = problem.llh()
     objective: FitProblem = problem.fit_problem(threads=2)
+    problem = petab.Problem.from_files(files, "problem.yaml", parameter_jacobian=True)
+    objective = problem.fit_problem(jacobian="sensitivities")
     answer: dict[str, Any] = problem.fit({"max_iterations": 50}, threads=2)
     problem.evaluate(1.0)  # ty: ignore[invalid-argument-type]
     del names, evaluation, llh, objective, answer

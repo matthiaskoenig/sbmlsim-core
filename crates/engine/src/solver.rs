@@ -148,7 +148,9 @@ impl Difference {
 }
 
 impl Difference {
-    /// Evaluate the colored difference quotient for the increments of the active integrator.
+    /// Evaluate the colored difference quotient for the increments of the active integrator;
+    /// with `branches`, the one of a color whose increments cross a discontinuity of the math
+    /// is the one of the opposite increments, see [`Branches`].
     #[allow(clippy::too_many_arguments)]
     fn evaluate(
         &mut self,
@@ -160,6 +162,7 @@ impl Difference {
         pattern: &SparsityPattern,
         jac_values: &mut [f64],
         counts: &mut Counts,
+        mut branches: Option<&mut Branches>,
     ) {
         self.perturbed.copy_from_slice(y_values);
         for c in 0..self.n_colors() {
@@ -167,12 +170,21 @@ impl Difference {
             for &j in columns {
                 self.perturbed[j] += self.increments[j];
             }
+            let mut sign = 1.0;
+            if let Some(branches) = branches.as_deref_mut()
+                && branches.crosses(model, t, &self.perturbed, p)
+            {
+                sign = -1.0;
+                for &j in columns {
+                    self.perturbed[j] = y_values[j] - self.increments[j];
+                }
+            }
             model.rhs(t, &self.perturbed, p, &mut self.rates);
             counts.jacobian_rhs += 1;
             for &j in columns {
                 self.perturbed[j] = y_values[j];
                 // `N_VLinearSum(inc_inv, ftemp, -inc_inv, fy)` is `inc_inv * (ftemp - fy)`
-                let inc_inv = 1.0 / self.increments[j];
+                let inc_inv = 1.0 / (sign * self.increments[j]);
                 let (start, end) = (pattern.col_ptr[j] as usize, pattern.col_ptr[j + 1] as usize);
                 for k in start..end {
                     let i = pattern.row_idx[k] as usize;
@@ -219,6 +231,56 @@ struct SensData {
     problem: *mut c_void,
 }
 
+/// The branches of the math of a model at one point, the signs of the root functions of its
+/// discontinuities, against which a difference quotient of the forward sensitivities checks
+/// the point it moves to.
+///
+/// The right hand side of a model evaluates a `piecewise` at the point it is given, and a
+/// point a difference quotient moves to can lie on the other side of a discontinuity which the
+/// point itself has not reached: right before the zero of its root function, or right after
+/// it where the condition reads a parameter which the difference moves. The quotient is then
+/// the jump of the right hand side over the increment, a slope of `1e8` which the
+/// sensitivities integrate (their error control is off, see
+/// [`Integrator::start_sensitivities`]), where the derivative of the branch is wanted. The
+/// difference which crosses is taken in the opposite direction instead, which stays on the
+/// branch of the point: the derivative of the branch, as a model whose branches are held
+/// fixed between two discontinuities would have it.
+pub(crate) struct Branches {
+    /// The first root function of the discontinuities, after those of the events.
+    first: usize,
+    /// The root functions at the point.
+    nominal: Vec<f64>,
+    /// The root functions at a moved point.
+    moved: Vec<f64>,
+}
+
+impl Branches {
+    /// The branches of a problem whose last `n_discontinuity_roots` of its `n_roots` root
+    /// functions are the ones of the discontinuities of the math.
+    pub fn new(n_roots: usize, n_discontinuity_roots: usize) -> Branches {
+        Branches {
+            first: n_roots - n_discontinuity_roots,
+            nominal: vec![0.0; n_roots],
+            moved: vec![0.0; n_roots],
+        }
+    }
+
+    /// Takes the branches of the point `(t, y, p)`.
+    pub fn at(&mut self, model: &dyn ModelFns, t: f64, y: &[f64], p: &[f64]) {
+        model.roots(t, y, p, &mut self.nominal);
+    }
+
+    /// Whether the point `(t, y, p)` lies on another branch than the point of
+    /// [`Branches::at`]: a root function of a discontinuity of the other sign.
+    pub fn crosses(&mut self, model: &dyn ModelFns, t: f64, y: &[f64], p: &[f64]) -> bool {
+        model.roots(t, y, p, &mut self.moved);
+        self.nominal[self.first..]
+            .iter()
+            .zip(&self.moved[self.first..])
+            .any(|(nominal, moved)| nominal * moved < 0.0)
+    }
+}
+
 /// What the right hand side of the forward sensitivities needs besides the problem itself.
 ///
 /// `d/dt (dy/dp_j) = df/dy (dy/dp_j) + df/dp_j`: the first term is the jacobian of the model
@@ -260,6 +322,13 @@ pub(crate) struct Sensitivity {
     /// second [`ModelFns::assign`] would cost as much as the right hand side itself on a
     /// model whose constants are many.
     pub p: Vec<f64>,
+    /// The branches of the point of the right hand side, for a model with discontinuities of
+    /// its math, whose difference quotients stay on them.
+    pub branches: Option<Branches>,
+    /// The sensitivities CVODES integrates in the segment which runs, by their index among
+    /// all of them, see [`Integrator::start_sensitivities`]: the vector `i` of CVODES is the
+    /// sensitivity `active[i]`.
+    pub active: Vec<usize>,
 }
 
 impl Sensitivity {
@@ -293,9 +362,23 @@ impl Sensitivity {
             f: vec![0.0; n],
             y: vec![0.0; n],
             p: Vec::new(),
+            branches: None,
+            active: Vec::new(),
         };
         sensitivity.set_deltas(deltas);
+        sensitivity.active = (0..sensitivity.steps.len()).collect();
         sensitivity
+    }
+
+    /// Whether the right hand side moves along the sensitivity `at`, `df/dp` of its delta: the
+    /// analytic `df/dp` of a column its chain holds, or a difference quotient wherever its
+    /// delta moves a parameter at all. A sensitivity which starts at 0 and along which the
+    /// right hand side does not move stays at 0 (`d/dt s = df/dy s`).
+    pub fn moves_rate(&self, at: usize) -> bool {
+        match &self.slots {
+            Some(_) => !self.chains[at].is_empty(),
+            None => self.derives[at],
+        }
     }
 
     /// Moves the parameters of every sensitivity by `deltas` (`k * n_p`, row major) from now
@@ -752,6 +835,7 @@ unsafe fn jacobian_values(
     y: N_Vector,
     fy: N_Vector,
     ewt: N_Vector,
+    branches: Option<&mut Branches>,
 ) -> c_int {
     let n = pattern.n as usize;
     problem.counts.jacobian += 1;
@@ -801,6 +885,7 @@ unsafe fn jacobian_values(
             pattern,
             &mut problem.jac_values,
             &mut problem.counts,
+            branches,
         );
     }
     0
@@ -830,17 +915,28 @@ unsafe extern "C" fn sens_rhs(
             let Some(pattern) = problem.pattern else {
                 return -1;
             };
+            let n = pattern.n as usize;
+            // the branches of the point, for a model with discontinuities of its math
+            let mut branches = None;
+            if problem.n_discontinuity_roots > 0
+                && let Some(sensitivity) = problem.sensitivity.as_mut()
+            {
+                let mut taken = sensitivity.branches.take().unwrap_or_else(|| {
+                    Branches::new(problem.n_roots, problem.n_discontinuity_roots)
+                });
+                taken.at(problem.model, t, values(y, n), &problem.p);
+                branches = Some(taken);
+            }
             // one jacobian of the model for every sensitivity of the step
-            let code = jacobian_values(problem, pattern, t, y, ydot, tmp1);
+            let code = jacobian_values(problem, pattern, t, y, ydot, tmp1, branches.as_mut());
             if code != 0 {
                 return code;
             }
-            let n = pattern.n as usize;
             let (ys, ysdot) = (
                 std::slice::from_raw_parts(ys, ns as usize),
                 std::slice::from_raw_parts(ysdot, ns as usize),
             );
-            for (at, (sensitivity, out)) in ys.iter().zip(ysdot).enumerate() {
+            for (integrated, (sensitivity, out)) in ys.iter().zip(ysdot).enumerate() {
                 let s = values(*sensitivity, n);
                 let out = values(*out, n);
                 out.fill(0.0);
@@ -861,6 +957,8 @@ unsafe extern "C" fn sens_rhs(
                 let Some(sensitivity) = &problem.sensitivity else {
                     return -1;
                 };
+                // the sensitivity of this vector of CVODES among all of them
+                let at = sensitivity.active[integrated];
                 if !sensitivity.derives[at] {
                     continue;
                 }
@@ -907,6 +1005,24 @@ unsafe extern "C" fn sens_rhs(
                 }
                 sensitivity.y.copy_from_slice(values(y, n));
                 problem.model.assign(t, &mut sensitivity.y, &mut problem.p);
+                // a delta whose parameters move the point onto another branch is taken in the
+                // opposite direction
+                let mut sign = 1.0;
+                if let Some(branches) = branches.as_mut()
+                    && branches.crosses(problem.model, t, values(y, n), &problem.p)
+                {
+                    sign = -1.0;
+                    for ((slot, nominal), delta) in problem
+                        .p
+                        .iter_mut()
+                        .zip(&sensitivity.p)
+                        .zip(&sensitivity.deltas[at * n_p..(at + 1) * n_p])
+                    {
+                        *slot = nominal - delta;
+                    }
+                    sensitivity.y.copy_from_slice(values(y, n));
+                    problem.model.assign(t, &mut sensitivity.y, &mut problem.p);
+                }
                 problem
                     .model
                     .rhs(t, values(y, n), &problem.p, &mut sensitivity.f);
@@ -915,9 +1031,12 @@ unsafe extern "C" fn sens_rhs(
                 problem.counts.sensitivity_model_rhs += 1;
                 let f = values(ydot, n);
                 for (row, out) in out.iter_mut().enumerate() {
-                    *out += (sensitivity.f[row] - f[row]) / step;
+                    *out += (sensitivity.f[row] - f[row]) / (sign * step);
                 }
                 problem.sensitivity = Some(sensitivity);
+            }
+            if let Some(sensitivity) = problem.sensitivity.as_mut() {
+                sensitivity.branches = branches;
             }
             0
         })
@@ -942,7 +1061,7 @@ unsafe extern "C" fn jac_dense(
             let Some(pattern) = problem.pattern else {
                 return -1;
             };
-            let code = jacobian_values(problem, pattern, t, y, fy, tmp1);
+            let code = jacobian_values(problem, pattern, t, y, fy, tmp1, None);
             if code != 0 {
                 return code;
             }
@@ -979,7 +1098,7 @@ unsafe extern "C" fn jac_sparse(
                 return -1;
             };
             let nnz = pattern.row_idx.len();
-            let code = jacobian_values(problem, pattern, t, y, fy, tmp1);
+            let code = jacobian_values(problem, pattern, t, y, fy, tmp1, None);
             if code != 0 {
                 return code;
             }
@@ -1064,6 +1183,10 @@ pub(crate) struct Integrator<const DAE: bool, H: crate::delay::Mode = crate::del
     /// Newton iteration of CVODES: it would call the linear solver the Adams method has not
     /// got. Null for a method which has one.
     sens_nonlinear: SUNNonlinearSolver,
+    /// The number of sensitivities CVODES was initialized with (`CVodeSensInit`), and which of
+    /// the `n_sens` of the configuration they are, see [`Integrator::start_sensitivities`].
+    sens_count: usize,
+    active: Vec<usize>,
     /// The user data of the right hand side of the sensitivities, which CVODES keeps as it is
     /// and which this memory owns, see [`SensData`].
     sens_data: Box<SensData>,
@@ -1267,6 +1390,8 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
             sens: ptr::null_mut(),
             sens_initialized: false,
             sens_nonlinear: ptr::null_mut(),
+            sens_count: 0,
+            active: Vec::new(),
             sens_data: Box::new(SensData {
                 problem: ptr::null_mut(),
             }),
@@ -1730,13 +1855,41 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
             ));
         }
         assert_eq!(start.len(), n_sens * n, "the sensitivities of the segment");
+        // the sensitivities which can move in the segment: a sensitivity which starts at 0
+        // and along which the right hand side does not move (a parameter of an observable, a
+        // target nothing of the dynamics reads) stays at 0, CVODES need not integrate it. The
+        // fixed point iteration of the Adams method is made for all of them.
+        let active: Vec<usize> = match problem.sensitivity.as_ref() {
+            Some(sensitivity) if self.sens_nonlinear.is_null() => (0..n_sens)
+                .filter(|&at| {
+                    sensitivity.moves_rate(at)
+                        || start[at * n..(at + 1) * n]
+                            .iter()
+                            .any(|value| *value != 0.0)
+                })
+                .collect(),
+            _ => (0..n_sens).collect(),
+        };
+        // CVODES integrates one sensitivity at least
+        let active = if active.is_empty() { vec![0] } else { active };
         // SAFETY: `sens` is an array of `n_sens` vectors of `n` values owned by this memory;
         // the memory is initialized (`start` ran before this call).
         unsafe {
-            for at in 0..n_sens {
-                values(*self.sens.add(at), n).copy_from_slice(&start[at * n..(at + 1) * n]);
+            for (integrated, &at) in active.iter().enumerate() {
+                values(*self.sens.add(integrated), n).copy_from_slice(&start[at * n..(at + 1) * n]);
             }
-            let n_sens = n_sens as c_int;
+            // CVODES integrates as many sensitivities as it was initialized with: another
+            // number is another initialization
+            if self.sens_initialized && self.sens_count != active.len() {
+                CVodeSensFree(self.mem);
+                self.sens_initialized = false;
+            }
+            self.sens_count = active.len();
+            if let Some(sensitivity) = problem.sensitivity.as_mut() {
+                sensitivity.active.clone_from(&active);
+            }
+            self.active = active;
+            let n_sens = self.sens_count as c_int;
             problem.mem = self.mem;
             let data = (problem as *mut Problem<'_>).cast::<c_void>();
             // the problem of this simulation, which the box of the sensitivities carries and
@@ -1781,11 +1934,42 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
         unsafe {
             let mut t = 0.0;
             self.flag(CVodeGetSens(self.mem, &mut t, self.sens), f64::NAN)?;
-            for at in 0..n_sens {
-                out[at * n..(at + 1) * n].copy_from_slice(values(*self.sens.add(at), n));
-            }
+            self.scatter(out);
         }
         Ok(())
+    }
+
+    /// The rates of the forward sensitivities at `t`, within the last step CVODE took
+    /// (`CVodeGetSensDky`), `n_sens * n` row major as [`Integrator::sensitivities`].
+    pub fn sensitivity_rates(&mut self, t: f64, out: &mut [f64]) -> Result<(), EngineError> {
+        let (n, n_sens) = (self.config.n, self.config.n_sens);
+        assert_eq!(out.len(), n_sens * n, "the rates of the sensitivities");
+        if n_sens == 0 || self.sens.is_null() || !self.sens_initialized {
+            return Ok(());
+        }
+        // SAFETY: as in `sensitivities`; `CVodeGetSensDky` writes the vectors of the array.
+        unsafe {
+            self.flag(CVodeGetSensDky(self.mem, t, 1, self.sens), t)?;
+            self.scatter(out);
+        }
+        Ok(())
+    }
+
+    /// The vectors of the sensitivities CVODES integrates into their rows of `out` (`n_sens`
+    /// of `n`, row major), and 0 into the rows of the ones it does not, which stay at 0.
+    ///
+    /// # Safety
+    /// The first `sens_count` vectors of `sens` hold what CVODES wrote.
+    unsafe fn scatter(&self, out: &mut [f64]) {
+        let n = self.config.n;
+        if self.active.len() < self.config.n_sens {
+            out.fill(0.0);
+        }
+        for (integrated, &at) in self.active.iter().enumerate() {
+            // SAFETY: as documented, `integrated < sens_count <= n_sens`.
+            out[at * n..(at + 1) * n]
+                .copy_from_slice(unsafe { values(*self.sens.add(integrated), n) });
+        }
     }
 
     fn scratch_vector(&mut self, slot: usize) -> Result<N_Vector, EngineError> {
@@ -2051,6 +2235,44 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
                 tstop,
             )
         }
+    }
+
+    /// The root functions whose zeros the last return of CVODE at a zero (`CV_ROOT_RETURN`)
+    /// found, one entry per root function of `problem`: `1` or `-1` for a zero in the direction
+    /// the function rises or falls, `0` for none.
+    pub fn roots_found(&mut self, problem: &Problem<'_>) -> Result<&[c_int], EngineError> {
+        let n = problem.n_roots;
+        self.found.resize(n, 0);
+        if n > 0 {
+            // SAFETY: the memory was initialized with `n` root functions, so CVODE writes `n`
+            // values into the buffer of `n`.
+            unsafe {
+                let flag = backend!(
+                    self,
+                    CVodeGetRootInfo,
+                    IDAGetRootInfo,
+                    self.found.as_mut_ptr()
+                );
+                self.flag(flag, f64::NAN)?;
+            }
+        }
+        Ok(&self.found)
+    }
+
+    /// The rate of the state at `t` within the last step of CVODE (`CVodeGetDky` of the first
+    /// derivative of its interpolating polynomial), into `out`: the rate of the side the step
+    /// came from, which at a zero of a root function is the rate before a discontinuity there.
+    pub fn rate(&mut self, t: f64, out: &mut [f64]) -> Result<(), EngineError> {
+        let n = self.config.n;
+        assert_eq!(out.len(), n, "the rate of the state");
+        let vector = self.scratch_vector(0)?;
+        // SAFETY: the memory is initialized and returned at `t` within its last step; the
+        // scratch vector holds `n` values owned by this memory.
+        unsafe {
+            self.flag(backend!(self, CVodeGetDky, IDAGetDky, t, 1, vector), t)?;
+            out.copy_from_slice(values(vector, n));
+        }
+        Ok(())
     }
 
     /// Whether the return of CVODE at a zero of a root function (`CV_ROOT_RETURN`) is at a zero

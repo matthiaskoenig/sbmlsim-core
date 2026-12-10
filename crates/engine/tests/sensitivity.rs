@@ -14,7 +14,7 @@
 use sbmlsim_abi::{
     IntegratorSettings, Output, SIMULATION_CONTRACT, SimulationRequest, SimulationResult,
 };
-use sbmlsim_engine::model::{Decay, Derived, EventModel, TestEvent};
+use sbmlsim_engine::model::{Decay, Derived, EventModel, Fun, Target, TestEvent};
 use sbmlsim_engine::{Engine, EngineError, simulate};
 
 /// The rate of the data and the initial value of `y`.
@@ -347,26 +347,315 @@ fn the_sensitivities_are_integrated_through_the_steady_state_before_the_start() 
     });
 }
 
+/// A request of an [`EventModel`] from 0 to `end` in `steps` steps with the sensitivities of
+/// `targets`, at tight tolerances.
+fn event_request(targets: &[&str], end: f64, steps: u32) -> SimulationRequest {
+    let mut request = request(targets, true);
+    request.end = end;
+    request.output = Output::Uniform { steps };
+    request.selections = vec!["time".to_string(), "y".to_string()];
+    request.settings.relative_tolerance = 1e-10;
+    request.settings.absolute_tolerance = sbmlsim_abi::Tolerance::Scalar(1e-12);
+    request
+}
+
+/// Checks the sensitivities of `y` of every row of a run against their closed form
+/// `expected(t)`, one value per target, to `tolerance` of their magnitude.
+fn check_events(result: &SimulationResult, expected: impl Fn(f64) -> Vec<f64>, tolerance: f64) {
+    let rows = result.values.len() / result.columns.len();
+    for row in 0..rows {
+        let t = time(result, row);
+        for (parameter, value) in expected(t).into_iter().enumerate() {
+            let actual = sensitivity(result, row, "y", parameter);
+            assert!(
+                (actual - value).abs() <= tolerance * value.abs().max(1.0),
+                "the sensitivity {parameter} at t = {t} is {actual}, not {value}"
+            );
+        }
+    }
+}
+
+/// `y' = -a y` from `y = 1`, and an event at `time > T` which adds `d` to `y`:
+/// `y = exp(-a t) + d exp(-a (t - T))` after `T`.
+fn dose_at(delay: Option<Fun>) -> EventModel {
+    let mut dose = TestEvent::new("dose", |t, _, p| t > p[1], vec![|t, _, p| t - p[1]]);
+    dose.initial_value = false;
+    dose.use_values_from_trigger_time = false;
+    dose.delay = delay;
+    dose.assignments = vec![(Target::State(0), |_, y, p| y[0] + p[2])];
+    EventModel {
+        states: vec![("y", 1.0)],
+        parameters: vec![("a", 0.4), ("T", 2.3), ("d", 0.7), ("D", 1.3)],
+        rhs: |_, y, p, ydot| ydot[0] = -p[0] * y[0],
+        events: vec![dose],
+        discontinuities: vec![],
+    }
+}
+
 #[test]
-fn a_sensitivity_of_a_model_with_events_is_refused() {
+fn the_sensitivities_carry_an_event_at_a_time_a_parameter_sets() {
+    let model = dose_at(None);
+    let result = simulate(
+        &model,
+        &model.description(),
+        &event_request(&["a", "T", "d"], 6.0, 12),
+    )
+    .unwrap();
+    let (a, big_t, d) = (0.4, 2.3, 0.7);
+    check_events(
+        &result,
+        |t| {
+            if t < big_t {
+                vec![-t * (-a * t).exp(), 0.0, 0.0]
+            } else {
+                let after = (-a * (t - big_t)).exp();
+                vec![
+                    -t * (-a * t).exp() - d * (t - big_t) * after,
+                    a * d * after,
+                    after,
+                ]
+            }
+        },
+        1e-5,
+    );
+}
+
+#[test]
+fn the_sensitivities_carry_an_event_with_a_delay() {
+    let model = dose_at(Some(|_, _, p| p[3]));
+    let result = simulate(
+        &model,
+        &model.description(),
+        &event_request(&["T", "D", "d"], 8.0, 16),
+    )
+    .unwrap();
+    let (a, at, d) = (0.4, 2.3 + 1.3, 0.7);
+    check_events(
+        &result,
+        |t| {
+            if t < at {
+                vec![0.0, 0.0, 0.0]
+            } else {
+                let after = (-a * (t - at)).exp();
+                vec![a * d * after, a * d * after, after]
+            }
+        },
+        1e-5,
+    );
+}
+
+#[test]
+fn the_sensitivities_carry_the_values_of_the_time_of_a_trigger() {
+    // at `T` the value of `y` is taken, at `T + D` it is assigned: `y = exp(-a (t - D))`
+    let mut hold = TestEvent::new("hold", |t, _, p| t > p[1], vec![|t, _, p| t - p[1]]);
+    hold.initial_value = false;
+    hold.delay = Some(|_, _, p| p[3]);
+    hold.assignments = vec![(Target::State(0), |_, y, _| y[0])];
     let model = EventModel {
-        states: vec![("y", 0.0)],
-        parameters: vec![("k", 1.0)],
-        rhs: |_, _, p, ydot| ydot[0] = p[0],
-        events: vec![TestEvent::new(
-            "after_one",
-            |t, _, _| t > 1.0,
-            vec![|t, _, _| t - 1.0],
-        )],
+        events: vec![hold],
+        ..dose_at(None)
+    };
+    let result = simulate(
+        &model,
+        &model.description(),
+        &event_request(&["a", "T", "D"], 8.0, 16),
+    )
+    .unwrap();
+    let (a, big_d, at) = (0.4, 1.3, 2.3 + 1.3);
+    check_events(
+        &result,
+        |t| {
+            if t < at {
+                vec![-t * (-a * t).exp(), 0.0, 0.0]
+            } else {
+                let y = (-a * (t - big_d)).exp();
+                vec![-(t - big_d) * y, 0.0, a * y]
+            }
+        },
+        1e-5,
+    );
+}
+
+#[test]
+fn the_sensitivities_carry_events_whose_time_the_state_sets() {
+    // `y` decays from 1 and is set to 1 again where it falls below `c`, at the multiples of
+    // `τ = ln(1/c) / a`: `y = exp(-a (t - n τ))` after the `n`th event, so `dy/da = -t y` and
+    // `dy/dc = -n y / c`
+    let mut reset = TestEvent::new("reset", |_, y, p| y[0] < p[1], vec![|_, y, p| p[1] - y[0]]);
+    reset.initial_value = false;
+    reset.assignments = vec![(Target::State(0), |_, _, _| 1.0)];
+    let model = EventModel {
+        states: vec![("y", 1.0)],
+        parameters: vec![("a", 0.5), ("c", 0.4)],
+        rhs: |_, y, p, ydot| ydot[0] = -p[0] * y[0],
+        events: vec![reset],
         discontinuities: vec![],
     };
-    let mut request = request(&["k"], true);
-    request.selections = vec!["time".to_string()];
+    let result = simulate(
+        &model,
+        &model.description(),
+        &event_request(&["a", "c"], 4.5, 9),
+    )
+    .unwrap();
+    let (a, c) = (0.5_f64, 0.4_f64);
+    let tau = (1.0 / c).ln() / a;
+    check_events(
+        &result,
+        |t| {
+            let n = (t / tau).floor();
+            let y = (-a * (t - n * tau)).exp();
+            vec![-t * y, -n * y / c]
+        },
+        1e-5,
+    );
+}
 
-    let refusal = simulate(&model, &model.description(), &request).unwrap_err();
+#[test]
+fn the_sensitivities_carry_a_discontinuity_at_a_time_a_parameter_sets() {
+    // `y' = k1` before `T` and `k2` after it: `y = k1 T + k2 (t - T)` after `T`
+    let model = EventModel {
+        states: vec![("y", 0.0)],
+        parameters: vec![("k1", 2.0), ("k2", 0.5), ("T", 1.3)],
+        rhs: |t, _, p, ydot| ydot[0] = if t < p[2] { p[0] } else { p[1] },
+        events: vec![],
+        discontinuities: vec![|t, _, p| p[2] - t],
+    };
+    let result = simulate(
+        &model,
+        &model.description(),
+        &event_request(&["k1", "k2", "T"], 4.0, 8),
+    )
+    .unwrap();
+    let (k1, k2, big_t) = (2.0, 0.5, 1.3);
+    check_events(
+        &result,
+        |t| {
+            if t < big_t {
+                vec![t, 0.0, 0.0]
+            } else {
+                vec![big_t, t - big_t, k1 - k2]
+            }
+        },
+        1e-5,
+    );
+}
 
-    let message = refusal.to_string();
-    assert!(message.contains("event"), "{message}");
+#[test]
+fn the_sensitivities_carry_a_discontinuity_whose_time_the_state_sets() {
+    // `y' = k1` below `c` and `k2` above it from 0: at `τ = c / k1` the rate changes, and
+    // `y = c + k2 (t - τ)` after it
+    let model = EventModel {
+        states: vec![("y", 0.0)],
+        parameters: vec![("k1", 2.0), ("k2", 0.5), ("c", 1.1)],
+        rhs: |_, y, p, ydot| ydot[0] = if y[0] < p[2] { p[0] } else { p[1] },
+        events: vec![],
+        discontinuities: vec![|_, y, p| p[2] - y[0]],
+    };
+    let result = simulate(
+        &model,
+        &model.description(),
+        &event_request(&["k1", "k2", "c"], 3.0, 6),
+    )
+    .unwrap();
+    let (k1, k2, c) = (2.0, 0.5, 1.1);
+    let tau = c / k1;
+    check_events(
+        &result,
+        |t| {
+            if t <= tau {
+                vec![t, 0.0, 0.0]
+            } else {
+                vec![k2 * c / (k1 * k1), t - tau, 1.0 - k2 / k1]
+            }
+        },
+        1e-5,
+    );
+}
+
+#[test]
+fn the_steady_state_waits_for_its_sensitivities() {
+    // `y' = k - a y` starts in its steady state `k / a`, which the criterion of the states
+    // accepts at the end of the first horizon, where `dy/da = -k (1 - exp(-a t)) / a^2` is far
+    // from its steady value `-k / a^2`
+    let model = EventModel {
+        states: vec![("y", 2.0)],
+        parameters: vec![("k", 1.0), ("a", 0.5)],
+        rhs: |_, y, p, ydot| ydot[0] = p[0] - p[1] * y[0],
+        events: vec![],
+        discontinuities: vec![],
+    };
+    let mut request = event_request(&["k", "a"], 1.0, 1);
+    request.steady_state = Some(sbmlsim_abi::SteadyState {
+        absolute_tolerance: 1e-8,
+        relative_tolerance: 1e-6,
+        ..sbmlsim_abi::SteadyState::default()
+    });
+
+    let result = simulate(&model, &model.description(), &request).unwrap();
+
+    let (k, a) = (1.0_f64, 0.5_f64);
+    for (parameter, expected) in [(0, 1.0 / a), (1, -k / (a * a))] {
+        let actual = sensitivity(&result, 0, "y", parameter);
+        assert!(
+            (actual - expected).abs() <= 1e-5 * expected.abs(),
+            "the sensitivity in {parameter} is {actual}, not {expected}"
+        );
+    }
+}
+
+#[test]
+fn the_sensitivities_carry_the_events_of_the_steady_state_before_the_start() {
+    // `y' = k - a y` from 0 to its steady state `k / a`, and an event where `y` rises above
+    // `c`, which adds its time `τ = -ln(1 - c a / k) / a` to `z`: the steady state keeps the
+    // derivatives of the time of the event in `z`
+    let mut crossing = TestEvent::new(
+        "crossing",
+        |_, y, p| y[0] > p[2],
+        vec![|_, y, p| y[0] - p[2]],
+    );
+    crossing.initial_value = false;
+    crossing.assignments = vec![(Target::State(1), |t, y, _| y[1] + t)];
+    let model = EventModel {
+        states: vec![("y", 0.0), ("z", 0.0)],
+        parameters: vec![("k", 1.0), ("a", 0.5), ("c", 1.0)],
+        rhs: |_, y, p, ydot| {
+            ydot[0] = p[0] - p[1] * y[0];
+            ydot[1] = 0.0;
+        },
+        events: vec![crossing],
+        discontinuities: vec![],
+    };
+    let mut request = event_request(&["k", "a", "c"], 2.0, 2);
+    request.selections.push("z".to_string());
+    request.steady_state = Some(sbmlsim_abi::SteadyState {
+        absolute_tolerance: 1e-12,
+        relative_tolerance: 1e-10,
+        ..sbmlsim_abi::SteadyState::default()
+    });
+
+    let result = simulate(&model, &model.description(), &request).unwrap();
+
+    let (k, a, c) = (1.0_f64, 0.5_f64, 1.0_f64);
+    let (y, z) = (
+        [1.0 / a, -k / (a * a), 0.0],
+        [
+            -c / (k * (k - c * a)),
+            (1.0 - c * a / k).ln() / (a * a) + c / (k * a * (1.0 - c * a / k)),
+            1.0 / (k - c * a),
+        ],
+    );
+    let rows = result.values.len() / result.columns.len();
+    for row in 0..rows {
+        for parameter in 0..3 {
+            for (id, expected) in [("y", y[parameter]), ("z", z[parameter])] {
+                let actual = sensitivity(&result, row, id, parameter);
+                assert!(
+                    (actual - expected).abs() <= 1e-5 * expected.abs().max(1.0),
+                    "the sensitivity of {id} in {parameter} is {actual}, not {expected}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

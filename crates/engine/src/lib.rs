@@ -84,6 +84,7 @@ mod events;
 #[cfg(all(target_arch = "wasm32", feature = "exports"))]
 mod exports;
 mod initial;
+mod jumps;
 pub mod model;
 mod roots;
 mod segments;
@@ -1315,12 +1316,12 @@ fn jacobian_of<'a>(
 ///
 /// The sensitivities of a run are the derivatives of its columns in the values of those
 /// targets at the start of the run. The changes of a request are carried across, see
-/// [`segments::integrate`], and the steady state before the start and after the end, which
-/// is an integration as well, is integrated with them (`steady`). What they do not carry yet
-/// is refused here and not answered wrongly: a value which jumps during a run at a time the
-/// run does not know before (an event, a discontinuity of the math), a state which an
-/// algebraic rule or a delay determines, and the iterative linear solver, whose callbacks
-/// read the memory of CVODE as their user data instead of the problem.
+/// [`segments::integrate`], the events and the discontinuities of the math as well, at the
+/// times the targets move them to ([`jumps`]), and the steady state before the start and after
+/// the end, which is an integration as well, is integrated with them (`steady`). What they do
+/// not carry yet is refused here and not answered wrongly: the events of a model without
+/// states, a state which an algebraic rule or a delay determines, and the iterative linear
+/// solver, whose callbacks read the memory of CVODE as their user data instead of the problem.
 fn sensitivities_of(
     desc: &ModelDescription,
     metadata: &Metadata,
@@ -1335,11 +1336,8 @@ fn sensitivities_of(
             desc.id
         )))
     };
-    if !desc.events.is_empty() {
-        return refuse("the events of a model");
-    }
-    if desc.n_roots > 0 {
-        return refuse("the discontinuities of the math of a model");
+    if (!desc.events.is_empty() || desc.n_roots > 0) && desc.states.is_empty() {
+        return refuse("the events of a model without states");
     }
     if desc.n_algebraic > 0 {
         return refuse("the algebraic rules of a model");
@@ -1812,7 +1810,7 @@ fn run_model<const DAE: bool, H: delay::Mode>(
                         &desc.id,
                         &mut scratch.steady_rates,
                         None,
-                        None,
+                        recorder.sensitivities_mut(),
                     )?;
                     if H::ENABLED {
                         let mut state = history.shared().unwrap().borrow_mut();
@@ -1869,7 +1867,7 @@ fn run_model<const DAE: bool, H: delay::Mode>(
                         &desc.id,
                         &mut scratch.steady_rates,
                         None,
-                        None,
+                        recorder.sensitivities_mut(),
                     )?;
                     recorder.last_step(cvode)?;
                     recorder.row(f64::INFINITY, &y0[..problem.n_model], &problem.p)?;
@@ -1896,7 +1894,7 @@ fn run_model<const DAE: bool, H: delay::Mode>(
                         &desc.id,
                         &mut scratch.steady_rates,
                         constraints.as_deref_mut(),
-                        recorder.state_sensitivities(),
+                        recorder.sensitivities_mut(),
                     )?;
                     if H::ENABLED {
                         let mut state = history.shared().unwrap().borrow_mut();
@@ -1933,7 +1931,7 @@ fn run_model<const DAE: bool, H: delay::Mode>(
                         &desc.id,
                         &mut scratch.steady_rates,
                         constraints.as_deref_mut(),
-                        recorder.state_sensitivities(),
+                        recorder.sensitivities_mut(),
                     )?;
                     if let Some(cvode) = cvode.as_deref_mut() {
                         recorder.last_step(cvode)?;

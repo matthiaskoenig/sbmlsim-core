@@ -122,6 +122,9 @@ struct Pending {
     values: Option<Vec<f64>>,
     /// Whether the execution waits for the next round ([`Probe::Change`]).
     held: bool,
+    /// What the execution moves along the forward sensitivities of the run, for an event
+    /// triggered while they are carried ([`Events::carry`]).
+    moved: Option<crate::jumps::Moved>,
 }
 
 /// The state used for the output row immediately before the first event at a stop.
@@ -172,6 +175,12 @@ impl Scratch {
                 .filter_map(|e| e.values.as_ref())
                 .map(|values| values.capacity() * f)
                 .sum::<usize>()
+            + self
+                .pending
+                .iter()
+                .filter_map(|e| e.moved.as_ref())
+                .map(|moved| moved.len() * f)
+                .sum::<usize>()
     }
 }
 
@@ -209,6 +218,11 @@ pub(crate) struct Events<'a, const DAE: bool> {
     /// Whether the logical state stays in the scratch for the next integration
     /// ([`Events::resume`]).
     carried: bool,
+    /// The moved runs of the forward sensitivities of the run, which execute every event the
+    /// run executes while they are open ([`crate::jumps`]); `None` for a run without them.
+    pub carry: Option<crate::jumps::Carry>,
+    /// The window around a stop of [`crate::jumps::WINDOW_RTOL`].
+    window: f64,
 }
 
 /// The values of the triggers at a time: at the time itself, or right after it (a trigger which
@@ -311,6 +325,8 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
             ydot,
             probe_rhs: 0,
             carried: false,
+            carry: None,
+            window: 0.0,
         };
         events.set_window(start, end);
         events
@@ -362,6 +378,8 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
             ydot: storage.ydot,
             probe_rhs: 0,
             carried: true,
+            carry: None,
+            window: 0.0,
         };
         events.set_window(start, end);
         events
@@ -373,6 +391,13 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
         let scale = time_scale(start, end);
         self.probe = PROBE_RTOL * scale;
         self.end_probe = END_RTOL * scale;
+        self.window = crate::jumps::WINDOW_RTOL * scale;
+    }
+
+    /// The window around a stop at whose ends the rates on either side of it are evaluated
+    /// ([`crate::jumps::WINDOW_RTOL`]).
+    pub fn window(&self) -> f64 {
+        self.window
     }
 
     /// Moves the time of the events from `from` to `to`: every pending execution keeps the time
@@ -611,6 +636,7 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
                         DelayedAtChange::Schedule => {}
                     }
                 }
+                let mut delay_value = None;
                 let time = if event.has_delay {
                     let delay = model.delay(i as u32, t, y, p);
                     model.check_error()?;
@@ -624,6 +650,7 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
                             ),
                         });
                     }
+                    delay_value = Some(delay);
                     t + delay
                 } else {
                     t
@@ -650,12 +677,27 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
                 } else {
                     None
                 };
+                let moved = match &mut self.carry {
+                    Some(carry) => Some(
+                        carry.trigger(
+                            model,
+                            i as u32,
+                            t,
+                            delay_value,
+                            event
+                                .use_values_from_trigger_time
+                                .then_some(event.n_assignments as usize),
+                        )?,
+                    ),
+                    None => None,
+                };
                 self.pending_values += count;
                 self.pending.push(Pending {
                     event: i as u32,
                     time,
                     values,
                     held: false,
+                    moved,
                 });
             }
             self.armed.copy_from_slice(&self.current);
@@ -693,6 +735,17 @@ impl<'a, const DAE: bool> Events<'a, DAE> {
                 before.y.extend_from_slice(y);
                 before.p.clear();
                 before.p.extend_from_slice(p);
+            }
+            if let Some(carry) = &mut self.carry {
+                carry.execute(
+                    model,
+                    i as u32,
+                    t,
+                    y,
+                    p,
+                    self.info[i].n_assignments as usize,
+                    chosen.moved.as_ref(),
+                )?;
             }
             model.event_apply(i as u32, t, &values, y, p);
             model.check_error()?;

@@ -10,6 +10,7 @@
 use numpy::{PyArray1, PyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 use crate::errors::fit_error;
 
@@ -79,9 +80,27 @@ impl FitProblem {
         self.problem.bounds()
     }
 
+    /// The scale an optimizer searches every parameter on, in the order of the point:
+    /// `"lin"`, the value itself, `"log"`, its natural logarithm, or `"log10"`, its decadic
+    /// logarithm. `values` maps a point of that space to the values on the linear scale, and
+    /// the columns of `jacobian` are the derivatives in the point of that space.
+    #[getter]
+    fn scales(&self) -> Vec<&'static str> {
+        self.problem
+            .parameters()
+            .iter()
+            .map(|parameter| match parameter.scale {
+                sbmlsim_fit::Scale::Lin => "lin",
+                sbmlsim_fit::Scale::Log => "log",
+                sbmlsim_fit::Scale::Log10 => "log10",
+            })
+            .collect()
+    }
+
     /// Where the jacobian of the problem comes from: `"sensitivities"`, one simulation per
     /// condition with the forward sensitivities of the parameters, `"difference_quotient"`,
-    /// `(parameters + 1)` simulations per condition, or `"refused"` for a problem which has no
+    /// `(parameters + 1)` simulations per condition, `"central_differences"`,
+    /// `(2 * parameters + 1)` simulations per condition, or `"refused"` for a problem which has no
     /// jacobian of the engine (`refused_jacobian`), whose `jacobian` raises and whose optimizer
     /// takes the difference quotients of its residuals (`optimizer_jacobian`).
     #[getter]
@@ -91,6 +110,7 @@ impl FitProblem {
         }
         match self.problem.jacobian_of() {
             sbmlsim_fit::JacobianChoice::DifferenceQuotient => "difference_quotient",
+            sbmlsim_fit::JacobianChoice::CentralDifferences => "central_differences",
             _ => "sensitivities",
         }
     }
@@ -146,8 +166,8 @@ impl FitProblem {
     ///
     /// The whole jacobian is one batch of the engine, which fans out over its threads at
     /// once: the forward sensitivities of every condition in one simulation per condition,
-    /// or, where a condition does not carry them, `(parameters + 1) * conditions`
-    /// simulations of a finite difference (`jacobian_of`).
+    /// or `(parameters + 1) * conditions` simulations of the forward differences
+    /// (`(2 * parameters + 1) * conditions` of the central ones, `jacobian_of`).
     fn jacobian<'py>(&self, py: Python<'py>, x: Vec<f64>) -> PyResult<Bound<'py, PyArray2<f64>>> {
         let x = self.point(x)?;
         let values = py.detach(|| self.problem.jacobian(&x)).map_err(fit_error)?;
@@ -156,6 +176,50 @@ impl FitProblem {
             PyValueError::new_err(format!("the jacobian of the fit has no shape: {error}"))
         })?;
         Ok(PyArray2::from_owned_array(py, jacobian))
+    }
+
+    /// The residuals at a point, its jacobian with `jacobian`, and whether the integration of
+    /// a condition of the point failed, as a dict of `residuals`, `jacobian` (`None` without
+    /// `jacobian`) and `failed`: one batch of the engine, the one of `residuals` or the one of
+    /// `jacobian`, whose simulations simulate the point itself and give its residuals as well.
+    ///
+    /// It is the call of a host whose objective is a value and its gradient, the half sum of
+    /// the squares of the residuals and the jacobian times the residuals: one batch instead of
+    /// `residuals` and `jacobian`, and the failure of an integration as a flag instead of the
+    /// rows of `FAILED_RESIDUAL` it gives the optimizers of the engine. The residuals of the
+    /// sensitivities agree with `residuals` to the tolerances of the integrator. Raises as
+    /// `jacobian` does when `jacobian` is asked for.
+    #[pyo3(signature = (x, *, jacobian=false))]
+    fn evaluate<'py>(
+        &self,
+        py: Python<'py>,
+        x: Vec<f64>,
+        jacobian: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let x = self.point(x)?;
+        let out = PyDict::new(py);
+        if jacobian {
+            let linearized = py
+                .detach(|| self.problem.linearize(&x))
+                .map_err(fit_error)?;
+            let shape = (self.problem.n_residuals(), self.problem.parameters().len());
+            let jacobian = numpy::ndarray::Array2::from_shape_vec(shape, linearized.jacobian)
+                .map_err(|error| {
+                    PyValueError::new_err(format!("the jacobian of the fit has no shape: {error}"))
+                })?;
+            out.set_item("residuals", PyArray1::from_vec(py, linearized.residuals))?;
+            out.set_item("jacobian", PyArray2::from_owned_array(py, jacobian))?;
+            out.set_item("failed", linearized.failed)?;
+        } else {
+            let (residuals, failed) = py
+                .detach(|| self.problem.residuals_failed(std::slice::from_ref(&x)))
+                .map_err(fit_error)?
+                .remove(0);
+            out.set_item("residuals", PyArray1::from_vec(py, residuals))?;
+            out.set_item("jacobian", py.None())?;
+            out.set_item("failed", failed)?;
+        }
+        Ok(out)
     }
 
     /// The jacobian an optimizer of the problem steps with at a point, `(n_residuals,

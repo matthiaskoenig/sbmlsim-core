@@ -200,7 +200,8 @@ pub(super) unsafe extern "C" fn setup(
             };
             *jcur = 0;
             if jok == 0 || !preconditioner.valid {
-                let code = jacobian_values(problem, pattern, t, y, fy, preconditioner.weights);
+                let code =
+                    jacobian_values(problem, pattern, t, y, fy, preconditioner.weights, None);
                 if code != 0 {
                     return code;
                 }

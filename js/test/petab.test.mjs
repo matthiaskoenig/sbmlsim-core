@@ -135,6 +135,15 @@ test("a problem opens with its parameters, and evaluates as its analytic solutio
     assert.deepEqual(Array.from(evaluation.sigma), [0.5, 0.5, 0.2]);
     const llh = normal(0.7, expected[0], 0.5) + normal(1.4, expected[1], 0.5) + logNormal(1.1, expected[2], 0.2);
     assert.ok(Math.abs(evaluation.llh - llh) < 1e-8, `${evaluation.llh} != ${llh}`);
+    const measurements = [
+      normal(0.7, expected[0], 0.5),
+      normal(1.4, expected[1], 0.5),
+      logNormal(1.1, expected[2], 0.2),
+    ];
+    for (const [k, value] of measurements.entries()) {
+      const got = evaluation.logLikelihoods[k];
+      assert.ok(Math.abs(got - value) < 1e-8, `measurement ${k}: ${got} != ${value}`);
+    }
     // the prior of k2 is log-normal, truncated at its bounds; the others are uniform
     assert.deepEqual(Object.keys(evaluation.logPriors), ["k1", "k2", "scale"]);
     assert.equal(evaluation.logPriors.k1, -Math.log(10 - 0.01));

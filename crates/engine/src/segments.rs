@@ -7,6 +7,7 @@ use std::borrow::Cow;
 
 use crate::changes::Changes;
 use crate::events::{END_RTOL, Events, Probe, time_scale};
+use crate::jumps::{Carry, rate_after, rate_before, root_shift};
 use crate::model::ModelFns;
 use crate::roots::RootGuard;
 use crate::solver::{Integrator, Problem};
@@ -441,6 +442,29 @@ impl<'a> Recorder<'a> {
             self.tail = 0;
         }
         Ok(())
+    }
+
+    /// Appends the row of [`Recorder::row`] with the sensitivities `states` and `deltas` in
+    /// place of the ones of the run: the row of the state before the events of a stop, whose
+    /// sensitivities are the ones before them.
+    pub fn row_with(
+        &mut self,
+        t: f64,
+        y: &[f64],
+        p: &[f64],
+        states: &mut Vec<f64>,
+        deltas: &mut Vec<f64>,
+    ) -> Result<(), EngineError> {
+        let Some(sensitivities) = &mut self.sensitivities else {
+            return self.row(t, y, p);
+        };
+        std::mem::swap(&mut sensitivities.states, states);
+        std::mem::swap(&mut sensitivities.deltas, deltas);
+        let row = self.row(t, y, p);
+        let sensitivities = self.sensitivities.as_mut().expect("the sensitivities");
+        std::mem::swap(&mut sensitivities.states, states);
+        std::mem::swap(&mut sensitivities.deltas, deltas);
+        row
     }
 
     /// Watches the rows after the time `after` from now on, the tail which
@@ -930,6 +954,190 @@ fn stalled(t: f64, previous: f64) -> EngineError {
     }
 }
 
+/// The forward sensitivities of a run with events at its stops ([`crate::jumps`]): where the
+/// time of a stop moves along them, and the moved runs which execute its events.
+pub(crate) struct Jump {
+    /// The derivative of the time of the stop along every sensitivity, 0 at a stop whose time
+    /// no target moves; within a stop the one its last execution was at.
+    shift: Vec<f64>,
+    /// The rate the moved runs are carried along to the time of the stop: the one before it
+    /// at a zero of a root function, within a stop the one after its last window.
+    rate: Vec<f64>,
+    /// Whether the integration starts again at the stop for a discontinuity of the math,
+    /// which carries the sensitivities across it whether an event executes or not.
+    discontinuity: bool,
+    /// The moved runs, and the sensitivities a window closes with, which hold the ones before
+    /// it once the sensitivities of the run took them.
+    carry: Option<Carry>,
+    states: Vec<f64>,
+    deltas: Vec<f64>,
+    scratch: Vec<f64>,
+}
+
+impl Jump {
+    /// The jumps of the sensitivities of a run of a model of `n` states.
+    pub fn new(sensitivities: &Sensitivities, n: usize) -> Jump {
+        let k = sensitivities.len();
+        let n_p = sensitivities.deltas.len() / k.max(1);
+        Jump {
+            shift: vec![0.0; k],
+            rate: vec![0.0; n],
+            discontinuity: false,
+            carry: Some(Carry::new(sensitivities.steps.clone(), n, n_p)),
+            states: vec![0.0; k * n],
+            deltas: vec![0.0; sensitivities.deltas.len()],
+            scratch: Vec::new(),
+        }
+    }
+
+    /// A stop whose time no target moves and where the integration does not start again for a
+    /// discontinuity.
+    pub fn fixed(&mut self) {
+        self.shift.fill(0.0);
+        self.rate.fill(0.0);
+        self.discontinuity = false;
+    }
+
+    /// A stop at a zero of the root functions of the model at `t` (the state `y`, the
+    /// parameters `p`), which CVODE returned at: the shift of its time along every sensitivity
+    /// of `sensitivities` and the rate before it; `discontinuity` whether the integration
+    /// starts again there for a discontinuity.
+    #[allow(clippy::too_many_arguments)]
+    pub fn root<const DAE: bool, H: crate::delay::Mode>(
+        &mut self,
+        cvode: &mut Integrator<DAE, H>,
+        problem: &Problem<'_>,
+        t: f64,
+        y: &[f64],
+        window: f64,
+        sensitivities: &Sensitivities,
+        discontinuity: bool,
+    ) -> Result<(), EngineError> {
+        self.fixed();
+        self.discontinuity = discontinuity;
+        let Some(root) = cvode
+            .roots_found(problem)?
+            .iter()
+            .position(|found| *found != 0)
+        else {
+            return Ok(());
+        };
+        cvode.rate(t, &mut self.rate)?;
+        rate_before(
+            problem.model,
+            t,
+            y,
+            &problem.p,
+            window,
+            &mut self.rate,
+            &mut self.scratch,
+        )?;
+        root_shift(
+            problem.model,
+            problem.n_roots,
+            root,
+            t,
+            y,
+            &problem.p,
+            &self.rate,
+            window,
+            &sensitivities.states,
+            &sensitivities.deltas,
+            &sensitivities.steps,
+            &mut self.shift,
+        )
+    }
+}
+
+/// Runs `run`, which executes the events of a stop at `t` (the state `y`, the parameters `p`),
+/// with the moved runs of `sensitivities` (`jump`, `None` for a run without them), and carries
+/// the sensitivities across it ([`crate::jumps`]): where an event executed or the integration
+/// starts again for a discontinuity, `sensitivities` are the ones after the stop, and the shift
+/// and the rate of `jump` the ones after it, which the next window at the stop starts from.
+/// A window which executes nothing costs the copies of the moved runs alone.
+pub(crate) fn carried<const DAE: bool, R>(
+    jump: &mut Option<Jump>,
+    events: &mut Events<'_, DAE>,
+    sensitivities: Option<&mut Sensitivities>,
+    t: f64,
+    y: &mut [f64],
+    p: &mut [f64],
+    run: impl FnOnce(&mut Events<'_, DAE>, &mut [f64], &mut [f64]) -> Result<R, EngineError>,
+) -> Result<R, EngineError> {
+    let (Some(jump), Some(sensitivities)) = (jump.as_mut(), sensitivities) else {
+        return run(events, y, p);
+    };
+    let mut carry = jump.carry.take().expect("the moved runs");
+    carry.open(
+        y,
+        p,
+        &sensitivities.states,
+        &sensitivities.deltas,
+        &jump.shift,
+        &jump.rate,
+    );
+    events.carry = Some(carry);
+    let result = run(events, y, p);
+    let mut carry = events.carry.take().expect("the moved runs");
+    let closed = result.and_then(|result| {
+        // a window which executed nothing leaves the sensitivities, and the shift and the
+        // rate they go with, as they were, unless the integration starts again at it for a
+        // discontinuity
+        if !carry.executed() && !jump.discontinuity {
+            return Ok(result);
+        }
+        let model = events.model();
+        if carry.shifted() {
+            rate_after(
+                model,
+                t,
+                y,
+                p,
+                events.window(),
+                &mut jump.rate,
+                &mut jump.scratch,
+            )?;
+        } else {
+            jump.rate.fill(0.0);
+        }
+        carry.close(
+            model,
+            t,
+            y,
+            p,
+            &jump.rate,
+            &mut jump.states,
+            &mut jump.deltas,
+            &mut jump.shift,
+        )?;
+        // the sensitivities after the window, and the ones before it in `jump`, for the row of
+        // the state before the events
+        std::mem::swap(&mut sensitivities.states, &mut jump.states);
+        std::mem::swap(&mut sensitivities.deltas, &mut jump.deltas);
+        // the jump of the discontinuity is carried once, the windows after it start from it
+        jump.discontinuity = false;
+        Ok(result)
+    });
+    jump.carry = Some(carry);
+    closed
+}
+
+/// Starts `sensitivities`, for a run with them, in a segment which CVODE starts at a stop: the
+/// state sensitivities the stop left and the parameters its directions move.
+pub(crate) fn start_sensitivities<const DAE: bool, H: crate::delay::Mode>(
+    cvode: &mut Integrator<DAE, H>,
+    problem: &mut Problem<'_>,
+    sensitivities: Option<&Sensitivities>,
+) -> Result<(), EngineError> {
+    let Some(sensitivities) = sensitivities else {
+        return Ok(());
+    };
+    if let Some(sensitivity) = problem.sensitivity.as_mut() {
+        sensitivity.set_deltas(sensitivities.deltas.clone());
+    }
+    cvode.start_sensitivities(problem, &sensitivities.states)
+}
+
 /// Where the integration of a model with events stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StopKind {
@@ -1007,6 +1215,7 @@ impl Outputs<'_> {
     /// at `t` before the end (libroadrunner's two rows of a root, which it writes a little
     /// before and after `t`); where events execute, their two rows, the state before and after
     /// them. Returns whether an event executed.
+    #[allow(clippy::too_many_arguments)]
     fn stop<const DAE: bool>(
         &mut self,
         t: f64,
@@ -1015,6 +1224,7 @@ impl Outputs<'_> {
         kind: StopKind,
         events: &mut Events<'_, DAE>,
         recorder: &mut Recorder<'_>,
+        jump: &mut Option<Jump>,
     ) -> Result<bool, EngineError> {
         let m = self.m;
         let at_end = t >= self.end || too_close(t, self.end);
@@ -1038,7 +1248,16 @@ impl Outputs<'_> {
             } else {
                 Some(Probe::After)
             };
-            let executed = events.execute_stop(t, &mut y[..m], p, after, Some(self.scratch))?;
+            let scratch = &mut *self.scratch;
+            let executed = carried(
+                jump,
+                events,
+                recorder.sensitivities.as_mut(),
+                t,
+                &mut y[..m],
+                p,
+                |events, y, p| events.execute_stop(t, y, p, after, Some(scratch)),
+            )?;
             let discontinuity = kind
                 == (StopKind::Root {
                     discontinuity: true,
@@ -1049,7 +1268,19 @@ impl Outputs<'_> {
                 } else {
                     (&y[..m], &p[..])
                 };
-                recorder.row(t, before, p_before)?;
+                // the sensitivities before the events, which the window left in `jump`
+                match jump {
+                    Some(jump) => {
+                        recorder.row_with(
+                            t,
+                            before,
+                            p_before,
+                            &mut jump.states,
+                            &mut jump.deltas,
+                        )?;
+                    }
+                    None => recorder.row(t, before, p_before)?,
+                }
                 recorder.row(t, &y[..m], p)?;
             } else if !matches!(kind, StopKind::Root { .. }) || at_end {
                 recorder.row(t, &y[..m], p)?;
@@ -1061,21 +1292,53 @@ impl Outputs<'_> {
                 self.write(t, y, p, true, recorder)?;
                 return Ok(false);
             }
-            let executed = events.execute(t, &mut y[..m], p, true)?;
+            let executed = carried(
+                jump,
+                events,
+                recorder.sensitivities.as_mut(),
+                t,
+                &mut y[..m],
+                p,
+                |events, y, p| events.execute(t, y, p, true),
+            )?;
             self.write(t, y, p, true, recorder)?;
             return Ok(executed);
         }
         if !self.here(t) {
-            return events.execute(t, &mut y[..m], p, false);
+            return carried(
+                jump,
+                events,
+                recorder.sensitivities.as_mut(),
+                t,
+                &mut y[..m],
+                p,
+                |events, y, p| events.execute(t, y, p, false),
+            );
         }
-        let first = events.execute_at(t, &mut y[..m], p, Probe::Exact)?;
+        let first = carried(
+            jump,
+            events,
+            recorder.sensitivities.as_mut(),
+            t,
+            &mut y[..m],
+            p,
+            |events, y, p| events.execute_at(t, y, p, Probe::Exact),
+        )?;
         self.write(t, y, p, false, recorder)?;
         // A piecewise root can bring an event-free model here. The exact round synchronized
         // its assignment rules, and an ordinary output only reads the model.
         if events.n_events() == 0 && recorder.sensitivities.is_none() {
             return Ok(first);
         }
-        let second = events.execute_at(t, &mut y[..m], p, Probe::After)?;
+        let second = carried(
+            jump,
+            events,
+            recorder.sensitivities.as_mut(),
+            t,
+            &mut y[..m],
+            p,
+            |events, y, p| events.execute_at(t, y, p, Probe::After),
+        )?;
         Ok(first || second)
     }
 
@@ -1097,6 +1360,7 @@ impl Outputs<'_> {
         p: &mut [f64],
         events: &mut Events<'_, DAE>,
         recorder: &mut Recorder<'_>,
+        jump: &mut Option<Jump>,
     ) -> Result<(), EngineError> {
         let m = self.m;
         let model = events.model();
@@ -1114,15 +1378,35 @@ impl Outputs<'_> {
         if self.steps || self.times.get(self.next) == Some(&t) {
             recorder.row(t, &y[..m], p)?;
         }
-        changes.apply(k, model, &mut y[..m], p)?;
+        apply_change(changes, k, model, &mut y[..m], p, recorder, None)?;
         if DAE && let Some(projection) = &mut events.constraints {
             projection.project(t, &mut y[..m], p)?;
         }
         self.limit = changes.time(k + 1).unwrap_or(f64::INFINITY);
-        events.execute_at(t, &mut y[..m], p, Probe::Change)?;
+        // the time of a change is no time a target moves
+        if let Some(jump) = jump.as_mut() {
+            jump.fixed();
+        }
+        carried(
+            jump,
+            events,
+            recorder.sensitivities.as_mut(),
+            t,
+            &mut y[..m],
+            p,
+            |events, y, p| events.execute_at(t, y, p, Probe::Change),
+        )?;
         if at_end {
             if !self.before_events {
-                events.execute_at(t, &mut y[..m], p, Probe::End)?;
+                carried(
+                    jump,
+                    events,
+                    recorder.sensitivities.as_mut(),
+                    t,
+                    &mut y[..m],
+                    p,
+                    |events, y, p| events.execute_at(t, y, p, Probe::End),
+                )?;
             }
             if self.steps {
                 recorder.row(t, &y[..m], p)?;
@@ -1137,12 +1421,30 @@ impl Outputs<'_> {
             // the state before the events of the end gets it without them, as with an output
             // of times, which takes such a change as the end
             let probe = !(near_end && self.before_events);
-            if probe && events.execute_at(t, &mut y[..m], p, Probe::After)? {
+            if probe
+                && carried(
+                    jump,
+                    events,
+                    recorder.sensitivities.as_mut(),
+                    t,
+                    &mut y[..m],
+                    p,
+                    |events, y, p| events.execute_at(t, y, p, Probe::After),
+                )?
+            {
                 recorder.row(t, &y[..m], p)?;
             }
         } else {
             self.write(t, y, p, false, recorder)?;
-            events.execute_at(t, &mut y[..m], p, Probe::After)?;
+            carried(
+                jump,
+                events,
+                recorder.sensitivities.as_mut(),
+                t,
+                &mut y[..m],
+                p,
+                |events, y, p| events.execute_at(t, y, p, Probe::After),
+            )?;
         }
         Ok(())
     }
@@ -1223,20 +1525,49 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
         before_events,
     };
     let mut t = start;
+    // the jumps of the forward sensitivities at the stops, for a run with them
+    let mut jump = recorder
+        .sensitivities
+        .as_ref()
+        .map(|sensitivities| Jump::new(sensitivities, m));
 
     // the start: the events at the start are part of the initial state; an output at the start
     // is written before the events whose triggers become true right after it
     let only_start = start >= end || too_close(start, end);
-    events.execute_at(t, &mut y[..m], &mut problem.p, Probe::Exact)?;
+    carried(
+        &mut jump,
+        events,
+        recorder.sensitivities.as_mut(),
+        t,
+        &mut y[..m],
+        &mut problem.p,
+        |events, y, p| events.execute_at(t, y, p, Probe::Exact),
+    )?;
     // a change at the start is applied after the initialization (and its events at the start),
     // the events it triggers execute with it
     let mut k = 0;
     if changes.time(0) == Some(start) {
-        changes.apply(0, model, &mut y[..m], &mut problem.p)?;
+        apply_change(
+            changes,
+            0,
+            model,
+            &mut y[..m],
+            &mut problem.p,
+            recorder,
+            None,
+        )?;
         if DAE && let Some(projection) = &mut events.constraints {
             projection.project(t, &mut y[..m], &problem.p)?;
         }
-        events.execute_at(t, &mut y[..m], &mut problem.p, Probe::Change)?;
+        carried(
+            &mut jump,
+            events,
+            recorder.sensitivities.as_mut(),
+            t,
+            &mut y[..m],
+            &mut problem.p,
+            |events, y, p| events.execute_at(t, y, p, Probe::Change),
+        )?;
         k = 1;
     }
     out.limit = changes.time(k).unwrap_or(f64::INFINITY);
@@ -1247,7 +1578,17 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
         recorder.row(t, &y[..m], &problem.p)?;
         // the state before these events is the row of the start
         let probe = if only_start { Probe::End } else { Probe::After };
-        if !at_the_end && events.execute_at(t, &mut y[..m], &mut problem.p, probe)? {
+        if !at_the_end
+            && carried(
+                &mut jump,
+                events,
+                recorder.sensitivities.as_mut(),
+                t,
+                &mut y[..m],
+                &mut problem.p,
+                |events, y, p| events.execute_at(t, y, p, probe),
+            )?
+        {
             recorder.row(t, &y[..m], &problem.p)?;
         }
     } else {
@@ -1257,7 +1598,15 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
         }
         let probe = if only_start { Probe::End } else { Probe::After };
         if !at_the_end {
-            events.execute_at(t, &mut y[..m], &mut problem.p, probe)?;
+            carried(
+                &mut jump,
+                events,
+                recorder.sensitivities.as_mut(),
+                t,
+                &mut y[..m],
+                &mut problem.p,
+                |events, y, p| events.execute_at(t, y, p, probe),
+            )?;
         }
         if only_start {
             out.write(t, y, &problem.p, true, recorder)?;
@@ -1297,8 +1646,20 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
             // a stop too close to integrate to: the state at `t` is the state there
             t = tstop;
             guard.stop(t)?;
+            if let Some(jump) = jump.as_mut() {
+                jump.fixed();
+            }
             if change == Some(t) {
-                out.change(t, k, changes, y, &mut problem.p, events, recorder)?;
+                out.change(
+                    t,
+                    k,
+                    changes,
+                    y,
+                    &mut problem.p,
+                    events,
+                    recorder,
+                    &mut jump,
+                )?;
                 k += 1;
                 started = false;
                 guard.interval(cvode.steps());
@@ -1309,7 +1670,15 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
                 continue;
             }
             let next = out.next;
-            if out.stop(t, y, &mut problem.p, StopKind::Stop, events, recorder)? {
+            if out.stop(
+                t,
+                y,
+                &mut problem.p,
+                StopKind::Stop,
+                events,
+                recorder,
+                &mut jump,
+            )? {
                 started = false;
                 guard.executed(t, cvode.steps());
             }
@@ -1323,6 +1692,7 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
         }
         if !started {
             cvode.start(t, y, tstop, settings, n_roots)?;
+            start_sensitivities(cvode, problem, recorder.sensitivities.as_ref())?;
             started = true;
             stop = tstop;
             advance = Advance::new(t);
@@ -1330,6 +1700,7 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
             if tstop < stop && tstop < cvode.internal_time()? {
                 // The accepted step already crossed the new boundary.
                 cvode.start(t, y, tstop, settings, n_roots)?;
+                start_sensitivities(cvode, problem, recorder.sensitivities.as_ref())?;
                 advance = Advance::new(t);
             } else {
                 cvode.set_stop(tstop)?;
@@ -1359,13 +1730,42 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
         t = if flag == CV_TSTOP_RETURN { tstop } else { tret };
         guard.stop(t)?;
         y.copy_from_slice(cvode.state());
+        if let Some(states) = recorder.state_sensitivities() {
+            cvode.sensitivities(states)?;
+        }
+        // where the time of the stop moves along the sensitivities: the zero of a root function
+        if let (Some(jump), Some(sensitivities)) = (jump.as_mut(), recorder.sensitivities.as_ref())
+        {
+            if root {
+                jump.root(
+                    cvode,
+                    problem,
+                    t,
+                    &y[..m],
+                    events.window(),
+                    sensitivities,
+                    discontinuity,
+                )?;
+            } else {
+                jump.fixed();
+            }
+        }
         // the time of a change: its events execute after it (also a zero of a root function
         // which CVODE locates at it, or a step too close to it to integrate to); an output time
         // before it is an output, also when it is too close to it
         let output = !steps && !root && flag != CV_TSTOP_RETURN;
         if let Some(c) = change.filter(|c| t >= *c || (!output && too_close(t, *c))) {
             t = c;
-            out.change(t, k, changes, y, &mut problem.p, events, recorder)?;
+            out.change(
+                t,
+                k,
+                changes,
+                y,
+                &mut problem.p,
+                events,
+                recorder,
+                &mut jump,
+            )?;
             k += 1;
             started = false;
             guard.interval(cvode.steps());
@@ -1383,7 +1783,7 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
         } else {
             StopKind::Step
         };
-        let executed = out.stop(t, y, &mut problem.p, kind, events, recorder)?;
+        let executed = out.stop(t, y, &mut problem.p, kind, events, recorder, &mut jump)?;
         if executed || discontinuity {
             started = false;
         }

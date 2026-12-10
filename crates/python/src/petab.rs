@@ -138,6 +138,10 @@ fn evaluation_dict<'py>(
     }
     out.set_item("simulated", PyArray1::from_vec(py, evaluation.simulated))?;
     out.set_item("sigma", PyArray1::from_vec(py, evaluation.sigma))?;
+    out.set_item(
+        "log_likelihoods",
+        PyArray1::from_vec(py, evaluation.log_likelihoods),
+    )?;
     out.set_item("failures", evaluation.failures)?;
     Ok(out)
 }
@@ -169,9 +173,13 @@ impl PetabProblemPy {
     /// (`"read"`) or ignored (`"ignore"`). `runtime` is the `Runtime` the models of the problem
     /// are loaded into, so its deadline and its memory bound apply to every simulation of the
     /// problem (since 0.54.1); without one they are loaded into a runtime of the default
-    /// deadline of 30 s.
+    /// deadline of 30 s. `parameter_jacobian` compiles the models with the analytic parameter
+    /// Jacobian, which the forward sensitivities of `fit_problem(jacobian="sensitivities")`
+    /// integrate instead of a difference quotient of `df/dp`: faster and exact for them, at
+    /// the cost of a longer compilation.
     #[staticmethod]
-    #[pyo3(signature = (yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read", runtime=None))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read", runtime=None, parameter_jacobian=false))]
     fn from_yaml(
         py: Python<'_>,
         yaml: std::path::PathBuf,
@@ -180,13 +188,15 @@ impl PetabProblemPy {
         data_at_change: Option<&str>,
         extension: &str,
         runtime: Option<PyRef<'_, Runtime>>,
+        parameter_jacobian: bool,
     ) -> PyResult<Self> {
-        let options = options(
+        let mut options = options(
             relative_tolerance,
             absolute_tolerance,
             data_at_change,
             extension,
         )?;
+        options.parameter_jacobian = parameter_jacobian;
         let runtime = runtime.as_deref().map(Runtime::host);
         py.detach(|| {
             let problem = PetabProblem::from_path(yaml).map_err(petab_error)?;
@@ -197,7 +207,7 @@ impl PetabProblemPy {
     /// Reads a problem from the contents of its files, by their names: the YAML file `yaml`
     /// and every file it names, as `bytes`. The keywords are the ones of `from_yaml`.
     #[staticmethod]
-    #[pyo3(signature = (files, yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read", runtime=None))]
+    #[pyo3(signature = (files, yaml, *, relative_tolerance=None, absolute_tolerance=None, data_at_change=None, extension="read", runtime=None, parameter_jacobian=false))]
     #[allow(clippy::too_many_arguments)]
     fn from_files(
         py: Python<'_>,
@@ -208,13 +218,15 @@ impl PetabProblemPy {
         data_at_change: Option<&str>,
         extension: &str,
         runtime: Option<PyRef<'_, Runtime>>,
+        parameter_jacobian: bool,
     ) -> PyResult<Self> {
-        let options = options(
+        let mut options = options(
             relative_tolerance,
             absolute_tolerance,
             data_at_change,
             extension,
         )?;
+        options.parameter_jacobian = parameter_jacobian;
         let runtime = runtime.as_deref().map(Runtime::host);
         py.detach(|| {
             let problem = PetabProblem::read(yaml, &files).map_err(petab_error)?;
@@ -336,15 +348,40 @@ impl PetabProblemPy {
 
     /// The problem of the fit of the engine, a `FitProblem` whose cost is the negative log
     /// posterior of PEtab plus `cost_offset`, for an optimizer which stays in python.
-    #[pyo3(signature = (*, threads=None))]
+    ///
+    /// `jacobian` is where its jacobian comes from: `"auto"`, what is fastest for the model
+    /// (the finite differences today), `"sensitivities"`, the forward sensitivities of every
+    /// experiment, accurate to the tolerances of the integrator (a problem whose experiments
+    /// do not carry them refuses its jacobian, `FitProblem.refused_jacobian`), or
+    /// `"difference_quotient"`, the forward differences over a relative step of `1e-3`, or
+    /// `"central_differences"`, the central differences over the same step, twice the
+    /// simulations of the forward ones for derivatives exact to the square of the step.
+    #[pyo3(signature = (*, threads=None, jacobian="auto"))]
     fn fit_problem(
         &self,
         py: Python<'_>,
         threads: Option<usize>,
+        jacobian: &str,
     ) -> PyResult<crate::fit::FitProblem> {
+        let choice = match jacobian {
+            "auto" => sbmlsim_fit::JacobianChoice::Auto,
+            "sensitivities" => sbmlsim_fit::JacobianChoice::Sensitivities,
+            "difference_quotient" => sbmlsim_fit::JacobianChoice::DifferenceQuotient,
+            "central_differences" => sbmlsim_fit::JacobianChoice::CentralDifferences,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "jacobian: {other:?} is none of \"auto\", \"sensitivities\", \
+                     \"difference_quotient\" and \"central_differences\""
+                )));
+            }
+        };
         let threads = threads.unwrap_or_else(default_threads);
         let problem = py
-            .detach(|| self.executor.problem(threads))
+            .detach(|| {
+                let mut definition = self.executor.definition(&self.plan().nominal())?;
+                definition.jacobian = choice;
+                self.executor.problem_of(definition, threads)
+            })
             .map_err(petab_error)?;
         Ok(crate::fit::FitProblem::new(problem))
     }

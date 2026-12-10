@@ -5019,8 +5019,9 @@ var sbmlsimCore = (() => {
     /**
      * Evaluates the problem at a point (the nominal values without one), from the simulations of
      * `simulations` at that point when given, else from its own: `llh`, `chi2`, `logPrior`,
-     * `logPriors` (by parameter), `unnormLogPosterior`, `simulated` and `sigma` (per measurement,
-     * `Float64Array`s), `failures` (`[{ simulation, message }]`) and `simulationTable`, the text
+     * `logPriors` (by parameter), `unnormLogPosterior`, `simulated`, `sigma` and
+     * `logLikelihoods` (per measurement, `Float64Array`s), `failures`
+     * (`[{ simulation, message }]`) and `simulationTable`, the text
      * of the simulation table of PEtab. A simulation which failed gives `NaN` for its
      * measurements, and so a log-likelihood of `NaN`.
      */
@@ -5047,6 +5048,7 @@ var sbmlsimCore = (() => {
         unnormLogPosterior: number(answer.unnorm_log_posterior),
         simulated: numbers(answer.simulated),
         sigma: numbers(answer.sigma),
+        logLikelihoods: numbers(answer.log_likelihoods),
         failures: answer.failures.map(([simulation, message]) => ({ simulation, message })),
         simulationTable: answer.simulation_table
       };

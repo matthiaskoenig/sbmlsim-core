@@ -93,19 +93,25 @@ impl Executor {
     ) -> Result<Executor, PetabError> {
         Self::with_loader(plan, |plan, k| {
             let model = &plan.models[k];
-            runtime.load_document(&model.document, &[]).map_err(|err| {
-                if matches!(
-                    err.downcast_ref::<sbmlsim_host::NativeCError>(),
-                    Some(sbmlsim_host::NativeCError::Unsupported { .. })
-                ) {
-                    PetabError::Unsupported(format!("{}: {err:#}", model.id))
-                } else {
-                    PetabError::Compile {
-                        model: model.id.clone(),
-                        message: format!("{err:#}"),
+            runtime
+                .load_document_with_parameter_jacobian(
+                    &model.document,
+                    &[],
+                    plan.parameter_jacobian,
+                )
+                .map_err(|err| {
+                    if matches!(
+                        err.downcast_ref::<sbmlsim_host::NativeCError>(),
+                        Some(sbmlsim_host::NativeCError::Unsupported { .. })
+                    ) {
+                        PetabError::Unsupported(format!("{}: {err:#}", model.id))
+                    } else {
+                        PetabError::Compile {
+                            model: model.id.clone(),
+                            message: format!("{err:#}"),
+                        }
                     }
-                }
-            })
+                })
         })
     }
 

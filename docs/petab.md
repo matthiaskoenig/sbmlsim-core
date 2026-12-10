@@ -33,17 +33,17 @@ print(dict(zip(problem.parameters, answer["x"])), answer["objective"])
 
 | member | what it is |
 | --- | --- |
-| `Problem.from_yaml(yaml, ...)`, `Problem.from_files(files, yaml, ...)` | a problem read from its directory, or from the contents of its files (`bytes` by name); `relative_tolerance` and `absolute_tolerance` of the integrator, `data_at_change` (`"after"`, `"before"`) and `extension` (`"read"`, `"ignore"`, see [the extension of sbmlsim](#the-extension-of-sbmlsim)) and `runtime`, the `Runtime` its models are loaded into, whose deadline and memory bound apply to every simulation of the problem (since 0.54.1; without one a runtime of the default deadline of 30 s, `Runtime(timeout_ms=0)` has none) |
+| `Problem.from_yaml(yaml, ...)`, `Problem.from_files(files, yaml, ...)` | a problem read from its directory, or from the contents of its files (`bytes` by name); `relative_tolerance` and `absolute_tolerance` of the integrator, `data_at_change` (`"after"`, `"before"`) and `extension` (`"read"`, `"ignore"`, see [the extension of sbmlsim](#the-extension-of-sbmlsim)) and `runtime`, the `Runtime` its models are loaded into, whose deadline and memory bound apply to every simulation of the problem (since 0.54.1; without one a runtime of the default deadline of 30 s, `Runtime(timeout_ms=0)` has none); `parameter_jacobian` compiles the models with the analytic parameter Jacobian, which the forward sensitivities of `fit_problem(jacobian="sensitivities")` integrate (since 0.77.0) |
 | `parameters`, `nominal`, `bounds` | the estimated parameters, in the order of a point, their nominal values and their bounds |
 | `n_measurements`, `n_simulations` | the measurements and the simulations of an evaluation, one simulation per experiment of a model |
 | `requests(x=None)` | the requests of [`simulation/1`](simulating.md#the-request-simulation1) of the simulations at a point |
 | `simulation_metadata` | a fresh dictionary of immutable tuples in measurement order, containing `observableId`, `experimentId` and `time`, with `modelId` first for problems with multiple models |
-| `evaluate(x=None, *, simulation_table=True)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated` and `sigma` (per measurement), `simulation_table` and `failures` |
+| `evaluate(x=None, *, simulation_table=True)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated`, `sigma` and `log_likelihoods` (per measurement), `simulation_table` and `failures` |
 | `llh(x=None)` | the log-likelihood alone |
 | `fit(settings=None, threads=None)` | a fit from the nominal values with an optimizer of the engine; `settings` is the `optimizer` of [`fit/1`](fitting.md#the-optimizer); gives `x`, the `objective` of PEtab, the `status` and the counts of the optimizer |
-| `fit_problem(threads=None)`, `cost_offset` | the [`FitProblem`](fitting.md#python) of an optimizer of python, whose cost is the objective plus `cost_offset` |
+| `fit_problem(threads=None, jacobian="auto")`, `cost_offset` | the [`FitProblem`](fitting.md#python) of an optimizer of python, whose cost is the objective plus `cost_offset`; `jacobian` is `"auto"`, `"sensitivities"`, `"difference_quotient"` or `"central_differences"` (since 0.77.0, see [the jacobian of a step](fitting.md#the-jacobian-of-a-step)) |
 
-By default, `evaluate()` includes the simulation table as TSV. When using the numerical arrays directly, pass `simulation_table=False` to skip formatting and omit the `simulation_table` entry. Each evaluation returns its own `simulated` and `sigma` arrays. Their rows align with `problem.simulation_metadata`, whose column tuples are shared across evaluations. Editing the returned dictionary leaves the cached columns intact.
+By default, `evaluate()` includes the simulation table as TSV. When using the numerical arrays directly, pass `simulation_table=False` to skip formatting and omit the `simulation_table` entry. Each evaluation returns its own `simulated`, `sigma` and `log_likelihoods` arrays (since 0.77.0 the last, the log-likelihood each measurement contributes: 0 for one which is no data of the likelihood, and their sum is `llh`). Their rows align with `problem.simulation_metadata`, whose column tuples are shared across evaluations. Editing the returned dictionary leaves the cached columns intact.
 
 In Rust:
 
@@ -56,6 +56,25 @@ let executor = Executor::new(plan)?;
 let evaluation = executor.evaluate(&executor.plan().nominal());
 let answer = executor.fit(&sbmlsim_fit::Settings::default(), 8)?;
 ```
+
+### An optimizer of python
+
+An optimizer which stays in python, such as [pyPESTO](https://pypesto.readthedocs.io) (the simulator type `sbmlsim` of its `PetabImporter`), asks the `FitProblem` of the problem for the value and the gradient of a point. `FitProblem.evaluate(x, jacobian=True)` is one batch of the engine: the forward sensitivities simulate every experiment once and give the residuals of the point as well, and an integration which failed is the flag `failed` instead of the rows of `FAILED_RESIDUAL`. The objective of PEtab and its gradient are then half the sum of the squares of the residuals minus `cost_offset` and the jacobian times the residuals, on the scales of `FitProblem.scales`:
+
+```python
+import numpy as np
+from sbmlsim_core import petab
+
+problem = petab.Problem.from_yaml("problem.yaml", parameter_jacobian=True)
+fit_problem = problem.fit_problem(jacobian="sensitivities")
+x = np.array(fit_problem.start)  # on the scales of fit_problem.scales
+out = fit_problem.evaluate(x, jacobian=True)
+residuals, jacobian = out["residuals"], out["jacobian"]
+objective = 0.5 * residuals @ residuals - problem.cost_offset
+gradient = jacobian.T @ residuals
+```
+
+A problem whose experiments carry no forward sensitivities (an algebraic rule, a delay) refuses `jacobian="sensitivities"` with the reason, and its jacobian is the one of the differences.
 
 ## How a problem runs on the engine
 
