@@ -30,6 +30,12 @@ const DIST = path.resolve(option("--dist") ?? process.env.PETAB_DASHBOARD_OUT ??
 const BASE = "/sbmlsim-core/petab_app/";
 const TIMEOUT = 180_000;
 
+/** The plots whose SVG is drawn at another width than the one it is shown at, scaled by the page. */
+const DRAWN_SCALED = `[...document.querySelectorAll(".plot")].filter((p) => { const svg = p.querySelector("svg.sbmlsim-figure"); return !svg || Math.abs(Number(svg.getAttribute("width")) - svg.getBoundingClientRect().width) > 1; }).map((p) => p.dataset.plot)`;
+
+/** The plots whose SVG is drawn narrower than it is shown, its text scaled up. */
+const DRAWN_NARROWER = `[...document.querySelectorAll(".plot")].filter((p) => { const svg = p.querySelector("svg.sbmlsim-figure"); return !svg || Number(svg.getAttribute("width")) < svg.getBoundingClientRect().width - 1; }).map((p) => p.dataset.plot)`;
+
 function chrome() {
   const given = option("--chrome") ?? process.env.CHROME;
   if (given) return given;
@@ -91,7 +97,14 @@ function launch(profile) {
   );
   return new Promise((resolve, reject) => {
     let text = "";
-    const timer = setTimeout(() => reject(new Error(`Chrome did not start:\n${text}`)), 30_000);
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`Chrome did not start:\n${text}`));
+    }, 30_000);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome did not start: ${error.message}`));
+    });
     child.stderr.on("data", (chunk) => {
       text += chunk;
       const found = /DevTools listening on (ws:\/\/\S+)/.exec(text);
@@ -100,7 +113,10 @@ function launch(profile) {
         resolve({ child, endpoint: found[1] });
       }
     });
-    child.on("exit", (code) => reject(new Error(`Chrome stopped (${code}):\n${text}`)));
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome stopped (${code}):\n${text}`));
+    });
   });
 }
 
@@ -139,6 +155,8 @@ async function connect(url) {
 }
 
 const steps = [];
+/** The errors and warnings of the console, which a failure reports as well. */
+const problems = [];
 function step(text) {
   steps.push(text);
   console.log(`browser-check: ${text}`);
@@ -157,7 +175,6 @@ async function main() {
     const { targetId } = await browser.send("Target.createTarget", { url: "about:blank" });
     const debuggerHost = new URL(endpoint).host;
     page = await connect(`ws://${debuggerHost}/devtools/page/${targetId}`);
-    const problems = [];
     page.on("Runtime.consoleAPICalled", ({ type, args }) => {
       if (type === "error" || type === "warning" || type === "assert") problems.push(`console.${type}: ${args.map((a) => a.value ?? a.description).join(" ")}`);
     });
@@ -210,16 +227,19 @@ async function main() {
       "the eight plots of the fit report",
     );
     if (groups.join("|") !== "Optimization|Fit quality|Parameters and observables") throw new Error(`the groups are ${groups.join(", ")}`);
-    const overflow = await evaluate(
-      `[...document.querySelectorAll(".plot")].filter((p) => { const svg = p.querySelector("svg.sbmlsim-figure"); return Math.abs(svg.getBoundingClientRect().width - p.querySelector(".figure").getBoundingClientRect().width) > 1; }).map((p) => p.dataset.plot)`,
-    );
-    if (overflow.length > 0) throw new Error(`plots wider or narrower than their card: ${overflow.join(", ")}`);
+    // every plot is drawn at the width of its card, not scaled to it, so its text keeps its size
+    const scaled = await evaluate(DRAWN_SCALED);
+    if (scaled.length > 0) throw new Error(`plots scaled to their card: ${scaled.join(", ")}`);
     step("the results show the eight plots in Optimization, Fit quality and Parameters and observables");
 
     await click(`document.querySelector("[data-plot=goodness] button[aria-label^=Expand]")`);
     await until(`document.querySelector("dialog.expanded-plot[open] svg.sbmlsim-figure")`, "the expanded plot");
-    const fills = await evaluate(`(() => { const svg = document.querySelector("dialog.expanded-plot svg.sbmlsim-figure").getBoundingClientRect(); return [svg.width, innerWidth]; })()`);
-    if (fills[0] < fills[1] * 0.8) throw new Error(`the expanded plot is ${fills[0]} of ${fills[1]} pixels wide`);
+    const fills = await evaluate(
+      `(() => { const svg = document.querySelector("dialog.expanded-plot svg.sbmlsim-figure"); const body = document.querySelector("dialog.expanded-plot .expanded-body").getBoundingClientRect(); const drawn = svg.getBoundingClientRect(); return { width: drawn.width, drawn: Number(svg.getAttribute("width")), height: drawn.height, body: body.height, window: innerWidth }; })()`,
+    );
+    if (fills.width < fills.window * 0.8) throw new Error(`the expanded plot is ${fills.width} of ${fills.window} pixels wide`);
+    if (Math.abs(fills.drawn - fills.width) > 1) throw new Error(`the expanded plot is drawn ${fills.drawn} pixels wide and scaled to ${fills.width}`);
+    if (fills.height > fills.body + 1) throw new Error(`the expanded plot is ${fills.height} pixels high in a window of ${fills.body}`);
     await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await until(`!document.querySelector("dialog.expanded-plot[open]")`, "Escape to close the expanded plot");
@@ -240,7 +260,11 @@ async function main() {
     const svg = files.find((bytes) => bytes.subarray(0, 4).toString() === "<svg");
     const png = files.find((bytes) => bytes.subarray(1, 4).toString() === "PNG");
     if (!svg || !svg.toString().includes("Waterfall")) throw new Error("the SVG download is no SVG of the waterfall");
-    if (!png || png.readUInt32BE(16) !== 800 || png.readUInt32BE(20) !== 800) throw new Error("the PNG download is no PNG of 800 by 800 pixels");
+    const [width, height] = ["width", "height"].map((name) => Number(new RegExp(`<svg[^>]* ${name}="([\\d.]+)"`).exec(svg.toString())[1]));
+    const size = png && [png.readUInt32BE(16), png.readUInt32BE(20)];
+    if (!size || size[0] !== Math.ceil(2 * width) || size[1] !== Math.ceil(2 * height)) {
+      throw new Error(`the PNG download is ${size?.join(" by ")} pixels, not twice the ${width} by ${height} of the SVG`);
+    }
     step("a plot downloads as SVG and as a PNG of twice its pixels");
 
     await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
@@ -253,8 +277,11 @@ async function main() {
     step("the plots draw in the colours of the dark theme");
 
     await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    // on a narrow screen a plot is drawn at the width of its card or wider, which it scales down,
+    // never narrower and scaled up, and a grid of panels flows into one column at the width of its
+    // card; the page does not scroll sideways
     await until(
-      `[...document.querySelectorAll(".plot")].every((p) => { const svg = p.querySelector("svg.sbmlsim-figure"); return svg && Math.abs(svg.getBoundingClientRect().width - p.querySelector(".figure").getBoundingClientRect().width) <= 1; }) && document.documentElement.scrollWidth <= 390`,
+      `(${DRAWN_NARROWER}).length === 0 && (${DRAWN_SCALED}).every((key) => !["goodness", "bland-altman", "observables"].includes(key)) && document.documentElement.scrollWidth <= 390`,
       "the plots at the width of a narrow screen",
     );
     step("the plots fit a narrow screen");
@@ -264,10 +291,14 @@ async function main() {
     browser.close();
   } finally {
     page?.close();
-    // the profile is removed once Chrome stopped writing it
-    const stopped = new Promise((resolve) => child.once("exit", resolve));
-    child.kill();
-    await stopped;
+    // the profile is removed once Chrome stopped writing it, which a crashed Chrome did already
+    if (child.exitCode === null && child.signalCode === null) {
+      const stopped = new Promise((resolve) => child.once("exit", resolve));
+      child.kill();
+      const forced = setTimeout(() => child.kill("SIGKILL"), 5000);
+      await stopped;
+      clearTimeout(forced);
+    }
     server.close();
     rmSync(profile, { recursive: true, force: true });
     rmSync(downloads, { recursive: true, force: true });
@@ -278,6 +309,7 @@ main().then(
   () => console.log(`browser-check: passed (${steps.length} steps)`),
   (error) => {
     console.error(`browser-check: FAILED after ${steps.length} steps: ${error.message}`);
+    if (problems.length > 0) console.error(`browser-check: the console:\n${problems.join("\n")}`);
     process.exit(1);
   },
 );

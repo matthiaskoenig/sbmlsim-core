@@ -148,22 +148,23 @@ export const DARK = { text: "#e3e5ee", muted: "#a3a9bc", paper: "#2a2d39", red: 
 /** The colours of the plots of the fit report which do not read on a dark page, and theirs. */
 const DARKENED = { "#000000": DARK.text, "#1b1f24": DARK.text, "#696969": DARK.muted, "#8b0000": DARK.red, "#c8c8c8": DARK.grey, "#ffffff": DARK.paper };
 
-/** The fields of an element which hold text, not colours. */
-const TEXTS = new Set(["id", "text", "label", "legend", "group", "title"]);
+/** The fields of an element and of its style which hold a colour (docs/plot.md). */
+const COLOURS = new Set(["color", "fill", "edge", "edge_color", "stroke", "median_color", "missing", "fill_alt", "background"]);
 
-function recolour(value, key) {
-  if (typeof value === "string") {
-    if (TEXTS.has(key)) return value;
-    const colour = value.toLowerCase();
-    // the edge of a marker or a bar is the paper around it, as white is on a light page
-    if (colour === "#000000" && (key === "edge" || key === "edge_color")) return DARK.paper;
-    return DARKENED[colour] ?? value;
-  }
-  if (Array.isArray(value)) return value.map((item) => recolour(item, key));
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, TEXTS.has(k) ? v : recolour(v, k)]));
-  }
-  return value;
+/** An element and its style with their colours in the ones of a dark page; nothing else changes. */
+function recolour(value) {
+  if (Array.isArray(value)) return value.map(recolour);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => {
+      if (typeof item !== "string") return [key, recolour(item)];
+      if (!COLOURS.has(key)) return [key, item];
+      const colour = item.toLowerCase();
+      // the edge of a marker or a bar is the paper around it, as white is on a light page
+      if (colour === "#000000" && (key === "edge" || key === "edge_color")) return [key, DARK.paper];
+      return [key, DARKENED[colour] ?? item];
+    }),
+  );
 }
 
 /**
@@ -178,5 +179,5 @@ function recolour(value, key) {
  */
 export function themed(spec, theme) {
   if (theme !== "dark") return spec;
-  return { ...spec, plots: spec.plots.map((plot) => ({ ...plot, elements: (plot.elements ?? []).map((element) => recolour(element)) })) };
+  return { ...spec, plots: spec.plots.map((plot) => ({ ...plot, elements: (plot.elements ?? []).map(recolour) })) };
 }

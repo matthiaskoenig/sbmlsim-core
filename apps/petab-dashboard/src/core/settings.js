@@ -76,7 +76,9 @@ export function advancedFields(algorithm) {
 
 /** The number of advanced settings of the chosen optimizer which are not its defaults. */
 export function changedAdvanced(settings) {
+  const fixed = !empty(settings.mutation);
   return advancedFields(settings.algorithm).filter((field) => {
+    if (fixed && (field === "ditherLow" || field === "ditherHigh")) return false;
     const value = settings[field];
     if (field in UNSET && (value === UNSET[field] || String(value ?? "").trim() === String(UNSET[field]))) return false;
     return field === "polish" || !empty(value);
@@ -132,13 +134,17 @@ export function fitRequest(settings) {
     const evolution = { seed: read.whole("evolutionSeed", 0) ?? 0 };
     put(evolution, "population", read.whole("population", 4));
     put(evolution, "f", read.within("mutation", 0, 2, true));
-    const low = read.within("ditherLow", 0, 2, true);
-    const high = read.within("ditherHigh", 0, 2, true);
-    if (!errors.ditherLow && !errors.ditherHigh && (low !== undefined || high !== undefined)) {
-      // the other end of the range is the one of the engine, `[0.5, 1]`
-      const dither = [low ?? 0.5, high ?? 1];
-      if (dither[0] <= dither[1]) evolution.dither = dither;
-      else errors.ditherHigh = "a number from the lower end of the dither to 2";
+    // the engine draws no factor of a fixed mutation from the dither, which is then not read
+    if (empty(settings.mutation)) {
+      const low = read.within("ditherLow", 0, 2, true);
+      const high = read.within("ditherHigh", 0, 2, true);
+      if (!errors.ditherLow && !errors.ditherHigh && (low !== undefined || high !== undefined)) {
+        // the other end of the range is the one of the engine, `[0.5, 1]`
+        const dither = [low ?? 0.5, high ?? 1];
+        if (dither[0] <= dither[1]) evolution.dither = dither;
+        else if (high === undefined) errors.ditherLow = "a number from 0 to the upper end of the dither, 1 by default";
+        else errors.ditherHigh = "a number from the lower end of the dither to 2";
+      }
     }
     put(evolution, "cr", read.within("crossover", 0, 1));
     put(evolution, "tol", read.atLeast("evolutionTolerance", 0));

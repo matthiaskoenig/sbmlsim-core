@@ -107,13 +107,20 @@ const groups = computed(() =>
   }),
 );
 
+const downloadError = ref(null);
+
 /** Downloads a plot as SVG or PNG, as its builder lays it out for a report, with its title. */
 async function downloadFigure(figure, format) {
-  const plot = await loadRenderer();
-  const svg = plot.render(figure.spec);
-  const name = fileName(state.problem.title, figure.key);
-  if (format === "svg") downloadBlob(new Blob([svg], { type: "image/svg+xml" }), `${name}.svg`);
-  else downloadBlob(await pngOf(svg, plot.geometry(figure.spec)), `${name}.png`);
+  downloadError.value = null;
+  try {
+    const plot = await loadRenderer();
+    const svg = plot.render(figure.spec);
+    const name = fileName(state.problem.title, figure.key);
+    if (format === "svg") downloadBlob(new Blob([svg], { type: "image/svg+xml" }), `${name}.svg`);
+    else downloadBlob(await pngOf(svg, plot.geometry(figure.spec)), `${name}.png`);
+  } catch (error) {
+    downloadError.value = { title: `${figure.title} could not be downloaded as ${format.toUpperCase()}`, message: error.message };
+  }
 }
 
 const dialog = ref(null);
@@ -237,6 +244,14 @@ function download() {
       </section>
     </div>
 
+    <div v-if="downloadError && !expanded" class="alert" role="alert">
+      <Icon name="alert" />
+      <div>
+        <p class="alert-title">{{ downloadError.title }}</p>
+        <p class="alert-message">{{ downloadError.message }}</p>
+      </div>
+      <button class="button quiet small" type="button" aria-label="Dismiss" @click="downloadError = null"><Icon name="close" /></button>
+    </div>
     <div v-if="reportError" class="alert">
       <Icon name="alert" />
       <div>
@@ -253,16 +268,23 @@ function download() {
       </div>
     </section>
 
-    <dialog ref="dialog" class="expanded-plot" :aria-label="expanded?.title" @close="expanded = null">
+    <dialog ref="dialog" class="expanded-plot" aria-labelledby="expanded-title" @close="(expanded = null), (downloadError = null)">
       <template v-if="expanded">
         <div class="expanded-head">
-          <h2>{{ expanded.title }}</h2>
+          <h2 id="expanded-title">{{ expanded.title }}</h2>
           <div class="tools">
             <button class="button small" type="button" @click="downloadFigure(expanded, 'svg')"><Icon name="download" />SVG</button>
             <button class="button small" type="button" @click="downloadFigure(expanded, 'png')"><Icon name="download" />PNG</button>
             <button class="button quiet small" type="button" title="Close (Escape)" aria-label="Close" @click="dialog.close()">
               <Icon name="close" />
             </button>
+          </div>
+        </div>
+        <div v-if="downloadError" class="alert expanded-alert" role="alert">
+          <Icon name="alert" />
+          <div>
+            <p class="alert-title">{{ downloadError.title }}</p>
+            <p class="alert-message">{{ downloadError.message }}</p>
           </div>
         </div>
         <div class="expanded-body" tabindex="-1" autofocus>
@@ -442,6 +464,7 @@ function download() {
 .expanded-plot {
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   max-width: none;
   max-height: none;
   margin: 0;
@@ -478,6 +501,10 @@ function download() {
 .expanded-head .tools {
   display: flex;
   gap: 0.4rem;
+}
+
+.expanded-alert {
+  margin: 0.75rem 1.25rem 0;
 }
 
 .expanded-body {

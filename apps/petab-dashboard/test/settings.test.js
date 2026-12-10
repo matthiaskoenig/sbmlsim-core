@@ -91,12 +91,17 @@ describe("the settings of a fit", () => {
     });
     expect(fitRequest({ ...evolution, ditherLow: "0.8" }).errors).toEqual({});
     expect(fitRequest({ ...evolution, ditherLow: "0.8", ditherHigh: "" }).options.algorithm.differentialEvolution.dither).toEqual([0.8, 1]);
-    expect(fitRequest({ ...evolution, ditherLow: "1.2" }).errors).toEqual({ ditherHigh: "a number from the lower end of the dither to 2" });
+    // the lower end above the default upper end is wrong where it is written
+    expect(fitRequest({ ...evolution, ditherLow: "1.2" }).errors).toEqual({ ditherLow: "a number from 0 to the upper end of the dither, 1 by default" });
     expect(fitRequest({ ...evolution, ditherHigh: "2" }).errors.ditherHigh).toMatch(/between 0 and 2/);
     expect(fitRequest({ ...evolution, evolutionTolerance: "-1", evolutionAbsoluteTolerance: "x" }).errors).toEqual({
       evolutionTolerance: "a number of at least 0",
       evolutionAbsoluteTolerance: "a number of at least 0",
     });
+    // a fixed factor of the mutation leaves the dither unread, as the engine does
+    const fixed = fitRequest({ ...evolution, mutation: "0.6", ditherLow: "1.2", ditherHigh: "0.8" });
+    expect(fixed.errors).toEqual({});
+    expect(fixed.options.algorithm.differentialEvolution).toEqual({ seed: 0, f: 0.6, polish: true });
     // the settings of an evolution are not read for another optimizer
     expect(fitRequest({ ...evolution, algorithm: "trustRegion", ditherHigh: "7" }).errors).toEqual({});
   });
@@ -124,6 +129,8 @@ describe("the settings of a fit", () => {
     const evolution = { ...settings, algorithm: "differentialEvolution", population: "30", polish: false, evolutionSeed: "0" };
     expect(changedAdvanced(evolution)).toBe(2);
     expect(changedAdvanced({ ...evolution, evolutionSeed: "4" })).toBe(3);
+    // the dither of a fixed factor of the mutation is not counted
+    expect(changedAdvanced({ ...evolution, mutation: "0.6", ditherLow: "0.2" })).toBe(3);
   });
 
   it("refuse a field which is no value of its kind, by its name", () => {

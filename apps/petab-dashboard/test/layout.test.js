@@ -142,6 +142,7 @@ describe("themed", () => {
           { id: "points", kind: "curve", style: { color: "#1f77b4", marker: { edge: "#000000", fill: "#ffffff" } } },
           { id: "note", kind: "text", text: "#000000 is no colour here", style: { color: "#696969" } },
           { id: "bounds", kind: "bar", style: { color: "#c8c8c8" } },
+          { id: "names", kind: "bar", categories: ["#000000", "b"], labels: ["#ffffff"], style: { color: "#000000" } },
         ],
       },
     ],
@@ -152,13 +153,15 @@ describe("themed", () => {
   });
 
   it("draws black, dark grey and dark red in the colours of a dark page, the edges of markers in its paper", () => {
-    const [identity, data, twofold, points, note, bounds] = themed(spec, "dark").plots[0].elements;
+    const [identity, data, twofold, points, note, bounds, names] = themed(spec, "dark").plots[0].elements;
     expect(identity.style.color).toBe(DARK.text);
     expect(data.style.marker).toEqual({ type: "square", fill: DARK.text, edge: DARK.paper });
     expect(twofold.style.color).toBe(DARK.red);
     expect(points.style).toEqual({ color: "#1f77b4", marker: { edge: DARK.paper, fill: DARK.paper } });
     expect(note).toMatchObject({ text: "#000000 is no colour here", style: { color: DARK.muted } });
     expect(bounds.style.color).toBe(DARK.grey);
+    // only the fields of colours change, never a category or a label which reads like one
+    expect(names).toMatchObject({ categories: ["#000000", "b"], labels: ["#ffffff"], style: { color: DARK.text } });
     // the spec of the builder stays as it was
     expect(spec.plots[0].elements[0].style.color).toBe("#000000");
   });

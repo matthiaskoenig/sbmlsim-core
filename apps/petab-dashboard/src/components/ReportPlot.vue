@@ -17,10 +17,12 @@ defineEmits(["expand", "download"]);
     <div class="card-head">
       <h3>{{ figure.title }}</h3>
       <div v-if="figure.spec" class="tools">
-        <button class="button quiet small" type="button" :title="`Download ${figure.title} as SVG`" @click="$emit('download', 'svg')">
+        <button class="button quiet small" type="button" :title="`Download ${figure.title} as SVG`"
+          :aria-label="`Download ${figure.title} as SVG`" @click="$emit('download', 'svg')">
           <Icon name="download" />SVG
         </button>
-        <button class="button quiet small" type="button" :title="`Download ${figure.title} as PNG`" @click="$emit('download', 'png')">
+        <button class="button quiet small" type="button" :title="`Download ${figure.title} as PNG`"
+          :aria-label="`Download ${figure.title} as PNG`" @click="$emit('download', 'png')">
           <Icon name="download" />PNG
         </button>
         <button class="button quiet small icon-only" type="button" :title="`Expand ${figure.title} to the full window`"

@@ -126,7 +126,7 @@ const startRows = computed(() => {
         <fieldset :disabled="fitting">
           <legend>Starts</legend>
           <div class="row two">
-            <SettingField field="starts" label="Starts" kind="whole" :min="1" />
+            <SettingField field="starts" label="Starts" kind="whole" :min="1" required />
             <SettingField field="seed" label="Seed" kind="whole" :min="0" />
           </div>
           <p class="field-hint">The first start is the nominal point, the others are drawn in the bounds (log10 where they are positive).</p>

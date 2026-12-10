@@ -118,7 +118,12 @@ describe.skipIf(runtime === null)("the fit report of the results view", () => {
     ]);
     for (const plot of element.querySelectorAll(".plot")) {
       expect(plot.querySelector(".figure-frame")).not.toBeNull();
-      expect([...plot.querySelectorAll(".tools button")].map((button) => button.textContent.trim())).toEqual(["SVG", "PNG", ""]);
+      const title = plot.querySelector("h3").textContent;
+      expect([...plot.querySelectorAll(".tools button")].map((button) => button.getAttribute("aria-label"))).toEqual([
+        `Download ${title} as SVG`,
+        `Download ${title} as PNG`,
+        `Expand ${title}`,
+      ]);
     }
     // the single plots of a problem of one observable share their rows in pairs
     for (const plot of element.querySelectorAll(".plot")) expect(plot.classList.contains("wide")).toBe(false);
@@ -155,28 +160,53 @@ describe.skipIf(runtime === null)("the fit report of the results view", () => {
     expect(dialog.querySelector("h2")).toBeNull();
   });
 
+  /** Catches the downloads of the page: their blobs and their names. */
+  function downloads() {
+    const caught = { blobs: [], names: [] };
+    const spies = [
+      vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+        caught.blobs.push(blob);
+        return "blob:figure";
+      }),
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {}),
+      vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function download() {
+        caught.names.push(this.download);
+      }),
+    ];
+    return { caught, restore: () => spies.forEach((spy) => spy.mockRestore()) };
+  }
+
   it("downloads a plot as the SVG of its builder, with its title", async () => {
     const element = await mount(resultOf([run(0, 12), run(1, 14)]));
-    const blobs = [];
-    URL.createObjectURL = (blob) => {
-      blobs.push(blob);
-      return "blob:figure";
-    };
-    URL.revokeObjectURL = () => {};
-    const names = [];
-    const click = vi.spyOn(window.HTMLAnchorElement.prototype, "click").mockImplementation(function download() {
-      names.push(this.download);
-    });
+    const { caught, restore } = downloads();
     try {
-      card(element, "waterfall").querySelector("button[title='Download Waterfall as SVG']").click();
+      card(element, "waterfall").querySelector("button[aria-label='Download Waterfall as SVG']").click();
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(names).toEqual(["Perelson_1996-waterfall.svg"]);
-      expect(blobs[0].type).toBe("image/svg+xml");
-      const svg = await blobs[0].text();
+      expect(caught.names).toEqual(["Perelson_1996-waterfall.svg"]);
+      expect(caught.blobs[0].type).toBe("image/svg+xml");
+      const svg = await caught.blobs[0].text();
       expect(svg).toMatch(/^<svg/);
       expect(svg).toContain("Waterfall");
     } finally {
-      click.mockRestore();
+      restore();
+    }
+  });
+
+  it("says why a plot could not be downloaded", async () => {
+    const element = await mount(resultOf([run(0, 12), run(1, 14)]));
+    const { caught, restore } = downloads();
+    const render = vi.spyOn(renderer.plot, "render").mockImplementation(() => {
+      throw new Error("the renderer broke");
+    });
+    try {
+      card(element, "waterfall").querySelector("button[aria-label='Download Waterfall as SVG']").click();
+      for (let k = 0; k < 20 && !element.querySelector("[role=alert]"); k += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(caught.names).toEqual([]);
+      expect(element.querySelector("[role=alert] .alert-title").textContent).toBe("Waterfall could not be downloaded as SVG");
+      expect(element.querySelector("[role=alert] .alert-message").textContent).toBe("the renderer broke");
+    } finally {
+      render.mockRestore();
+      restore();
     }
   });
 });
