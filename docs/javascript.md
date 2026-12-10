@@ -700,6 +700,7 @@ problem.close();
 | `evaluateSimulations(x, simulations)` | the same, synchronous |
 | `fit(options)` | [the fit of a problem](#the-fit-of-a-problem) |
 | `profile(x, options)`, `fisher(x, options)`, `sensitivity(options)`, `predict(x, { points })` | [the analyses at a point](petab.md#analyses-at-a-point), the inputs of `createFitPlots` |
+| `sample(x, options)` | [the sampling of the posterior](#the-sampling-of-the-posterior) |
 | `close()` | drops the problem |
 
 A point `x` defaults to the nominal values. A failed simulation gives `NaN` measurements and `llh`; a log prior outside its support is `-Infinity`. A pool runs the simulations in parallel; use one to fit.
@@ -746,6 +747,35 @@ plot.render(profilesPlot(profiles));
 ```
 
 `profile` takes the settings of the walk in camelCase (`alpha`, `degreesOfFreedom`, `initialStep`, `minStep`, `maxStep`, `stepFactor`, `maxCostFraction`, `maxPoints`, `flatness`, `reoptimize`) and `optimizer`, the settings of `fit`; `onPoint` gets every walked point with `scansDone` of `scans`. `sensitivity` takes `method` (`"sobol"`, `"morris"`), `samples`, `levels`, `seed`, `objective`, `observables`, `confLevel` and `resamples`; `onProgress` gets `done` of `total` points. An aborted `signal` rejects with its reason. The keys of the answers are in camelCase (`standardErrors`, `S1Conf`, `muStar`) and their numbers `Float64Array`s.
+
+### The sampling of the posterior
+
+`sample` samples the [posterior by Markov chain Monte Carlo](mcmc.md) with the samplers of `sbmlsim-mcmc` in `compiler.wasm`; every batch of points is simulated on the engine of the problem, on a pool next to each other:
+
+```js
+const sampled = await problem.sample(fit.x, {
+  method: "parallelTempering",        // SAMPLE_METHODS: adaptiveMetropolis, parallelTempering, adaptiveParallelTempering, ensemble
+  samples: 5000, seed: 1,
+  proposal: { cov0: 1e-3 },           // the adaptive proposal of the Metropolis chains
+  tempering: { chains: 4, betaInit: "exponentialDecay" },
+  onProgress: ({ iterations, evaluations, acceptance, x, logPosterior }) => {},
+  signal: controller.signal,          // stops at the next batch, with the samples so far
+});
+sampled.chains[0].values;             // the samples of the posterior chain, a Float64Array per sample
+sampled.diagnostics;                  // burnIn, converged, autocorrelation, ess
+```
+
+| option | what it is |
+| --- | --- |
+| `x` | the start, the nominal values without, or several starts (an array of points) |
+| `method`, `samples`, `seed`, `zscore`, `maxSeconds` | the sampler (`"adaptiveMetropolis"`), its iterations (1000), its seed (0), the threshold of the Geweke test of the burn-in (2) and the time it may take |
+| `proposal` | `decayConstant`, `thresholdSample`, `regFactor`, `cov0` (a number or a matrix), `targetAcceptanceRate` |
+| `tempering` | `chains`, `betas`, `betaInit` (`"betaDecay"`, `"exponentialDecay"`), `alpha`, `maxTemp`, `exponent`, `eta`, `nu`, `temperLogPosterior` |
+| `ensemble` | `walkers`, `stretch`, `ball` |
+| `onProgress` | called after every batch with `iterations`, `evaluations`, `seconds`, and the `acceptance`, the point `x` and the `logPosterior` of every chain |
+| `signal` | stops the sampling at its next batch; the answer has the samples of the iterations it completed and `stopped` |
+
+The answer has the `chains` (each with `x` and `values`, a `Float64Array` per sample, `logPosterior`, `logPrior`, `beta` and `acceptance`), `swapRates`, `iterations`, `evaluations`, `stopped`, `diagnostics`, the `settings` with their defaults and `seconds`. A page samples the chains of `sbmlsim-core petab --sample request.json --browser`, which simulates on `engine.wasm` as well, to the bit.
 
 ### A problem evaluated in this page
 

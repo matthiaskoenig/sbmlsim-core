@@ -879,6 +879,33 @@ class PetabProblem:
 
         The curves are the `curves` of `fitplots.observables`.
         """
+    def sample(
+        self,
+        x: Sequence[float] | None = None,
+        *,
+        starts: Sequence[Sequence[float]] | None = None,
+        method: Literal[
+            "adaptive_metropolis",
+            "parallel_tempering",
+            "adaptive_parallel_tempering",
+            "ensemble",
+        ] = "adaptive_metropolis",
+        samples: int = 1000,
+        seed: int = 0,
+        zscore: float = 2.0,
+        max_seconds: float | None = None,
+        proposal: Mapping[str, Any] | None = None,
+        tempering: Mapping[str, Any] | None = None,
+        ensemble: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Samples the posterior by Markov chain Monte Carlo (`sample/1`).
+
+        The chains start at `x` (the nominal values without) or at `starts` and sample the
+        space of the fit inside the bounds. The answer holds the samples as arrays of numpy,
+        `x` and `values` of the shape `(chains, iterations + 1, parameters)`, the
+        `log_posterior` and `log_prior` of every sample, the `acceptance` and `betas` of every
+        chain, the `swap_rates` and the `diagnostics` (`burn_in`, `ess`, `autocorrelation`).
+        """
 
 class BatchExecutor:
     """A reusable batch pool. Concurrent calls raise RuntimeError."""

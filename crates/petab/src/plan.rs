@@ -1295,7 +1295,7 @@ impl Plan {
                 let density = match &parameter.prior {
                     Some(prior) => prior.log_density(value),
                     None if value < parameter.lower || value > parameter.upper => f64::NEG_INFINITY,
-                    None => -(parameter.upper - parameter.lower).ln(),
+                    None => -libm::log(parameter.upper - parameter.lower),
                 };
                 (parameter.id.clone(), density)
             })

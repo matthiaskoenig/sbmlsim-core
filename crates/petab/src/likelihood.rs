@@ -1,5 +1,9 @@
 //! The densities of PEtab v2: the noise of a measurement and the prior of a parameter.
 //!
+//! Every logarithm and exponential is the one of `libm`, so a density has the same bits
+//! natively and in a page (`compiler.wasm`), which a sampling of the posterior needs to give
+//! the same chains on both.
+//!
 //! The simulated value `y` of a measurement `m` is the median of its distribution and the
 //! noise formula gives its scale `sigma` (the specification, `Noise distributions`):
 //!
@@ -71,7 +75,7 @@ impl NoiseDistribution {
     #[must_use]
     pub fn residual(self, measured: f64, simulated: f64, sigma: f64) -> f64 {
         if self.logarithmic() {
-            (measured.ln() - simulated.ln()) / sigma
+            (libm::log(measured) - libm::log(simulated)) / sigma
         } else {
             (measured - simulated) / sigma
         }
@@ -82,10 +86,12 @@ impl NoiseDistribution {
     pub fn log_density(self, measured: f64, simulated: f64, sigma: f64) -> f64 {
         let r = self.residual(measured, simulated, sigma);
         match self {
-            NoiseDistribution::Normal => -LN_SQRT_2PI - sigma.ln() - 0.5 * r * r,
-            NoiseDistribution::LogNormal => -LN_SQRT_2PI - sigma.ln() - measured.ln() - 0.5 * r * r,
-            NoiseDistribution::Laplace => -(2.0 * sigma).ln() - r.abs(),
-            NoiseDistribution::LogLaplace => -(2.0 * sigma * measured).ln() - r.abs(),
+            NoiseDistribution::Normal => -LN_SQRT_2PI - libm::log(sigma) - 0.5 * r * r,
+            NoiseDistribution::LogNormal => {
+                -LN_SQRT_2PI - libm::log(sigma) - libm::log(measured) - 0.5 * r * r
+            }
+            NoiseDistribution::Laplace => -libm::log(2.0 * sigma) - r.abs(),
+            NoiseDistribution::LogLaplace => -libm::log(2.0 * sigma * measured) - r.abs(),
         }
     }
 }
@@ -270,7 +276,7 @@ impl Prior {
         if below + above < 0.5 {
             libm::log1p(-(below + above))
         } else {
-            (self.cdf(upper) - self.cdf(lower)).ln()
+            libm::log(self.cdf(upper) - self.cdf(lower))
         }
     }
 
@@ -279,14 +285,14 @@ impl Prior {
         let p = &self.parameters;
         match self.kind {
             PriorKind::Normal => normal_cdf((x - p[0]) / p[1]),
-            PriorKind::LogNormal => normal_cdf((x.ln() - p[0]) / p[1]),
+            PriorKind::LogNormal => normal_cdf((libm::log(x) - p[0]) / p[1]),
             PriorKind::Laplace => laplace_cdf((x - p[0]) / p[1]),
-            PriorKind::LogLaplace => laplace_cdf((x.ln() - p[0]) / p[1]),
-            PriorKind::Cauchy => 0.5 + ((x - p[0]) / p[1]).atan() / std::f64::consts::PI,
+            PriorKind::LogLaplace => laplace_cdf((libm::log(x) - p[0]) / p[1]),
+            PriorKind::Cauchy => 0.5 + libm::atan((x - p[0]) / p[1]) / std::f64::consts::PI,
             PriorKind::Uniform => ((x - p[0]) / (p[1] - p[0])).clamp(0.0, 1.0),
-            PriorKind::LogUniform => {
-                ((x.ln() - p[0].ln()) / (p[1].ln() - p[0].ln())).clamp(0.0, 1.0)
-            }
+            PriorKind::LogUniform => ((libm::log(x) - libm::log(p[0]))
+                / (libm::log(p[1]) - libm::log(p[0])))
+            .clamp(0.0, 1.0),
             PriorKind::Exponential => -libm::expm1(-x / p[0]),
             PriorKind::Rayleigh => -libm::expm1(-x * x / (2.0 * p[0] * p[0])),
             PriorKind::Gamma => gamma_p(p[0], x / p[1]),
@@ -299,12 +305,12 @@ impl Prior {
         let p = &self.parameters;
         match self.kind {
             PriorKind::Normal => normal_cdf(-(x - p[0]) / p[1]),
-            PriorKind::LogNormal => normal_cdf(-(x.ln() - p[0]) / p[1]),
+            PriorKind::LogNormal => normal_cdf(-(libm::log(x) - p[0]) / p[1]),
             PriorKind::Laplace => laplace_cdf(-(x - p[0]) / p[1]),
-            PriorKind::LogLaplace => laplace_cdf(-(x.ln() - p[0]) / p[1]),
-            PriorKind::Cauchy => 0.5 - ((x - p[0]) / p[1]).atan() / std::f64::consts::PI,
-            PriorKind::Exponential => (-x / p[0]).exp(),
-            PriorKind::Rayleigh => (-x * x / (2.0 * p[0] * p[0])).exp(),
+            PriorKind::LogLaplace => laplace_cdf(-(libm::log(x) - p[0]) / p[1]),
+            PriorKind::Cauchy => 0.5 - libm::atan((x - p[0]) / p[1]) / std::f64::consts::PI,
+            PriorKind::Exponential => libm::exp(-x / p[0]),
+            PriorKind::Rayleigh => libm::exp(-x * x / (2.0 * p[0] * p[0])),
             PriorKind::Gamma => gamma_q(p[0], x / p[1]),
             PriorKind::ChiSquare => gamma_q(p[0] / 2.0, x / 2.0),
             PriorKind::Uniform | PriorKind::LogUniform => 1.0 - self.cdf(x),
@@ -325,24 +331,28 @@ impl Prior {
         match self.kind {
             PriorKind::Normal => {
                 let z = (x - p[0]) / p[1];
-                -0.5 * z * z - p[1].ln() - LN_SQRT_2PI
+                -0.5 * z * z - libm::log(p[1]) - LN_SQRT_2PI
             }
             PriorKind::LogNormal => {
-                let z = (x.ln() - p[0]) / p[1];
-                -0.5 * z * z - p[1].ln() - LN_SQRT_2PI - x.ln()
+                let z = (libm::log(x) - p[0]) / p[1];
+                -0.5 * z * z - libm::log(p[1]) - LN_SQRT_2PI - libm::log(x)
             }
-            PriorKind::Laplace => -(x - p[0]).abs() / p[1] - (2.0 * p[1]).ln(),
-            PriorKind::LogLaplace => -(x.ln() - p[0]).abs() / p[1] - (2.0 * p[1]).ln() - x.ln(),
+            PriorKind::Laplace => -(x - p[0]).abs() / p[1] - libm::log(2.0 * p[1]),
+            PriorKind::LogLaplace => {
+                -(libm::log(x) - p[0]).abs() / p[1] - libm::log(2.0 * p[1]) - libm::log(x)
+            }
             PriorKind::Cauchy => {
                 let z = (x - p[0]) / p[1];
-                -(std::f64::consts::PI * p[1]).ln() - libm::log1p(z * z)
+                -libm::log(std::f64::consts::PI * p[1]) - libm::log1p(z * z)
             }
-            PriorKind::Uniform => -(p[1] - p[0]).ln(),
-            PriorKind::LogUniform => -x.ln() - (p[1].ln() - p[0].ln()).ln(),
-            PriorKind::Exponential => -p[0].ln() - x / p[0],
-            PriorKind::Rayleigh => x.ln() - 2.0 * p[0].ln() - x * x / (2.0 * p[0] * p[0]),
+            PriorKind::Uniform => -libm::log(p[1] - p[0]),
+            PriorKind::LogUniform => -libm::log(x) - libm::log(libm::log(p[1]) - libm::log(p[0])),
+            PriorKind::Exponential => -libm::log(p[0]) - x / p[0],
+            PriorKind::Rayleigh => {
+                libm::log(x) - 2.0 * libm::log(p[0]) - x * x / (2.0 * p[0] * p[0])
+            }
             PriorKind::Gamma => {
-                power_term(p[0] - 1.0, x) - x / p[1] - libm::lgamma(p[0]) - p[0] * p[1].ln()
+                power_term(p[0] - 1.0, x) - x / p[1] - libm::lgamma(p[0]) - p[0] * libm::log(p[1])
             }
             PriorKind::ChiSquare => {
                 let k = p[0] / 2.0;
@@ -368,7 +378,7 @@ impl Prior {
 /// and a chi-squared kind, whose exponent is zero for a shape of one (two degrees of freedom),
 /// where the density is the one of an exponential kind and finite at `x = 0`.
 fn power_term(a: f64, x: f64) -> f64 {
-    if a == 0.0 { 0.0 } else { a * x.ln() }
+    if a == 0.0 { 0.0 } else { a * libm::log(x) }
 }
 
 /// The distribution function of the standard normal distribution, exact in the lower tail.
@@ -379,9 +389,9 @@ fn normal_cdf(z: f64) -> f64 {
 /// The distribution function of the standard Laplace distribution.
 fn laplace_cdf(z: f64) -> f64 {
     if z < 0.0 {
-        0.5 * z.exp()
+        0.5 * libm::exp(z)
     } else {
-        1.0 - 0.5 * (-z).exp()
+        1.0 - 0.5 * libm::exp(-z)
     }
 }
 
@@ -428,7 +438,7 @@ fn gamma_series(a: f64, x: f64) -> f64 {
             break;
         }
     }
-    sum * (-x + a * x.ln() - libm::lgamma(a)).exp()
+    sum * libm::exp(-x + a * libm::log(x) - libm::lgamma(a))
 }
 
 /// `Q(a, x)` by its continued fraction (the modified Lentz algorithm), which converges fast
@@ -458,7 +468,7 @@ fn gamma_fraction(a: f64, x: f64) -> f64 {
             break;
         }
     }
-    (-x + a * x.ln() - libm::lgamma(a)).exp() * h
+    libm::exp(-x + a * libm::log(x) - libm::lgamma(a)) * h
 }
 
 #[cfg(test)]

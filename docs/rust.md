@@ -161,6 +161,7 @@ Preparation resolves output columns, times, changes and varying targets once; ev
 | `sbmlsim-fitproblem` | the planner of `fitproblem/1`, for `wasm32-unknown-unknown` too, see [Fit problems](fitproblem.md) |
 | `sbmlsim-timecourse` | the timecourse rules of sbmlsim: interpolation onto a grid, PK analysis samples, reductions `max`, `min`, `mean` |
 | `sbmlsim-units` | pint units: parsing, conversions, the unit ids of a model, see [Units](units.md) |
+| `sbmlsim-mcmc` | the samplers of a posterior (adaptive Metropolis, parallel tempering, the ensemble of emcee) ask/tell over the log densities of batches of points, and their diagnostics, see [Posterior sampling](mcmc.md) |
 | `sbmlsim-chaos` | polynomial chaos expansion: multi-indices, design matrix, surrogate, fit with degree selection and Sobol indices |
 | `sbmlsim-thin` | Ramer-Douglas-Peucker thinning of a figure line, behind `sbmlsim_core.chart.thinning` |
 | `sbmlsim-fitplots` | the figures of a fit as `figure/1` specs, in python and in `plot.wasm`, see [Fit plots](fitplots.md) |

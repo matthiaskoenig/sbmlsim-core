@@ -1,0 +1,25 @@
+[package]
+name = "sbmlsim-mcmc"
+version.workspace = true
+edition.workspace = true
+# not on crates.io yet, as the rest of the workspace
+publish = false
+license.workspace = true
+authors.workspace = true
+description = "The Markov chain Monte Carlo samplers of sbmlsim-core: adaptive Metropolis, parallel tempering and the affine-invariant ensemble, driven ask/tell over batches of points, and their diagnostics"
+
+[dependencies]
+# every transcendental function (exp, log, pow, cos), the same bits on every target
+libm = "0.2"
+serde.workspace = true
+thiserror.workspace = true
+# the seeds of the streams of the chains (`child_seed`)
+sbmlsim-abi = { path = "../abi" }
+# the streams of sbmlsim-core (xoshiro256++)
+sbmlsim-sensitivity = { path = "../sensitivity" }
+# the normal distribution, the Cholesky factor and the eigenvalues of a proposal, the sums of
+# numpy
+sbmlsim-stats = { path = "../stats" }
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -60,6 +60,9 @@ jobs:
       # the fit of a polynomial chaos expansion gives the bits of its native tests in wasm
       - run: cargo clippy -p sbmlsim-chaos --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo test -p sbmlsim-chaos --target wasm32-wasip1
+      # the samplers of the posterior give the chains of their native tests in wasm, to the bit
+      - run: cargo clippy -p sbmlsim-mcmc --all-targets --target wasm32-wasip1 -- -D warnings
+      - run: cargo test -p sbmlsim-mcmc --target wasm32-wasip1
       # the requests of the fits of the fixtures give the bits of their native requests in wasm
       - run: cargo clippy -p sbmlsim-fitproblem --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo test -p sbmlsim-fitproblem --target wasm32-wasip1
@@ -143,6 +146,7 @@ jobs:
       - run: cargo build -p sbmlsim-compiler --target wasm32-unknown-unknown --release
       - run: cargo build -p sbmlsim-sensitivity --target wasm32-unknown-unknown
       - run: cargo build -p sbmlsim-stats --target wasm32-unknown-unknown
+      - run: cargo clippy -p sbmlsim-mcmc --target wasm32-unknown-unknown -- -D warnings
       # PEtab v2 read, planned and evaluated without an engine, as a page runs it
       - run: cargo build -p sbmlsim-petab --no-default-features --target wasm32-unknown-unknown
       # the planner of a scan, whose requests a page drives ask/tell, its units and the rules of

@@ -23,6 +23,7 @@ members = [
     "crates/sensitivity",
     "crates/stats",
     "crates/sampling",
+    "crates/mcmc",
     "crates/units",
     "crates/timecourse",
     "crates/scan",

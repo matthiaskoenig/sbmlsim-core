@@ -266,6 +266,8 @@ Every function releases the GIL and uses `threads` threads (default: every CPU);
 | `evaluate()` | log-likelihood, `chi2`, log priors and simulations at the nominal parameter values or at a point |
 | `fit()` | a fit of its parameters with an optimizer of the engine |
 | `fit_problem()` | a `FitProblem` for a python optimizer |
+| `profile(x)`, `fisher(x)`, `sensitivity()`, `predict(x)` | the [analyses at a point](petab.md#analyses-at-a-point) |
+| `sample(x, method=, samples=, seed=, proposal=, tempering=, ensemble=)` | the [samples of the posterior](mcmc.md) by Markov chain Monte Carlo, as arrays of numpy of the shape `(chains, samples + 1, parameters)` |
 
 ## Scans
 

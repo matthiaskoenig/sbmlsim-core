@@ -34,6 +34,7 @@ nav = [
   { "Uncertainty quantification" = [
     { "Sensitivity analysis" = "sensitivity.md" },
     { "Sampling" = "sampling.md" },
+    { "Posterior sampling" = "mcmc.md" },
     { "Uncertainty" = "uncertainty.md" },
     { "Statistics" = "stats.md" },
   ] },

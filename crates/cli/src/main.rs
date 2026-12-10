@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use sbmlsim_abi::SimulationRequest;
 use sbmlsim_cli::bench::{self, BenchArgs};
 use sbmlsim_cli::csv::to_csv;
@@ -114,26 +114,9 @@ enum Command {
         #[arg(short, long)]
         threads: Option<usize>,
     },
-    /// Evaluates a PEtab v2 problem at the nominal values of its parameters, or fits it.
-    Petab {
-        /// The YAML file of the problem.
-        problem: PathBuf,
-        /// The TSV file to write the simulation table of PEtab into.
-        #[arg(short, long)]
-        simulations: Option<PathBuf>,
-        /// Fits the estimated parameters from their nominal values (trust region reflective).
-        #[arg(long)]
-        fit: bool,
-        /// The relative tolerance of the integrator; the one of the problem, else `1e-8`.
-        #[arg(long)]
-        relative_tolerance: Option<f64>,
-        /// The absolute tolerance of the integrator; the one of the problem, else `1e-12`.
-        #[arg(long)]
-        absolute_tolerance: Option<f64>,
-        /// The threads of a fit; the CPUs of the machine without.
-        #[arg(short, long)]
-        threads: Option<usize>,
-    },
+    /// Evaluates a PEtab v2 problem at the nominal values of its parameters, fits it or samples
+    /// its posterior.
+    Petab(PetabArgs),
     /// Runs the prepared cases of the SBML Test Suite and compares them with the baseline.
     Testsuite(TestsuiteArgs),
     /// Measures the models of a benchmark file with the native engine.
@@ -148,6 +131,41 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+}
+
+/// The arguments of the command `petab`.
+#[derive(Args)]
+struct PetabArgs {
+    /// The YAML file of the problem.
+    problem: PathBuf,
+    /// The TSV file to write the simulation table of PEtab into.
+    #[arg(short, long)]
+    simulations: Option<PathBuf>,
+    /// Fits the estimated parameters from their nominal values (trust region reflective).
+    #[arg(long)]
+    fit: bool,
+    /// Samples the posterior with a request of the contract `sample/1`, a JSON file (its
+    /// starts the best fit with `--fit`, else the nominal values without), and writes the
+    /// answer as JSON.
+    #[arg(long, value_name = "REQUEST")]
+    sample: Option<PathBuf>,
+    /// The JSON file to write the answer of a sampling into (stdout without).
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// The relative tolerance of the integrator; the one of the problem, else `1e-8`.
+    #[arg(long)]
+    relative_tolerance: Option<f64>,
+    /// The absolute tolerance of the integrator; the one of the problem, else `1e-12`.
+    #[arg(long)]
+    absolute_tolerance: Option<f64>,
+    /// The threads of a fit; the CPUs of the machine without.
+    #[arg(short, long)]
+    threads: Option<usize>,
+    /// Samples with the simulations on `engine.wasm`, one after the other as a page does,
+    /// instead of on the native engine, so the chains are the ones of a page to the bit.
+    #[cfg(feature = "browser")]
+    #[arg(long)]
+    browser: bool,
 }
 
 fn main() -> ExitCode {
@@ -217,21 +235,7 @@ fn main() -> ExitCode {
             output,
             threads,
         } => fit(&model_dir, &request, output.as_deref(), threads).map(|()| true),
-        Command::Petab {
-            problem,
-            simulations,
-            fit,
-            relative_tolerance,
-            absolute_tolerance,
-            threads,
-        } => petab(
-            &problem,
-            simulations.as_deref(),
-            fit,
-            (relative_tolerance, absolute_tolerance),
-            threads,
-        )
-        .map(|()| true),
+        Command::Petab(args) => petab(&args).map(|()| true),
         Command::Testsuite(args) => testsuite::run(&args),
         Command::Bench(args) => bench::run(&args),
         Command::Scaling(args) => scaling::run(&args),
@@ -500,16 +504,12 @@ fn export_ode(
     Ok(())
 }
 
-/// The command `petab`: the evaluation of a problem at its nominal values, and its fit.
-fn petab(
-    problem: &Path,
-    simulations: Option<&Path>,
-    fit: bool,
-    (relative, absolute): (Option<f64>, Option<f64>),
-    threads: Option<usize>,
-) -> anyhow::Result<()> {
+/// The command `petab`: the evaluation of a problem at its nominal values, its fit and the
+/// sampling of its posterior.
+fn petab(args: &PetabArgs) -> anyhow::Result<()> {
+    let (relative, absolute) = (args.relative_tolerance, args.absolute_tolerance);
     let started = std::time::Instant::now();
-    let read = sbmlsim_petab::PetabProblem::from_path(problem)?;
+    let read = sbmlsim_petab::PetabProblem::from_path(&args.problem)?;
     let mut options = sbmlsim_petab::Options::default();
     if relative.is_some() || absolute.is_some() {
         let mut settings = sbmlsim_abi::IntegratorSettings {
@@ -527,7 +527,7 @@ fn petab(
     let plan = sbmlsim_petab::Plan::new(&read, &options)?;
     let executor = sbmlsim_petab::Executor::new(plan)?;
     let loaded = started.elapsed().as_secs_f64();
-    let x = executor.plan().nominal();
+    let mut x = executor.plan().nominal();
     let evaluation = executor.evaluate(&x);
     for (simulation, message) in &evaluation.failures {
         eprintln!("simulation {simulation}: {message}");
@@ -543,12 +543,12 @@ fn petab(
         evaluation.log_prior,
         started.elapsed().as_secs_f64() - loaded,
     );
-    if let Some(path) = simulations {
+    if let Some(path) = &args.simulations {
         fs::write(path, executor.plan().simulation_table(&evaluation))
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
-    if fit {
-        let threads = threads.unwrap_or_else(|| {
+    if args.fit {
+        let threads = args.threads.unwrap_or_else(|| {
             std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
         });
         let answer = executor.fit(&sbmlsim_fit::Settings::default(), threads)?;
@@ -569,6 +569,89 @@ fn petab(
             answer.objective,
             answer.fit.status
         );
+        x = answer.x;
+    }
+    if let Some(path) = &args.sample {
+        let request: sbmlsim_petab::sample::SampleRequest = read_json(path)?;
+        request.check()?;
+        let starts = if request.starts.is_empty() {
+            vec![x]
+        } else {
+            request.starts
+        };
+        #[cfg(feature = "browser")]
+        let answer = if args.browser {
+            sample_on_engine_wasm(executor.plan(), &starts, &request.settings)?
+        } else {
+            executor.sample(&starts, &request.settings)?
+        };
+        #[cfg(not(feature = "browser"))]
+        let answer = executor.sample(&starts, &request.settings)?;
+        let chains = &answer.chains;
+        eprintln!(
+            "{} iterations of {} chains, {} evaluations in {:.3} s, burn-in {}, ess {:?}",
+            chains.iterations,
+            chains.chains.len(),
+            chains.evaluations,
+            answer.seconds,
+            chains.diagnostics.burn_in,
+            chains.diagnostics.ess
+        );
+        let json = serde_json::to_string(&answer)?;
+        match &args.output {
+            Some(path) => {
+                fs::write(path, json).with_context(|| format!("cannot write {}", path.display()))?
+            }
+            None => println!("{json}"),
+        }
     }
     Ok(())
+}
+
+/// Samples a problem as a page does: the sampling asks for the simulations of every batch
+/// (`SampleAsking`, the ask/tell of `compiler.wasm`) and they run one after the other on
+/// instances of `engine.wasm`, the engine of a page, so the chains are the ones of a page to the
+/// bit. `Executor::sample` simulates on the native engine, whose doubles may differ from the
+/// ones of `engine.wasm` in their last bits, which the adaptation of a proposal carries on.
+#[cfg(feature = "browser")]
+fn sample_on_engine_wasm(
+    plan: &sbmlsim_petab::Plan,
+    starts: &[Vec<f64>],
+    settings: &sbmlsim_petab::sample::SampleSettings,
+) -> anyhow::Result<sbmlsim_petab::sample::SampleAnswer> {
+    use sbmlsim_petab::sample::{SampleAsk, SampleAsking};
+    let began = std::time::Instant::now();
+    let runtime = sbmlsim_host::Runtime::embedded()?;
+    let mut instances = (0..plan.models.len())
+        .map(|k| {
+            let compiled = plan.compile(k)?;
+            runtime.instantiate(&compiled.wasm, &compiled.description)
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut asking = SampleAsking::new(plan, starts, settings)?;
+    loop {
+        match asking.ask() {
+            SampleAsk::Simulate(simulations) => {
+                let results: Vec<_> = simulations
+                    .iter()
+                    .map(|simulation| {
+                        instances[simulation.model]
+                            .simulate(&simulation.request)
+                            .map_err(|error| error.to_string())
+                    })
+                    .collect();
+                asking.tell(&results)?;
+                if settings
+                    .max_seconds
+                    .is_some_and(|seconds| began.elapsed().as_secs_f64() >= seconds)
+                {
+                    asking.stop();
+                }
+            }
+            SampleAsk::Done(mut answer) => {
+                answer.seconds = began.elapsed().as_secs_f64();
+                return Ok(*answer);
+            }
+        }
+    }
 }

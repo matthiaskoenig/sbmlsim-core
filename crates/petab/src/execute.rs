@@ -290,6 +290,87 @@ impl Executor {
     }
 }
 
+/// The space a fit and a sampling search the estimated parameters of a plan in, in their
+/// order: the box of a parameter is its bounds within the support of its prior, outside which
+/// the posterior is zero, and its scale the one of the extension `sbmlsim`, else `log10` for a
+/// box of positive finite bounds, else the linear scale.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchSpace {
+    /// The ids of the parameters in the problem.
+    pub ids: Vec<String>,
+    /// Their scales.
+    pub scales: Vec<Scale>,
+    /// The bounds of their boxes, in the units of the model.
+    pub lower: Vec<f64>,
+    pub upper: Vec<f64>,
+}
+
+impl SearchSpace {
+    /// A point of the space of the values of the parameters: the logarithms of the ones of a
+    /// logarithmic scale, of the functions of libm, the same bits on every target.
+    #[must_use]
+    pub fn to_search(&self, values: &[f64]) -> Vec<f64> {
+        values
+            .iter()
+            .zip(&self.scales)
+            .map(|(&value, scale)| match scale {
+                Scale::Lin => value,
+                Scale::Log => libm::log(value),
+                Scale::Log10 => libm::log10(value),
+            })
+            .collect()
+    }
+
+    /// The values of the parameters of a point of the space, of the functions of libm.
+    #[must_use]
+    pub fn to_model(&self, x: &[f64]) -> Vec<f64> {
+        x.iter()
+            .zip(&self.scales)
+            .map(|(&value, scale)| match scale {
+                Scale::Lin => value,
+                Scale::Log => libm::exp(value),
+                Scale::Log10 => libm::pow(10.0, value),
+            })
+            .collect()
+    }
+}
+
+impl Plan {
+    /// The space the fit and a sampling search the estimated parameters in.
+    #[must_use]
+    pub fn search_space(&self) -> SearchSpace {
+        let estimated = self.estimated();
+        let mut space = SearchSpace {
+            ids: Vec::with_capacity(estimated.len()),
+            scales: Vec::with_capacity(estimated.len()),
+            lower: Vec::with_capacity(estimated.len()),
+            upper: Vec::with_capacity(estimated.len()),
+        };
+        for &k in &estimated {
+            let parameter = &self.parameters[k];
+            let (lower, upper) = match &parameter.prior {
+                Some(prior) => {
+                    let (low, high) = prior.support();
+                    (parameter.lower.max(low), parameter.upper.min(high))
+                }
+                None => (parameter.lower, parameter.upper),
+            };
+            let scale = match parameter.scale {
+                Some(ParameterScale::Linear) => Scale::Lin,
+                Some(ParameterScale::Log) => Scale::Log,
+                Some(ParameterScale::Log10) => Scale::Log10,
+                None if lower > 0.0 && upper.is_finite() => Scale::Log10,
+                None => Scale::Lin,
+            };
+            space.ids.push(parameter.id.clone());
+            space.scales.push(scale);
+            space.lower.push(lower);
+            space.upper.push(upper);
+        }
+        space
+    }
+}
+
 impl Plan {
     /// The definition of the fit of the problem in `sbmlsim-fit`, starting at the values of
     /// the estimated parameters `start`, see [`Executor::problem`].
@@ -313,40 +394,25 @@ impl Plan {
             .collect();
         let gap = |message: String| PetabError::Unsupported(format!("in a fit: {message}"));
 
-        // the box a parameter is searched in: its bounds, within the support of its prior,
-        // outside which the posterior is zero and the row of the prior is none
-        let boxes: Vec<(f64, f64)> = estimated
+        let space = plan.search_space();
+        let boxes: Vec<(f64, f64)> = space
+            .lower
             .iter()
-            .map(|&k| {
-                let parameter = &plan.parameters[k];
-                match &parameter.prior {
-                    Some(prior) => {
-                        let (low, high) = prior.support();
-                        (parameter.lower.max(low), parameter.upper.min(high))
-                    }
-                    None => (parameter.lower, parameter.upper),
-                }
-            })
+            .copied()
+            .zip(space.upper.iter().copied())
             .collect();
         let parameters = estimated
             .iter()
             .zip(start)
-            .zip(&boxes)
-            .map(|((&k, &value), &(lower, upper))| {
-                let parameter = &plan.parameters[k];
-                let scale = match parameter.scale {
-                    Some(ParameterScale::Linear) => Scale::Lin,
-                    Some(ParameterScale::Log) => Scale::Log,
-                    Some(ParameterScale::Log10) => Scale::Log10,
-                    None if lower > 0.0 && upper.is_finite() => Scale::Log10,
-                    None => Scale::Lin,
-                };
+            .enumerate()
+            .map(|(position, (&k, &value))| {
+                let (lower, upper) = boxes[position];
                 Parameter {
-                    id: parameter.target.clone(),
+                    id: plan.parameters[k].target.clone(),
                     start: value.max(lower).min(upper),
                     lower,
                     upper,
-                    scale,
+                    scale: space.scales[position],
                 }
             })
             .collect();
@@ -476,7 +542,7 @@ impl Plan {
             let curve = &mut curves[at];
             curve.times.push(m.time);
             curve.values.push(if m.distribution.logarithmic() {
-                m.value.ln()
+                libm::log(m.value)
             } else {
                 m.value
             });
@@ -635,7 +701,7 @@ impl Plan {
                 let parameter = &self.parameters[k];
                 if parameter.prior.is_none() && (parameter.upper - parameter.lower).is_finite() {
                     // the cost lacks the negative log density of the uniform prior
-                    offset -= (parameter.upper - parameter.lower).ln();
+                    offset -= libm::log(parameter.upper - parameter.lower);
                 }
             }
         }
@@ -744,8 +810,8 @@ fn prior_offset(prior: &crate::Prior, lower: f64, upper: f64) -> Option<f64> {
     }
     let mode = match prior.kind {
         PriorKind::Normal | PriorKind::Laplace | PriorKind::Cauchy => p[0],
-        PriorKind::LogNormal => (p[0] - p[1] * p[1]).exp(),
-        PriorKind::LogLaplace => p[0].exp(),
+        PriorKind::LogNormal => libm::exp(p[0] - p[1] * p[1]),
+        PriorKind::LogLaplace => libm::exp(p[0]),
         PriorKind::Gamma => ((p[0] - 1.0) * p[1]).max(0.0),
         PriorKind::ChiSquare => (p[0] - 2.0).max(0.0),
         PriorKind::Rayleigh => p[0],

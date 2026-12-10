@@ -4,11 +4,12 @@ sbmlsim-core reads a [PEtab](https://petab.readthedocs.io) v2 problem, simulates
 
 ## Running a problem
 
-The command line evaluates a problem at the nominal values of its parameter table, writes its simulation table, and fits it:
+The command line evaluates a problem at the nominal values of its parameter table, writes its simulation table, fits it, and samples its posterior from the best fit (a request of [`sample/1`](mcmc.md)):
 
 ```bash
 sbmlsim-core petab problem.yaml --simulations simulations.tsv
 sbmlsim-core petab problem.yaml --fit --threads 8
+sbmlsim-core petab problem.yaml --fit --sample request.json -o samples.json
 ```
 
 ```
@@ -172,6 +173,16 @@ fitplots.profiles(profiles).svg()
 **Prediction.** Every experiment simulated on `points` times from its start to its last measured time, the measured times among them, with every observable of its measurements read off it.
 
 In a page the profiles and the Fisher information run ask/tell as the fit does, and the points of a global sensitivity run on the workers of a pool; `onPoint` and `onProgress` report progress and an aborted `signal` rejects with its reason.
+
+## Sampling the posterior
+
+`problem.sample(x)` (python), `problem.sample(x, options)` (JavaScript) and `Executor::sample` (Rust) sample the posterior of a problem by Markov chain Monte Carlo from a point, usually the best fit: the adaptive Metropolis algorithm, parallel tempering and the affine-invariant ensemble sampler of pyPESTO and emcee, in the space of the fit and within the bounds, every batch of points one batch of the engine. The command line samples with `sbmlsim-core petab problem.yaml --sample request.json`. See [Posterior sampling](mcmc.md).
+
+```python
+fit = problem.fit()
+answer = problem.sample(fit["x"], method="ensemble", samples=2000, seed=1)
+answer["values"].shape  # (walkers, 2001, parameters)
+```
 
 ## The extension of sbmlsim
 
