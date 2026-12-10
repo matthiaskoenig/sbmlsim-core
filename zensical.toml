@@ -14,22 +14,32 @@ extra_css = ["stylesheets/extra.css"]
 nav = [
   { "Overview" = "index.md" },
   { "Installation" = "installation.md" },
-  { "Compiling a model" = "compiling.md" },
-  { "ODE source exports" = "odes.md" },
-  { "Simulation" = "simulating.md" },
-  { "Fitting" = "fitting.md" },
-  { "Fit problems" = "fitproblem.md" },
-  { "PEtab" = "petab.md" },
-  { "Sensitivity analysis" = "sensitivity.md" },
-  { "Statistics" = "stats.md" },
-  { "Sampling" = "sampling.md" },
-  { "Uncertainty" = "uncertainty.md" },
-  { "Units" = "units.md" },
-  { "Scans" = "scan.md" },
-  { "Delay equations" = "delays.md" },
-  { "Figures" = "plot.md" },
-  { "Charts" = "chart.md" },
-  { "Semantics" = "semantics.md" },
+  { "Models" = [
+    { "Compiling" = "compiling.md" },
+    { "Units" = "units.md" },
+    { "Delay equations" = "delays.md" },
+    { "Semantics" = "semantics.md" },
+    { "ODE exports" = "odes.md" },
+  ] },
+  { "Simulation" = [
+    { "Simulating" = "simulating.md" },
+    { "Scans" = "scan.md" },
+  ] },
+  { "Parameter optimization" = [
+    { "Fitting" = "fitting.md" },
+    { "Fit problems" = "fitproblem.md" },
+    { "PEtab" = "petab.md" },
+  ] },
+  { "Uncertainty quantification" = [
+    { "Sensitivity analysis" = "sensitivity.md" },
+    { "Sampling" = "sampling.md" },
+    { "Uncertainty" = "uncertainty.md" },
+    { "Statistics" = "stats.md" },
+  ] },
+  { "Figures and charts" = [
+    { "Figures" = "plot.md" },
+    { "Charts" = "chart.md" },
+  ] },
   { "Language bindings" = [
     { "Python" = "python.md" },
     { "JavaScript" = "javascript.md" },
@@ -39,7 +49,6 @@ nav = [
     { "Benchmarks" = "benchmarks.md" },
     { "Test suite" = "testsuite.md" },
   ] },
-  { "Contributing" = "development.md" },
   { "Licenses" = "licenses.md" },
 ]
 
