@@ -1,0 +1,188 @@
+// The layout of a plot of the report in its card or in the full window. The builders of
+// sbmlsim-fitplots lay a figure out for a page of a report; here it is drawn at the width of its
+// box, so its text keeps its size: the panels of a grid of panels flow into the columns which
+// fit, with the axis labels on the outer panels as the builders put them, and a legend at the
+// right of a narrow figure moves below it.
+
+/** The least width of a panel of a grid in a card, in pixels. */
+const PANEL_WIDTH = 300;
+
+/** Below this width a legend at the right of the figure goes below it. */
+const NARROW = 560;
+
+/** A figure wider than this takes a card of the whole row of the grid. */
+const WIDE = 900;
+
+/** A figure of its own (no grid of panels) is laid out at no less than this share of the width
+ * of its builder, so its labels have their room: a narrower box scales it down. */
+const LEAST_SHARE = 0.7;
+
+/** In the full window a panel is at most this many times as tall as the builder draws it. */
+const TALLEST = 1.25;
+
+/** Whether the plots of a spec are a grid of single panels in their order, which can flow. */
+function flows(spec) {
+  const plots = spec.plots ?? [];
+  return plots.length >= 2 && plots.every((p) => (p.row_span ?? 1) === 1 && (p.column_span ?? 1) === 1);
+}
+
+/** Whether a figure takes a card of the whole row: a grid of panels, or a wide figure. */
+export function spansRow(spec) {
+  return flows(spec) || spec.width > WIDE;
+}
+
+/** The columns of the panels of a grid in the full window: the largest panels of their shape,
+ * and few empty cells. */
+function windowColumns(spec, width, height) {
+  const n = spec.plots.length;
+  const shape = spec.width / spec.grid.columns / (spec.height / spec.grid.rows);
+  let best = 1;
+  let size = -Infinity;
+  for (let columns = 1; columns <= n; columns += 1) {
+    const rows = Math.ceil(n / columns);
+    // the width of the largest panel of the shape of the builder's which fits in a cell, less
+    // for the cells a grid leaves empty
+    const fits = Math.min(width / columns, (height / rows) * shape) * Math.sqrt(n / (rows * columns));
+    if (fits > size + 0.5) {
+      size = fits;
+      best = columns;
+    }
+  }
+  return best;
+}
+
+/**
+ * The spec of a figure laid out for its box.
+ *
+ * @param {object} spec the spec of the builder, which stays as it is
+ * @param {object} box
+ * @param {number} box.width the width of the figure, without the legends which grow it
+ * @param {number} [box.height] the height of the full window
+ * @param {boolean} [box.expanded] whether the figure fills the full window, `width` by `height`
+ * @param {boolean} [box.titled] whether the figure keeps its title, which the head of its card or
+ *   of the full window shows
+ * @param {boolean} [box.narrow] whether a legend at the right goes below, for a narrow box
+ * @returns {object} the spec
+ */
+export function layoutSpec(spec, { width, height, expanded = false, titled = false, narrow = width < NARROW }) {
+  const least = expanded || flows(spec) ? 0 : LEAST_SHARE * spec.width;
+  const out = { ...spec, width: Math.round(Math.max(width, least)) };
+  if (!titled) delete out.title;
+  if (expanded) out.height = Math.round(Math.min(height, (width / (spec.width / spec.height)) * TALLEST));
+  if (flows(spec)) {
+    const n = spec.plots.length;
+    const columns = expanded ? windowColumns(spec, width, height) : Math.max(1, Math.min(n, Math.floor(width / PANEL_WIDTH)));
+    const rows = Math.ceil(n / columns);
+    out.grid = { ...spec.grid, rows, columns };
+    const shape = spec.width / spec.grid.columns / (spec.height / spec.grid.rows);
+    if (expanded) out.height = Math.round(Math.min(height, ((rows * width) / columns / shape) * TALLEST));
+    else out.height = Math.round((spec.height / spec.grid.rows) * rows);
+    out.plots = spec.plots.map((plot, k) => ({
+      ...plot,
+      row: Math.floor(k / columns),
+      column: k % columns,
+      x: { ...plot.x, label_visible: k + columns >= n },
+      y: { ...plot.y, label_visible: k % columns === 0 },
+    }));
+  }
+  if (narrow && spec.legends) {
+    out.legends = spec.legends.map((legend) => (legend.position === "right" ? { ...legend, position: "bottom" } : legend));
+  }
+  return out;
+}
+
+/**
+ * The spec of a figure laid out so that the figure with its legends is as wide as its box (and in
+ * the full window as high): the legends outside the plots grow a figure beyond its size, which
+ * is then less by them.
+ *
+ * @param {object} spec the spec of the builder
+ * @param {object} box the box of `layoutSpec`
+ * @param {{geometry: (spec: object) => {width: number}}} plot the renderer
+ * @returns {object} the spec
+ */
+export function sizeFigure(spec, box, plot) {
+  const first = layoutSpec(spec, box);
+  const drawn = plot.geometry(first);
+  const wider = drawn.width - first.width;
+  // in the full window the legends below grow the figure beyond the height of the window
+  const taller = box.expanded ? drawn.height - first.height : 0;
+  if (wider <= 0.5 && taller <= 0.5) return first;
+  // the legends stay where the box puts them, which a figure narrowed by them would move below
+  return layoutSpec(spec, {
+    narrow: box.width < NARROW,
+    ...box,
+    width: Math.max(160, box.width - Math.max(0, wider)),
+    ...(box.expanded ? { height: Math.max(160, box.height - Math.max(0, taller)) } : {}),
+  });
+}
+
+/**
+ * Which cards of a group take the whole row of a grid of two columns: the wide ones, and one
+ * which would be alone in its row beside an empty cell.
+ *
+ * @param {boolean[]} wide whether each card is wide (`spansRow`)
+ * @returns {boolean[]} whether each card spans the row
+ */
+export function cardSpans(wide) {
+  const spans = [...wide];
+  let column = 0;
+  for (let k = 0; k < wide.length; k += 1) {
+    if (wide[k]) {
+      column = 0;
+      continue;
+    }
+    if (column === 0 && (k + 1 === wide.length || wide[k + 1])) {
+      spans[k] = true;
+      continue;
+    }
+    column = (column + 1) % 2;
+  }
+  return spans;
+}
+
+/** The colours of a dark page (`style.css`): its text, its muted text, the paper of a card, a
+ * red and a grey which read on it. */
+export const DARK = { text: "#e3e5ee", muted: "#a3a9bc", paper: "#2a2d39", red: "#ef6f6c", grey: "#4a4f63" };
+
+/** The colours of the plots of the fit report which do not read on a dark page, and theirs. */
+const DARKENED = { "#000000": DARK.text, "#1b1f24": DARK.text, "#696969": DARK.muted, "#8b0000": DARK.red, "#c8c8c8": DARK.grey, "#ffffff": DARK.paper };
+
+/** The fields of an element and of its style which hold a colour (docs/plot.md). */
+const COLOURS = new Set(["color", "fill", "edge", "edge_color", "stroke", "median_color", "missing", "fill_alt", "background"]);
+
+/**
+ * An element and its style with their colours in the ones of a dark page; nothing else changes.
+ * A white text is one over a bar (the share of a cost), which stays white on its colour.
+ */
+function recolour(value, text = false) {
+  if (Array.isArray(value)) return value.map((item) => recolour(item, text));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => {
+      if (typeof item !== "string") return [key, recolour(item, text)];
+      if (!COLOURS.has(key)) return [key, item];
+      const colour = item.toLowerCase();
+      // the edge of a marker or a bar is the paper around it, as white is on a light page; the
+      // edge of a hollow marker is the mark itself
+      if (colour === "#000000" && (key === "edge" || key === "edge_color")) return [key, value.fill === "none" ? DARK.text : DARK.paper];
+      if (text && colour === "#ffffff") return [key, item];
+      return [key, DARKENED[colour] ?? item];
+    }),
+  );
+}
+
+/**
+ * The spec of a figure in the colours of the theme of the page: the plots of the report draw in
+ * black, dark grey and dark red, and fill white, which a dark page takes its own colours for.
+ * The page restyles the axes, the titles and the legends of a figure (`style.css`); the colours
+ * of its elements are the spec's, which a marker drawn by `<use>` takes from no stylesheet.
+ *
+ * @param {object} spec the spec, which stays as it is
+ * @param {string} theme `light` or `dark`
+ * @returns {object} the spec, the same one for the light theme
+ */
+export function themed(spec, theme) {
+  if (theme !== "dark") return spec;
+  return { ...spec, plots: spec.plots.map((plot) => ({ ...plot, elements: (plot.elements ?? []).map((element) => recolour(element, element.kind === "text")) })) };
+}

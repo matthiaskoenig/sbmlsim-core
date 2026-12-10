@@ -30,13 +30,59 @@ export function defaultSettings({ cores = 4 } = {}) {
     maxSeconds: "",
     population: "",
     mutation: "",
+    ditherLow: "",
+    ditherHigh: "",
     crossover: "",
+    evolutionTolerance: "",
+    evolutionAbsoluteTolerance: "",
     polish: true,
-    evolutionSeed: 0,
+    evolutionSeed: "",
     relativeTolerance: "",
     absoluteTolerance: "",
     workers: Math.max(1, Math.min(8, cores - 1)),
   };
+}
+
+/** The tolerances of the least squares: of the trust region, the Levenberg-Marquardt and the
+ * polish of an evolution. */
+const LEAST_SQUARES = ["costTolerance", "stepTolerance", "gradientTolerance"];
+
+/** The settings of a differential evolution, `sbmlsim_fit::Evolution`. */
+const EVOLUTION = [
+  "population",
+  "evolutionSeed",
+  "mutation",
+  "ditherLow",
+  "ditherHigh",
+  "crossover",
+  "evolutionTolerance",
+  "evolutionAbsoluteTolerance",
+  "polish",
+];
+
+/** The values of the advanced settings which are the defaults of the engine, but empty. */
+const UNSET = { evolutionSeed: 0, polish: true };
+
+/**
+ * The advanced settings of an optimizer, which the form shows on demand: every setting of the
+ * optimizer beyond the starts, the iterations and the time.
+ *
+ * @param {string} algorithm a value of `ALGORITHMS`
+ * @returns {string[]} the fields
+ */
+export function advancedFields(algorithm) {
+  return algorithm === "differentialEvolution" ? [...EVOLUTION, ...LEAST_SQUARES] : [...LEAST_SQUARES];
+}
+
+/** The number of advanced settings of the chosen optimizer which are not its defaults. */
+export function changedAdvanced(settings) {
+  const fixed = !empty(settings.mutation);
+  return advancedFields(settings.algorithm).filter((field) => {
+    if (fixed && (field === "ditherLow" || field === "ditherHigh")) return false;
+    const value = settings[field];
+    if (field in UNSET && (value === UNSET[field] || String(value ?? "").trim() === String(UNSET[field]))) return false;
+    return field === "polish" || !empty(value);
+  }).length;
 }
 
 /** Whether a field is empty, the default of the engine. */
@@ -62,6 +108,7 @@ function reader(settings, errors) {
     positive: (field) => read(field, (n) => n > 0, "a positive number"),
     within: (field, low, high, open) =>
       read(field, (n) => n >= low && (open ? n < high : n <= high), `a number between ${low} and ${high}`),
+    atLeast: (field, least) => read(field, (n) => n >= least, `a number of at least ${least}`),
   };
 }
 
@@ -87,7 +134,21 @@ export function fitRequest(settings) {
     const evolution = { seed: read.whole("evolutionSeed", 0) ?? 0 };
     put(evolution, "population", read.whole("population", 4));
     put(evolution, "f", read.within("mutation", 0, 2, true));
+    // the engine draws no factor of a fixed mutation from the dither, which is then not read
+    if (empty(settings.mutation)) {
+      const low = read.within("ditherLow", 0, 2, true);
+      const high = read.within("ditherHigh", 0, 2, true);
+      if (!errors.ditherLow && !errors.ditherHigh && (low !== undefined || high !== undefined)) {
+        // the other end of the range is the one of the engine, `[0.5, 1]`
+        const dither = [low ?? 0.5, high ?? 1];
+        if (dither[0] <= dither[1]) evolution.dither = dither;
+        else if (high === undefined) errors.ditherLow = "a number from 0 to the upper end of the dither, 1 by default";
+        else errors.ditherHigh = "a number from the lower end of the dither to 2";
+      }
+    }
     put(evolution, "cr", read.within("crossover", 0, 1));
+    put(evolution, "tol", read.atLeast("evolutionTolerance", 0));
+    put(evolution, "atol", read.atLeast("evolutionAbsoluteTolerance", 0));
     evolution.polish = settings.polish !== false;
     options.algorithm = { differentialEvolution: evolution };
   } else {

@@ -206,6 +206,63 @@ pub struct Measurement {
     /// The measured value.
     #[serde(deserialize_with = "number")]
     pub measurement: f64,
+    /// The distribution of its noise (`normal`, `laplace`, `log-normal` or `log-laplace`),
+    /// before the one of its observable in [`Evaluation::observables`]; absent or empty for
+    /// that one.
+    #[serde(rename = "noiseDistribution", default)]
+    pub noise_distribution: Option<String>,
+}
+
+/// A row of the observable table of PEtab, of which the builders read the distribution of the
+/// noise.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Observable {
+    /// The observable.
+    #[serde(rename = "observableId")]
+    pub observable: String,
+    /// The distribution of its noise, `normal` when absent or empty.
+    #[serde(rename = "noiseDistribution", default)]
+    pub noise_distribution: Option<String>,
+}
+
+/// The distribution of the noise of a measurement, the four of PEtab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Noise {
+    /// `normal`, the default.
+    #[default]
+    Normal,
+    /// `laplace`.
+    Laplace,
+    /// `log-normal`: the noise of the natural logarithm of the value is normal.
+    LogNormal,
+    /// `log-laplace`: the noise of the natural logarithm of the value is laplace.
+    LogLaplace,
+}
+
+impl Noise {
+    /// The distribution of a name of PEtab, `normal` for an empty one.
+    ///
+    /// # Errors
+    ///
+    /// Another name.
+    pub fn from_name(name: &str) -> Result<Noise, String> {
+        match name.trim() {
+            "" | "normal" => Ok(Noise::Normal),
+            "laplace" => Ok(Noise::Laplace),
+            "log-normal" => Ok(Noise::LogNormal),
+            "log-laplace" => Ok(Noise::LogLaplace),
+            other => Err(format!(
+                "the noise distribution `{other}` is none of normal, laplace, log-normal and \
+                 log-laplace"
+            )),
+        }
+    }
+
+    /// Whether the noise is of the logarithm of the value, whose residual PEtab takes of the
+    /// logarithms of the measurement and the simulation.
+    pub fn logarithmic(self) -> bool {
+        matches!(self, Noise::LogNormal | Noise::LogLaplace)
+    }
 }
 
 /// What the panels of an evaluation are of.
@@ -233,6 +290,11 @@ pub struct Evaluation {
     /// residuals are weighted by it.
     #[serde(default, deserialize_with = "optional_numbers")]
     pub sigma: Option<Vec<f64>>,
+    /// The rows of the observable table, for the distribution of the noise of every
+    /// observable; a measurement of an observable without one has a normal noise, unless its
+    /// row names one.
+    #[serde(default)]
+    pub observables: Option<Vec<Observable>>,
     /// The simulated curves of the observables over time, for the plot of the observables;
     /// without them the prediction at the measured times is drawn.
     #[serde(default)]

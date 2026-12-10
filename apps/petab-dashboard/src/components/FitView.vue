@@ -5,9 +5,10 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } f
 import { CONVERGED } from "../core/fitcore.js";
 import { columnFormat, formatDuration, formatNumber } from "../core/format.js";
 import { progressSpec } from "../core/progress.js";
-import { ALGORITHMS } from "../core/settings.js";
+import { advancedFields, ALGORITHMS, changedAdvanced } from "../core/settings.js";
 import FigureView from "./FigureView.vue";
 import Icon from "./Icon.vue";
+import SettingField from "./SettingField.vue";
 
 const store = inject("store");
 const { state } = store;
@@ -17,6 +18,16 @@ const defaults = computed(() => state.problem.summary.defaults);
 const parameters = computed(() => state.problem.summary.parameters.length);
 const fitting = computed(() => state.busy === "fitting");
 const evolution = computed(() => settings.algorithm === "differentialEvolution");
+const mutationFixed = computed(() => String(settings.mutation ?? "").trim() !== "");
+const changed = computed(() => changedAdvanced(settings));
+const advancedOpen = ref(false);
+// a refused advanced setting is shown: the disclosure opens
+watch(
+  () => state.errors,
+  (errors) => {
+    if (advancedFields(settings.algorithm).some((field) => errors[field])) advancedOpen.value = true;
+  },
+);
 const reopens = computed(() => {
   const opened = state.problem.openedWith;
   const value = (field) => (String(settings[field] ?? "").trim() === "" ? undefined : Number(settings[field]));
@@ -37,17 +48,6 @@ async function start() {
     progress.value?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   await running;
-}
-
-function error(field) {
-  return state.errors[field];
-}
-
-function clearError(field) {
-  if (state.errors[field]) {
-    const { [field]: _, ...rest } = state.errors;
-    state.errors = rest;
-  }
 }
 
 // the live figure and counters, drawn at most every quarter of a second
@@ -126,16 +126,8 @@ const startRows = computed(() => {
         <fieldset :disabled="fitting">
           <legend>Starts</legend>
           <div class="row two">
-            <label class="field" :class="{ invalid: error('starts') }">
-              <span>Starts</span>
-              <input v-model="settings.starts" type="number" min="1" step="1" required @input="clearError('starts')" />
-              <span v-if="error('starts')" class="field-error">Must be {{ error("starts") }}.</span>
-            </label>
-            <label class="field" :class="{ invalid: error('seed') }">
-              <span>Seed</span>
-              <input v-model="settings.seed" type="number" min="0" step="1" @input="clearError('seed')" />
-              <span v-if="error('seed')" class="field-error">Must be {{ error("seed") }}.</span>
-            </label>
+            <SettingField field="starts" label="Starts" kind="whole" :min="1" required />
+            <SettingField field="seed" label="Seed" kind="whole" :min="0" />
           </div>
           <p class="field-hint">The first start is the nominal point, the others are drawn in the bounds (log10 where they are positive).</p>
         </fieldset>
@@ -144,83 +136,64 @@ const startRows = computed(() => {
           <legend>Optimizer</legend>
           <label class="field">
             <span>Algorithm</span>
-            <select v-model="settings.algorithm">
+            <select v-model="settings.algorithm" name="algorithm">
               <option v-for="algorithm in ALGORITHMS" :key="algorithm.value" :value="algorithm.value">{{ algorithm.label }}</option>
             </select>
           </label>
           <div class="row two">
-            <label class="field" :class="{ invalid: error('maxIterations') }">
-              <span>Max iterations</span>
-              <input v-model="settings.maxIterations" type="number" min="1" step="1" :placeholder="String(defaults.maxIterations ?? 100)"
-                @input="clearError('maxIterations')" />
-              <span v-if="error('maxIterations')" class="field-error">Must be {{ error("maxIterations") }}.</span>
-            </label>
-            <label class="field" :class="{ invalid: error('maxSeconds') }">
-              <span>Time limit (s)</span>
-              <input v-model="settings.maxSeconds" type="number" min="0" step="any" placeholder="none" @input="clearError('maxSeconds')" />
-              <span v-if="error('maxSeconds')" class="field-error">Must be {{ error("maxSeconds") }}.</span>
-            </label>
+            <SettingField field="maxIterations" :label="evolution ? 'Max generations' : 'Max iterations'" kind="whole" :min="1"
+              :placeholder="String(defaults.maxIterations ?? 100)" />
+            <SettingField field="maxSeconds" label="Time limit (s)" placeholder="none" />
           </div>
-          <div class="row three">
-            <label v-for="[field, label] in [['costTolerance', 'Cost tol.'], ['stepTolerance', 'Step tol.'], ['gradientTolerance', 'Gradient tol.']]"
-              :key="field" class="field" :class="{ invalid: error(field) }">
-              <span>{{ label }}</span>
-              <input v-model="settings[field]" type="text" inputmode="decimal" :placeholder="formatNumber(defaults.fitTolerance)"
-                @input="clearError(field)" />
-              <span v-if="error(field)" class="field-error">Must be {{ error(field) }}.</span>
-            </label>
-          </div>
-          <template v-if="evolution">
-            <div class="row two">
-              <label class="field" :class="{ invalid: error('population') }">
-                <span>Population</span>
-                <input v-model="settings.population" type="number" min="4" step="1" :placeholder="String(Math.max(5, 15 * parameters))"
-                  @input="clearError('population')" />
-                <span v-if="error('population')" class="field-error">Must be {{ error("population") }}.</span>
-              </label>
-              <label class="field" :class="{ invalid: error('evolutionSeed') }">
-                <span>Evolution seed</span>
-                <input v-model="settings.evolutionSeed" type="number" min="0" step="1" @input="clearError('evolutionSeed')" />
-                <span v-if="error('evolutionSeed')" class="field-error">Must be {{ error("evolutionSeed") }}.</span>
-              </label>
+          <details class="advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
+            <summary>
+              <Icon name="forward" class="chevron" />Advanced
+              <span v-if="changed > 0" class="badge accent">{{ changed }} set</span>
+            </summary>
+            <div class="advanced-body">
+              <template v-if="evolution">
+                <p class="advanced-title">Differential evolution</p>
+                <div class="row two">
+                  <SettingField field="population" label="Population" kind="whole" :min="4" :placeholder="String(Math.max(5, 15 * parameters))" />
+                  <SettingField field="evolutionSeed" label="Seed of the population" kind="whole" :min="0" placeholder="0" />
+                </div>
+                <SettingField field="mutation" label="Mutation factor" placeholder="dithered per generation"
+                  hint="A fixed factor of the mutation, in [0, 2); empty for a factor drawn per generation from the dither" />
+                <div class="row two">
+                  <SettingField field="ditherLow" label="Dither from" placeholder="0.5" :disabled="mutationFixed"
+                    hint="The range the factor of the mutation is drawn from per generation, in [0, 2)" />
+                  <SettingField field="ditherHigh" label="Dither to" placeholder="1" :disabled="mutationFixed"
+                    hint="The range the factor of the mutation is drawn from per generation, in [0, 2)" />
+                </div>
+                <div class="row three">
+                  <SettingField field="crossover" label="Crossover" placeholder="0.7" hint="The probability of the crossover, in [0, 1]" />
+                  <SettingField field="evolutionTolerance" label="Population tol." placeholder="0.01"
+                    hint="The population converges when the standard deviation of its costs is within atol + tol × |mean|" />
+                  <SettingField field="evolutionAbsoluteTolerance" label="Population atol" placeholder="0"
+                    hint="The population converges when the standard deviation of its costs is within atol + tol × |mean|" />
+                </div>
+                <label class="check"><input v-model="settings.polish" type="checkbox" name="polish" />Polish the best member with the trust region</label>
+              </template>
+              <p class="advanced-title">{{ evolution ? "Tolerances of the polish" : "Tolerances" }}</p>
+              <div class="row three">
+                <SettingField field="costTolerance" label="Cost tol." :placeholder="formatNumber(defaults.fitTolerance)"
+                  hint="The relative change of the cost a run converges at" />
+                <SettingField field="stepTolerance" label="Step tol." :placeholder="formatNumber(defaults.fitTolerance)"
+                  hint="The relative size of the step a run converges at" />
+                <SettingField field="gradientTolerance" label="Gradient tol." :placeholder="formatNumber(defaults.fitTolerance)"
+                  hint="The scaled gradient a run converges at" />
+              </div>
             </div>
-            <div class="row two">
-              <label class="field" :class="{ invalid: error('mutation') }">
-                <span>Mutation</span>
-                <input v-model="settings.mutation" type="text" inputmode="decimal" placeholder="0.5 to 1, dithered" @input="clearError('mutation')" />
-                <span v-if="error('mutation')" class="field-error">Must be {{ error("mutation") }}.</span>
-              </label>
-              <label class="field" :class="{ invalid: error('crossover') }">
-                <span>Crossover</span>
-                <input v-model="settings.crossover" type="text" inputmode="decimal" placeholder="0.7" @input="clearError('crossover')" />
-                <span v-if="error('crossover')" class="field-error">Must be {{ error("crossover") }}.</span>
-              </label>
-            </div>
-            <label class="check"><input v-model="settings.polish" type="checkbox" />Polish the best member with the trust region</label>
-          </template>
+          </details>
         </fieldset>
 
         <fieldset :disabled="fitting">
           <legend>Simulation</legend>
           <div class="row three">
-            <label class="field" :class="{ invalid: error('relativeTolerance') }">
-              <span>Relative tol.</span>
-              <input v-model="settings.relativeTolerance" type="text" inputmode="decimal" :placeholder="formatNumber(defaults.relativeTolerance)"
-                @input="clearError('relativeTolerance')" />
-              <span v-if="error('relativeTolerance')" class="field-error">Must be {{ error("relativeTolerance") }}.</span>
-            </label>
-            <label class="field" :class="{ invalid: error('absoluteTolerance') }">
-              <span>Absolute tol.</span>
-              <input v-model="settings.absoluteTolerance" type="text" inputmode="decimal"
-                :placeholder="defaults.absoluteTolerance === null ? 'per state' : formatNumber(defaults.absoluteTolerance)"
-                @input="clearError('absoluteTolerance')" />
-              <span v-if="error('absoluteTolerance')" class="field-error">Must be {{ error("absoluteTolerance") }}.</span>
-            </label>
-            <label class="field" :class="{ invalid: error('workers') }">
-              <span>Workers</span>
-              <input v-model="settings.workers" type="number" min="1" step="1" @input="clearError('workers')" />
-              <span v-if="error('workers')" class="field-error">Must be {{ error("workers") }}.</span>
-            </label>
+            <SettingField field="relativeTolerance" label="Relative tol." :placeholder="formatNumber(defaults.relativeTolerance)" />
+            <SettingField field="absoluteTolerance" label="Absolute tol."
+              :placeholder="defaults.absoluteTolerance === null ? 'per state' : formatNumber(defaults.absoluteTolerance)" />
+            <SettingField field="workers" label="Workers" kind="whole" :min="1" />
           </div>
           <p class="field-hint" :class="{ attention: reopens }">
             {{ reopens ? "These settings changed: the problem is opened again before the fit." : "An empty field is the default of the engine, shown in grey." }}
@@ -358,6 +331,57 @@ legend {
 
 .field-hint {
   margin: 0;
+}
+
+.advanced {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.advanced summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.65rem;
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--muted);
+  list-style: none;
+  user-select: none;
+}
+
+.advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced summary:hover {
+  color: var(--text);
+}
+
+.advanced summary .badge {
+  margin-left: auto;
+}
+
+.chevron {
+  transition: transform 0.15s;
+}
+
+.advanced[open] .chevron {
+  transform: rotate(90deg);
+}
+
+.advanced-body {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.25rem 0.75rem 0.8rem;
+}
+
+.advanced-title {
+  margin: 0.35rem 0 -0.1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--faint);
 }
 
 .field-hint.attention {

@@ -53,7 +53,6 @@ export function createStore({ engine, cores = 4 }) {
     errors: {},
     fit: null,
     result: null,
-    resultFigures: [],
   });
 
   /** Opens a problem from its files, closing the one before. */
@@ -84,7 +83,6 @@ export function createStore({ engine, cores = 4 }) {
       };
       state.fit = null;
       state.result = null;
-      state.resultFigures = [];
       return true;
     } catch (error) {
       // a worker which stopped lost the problem it had open: the next fit opens it again
@@ -182,7 +180,6 @@ export function createStore({ engine, cores = 4 }) {
       error: null,
     };
     state.result = null;
-    state.resultFigures = [];
     state.busy = "fitting";
     state.error = null;
     try {

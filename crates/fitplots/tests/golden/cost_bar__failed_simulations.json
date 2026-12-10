@@ -52,14 +52,14 @@
           ]
         },
         {
-          "anchor": "start",
+          "anchor": "end",
           "axis": "y",
           "baseline": "center",
           "id": "share_0",
           "kind": "text",
           "size": 10.0,
           "style": {
-            "color": "#000000",
+            "color": "#ffffff",
             "marker": {
               "edge_width": 1.0,
               "size": 6.0,
@@ -68,18 +68,18 @@
             "opacity": 1.0
           },
           "text": "9.89 (28%)",
-          "x": 10.182694584077357,
+          "x": 9.63143912900263,
           "y": 0.0
         },
         {
-          "anchor": "start",
+          "anchor": "end",
           "axis": "y",
           "baseline": "center",
           "id": "share_1",
           "kind": "text",
           "size": 10.0,
           "style": {
-            "color": "#000000",
+            "color": "#ffffff",
             "marker": {
               "edge_width": 1.0,
               "size": 6.0,
@@ -88,18 +88,18 @@
             "opacity": 1.0
           },
           "text": "14.9 (42%)",
-          "x": 15.158116445615772,
+          "x": 14.606860990541044,
           "y": 1.0
         },
         {
-          "anchor": "start",
+          "anchor": "end",
           "axis": "y",
           "baseline": "center",
           "id": "share_2",
           "kind": "text",
           "size": 10.0,
           "style": {
-            "color": "#000000",
+            "color": "#ffffff",
             "marker": {
               "edge_width": 1.0,
               "size": 6.0,
@@ -108,7 +108,7 @@
             "opacity": 1.0
           },
           "text": "10.3 (29%)",
-          "x": 10.634377104735194,
+          "x": 10.083121649660466,
           "y": 2.0
         },
         {
@@ -140,7 +140,7 @@
         "grid": true,
         "label": "Cost Σ ((y - f(x)) / σ)²",
         "label_visible": true,
-        "max": 17.99468395524694,
+        "max": 15.60394339989859,
         "min": 0.0,
         "reverse": false,
         "scale": "linear",

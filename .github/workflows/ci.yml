@@ -256,6 +256,9 @@ jobs:
           node scripts/assets.mjs --cli "$GITHUB_WORKSPACE/target/release/sbmlsim-core"
           npm test
           npm run build
+          # the built app in headless Chrome: a fit of Boehm, the plots of its report, an expanded
+          # plot, the downloads, the dark theme and a narrow screen
+          npm run check:browser
   testsuite-parity:
     # the whole SBML Test Suite against the baseline (testdata/testsuite_baseline.json), with the
     # repeat checks, in the three modes of the Jacobian and the optimizer: a case which passes or
