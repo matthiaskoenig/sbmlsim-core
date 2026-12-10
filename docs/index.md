@@ -106,15 +106,15 @@ A model passes through three parts, joined by two contracts defined in the crate
   <line x1="446" y1="310" x2="446" y2="322" marker-end="url(#cd-arrow)"/>
 </svg>
 
-**The compiler.** `crates/compiler`, built on `sbml` (the reader of SBML core of every level and version, and its MathML), `ir` (the model representation: the states and parameters in the order of libroadrunner's vectors, the rules in their order of dependency, the events, the analytic Jacobian) and `codegen` (the WebAssembly module). It turns an SBML file into `model.wasm`, with an analytic sparse Jacobian, and its description `model.json`. The compiler does no file system or OS access, so it also builds for `wasm32-unknown-unknown` and runs in a browser. See [Compiling](compiling.md).
+**The compiler** (`crates/compiler`) turns an SBML file into `model.wasm`, with an analytic sparse Jacobian, and its description `model.json`. It needs no file system, so it also runs in a browser. See [Compiling](compiling.md).
 
-**The engine.** `crates/engine`, built into `engine.wasm` (wasm32-wasip1): Rust with CVODE and IDA 7.9 and KLU (`crates/csolvers`). It runs a simulation request on a compiled model: the pre-initialization, changes at times, events, a steady state before the start, and the dense or the KLU linear solver (KLU above 12 states, `KLU_THRESHOLD`). `mathlib.wasm` (`crates/mathlib`) is the one implementation of every math function a model calls, so a result does not depend on the math of a host. See [Simulating](simulating.md).
+**The engine** (`crates/engine`, built into `engine.wasm`) is Rust with CVODE, IDA and KLU. It runs a simulation request on a compiled model: pre-initialization, changes, events, steady states, and the dense or KLU linear solver. `mathlib.wasm` is the one implementation of every math function a model calls, so results do not depend on the host. See [Simulating](simulating.md).
 
-**The hosts.** They link `mathlib.wasm`, a `model.wasm` and `engine.wasm` into one instance, so every call between them stays inside WebAssembly: wasmtime (`crates/host`, the command line `sbmlsim-core` of `crates/cli`) and JavaScript (`js/loader.mjs`, for Node and browsers). On top of the loader, `js/pool.mjs` runs simulations in a pool of Web Workers and `js/panels.mjs` answers the routes of the panel service of sbmlsim inside a page, so an app of interactive panels is a static page. The python wheel and Rust also run the model as native code (see [Python](python.md) and [Rust](rust.md)).
+**The hosts** link `mathlib.wasm`, `model.wasm` and `engine.wasm` into one instance: wasmtime (`crates/host`, the command line `sbmlsim-core`) and JavaScript (`js/loader.mjs`, Node and browsers, with a worker pool and the panel endpoint). The python wheel and Rust also run models as native code. See [Python](python.md), [JavaScript](javascript.md) and [Rust](rust.md).
 
 ## Contracts
 
-The JSON documents passed between the parts and the hosts are versioned contracts, each documented on its page:
+The JSON documents between the parts and the hosts are versioned contracts:
 
 | Contract | What it is | Page |
 | --- | --- | --- |
