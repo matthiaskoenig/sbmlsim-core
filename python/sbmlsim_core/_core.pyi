@@ -808,6 +808,67 @@ class PetabProblem:
         iteration.
         """
 
+    def profile(
+        self,
+        x: Sequence[float] | None = None,
+        *,
+        parameters: Sequence[str] | None = None,
+        settings: Mapping[str, Any] | None = None,
+        optimizer: Mapping[str, Any] | None = None,
+        threads: int | None = None,
+    ) -> dict[str, Any]:
+        """The profile likelihood of estimated parameters around a point.
+
+        Every point fits the other parameters again; a scan ends at the threshold of the
+        confidence level, at the bound or after `max_points`. `settings` is the walk
+        (`alpha`, `degrees_of_freedom`, `initial_step`, `min_step`, `max_step`,
+        `step_factor`, `max_cost_fraction`, `max_points`, `flatness`, `reoptimize`),
+        `optimizer` the settings of the fits of the points. The answer is the input of
+        `fitplots.profiles`.
+        """
+
+    def fisher(
+        self,
+        x: Sequence[float] | None = None,
+        *,
+        level: float = 0.95,
+        jacobian: Literal["auto", "sensitivities", "central_differences"] = "auto",
+        step: float | None = None,
+        rank_tolerance: float | None = None,
+        threads: int | None = None,
+    ) -> dict[str, Any]:
+        """The Fisher information at a point, its errors, correlations and intervals.
+
+        The answer is the input of `fitplots.correlation`.
+        """
+
+    def sensitivity(
+        self,
+        *,
+        method: Literal["sobol", "morris"] = "sobol",
+        samples: int | None = None,
+        levels: int = 4,
+        seed: int = 0,
+        objective: bool = True,
+        observables: Sequence[str] | None = None,
+        conf_level: float = 0.95,
+        resamples: int = 100,
+    ) -> dict[str, Any]:
+        """The global sensitivity of the objective and of observables over the bounds.
+
+        The design is uniform on the scale the fit searches a parameter; Sobol takes
+        `samples` base samples (512), Morris `samples` trajectories (64). The answer is the
+        input of `fitplots.sensitivity` for Sobol.
+        """
+
+    def predict(
+        self, x: Sequence[float] | None = None, *, points: int = 200
+    ) -> list[dict[str, Any]]:
+        """Every experiment simulated on a fine grid of times, the observables read off it.
+
+        The curves are the `curves` of `fitplots.observables`.
+        """
+
 class BatchExecutor:
     """A reusable batch pool. Concurrent calls raise RuntimeError."""
 

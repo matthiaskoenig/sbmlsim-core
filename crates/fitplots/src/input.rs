@@ -462,8 +462,9 @@ pub struct Profile {
 pub struct Correlation {
     /// The ids of the parameters, the rows and the columns.
     pub parameters: Vec<String>,
-    /// The correlation matrix, a list of its rows.
-    #[serde(deserialize_with = "rows")]
+    /// The correlation matrix, a list of its rows; also read as `correlation`, so the Fisher
+    /// information of a PEtab problem is an input as it is.
+    #[serde(alias = "correlation", deserialize_with = "rows")]
     pub matrix: Vec<Vec<f64>>,
     /// The title of the figure, a default one without; an empty one for none.
     #[serde(default)]

@@ -122,6 +122,11 @@ const atX = await problem.evaluate([0.5, 0.4, 3]);
 const simulations = await problem.simulations(); // [{ model, request, result }], the time courses
 // the fit of the command line (`sbmlsim-core petab --fit`): x, objective, status, runs, ...
 const fit = await problem.fit({ starts: 4, signal, onStep: ({ step }) => {} });
+// the analyses at a point, the inputs of createFitPlots: profiles, correlation, sensitivity
+const profiles = await problem.profile(fit.x, { onPoint: (point) => {}, signal });
+const fisher = await problem.fisher(fit.x);
+const sobol = await problem.sensitivity({ samples: 512, onProgress: ({ done, total }) => {} });
+const curves = await problem.predict(fit.x, { points: 200 });
 problem.close();
 ```
 
