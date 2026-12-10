@@ -108,6 +108,57 @@ The extension allocates with mimalloc on every target but macOS, where the wheel
 
 A simulation allocates inside the engine's linear memory and is unaffected. The compiler and Cranelift do allocate: measured on Linux against glibc malloc, `compile_sbml` of a 919-state model takes 21 % less time (124.6 to 98.4 ms), of a PBPK model 17 % less, `load` of the large model 7 % less and an uncached `Runtime()` 5 % less, and peak resident memory falls by 23 %. The cost on macOS (libmalloc) is not measured. Older timings are in [bench/RESULTS.md](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/RESULTS.md).
 
+## Reusing batch workers
+
+Reuse one `Runtime` and load the model once, then reuse `model.instance()` for serial work or `model.batch_executor()` for repeated parallel batches:
+
+```python
+with model.batch_executor(threads=4) as executor:
+    first = executor.simulate_many(first_requests)
+    second = executor.simulate_many(second_requests)
+```
+
+Results stay in request order and have the same values as serial runs. A failed point returns `PointError`; later points and calls remain usable. Malformed request dictionaries raise before any point of the call runs. `model.simulate_many(requests, threads=...)` remains available for one-off batches.
+
+**Pool.** An executor starts no threads until its first nonempty submission. Its pool grows with batch size up to the limit; growth replaces the pool but keeps existing instances. Once sized, workers and instances persist between calls. The default limit is the smaller of the available CPUs and eight, which bounds retained model memory; choose fewer workers for large models. Explicit thread counts accept 1 to 1024.
+
+**Concurrency.** An executor accepts one call at a time. Concurrent calls, reentry, and closing during a call raise `RuntimeError` instead of queuing work. Simulation releases the GIL. Python signals are checked while the pool simulates, so an interrupt stops a batch before its next points start and discards that call's results, leaving the executor usable. `close()` is idempotent, releases instances and workers, and prevents new submissions; the context manager closes on normal exit and on exceptions, and dropping the executor also releases its resources.
+
+**Streaming.** `sbmlsim_core.simulate_stream(executor, request_iterator, batch_size=32)` consumes large inputs in bounded chunks and yields ordered results. It reads at most one chunk ahead and retains only that chunk's requests and results. Malformed input raises at its chunk, possibly after earlier results were yielded. The caller owns and closes the executor, also when iteration ends early.
+
+**Deadline.** `Runtime(max_memory_bytes=None, timeout_ms=30_000)` sets the execution deadline inherited by loaded models, instances and batch executors; `timeout_ms=0` disables it for trusted long runs.
+
+### Prepared requests
+
+For repeated parameter sweeps, prepare the fixed request once and send numeric rows to an executor. The `varying` ids give the order of the values in every row:
+
+```python
+prepared = model.prepare(request, varying=["k", "y"])
+with model.batch_executor(threads=4) as executor:
+    outputs = executor.simulate_prepared(prepared, [[0.2, 1.0], [0.5, 2.0]])
+    more = executor.simulate_prepared(prepared, [[0.8, 3.0]])
+```
+
+- Preparation validates the request and the varying ids once. Each row supplies initial values for those ids; settings, changes, selections and steady states stay fixed.
+- Rows are copied before simulation releases the GIL; NumPy numeric rows are accepted. A malformed numeric row raises `ValueError` before simulation starts; an invalid count, a non-finite value or a failed simulation is a `PointError` in its position.
+- `instance.simulate_prepared(prepared, values)` runs a single point; `prepared.n_values` is the row length. An empty `varying` list repeats a fixed request with empty rows.
+- A prepared request belongs to the loaded model that created it and can be shared among its instances and executors. Executors keep their workers and plans across submissions and share workers with `simulate_many`; close and concurrency behave as above.
+- A varying id overrides an existing `preinit` entry in place, keeping its order and quantity: varying `S` with a template entry for `[S]` replaces the value of that concentration entry.
+- Drop unused plans; the instances release their cached plans at the next prepared operation. The limit of 32 live plans per instance is that of a wasm instance (the Rust and JavaScript hosts); the wheel runs the native engine, whose instances cache the plan of every live request.
+
+One batch can also mix requests, as a fit does: `simulate_plans` takes pairs of a prepared request and the values of its varying targets, so the conditions of one objective evaluation, or its whole finite difference Jacobian, are a single fan-out over the pool:
+
+```python
+first = model.prepare(request, varying=["k"])
+second = model.prepare(other_request, varying=["k"])
+with model.batch_executor(threads=4) as executor:
+    outputs = executor.simulate_plans(
+        [(first, [0.2]), (second, [0.2]), (first, [0.5]), (second, [0.5])]
+    )
+```
+
+Every plan must belong to the loaded model of the executor; a plan of another model, or a pair that is not a plan, raises `ValueError` naming it (`plans[3]`). Because the batch reads plans while the pool simulates earlier ones, points before such a plan may have run, but the batch returns no result. Results keep the order of the plans, with a `PointError` in the position of a failed point. `bench/OPTIMIZATION.md` measures what batching plans is worth to a fit.
+
 ## A stepper
 
 `model.stepper(settings, changes, *, seed=None)` creates an instance which advances from a given state one interval at a time. It is for callers which couple the model to something else and change its state between intervals (operator splitting, e.g. transport of species between many cell-model instances of a tissue).

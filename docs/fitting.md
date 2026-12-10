@@ -2,7 +2,7 @@
 
 A parameter fit of a compiled model is a request of the contract `fit/1`: the parameters to vary, the conditions to simulate, the measured curves, an optimizer and its starts. The engine runs the whole fit and answers with the optimum, the counts of the optimizer and, on request, how well the data determines the optimum. [Fit problems](fitproblem.md) builds these requests from a fit document of sbmlsim, and [PEtab](petab.md) from a PEtab v2 problem.
 
-A fit is a batch problem. One evaluation of the objective is one simulation per condition. The Jacobian of a least squares step is `parameters * conditions` independent simulations at shifted points, and a generation of a differential evolution is one evaluation per member. Each of these is one fan-out over the threads of the engine (the pool of [Reusing Python batch workers](simulating.md#reusing-python-batch-workers)), the residuals of a point are computed on its thread, and a fit in Python holds no GIL while it runs.
+A fit is a batch problem. One evaluation of the objective is one simulation per condition. The Jacobian of a least squares step is `parameters * conditions` independent simulations at shifted points, and a generation of a differential evolution is one evaluation per member. Each of these is one fan-out over the threads of the engine (the pool of [Reusing batch workers](python.md#reusing-batch-workers)), the residuals of a point are computed on its thread, and a fit in Python holds no GIL while it runs.
 
 ## The command line
 

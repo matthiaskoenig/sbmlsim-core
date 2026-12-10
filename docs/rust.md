@@ -133,6 +133,18 @@ This is `crates/batch/examples/a_scan.rs`, also built by `cargo clippy --all-tar
 
 A point which fails or panics fails alone: `Outcome` is a result per point, so no point ends the batch. The [Python](python.md) `simulate_many` and `batch_executor` run on this pool.
 
+### Prepared requests
+
+The native core exposes `Engine::prepare(&request, &varying)` and `Engine::simulate_prepared(&plan, &values)`; its plans belong to the engine that prepared them. The wasmtime host also supports plans shared by the instances of one `LoadedModel`:
+
+```rust,ignore
+let plan = model.prepare(&request, &["k".into(), "y".into()])?;
+let mut instance = model.instantiate()?;
+let result = instance.simulate_prepared(&plan, &[0.5, 2.0])?;
+```
+
+Preparation resolves output columns, times, changes and varying targets once. Every run starts from fresh initial values and reuses solver and scratch storage; results own their values. The host sends the request once per instance and only the numeric values afterwards. Host plans allow up to 32 live plans per instance; drop unused plans to reclaim guest handles at the next prepared operation. Engines without the optional prepared exports still run ordinary simulations and return `Unsupported` for preparation.
+
 ## The pieces
 
 | crate | what it is |
