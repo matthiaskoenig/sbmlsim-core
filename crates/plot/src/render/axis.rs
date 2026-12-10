@@ -975,7 +975,7 @@ fn floor_div(value: f64, n: i32) -> f64 {
 }
 
 /// The offset of the ticks of a linear axis and the power of ten of its last digit, matplotlib's
-/// `ScalarFormatter._compute_offset` (since 0.80.0): of ticks of one sign whose span is so
+/// `ScalarFormatter._compute_offset` (since 0.81.0): of ticks of one sign whose span is so
 /// short against their values that an offset saves `OFFSET_THRESHOLD` digits of every label,
 /// the leading digits they share, e.g. `1` of 1 to 1.00000002, whose labels are the ticks above
 /// it; none else.
@@ -1031,7 +1031,7 @@ fn offset_label(offset: f64, oom: i32) -> String {
 ///   others plain.
 /// - With `multiplier`, the ticks of a linear axis whose span is short against their values
 ///   are written above their offset (`tick_offset`), the offset at the end of the axis with
-///   the multiplier of what remains, `×10^{−8} + 1` (since 0.80.0), as matplotlib's
+///   the multiplier of what remains, `×10^{−8} + 1` (since 0.81.0), as matplotlib's
 ///   `ScalarFormatter`, instead of labels of every digit (`1.00000002×10^{0}`).
 ///
 /// The labels grow digit by digit until neighbours differ.

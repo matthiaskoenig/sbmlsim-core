@@ -558,7 +558,7 @@ fn exact_ends_of_an_axis() {
 #[test]
 fn axis_title_clears_the_inter_width_of_the_tick_labels() {
     // tick labels like -0.00012, which Charton's estimate measures short (labels like
-    // 123456.8 have an offset since 0.80.0, the ticks above it are short)
+    // 123456.8 have an offset since 0.81.0, the ticks above it are short)
     let json = figure(
         LINEAR,
         r#"{"label": "amount", "unit": "mmol"}"#,
