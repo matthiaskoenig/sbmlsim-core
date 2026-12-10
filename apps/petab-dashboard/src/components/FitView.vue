@@ -253,7 +253,7 @@ const startRows = computed(() => {
               <tr v-for="row in startRows" :key="row.start" :class="{ best: row.best }">
                 <td>{{ row.start + 1 }}<span v-if="row.start === 0" class="faint"> nominal</span></td>
                 <td class="num">{{ row.iteration }}</td>
-                <td class="num mono">{{ objectiveText(row.objective) }}</td>
+                <td class="num">{{ objectiveText(row.objective) }}</td>
                 <td>
                   <span v-if="row.status" class="badge" :class="CONVERGED.has(row.status) ? 'ok' : row.status === 'Failed' ? 'danger' : 'warn'"
                     :title="row.error ?? undefined">{{ row.status }}</span>

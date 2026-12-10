@@ -229,7 +229,7 @@ function download() {
               <tr v-for="(run, rank) in runs" :key="run.index" :class="{ best: run.index === result.best.index }">
                 <td class="num faint">{{ rank + 1 }}</td>
                 <td class="num">{{ run.index + 1 }}</td>
-                <td class="num mono">{{ objectiveText(run.objective) }}</td>
+                <td class="num">{{ objectiveText(run.objective) }}</td>
                 <td class="num">{{ run.iterations }}</td>
                 <td class="num">{{ run.simulations.toLocaleString("en") }}</td>
                 <td>

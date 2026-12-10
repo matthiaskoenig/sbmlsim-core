@@ -725,12 +725,12 @@ best.runs;      // every fit, in the order of the starts; `best` is the one of t
 | option | what it is |
 | --- | --- |
 | `starts` | start points, or their number: the nominal values plus points drawn uniformly with `seed` (`log10` for positive bounds); default the nominal values |
-| `algorithm` | `"trustRegion"` (default), `"levenbergMarquardt"` or `{ differentialEvolution: { seed, population, f, cr, polish } }` ([optimizers](fitting.md#the-optimizer)) |
+| `algorithm` | `"trustRegion"` (default), `"levenbergMarquardt"` or `{ differentialEvolution: { seed, population, f, cr, polish } }` ([optimizers](fitting.md#the-optimizer)); start `k` evolves the population of run `k` of the seed |
 | `maxIterations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | stopping rules; `maxIterations` 100, tolerances default to the integrator's relative tolerance, at least `1e-8` ([the fit](petab.md#the-fit)) |
 | `maxSeconds`, `signal` | stop at the next step with the best point (`status` `UserRequested`) |
 | `onStep` | called after every step with `start`, `step`, `simulations`, `seconds` |
 
-The answer carries `x`, `objective`, `cost` (objective plus the `offset` of [the fit](petab.md#the-fit)), `iterations`, `evaluations`, `jacobians`, `status` ([the answer](fitting.md#the-answer)), `simulations`, `start`, `seconds` and `runs`. The page yields between steps, so it stays responsive. The jacobian is forward differences.
+The answer carries `x`, `objective`, `cost` (objective plus the `offset` of [the fit](petab.md#the-fit)), `iterations`, `evaluations`, `jacobians`, `status` ([the answer](fitting.md#the-answer)), `simulations`, `start`, `seconds` and `runs`. The page yields between steps, so it stays responsive. On a pool, the simulations of all starts together stay within its `maxQueuedJobs`. The jacobian is forward differences.
 
 ### The analyses of a problem
 

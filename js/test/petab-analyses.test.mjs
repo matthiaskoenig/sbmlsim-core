@@ -282,3 +282,24 @@ test("the analyses of Boehm et al. 2014 on a pool", async (t) => {
     pool.close();
   }
 });
+
+test("the analyses of Boehm et al. 2014 stay within the queue of a small pool", async () => {
+  const runtime = await loaderRuntime();
+  const pool = await createPool({ ...runtime.modules, workers: 2, maxQueuedJobs: 16, createWorker: nodeWorker });
+  const problem = await openPetab({ compiler: await compiler(), pool, files: filesOf(BOEHM) });
+  try {
+    // a batch of the design is hundreds of simulations, the walk of the profiles asks for the
+    // points of every scan at once, and a prediction for every experiment: all of them wait
+    // for the queue instead of overflowing it
+    const sobol = await problem.sensitivity({ samples: 64, observables: ["pSTAT5A_rel"] });
+    assert.equal(sobol.evaluations, 64 * (problem.parameters.length + 2));
+    assert.equal(sobol.failed, 0);
+    const { x } = await problem.fit();
+    const profiles = await problem.profile(x, { parameters: problem.parameters.slice(0, 2), maxPoints: 6 });
+    assert.equal(profiles.profiles.length, 2);
+    assert.equal((await problem.predict(x)).length, 3);
+  } finally {
+    problem.close();
+    pool.close();
+  }
+});

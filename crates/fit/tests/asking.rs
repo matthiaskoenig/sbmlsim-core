@@ -418,3 +418,40 @@ fn a_start_which_does_not_integrate_is_a_point_the_fit_does_not_take() {
     assert_same(&batch, &fit);
     assert!((fit.values[0] - K).abs() < 1e-6, "{:?}", fit.values);
 }
+
+/// The runs of a fit driven to its end.
+fn runs_of(mut asking: Asking) -> Vec<Fit> {
+    loop {
+        match asking.ask().unwrap() {
+            Ask::Simulate(simulations) => asking.tell(simulate(&simulations)).unwrap(),
+            Ask::Done(_) => return asking.runs().to_vec(),
+            _ => unreachable!("the fit has no observable of the host"),
+        }
+    }
+}
+
+#[test]
+fn a_fit_numbered_from_a_run_evolves_the_population_of_that_run() {
+    let settings = Settings {
+        algorithm: Algorithm::DifferentialEvolution(Evolution {
+            seed: 7,
+            population: Some(8),
+            ..Evolution::default()
+        }),
+        max_iterations: 3,
+        ..Settings::default()
+    };
+    let start = vec![1.0, 2.0];
+    let open = || Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
+    // one fit of two runs from the same start, and each run as a fit of its own
+    let both = runs_of(Asking::open(
+        open(),
+        settings.clone(),
+        vec![start.clone(); 2],
+    ));
+    let first = runs_of(Asking::open(open(), settings.clone(), vec![start.clone()]));
+    let second = runs_of(Asking::open(open(), settings, vec![start]).numbered_from(1));
+    assert_same(&both[0], &first[0]);
+    assert_same(&both[1], &second[0]);
+    assert_ne!(bits(&both[0].trace), bits(&both[1].trace));
+}
