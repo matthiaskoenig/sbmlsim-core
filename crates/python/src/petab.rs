@@ -349,7 +349,9 @@ impl PetabProblemPy {
     /// (the finite differences today), `"sensitivities"`, the forward sensitivities of every
     /// experiment, accurate to the tolerances of the integrator (a problem whose experiments
     /// do not carry them refuses its jacobian, `FitProblem.refused_jacobian`), or
-    /// `"difference_quotient"`, the forward differences over a relative step of `1e-3`.
+    /// `"difference_quotient"`, the forward differences over a relative step of `1e-3`, or
+    /// `"central_differences"`, the central differences over the same step, twice the
+    /// simulations of the forward ones for derivatives exact to the square of the step.
     #[pyo3(signature = (*, threads=None, jacobian="auto"))]
     fn fit_problem(
         &self,
@@ -361,10 +363,11 @@ impl PetabProblemPy {
             "auto" => sbmlsim_fit::JacobianChoice::Auto,
             "sensitivities" => sbmlsim_fit::JacobianChoice::Sensitivities,
             "difference_quotient" => sbmlsim_fit::JacobianChoice::DifferenceQuotient,
+            "central_differences" => sbmlsim_fit::JacobianChoice::CentralDifferences,
             other => {
                 return Err(PyValueError::new_err(format!(
-                    "jacobian: {other:?} is none of \"auto\", \"sensitivities\" and \
-                     \"difference_quotient\""
+                    "jacobian: {other:?} is none of \"auto\", \"sensitivities\", \
+                     \"difference_quotient\" and \"central_differences\""
                 )));
             }
         };

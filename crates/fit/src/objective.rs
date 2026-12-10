@@ -20,8 +20,9 @@ pub trait Objective {
     /// The residuals of points of the search space, in their order.
     fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, Self::Error>;
 
-    /// Whether the jacobian of a point is the one of the engine ([`Objective::jacobian`]), else
-    /// the optimizer takes the forward differences of the residuals.
+    /// Whether the jacobian of a point is the one of the engine ([`Objective::jacobian`]): its
+    /// sensitivities or its central differences; else the optimizer takes the forward
+    /// differences of the residuals.
     fn sensitive(&self) -> bool;
 
     /// The jacobian of the engine at a point, row major, for an objective which is
@@ -49,7 +50,7 @@ impl Objective for ProblemObjective<'_> {
     }
 
     fn sensitive(&self) -> bool {
-        self.problem.jacobian_of() == JacobianChoice::Sensitivities
+        self.problem.jacobian_of() != JacobianChoice::DifferenceQuotient
     }
 
     fn jacobian(&mut self, x: &[f64]) -> Result<Vec<f64>, FitError> {

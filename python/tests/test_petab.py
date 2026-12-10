@@ -2,6 +2,7 @@
 
 import math
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from sbmlsim_core import Runtime, UnsupportedError, petab
@@ -186,6 +187,38 @@ def test_the_sensitivities_of_a_fit_problem_are_the_derivatives(
     before = fit_problem.simulations
     fit_problem.evaluate([z], jacobian=True)
     assert fit_problem.simulations - before == problem.n_simulations
+
+
+def test_the_central_differences_of_a_fit_problem_are_the_derivatives() -> None:
+    problem = petab.Problem.from_files(
+        files(), "problem.yaml", relative_tolerance=1e-10, absolute_tolerance=1e-12
+    )
+    z = math.log10(0.5)
+    # the residual (y - m) / sigma of exp(-k t), k = 10^z: d/dz = -t k ln(10) y / sigma
+    expected = [-t * 0.5 * math.log(10.0) * math.exp(-0.5 * t) / 0.1 for t in TIMES]
+
+    def apart(
+        jacobian_of: Literal["difference_quotient", "central_differences"],
+    ) -> float:
+        fit_problem = problem.fit_problem(threads=2, jacobian=jacobian_of)
+        assert fit_problem.jacobian_of == jacobian_of
+        jacobian = fit_problem.evaluate([z], jacobian=True)["jacobian"]
+        assert jacobian is not None
+        column = [float(v) for v in jacobian[: len(TIMES), 0]]
+        return max(
+            abs(derivative - value) / abs(value)
+            for derivative, value in zip(column, expected, strict=True)
+        )
+
+    central = apart("central_differences")
+    forward = apart("difference_quotient")
+    assert central < 1e-5
+    assert central < forward / 100.0
+    # one batch of the point and two points of the one parameter per experiment
+    fit_problem = problem.fit_problem(threads=2, jacobian="central_differences")
+    before = fit_problem.simulations
+    fit_problem.evaluate([z], jacobian=True)
+    assert fit_problem.simulations - before == 3 * problem.n_simulations
 
 
 def test_a_fit_problem_evaluates_without_a_jacobian() -> None:

@@ -12,7 +12,8 @@ mod fixture;
 use fixture::{K, model, pair};
 use sbmlsim_abi::{EngineError, SimulationResult};
 use sbmlsim_fit::{
-    Algorithm, Ask, Asking, Evolution, Fit, Opening, Problem, Scale, Settings, Simulation,
+    Algorithm, Ask, Asking, Evolution, Fit, JacobianChoice, Opening, Problem, Scale, Settings,
+    Simulation,
 };
 
 /// Simulates what a fit asks for on the native engine.
@@ -118,6 +119,22 @@ fn the_tolerances_of_a_run_are_the_ones_of_the_batch() {
     };
     let (fit, _) = asked(&settings);
     assert_same(&batch(&settings), &fit);
+}
+
+#[test]
+fn a_fit_whose_simulations_a_host_runs_refuses_the_central_differences() {
+    let mut definition = pair(1.0, 2.0, Scale::Log10);
+    definition.jacobian = JacobianChoice::CentralDifferences;
+    let opening = Opening::new(definition, &["model".to_string()]).unwrap();
+    let tables: Vec<SimulationResult> = simulate(&opening.simulations())
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    let refused = opening.resolve(&tables).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("central differences"),
+        "the refusal is {refused}"
+    );
 }
 
 #[test]

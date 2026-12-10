@@ -99,7 +99,8 @@ impl FitProblem {
 
     /// Where the jacobian of the problem comes from: `"sensitivities"`, one simulation per
     /// condition with the forward sensitivities of the parameters, `"difference_quotient"`,
-    /// `(parameters + 1)` simulations per condition, or `"refused"` for a problem which has no
+    /// `(parameters + 1)` simulations per condition, `"central_differences"`,
+    /// `(2 * parameters + 1)` simulations per condition, or `"refused"` for a problem which has no
     /// jacobian of the engine (`refused_jacobian`), whose `jacobian` raises and whose optimizer
     /// takes the difference quotients of its residuals (`optimizer_jacobian`).
     #[getter]
@@ -109,6 +110,7 @@ impl FitProblem {
         }
         match self.problem.jacobian_of() {
             sbmlsim_fit::JacobianChoice::DifferenceQuotient => "difference_quotient",
+            sbmlsim_fit::JacobianChoice::CentralDifferences => "central_differences",
             _ => "sensitivities",
         }
     }
@@ -164,8 +166,8 @@ impl FitProblem {
     ///
     /// The whole jacobian is one batch of the engine, which fans out over its threads at
     /// once: the forward sensitivities of every condition in one simulation per condition,
-    /// or, where a condition does not carry them, `(parameters + 1) * conditions`
-    /// simulations of a finite difference (`jacobian_of`).
+    /// or `(parameters + 1) * conditions` simulations of the forward differences
+    /// (`(2 * parameters + 1) * conditions` of the central ones, `jacobian_of`).
     fn jacobian<'py>(&self, py: Python<'py>, x: Vec<f64>) -> PyResult<Bound<'py, PyArray2<f64>>> {
         let x = self.point(x)?;
         let values = py.detach(|| self.problem.jacobian(&x)).map_err(fit_error)?;

@@ -58,7 +58,7 @@ k = 0.300000 [0.283746, 0.316945], y = 1.000000 [0.966070, 1.032069] after 8 eva
 | `optimizer` | which optimizer runs and for how long, below |
 | `starts` | the starts to run, each a value per parameter on the linear scale; the `start` of every parameter when it is empty. Every start is run, next to the others on the threads of the batch, and the best of them is the answer |
 | `threads` | the threads of the batch of an evaluation; the CPUs of the machine when it is absent, and what a caller gives takes precedence |
-| `jacobian` | where the jacobian of a step comes from: `"auto"` (the default, below), `"sensitivities"` or `"difference_quotient"` |
+| `jacobian` | where the jacobian of a step comes from: `"auto"` (the default, below), `"sensitivities"`, `"difference_quotient"` or `"central_differences"` |
 | `priors` | a prior per parameter, below; empty or absent for a fit which has none |
 | `prior_correlation` | the correlation of a group of priors, below; nothing of it when it is absent |
 | `identifiability` | how well the data determines the optimum, below; nothing of it when it is absent |
@@ -468,6 +468,15 @@ parameter, and the engine has two ways of giving it:
   `1e-3` of the parameter (`DIFF_STEP`, the `diff_step` of sbmlsim), so it carries about 1e-3
   of itself in error, and every condition of a fit can be differenced, whatever its request
   holds.
+- **The central differences** (`"central_differences"`, since 0.77.0) are two simulations per
+  parameter besides the one of the residuals: `2k + 1` simulations of every condition, in one
+  batch as well. A column is the central difference over the same relative step, or, where a
+  point of it would cross a bound of the parameter, the one-sided difference of second order
+  on the other side (the `3-point` of scipy), so it carries about 1e-6 of itself in error
+  instead of 1e-3, whatever the conditions hold. It is the jacobian of a model whose
+  sensitivities the engine refuses (its events, a discontinuity of its math) for an optimizer
+  which needs accurate derivatives close to its optimum, where a forward difference is mostly
+  its own error. A fit whose simulations a host runs refuses it.
 - **The forward sensitivities** (`"sensitivities"`) are one simulation per condition, which
   integrates `dy/dp` along with `y` ([forward
   sensitivities](simulating.md#forward-sensitivities)) and gives the derivative of a residual

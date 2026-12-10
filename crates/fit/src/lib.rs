@@ -92,7 +92,7 @@ pub use problem::{
     Condition, ConditionValues, Correlation, Curve, DEFAULT_MODEL, DIFF_STEP, Definition, Derived,
     Dimension, FAILED_RESIDUAL, FitError, Form, JacobianChoice, LIKELIHOOD_OFFSET, LN_2,
     LN_2PI_HALF, Likelihood, Linearized, NoiseKind, Observe, Opening, Parameter, Pinned, Prior,
-    PriorKind, Problem, Scale, Simulation, Term, with_values,
+    PriorKind, Problem, Scale, Simulation, Stencil, Term, with_values,
 };
 pub use reduction::{
     FormulaArgument, FormulaReduction, HostReduction, Interpolation, MIN_PADDED_LENGTH, PK_STEP,

@@ -6,7 +6,7 @@
 //! of `y` against the model at `k = 0.3` and `y = 1`.
 
 use sbmlsim_abi::Change;
-use sbmlsim_fit::{Definition, JacobianChoice, Problem, Scale, Settings};
+use sbmlsim_fit::{Definition, JacobianChoice, Problem, Scale, Settings, Stencil};
 
 #[path = "support/fixture.rs"]
 mod fixture;
@@ -210,11 +210,102 @@ fn a_problem_which_holds_a_parameter_takes_the_sensitivities_of_the_others() {
     assert!(apart < 1e-6, "the jacobian of the held fit is {apart} off");
 }
 
+/// The definition of the pair which asks for a jacobian of the finite differences.
+fn differenced(scale: Scale, jacobian: JacobianChoice) -> Definition {
+    let mut definition = pair(0.5, 2.0, scale);
+    definition.jacobian = jacobian;
+    definition
+}
+
+#[test]
+fn the_central_differences_are_the_jacobian_of_the_residuals_to_the_square_of_their_step() {
+    for scale in [Scale::Lin, Scale::Log10] {
+        let forward = Problem::new(
+            differenced(scale, JacobianChoice::DifferenceQuotient),
+            model(),
+            2,
+        )
+        .unwrap();
+        let problem = Problem::new(
+            differenced(scale, JacobianChoice::CentralDifferences),
+            model(),
+            2,
+        )
+        .unwrap();
+        let x = problem.start();
+
+        let before = problem.simulations();
+        let jacobian = problem.jacobian(&x).unwrap();
+
+        assert_eq!(problem.jacobian_of(), JacobianChoice::CentralDifferences);
+        assert_eq!(
+            problem.simulations() - before,
+            5,
+            "the central differences of two parameters of one condition are not five \
+             simulations"
+        );
+        let exact = central(&problem, &x);
+        let apart_central = apart(&jacobian, &exact);
+        let apart_forward = apart(&forward.jacobian(&x).unwrap(), &exact);
+        // the error of a central difference is `h^2 / 6` of the third derivative: about 2e-5
+        // of the column of `k` of the decay `y e^(-k t)` until t = 10, against 5e-3 of a
+        // forward difference
+        assert!(
+            apart_central < 1e-4,
+            "the central differences on the {scale:?} scale are {apart_central} off"
+        );
+        assert!(
+            apart_central < apart_forward / 100.0,
+            "the central differences on the {scale:?} scale are {apart_central} off and the \
+             forward ones {apart_forward}"
+        );
+    }
+}
+
+#[test]
+fn the_central_differences_at_a_bound_stay_inside_it() {
+    // `y` starts at its upper bound and `k` at its lower one: the points of a central
+    // difference would cross them, so both columns take the one-sided difference of second
+    // order away from their bound, which is as exact
+    let mut definition = differenced(Scale::Lin, JacobianChoice::CentralDifferences);
+    definition.parameters[0].start = definition.parameters[0].lower;
+    definition.parameters[1].start = definition.parameters[1].upper;
+    let problem = Problem::new(definition, model(), 2).unwrap();
+    let x = problem.start();
+
+    assert!(matches!(problem.stencil(0, &x), Stencil::OneSided(h) if h > 0.0));
+    assert!(matches!(problem.stencil(1, &x), Stencil::OneSided(h) if h < 0.0));
+    let inside = vec![0.5, 2.0];
+    assert!(matches!(problem.stencil(0, &inside), Stencil::Central(_)));
+    let apart = apart(&problem.jacobian(&x).unwrap(), &central(&problem, &x));
+    assert!(apart < 1e-4, "the one-sided differences are {apart} off");
+}
+
+#[test]
+fn a_fit_of_the_central_differences_finds_the_optimum() {
+    let problem = Problem::new(
+        differenced(Scale::Log10, JacobianChoice::CentralDifferences),
+        model(),
+        2,
+    )
+    .unwrap();
+    let fit = problem.optimize(&Settings::default()).unwrap();
+    assert!(fit.cost < 1e-12, "the fit ends at a cost of {}", fit.cost);
+}
+
 #[test]
 fn a_linearization_is_the_residuals_and_the_jacobian_of_one_batch() {
-    let mut differences = pair(0.5, 2.0, Scale::Log10);
-    differences.jacobian = JacobianChoice::DifferenceQuotient;
-    for (definition, simulations) in [(sensitive(Scale::Log10), 1), (differences, 3)] {
+    for (definition, simulations) in [
+        (sensitive(Scale::Log10), 1),
+        (
+            differenced(Scale::Log10, JacobianChoice::DifferenceQuotient),
+            3,
+        ),
+        (
+            differenced(Scale::Log10, JacobianChoice::CentralDifferences),
+            5,
+        ),
+    ] {
         let problem = Problem::new(definition, model(), 2).unwrap();
         let x = problem.start();
         let residuals = problem.residuals(&x).unwrap();

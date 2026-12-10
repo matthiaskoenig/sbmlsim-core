@@ -60,7 +60,9 @@ pub struct FitRequest {
     /// Where the jacobian of a step of the optimizer comes from: `"auto"` what is fastest
     /// for the model, which is the finite differences of the residuals today,
     /// `"sensitivities"` the forward sensitivities of the conditions, where a condition which
-    /// does not carry them is refused, `"difference_quotient"` the differences.
+    /// does not carry them is refused, `"difference_quotient"` the forward differences,
+    /// `"central_differences"` the central ones (refused for a fit whose simulations a host
+    /// runs).
     /// `"auto"` when it is absent.
     #[serde(default, skip_serializing_if = "is_auto")]
     pub jacobian: JacobianChoice,

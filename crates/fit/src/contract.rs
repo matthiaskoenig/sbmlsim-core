@@ -45,8 +45,8 @@ pub struct FitAnswer {
     /// The simulations every run of the fit ran together, and the ones of the profiles of its
     /// identifiability: what the fit cost the engine.
     pub simulations: u64,
-    /// Where the jacobian of a step came from: `"sensitivities"` or `"difference_quotient"`,
-    /// which `"auto"` of the request resolves to.
+    /// Where the jacobian of a step came from: `"sensitivities"`, `"difference_quotient"` or
+    /// `"central_differences"`, which `"auto"` of the request resolves to.
     pub jacobian: JacobianChoice,
     /// The time every run of the fit took together, without the identifiability of its
     /// optimum, which every profile of [`FitAnswer::profiles`] carries its own share of.
@@ -97,8 +97,9 @@ pub struct RunAnswer {
     pub evaluations: u64,
     /// The jacobians it took.
     pub jacobians: u64,
-    /// Where they came from: `"sensitivities"` or `"difference_quotient"`, which `"auto"` of
-    /// the request resolves to, the same for every run of a fit.
+    /// Where they came from: `"sensitivities"`, `"difference_quotient"` or
+    /// `"central_differences"`, which `"auto"` of the request resolves to, the same for every
+    /// run of a fit.
     pub jacobian: JacobianChoice,
     /// The time it took.
     pub seconds: f64,

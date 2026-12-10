@@ -41,7 +41,7 @@ print(dict(zip(problem.parameters, answer["x"])), answer["objective"])
 | `evaluate(x=None, *, simulation_table=True)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated` and `sigma` (per measurement), `simulation_table` and `failures` |
 | `llh(x=None)` | the log-likelihood alone |
 | `fit(settings=None, threads=None)` | a fit from the nominal values with an optimizer of the engine; `settings` is the `optimizer` of [`fit/1`](fitting.md#the-optimizer); gives `x`, the `objective` of PEtab, the `status` and the counts of the optimizer |
-| `fit_problem(threads=None, jacobian="auto")`, `cost_offset` | the [`FitProblem`](fitting.md#python) of an optimizer of python, whose cost is the objective plus `cost_offset`; `jacobian` is `"auto"`, `"sensitivities"` or `"difference_quotient"` (since 0.77.0, see [the jacobian of a step](fitting.md#the-jacobian-of-a-step)) |
+| `fit_problem(threads=None, jacobian="auto")`, `cost_offset` | the [`FitProblem`](fitting.md#python) of an optimizer of python, whose cost is the objective plus `cost_offset`; `jacobian` is `"auto"`, `"sensitivities"`, `"difference_quotient"` or `"central_differences"` (since 0.77.0, see [the jacobian of a step](fitting.md#the-jacobian-of-a-step)) |
 
 By default, `evaluate()` includes the simulation table as TSV. When using the numerical arrays directly, pass `simulation_table=False` to skip formatting and omit the `simulation_table` entry. Each evaluation returns its own `simulated` and `sigma` arrays. Their rows align with `problem.simulation_metadata`, whose column tuples are shared across evaluations. Editing the returned dictionary leaves the cached columns intact.
 

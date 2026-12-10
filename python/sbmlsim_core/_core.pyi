@@ -605,7 +605,7 @@ class FitProblem:
 
     @property
     def jacobian_of(self) -> str:
-        """Where the jacobian comes from: `sensitivities`, `difference_quotient` or `refused`.
+        """Where the jacobian comes from: `sensitivities`, `difference_quotient`, `central_differences` or `refused`.
 
         `refused` is a problem without a jacobian of the engine (`refused_jacobian`).
         """
@@ -735,12 +735,16 @@ class PetabProblem:
         self,
         *,
         threads: int | None = None,
-        jacobian: Literal["auto", "sensitivities", "difference_quotient"] = "auto",
+        jacobian: Literal[
+            "auto", "sensitivities", "difference_quotient", "central_differences"
+        ] = "auto",
     ) -> FitProblem:
         """The problem of the fit of the engine, for an optimizer of python.
 
         `jacobian` is where its jacobian comes from (since 0.77.0): `auto`, what is fastest,
-        `sensitivities`, the forward sensitivities, or `difference_quotient`.
+        `sensitivities`, the forward sensitivities, `difference_quotient`, the forward
+        differences, or `central_differences`, the central differences, for a model whose
+        experiments carry no sensitivities (events, discontinuities).
         """
 
     def fit(
