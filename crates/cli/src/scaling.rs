@@ -269,7 +269,7 @@ fn request(
             jacobian: JacobianChoice::Analytic,
             ..IntegratorSettings::default()
         },
-        seed: sbmlsim_abi::DEFAULT_SEED,
+        seed: None,
     }
 }
 

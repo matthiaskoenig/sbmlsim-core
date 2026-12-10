@@ -98,7 +98,7 @@ fn simulate(
             .chain(states.iter().cloned())
             .collect(),
         settings,
-        seed: 1,
+        seed: Some(1),
     };
     let mut instance = runtime()
         .instantiate(&compiled.wasm, &compiled.description)
@@ -703,7 +703,7 @@ fn simulate_states(model: &EventModel, times: &[f64]) -> Vec<Vec<f64>> {
             absolute_tolerance: Tolerance::Scalar(1e-12),
             ..IntegratorSettings::default()
         },
-        seed: 1,
+        seed: Some(1),
     };
     let result = sbmlsim_engine::simulate(model, &model.description(), &req).unwrap();
     result
@@ -886,7 +886,7 @@ fn simulate_selections(
         before_events: false,
         selections: selections.to_vec(),
         settings: settings(),
-        seed: 1,
+        seed: Some(1),
     };
     let mut instance = runtime()
         .instantiate(&compiled.wasm, &compiled.description)

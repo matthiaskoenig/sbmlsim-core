@@ -255,7 +255,7 @@ fn compiled_module_matches_closed_form() {
         before_events: false,
         selections: vec!["X__exchange".into(), "C".into(), "[X]".into()],
         settings: settings(),
-        seed: 1,
+        seed: Some(1),
     };
     let runtime = Runtime::embedded().unwrap();
     let mut instance = runtime

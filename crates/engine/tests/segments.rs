@@ -29,7 +29,7 @@ fn request(start: f64, end: f64, output: Output) -> SimulationRequest {
             absolute_tolerance: Tolerance::Scalar(1e-12),
             ..IntegratorSettings::default()
         },
-        seed: 0,
+        seed: Some(0),
     }
 }
 

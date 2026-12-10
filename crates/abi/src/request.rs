@@ -56,10 +56,17 @@ pub struct SimulationRequest {
     pub selections: Vec<String>,
     /// The settings of the integrator.
     pub settings: IntegratorSettings,
-    /// The seed of the random generator which orders simultaneous events; 1 when it is absent
-    /// ([`DEFAULT_SEED`]).
-    #[serde(default = "default_seed")]
-    pub seed: u64,
+    /// The seed of the request: the draws of distrib of the model come from it (see
+    /// [`ModelDescription::draws`](crate::ModelDescription::draws) and [`crate::draws`]), and
+    /// the random generator which orders simultaneous events starts from it. A model with
+    /// draws needs one: its request without a seed is refused. Absent for a model without
+    /// draws, the events are ordered with [`DEFAULT_SEED`]. `0` is a seed as any other.
+    ///
+    /// A request which runs many simulations (the points of a scan or a batch, the conditions
+    /// of a fit) gives the simulation `i` the seed `draws::child_seed(seed, i)`, the seed
+    /// itself for the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
     /// The ids whose forward sensitivities the run computes, in the order of the parameters of
     /// [`Sensitivities`]; none of them when it is empty, which is the default.
     ///
@@ -166,13 +173,8 @@ impl RootGuardState {
     }
 }
 
-/// The seed of a request without one.
+/// The seed of the order of the events of a request without one.
 pub const DEFAULT_SEED: u64 = 1;
-
-/// [`DEFAULT_SEED`], for serde.
-fn default_seed() -> u64 {
-    DEFAULT_SEED
-}
 
 /// The times of the output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

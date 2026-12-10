@@ -33,7 +33,7 @@ fn request(start: f64, end: f64, steps: u32, selections: &[&str]) -> SimulationR
         steady_state: None,
         steady_state_after: None,
         before_events: false,
-        seed: 1,
+        seed: Some(1),
         selections: selections.iter().map(|s| s.to_string()).collect(),
         settings: IntegratorSettings::default(),
     }

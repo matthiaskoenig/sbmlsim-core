@@ -676,7 +676,7 @@ mod tests {
                 relative_tolerance: 1e-10,
                 ..abi::IntegratorSettings::default()
             },
-            seed: 0,
+            seed: Some(0),
             sensitivities: vec![],
             local_errors: false,
             root_guard: None,

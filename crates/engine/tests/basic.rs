@@ -34,7 +34,7 @@ fn request(start: f64, end: f64, output: Output, selections: &[&str]) -> Simulat
             stiff: false,
             ..IntegratorSettings::default()
         },
-        seed: 0,
+        seed: Some(0),
     }
 }
 

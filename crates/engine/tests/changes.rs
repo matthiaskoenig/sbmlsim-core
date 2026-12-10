@@ -31,7 +31,7 @@ fn request(start: f64, end: f64, output: Output) -> SimulationRequest {
             absolute_tolerance: Tolerance::Scalar(1e-12),
             ..IntegratorSettings::default()
         },
-        seed: 0,
+        seed: Some(0),
     }
 }
 
@@ -621,7 +621,7 @@ fn requests_on_one_instance_are_independent() {
         preinit: vec![("b".to_string(), 0.25)],
         ..SteadyState::default()
     });
-    b.seed = 7;
+    b.seed = Some(7);
     b.settings.stiff = false;
 
     let fresh = |req: &SimulationRequest| {

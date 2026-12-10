@@ -265,7 +265,7 @@ fn edge_values_keep_their_bits() {
             before_events: false,
             selections: Vec::new(),
             settings: sbmlsim_abi::IntegratorSettings::default(),
-            seed: 0,
+            seed: Some(0),
             sensitivities: vec![],
             local_errors: false,
             root_guard: None,
@@ -528,7 +528,7 @@ fn literal_folding_gives_the_bits_of_the_code() {
                     jacobian: requested,
                     ..sbmlsim_abi::IntegratorSettings::default()
                 },
-                seed: 0,
+                seed: Some(0),
             };
             let run = |compiled: &sbmlsim_compiler::CompiledModel| {
                 runtime()

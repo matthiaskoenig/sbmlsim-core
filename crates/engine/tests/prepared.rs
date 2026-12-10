@@ -22,7 +22,7 @@ fn request() -> SimulationRequest {
         before_events: false,
         selections: vec![],
         settings: IntegratorSettings::default(),
-        seed: 123,
+        seed: Some(123),
     }
 }
 

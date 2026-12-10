@@ -79,6 +79,9 @@ impl Initializer {
     ) -> Result<(Self, Option<Config>), EngineError> {
         check_description(&desc)?;
         check_sizes(&*model, &desc)?;
+        if !desc.draws.is_empty() {
+            return Err(sbmlsim_abi::draws::no_seed(&desc));
+        }
         if desc.n_delays > 0 {
             return Err(request(format!(
                 "model {} has delays, whose history a stepper does not keep",

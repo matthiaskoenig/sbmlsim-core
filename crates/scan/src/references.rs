@@ -150,7 +150,7 @@ pub fn references_request(
         before_events: false,
         selections: output_columns(&targets),
         settings: request.settings.clone().unwrap_or_default(),
-        seed: sbmlsim_abi::DEFAULT_SEED,
+        seed: None,
         sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,

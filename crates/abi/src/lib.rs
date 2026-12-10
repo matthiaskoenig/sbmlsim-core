@@ -961,7 +961,7 @@ mod tests {
                 stability_limit_detection: true,
                 suppress_algebraic: true,
             },
-            seed: 42,
+            seed: Some(42),
             sensitivities: vec!["k".to_string(), "V".to_string()],
             local_errors: true,
             root_guard: Some(RootGuardState {

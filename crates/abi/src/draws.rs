@@ -35,6 +35,17 @@ fn fnv1a(id: &str) -> u64 {
     })
 }
 
+/// The error of a model with draws of distrib which is initialized without a seed: the
+/// engine, a stepper and the initial values of a model as loaded refuse it alike.
+pub fn no_seed(desc: &crate::ModelDescription) -> crate::EngineError {
+    crate::EngineError::Request(format!(
+        "model {} draws {} of distrib in its initial assignments: give a seed, from which the \
+         draws are drawn",
+        desc.id,
+        desc.draws.join(", ")
+    ))
+}
+
 /// The uniform number of the draw `id` of `seed`, of the open interval (0, 1).
 ///
 /// xoshiro256++ is seeded through SplitMix64 from the seed and the mixed FNV-1a hash of the

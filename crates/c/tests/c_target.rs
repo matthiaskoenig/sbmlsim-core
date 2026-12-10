@@ -89,7 +89,7 @@ fn request(
             absolute_tolerance: Tolerance::Scalar(tolerance.1),
             ..IntegratorSettings::default()
         },
-        seed: 1,
+        seed: Some(1),
     }
 }
 

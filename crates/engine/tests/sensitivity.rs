@@ -38,7 +38,7 @@ fn request(sensitivities: &[&str], stiff: bool) -> SimulationRequest {
             stiff,
             ..IntegratorSettings::default()
         },
-        seed: 0,
+        seed: Some(0),
         sensitivities: sensitivities.iter().map(|s| (*s).to_string()).collect(),
         local_errors: false,
         root_guard: None,

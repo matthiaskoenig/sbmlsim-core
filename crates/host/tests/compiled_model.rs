@@ -34,7 +34,7 @@ fn request(end: f64, steps: u32, selections: &[&str]) -> SimulationRequest {
             stiff: false,
             ..IntegratorSettings::default()
         },
-        seed: 0,
+        seed: Some(0),
     }
 }
 
@@ -554,7 +554,7 @@ fn requests_on_one_instance_are_independent() {
         max_time: 100.0,
         ..sbmlsim_abi::SteadyState::default()
     });
-    b.seed = 3;
+    b.seed = Some(3);
     b.settings.stiff = true;
     let fresh = |req: &SimulationRequest| {
         runtime()

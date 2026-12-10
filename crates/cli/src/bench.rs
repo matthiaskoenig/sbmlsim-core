@@ -334,7 +334,7 @@ fn request(
             },
             ..IntegratorSettings::default()
         },
-        seed: 0,
+        seed: Some(0),
     }
 }
 

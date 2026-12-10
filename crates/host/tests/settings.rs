@@ -73,7 +73,7 @@ fn request(end: f64, steps: u32, selections: &[&str]) -> SimulationRequest {
         before_events: false,
         selections: selections.iter().map(|s| s.to_string()).collect(),
         settings: IntegratorSettings::default(),
-        seed: 0,
+        seed: Some(0),
     }
 }
 

@@ -89,7 +89,7 @@ fn a_chain_of_advances_is_the_simulation() {
         before_events: false,
         selections: names.clone(),
         settings: settings(),
-        seed: 1,
+        seed: Some(1),
     };
     let result = model
         .instantiate_native()

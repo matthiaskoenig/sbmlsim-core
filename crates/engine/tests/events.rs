@@ -29,7 +29,7 @@ fn request(start: f64, end: f64, output: Output, seed: u64) -> SimulationRequest
             absolute_tolerance: sbmlsim_abi::Tolerance::Scalar(1e-12),
             ..IntegratorSettings::default()
         },
-        seed,
+        seed: Some(seed),
     }
 }
 

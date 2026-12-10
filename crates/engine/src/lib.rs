@@ -92,8 +92,9 @@ mod solver;
 mod steady;
 mod stepper;
 
+use sbmlsim_abi::draws::{DRAW_U_PREFIX, DRAW_X_PREFIX, draw_unit, no_seed};
 use sbmlsim_abi::{
-    IntegratorSettings, JacobianChoice, JacobianKind, LinearSolver, MODEL_CONTRACT,
+    DEFAULT_SEED, IntegratorSettings, JacobianChoice, JacobianKind, LinearSolver, MODEL_CONTRACT,
     ModelDescription, ModelSizes, Output, SIMULATION_CONTRACT, SimulationRequest, SimulationResult,
     SimulationStats, SparsityPattern, Tolerance, check_contract,
 };
@@ -331,8 +332,13 @@ impl Engine {
     }
 
     /// Initial selection values in selection-index order, before any event executes.
+    ///
+    /// A model with draws of distrib is refused: without a request there is no seed.
     pub fn initial_values(&mut self) -> Result<Vec<f64>, EngineError> {
         self.ensure_ready()?;
+        if !self.desc.draws.is_empty() {
+            return Err(no_seed(&self.desc));
+        }
         let model = &*self.model;
         let mut initialize = || {
             if let SolverCache::Delayed(cache) = &mut self.cache {
@@ -1084,6 +1090,47 @@ fn initial_values(
         model.init(INIT_TIME, p, y, fixed);
         model.check_error()?;
     }
+    check_draws(desc, p)
+}
+
+/// The uniform numbers of the draws of distrib of a model for the seed of a request, as values
+/// of the pre-initialization of the parameters `distrib__u__<id>`, but those which `given`
+/// (the pre-initialization of the request) sets itself: a value of the request pins a draw.
+/// None for a model without draws; a model with draws and no seed is refused.
+pub(crate) fn draws_of(
+    desc: &ModelDescription,
+    seed: Option<u64>,
+    given: &[(String, f64)],
+) -> Result<Vec<(String, f64)>, EngineError> {
+    if desc.draws.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(seed) = seed else {
+        return Err(no_seed(desc));
+    };
+    Ok(desc
+        .draws
+        .iter()
+        .map(|id| (format!("{DRAW_U_PREFIX}{id}"), draw_unit(seed, id)))
+        .filter(|(target, _)| !given.iter().any(|(id, _)| id == target))
+        .collect())
+}
+
+/// Checks that every draw of distrib of a model has a finite value once it is initialized: a
+/// truncated draw of an interval without mass (or of bounds in the wrong order) is NaN.
+fn check_draws(desc: &ModelDescription, p: &[f64]) -> Result<(), EngineError> {
+    for id in &desc.draws {
+        let x = format!("{DRAW_X_PREFIX}{id}");
+        if let Some(i) = desc.parameters.iter().position(|e| e.id == x)
+            && !p[i].is_finite()
+        {
+            return Err(request(format!(
+                "the draw {id} of distrib of model {} is {}: its interval has no mass, its \
+                 bounds are in the wrong order or its arguments are no numbers",
+                desc.id, p[i]
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -1118,6 +1165,7 @@ fn prepare(
         check_steady_state(&metadata.changes, steady)?;
         preinit.extend(steady.preinit.iter().cloned());
     }
+    preinit.extend(draws_of(desc, req.seed, &preinit)?);
     let preinit = resolve_preinit(&metadata.changes, &preinit)?;
     let targets = resolve_preinit(
         &metadata.changes,
@@ -1161,7 +1209,7 @@ fn prepare(
             }),
         steady_state_after: req.steady_state_after.clone(),
         before_events: req.before_events,
-        seed: req.seed,
+        seed: req.seed.unwrap_or(DEFAULT_SEED),
         local_errors: req.local_errors,
         root_guard: req.root_guard.clone(),
     };
@@ -1998,7 +2046,7 @@ mod tests {
             before_events: false,
             selections: vec![],
             settings: IntegratorSettings::default(),
-            seed: 0,
+            seed: Some(0),
             sensitivities: vec![],
             local_errors: false,
             root_guard: None,
@@ -2052,7 +2100,7 @@ mod tests {
             before_events: false,
             selections: vec!["time".into(), "x".into(), "z".into()],
             settings: IntegratorSettings::default(),
-            seed: 0,
+            seed: Some(0),
             sensitivities: vec![],
             local_errors: false,
             root_guard: None,
@@ -2127,7 +2175,7 @@ mod tests {
             before_events: false,
             selections: selections.iter().map(|s| s.to_string()).collect(),
             settings: IntegratorSettings::default(),
-            seed: 0,
+            seed: Some(0),
             sensitivities: vec![],
             local_errors: false,
             root_guard: None,

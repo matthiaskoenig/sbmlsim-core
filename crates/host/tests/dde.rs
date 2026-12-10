@@ -35,7 +35,7 @@ fn request(end: f64, steps: u32, selections: &[&str]) -> SimulationRequest {
         steady_state: None,
         steady_state_after: None,
         before_events: false,
-        seed: 0,
+        seed: Some(0),
         settings: IntegratorSettings {
             relative_tolerance: 1e-9,
             absolute_tolerance: Tolerance::Scalar(1e-11),

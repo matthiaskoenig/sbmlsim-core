@@ -65,7 +65,7 @@ fn request(end: f64, output: Output) -> SimulationRequest {
             absolute_tolerance: Tolerance::Scalar(1e-14),
             ..IntegratorSettings::default()
         },
-        seed: 0,
+        seed: Some(0),
     }
 }
 
@@ -386,7 +386,7 @@ fn a_discontinuity_draws_nothing_from_the_order_of_ties() {
     let mut seen = std::collections::BTreeSet::new();
     for seed in 0..16 {
         let mut req = request(3.0, Output::Uniform { steps: 3 });
-        req.seed = seed;
+        req.seed = Some(seed);
         let (a, _) = run(&plain, &req);
         let (b, stats) = run(&stepped, &req);
         assert!(stats.integrations >= 3, "{stats:?}");

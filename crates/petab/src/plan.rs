@@ -989,7 +989,7 @@ impl Plan {
                 before_events: false,
                 selections,
                 settings: integrator.clone(),
-                seed: sbmlsim_abi::DEFAULT_SEED,
+                seed: None,
                 sensitivities: Vec::new(),
                 local_errors: false,
                 root_guard: None,
