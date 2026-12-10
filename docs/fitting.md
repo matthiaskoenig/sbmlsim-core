@@ -620,8 +620,15 @@ space of the search, `"lin"`, `"log"` or `"log10"` per parameter, since 0.77.0),
 `values(x)`, `step(at, x)`, `residuals(x)`, `cost(x)` and `jacobian(x)`. `evaluate(x,
 jacobian=True)` (since 0.77.0) gives the residuals and the jacobian of a point out of the one
 batch of the jacobian, whose simulations simulate the point itself, and whether an integration
-failed, for an optimizer which asks for the value and the gradient of a point together. The conditions are prepared and the rows of every measurement resolved once,
-when the problem is built.
+failed, for an optimizer which asks for the value and the gradient of a point together.
+`evaluate_many(points)` (since 0.78.0) gives the residuals of many points and their failures
+as one batch, the simulations of every point next to each other on the threads, as a sampler
+evaluates the proposals of its walkers. `optimize(starts, settings)` (since 0.78.0) runs the
+optimizer of the engine from every start, next to each other on the threads of the problem
+which the starts share with the simulations of their evaluations, as the starts of a fit of
+`fit/1` do (`Problem::optimize_starts`), and gives the optimum, the cost, the cost at the start,
+the status and the counts of every run, or the error of a run which failed. The conditions are
+prepared and the rows of every measurement resolved once, when the problem is built.
 
 ## Rust
 

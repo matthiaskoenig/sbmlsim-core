@@ -1,0 +1,420 @@
+{
+  "contract": "figure/1",
+  "grid": {
+    "columns": 4,
+    "rows": 4
+  },
+  "height": 900,
+  "plots": [
+    {
+      "column": 0,
+      "elements": [
+        {
+          "id": "curve",
+          "kind": "curve",
+          "x": {
+            "f64": "AAAAAAAAAAAAAAAAAADwPw=="
+          },
+          "y": {
+            "f64": "AAAAAAAA8D8AAAAAAAAAQA=="
+          }
+        }
+      ],
+      "id": "p_curve",
+      "row": 0,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "column": 1,
+      "elements": [
+        {
+          "high": {
+            "f64": "AAAAAAAAAEAAAAAAAAAIQA=="
+          },
+          "id": "band",
+          "kind": "band",
+          "low": {
+            "f64": "AAAAAAAAAAAAAAAAAADwPw=="
+          },
+          "median": {
+            "f64": "AAAAAAAA8D8AAAAAAAAAQA=="
+          },
+          "x": {
+            "f64": "AAAAAAAAAAAAAAAAAADwPw=="
+          }
+        }
+      ],
+      "id": "p_band",
+      "row": 0,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "column": 2,
+      "elements": [
+        {
+          "from": {
+            "f64": "AAAAAAAAAAAAAAAAAAAAAA=="
+          },
+          "id": "area",
+          "kind": "area",
+          "to": {
+            "f64": "AAAAAAAA8D8AAAAAAAAAQA=="
+          },
+          "x": {
+            "f64": "AAAAAAAAAAAAAAAAAADwPw=="
+          }
+        }
+      ],
+      "id": "p_area",
+      "row": 0,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "column": 3,
+      "elements": [
+        {
+          "err": {
+            "f64": "mpmZmZmZuT+amZmZmZnJPw=="
+          },
+          "height": {
+            "f64": "AAAAAAAACEAAAAAAAAAQQA=="
+          },
+          "horizontal": false,
+          "id": "bar",
+          "kind": "bar",
+          "width": 0.6,
+          "x": {
+            "f64": "AAAAAAAAAAAAAAAAAADwPw=="
+          }
+        }
+      ],
+      "id": "p_bar",
+      "row": 0,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "column": 0,
+      "elements": [
+        {
+          "id": "box",
+          "kind": "box",
+          "positions": {
+            "f64": "AAAAAAAAAAA="
+          },
+          "stats": [
+            {
+              "high_whisker": 4,
+              "low_whisker": 0,
+              "median": 2,
+              "outliers": [
+                6
+              ],
+              "q1": 1,
+              "q3": 3
+            }
+          ]
+        }
+      ],
+      "id": "p_box",
+      "row": 1,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "column": 1,
+      "elements": [
+        {
+          "densities": [
+            {
+              "density": {
+                "f64": "mpmZmZmZuT8AAAAAAADgP5qZmZmZmbk/"
+              },
+              "values": {
+                "f64": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABA"
+              }
+            }
+          ],
+          "id": "violin",
+          "kind": "violin",
+          "positions": {
+            "f64": "AAAAAAAAAAA="
+          }
+        }
+      ],
+      "id": "p_violin",
+      "row": 1,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "column": 2,
+      "elements": [
+        {
+          "counts": {
+            "f64": "AAAAAAAA8D8AAAAAAAAIQAAAAAAAAABA"
+          },
+          "edges": {
+            "f64": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEA="
+          },
+          "id": "hist",
+          "kind": "histogram"
+        }
+      ],
+      "id": "p_hist",
+      "row": 1,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "colorbar": {
+        "label": "v",
+        "scale": {
+          "high": 6,
+          "low": 1,
+          "name": "viridis"
+        }
+      },
+      "column": 3,
+      "elements": [
+        {
+          "columns": [
+            "x",
+            "y",
+            "z"
+          ],
+          "id": "heat",
+          "kind": "heatmap",
+          "rows": [
+            "a",
+            "b"
+          ],
+          "scale": {
+            "high": 6,
+            "low": 1,
+            "name": "viridis"
+          },
+          "text": [
+            [
+              "1",
+              "2",
+              "3"
+            ],
+            [
+              "4",
+              "5",
+              "6"
+            ]
+          ],
+          "values": [
+            {
+              "f64": "AAAAAAAA8D8AAAAAAAAAQAAAAAAAAAhA"
+            },
+            {
+              "f64": "AAAAAAAAEEAAAAAAAAAUQAAAAAAAABhA"
+            }
+          ]
+        }
+      ],
+      "id": "p_heat",
+      "row": 1,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "column": 0,
+      "elements": [
+        {
+          "anchor": "middle",
+          "id": "text",
+          "kind": "text",
+          "text": "hi",
+          "x": 1,
+          "y": 1
+        }
+      ],
+      "id": "p_text",
+      "row": 2,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "column": 1,
+      "elements": [
+        {
+          "id": "rule",
+          "kind": "rule",
+          "orientation": "horizontal",
+          "value": 1.5
+        }
+      ],
+      "id": "p_rule",
+      "row": 2,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "column": 2,
+      "elements": [
+        {
+          "id": "poly",
+          "kind": "polygon",
+          "paths": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                1,
+                0
+              ],
+              [
+                1,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "id": "p_poly",
+      "row": 2,
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "c",
+        "unit": "mM"
+      }
+    },
+    {
+      "column": 0,
+      "elements": [
+        {
+          "height": {
+            "f64": "AAAAAAAA8D8AAAAAAAAAQA=="
+          },
+          "id": "catbar",
+          "kind": "bar",
+          "x": {
+            "f64": "AAAAAAAAAAAAAAAAAADwPw=="
+          }
+        }
+      ],
+      "id": "p_cat",
+      "row": 3,
+      "x": {
+        "categories": [
+          "a",
+          "b"
+        ],
+        "scale": "category"
+      },
+      "y": {}
+    },
+    {
+      "colorbar": {
+        "scale": {
+          "high": 100,
+          "log": true,
+          "low": 0.1,
+          "name": "magma"
+        }
+      },
+      "column": 1,
+      "elements": [
+        {
+          "columns": [
+            "x",
+            "y"
+          ],
+          "id": "logheat",
+          "kind": "heatmap",
+          "rows": [
+            "a"
+          ],
+          "scale": {
+            "high": 100,
+            "log": true,
+            "low": 0.1,
+            "name": "magma"
+          },
+          "values": [
+            {
+              "f64": "AAAAAAAA4D8AAAAAAAD4fw=="
+            }
+          ]
+        }
+      ],
+      "id": "p_logheat",
+      "row": 3,
+      "x": {},
+      "y": {}
+    }
+  ],
+  "width": 1200
+}

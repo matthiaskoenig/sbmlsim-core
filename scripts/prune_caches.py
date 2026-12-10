@@ -37,6 +37,7 @@ import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from typing import Self
 
 API = "https://api.github.com"
 HASH = re.compile(r"^[0-9a-f]{8,}$")
@@ -54,7 +55,7 @@ class Entry:
     accessed: datetime.datetime
 
     @classmethod
-    def from_api(cls, data: dict) -> Entry:
+    def from_api(cls, data: dict) -> Self:
         """The entry of an item of `actions_caches`."""
         return cls(
             id=data["id"],

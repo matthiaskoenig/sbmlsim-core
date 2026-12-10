@@ -2,7 +2,7 @@
 //! squares optimizer solves its subproblem with.
 //!
 //! One-sided Jacobi (Hestenes): the columns of `A` are rotated in pairs until every pair is
-//! orthogonal to the rounding of their norms, the rotations accumulate into `V`, the norms of
+//! orthogonal to the rounding of their product, the rotations accumulate into `V`, the norms of
 //! the columns are the singular values and the columns divided by them are `U`. It needs only
 //! additions, multiplications, divisions and square roots, so its bits are the same on every
 //! target, and it computes a small singular value to a high relative accuracy.
@@ -39,6 +39,10 @@ pub(crate) fn svd(a: &[f64], m: usize, n: usize) -> Option<Svd> {
     for k in 0..n {
         v[k * n + k] = 1.0;
     }
+    // the rounding of the product of two columns of `m` rows, the tolerance of LAPACK's
+    // `dgesvj`: a pair which a rotation made orthogonal stays a few epsilons of their norms
+    // apart from zero, so a tolerance of one epsilon rotates it again in every sweep
+    let tolerance = (m as f64).sqrt() * f64::EPSILON;
     let mut converged = n < 2;
     for _ in 0..MAX_SWEEPS {
         if converged {
@@ -55,7 +59,7 @@ pub(crate) fn svd(a: &[f64], m: usize, n: usize) -> Option<Svd> {
                     beta += y * y;
                     gamma += x * y;
                 }
-                if gamma == 0.0 || gamma.abs() <= f64::EPSILON * (alpha * beta).sqrt() {
+                if gamma == 0.0 || gamma.abs() <= tolerance * (alpha * beta).sqrt() {
                     continue;
                 }
                 rotated = true;
@@ -154,6 +158,21 @@ mod tests {
         let a = [1.0, 2.0, 3.0, 4.0, 5.0, 9.0, -1.0, 1.0, 0.0, 2.0, 0.0, 2.0];
         let d = svd(&a, 4, 3).unwrap();
         assert!(d.s[2] < 1e-14 * d.s[0], "{:?}", d.s);
+    }
+
+    #[test]
+    fn the_sweeps_end_at_the_rounding_of_the_products_of_a_tall_matrix() {
+        // the scaled jacobian of a trust region of Boehm_JProteomeRes2014 with its rows of the
+        // bounds, whose products of orthogonal columns stay a few epsilons apart from zero
+        const MATRIX: &str = include_str!("../tests/data/trust_region_105x9.txt");
+        let a: Vec<f64> = MATRIX.lines().map(|x| x.parse().unwrap()).collect();
+        let (m, n) = (105, 9);
+        let d = svd(&a, m, n).expect("the sweeps converge");
+        let back = product(&d.u, &d.s, &d.v, m, n);
+        let largest = a.iter().fold(0.0f64, |l, x| l.max(x.abs()));
+        for (x, y) in a.iter().zip(&back) {
+            assert!((x - y).abs() <= 1e-13 * largest, "{x} {y}");
+        }
     }
 
     #[test]

@@ -661,6 +661,26 @@ class FitProblem:
 
         `jacobian`, and the difference quotients of the residuals of a problem which refuses it.
         """
+    def evaluate_many(self, points: Sequence[Sequence[float]]) -> dict[str, Any]:
+        """The residuals at many points as one batch of the engine (0.78.0).
+
+        The simulations of every point run next to each other on the threads of the
+        problem, the GIL released. A dict of the `residuals`, `(points, n_residuals)`, and
+        whether the integration of a condition of a point `failed`, `(points,)`.
+        """
+    def optimize(
+        self,
+        starts: Sequence[Sequence[float]],
+        settings: Mapping[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Runs the optimizer of the engine from every start, next to each other (0.78.0).
+
+        The starts are points of the search space; they share the threads of the problem
+        with the simulations of their evaluations, the GIL released. `settings` is the
+        `optimizer` of a request of `fit/1`. One dict per start: `x`, `cost`, `start_cost`,
+        `status`, `polish_status`, `iterations`, `evaluations`, `jacobians` and `seconds`, or
+        `error` for a run which failed.
+        """
 
 class PetabProblem:
     """A PEtab v2 problem read, compiled and evaluated in Rust (since 0.38.0).
@@ -741,9 +761,19 @@ class PetabProblem:
         """The requests of `simulation/1` of every simulation at a point."""
 
     def evaluate(
-        self, x: Sequence[float] | None = None, *, simulation_table: bool = True
+        self,
+        x: Sequence[float] | None = None,
+        *,
+        simulation_table: bool = True,
+        sensitivities: bool = False,
     ) -> dict[str, Any]:
-        """The log-likelihood, chi2, the log priors and the simulations at a point."""
+        """The log-likelihood, chi2, the log priors and the simulations at a point.
+
+        With `sensitivities` (since 0.78.0) the simulations integrate their forward
+        sensitivities, and `simulated_sensitivities` holds the derivatives of `simulated` in
+        the estimated parameters on their linear scale, one row per measurement, `NaN` in the
+        rows of a simulation which failed or refused them (algebraic rules, delays).
+        """
 
     def llh(self, x: Sequence[float] | None = None) -> float:
         """The log-likelihood of PEtab at a point, the nominal values without."""

@@ -93,7 +93,7 @@ function column(result, name, factor = 1) {
 const bits = (numbers) => Array.from(new BigUint64Array(new Float64Array(numbers).buffer));
 
 test("the declarations of a map panel and of a live figure are the ones of the bundle", async () => {
-  const answers = bundle.answers[""];
+  const answers = bundle.answers[bundle.variant];
   const map = await call("/api/models/lobule/maps/lobule");
   assert.equal(map.status, 200);
   assert.deepEqual(map.body, answers.maps.lobule.declaration);
@@ -106,7 +106,7 @@ test("the declarations of a map panel and of a live figure are the ones of the b
 });
 
 test("a map panel answers the curve of every selection of its run, with the bits of the main thread", async () => {
-  const recipe = bundle.answers[""].maps.lobule.run;
+  const recipe = bundle.answers[bundle.variant].maps.lobule.run;
   const { status, body } = await run("maps", "lobule", { values: { flow: 0.5 } });
   assert.equal(status, 200);
   assert.equal(body.contract, "panel/2");
@@ -121,7 +121,7 @@ test("a map panel answers the curve of every selection of its run, with the bits
 });
 
 test("a live figure answers every bound element of the steps of its simulations and their change", async () => {
-  const answer = bundle.answers[""].figures.flow_figure;
+  const answer = bundle.answers[bundle.variant].figures.flow_figure;
   const { status, body } = await run("figures", "flow_figure", { values: { o2_in: 0.3 } });
   assert.equal(status, 200);
   assert.equal(body.contract, "livefigure/2");
@@ -150,7 +150,7 @@ test("a grid run with changes outputs the grid and the times of its changes, a c
   // the map of the bundle with a change of `vmax` at 60.5 min, off its grid, and one at 90 on it
   const file = lobuleBundle();
   const changed = structuredClone(bundle);
-  const recipe = changed.answers[""].maps.lobule.run;
+  const recipe = changed.answers[changed.variant].maps.lobule.run;
   recipe.changes = [
     [60.5, "vmax", 2.4e-5],
     [90, "vmax", 3.6e-5],

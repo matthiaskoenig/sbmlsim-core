@@ -786,3 +786,57 @@ fn the_conditions_of_a_petab_plan_draw_their_own() {
     let plan = Plan::new(&problem, &Options::default()).unwrap();
     assert_eq!(plan.request(1, &nominal).seed, None);
 }
+
+#[test]
+fn the_sensitivities_of_the_simulated_values_are_their_derivatives() {
+    // the estimated parameters are rates, a noise, a placeholder of an observable and a value
+    // of a first period (`A = a_high`): the derivatives of the simulated values in all of them
+    // out of one run of the forward sensitivities per experiment agree with the central
+    // differences of the simulated values
+    let parameters = PARAMETERS.replace("a_high\t\t\t2\tfalse", "a_high\t0.1\t10\t2\ttrue");
+    let values = [1.0; 12];
+    let problem = PetabProblem::read("problem.yaml", &files(&parameters, &values)).unwrap();
+    let options = Options {
+        integrator: Some(IntegratorSettings {
+            relative_tolerance: 1e-12,
+            absolute_tolerance: Tolerance::Scalar(1e-14),
+            ..IntegratorSettings::default()
+        }),
+        ..Options::default()
+    };
+    let executor = Executor::new(Plan::new(&problem, &options).unwrap()).unwrap();
+    let x = [0.8, 0.6, 0.05, 2.0, 2.0];
+    assert_eq!(executor.plan().estimated().len(), x.len());
+    let (evaluation, derivatives) = executor.evaluate_sensitivities(&x).unwrap();
+    assert!(evaluation.failures.is_empty(), "{:?}", evaluation.failures);
+    let plain = executor.evaluate(&x);
+    for (a, b) in evaluation.simulated.iter().zip(&plain.simulated) {
+        assert!((a - b).abs() <= 1e-10 * b.abs().max(1.0), "{a} {b}");
+    }
+    let n = x.len();
+    for parameter in 0..n {
+        let step = 1e-5 * x[parameter];
+        let moved = |sign: f64| {
+            let mut point = x;
+            point[parameter] += sign * step;
+            executor.evaluate(&point).simulated
+        };
+        let (up, down) = (moved(1.0), moved(-1.0));
+        for k in 0..MEASURED.len() {
+            let expected = (up[k] - down[k]) / (2.0 * step);
+            let derivative = derivatives[k * n + parameter];
+            assert!(
+                (derivative - expected).abs() <= 1e-6 * expected.abs().max(1e-3),
+                "measurement {k}, parameter {parameter}: {derivative} != {expected}"
+            );
+        }
+    }
+    // the noise is no part of a simulated value, the value of the first period of the second
+    // experiment none of the first
+    for k in 0..MEASURED.len() {
+        assert_eq!(derivatives[k * n + 2], 0.0, "measurement {k}");
+        if MEASURED[k].1 == "e1" {
+            assert_eq!(derivatives[k * n + 4], 0.0, "measurement {k}");
+        }
+    }
+}

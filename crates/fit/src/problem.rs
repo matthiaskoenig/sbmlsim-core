@@ -3801,6 +3801,33 @@ impl Problem {
         crate::optimize::run(self, settings, from, stop, 0)
     }
 
+    /// Runs an optimizer over the problem from every one of `starts` (points of the search
+    /// space), next to each other on the threads of the batch of the problem: a start whose
+    /// evaluation fans out fewer conditions than the pool has threads leaves the others to the
+    /// starts beside it, as the starts of a fit of `fit/1` do. Gives, per start in its order,
+    /// the cost at the start and the fit, or the error of its run, which fails it alone; the
+    /// run of the start `index` is the run `index` of an evolution.
+    #[cfg(feature = "native")]
+    pub fn optimize_starts(
+        &self,
+        settings: &crate::Settings,
+        starts: &[Vec<f64>],
+    ) -> Vec<Result<(f64, crate::Fit), FitError>> {
+        use rayon::prelude::*;
+        let stop = crate::Stop::new();
+        self.install(|| {
+            starts
+                .par_iter()
+                .enumerate()
+                .map(|(index, start)| {
+                    let cost = self.cost(start)?;
+                    let fit = crate::optimize::run(self, settings, start, &stop, index as u64)?;
+                    Ok((cost, fit))
+                })
+                .collect()
+        })
+    }
+
     /// Runs `work` on the threads of the batch of the problem, or on the thread of the caller
     /// for a problem whose tables a host hands in.
     #[cfg(feature = "native")]

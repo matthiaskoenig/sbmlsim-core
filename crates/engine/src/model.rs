@@ -206,6 +206,7 @@ mod test_models {
             events: vec![],
             n_roots: 0,
             n_discontinuity_roots: 0,
+            time_roots: Vec::new(),
             n_algebraic: 0,
             n_delays: 0,
             max_delay: None,
@@ -757,6 +758,7 @@ mod test_models {
                     .sum::<u32>()
                     + self.discontinuities.len() as u32,
                 n_discontinuity_roots: self.discontinuities.len() as u32,
+                time_roots: Vec::new(),
                 n_constants: 0,
                 units: BTreeMap::new(),
                 driven: Vec::new(),

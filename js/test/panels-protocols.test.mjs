@@ -178,14 +178,14 @@ test("a curve of a conversion is its value times its factors plus the offset", (
 });
 
 test("the recipe carries the forms of the protocols and the conversion of the readout", () => {
-  const run = bundle.answers[""].panels.medium_zones.run;
+  const run = bundle.answers[bundle.variant].panels.medium_zones.run;
   assert.deepEqual(run.changes, []);
   assert.equal(run.forms.length, 60);
   assert.deepEqual(run.forms[0].terms, [
     ["[O2_z1]", ["-", 1, ["knob", "fraction"]]],
     ["O2_in", ["knob", "fraction"]],
   ]);
-  const curves = bundle.answers[""].maps.medium_map.run.curves;
+  const curves = bundle.answers[bundle.variant].maps.medium_map.run.curves;
   assert.deepEqual(curves["[ATP_z1]"].conversion, { factor: -50, offset: 100 });
 });
 
@@ -202,7 +202,7 @@ test("the forms, the protocols and the conversions answer what the service answe
     const { status, body } = await run(route, served.request);
     assert.equal(status, 200, key);
     if (served.elements !== undefined) {
-      const formulas = bundle.answers[""].figures.medium_figure.bindings;
+      const formulas = bundle.answers[bundle.variant].figures.medium_figure.bindings;
       for (const [element, curve] of Object.entries(served.elements)) {
         assert.deepEqual(bits(body.elements[element].x), bits(curve.x), `${key} ${element} x`);
         const tree = JSON.stringify(formulas[element].y.tree);

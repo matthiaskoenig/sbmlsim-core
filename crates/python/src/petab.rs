@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use numpy::PyArray1;
+use numpy::{PyArray1, PyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -334,16 +334,38 @@ impl PetabProblemPy {
     /// `sigma` (one per measurement, in the order of the measurement table),
     /// `simulation_table` (the TSV of PEtab) and `failures` (the simulations which failed,
     /// with their messages). Pass `simulation_table=False` to omit the TSV.
-    #[pyo3(signature = (x=None, *, simulation_table=true))]
+    ///
+    /// With `sensitivities=True` the simulations integrate their forward sensitivities, and
+    /// `simulated_sensitivities` are the derivatives of `simulated` in the estimated parameters
+    /// (an array of one row per measurement and one column per estimated parameter, on their
+    /// linear scale, as `x`), exact to the tolerances of the integration: `NaN` in a row whose
+    /// simulation failed or refused the sensitivities (a model of algebraic rules or delays),
+    /// which `failures` then names.
+    #[pyo3(signature = (x=None, *, simulation_table=true, sensitivities=false))]
     fn evaluate<'py>(
         &self,
         py: Python<'py>,
         x: Option<Vec<f64>>,
         simulation_table: bool,
+        sensitivities: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let x = self.point(x)?;
-        let evaluation = py.detach(|| self.executor.evaluate(&x));
-        evaluation_dict(py, self.plan(), evaluation, simulation_table)
+        if !sensitivities {
+            let evaluation = py.detach(|| self.executor.evaluate(&x));
+            return evaluation_dict(py, self.plan(), evaluation, simulation_table);
+        }
+        let (evaluation, derivatives) = py
+            .detach(|| self.executor.evaluate_sensitivities(&x))
+            .map_err(petab_error)?;
+        let out = evaluation_dict(py, self.plan(), evaluation, simulation_table)?;
+        let rows = self.plan().measurements.len();
+        let array = numpy::ndarray::Array2::from_shape_vec((rows, x.len()), derivatives)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        out.set_item(
+            "simulated_sensitivities",
+            PyArray2::from_owned_array(py, array),
+        )?;
+        Ok(out)
     }
 
     /// The log-likelihood of PEtab at a point, the nominal values without.

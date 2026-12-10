@@ -45,6 +45,19 @@ test("hydrates_every_figure", async () => {
   }
 });
 
+test("hydrates_a_figure_of_encoded_columns", async () => {
+  // the columns as the base64 of their doubles (since 0.78.0) draw the figure of the arrays
+  const encoded = readFileSync(path.join(SPECS, "f64_columns.json"), "utf8");
+  const plain = readFileSync(path.join(SPECS, "every_kind.json"), "utf8");
+  assert.match(encoded, /"f64"/);
+  const document = report(figure("dense", encoded), figure("plain", plain));
+  const handles = await hydrateFigures(document, { wasm: wasm() });
+  assert.equal(handles.length, 2);
+  const svg = (key) => document.querySelector(`figure[data-figure="${key}"] svg`);
+  assert.ok(svg("dense").querySelector("[data-element]"), "the rendered figure replaced the static one");
+  assert.equal(svg("dense").outerHTML.replaceAll("dense", "KEY"), svg("plain").outerHTML.replaceAll("plain", "KEY"));
+});
+
 test("broken_spec_keeps_static_svg", async () => {
   const grid = readFileSync(path.join(SPECS, "grid.json"), "utf8");
   const document = report(figure("good", grid), figure("bad", '{"contract": "figure/1"'), figure("worse", "{}"));

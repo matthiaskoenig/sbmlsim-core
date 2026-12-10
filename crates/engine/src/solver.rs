@@ -436,6 +436,13 @@ pub(crate) struct Problem<'a> {
     /// The number of root functions of the discontinuities of the math, the last ones of the
     /// `n_roots`: at their zeros the integration starts again without executing anything.
     pub n_discontinuity_roots: usize,
+    /// The root functions which are affine functions of the time alone
+    /// ([`sbmlsim_abi::ModelDescription::time_roots`]).
+    pub time_roots: &'a [u32],
+    /// Whether the zeros of the `time_roots` are stop times of the integration
+    /// ([`crate::stops`]): the root functions CVODE evaluates hold 1 in their place, so it never
+    /// locates a zero of them.
+    pub masked: bool,
     /// The model.
     pub model: &'a dyn ModelFns,
     /// The parameters, constant during an integration (events change them between two).
@@ -492,6 +499,8 @@ impl<'a> Problem<'a> {
             interpolation: None,
             n_roots: desc.n_roots as usize,
             n_discontinuity_roots: desc.n_discontinuity_roots as usize,
+            time_roots: &desc.time_roots,
+            masked: false,
             model,
             p,
             pattern: None,
@@ -505,6 +514,18 @@ impl<'a> Problem<'a> {
             counts: Counts::default(),
             callback_error: None,
             roots_without_step: 0,
+        }
+    }
+}
+
+impl Problem<'_> {
+    /// Writes 1 in the place of the root functions whose zeros are stop times of the
+    /// integration, where they are ([`Problem::masked`]), into the values `g` of all of them.
+    pub fn mask(&self, g: &mut [f64]) {
+        if self.masked {
+            for &root in self.time_roots {
+                g[root as usize] = 1.0;
+            }
         }
     }
 }
@@ -815,6 +836,7 @@ unsafe extern "C" fn roots(
             let (n, m) = (problem.n, problem.n_model);
             let g = std::slice::from_raw_parts_mut(g, problem.n_roots);
             problem.model.roots(t, &values(y, n)[..m], &problem.p, g);
+            problem.mask(g);
             0
         })
     }
@@ -2514,6 +2536,8 @@ mod tests {
             interpolation: None,
             n_roots: 0,
             n_discontinuity_roots: 0,
+            time_roots: &[],
+            masked: false,
             model: &model,
             p,
             pattern: None,
@@ -2574,6 +2598,8 @@ mod tests {
             interpolation: None,
             n_roots: 0,
             n_discontinuity_roots: 0,
+            time_roots: &[],
+            masked: false,
             model: &model,
             p,
             pattern: None,
@@ -2631,6 +2657,8 @@ mod tests {
             interpolation: None,
             n_roots: 0,
             n_discontinuity_roots: 0,
+            time_roots: &[],
+            masked: false,
             model: &model,
             p,
             pattern: Some(desc.jacobian.pattern()),
@@ -2738,6 +2766,8 @@ mod tests {
             interpolation: None,
             n_roots: 0,
             n_discontinuity_roots: 0,
+            time_roots: &[],
+            masked: false,
             model: &Chain,
             p: vec![],
             pattern: Some(&pattern),
@@ -2810,6 +2840,8 @@ mod tests {
             interpolation: None,
             n_roots: 0,
             n_discontinuity_roots: 0,
+            time_roots: &[],
+            masked: false,
             model: &model,
             p,
             pattern: Some(pattern),

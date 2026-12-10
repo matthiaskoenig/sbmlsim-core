@@ -130,6 +130,23 @@ def test_a_problem_is_evaluated_at_its_nominal_values() -> None:
     assert evaluation["failures"] == []
 
 
+def test_the_sensitivities_of_the_simulated_values() -> None:
+    problem = petab.Problem.from_files(
+        files(), "problem.yaml", relative_tolerance=1e-12, absolute_tolerance=1e-14
+    )
+    assert "simulated_sensitivities" not in problem.evaluate(simulation_table=False)
+    evaluation = problem.evaluate([0.4], simulation_table=False, sensitivities=True)
+    assert evaluation["simulated"] == pytest.approx(
+        [math.exp(-0.4 * t) for t in TIMES], rel=1e-9
+    )
+    sensitivities = evaluation["simulated_sensitivities"]
+    assert sensitivities.shape == (3, 1)
+    # dA/dk of A = exp(-k t)
+    expected = [-t * math.exp(-0.4 * t) for t in TIMES]
+    assert sensitivities[:, 0] == pytest.approx(expected, rel=1e-8)
+    assert "simulation_table" not in evaluation
+
+
 def test_a_problem_is_read_from_its_directory(tmp_path: Path) -> None:
     for name, content in files().items():
         (tmp_path / name).write_bytes(content)
@@ -159,6 +176,43 @@ def test_a_fit_finds_the_rate_of_the_data() -> None:
     fit_problem = problem.fit_problem(threads=2)
     cost = fit_problem.cost(fit_problem.start) - problem.cost_offset
     assert cost == pytest.approx(-problem.llh(), rel=1e-9)
+
+
+def test_the_starts_of_a_fit_problem_run_next_to_each_other() -> None:
+    problem = petab.Problem.from_files(
+        files(), "problem.yaml", relative_tolerance=1e-10, absolute_tolerance=1e-12
+    )
+    fit_problem = problem.fit_problem(threads=4, jacobian="sensitivities")
+    assert fit_problem.scales == ["log10"]
+    starts = [[math.log10(k)] for k in (0.02, 0.1, 1.0, 5.0)]
+    runs = fit_problem.optimize(starts, {"max_iterations": 100})
+    assert len(runs) == 4
+    for start, run in zip(starts, runs, strict=True):
+        assert "error" not in run
+        assert 10 ** run["x"][0] == pytest.approx(0.3, rel=1e-5)
+        assert run["start_cost"] == pytest.approx(fit_problem.cost(start), rel=1e-12)
+        assert run["cost"] <= run["start_cost"]
+        assert run["iterations"] > 0 and run["evaluations"] > 0 and run["jacobians"] > 0
+        assert run["seconds"] > 0
+    # a run of the same start on one thread is the same fit
+    (alone,) = problem.fit_problem(threads=1, jacobian="sensitivities").optimize(
+        starts[:1], {"max_iterations": 100}
+    )
+    assert alone["x"][0] == runs[0]["x"][0]
+    # the residuals of many points in one batch are the ones of every point
+    many = fit_problem.evaluate_many(starts)
+    assert many["residuals"].shape == (4, fit_problem.n_residuals)
+    assert many["failed"].tolist() == [False] * 4
+    for start, residuals in zip(starts, many["residuals"], strict=True):
+        assert residuals.tolist() == fit_problem.residuals(start).tolist()
+    assert fit_problem.evaluate_many([])["residuals"].shape == (
+        0,
+        fit_problem.n_residuals,
+    )
+    with pytest.raises(ValueError, match="settings"):
+        fit_problem.optimize(starts, {"unknown": 1})
+    with pytest.raises(ValueError, match="1 parameters"):
+        fit_problem.optimize([[0.0, 1.0]])
 
 
 @pytest.mark.parametrize("parameter_jacobian", [False, True])

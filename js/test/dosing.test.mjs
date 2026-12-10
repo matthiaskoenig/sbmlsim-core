@@ -27,7 +27,7 @@ let pool;
 
 /** The bundle of the tests with the panel `repeat`, a dosing protocol of `A`. */
 function withDosing(bundle) {
-  const answers = bundle.answers[""];
+  const answers = bundle.answers[bundle.variant];
   const amount = answers.panels.amount;
   const declaration = structuredClone(amount.declaration);
   declaration.panel.id = "repeat";

@@ -1,5 +1,5 @@
 // The steady state and the time shift of a run of the panel endpoint (`panels.mjs`, since 0.59.0,
-// `panelbundle/5`) on the bundle of the equilibrated toy of sbmlsim (`fixtures/equilibrium-bundle`):
+// `panelbundle/6`) on the bundle of the equilibrated toy of sbmlsim (`fixtures/equilibrium-bundle`):
 // a drug with a gut depot which lowers the elimination of a marker, the marker equilibrated at the
 // renal function a knob sets before the start, a dose `A_gut + 10` at 120 min and the time shifted
 // by -120 min, so the dose is at 0 of the delivered x. The answers are compared with the answers of
@@ -87,11 +87,11 @@ async function sameFigure(route, request) {
 }
 
 test("the recipe carries the steady state and the shift", () => {
-  const recipe = bundle.answers[""].figures.timecourse.runs.task_shifted;
+  const recipe = bundle.answers[bundle.variant].figures.timecourse.runs.task_shifted;
   assert.deepStrictEqual(recipe.steady_state, STEADY_STATE);
   assert.equal(recipe.x_shift, -120);
   assert.equal(recipe.x, null);
-  assert.deepStrictEqual(bundle.answers[""].panels.equilibrium.run.steady_state, STEADY_STATE);
+  assert.deepStrictEqual(bundle.answers[bundle.variant].panels.equilibrium.run.steady_state, STEADY_STATE);
 });
 
 test("a run with a steady state answers what the service answers", async () => {
@@ -131,7 +131,7 @@ test("the x of the steps is shifted before it is converted", async () => {
   for (const f_renal of [1, 0.5]) {
     const hours = await sameFigure("figures/timecourse_hours/simulate", { values: { f_renal } });
     const minutes = await sameFigure("figures/timecourse/simulate", { values: { f_renal } });
-    const factor = bundle.answers[""].figures.timecourse_hours.runs.task_shifted.x_factor;
+    const factor = bundle.answers[bundle.variant].figures.timecourse_hours.runs.task_shifted.x_factor;
     // the sum in minutes first, then the factor; `t * factor + shift * factor` has other bits
     assert.deepStrictEqual(
       hours.elements.e0.x,
@@ -144,9 +144,9 @@ test("the x of the steps is shifted before it is converted", async () => {
 test("every request of a run carries the steady state of its recipe, and its run key", async () => {
   /** The bundle with a twin of the panel which starts from the state of the model, no steady state. */
   const data = structuredClone(bundle);
-  const twin = structuredClone(data.answers[""].panels.equilibrium);
+  const twin = structuredClone(data.answers[data.variant].panels.equilibrium);
   twin.run.steady_state = null;
-  data.answers[""].panels.unequilibrated = twin;
+  data.answers[data.variant].panels.unequilibrated = twin;
   const requests = [];
   const fake = createPanelEndpoint({
     bundle: pathToFileURL(file),
@@ -191,7 +191,7 @@ test("a bundle of panelbundle/3 is refused", async () => {
   });
   const { status, body } = await run("panels/equilibrium/simulate", { values: {} }, old);
   assert.equal(status, 500);
-  assert.match(body.detail, /of the contract panelbundle\/3, not panelbundle\/5/);
+  assert.match(body.detail, /of the contract panelbundle\/3, not panelbundle\/6/);
 });
 
 test("a curve of points answers what the service answers", async () => {
@@ -213,7 +213,7 @@ test("a point reads the last row of its time", () => {
 
 test("a point without a row of its time is null", async () => {
   const data = structuredClone(bundle);
-  for (const binding of data.answers[""].figures.renal.declaration.bindings) binding.at = 333;
+  for (const binding of data.answers[data.variant].figures.renal.declaration.bindings) binding.at = 333;
   const fake = createPanelEndpoint({
     bundle: pathToFileURL(file),
     fetch: async (url) => (String(url).endsWith("bundle.json") ? new Response(JSON.stringify(data)) : fileFetch(url)),
@@ -251,7 +251,7 @@ function fakeOf(data) {
 test("a point is the row of its delivered x, in the unit of the x of its run", async () => {
   // the runs of the points delivered in hours: 720 min is the x 12, at which the points are read
   const data = structuredClone(bundle);
-  const figure = data.answers[""].figures.renal;
+  const figure = data.answers[data.variant].figures.renal;
   for (const run of Object.values(figure.runs)) {
     run.x_factor = 1 / 60;
     run.units.x = "h";
@@ -270,7 +270,7 @@ test("a point is the row of its delivered x, in the unit of the x of its run", a
 
 test("a live figure of livefigure/1 is refused", async () => {
   const data = structuredClone(bundle);
-  data.answers[""].figures.renal.declaration.contract = "livefigure/1";
+  data.answers[data.variant].figures.renal.declaration.contract = "livefigure/1";
   const { status, body } = await run("figures/renal/simulate", { values: {} }, fakeOf(data));
   assert.equal(status, 500);
   assert.match(body.detail, /declared in the contract livefigure\/1, not livefigure\/2/);

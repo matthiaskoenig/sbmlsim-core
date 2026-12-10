@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 #[cfg(feature = "native")]
-use sbmlsim_abi::SimulationResult;
+use sbmlsim_abi::{SimulationRequest, SimulationResult};
 #[cfg(feature = "native")]
 use sbmlsim_batch::Workers;
 use sbmlsim_fit::{
@@ -145,7 +145,11 @@ impl Executor {
     /// across evaluations, as in a fit, and reset by each request.
     #[must_use]
     pub fn simulate(&self, x: &[f64]) -> Vec<Result<SimulationResult, String>> {
-        let requests = self.plan.requests(x);
+        self.run(&self.plan.requests(x))
+    }
+
+    /// Runs one request per simulation of the plan, next to each other.
+    fn run(&self, requests: &[SimulationRequest]) -> Vec<Result<SimulationResult, String>> {
         if requests.is_empty() {
             return Vec::new();
         }
@@ -205,6 +209,25 @@ impl Executor {
     pub fn evaluate(&self, x: &[f64]) -> Evaluation {
         let results = self.simulate(x);
         self.plan.evaluate(x, &results)
+    }
+
+    /// Evaluates the problem at the values of the estimated parameters with the derivatives of
+    /// the simulated values of the measurements in them, out of the forward sensitivities of
+    /// the simulations ([`Plan::simulated_sensitivities`]): `n_measurements * n_estimated`
+    /// values, row major, exact to the tolerances of the integration.
+    ///
+    /// # Errors
+    ///
+    /// As [`Plan::sensitivity_request`].
+    pub fn evaluate_sensitivities(&self, x: &[f64]) -> Result<(Evaluation, Vec<f64>), PetabError> {
+        let (requests, links): (Vec<_>, Vec<_>) = (0..self.plan.simulations.len())
+            .map(|simulation| self.plan.sensitivity_request(simulation, x))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .unzip();
+        let results = self.run(&requests);
+        let sensitivities = self.plan.simulated_sensitivities(&results, &links);
+        Ok((self.plan.evaluate(x, &results), sensitivities))
     }
 
     /// The definition of the fit of the problem, [`Plan::definition`].

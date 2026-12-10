@@ -37,7 +37,56 @@ fn significant(x: f64) -> f64 {
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-8 + 1e-5 * b.abs()
 }
+/// The unit kinds as libsbml writes them, `UnitKind_toString`.
+const KINDS: [&str; 36] = [
+    "ampere",
+    "avogadro",
+    "becquerel",
+    "candela",
+    "Celsius",
+    "coulomb",
+    "dimensionless",
+    "farad",
+    "gram",
+    "gray",
+    "henry",
+    "hertz",
+    "item",
+    "joule",
+    "katal",
+    "kelvin",
+    "kilogram",
+    "liter",
+    "litre",
+    "lumen",
+    "lux",
+    "meter",
+    "metre",
+    "mole",
+    "newton",
+    "ohm",
+    "pascal",
+    "radian",
+    "second",
+    "siemens",
+    "sievert",
+    "steradian",
+    "tesla",
+    "volt",
+    "watt",
+    "weber",
+];
+/// A unit kind as libsbml writes it, `UnitKind_toString(UnitKind_forName(kind))`: libsbml
+/// reads a kind in any case, e.g. `celsius` or `MOLE`; another name stays as it is.
+fn libsbml_kind(kind: &str) -> &str {
+    KINDS
+        .iter()
+        .find(|k| k.eq_ignore_ascii_case(kind))
+        .copied()
+        .unwrap_or(kind)
+}
 fn term(mut factor: f64, kind: &str) -> String {
+    let kind = libsbml_kind(kind);
     for (k, n, text) in [
         ("second", 60.0, "min"),
         ("second", 3600.0, "hr"),
@@ -169,6 +218,7 @@ pub(crate) fn unit(id: Option<&str>, model: &Model) -> Option<String> {
     {
         return Some(definition(&definition_.units));
     }
+    let id = libsbml_kind(id);
     Some(
         match id {
             "metre" | "meter" => "m",
@@ -267,7 +317,7 @@ pub(crate) fn symbols(model: &Model) -> HashMap<String, Symbol> {
 
 #[cfg(test)]
 mod tests {
-    use super::term;
+    use super::{libsbml_kind, term};
 
     #[test]
     fn a_unit_factor_prints_without_the_noise_of_its_prefix() {
@@ -277,5 +327,14 @@ mod tests {
         assert_eq!(term(133.32239, "newton"), "133.32239 N");
         assert_eq!(term(1.0 / 3.0, "litre"), "333.333333333333 ml");
         assert_eq!(term(1e-3, "litre"), "ml");
+    }
+
+    #[test]
+    fn a_unit_kind_is_read_in_any_case() {
+        assert_eq!(term(1.0, "celsius"), "°C");
+        assert_eq!(term(1.0, "Celsius"), "°C");
+        assert_eq!(term(1e-3, "MOLE"), "mmol");
+        assert_eq!(libsbml_kind("celsius"), "Celsius");
+        assert_eq!(libsbml_kind("degC"), "degC");
     }
 }

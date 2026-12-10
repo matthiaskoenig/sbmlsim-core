@@ -25,7 +25,7 @@ let pool;
 
 /** The bundle of the tests whose knob `dose` converts with a factor and an offset. */
 function withOffset(bundle) {
-  const run = bundle.answers[""].panels.amount.run;
+  const run = bundle.answers[bundle.variant].panels.amount.run;
   run.knobs.dose = { ...run.knobs.dose, factor: 2, offset: 0.5 };
   return bundle;
 }

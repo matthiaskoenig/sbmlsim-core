@@ -1,6 +1,6 @@
 // The routes of the panel service of sbmlsim (`python -m sbmlsim.serve`) answered inside a page:
 // `createPanelEndpoint` gives a function with the signature of `fetch` which answers the
-// requests of the panels of one model from a bundle (`panelbundle/5`, written by
+// requests of the panels of one model from a bundle (`panelbundle/6`, written by
 // `python -m sbmlsim.serve --export`) and runs their simulations on a pool of workers
 // (`pool.mjs`), so a panel app is a static page without a server.
 //
@@ -17,7 +17,7 @@
 // simulation which needs it.
 //
 // The routes (the part of the URL from `/api/` on; the model id is the one of the bundle, the
-// query `variant` a key of `answers` of the bundle, none the key ""):
+// query `variant` a key of `answers` of the bundle, none the `variant` of the bundle):
 //
 //   GET  /api/models/{model}/app[?variant=V]               answers[V].app, a 404 for none
 //   GET  /api/models/{model}/panels/{panel}[?variant=V]    answers[V].panels[panel].declaration
@@ -29,6 +29,11 @@
 //   POST /api/models/{model}/figures/{figure}/simulate     body { values?, variant? }
 //   GET  /api/models/{model}/populations/{id}[?variant=V]  answers[V].populations[id].declaration
 //   POST /api/models/{model}/populations/{id}/simulate     body { values?, scan, variant? }
+//
+// A simulation (a POST) runs every simulation of the engine under the deadline of the endpoint
+// (`deadlineMs`), or under the one of its header `X-Sbmlsim-Deadline-Ms` (since 0.78.0), a whole
+// number of milliseconds from when a worker takes it, 0 for none: a simulation past it is a point
+// which failed, as the service answers a point past its `--timeout`.
 //
 // The points of a knob of `grid` are a count, whose values are the ones `Knob.values` of sbmlsim
 // gives (`knobValues`), or (since 0.56.0) the values themselves, each a value of the knob and
@@ -116,11 +121,17 @@
 // runs at most `MAX_DRAWS` simulations, which wait for the slots of the pool as the points of a
 // panel do and are dropped when the request aborts.
 //
-// The bundle is of the contract `panelbundle/5` since 0.65.0 (every answer carries `populations`,
-// the declarations of `populationpanel/1` with their recipes), which an endpoint of before refuses
-// as one of another contract, and an endpoint refuses a bundle of `panelbundle/4`, whose
-// population panels it would not see. `panelbundle/4` (0.64.0) gave a form its condition of the
-// knobs `when` and its constants every operation of the knobs (`evaluate`), and its declarations
+// The bundle is of the contract `panelbundle/6` since 0.78.0: its `variant` names the default
+// variant, whose answers a request without a variant gets, and `answers` carries them once, under
+// that variant, without the key "". A bundle of `panelbundle/5` carried them twice, under "" and
+// under the variant, since its reader looked the answers up by the query alone. An endpoint of
+// before refuses a `/6` bundle as one of another contract, and an endpoint refuses a bundle of
+// `/5`, which names no variant. A bundle without its `variant`, with a `variant` which is no key
+// of `answers` or with answers of the key "" is a bundle sbmlsim does not write, a 500.
+// `panelbundle/5` (0.65.0) gave every answer its `populations`, the declarations of
+// `populationpanel/1` with their recipes, which an endpoint of `panelbundle/4` would not see.
+// `panelbundle/4` (0.64.0) gave a form its condition of the knobs `when` and its constants every
+// operation of the knobs (`evaluate`), and its declarations
 // are of `panel/2`, which adds the reference bands of a panel; a `panelbundle/3` reader would run
 // the forms of one `piecewise` all at once. `panelbundle/3` (0.59.0) added the
 // `steady_state` and the `x_shift` of a run, both always. Since `panelbundle/2` (0.58.0) the curves of the runs of a live figure are its
@@ -186,7 +197,7 @@
 // not the hash of the service, whose engine and settings differ.
 
 import { EngineError } from "./loader.mjs";
-import { createPool, defaultWorkers } from "./pool.mjs";
+import { DeadlineError, createPool, defaultWorkers } from "./pool.mjs";
 
 /** The version of sbmlsim-core (`js/package.json`), which the provenance of a run names. */
 export const CORE_VERSION = "0.77.0";
@@ -195,7 +206,7 @@ export const CORE_VERSION = "0.77.0";
 export const ENGINE = `sbmlsim-core ${CORE_VERSION}`;
 
 /** The contract of a bundle this endpoint reads. */
-export const BUNDLE_CONTRACT = "panelbundle/5";
+export const BUNDLE_CONTRACT = "panelbundle/6";
 
 /** The contract of the declaration and of the simulation of a panel. */
 export const PANEL_CONTRACT = "panel/2";
@@ -408,16 +419,37 @@ function route(path) {
   return null;
 }
 
-/** The method, the URL, the body and the signal of the arguments of `fetch`. */
+/** The method, the URL, the headers, the body and the signal of the arguments of `fetch`. */
 async function readInput(input, init) {
   const request = typeof input === "object" && input !== null && typeof input.method === "string" && !(input instanceof URL) ? input : null;
   const url = String(request ? request.url : input);
   const method = String(init.method ?? request?.method ?? "GET").toUpperCase();
+  const headers = new Headers(init.headers ?? request?.headers ?? undefined);
   const signal = init.signal ?? request?.signal ?? undefined;
   let body = init.body ?? null;
   if (body === null && request && method !== "GET" && method !== "HEAD") body = await request.text();
   else if (body !== null && typeof body !== "string") body = await new Response(body).text();
-  return { url, method, signal, body };
+  return { url, method, headers, signal, body };
+}
+
+/** The request header of the deadline of every simulation of a request, see `deadlineOf`. */
+export const DEADLINE_HEADER = "X-Sbmlsim-Deadline-Ms";
+
+/** The most milliseconds of a deadline, the longest delay of `setTimeout`. */
+const MAX_DEADLINE_MS = 2147483647;
+
+/**
+ * The deadline of the simulations of a request (`DEADLINE_HEADER`): a whole number of
+ * milliseconds from 0 (no deadline) to `MAX_DEADLINE_MS`, `fallback` without the header.
+ */
+function deadlineOf(headers, fallback) {
+  const text = headers.get(DEADLINE_HEADER);
+  if (text === null) return fallback;
+  const value = /^\s*\d{1,10}\s*$/.test(text) ? Number(text) : NaN;
+  if (!(value <= MAX_DEADLINE_MS)) {
+    throw new HttpError(422, `The header ${DEADLINE_HEADER} '${text}' is no whole number of milliseconds from 0 to ${MAX_DEADLINE_MS}.`);
+  }
+  return value;
 }
 
 /**
@@ -725,6 +757,16 @@ class Slots {
  * smallest bound of theirs (see `MAX_QUEUED_SIMULATIONS`).
  */
 const poolSlots = new WeakMap();
+
+/**
+ * Whether an error of a simulation is a point which failed, as the service answers it: an error
+ * of the engine (an integration which fails, a fact of the model) or a simulation past its
+ * deadline (`DeadlineError`), which depends on the load of the machine. A run with a failed point
+ * is kept in no cache (`Runs.store`), so the next request of the state runs it again.
+ */
+function failedPoint(error) {
+  return error instanceof EngineError || error instanceof DeadlineError;
+}
 
 /** The slots of the simulations of a pool, at most `capacity` and at most its `maxQueuedJobs`. */
 function simulationSlots(pool, capacity) {
@@ -1423,6 +1465,27 @@ function percentile(sample, share) {
 }
 
 /**
+ * Checks the variant of a bundle (since `panelbundle/6`, 0.78.0): the variant whose answers a
+ * request without a variant gets, a key of `answers`, which has no key "" of its own. Throws for
+ * a bundle sbmlsim does not write, a 500 of every request.
+ */
+function checkVariant(bundleData) {
+  const { answers, variant } = bundleData;
+  if (answers === null || typeof answers !== "object" || Array.isArray(answers)) {
+    throw new Error("the bundle has no answers");
+  }
+  if (typeof variant !== "string" || variant === "") {
+    throw new Error("the bundle names no variant whose answers a request without a variant gets");
+  }
+  if (!Object.hasOwn(answers, variant)) {
+    throw new Error(`the variant '${variant}' of the bundle has no answers; its variants are ${pyList(Object.keys(answers).sort())}`);
+  }
+  if (Object.hasOwn(answers, "")) {
+    throw new Error(`the bundle has answers of the key "", which a request without a variant gets from its variant '${variant}'`);
+  }
+}
+
+/**
  * Creates the endpoint of a bundle: a function `(url, init) => Promise<Response>` with the
  * signature of `fetch`, see the module comment. Options:
  *
@@ -1441,6 +1504,12 @@ function percentile(sample, share) {
  * - `maxQueuedSimulations`: the most simulations the endpoints of the pool hand to it at once
  *   (`MAX_QUEUED_SIMULATIONS` without), the others wait in the endpoint; at most the
  *   `maxQueuedJobs` of the pool.
+ * - `deadlineMs`: the deadline of every simulation, in milliseconds from when a worker takes it (the
+ *   wait in the queue does not count), 0 for none; the `deadlineMs` of the pool without. A request
+ *   sets its own with the header `X-Sbmlsim-Deadline-Ms` (`DEADLINE_HEADER`). A simulation past
+ *   its deadline is a point which failed, as the service answers it. A request which joins a run
+ *   of another one (the same state, simulating or waiting) gets its points under the deadline of
+ *   the request which started the run.
  * - `onError`: called with `{ status, detail, url }` of every answer of a status of 500 or more,
  *   whose body carries the same `detail`; `console.error` of the detail without, `null` for none.
  *
@@ -1461,6 +1530,7 @@ export function createPanelEndpoint(options) {
     maxRunEntries = 128,
     maxInflightRuns = 32,
     maxQueuedSimulations = MAX_QUEUED_SIMULATIONS,
+    deadlineMs,
     onError = (failure) => globalThis.console?.error(`sbmlsim-core panel endpoint: ${failure.status} ${failure.detail}`),
   } = options;
   if (onError !== null && typeof onError !== "function") throw new Error("onError must be a function or null");
@@ -1469,8 +1539,12 @@ export function createPanelEndpoint(options) {
   for (const [name, value] of Object.entries({ maxRunBytes, maxRunEntries, maxInflightRuns, maxQueuedSimulations })) {
     if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive safe integer`);
   }
+  if (deadlineMs !== undefined && !(Number.isInteger(deadlineMs) && deadlineMs >= 0 && deadlineMs <= MAX_DEADLINE_MS)) {
+    throw new Error(`deadlineMs must be a whole number from 0 to ${MAX_DEADLINE_MS}`);
+  }
   const runs = new Runs(maxRunBytes, maxRunEntries, maxInflightRuns);
   const models = new Map();
+  const compiledModels = new Map();
   let loading = null;
   let ownPool = null;
   let closed = false;
@@ -1498,6 +1572,7 @@ export function createPanelEndpoint(options) {
         if (data?.contract !== BUNDLE_CONTRACT) {
           throw new Error(`the bundle is of the contract ${data?.contract}, not ${BUNDLE_CONTRACT}`);
         }
+        checkVariant(data);
         let pool = givenPool;
         if (!pool) {
           const [engine, mathlib] = await Promise.all([runtimeModule(runtime.engine), runtimeModule(runtime.mathlib)]);
@@ -1516,9 +1591,40 @@ export function createPanelEndpoint(options) {
   };
 
   /**
-   * A model of the bundle in the pool, loaded once (again after a failure): its selections and
-   * its settings with the absolute tolerance per state in the order of the states of its
-   * `model.json`.
+   * A compiled model of the bundle (the directory `compiled` of a model entry) in the pool, loaded
+   * and added once (again after a failure): its key in the pool and its description. The model
+   * keys of a variant name one compiled model (`sbmlsim.serve.export`), so the pool compiles it
+   * once and a worker instantiates it once, whichever model key a run names.
+   */
+  const compiledOf = (pool, compiled) => {
+    const dir = new URL(`${String(compiled).replace(/\/+$/, "")}/`, bundleUrl);
+    let model = compiledModels.get(dir.href);
+    if (!model) {
+      model = (async () => {
+        const [wasm, text] = await Promise.all([
+          bytesOf(new URL("model.wasm", dir)),
+          bytesOf(new URL("model.json", dir)).then((bytes) => new TextDecoder().decode(bytes)),
+        ]);
+        const description = JSON.parse(text);
+        const poolKey = dir.href;
+        if (!pool.hasModel(poolKey)) {
+          // another endpoint on the same pool may have added it meanwhile
+          await pool.addModel(poolKey, wasm, text).catch((error) => {
+            if (!pool.hasModel(poolKey)) throw error;
+          });
+        }
+        return { poolKey, description };
+      })();
+      model.catch(() => compiledModels.delete(dir.href));
+      compiledModels.set(dir.href, model);
+    }
+    return model;
+  };
+
+  /**
+   * A model of the bundle in the pool, loaded once (again after a failure): the key of its
+   * compiled model in the pool, its selections and its settings with the absolute tolerance per
+   * state in the order of the states of its `model.json`.
    */
   const modelOf = (bundleData, pool, key) => {
     let model = models.get(key);
@@ -1526,12 +1632,7 @@ export function createPanelEndpoint(options) {
       model = (async () => {
         const entry = bundleData.models?.[key];
         if (!entry) throw new Error(`the bundle has no model ${key}`);
-        const dir = String(entry.compiled).replace(/\/+$/, "");
-        const [wasm, text] = await Promise.all([
-          bytesOf(new URL(`${dir}/model.wasm`, bundleUrl)),
-          bytesOf(new URL(`${dir}/model.json`, bundleUrl)).then((bytes) => new TextDecoder().decode(bytes)),
-        ]);
-        const description = JSON.parse(text);
+        const { poolKey, description } = await compiledOf(pool, entry.compiled);
         const settings = { ...entry.settings };
         const tolerances = entry.absolute_tolerances ?? {};
         if (Object.keys(tolerances).length > 0) {
@@ -1546,13 +1647,6 @@ export function createPanelEndpoint(options) {
             }),
           };
         }
-        const poolKey = `${bundleUrl.href}#${key}`;
-        if (!pool.hasModel(poolKey)) {
-          // another endpoint on the same pool may have added it meanwhile
-          await pool.addModel(poolKey, wasm, text).catch((error) => {
-            if (!pool.hasModel(poolKey)) throw error;
-          });
-        }
         return { poolKey, selections: entry.selections, settings };
       })();
       model.catch(() => models.delete(key));
@@ -1561,15 +1655,15 @@ export function createPanelEndpoint(options) {
     return model;
   };
 
-  /** The answers of the query `variant` of a request. */
+  /** The answers of the query `variant` of a request, the ones of the variant of the bundle without one. */
   const answersOf = (bundleData, model, variant) => {
     if (variant.length > MAX_ID) throw new HttpError(422, `The variant is no text of at most ${MAX_ID} characters.`);
-    const answers = bundleData.answers?.[variant];
-    if (!answers) {
-      const variants = Object.keys(bundleData.answers ?? {}).filter((name) => name !== "").sort();
+    const key = variant === "" ? bundleData.variant : variant;
+    if (!Object.hasOwn(bundleData.answers, key)) {
+      const variants = Object.keys(bundleData.answers).sort();
       throw new HttpError(422, `The model '${model}' has no variant '${variant}'; its variants are ${pyList(variants)}.`);
     }
-    return answers;
+    return bundleData.answers[key];
   };
 
   /** The answers of a panel of a query `variant`. */
@@ -1593,7 +1687,7 @@ export function createPanelEndpoint(options) {
    * engine is a point which failed, any other error fails the run; the simulations wait for a slot
    * of the pool (`MAX_QUEUED_SIMULATIONS`) in the order of the list.
    */
-  const pointsRunner = (pool, info, run, list) => async (runSignal) => {
+  const pointsRunner = (pool, info, run, list, jobs) => async (runSignal) => {
     const slots = simulationSlots(pool, maxQueuedSimulations);
     const output = outputOf(run);
     const steadyState = steadyStateOf(run);
@@ -1611,8 +1705,8 @@ export function createPanelEndpoint(options) {
             selections: info.selections,
             settings: info.settings,
           };
-          return pool.simulate(info.poolKey, request, { signal: runSignal }).catch((error) => {
-            if (error instanceof EngineError) return null;
+          return pool.simulate(info.poolKey, request, { ...jobs, signal: runSignal }).catch((error) => {
+            if (failedPoint(error)) return null;
             throw error;
           });
         }, runSignal),
@@ -1621,7 +1715,7 @@ export function createPanelEndpoint(options) {
   };
 
   /** Runs a simulation of a panel. */
-  const simulate = async (bundleData, pool, model, panel, text, signal) => {
+  const simulate = async (bundleData, pool, model, panel, text, signal, jobs) => {
     const started = globalThis.performance?.now() ?? Date.now();
     const { values, grid, variant, draws } = readBody(text);
     const answer = panelOf(bundleData, model, panel, variant);
@@ -1652,7 +1746,7 @@ export function createPanelEndpoint(options) {
     });
 
     const output = outputOf(run);
-    const runner = (list) => pointsRunner(pool, info, run, list);
+    const runner = (list) => pointsRunner(pool, info, run, list, jobs);
 
     /**
      * The rows of every curve of a list of results, in the order of the list: the row of a
@@ -1812,7 +1906,7 @@ export function createPanelEndpoint(options) {
    * parameter of every knob at its value, its timed changes and its doses, one request of
    * `simulation/1`; `null` for a run which does not integrate.
    */
-  const runState = async (bundleData, pool, id, run, knobs, values, signal) => {
+  const runState = async (bundleData, pool, id, run, knobs, values, signal, jobs) => {
     const info = await abortable(modelOf(bundleData, pool, run.model), signal);
     const state = stateOf(knobs, values);
     const point = { preinit: preinitOf(run, knobs, state, id), changes: changesOf(run, state) };
@@ -1837,14 +1931,14 @@ export function createPanelEndpoint(options) {
                   selections: info.selections,
                   settings: info.settings,
                 },
-                { signal: runSignal },
+                { ...jobs, signal: runSignal },
               ),
             runSignal,
           )
           .then(
             (one) => [one],
             (error) => {
-              if (error instanceof EngineError) return [null];
+              if (failedPoint(error)) return [null];
               throw error;
             },
           ),
@@ -1899,7 +1993,7 @@ export function createPanelEndpoint(options) {
    * point in C order as a panel answers it; every point is a run of one state, which the requests
    * of that state share.
    */
-  const simulateMap = async (bundleData, pool, model, id, text, signal) => {
+  const simulateMap = async (bundleData, pool, model, id, text, signal, jobs) => {
     const started = globalThis.performance?.now() ?? Date.now();
     const { values, grid, variant, draws } = readBody(text);
     const answer = partOf(bundleData, model, "map", id, variant);
@@ -1925,7 +2019,7 @@ export function createPanelEndpoint(options) {
       });
       return state;
     });
-    const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal)));
+    const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal, jobs)));
     const ids = Object.keys(run.curves ?? {});
     const runsOf = results.map((result) => curvesOfRun(id, run, result, ids));
     const failed = results.flatMap((result, index) => (result === null ? [index] : []));
@@ -1991,7 +2085,7 @@ export function createPanelEndpoint(options) {
   };
 
   /** Runs the simulations of a live figure: the curve of every bound element. */
-  const simulateFigure = async (bundleData, pool, model, id, text, signal) => {
+  const simulateFigure = async (bundleData, pool, model, id, text, signal, jobs) => {
     const started = globalThis.performance?.now() ?? Date.now();
     const { variant } = readBody(text);
     const answer = partOf(bundleData, model, "figure", id, variant);
@@ -2002,7 +2096,7 @@ export function createPanelEndpoint(options) {
     const keys = Object.keys(answer.runs ?? {});
     const bindings = declaration.bindings ?? [];
     const results = await Promise.all(
-      keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal)),
+      keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal, jobs)),
     );
     const read = {};
     keys.forEach((key, k) => {
@@ -2095,7 +2189,7 @@ export function createPanelEndpoint(options) {
    * first row; a patient which does not integrate is `null` in every scalar and draw and its index
    * is in `status.failed`.
    */
-  const simulatePopulation = async (bundleData, pool, model, id, text, signal) => {
+  const simulatePopulation = async (bundleData, pool, model, id, text, signal, jobs) => {
     const started = globalThis.performance?.now() ?? Date.now();
     const { values, scan, variant } = readPopulationBody(text);
     const answer = populationOf(bundleData, model, id, variant);
@@ -2128,7 +2222,7 @@ export function createPanelEndpoint(options) {
       return { preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), changes };
     });
     const runKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, points]);
-    const results = await runs.get(runKey, pointsRunner(pool, info, run, points), signal);
+    const results = await runs.get(runKey, pointsRunner(pool, info, run, points, jobs), signal);
 
     // the times of the rows the scalars read, in the time of the simulation: a time of a change
     // after the start twice, the state before the change and after it
@@ -2206,7 +2300,7 @@ export function createPanelEndpoint(options) {
   };
 
   async function endpoint(input, init = {}) {
-    const { url, method, signal, body } = await readInput(input, init ?? {});
+    const { url, method, headers, signal, body } = await readInput(input, init ?? {});
     signal?.throwIfAborted();
     try {
       const at = url.indexOf("/api/");
@@ -2228,9 +2322,11 @@ export function createPanelEndpoint(options) {
       if (target.model !== data.model) throw new HttpError(404, `'${target.model}' is no model of this service.`);
       const runners = { simulate, mapSimulate: simulateMap, figureSimulate: simulateFigure, populationSimulate: simulatePopulation };
       if (target.name in runners) {
+        const deadline = deadlineOf(headers, deadlineMs);
+        const jobs = deadline === undefined ? {} : { deadlineMs: deadline };
         let answer;
         try {
-          answer = await runners[target.name](data, pool, target.model, target.panel, body, signal);
+          answer = await runners[target.name](data, pool, target.model, target.panel, body, signal, jobs);
         } catch (error) {
           if (error instanceof HttpError || error === signal?.reason) throw error;
           const what = { simulate: "panel", mapSimulate: "map panel", figureSimulate: "live figure", populationSimulate: "population panel" }[target.name];

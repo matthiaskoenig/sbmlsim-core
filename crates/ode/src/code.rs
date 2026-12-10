@@ -406,7 +406,7 @@ impl Printer<'_> {
                     .clone(),
                 11,
             ),
-            K::NameAvogadro => literal(self.target.number(6.02214076e23)),
+            K::NameAvogadro => literal(self.target.number(6.02214179e23)),
             K::Plus | K::Times => {
                 if a.children.is_empty() {
                     literal(self.target.integer(if a.kind == K::Plus { 0 } else { 1 }))

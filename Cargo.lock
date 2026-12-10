@@ -2862,6 +2862,7 @@ dependencies = [
 name = "sbmlsim-plot"
 version = "0.77.0"
 dependencies = [
+ "base64 0.22.1",
  "charton",
  "flate2",
  "libm",

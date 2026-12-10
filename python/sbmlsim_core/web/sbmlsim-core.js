@@ -1581,6 +1581,13 @@ var sbmlsimCore = (() => {
       poolPlanStates.get(this).close();
     }
   };
+  var DeadlineError = class extends Error {
+    constructor(deadlineMs) {
+      super(`worker deadline exceeded (${deadlineMs} ms)`);
+      this.name = "TimeoutError";
+      this.deadlineMs = deadlineMs;
+    }
+  };
   var WORKER_URL = new URL("./worker.mjs", "https://sbmlsim-core.invalid/");
   function defaultWorkers() {
     const cores = globalThis.navigator?.hardwareConcurrency ?? 2;
@@ -1783,11 +1790,7 @@ var sbmlsimCore = (() => {
           try {
             slot ??= spawn();
             slot.job = job;
-            if (job.deadlineMs > 0) job.timer = setTimeout(() => {
-              const error = new Error(`worker deadline exceeded (${job.deadlineMs} ms)`);
-              error.name = "TimeoutError";
-              retire(slot, error);
-            }, job.deadlineMs);
+            if (job.deadlineMs > 0) job.timer = setTimeout(() => retire(slot, new DeadlineError(job.deadlineMs)), job.deadlineMs);
             if (!slot.models.has(job.key)) {
               if (slot.models.size >= maxWorkerModels) {
                 const oldest = slot.models.values().next().value;
@@ -1990,7 +1993,7 @@ var sbmlsimCore = (() => {
   // panels.mjs
   var CORE_VERSION = "0.77.0";
   var ENGINE = `sbmlsim-core ${CORE_VERSION}`;
-  var BUNDLE_CONTRACT = "panelbundle/5";
+  var BUNDLE_CONTRACT = "panelbundle/6";
   var PANEL_CONTRACT = "panel/2";
   var POPULATION_CONTRACT = "populationpanel/1";
   var POPULATION_RESULT_CONTRACT = "populationresult/1";
@@ -2181,11 +2184,23 @@ var sbmlsimCore = (() => {
     const request = typeof input === "object" && input !== null && typeof input.method === "string" && !(input instanceof URL) ? input : null;
     const url = String(request ? request.url : input);
     const method = String(init.method ?? request?.method ?? "GET").toUpperCase();
+    const headers = new Headers(init.headers ?? request?.headers ?? void 0);
     const signal = init.signal ?? request?.signal ?? void 0;
     let body = init.body ?? null;
     if (body === null && request && method !== "GET" && method !== "HEAD") body = await request.text();
     else if (body !== null && typeof body !== "string") body = await new Response(body).text();
-    return { url, method, signal, body };
+    return { url, method, headers, signal, body };
+  }
+  var DEADLINE_HEADER = "X-Sbmlsim-Deadline-Ms";
+  var MAX_DEADLINE_MS = 2147483647;
+  function deadlineOf(headers, fallback) {
+    const text2 = headers.get(DEADLINE_HEADER);
+    if (text2 === null) return fallback;
+    const value = /^\s*\d{1,10}\s*$/.test(text2) ? Number(text2) : NaN;
+    if (!(value <= MAX_DEADLINE_MS)) {
+      throw new HttpError(422, `The header ${DEADLINE_HEADER} '${text2}' is no whole number of milliseconds from 0 to ${MAX_DEADLINE_MS}.`);
+    }
+    return value;
   }
   function readBody(text2) {
     let body;
@@ -2436,6 +2451,9 @@ var sbmlsimCore = (() => {
     }
   };
   var poolSlots = /* @__PURE__ */ new WeakMap();
+  function failedPoint(error) {
+    return error instanceof EngineError || error instanceof DeadlineError;
+  }
   function simulationSlots(pool, capacity) {
     const bound = Math.min(capacity, Number.isSafeInteger(pool.maxQueuedJobs) ? pool.maxQueuedJobs : capacity);
     let slots = poolSlots.get(pool);
@@ -2924,6 +2942,21 @@ var sbmlsimCore = (() => {
     const high = Math.ceil(at);
     return sorted[low] + (at - low) * (sorted[high] - sorted[low]);
   }
+  function checkVariant(bundleData) {
+    const { answers, variant } = bundleData;
+    if (answers === null || typeof answers !== "object" || Array.isArray(answers)) {
+      throw new Error("the bundle has no answers");
+    }
+    if (typeof variant !== "string" || variant === "") {
+      throw new Error("the bundle names no variant whose answers a request without a variant gets");
+    }
+    if (!Object.hasOwn(answers, variant)) {
+      throw new Error(`the variant '${variant}' of the bundle has no answers; its variants are ${pyList(Object.keys(answers).sort())}`);
+    }
+    if (Object.hasOwn(answers, "")) {
+      throw new Error(`the bundle has answers of the key "", which a request without a variant gets from its variant '${variant}'`);
+    }
+  }
   function createPanelEndpoint(options) {
     const {
       bundle,
@@ -2939,6 +2972,7 @@ var sbmlsimCore = (() => {
       maxRunEntries = 128,
       maxInflightRuns = 32,
       maxQueuedSimulations = MAX_QUEUED_SIMULATIONS,
+      deadlineMs,
       onError = (failure) => globalThis.console?.error(`sbmlsim-core panel endpoint: ${failure.status} ${failure.detail}`)
     } = options;
     if (onError !== null && typeof onError !== "function") throw new Error("onError must be a function or null");
@@ -2947,8 +2981,12 @@ var sbmlsimCore = (() => {
     for (const [name, value] of Object.entries({ maxRunBytes, maxRunEntries, maxInflightRuns, maxQueuedSimulations })) {
       if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive safe integer`);
     }
+    if (deadlineMs !== void 0 && !(Number.isInteger(deadlineMs) && deadlineMs >= 0 && deadlineMs <= MAX_DEADLINE_MS)) {
+      throw new Error(`deadlineMs must be a whole number from 0 to ${MAX_DEADLINE_MS}`);
+    }
     const runs = new Runs(maxRunBytes, maxRunEntries, maxInflightRuns);
     const models = /* @__PURE__ */ new Map();
+    const compiledModels = /* @__PURE__ */ new Map();
     let loading = null;
     let ownPool = null;
     let closed = false;
@@ -2967,6 +3005,7 @@ var sbmlsimCore = (() => {
           if (data?.contract !== BUNDLE_CONTRACT) {
             throw new Error(`the bundle is of the contract ${data?.contract}, not ${BUNDLE_CONTRACT}`);
           }
+          checkVariant(data);
           let pool = givenPool;
           if (!pool) {
             const [engine, mathlib] = await Promise.all([runtimeModule(runtime.engine), runtimeModule(runtime.mathlib)]);
@@ -2983,18 +3022,36 @@ var sbmlsimCore = (() => {
       }
       return loading;
     };
+    const compiledOf = (pool, compiled) => {
+      const dir = new URL(`${String(compiled).replace(/\/+$/, "")}/`, bundleUrl);
+      let model = compiledModels.get(dir.href);
+      if (!model) {
+        model = (async () => {
+          const [wasm, text2] = await Promise.all([
+            bytesOf3(new URL("model.wasm", dir)),
+            bytesOf3(new URL("model.json", dir)).then((bytes) => new TextDecoder().decode(bytes))
+          ]);
+          const description = JSON.parse(text2);
+          const poolKey = dir.href;
+          if (!pool.hasModel(poolKey)) {
+            await pool.addModel(poolKey, wasm, text2).catch((error) => {
+              if (!pool.hasModel(poolKey)) throw error;
+            });
+          }
+          return { poolKey, description };
+        })();
+        model.catch(() => compiledModels.delete(dir.href));
+        compiledModels.set(dir.href, model);
+      }
+      return model;
+    };
     const modelOf = (bundleData, pool, key) => {
       let model = models.get(key);
       if (!model) {
         model = (async () => {
           const entry = bundleData.models?.[key];
           if (!entry) throw new Error(`the bundle has no model ${key}`);
-          const dir = String(entry.compiled).replace(/\/+$/, "");
-          const [wasm, text2] = await Promise.all([
-            bytesOf3(new URL(`${dir}/model.wasm`, bundleUrl)),
-            bytesOf3(new URL(`${dir}/model.json`, bundleUrl)).then((bytes) => new TextDecoder().decode(bytes))
-          ]);
-          const description = JSON.parse(text2);
+          const { poolKey, description } = await compiledOf(pool, entry.compiled);
           const settings = { ...entry.settings };
           const tolerances = entry.absolute_tolerances ?? {};
           if (Object.keys(tolerances).length > 0) {
@@ -3009,12 +3066,6 @@ var sbmlsimCore = (() => {
               })
             };
           }
-          const poolKey = `${bundleUrl.href}#${key}`;
-          if (!pool.hasModel(poolKey)) {
-            await pool.addModel(poolKey, wasm, text2).catch((error) => {
-              if (!pool.hasModel(poolKey)) throw error;
-            });
-          }
           return { poolKey, selections: entry.selections, settings };
         })();
         model.catch(() => models.delete(key));
@@ -3024,12 +3075,12 @@ var sbmlsimCore = (() => {
     };
     const answersOf = (bundleData, model, variant) => {
       if (variant.length > MAX_ID) throw new HttpError(422, `The variant is no text of at most ${MAX_ID} characters.`);
-      const answers = bundleData.answers?.[variant];
-      if (!answers) {
-        const variants = Object.keys(bundleData.answers ?? {}).filter((name) => name !== "").sort();
+      const key = variant === "" ? bundleData.variant : variant;
+      if (!Object.hasOwn(bundleData.answers, key)) {
+        const variants = Object.keys(bundleData.answers).sort();
         throw new HttpError(422, `The model '${model}' has no variant '${variant}'; its variants are ${pyList(variants)}.`);
       }
-      return answers;
+      return bundleData.answers[key];
     };
     const panelOf = (bundleData, model, panel, variant) => {
       const answer = answersOf(bundleData, model, variant).panels?.[panel];
@@ -3042,7 +3093,7 @@ var sbmlsimCore = (() => {
       }
       return answer;
     };
-    const pointsRunner = (pool, info, run, list) => async (runSignal) => {
+    const pointsRunner = (pool, info, run, list, jobs) => async (runSignal) => {
       const slots = simulationSlots(pool, maxQueuedSimulations);
       const output = outputOf(run);
       const steadyState = steadyStateOf(run);
@@ -3060,15 +3111,15 @@ var sbmlsimCore = (() => {
               selections: info.selections,
               settings: info.settings
             };
-            return pool.simulate(info.poolKey, request, { signal: runSignal }).catch((error) => {
-              if (error instanceof EngineError) return null;
+            return pool.simulate(info.poolKey, request, { ...jobs, signal: runSignal }).catch((error) => {
+              if (failedPoint(error)) return null;
               throw error;
             });
           }, runSignal)
         )
       );
     };
-    const simulate = async (bundleData, pool, model, panel, text2, signal) => {
+    const simulate = async (bundleData, pool, model, panel, text2, signal, jobs) => {
       const started = globalThis.performance?.now() ?? Date.now();
       const { values, grid, variant, draws } = readBody(text2);
       const answer = panelOf(bundleData, model, panel, variant);
@@ -3095,7 +3146,7 @@ var sbmlsimCore = (() => {
         return { preinit: preinitOf(run, knobs, state, `the panel ${panel}`), changes: changesOf(run, state) };
       });
       const output = outputOf(run);
-      const runner = (list) => pointsRunner(pool, info, run, list);
+      const runner = (list) => pointsRunner(pool, info, run, list, jobs);
       const rowsOf = (list) => {
         const out = {};
         const failedAt = [];
@@ -3218,7 +3269,7 @@ var sbmlsimCore = (() => {
       }
       return answer;
     };
-    const runState = async (bundleData, pool, id, run, knobs, values, signal) => {
+    const runState = async (bundleData, pool, id, run, knobs, values, signal, jobs) => {
       const info = await abortable(modelOf(bundleData, pool, run.model), signal);
       const state = stateOf(knobs, values);
       const point = { preinit: preinitOf(run, knobs, state, id), changes: changesOf(run, state) };
@@ -3240,13 +3291,13 @@ var sbmlsimCore = (() => {
               selections: info.selections,
               settings: info.settings
             },
-            { signal: runSignal }
+            { ...jobs, signal: runSignal }
           ),
           runSignal
         ).then(
           (one) => [one],
           (error) => {
-            if (error instanceof EngineError) return [null];
+            if (failedPoint(error)) return [null];
             throw error;
           }
         ),
@@ -3285,7 +3336,7 @@ var sbmlsimCore = (() => {
       checkLimits(values, {}, { ...DEFAULT_LIMITS, ...declaration?.limits });
       return { values, variant };
     };
-    const simulateMap = async (bundleData, pool, model, id, text2, signal) => {
+    const simulateMap = async (bundleData, pool, model, id, text2, signal, jobs) => {
       const started = globalThis.performance?.now() ?? Date.now();
       const { values, grid, variant, draws } = readBody(text2);
       const answer = partOf(bundleData, model, "map", id, variant);
@@ -3309,7 +3360,7 @@ var sbmlsimCore = (() => {
         });
         return state;
       });
-      const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal)));
+      const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal, jobs)));
       const ids = Object.keys(run.curves ?? {});
       const runsOf = results.map((result) => curvesOfRun(id, run, result, ids));
       const failed = results.flatMap((result, index) => result === null ? [index] : []);
@@ -3365,7 +3416,7 @@ var sbmlsimCore = (() => {
       }
       return { simulation: null, points: binding.points, x, y, x_unit: recipe.x.unit ?? null, unit: recipe.y.unit ?? null };
     };
-    const simulateFigure = async (bundleData, pool, model, id, text2, signal) => {
+    const simulateFigure = async (bundleData, pool, model, id, text2, signal, jobs) => {
       const started = globalThis.performance?.now() ?? Date.now();
       const { variant } = readBody(text2);
       const answer = partOf(bundleData, model, "figure", id, variant);
@@ -3376,7 +3427,7 @@ var sbmlsimCore = (() => {
       const keys = Object.keys(answer.runs ?? {});
       const bindings = declaration.bindings ?? [];
       const results = await Promise.all(
-        keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal))
+        keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal, jobs))
       );
       const read = {};
       keys.forEach((key, k) => {
@@ -3454,7 +3505,7 @@ var sbmlsimCore = (() => {
       if (rows !== n) throw new Error(`the run of the population ${id} carries ${rows} rows of scores, not the ${n} patients of its declaration`);
       return answer;
     };
-    const simulatePopulation = async (bundleData, pool, model, id, text2, signal) => {
+    const simulatePopulation = async (bundleData, pool, model, id, text2, signal, jobs) => {
       const started = globalThis.performance?.now() ?? Date.now();
       const { values, scan, variant } = readPopulationBody(text2);
       const answer = populationOf(bundleData, model, id, variant);
@@ -3484,7 +3535,7 @@ var sbmlsimCore = (() => {
         return { preinit: [...preinit].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), changes };
       });
       const runKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, points]);
-      const results = await runs.get(runKey, pointsRunner(pool, info, run, points), signal);
+      const results = await runs.get(runKey, pointsRunner(pool, info, run, points, jobs), signal);
       const doubled = changeTimes(run);
       const times = run.times.flatMap((time) => doubled.has(time) ? [time, time] : [time]);
       const n = points.length;
@@ -3555,7 +3606,7 @@ var sbmlsimCore = (() => {
       };
     };
     async function endpoint(input, init = {}) {
-      const { url, method, signal, body } = await readInput(input, init ?? {});
+      const { url, method, headers, signal, body } = await readInput(input, init ?? {});
       signal?.throwIfAborted();
       try {
         const at = url.indexOf("/api/");
@@ -3577,9 +3628,11 @@ var sbmlsimCore = (() => {
         if (target.model !== data.model) throw new HttpError(404, `'${target.model}' is no model of this service.`);
         const runners = { simulate, mapSimulate: simulateMap, figureSimulate: simulateFigure, populationSimulate: simulatePopulation };
         if (target.name in runners) {
+          const deadline = deadlineOf(headers, deadlineMs);
+          const jobs = deadline === void 0 ? {} : { deadlineMs: deadline };
           let answer2;
           try {
-            answer2 = await runners[target.name](data, pool, target.model, target.panel, body, signal);
+            answer2 = await runners[target.name](data, pool, target.model, target.panel, body, signal, jobs);
           } catch (error) {
             if (error instanceof HttpError || error === signal?.reason) throw error;
             const what = { simulate: "panel", mapSimulate: "map panel", figureSimulate: "live figure", populationSimulate: "population panel" }[target.name];
@@ -3712,6 +3765,33 @@ var sbmlsimCore = (() => {
     memory = instance.exports.memory;
     instance.exports._initialize?.();
     return { exports: instance.exports, diagnostics: () => written.trim().slice(0, MAX_DIAGNOSTICS) };
+  }
+  function columnValues(column) {
+    if (Array.isArray(column)) {
+      return Float64Array.from(column, (v) => typeof v === "number" && Number.isFinite(v) ? v : NaN);
+    }
+    const keys = column !== null && typeof column === "object" ? Object.keys(column) : [];
+    if (keys.length !== 1 || keys[0] !== "f64" || typeof column.f64 !== "string") {
+      throw new PlotError('a column is an array of numbers or {"f64": "<base64>"}');
+    }
+    let binary;
+    try {
+      binary = atob(column.f64);
+    } catch {
+      throw new PlotError("`f64` is no base64 of doubles");
+    }
+    if (binary.length % 8 !== 0) {
+      throw new PlotError(`\`f64\` holds ${binary.length} bytes, which are no whole doubles of 8 bytes`);
+    }
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const view = new DataView(bytes.buffer);
+    const values = new Float64Array(binary.length / 8);
+    for (let i = 0; i < values.length; i += 1) {
+      const v = view.getFloat64(i * 8, true);
+      values[i] = Number.isFinite(v) ? v : NaN;
+    }
+    return values;
   }
   function textOf(spec) {
     const text2 = typeof spec === "string" ? spec : JSON.stringify(spec);
@@ -4036,6 +4116,13 @@ var sbmlsimCore = (() => {
     if (ka.length !== keys(b).length) return false;
     return ka.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
   }
+  function valueCount(column) {
+    try {
+      return columnValues(column).length;
+    } catch {
+      return void 0;
+    }
+  }
   function recolouredElements(current, next) {
     const plots = /* @__PURE__ */ new Set(["plots"]);
     const elements = /* @__PURE__ */ new Set(["elements"]);
@@ -4050,7 +4137,7 @@ var sbmlsimCore = (() => {
       for (let e = 0; e < eb.length; e += 1) {
         const [x, y] = [ea[e], eb[e]];
         if (x?.kind === "polygons" && y?.kind === "polygons") {
-          if (!sameBut(x, y, RECOLOURED) || y.values?.length !== y.rings?.length) return null;
+          if (!sameBut(x, y, RECOLOURED) || valueCount(y.values) !== y.rings?.length) return null;
           if (!sameJson(x.values, y.values) || !sameJson(x.scale, y.scale)) changed.push([x, y]);
         } else if (!sameJson(x, y)) {
           return null;
@@ -4215,7 +4302,7 @@ var sbmlsimCore = (() => {
         }
         break;
       case "polygons": {
-        const value = element.values?.[hit.index];
+        const value = element.values === void 0 ? void 0 : columnValues(element.values)[hit.index];
         const bar = plot.colorbar ?? plot.colorbars?.[0];
         const label = bar?.label ? oneLine(bar.label) : "value";
         lines.push([label, typeof value === "number" && Number.isFinite(value) ? format(value) : "no value"]);

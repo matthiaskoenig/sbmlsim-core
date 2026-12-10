@@ -117,6 +117,9 @@
 //! of a model from its description alone, and which a reader before 0.45.0 refuses as unknown
 //! fields. Since 0.45.0 the [`ModelDescription::units`] are the units sbmlsim names, not the
 //! factor expressions of the compiler.
+//! The [`ModelDescription::time_roots`] (0.78.0), absent and empty by default, which a reader
+//! before 0.78.0 refuses as an unknown field: a description without them has every root
+//! function located by CVODE, as before.
 //!
 //! The [`ModelDescription::draws`] of `model/2`, changed in place after 0.77.0: the ids of the
 //! draws of distrib of the model, absent when there is none, which tells a host that the model
@@ -362,6 +365,19 @@ pub struct ModelDescription {
     /// The number of root functions of the discontinuities of the math, the last ones of the
     /// `n_roots` (the ones before them are those of the triggers of the events).
     pub n_discontinuity_roots: u32,
+    /// The root functions of the discontinuities of the math (their indices into the
+    /// [`ModelDescription::n_roots`] of `model_roots`, ascending) which are affine functions of
+    /// the time alone, `a·t + b` with `a` and `b` of the parameters which no rule assigns (a
+    /// rule which reads the time or a state): one zero at most between two changes of the
+    /// parameters, a jump of an input at a time. The engine locates their zeros itself from two
+    /// values and integrates to them as stop times, where it starts the integration again as at
+    /// a zero CVODE locates, and CVODE sees them as constants: a step of the integrator never
+    /// crosses the jump, and the integration starts again at the exact time of it. The root
+    /// functions of the triggers stay CVODE's, whose events execute after the step which
+    /// reached them. Empty by default (and for a model with delays): every root function is one
+    /// of CVODE.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_roots: Vec<u32>,
     /// The number of constants of the model, which `p` holds behind the parameters (see the
     /// crate documentation).
     pub n_constants: u32,
@@ -1133,6 +1149,7 @@ mod tests {
             }],
             n_roots: 3,
             n_discontinuity_roots: 1,
+            time_roots: Vec::new(),
             n_constants: 2,
             n_delays: 0,
             max_delay: None,

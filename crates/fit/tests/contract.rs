@@ -172,11 +172,18 @@ fn the_starts_of_a_fit_run_on_the_threads_of_its_batch() {
     request["starts"] = json!([[3.0], [3.0], [3.0], [3.0]]);
     request["threads"] = json!(4);
 
-    let answer = run(request).unwrap();
-
-    assert_eq!(answer.runs.len(), 4);
-    let chains: Vec<f64> = answer.runs.iter().map(|run| run.seconds).collect();
-    next_to_each_other(answer.seconds, &chains, "the fit of the four starts");
+    let mut answer = None;
+    next_to_each_other("the fit of the four starts", || {
+        let ran = run(request.clone()).unwrap();
+        assert_eq!(ran.runs.len(), 4);
+        let measured = (
+            ran.seconds,
+            ran.runs.iter().map(|run| run.seconds).collect(),
+        );
+        answer = Some(ran);
+        measured
+    });
+    let answer = answer.unwrap();
     // and every one of them is the same fit, which no thread of the others disturbed
     let costs: Vec<f64> = answer.runs.iter().map(|run| run.cost).collect();
     assert!(

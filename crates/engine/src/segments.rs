@@ -11,6 +11,7 @@ use crate::jumps::{Carry, rate_after, rate_before, root_shift};
 use crate::model::ModelFns;
 use crate::roots::RootGuard;
 use crate::solver::{Integrator, Problem};
+use crate::stops::{TimeRoots, Zero};
 use crate::{EngineError, OUTPUT_LIMIT_FLAG, STALL_FLAG};
 
 /// A column of the result.
@@ -1023,6 +1024,43 @@ impl Jump {
             return Ok(());
         };
         cvode.rate(t, &mut self.rate)?;
+        self.shift(problem, root, t, y, window, sensitivities)
+    }
+
+    /// A stop at a zero of the root function `root` of the model at `t` which is an affine
+    /// function of the time alone ([`crate::stops`]), which the integration stopped at as a stop
+    /// time: as [`Jump::root`], with the rate of the model at `t` in the place of the one within
+    /// the step of CVODE (the integration may not have reached `t`, a zero too close to
+    /// integrate to); the rate before the zero is the one of the window before it all the same.
+    #[allow(clippy::too_many_arguments)]
+    pub fn zero(
+        &mut self,
+        problem: &Problem<'_>,
+        root: usize,
+        t: f64,
+        y: &[f64],
+        window: f64,
+        sensitivities: &Sensitivities,
+        discontinuity: bool,
+    ) -> Result<(), EngineError> {
+        self.fixed();
+        self.discontinuity = discontinuity;
+        problem.model.rhs(t, y, &problem.p, &mut self.rate);
+        problem.model.check_error()?;
+        self.shift(problem, root, t, y, window, sensitivities)
+    }
+
+    /// The rate before the zero of `root` at `t`, from the rate at it in `self.rate`, and the
+    /// shift of its time along every sensitivity.
+    fn shift(
+        &mut self,
+        problem: &Problem<'_>,
+        root: usize,
+        t: f64,
+        y: &[f64],
+        window: f64,
+        sensitivities: &Sensitivities,
+    ) -> Result<(), EngineError> {
         rate_before(
             problem.model,
             t,
@@ -1504,6 +1542,48 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
     before_events: bool,
     guard: &mut RootGuard,
 ) -> Result<(), EngineError> {
+    // the zeros of the root functions of the time alone are stop times of this integration
+    let mut zeros = TimeRoots::new(problem);
+    problem.masked = !zeros.is_empty();
+    let integrated = integrate_stops(
+        cvode,
+        problem,
+        settings,
+        start,
+        y0,
+        end,
+        output,
+        recorder,
+        events,
+        changes,
+        scratch,
+        before_events,
+        guard,
+        &mut zeros,
+    );
+    problem.masked = false;
+    integrated
+}
+
+/// [`integrate_events`] with the zeros of the root functions of the time alone (`zeros`) as
+/// stop times.
+#[allow(clippy::too_many_arguments)]
+fn integrate_stops<const DAE: bool, H: crate::delay::Mode>(
+    cvode: &mut Integrator<DAE, H>,
+    problem: &mut Problem<'_>,
+    settings: &IntegratorSettings,
+    start: f64,
+    y0: &mut [f64],
+    end: f64,
+    output: SegmentOutput<'_>,
+    recorder: &mut Recorder<'_>,
+    events: &mut Events<'_, DAE>,
+    changes: &Changes,
+    scratch: &mut Scratch,
+    before_events: bool,
+    guard: &mut RootGuard,
+    zeros: &mut TimeRoots,
+) -> Result<(), EngineError> {
     let m = problem.n_model;
     let model = problem.model;
     let n_roots = problem.n_roots;
@@ -1641,9 +1721,18 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
         }
         let change = changes.time(k);
         let target = change.unwrap_or(end);
-        let tstop = events.next_time().map_or(target, |x| x.min(target));
+        if !started {
+            // the parameters change only where the integration starts again
+            zeros.locate(model, t, &y[..m], &problem.p, end)?;
+        }
+        let limit = events.next_time().map_or(target, |x| x.min(target));
+        // the stop of a zero of a root function of the time alone before the change, the
+        // pending execution or the end, from where the time moves on to the zero
+        let tstop = zeros.next(t, limit).map_or(limit, |stop| stop.min(limit));
+        let zero = |from: f64| zeros.at(from, tstop, limit);
         if too_close(t, tstop) {
             // a stop too close to integrate to: the state at `t` is the state there
+            let zero = zero(t);
             t = tstop;
             guard.stop(t)?;
             if let Some(jump) = jump.as_mut() {
@@ -1669,17 +1758,50 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
                 watch(recorder, k);
                 continue;
             }
+            // a zero of a root function of the time alone, as one which CVODE returned at
+            let kind = match zero {
+                Some(Zero {
+                    root,
+                    time,
+                    discontinuity,
+                }) => {
+                    // the output times before the zero have the state before it
+                    out.write(t, y, &problem.p, false, recorder)?;
+                    t = time;
+                    guard.stop(t)?;
+                    // the algebraic states of the branch after the jump
+                    if DAE && let Some(projection) = &mut events.constraints {
+                        projection.project(t, &mut y[..m], &problem.p)?;
+                    }
+                    let discontinuity = guard.root(t, discontinuity, cvode.steps())?;
+                    if let (Some(jump), Some(sensitivities)) =
+                        (jump.as_mut(), recorder.sensitivities.as_ref())
+                    {
+                        jump.zero(
+                            problem,
+                            root,
+                            t,
+                            &y[..m],
+                            events.window(),
+                            sensitivities,
+                            discontinuity,
+                        )?;
+                    }
+                    StopKind::Root { discontinuity }
+                }
+                None => StopKind::Stop,
+            };
             let next = out.next;
-            if out.stop(
-                t,
-                y,
-                &mut problem.p,
-                StopKind::Stop,
-                events,
-                recorder,
-                &mut jump,
-            )? {
+            let executed = out.stop(t, y, &mut problem.p, kind, events, recorder, &mut jump)?;
+            if executed
+                || kind
+                    == (StopKind::Root {
+                        discontinuity: true,
+                    })
+            {
                 started = false;
+            }
+            if executed {
                 guard.executed(t, cvode.steps());
             }
             if out.next != next {
@@ -1715,31 +1837,62 @@ pub(crate) fn integrate_events<const DAE: bool, H: crate::delay::Mode>(
             cvode.integrate(problem, tout, CV_NORMAL)?
         };
         recorder.last_step(cvode)?;
-        let root = flag == CV_ROOT_RETURN;
+        // a zero of a root function of the time alone which the integration stopped at
+        let zero = if flag == CV_TSTOP_RETURN || (flag == CV_ROOT_RETURN && tret == tstop) {
+            zero(t)
+        } else {
+            None
+        };
+        let root = flag == CV_ROOT_RETURN || zero.is_some();
         // a zero of a root function of a discontinuity at which CVODE starts again (the guard
         // of the restarts: libroadrunner's count of roots close together, no second restart at
         // the time of the last one)
         let discontinuity = root && {
-            let found = cvode.at_discontinuity(problem)?;
-            guard.root(tret, found, cvode.steps())?
+            let found = (flag == CV_ROOT_RETURN && cvode.at_discontinuity(problem)?)
+                || zero.is_some_and(|zero| zero.discontinuity);
+            guard.root(zero.map_or(tret, |zero| zero.time), found, cvode.steps())?
         };
         if steps && !root && flag != CV_TSTOP_RETURN {
             advance.step(tret)?;
         }
-        // CVODE returns the stop time exactly when it reaches it
-        t = if flag == CV_TSTOP_RETURN { tstop } else { tret };
+        // CVODE returns the stop time exactly when it reaches it; the state at the stop of a
+        // zero of a root function of the time alone is the state at the zero
+        t = match zero {
+            Some(zero) => zero.time,
+            None if flag == CV_TSTOP_RETURN => tstop,
+            None => tret,
+        };
         guard.stop(t)?;
         y.copy_from_slice(cvode.state());
         if let Some(states) = recorder.state_sensitivities() {
             cvode.sensitivities(states)?;
         }
+        // the output times before a zero of a root function of the time alone have the state
+        // at its stop, before it
+        if zero.is_some() {
+            out.write(tstop, y, &problem.p, false, recorder)?;
+            // the algebraic states of the branch after the jump
+            if DAE && let Some(projection) = &mut events.constraints {
+                projection.project(t, &mut y[..m], &problem.p)?;
+            }
+        }
         // where the time of the stop moves along the sensitivities: the zero of a root function
         if let (Some(jump), Some(sensitivities)) = (jump.as_mut(), recorder.sensitivities.as_ref())
         {
-            if root {
+            if flag == CV_ROOT_RETURN {
                 jump.root(
                     cvode,
                     problem,
+                    t,
+                    &y[..m],
+                    events.window(),
+                    sensitivities,
+                    discontinuity,
+                )?;
+            } else if let Some(Zero { root, .. }) = zero {
+                jump.zero(
+                    problem,
+                    root,
                     t,
                     &y[..m],
                     events.window(),
@@ -1869,6 +2022,8 @@ mod tests {
             interpolation: None,
             n_roots: 0,
             n_discontinuity_roots: 0,
+            time_roots: &[],
+            masked: false,
             model: &model,
             p: p.clone(),
             pattern: Some(crate::pattern_of(&desc)),

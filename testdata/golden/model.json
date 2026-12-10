@@ -135,6 +135,9 @@
   ],
   "n_roots": 2,
   "n_discontinuity_roots": 1,
+  "time_roots": [
+    1
+  ],
   "n_constants": 4,
   "units": {
     "C": "litre",

@@ -158,6 +158,45 @@ function instantiate(module) {
   return { exports: instance.exports, diagnostics: () => written.trim().slice(0, MAX_DIAGNOSTICS) };
 }
 
+/**
+ * The numbers of a column of a `figure/1` spec, in either of its forms: an array of numbers and
+ * `null`, or (since 0.78.0) `{"f64": "<base64>"}`, the base64 of its doubles, each the 8 bytes of
+ * IEEE 754 binary64 in little endian order. A gap (`null`, or a value which is not finite) is NaN.
+ * The renderer reads both forms itself; this is for a page which reads the numbers of a spec.
+ * Runs in browsers and Node alike (`atob`, `DataView`).
+ *
+ * @param {Array<number|null>|{f64: string}} column the column
+ * @returns {Float64Array} its numbers, a gap NaN
+ * @throws {PlotError} for an object which is no encoded column or whose bytes are no whole doubles
+ */
+export function columnValues(column) {
+  if (Array.isArray(column)) {
+    return Float64Array.from(column, (v) => (typeof v === "number" && Number.isFinite(v) ? v : NaN));
+  }
+  const keys = column !== null && typeof column === "object" ? Object.keys(column) : [];
+  if (keys.length !== 1 || keys[0] !== "f64" || typeof column.f64 !== "string") {
+    throw new PlotError('a column is an array of numbers or {"f64": "<base64>"}');
+  }
+  let binary;
+  try {
+    binary = atob(column.f64);
+  } catch {
+    throw new PlotError("`f64` is no base64 of doubles");
+  }
+  if (binary.length % 8 !== 0) {
+    throw new PlotError(`\`f64\` holds ${binary.length} bytes, which are no whole doubles of 8 bytes`);
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  const view = new DataView(bytes.buffer);
+  const values = new Float64Array(binary.length / 8);
+  for (let i = 0; i < values.length; i += 1) {
+    const v = view.getFloat64(i * 8, true);
+    values[i] = Number.isFinite(v) ? v : NaN;
+  }
+  return values;
+}
+
 /** The text of a spec: its JSON, or the string it is. */
 function textOf(spec) {
   const text = typeof spec === "string" ? spec : JSON.stringify(spec);

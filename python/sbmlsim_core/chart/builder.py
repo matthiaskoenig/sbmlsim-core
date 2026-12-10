@@ -49,6 +49,7 @@ import numpy as np
 from sbmlsim_core._core import image_png, render_png, render_svg
 from sbmlsim_core.chart._atomic import write_bytes_atomic, write_text_atomic
 from sbmlsim_core.chart.colors import color_alpha
+from sbmlsim_core.chart.columns import DENSE_COLUMN_LENGTH, encode_column
 from sbmlsim_core.chart.thinning import THIN_TOLERANCE, thin_elements
 from sbmlsim_core.chart.units import (
     application_quantity,
@@ -508,16 +509,23 @@ def _column(values: np.ndarray) -> np.ndarray:
 
     The columns of curves, bands and areas are kept as arrays until the spec
     is built, which thins them first (`ChartPlot._thinned_elements`) and
-    then writes them as numbers (`_listed`).
+    then writes them as numbers or encoded (`_listed`).
     """
     return np.array(values, dtype=float).ravel()
 
 
-def _listed(element: dict[str, Any]) -> dict[str, Any]:
-    """Get an element of the spec with its columns as numbers, see `_column`."""
+def _listed(element: dict[str, Any], dense: bool) -> dict[str, Any]:
+    """Get an element of the spec with its columns as numbers, see `_column`.
+
+    With `dense`, a column of at least `DENSE_COLUMN_LENGTH` values is written
+    as the base64 of its doubles, `{"f64": "<base64>"}` (see `columns`).
+    """
     for key, value in element.items():
         if isinstance(value, np.ndarray):
-            element[key] = _numbers(value)
+            if dense and value.size >= DENSE_COLUMN_LENGTH:
+                element[key] = encode_column(value)
+            else:
+                element[key] = _numbers(value)
     return element
 
 
@@ -2519,6 +2527,10 @@ class ChartPlot:
 
     def spec(self) -> dict[str, Any]:
         """Get the plot as a dictionary of `figure/1`."""
+        return self._spec(dense=False)
+
+    def _spec(self, dense: bool) -> dict[str, Any]:
+        """Get the plot as a dictionary of `figure/1`, see `_listed` for `dense`."""
         spec: dict[str, Any] = {
             "id": self.id,
             "row": self.row,
@@ -2573,7 +2585,7 @@ class ChartPlot:
             spec["aspect"] = self.aspect
         spec["elements"] = self._thinned_elements(spec)
         spec = copy.deepcopy(spec)
-        spec["elements"] = [_listed(e) for e in spec["elements"]]
+        spec["elements"] = [_listed(e, dense) for e in spec["elements"]]
         return spec
 
     def _thinned_elements(self, spec: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -3160,8 +3172,13 @@ class Chart:
 
         Returns:
             A copy of the spec with the snake case fields of the contract, an
-            optional field which is `None` left out and a gap `None`.
+            optional field which is `None` left out, every column an array of
+            numbers and a gap `None`.
         """
+        return self._spec(dense=False)
+
+    def _spec(self, dense: bool) -> dict[str, Any]:
+        """Get the spec, the long columns of its lines encoded with `dense`."""
         spec: dict[str, Any] = {
             "contract": FIGURE_CONTRACT,
             "width": self.width,
@@ -3194,16 +3211,27 @@ class Chart:
             spec["row_titles"] = self.row_titles
         if self.drawing:
             spec["drawing"] = True
-        spec["plots"] = [plot.spec() for plot in self.plots]
+        spec["plots"] = [plot._spec(dense) for plot in self.plots]
         return spec
 
     def to_json(self) -> str:
         """Get the spec as the JSON text the renderer reads.
 
+        The JSON is compact, without a space between its tokens, and every
+        number is the shortest text which reads back as the same double.
+        Since 0.78.0 a column of a curve, a band or an area of at least
+        `DENSE_COLUMN_LENGTH` (64) values is written as the base64 of its
+        doubles, `{"f64": "<base64>"}`, about 10.7 bytes per value, which
+        holds every double bit for bit and a gap as NaN; the shorter columns
+        stay arrays. `plain_spec(json.loads(text))` gives `spec()` exactly.
+
         Returns:
-            The JSON, in which a gap is `null` and never `NaN`.
+            The JSON, in which a gap is `null` in an array and NaN in an
+            encoded column, never the text `NaN`.
         """
-        return json.dumps(self.spec(), allow_nan=False)
+        return json.dumps(
+            self._spec(dense=True), allow_nan=False, separators=(",", ":")
+        )
 
     def svg(self) -> str:
         """Draw the chart as SVG.
@@ -3246,7 +3274,8 @@ class Chart:
     ) -> Path:
         """Save the chart as SVG, PNG or JSON by the suffix of the path.
 
-        The file is written atomically.
+        The file is written atomically. The JSON is the compact text of
+        `to_json`.
 
         Args:
             path: the file, its suffix `.svg`, `.png` or `.json`.
@@ -3266,7 +3295,7 @@ class Chart:
         elif suffix == ".png":
             write_bytes_atomic(path, self.png(dpi, threads))
         elif suffix == ".json":
-            write_text_atomic(path, json.dumps(self.spec(), allow_nan=False, indent=2))
+            write_text_atomic(path, self.to_json())
         else:
             raise ValueError(
                 f"A chart is saved as {', '.join(SAVE_SUFFIXES)}, not as "

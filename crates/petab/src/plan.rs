@@ -265,6 +265,18 @@ impl Evaluation {
     }
 }
 
+/// How the derivative of a simulation in an estimated parameter follows from its forward
+/// sensitivities ([`Plan::sensitivity_request`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SensitivityLink {
+    /// The sensitivity of the run, its index in the sensitivities of the request.
+    pub target: usize,
+    /// The estimated parameter, its index in [`Plan::estimated`].
+    pub parameter: usize,
+    /// The derivative of the target in the parameter.
+    pub factor: f64,
+}
+
 /// A problem translated into simulations of the engine.
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -1133,6 +1145,131 @@ impl Plan {
         (0..self.simulations.len())
             .map(|simulation| self.request(simulation, x))
             .collect()
+    }
+
+    /// The request of a simulation at the values of the estimated parameters with the forward
+    /// sensitivities its observables need for their derivatives in the estimated parameters,
+    /// and how those derivatives follow from the sensitivities of the run: the targets of the
+    /// estimated parameters and of the values of the first period which read them are the
+    /// sensitivities of the request, and every [`SensitivityLink`] adds the sensitivity of one
+    /// of them, times the derivative of the target in the parameter, to the derivative in one
+    /// estimated parameter.
+    ///
+    /// # Errors
+    ///
+    /// A value of the first period whose formula has no derivative in an estimated parameter
+    /// it reads.
+    ///
+    /// # Panics
+    ///
+    /// As [`Plan::request`].
+    pub fn sensitivity_request(
+        &self,
+        simulation: usize,
+        x: &[f64],
+    ) -> Result<(SimulationRequest, Vec<SensitivityLink>), PetabError> {
+        let values = self.values(x);
+        let mut request = self.request(simulation, x);
+        let position: HashMap<usize, usize> = self
+            .estimated()
+            .into_iter()
+            .enumerate()
+            .map(|(at, k)| (k, at))
+            .collect();
+        let mut targets: Vec<String> = Vec::new();
+        let mut target_of = |id: &str| match targets.iter().position(|t| t == id) {
+            Some(at) => at,
+            None => {
+                targets.push(id.to_string());
+                targets.len() - 1
+            }
+        };
+        let mut links = Vec::new();
+        for (k, parameter) in self.parameters.iter().enumerate() {
+            if let Some(&at) = position.get(&k) {
+                links.push(SensitivityLink {
+                    target: target_of(&parameter.target),
+                    parameter: at,
+                    factor: 1.0,
+                });
+            }
+        }
+        let start = request.start;
+        for value in &self.simulations[simulation].initial {
+            let read: Vec<f64> = value.parameters.iter().map(|&k| values[k]).collect();
+            for (symbol, k) in value.parameters.iter().enumerate() {
+                let Some(&at) = position.get(k) else {
+                    continue;
+                };
+                let derivative = value.formula.derivative(symbol).map_err(|message| {
+                    PetabError::Unsupported(format!(
+                        "the value of '{}' of a first period has no derivative in '{}': \
+                         {message}",
+                        value.target, self.parameters[*k].id
+                    ))
+                })?;
+                links.push(SensitivityLink {
+                    target: target_of(&value.target),
+                    parameter: at,
+                    factor: derivative.evaluate(&read, start),
+                });
+            }
+        }
+        request.sensitivities = targets;
+        Ok((request, links))
+    }
+
+    /// The derivatives of the simulated values of the measurements (in the order of the
+    /// measurement table) in the estimated parameters (in the order of [`Plan::estimated`]),
+    /// `n_measurements * n_estimated` values, row major: the results of the requests of
+    /// [`Plan::sensitivity_request`] and their links, one per simulation. The derivatives of a
+    /// measurement whose simulation failed or carries no sensitivities are `NaN`.
+    ///
+    /// # Panics
+    ///
+    /// For results or links which are not one per simulation.
+    #[must_use]
+    pub fn simulated_sensitivities(
+        &self,
+        results: &[Result<SimulationResult, String>],
+        links: &[Vec<SensitivityLink>],
+    ) -> Vec<f64> {
+        assert_eq!(
+            results.len(),
+            self.simulations.len(),
+            "one result per simulation"
+        );
+        assert_eq!(links.len(), self.simulations.len(), "links per simulation");
+        let n = self.estimated().len();
+        let mut out = vec![f64::NAN; self.measurements.len() * n];
+        for ((planned, result), links) in self.simulations.iter().zip(results).zip(links) {
+            let Ok(table) = result else { continue };
+            let Some(sensitivities) = &table.sensitivities else {
+                continue;
+            };
+            let width = table.columns.len();
+            let n_targets = sensitivities.parameters.len();
+            let times: Vec<f64> = (0..table.n_rows)
+                .map(|row| table.values[row * width])
+                .collect();
+            for &k in &planned.measurements {
+                let m = &self.measurements[k];
+                let (Some(row), Some(column)) = (
+                    row_of(m.time, &times, m.after),
+                    table.columns.iter().position(|c| *c == m.column),
+                ) else {
+                    continue;
+                };
+                let at = (row * width + column) * n_targets;
+                let derivatives = &mut out[k * n..(k + 1) * n];
+                derivatives.fill(0.0);
+                for link in links {
+                    derivatives[link.parameter] +=
+                        sensitivities.values[at + link.target] * link.factor;
+                }
+            }
+        }
+        out
     }
 
     /// Whether an estimated parameter has a prior, which makes the objective of PEtab the

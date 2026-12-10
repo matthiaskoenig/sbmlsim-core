@@ -91,6 +91,7 @@ mod segments;
 mod solver;
 mod steady;
 mod stepper;
+mod stops;
 
 use sbmlsim_abi::draws::{DRAW_U_PREFIX, DRAW_X_PREFIX, child_seed, draw_unit, no_seed};
 use sbmlsim_abi::{

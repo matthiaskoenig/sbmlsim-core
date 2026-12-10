@@ -25,6 +25,8 @@ serde_path_to_error = "0.1.20"
 charton = { version = "=0.9.1", default-features = false }
 # every transcendental function of a coordinate or a tick, the same bits natively and in wasm
 libm = "0.2"
+# the columns given as the base64 of their doubles, `{"f64": "<base64>"}` (since 0.78.0)
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 # the rasterizer of the PNG: no system fonts; its raster images draw the PNG of an image element
 # (since 0.34.0), the only image the PNG of a figure reads, from a data URI
 resvg = { version = "0.50", default-features = false, features = ["text", "raster-images"], optional = true }

@@ -186,6 +186,7 @@ def test_save_by_suffix(tmp_path: Path) -> None:
     assert png.read_bytes().startswith(PNG_SIGNATURE)
     spec = chart.save(tmp_path / "chart.json")
     assert json.loads(spec.read_text(encoding="utf-8")) == chart.spec()
+    assert spec.read_text(encoding="utf-8") == chart.to_json()
     with pytest.raises(ValueError, match=r"\.pdf"):
         chart.save(tmp_path / "chart.pdf")
 
@@ -1761,3 +1762,14 @@ def test_a_given_minimum_a_negative_value_and_a_log_axis_keep_their_limits() -> 
     low, high = _y_limits(log)
     assert 0.0 < low < 0.1
     assert high > 10.0
+
+
+def test_json_is_compact_and_exact(tmp_path: Path) -> None:
+    """The JSON has no space between its tokens and gives back every double."""
+    chart = Chart()
+    x = [0.1 * k for k in range(50)]
+    y = [1.0 / 3.0 + k * 1e-17 for k in range(50)]
+    chart.plot().curve(x, y)
+    text = chart.save(tmp_path / "chart.json").read_text(encoding="utf-8")
+    assert ", " not in text and ": " not in text and "\n" not in text
+    assert json.loads(text) == chart.spec()

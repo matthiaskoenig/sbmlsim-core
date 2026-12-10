@@ -1023,6 +1023,76 @@ fn root_functions(model: &Model, discontinuities: &[Expr]) -> Vec<Expr> {
         .collect()
 }
 
+/// The root functions of the discontinuities of `model_roots` (their indices, ascending) which
+/// are affine functions of the time alone ([`abi::ModelDescription::time_roots`]): `a·t + b`
+/// with `a` and `b` of numbers
+/// and of the parameters which no rule which varies assigns (one which reads the time, a state
+/// or such a parameter, also through another rule). The parameters change only where the
+/// integration starts again (a change, an event), where the engine locates the zeros again.
+/// None for a model with delays, whose history marks the zeros CVODE locates.
+pub fn time_roots(model: &Model, discontinuities: &[Expr], n_delays: u32) -> Vec<u32> {
+    if n_delays != 0 {
+        return Vec::new();
+    }
+    let mut varying = HashSet::new();
+    for rule in &model.assignment_rules {
+        // rules are in dependency order: a rule reads the ones before it
+        let mut varies = false;
+        rule.expr.visit_symbols(&mut |s| {
+            varies |= !matches!(s, Symbol::Param(_)) || varying.contains(&s);
+        });
+        if varies {
+            varying.insert(rule.target);
+        }
+    }
+    let fixed = |s: Symbol| match s {
+        Symbol::Param(i) => (i as usize) < model.parameters.len() && !varying.contains(&s),
+        _ => false,
+    };
+    let first = root_functions(model, &[]).len();
+    discontinuities
+        .iter()
+        .enumerate()
+        .filter(|(_, root)| affine_in_time(root, &fixed) == Some(true))
+        .map(|(index, _)| (first + index) as u32)
+        .collect()
+}
+
+/// Whether `expr` is an affine function of the time whose coefficients read numbers and the
+/// symbols `fixed` accepts alone: `Some(true)` for one which reads the time, `Some(false)` for
+/// one which does not (a coefficient), `None` for anything else.
+fn affine_in_time(expr: &Expr, fixed: &impl Fn(Symbol) -> bool) -> Option<bool> {
+    match expr {
+        Expr::Number(_) | Expr::Bool(_) => Some(false),
+        Expr::Symbol(Symbol::Time) => Some(true),
+        Expr::Symbol(s) => fixed(*s).then_some(false),
+        Expr::Apply { op, args } => {
+            let parts = args
+                .iter()
+                .map(|a| affine_in_time(a, fixed))
+                .collect::<Option<Vec<bool>>>()?;
+            let timed = parts.iter().filter(|t| **t).count();
+            if timed == 0 {
+                return (!matches!(op, Op::Delay | Op::HistoryQuery)).then_some(false);
+            }
+            match op {
+                Op::Plus | Op::Minus => Some(true),
+                Op::Times if timed == 1 => Some(true),
+                Op::Divide if parts == [true, false] => Some(true),
+                _ => None,
+            }
+        }
+        Expr::Piecewise { pieces, otherwise } => {
+            let coefficient = pieces
+                .iter()
+                .flat_map(|(value, condition)| [value, condition])
+                .chain(otherwise.as_deref())
+                .all(|e| affine_in_time(e, fixed) == Some(false));
+            coefficient.then_some(false)
+        }
+    }
+}
+
 /// IDA's consistent-state projection holds differential states and parameters fixed. A root
 /// that reads only those values and time has the same value before and after projection.
 /// Returns false when history or the absence of mathematical discontinuities makes the
@@ -1376,6 +1446,7 @@ pub fn description(
             .collect(),
         n_roots,
         n_discontinuity_roots,
+        time_roots: time_roots(model, discontinuities, n_delays),
         n_constants,
         units: model.units.clone(),
         driven: model.driven.clone(),

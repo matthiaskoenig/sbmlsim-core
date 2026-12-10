@@ -66,13 +66,10 @@ pub(super) unsafe extern "C" fn roots(
                 return -1;
             }
             p.counts.roots += 1;
-            p.model.roots(
-                t,
-                &state,
-                &p.p,
-                std::slice::from_raw_parts_mut(g, p.n_roots),
-            );
+            let g = std::slice::from_raw_parts_mut(g, p.n_roots);
+            p.model.roots(t, &state, &p.p, g);
             projection.workspace.probe = state;
+            p.mask(g);
             0
         })
     }
@@ -441,6 +438,8 @@ impl<'a> Constraints<'a> {
             interpolation: None,
             n_roots: 0,
             n_discontinuity_roots: 0,
+            time_roots: &[],
+            masked: false,
             model: self.model,
             p: std::mem::take(&mut self.workspace.parameters),
             pattern: Some(self.desc.jacobian.pattern()),
