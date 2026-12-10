@@ -191,6 +191,10 @@ fn apply(op: Op, args: &[Expr], evaluate: &dyn Fn(&Expr) -> f64) -> f64 {
             unreachable!("eval_history resolves delay before arithmetic")
         }
         Op::Factorial => f::math_factorial(x(0)),
+        Op::NormalPpf => f::math_normal_ppf(x(0)),
+        Op::NormalCdf => f::math_normal_cdf(x(0)),
+        Op::Log1p => f::math_log1p(x(0)),
+        Op::Expm1 => f::math_expm1(x(0)),
         Op::Sin => f::math_sin(x(0)),
         Op::Cos => f::math_cos(x(0)),
         Op::Tan => f::math_tan(x(0)),

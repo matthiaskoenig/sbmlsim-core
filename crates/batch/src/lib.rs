@@ -427,14 +427,20 @@ impl Workers {
     /// varying targets of the request, and gives one table per point, in their order.
     ///
     /// The plan of the request is resolved once per instance, so a batch of many points on a
-    /// pool which is kept transfers a vector of values per point and nothing else.
+    /// pool which is kept transfers a vector of values per point and nothing else. The point
+    /// `i` draws the draws of distrib of the child seed `i` of the seed of the request (the
+    /// seed itself for the point 0), so every point draws its own, the same in every run.
     pub fn simulate_prepared(
         &self,
         prepared: &PreparedSimulation,
         points: &[Vec<f64>],
     ) -> Vec<Outcome<SimulationResult>> {
-        self.map(points, |instance, values| {
-            instance.simulate_prepared(prepared, values)
+        let points: Vec<(u64, &[f64])> = (0..)
+            .zip(points)
+            .map(|(at, values)| (at, values.as_slice()))
+            .collect();
+        self.map(&points, |instance, (at, values)| {
+            instance.simulate_prepared_at(prepared, values, *at)
         })
     }
 

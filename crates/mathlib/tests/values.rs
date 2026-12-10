@@ -381,7 +381,64 @@ fn factorial_matches_roadrunner() {
     }
 }
 
-const NAMES: [&str; 21] = [
+#[test]
+fn the_normal_quantile_has_the_bits_of_the_statistics() {
+    // the bits of `sbmlsim_stats::special::normal_ppf` (AS 241 of Wichura) before it moved here
+    let cases: [(f64, u64); 6] = [
+        (1e-300, 13_853_782_769_448_305_262),
+        (1e-10, 13_842_220_288_411_574_612),
+        (0.025, 13_834_877_749_097_856_899),
+        (0.5, 0),
+        (0.975, 4_611_505_712_243_081_090),
+        (1.0 - 1e-10, 4_618_848_251_542_492_405),
+    ];
+    for (p, bits) in cases {
+        assert_eq!(f::math_normal_ppf(p).to_bits(), bits, "ppf({p:e})");
+    }
+    assert_eq!(f::math_normal_ppf(0.0), f64::NEG_INFINITY);
+    assert_eq!(f::math_normal_ppf(1.0), f64::INFINITY);
+    assert!(f::math_normal_ppf(-0.5).is_nan());
+    assert!(f::math_normal_ppf(1.5).is_nan());
+    assert!(f::math_normal_ppf(f64::NAN).is_nan());
+}
+
+#[test]
+fn the_normal_distribution_has_the_bits_of_the_statistics() {
+    // the bits of `sbmlsim_stats::special::normal_cdf` before it moved here
+    let cases: [(f64, u64); 6] = [
+        (-38.0, 58_401_720),
+        (-8.0, 4_379_304_041_701_529_010),
+        (-1.0, 4_594_884_178_230_424_074),
+        (0.0, 4_602_678_819_172_646_912),
+        (1.0, 4_605_753_379_315_045_246),
+        (8.0, 4_607_182_418_800_017_402),
+    ];
+    for (z, bits) in cases {
+        assert_eq!(f::math_normal_cdf(z).to_bits(), bits, "cdf({z:e})");
+    }
+    assert_eq!(f::math_normal_cdf(f64::NEG_INFINITY), 0.0);
+    assert_eq!(f::math_normal_cdf(f64::INFINITY), 1.0);
+}
+
+#[test]
+fn log1p_and_expm1_are_those_of_libm() {
+    for x in [-0.5, -1e-10, 0.0, 1e-300, 1e-10, 0.5, 3.0, 700.0] {
+        assert_eq!(
+            f::math_log1p(x).to_bits(),
+            libm::log1p(x).to_bits(),
+            "{x:e}"
+        );
+        assert_eq!(
+            f::math_expm1(x).to_bits(),
+            libm::expm1(x).to_bits(),
+            "{x:e}"
+        );
+    }
+    check1("log1p", f::math_log1p, f64::ln_1p, -0.99, 1e3);
+    check1("expm1", f::math_expm1, f64::exp_m1, -40.0, 40.0);
+}
+
+const NAMES: [&str; 25] = [
     "math_exp",
     "math_log",
     "math_log10",
@@ -403,6 +460,10 @@ const NAMES: [&str; 21] = [
     "math_ceil",
     "math_factorial",
     "math_fmod",
+    "math_normal_ppf",
+    "math_normal_cdf",
+    "math_log1p",
+    "math_expm1",
 ];
 
 #[test]

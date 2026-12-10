@@ -155,19 +155,19 @@ fn numbers_of(cases: &[(&str, &str)]) -> Vec<f64> {
 fn the_requests_have_the_same_bits_on_every_target() {
     let hash = hash(&numbers_of(CASES));
     println!("hash: {hash:#018x}");
-    assert_eq!(hash, 0xd477_3c75_ddac_16fd);
+    assert_eq!(hash, 0xeef1_1588_5808_5a8d);
 }
 
 #[test]
 fn the_requests_of_the_closed_gaps_have_the_same_bits_on_every_target() {
     let hash = hash(&numbers_of(CLOSED));
     println!("hash: {hash:#018x}");
-    assert_eq!(hash, 0xbbd3_59c7_a3bd_4645);
+    assert_eq!(hash, 0x73d1_98d4_d53d_17a5);
 }
 
 #[test]
 fn the_requests_of_the_closed_observables_have_the_same_bits_on_every_target() {
     let hash = hash(&numbers_of(CLOSED_OBSERVABLES));
     println!("hash: {hash:#018x}");
-    assert_eq!(hash, 0x6243_1998_fce9_61d8);
+    assert_eq!(hash, 0x3518_c7b0_9364_2364);
 }

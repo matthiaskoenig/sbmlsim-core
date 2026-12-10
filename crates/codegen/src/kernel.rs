@@ -66,11 +66,21 @@ fn unsupported(model: &Model, feature: &str) -> CompileError {
 /// species gives a driven kernel (see the module documentation).
 ///
 /// Refuses ([`CompileError::Unsupported`], naming the feature, as the QFunction of the C target
-/// does): events, delays, algebraic rules, a model without states, a model without an analytic
-/// Jacobian, and a model whose rates depend on the time through an operator without a
-/// derivative; and, as [`crate::emit`] does, a statement above the limits of WebAssembly
-/// engines.
+/// does): draws of distrib, events, delays, algebraic rules, a model without states, a model
+/// without an analytic Jacobian, and a model whose rates depend on the time through an operator
+/// without a derivative; and, as [`crate::emit`] does, a statement above the limits of
+/// WebAssembly engines.
 pub fn emit_kernel(model: &Model) -> Result<(Vec<u8>, KernelDescription), CompileError> {
+    if !model.draws.is_empty() {
+        // the parameters of a point come from its caller, which draws no numbers of distrib
+        return Err(unsupported(
+            model,
+            &format!(
+                "the draws {} of distrib (the engine draws them from the seed of a request)",
+                model.draws.join(", ")
+            ),
+        ));
+    }
     if !model.events.is_empty() {
         return Err(unsupported(model, "a model with events"));
     }

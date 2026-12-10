@@ -49,6 +49,13 @@ use crate::{
     configure, initial, initial_values, jacobian_of, n_integrated, request, resolve_preinit,
 };
 
+/// What a stepper was created with, which its copies are created with.
+struct Given {
+    settings: IntegratorSettings,
+    changes: Vec<(String, f64)>,
+    seed: Option<u64>,
+}
+
 /// Initializes successive instances of one model with different pre-initialization values.
 ///
 /// Each call starts from the model defaults. The initializer retains the lookup tables and
@@ -102,13 +109,17 @@ impl Initializer {
 
     /// Returns the initial states and parameters in the order and units of [`Stepper::state`]
     /// and [`Stepper::parameters`]. The slices borrow this initializer until its next use.
-    /// The changes have the same meaning as in [`Stepper::new`], including amount and
-    /// concentration overrides on species.
+    /// The changes and the seed have the same meaning as in [`Stepper::new`], including amount
+    /// and concentration overrides on species: every call is an instance of its own, which
+    /// draws the draws of distrib of the model from the seed it is given.
     pub fn initialize(
         &mut self,
         changes: &[(String, f64)],
+        seed: Option<u64>,
     ) -> Result<(&[f64], &[f64]), EngineError> {
-        let preinit = resolve_preinit(&self.metadata, changes)?;
+        let mut changes = changes.to_vec();
+        changes.extend(crate::draws_of(&self.desc, seed, &changes)?);
+        let preinit = resolve_preinit(&self.metadata, &changes)?;
         let model = &*self.model;
         let mut initialize = || {
             initial_values(model, &self.desc, &preinit, &mut self.scratch)?;
@@ -180,8 +191,12 @@ struct Projections {
 pub struct Stepper {
     model: Box<dyn ModelFns + Send>,
     desc: Arc<ModelDescription>,
-    /// The settings and the changes the stepper was created with, which a copy is created with.
-    given: Arc<(IntegratorSettings, Vec<(String, f64)>)>,
+    /// The settings, the changes and the seed the stepper was created with, which a copy is
+    /// created with.
+    given: Arc<Given>,
+    /// The seed of the order of the ties of the events: the one of the stepper, else
+    /// [`DEFAULT_SEED`], as for a request.
+    seed: u64,
     /// The settings of the integration, as a simulation applies them ([`configure`]).
     settings: IntegratorSettings,
     solver: Solver,
@@ -213,7 +228,11 @@ impl Stepper {
     /// (as the pre-initialization values of a request: `S` the amount of a species, `[S]` its
     /// concentration, any other id the value of its entity, fixed while the initial
     /// assignments are evaluated) and the initial assignments, then the consistent algebraic
-    /// states of a model of algebraic rules. The linear solver is the one of the settings
+    /// states of a model of algebraic rules. `seed` is the seed of a request: the draws of
+    /// distrib of the model come from it (a model with draws and no seed is refused), and so
+    /// does the order of the ties of its events ([`DEFAULT_SEED`] without one). A stepper is a
+    /// simulation of its own, so a host which runs many of one model (the cells of a tissue)
+    /// gives each one its own seed. The linear solver is the one of the settings
     /// (`LinearSolver::Auto`: dense up to [`crate::KLU_THRESHOLD`] states, KLU above).
     ///
     /// The description can be shared by the steppers of one model (an `Arc`). The model is
@@ -224,22 +243,25 @@ impl Stepper {
         desc: impl Into<Arc<ModelDescription>>,
         settings: IntegratorSettings,
         changes: &[(String, f64)],
+        seed: Option<u64>,
     ) -> Result<Stepper, EngineError> {
         let desc: Arc<ModelDescription> = desc.into();
-        let given = Arc::new((settings.clone(), changes.to_vec()));
-        Stepper::create(model, desc, settings, changes, given)
+        let given = Arc::new(Given {
+            settings: settings.clone(),
+            changes: changes.to_vec(),
+            seed,
+        });
+        Stepper::create(model, desc, given)
     }
 
-    /// [`Stepper::new`] with the settings and the changes a copy keeps (`given`).
+    /// [`Stepper::new`] with the settings, the changes and the seed a copy keeps (`given`).
     fn create(
         model: Box<dyn ModelFns + Send>,
         desc: Arc<ModelDescription>,
-        settings: IntegratorSettings,
-        changes: &[(String, f64)],
-        given: Arc<(IntegratorSettings, Vec<(String, f64)>)>,
+        given: Arc<Given>,
     ) -> Result<Stepper, EngineError> {
-        let (mut initializer, config) = Initializer::prepare(model, desc, settings)?;
-        initializer.initialize(changes)?;
+        let (mut initializer, config) = Initializer::prepare(model, desc, given.settings.clone())?;
+        initializer.initialize(&given.changes, given.seed)?;
         let Initializer {
             model,
             desc,
@@ -259,6 +281,7 @@ impl Stepper {
         work.extend_from_slice(&scratch.y);
         Ok(Stepper {
             model,
+            seed: given.seed.unwrap_or(DEFAULT_SEED),
             given,
             settings,
             solver,
@@ -457,14 +480,7 @@ impl Stepper {
                 "the stepper failed before and is not copied".into(),
             ));
         }
-        let (settings, changes) = &*self.given;
-        let mut copy = Stepper::create(
-            model,
-            Arc::clone(&self.desc),
-            settings.clone(),
-            changes,
-            Arc::clone(&self.given),
-        )?;
+        let mut copy = Stepper::create(model, Arc::clone(&self.desc), Arc::clone(&self.given))?;
         copy.p.clone_from(&self.p);
         copy.y.clone_from(&self.y);
         copy.t = self.t;
@@ -652,6 +668,7 @@ impl Stepper {
             selections: &mut self.selections,
             changes: &self.changes,
             limits: self.limits,
+            seed: self.seed,
         };
         let stats = match &mut self.solver {
             Solver::None => parts.advance::<false>(None, None, t0, t1)?,
@@ -678,6 +695,7 @@ struct Parts<'a> {
     selections: &'a mut Vec<f64>,
     changes: &'a Changes,
     limits: EventLimits,
+    seed: u64,
 }
 
 impl Parts<'_> {
@@ -704,6 +722,7 @@ impl Parts<'_> {
             selections,
             changes,
             limits,
+            seed,
         } = self;
         let with_events = !desc.events.is_empty() || desc.n_roots > 0;
         let (pattern, difference, analytic) = match cvode.as_deref() {
@@ -751,8 +770,7 @@ impl Parts<'_> {
         let output = SegmentOutput::Times(&end);
         let (outcome, counts) = match cvode {
             Some(cvode) if with_events => {
-                let mut events =
-                    Events::<DAE>::resume(model, desc, DEFAULT_SEED, t0, t1, limits, events);
+                let mut events = Events::<DAE>::resume(model, desc, seed, t0, t1, limits, events);
                 events.constraints = constraints.take();
                 let mut integrate = || {
                     if DAE && let Some(projection) = &mut events.constraints {

@@ -327,7 +327,7 @@ fn emitted_module_validates() {
 
 #[test]
 fn imports_only_memory_and_math() {
-    const MATHLIB: [&str; 21] = [
+    const MATHLIB: [&str; 25] = [
         "math_exp",
         "math_log",
         "math_log10",
@@ -349,6 +349,10 @@ fn imports_only_memory_and_math() {
         "math_ceil",
         "math_factorial",
         "math_fmod",
+        "math_normal_ppf",
+        "math_normal_cdf",
+        "math_log1p",
+        "math_expm1",
     ];
     let p = parse(&wasm_of(&small()));
     let (memory, functions): (Vec<_>, Vec<_>) = p
@@ -630,6 +634,7 @@ fn a_statement_above_the_limits_is_an_error() {
             unit: None,
         }],
         unit_definitions: Default::default(),
+        draws: Vec::new(),
         units: Default::default(),
     };
     for result in [emit(&m), emit_optimized(&m, abi::JacobianChoice::Auto)] {
@@ -685,6 +690,7 @@ fn locals_are_reused_after_their_last_use() {
             unit: None,
         }],
         unit_definitions: Default::default(),
+        draws: Vec::new(),
         units: Default::default(),
     };
     let (wasm, _) = emit(&m).unwrap();
@@ -783,4 +789,34 @@ fn delay_uses_initial_assignments_at_the_requested_time() {
             .initial,
         0.5
     );
+}
+
+#[test]
+fn the_description_lists_the_draws() {
+    let m = model(
+        r#"<listOfParameters><parameter id="p" constant="true"/><parameter id="q" value="2" constant="true"/></listOfParameters>
+<listOfInitialAssignments><initialAssignment symbol="p"><math $><apply><plus/>
+<apply><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/normal">normal</csymbol><cn>0</cn><cn>1</cn></apply>
+<apply><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/uniform">uniform</csymbol><cn>0</cn><ci>q</ci></apply>
+</apply></math></initialAssignment></listOfInitialAssignments>"#,
+    );
+    let (_, d) = emit(&m).unwrap();
+    assert_eq!(d.draws, ["p__0", "p__1"]);
+    let ids: Vec<&str> = d.parameters.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "p",
+            "q",
+            "distrib__u__p__0",
+            "distrib__x__p__0",
+            "distrib__u__p__1",
+            "distrib__x__p__1"
+        ]
+    );
+    assert!(d.selections.iter().all(|s| !s.id.starts_with("distrib__")));
+    // the description of a model without draws has none, and writes no field of them
+    let (_, d) = emit(&small()).unwrap();
+    assert!(d.draws.is_empty());
+    assert!(!serde_json::to_string(&d).unwrap().contains("draws"));
 }

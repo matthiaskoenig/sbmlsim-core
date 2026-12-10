@@ -89,7 +89,7 @@ fn a_chain_of_advances_is_the_simulation() {
         before_events: false,
         selections: names.clone(),
         settings: settings(),
-        seed: 1,
+        seed: Some(1),
     };
     let result = model
         .instantiate_native()
@@ -97,7 +97,7 @@ fn a_chain_of_advances_is_the_simulation() {
         .simulate(&request)
         .unwrap();
     let k = result.columns.len();
-    let mut stepper = model.stepper(settings(), &changes(2.0)).unwrap();
+    let mut stepper = model.stepper(settings(), &changes(2.0), None).unwrap();
     let readout = stepper.readout(&names).unwrap();
     for (row, &t) in result.values.chunks(k).zip(&times) {
         if t > 0.0 {
@@ -119,7 +119,7 @@ fn a_chain_of_advances_is_the_simulation() {
 
 #[test]
 fn a_copy_advances_with_the_bits_of_its_source() {
-    let mut source = cell().stepper(settings(), &changes(3.0)).unwrap();
+    let mut source = cell().stepper(settings(), &changes(3.0), None).unwrap();
     advance_series(&mut source, 1.0, 10);
     let mut copy = source.copy().unwrap();
     assert_eq!(bits(copy.state()), bits(source.state()));
@@ -134,7 +134,11 @@ fn a_copy_advances_with_the_bits_of_its_source() {
 #[test]
 fn steppers_on_threads_match_one_thread() {
     let model = cell();
-    let new = |k: usize| model.stepper(settings(), &changes(0.5 * k as f64)).unwrap();
+    let new = |k: usize| {
+        model
+            .stepper(settings(), &changes(0.5 * k as f64), None)
+            .unwrap()
+    };
     let expected: Vec<Vec<Vec<f64>>> = (0..8)
         .map(|k| advance_series(&mut new(k), 2.0, 30))
         .collect();
@@ -192,7 +196,7 @@ fn twenty_thousand_steppers_fit_into_a_process() {
     #[cfg(target_os = "linux")]
     let before = process_memory();
     let mut steppers: Vec<NativeStepper> = (0..STEPPERS)
-        .map(|_| model.stepper(settings.clone(), &[]).unwrap())
+        .map(|_| model.stepper(settings.clone(), &[], None).unwrap())
         .collect();
     for stepper in &mut steppers {
         let y = stepper.state().to_vec();

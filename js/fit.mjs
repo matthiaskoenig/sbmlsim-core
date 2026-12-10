@@ -7,6 +7,11 @@
 //   const compiler = await createCompiler({ compiler: bytes });
 //   const done = await fit(document, { model: sbml }, { compiler, simulate, seed: 1234,
 //     identifiability: { fisher: {}, metrics: true } });
+//
+// `drawSeed` of the options of every function is the seed of the draws of distrib of the models
+// (`draw_seed` of python), apart from `seed`, the seed of the starts of a fit: every condition
+// draws from the child seed of its index, the same at every evaluation; a document of models
+// with draws refuses a fit and the analyses without it, naming `drawSeed`.
 //   const information = await fisher(document, { model: sbml }, { k: 0.2 }, { compiler, simulate });
 //
 // `simulate(simulations, models)` simulates the requests of `simulation/1` (`[{model, request}]`)
@@ -21,7 +26,7 @@
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 
-import { askTell, callJson, documentInput, drawSeed } from "./calls.mjs";
+import { askTell, callJson, documentInput, drawSeed, parseJson, seedDigits, withSeed } from "./calls.mjs";
 import { FIT_FAILED_RUN, FitProblemError, build, fitRequest } from "./fitproblem.mjs";
 
 /** The error of a call which failed. */
@@ -37,10 +42,10 @@ function noObserve() {
   );
 }
 
-/** Opens the analyses of a document, the handle; `fitted` the values of a fit. */
-function open(compiler, document, models, request, fitted) {
-  const text = documentInput(document, models, { analysis: request, fitted });
-  return JSON.parse(callJson(compiler, "fitproblem_analysis_open", text, fail).text).analysis;
+/** Opens the analyses of a document, the handle; `fitted` the values of a fit, `draws` the seed of the draws. */
+function open(compiler, document, models, request, fitted, draws) {
+  const text = withSeed(documentInput(document, models, { analysis: request, fitted }), seedDigits(draws, "drawSeed"));
+  return parseJson(callJson(compiler, "fitproblem_analysis_open", text, fail).text).analysis;
 }
 
 /** Runs the analyses of a handle ask/tell, and closes it. */
@@ -59,14 +64,15 @@ async function run(compiler, handle, { simulate, observe }) {
  * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
  * @param {object} request `{parameter_set: {sid, values}, fisher, posterior, metrics, profile,
  *   predictive_check}`, each absent where it is not asked for, see the page Fit problems
- * @param {{compiler: {exports: object}, simulate: Function, observe?: Function}} host the
- *   compiler of `compile.mjs` and the host of the simulations
+ * @param {{compiler: {exports: object}, simulate: Function, observe?: Function, drawSeed?:
+ *   bigint|number}} host the compiler of `compile.mjs`, the host of the simulations and the seed
+ *   of the draws of distrib of the models
  * @returns {Promise<object>} the answer of every analysis asked for
  * @throws {FitProblemError} for what the analyses refuse
  */
-export async function analyses(document, models, request, { compiler, simulate, observe } = {}) {
+export async function analyses(document, models, request, { compiler, simulate, observe, drawSeed: draws } = {}) {
   if (typeof simulate !== "function") throw new TypeError("the analyses are given the function simulate");
-  const handle = open(compiler, document, models, request, undefined);
+  const handle = open(compiler, document, models, request, undefined, draws);
   return run(compiler, handle, { simulate, observe });
 }
 
@@ -77,12 +83,12 @@ function parameterSet(values, sid) {
 
 /** The one analysis `name` of a parameter set. */
 async function one(name, document, models, values, options, request) {
-  const { compiler, simulate, observe, sid, ...rest } = options;
+  const { compiler, simulate, observe, sid, drawSeed: draws, ...rest } = options;
   const answer = await analyses(
     document,
     models,
     { parameter_set: parameterSet(values, sid), ...request(rest) },
-    { compiler, simulate, observe },
+    { compiler, simulate, observe, drawSeed: draws },
   );
   return answer[name];
 }
@@ -139,7 +145,7 @@ export function profile(document, models, values, options = {}) {
  * @returns {Promise<object>} the bands of the data points and the coverage
  */
 export async function predictiveCheck(document, models, parameters, variability, options = {}) {
-  const { compiler, simulate, observe, seed = drawSeed(), ...rest } = options;
+  const { compiler, simulate, observe, seed = drawSeed(), drawSeed: draws, ...rest } = options;
   if (!Number.isInteger(rest.n_subjects)) throw new TypeError("a predictive check is given n_subjects");
   const documentObject = typeof document === "string" ? JSON.parse(document) : document;
   const values = Object.fromEntries(documentObject.parameters.map((p, k) => [p.id, parameters[0][k]]));
@@ -150,7 +156,7 @@ export async function predictiveCheck(document, models, parameters, variability,
       parameter_set: parameterSet(values),
       predictive_check: { parameters, variability, options: { ...rest, seed } },
     },
-    { compiler, simulate, observe },
+    { compiler, simulate, observe, drawSeed: draws },
   );
   return answer.predictive_check;
 }
@@ -167,18 +173,31 @@ export async function predictiveCheck(document, models, parameters, variability,
  * @param {object|string} document the document `fitproblem/1` or its JSON text
  * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
  * @param {{compiler: {exports: object}, simulate: Function, observe?: Function, signal?:
- *   AbortSignal, seed: number, identifiability?: object}} options the host, the seed, the
- *   analyses and the options of the fit of `build` (`algorithm`, `size`, `sampling`,
- *   `min_bound`, `max_seconds`, `arguments`)
+ *   AbortSignal, seed: number, drawSeed?: bigint|number, identifiability?: object}} options the
+ *   host, the seed of the starts, the seed of the draws of distrib of the models, the analyses
+ *   and the options of the fit of `build` (`algorithm`, `size`, `sampling`, `min_bound`,
+ *   `max_seconds`, `arguments`)
  * @returns {Promise<object>} the fit of `fitRequest`, with `identifiability`
+ * @throws {FitProblemError} for a document of models with draws without `drawSeed`
  */
 export async function fit(document, models, options = {}) {
-  const { compiler, simulate, observe, signal, identifiability, ...fitOptions } = options;
+  const { compiler, simulate, observe, signal, identifiability, drawSeed: draws, ...fitOptions } = options;
   if (typeof simulate !== "function") throw new TypeError("a fit is given the function simulate");
-  const built = build(document, models, { compiler, fit: fitOptions });
+  // refused by the name of its option, before the build names it the seed of a fit problem
+  seedDigits(draws, "drawSeed");
+  const built = build(document, models, { compiler, fit: fitOptions, seed: draws });
+  const drawing = Object.entries(built.draws ?? {});
+  if (drawing.length > 0 && (draws === undefined || draws === null)) {
+    // refused before a start runs, as the document problem of python refuses it
+    const named = drawing.map(([model, ids]) => `model '${model}' draws ${ids.join(", ")}`).join(" and the ");
+    throw new FitProblemError(
+      "model",
+      `The ${named} of distrib in its initial assignments: give drawSeed, the seed of the draws.`,
+    );
+  }
   if (identifiability !== undefined) {
     // the analyses are opened once before the fit, so what they refuse is refused before a start
-    compiler.exports.fitproblem_analysis_close(open(compiler, document, models, identifiability, undefined));
+    compiler.exports.fitproblem_analysis_close(open(compiler, document, models, identifiability, undefined, draws));
   }
   const done = await fitRequest(built.cost.request, {
     compiler,
@@ -198,6 +217,6 @@ export async function fit(document, models, options = {}) {
       identifiability_error: `The analyses of the optimum of the fit: every run of the fit failed, ${first?.message ?? FIT_FAILED_RUN}`,
     };
   }
-  const handle = open(compiler, document, models, identifiability, done.x);
+  const handle = open(compiler, document, models, identifiability, done.x, draws);
   return { ...done, identifiability: await run(compiler, handle, { simulate, observe }) };
 }

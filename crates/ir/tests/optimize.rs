@@ -259,6 +259,21 @@ fn literals_fold_into_the_doubles_of_the_code() {
             "{e:?}: {v:?} != {expected:?}"
         );
     }
+    // the operators of the draws of distrib fold with the functions of mathlib
+    use sbmlsim_mathlib::f;
+    type Unary = (Op, f64, fn(f64) -> f64);
+    let unary: [Unary; 4] = [
+        (Op::NormalPpf, 0.975, f::math_normal_ppf),
+        (Op::NormalCdf, -8.0, f::math_normal_cdf),
+        (Op::Log1p, 1e-10, f::math_log1p),
+        (Op::Expm1, 1e-10, f::math_expm1),
+    ];
+    for (op, x, function) in unary {
+        let Expr::Number(v) = fold(&ap(op, vec![n(x)])) else {
+            panic!("{op:?} of a number folds to a number")
+        };
+        assert_eq!(v.to_bits(), function(x).to_bits(), "{op:?}");
+    }
     // relations and boolean operators of literals are booleans
     assert_eq!(
         fold(&ap(Op::Lt, vec![n(f64::NAN), n(1.0)])),
@@ -426,6 +441,7 @@ fn input_cache_is_bounded_and_keeps_lazy_inputs_in_their_branches() {
         events: vec![],
         selections: vec![],
         unit_definitions: Default::default(),
+        draws: Vec::new(),
         units: Default::default(),
     };
     let optimized = plan(&model, &jacobian(&model), None, &[], true);
@@ -512,6 +528,7 @@ fn unread_rules_are_not_computed() {
             })
             .collect(),
         unit_definitions: Default::default(),
+        draws: Vec::new(),
         units: Default::default(),
     };
     let plan = plan(
@@ -582,6 +599,7 @@ fn subtrees_of_the_parameters_alone_are_constants() {
         events: vec![],
         selections: vec![],
         unit_definitions: Default::default(),
+        draws: Vec::new(),
         units: Default::default(),
     };
     // without the common subexpressions, which would share `k * V * b` in the constants
@@ -655,6 +673,7 @@ fn a_parameter_of_a_rule_of_the_time_is_no_constant() {
         events: vec![],
         selections: vec![],
         unit_definitions: Default::default(),
+        draws: Vec::new(),
         units: Default::default(),
     };
     let plan = plan(&model, &jacobian(&model), None, &[], true);
@@ -719,6 +738,7 @@ fn the_derivative_of_a_rule_of_one_column_is_no_value_of_the_column_before_it() 
         events: vec![],
         selections: vec![],
         unit_definitions: Default::default(),
+        draws: Vec::new(),
         units: Default::default(),
     };
     let parameters = sbmlsim_ir::derive::parameter_jacobian(&model).expect("the columns");

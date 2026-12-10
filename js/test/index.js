@@ -40,3 +40,5 @@ import "./panels-maps.test.mjs";
 import "./panels-equilibrium.test.mjs";
 import "./panels-population.test.mjs";
 import "./petab-fit.test.mjs";
+import "./borrow.test.mjs";
+import "./draws.test.mjs";

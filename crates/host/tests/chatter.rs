@@ -73,7 +73,7 @@ fn request(end: f64, output: Output, rtol: f64, atol: f64) -> SimulationRequest 
             absolute_tolerance: Tolerance::Scalar(atol),
             ..IntegratorSettings::default()
         },
-        seed: 1,
+        seed: Some(1),
     }
 }
 

@@ -16,7 +16,8 @@
 //!   `"inf"`, a `NaN` of a batch of pkpdutils `"NaN"`), the position in the residual vector of
 //!   every row of the request, the `mapping`, `start` and `measurements` of every mapping of
 //!   the vector, the number of the rows of the priors and per model of the fit its
-//!   `constants`, `rules` and `observables`; the second buffer is empty.
+//!   `constants`, `rules` and `observables`, and `draws`, the ids of the draws of distrib of
+//!   every model which draws by its id; the second buffer is empty.
 //! - `fitproblem_compile` of `{"document", "models", "request": "cost"|"evaluation", "model":
 //!   <id>}`: 1 and the description of the compiled model of the fit and its `model.wasm`, so a
 //!   page loads the model of a fit without writing SBML.
@@ -97,6 +98,10 @@ pub(crate) struct Input {
     /// see `sbmlsim_fitproblem::Options`.
     #[serde(default)]
     fit: Option<sbmlsim_fitproblem::FitOptions>,
+    /// The seed of the draws of distrib of the models, see `sbmlsim_fitproblem::Options::seed`;
+    /// `fitproblem_analysis_open` takes it too.
+    #[serde(default)]
+    pub(crate) seed: Option<u64>,
     /// The analyses of the document, which `fitproblem_analysis_open` runs.
     #[serde(default)]
     pub(crate) analysis: Option<sbmlsim_fitproblem::analyses::AnalysisRequest>,
@@ -193,7 +198,10 @@ fn planned_json(planned: &Planned) -> Result<Value, String> {
 /// The JSON of the error, see the module.
 pub fn build(input: &[u8]) -> Result<String, String> {
     let (input, document, models) = read(input)?;
-    let options = sbmlsim_fitproblem::Options { fit: input.fit };
+    let options = sbmlsim_fitproblem::Options {
+        fit: input.fit,
+        seed: input.seed,
+    };
     let built = sbmlsim_fitproblem::build_with(&document, &models, &options).map_err(of_error)?;
     let (evaluation, evaluation_error) = match &built.evaluation {
         Ok(evaluation) => (planned_json(evaluation)?, Value::Null),
@@ -206,6 +214,7 @@ pub fn build(input: &[u8]) -> Result<String, String> {
         "cost": planned_json(&built.cost)?,
         "evaluation": evaluation,
         "evaluation_error": evaluation_error,
+        "draws": built.draws,
     })
     .to_string())
 }

@@ -666,8 +666,13 @@ impl LoadedModel {
     /// store of its own. For a DAE model the engine solves consistent initial conditions
     /// before evaluating selections, without executing events. It refuses a model whose
     /// `model_sizes` differ from the description.
+    ///
+    /// A model with draws of distrib is refused: the model as loaded has no seed to draw from.
     pub fn initial_selections(&self) -> anyhow::Result<Vec<f64>> {
         let desc: &ModelDescription = &self.desc;
+        if !desc.draws.is_empty() {
+            return Err(sbmlsim_abi::draws::no_seed(desc).into());
+        }
         #[cfg(feature = "native")]
         if matches!(&self.code, ModelCode::C(_)) {
             return Ok(self.instantiate_native()?.initial_selections()?);

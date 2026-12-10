@@ -65,7 +65,9 @@
 //! (`raise` or `flag`), `points` (`[start, stop)` of the flat indices of a block), `settings`
 //! (the integrator settings of `simulation/1`), `changes` (the changes of the model of the
 //! run), `model_settings` and `model_changes` (the settings and the changes of the models of a
-//! dimension of models by their key) and `selections` (the selections of the model).
+//! dimension of models by their key), `selections` (the selections of the model) and `seed`
+//! (the seed of the draws of distrib, every point drawing from the child seed of its flat
+//! index, see [`ScanRequest::seed`]).
 //!
 //! The changes of a model (sbmlsim's `AbstractModel.changes`, `changes` of the model of the run
 //! and `model_changes` of the models of a dimension of models) are the defaults of the
@@ -102,6 +104,7 @@ mod units;
 
 use std::ops::Range;
 
+use sbmlsim_abi::draws::child_seed;
 use sbmlsim_abi::{IntegratorSettings, ModelDescription, SimulationRequest, SimulationResult};
 
 use crate::assemble::{PointOutput, interpolated};
@@ -259,6 +262,21 @@ impl Scan {
                 "The contract of the request is '{}', not '{SCAN_CONTRACT}'.",
                 request.contract
             )));
+        }
+        if request.seed.is_none() {
+            for desc in description
+                .iter()
+                .chain(models.iter().map(|(_, desc)| desc))
+            {
+                if !desc.draws.is_empty() {
+                    return Err(ScanError::request(format!(
+                        "The model '{}' draws {} of distrib in its initial assignments: give \
+                         the scan a seed.",
+                        desc.id,
+                        desc.draws.join(", ")
+                    )));
+                }
+            }
         }
         // the scan is checked once, here, before its models are resolved from its dimension of
         // models, as sbmlsim's `Scan` checks itself before a run reads it
@@ -525,7 +543,10 @@ impl Scan {
             let plan = self
                 .expanded
                 .point_plan(&self.expanded.position(index), &self.models)?;
-            let request = base_request(&plan, &self.models[m], &self.selections, settings)?;
+            let mut request = base_request(&plan, &self.models[m], &self.selections, settings)?;
+            // the point of the flat index `index` draws from the child seed of its index, the
+            // same in every request of its fold
+            request.seed = self.request.seed.map(|seed| child_seed(seed, index as u64));
             folds.push(Ok(Fold::new(plan.clone(), request, &self.models[m])?));
             plans.push(plan);
         }

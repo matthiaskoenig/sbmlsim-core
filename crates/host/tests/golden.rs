@@ -64,13 +64,13 @@ fn the_golden_request_roundtrips_and_runs() {
     let text = read("request.json");
     let req: SimulationRequest = serde_json::from_str(&text).unwrap();
     assert_eq!(pretty(&req), text);
-    // without a seed: 1
+    // without a seed: none, which orders the events of a model without draws as the seed 1
     let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
     value.as_object_mut().unwrap().remove("seed");
     let unseeded: SimulationRequest = serde_json::from_value(value).unwrap();
-    assert_eq!(unseeded.seed, DEFAULT_SEED);
+    assert_eq!(unseeded.seed, None);
+    assert_eq!(req.seed, Some(DEFAULT_SEED));
     assert_eq!(DEFAULT_SEED, 1);
-    assert_eq!(unseeded, req);
 
     let compiled = compile(&read("model.xml"), &CompileOptions::default()).unwrap();
     let runtime = Runtime::embedded().unwrap();
@@ -78,6 +78,19 @@ fn the_golden_request_roundtrips_and_runs() {
         .instantiate(&compiled.wasm, &compiled.description)
         .unwrap();
     let result = instance.simulate(&req).unwrap();
+    let without = instance.simulate(&unseeded).unwrap();
+    assert_eq!(
+        result
+            .values
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>(),
+        without
+            .values
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>()
+    );
     // the five output times and the two rows of the change at 5
     assert_eq!(result.n_rows, 6);
     assert_eq!(result.columns, ["time", "S", "[S]", "P", "x"]);

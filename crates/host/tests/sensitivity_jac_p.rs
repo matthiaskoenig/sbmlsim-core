@@ -71,7 +71,7 @@ fn request(stiff: bool) -> SimulationRequest {
             stiff,
             ..IntegratorSettings::default()
         },
-        seed: 0,
+        seed: Some(0),
         sensitivities: vec![
             "k".to_string(),
             "w".to_string(),

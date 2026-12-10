@@ -66,7 +66,15 @@ fn the_replay_of_the_profiles_of_a_page() {
         let models = case.models();
         let options: FitOptions =
             serde_json::from_value(serde_json::json!({"seed": 1, "size": 1})).unwrap();
-        let built = build_with(&document, &models, &Options { fit: Some(options) }).unwrap();
+        let built = build_with(
+            &document,
+            &models,
+            &Options {
+                fit: Some(options),
+                ..Options::default()
+            },
+        )
+        .unwrap();
         let analyses = Analyses::new(&document, &built).unwrap();
         let cost = loaded(&built.cost);
         let evaluation = built.evaluation.as_ref().ok().map(loaded);

@@ -89,7 +89,7 @@ fn request(
             absolute_tolerance: Tolerance::Scalar(tolerance.1),
             ..IntegratorSettings::default()
         },
-        seed: 1,
+        seed: Some(1),
     }
 }
 
@@ -887,4 +887,80 @@ fn native_delay_semantic_suite_matches_reference_values() {
         count += 1;
     }
     assert_eq!(count, 53);
+}
+
+/// The distance of two doubles in units of the last place (0 for the same value or two NaN).
+fn ulps(a: f64, b: f64) -> u64 {
+    if a == b || (a.is_nan() && b.is_nan()) {
+        return 0;
+    }
+    let key = |x: f64| {
+        let i = x.to_bits() as i64;
+        if i < 0 { i64::MIN - i } else { i }
+    };
+    key(a).abs_diff(key(b))
+}
+
+#[test]
+fn the_functions_of_the_draws_agree_with_mathlib() {
+    // the internal operators of the inverse distribution functions of the draws of distrib in
+    // initial assignments: `<math.h>` and the helper of the quantile against mathlib, whose
+    // bits the WebAssembly model has
+    use sbmlsim_ir::{Expr, Op};
+    use sbmlsim_mathlib::f;
+    let parameters: String = ["a", "b", "c", "d"]
+        .iter()
+        .map(|id| format!(r#"<parameter id="{id}" constant="true"/>"#))
+        .collect();
+    let assignments: String = ["a", "b", "c", "d"]
+        .iter()
+        .map(|id| {
+            format!(r#"<initialAssignment symbol="{id}"><math {MATH}><ci>k</ci></math></initialAssignment>"#)
+        })
+        .collect();
+    let sbml = format!(
+        r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2"><model id="m">
+<listOfParameters><parameter id="k" value="0.3" constant="true"/>{parameters}</listOfParameters>
+<listOfInitialAssignments>{assignments}</listOfInitialAssignments>
+</model></sbml>"#
+    );
+    let mut model = sbmlsim_ir::build(&sbmlsim_sbml::read(&sbml).unwrap()).unwrap();
+    let k = model.symbol("k").unwrap();
+    let ops = [Op::NormalPpf, Op::NormalCdf, Op::Log1p, Op::Expm1];
+    for (id, op) in ["a", "b", "c", "d"].into_iter().zip(ops) {
+        let symbol = model.symbol(id).unwrap();
+        let assignment = model
+            .initial
+            .iter_mut()
+            .find(|a| a.target == symbol)
+            .unwrap();
+        assignment.expr = Expr::apply(op, vec![Expr::Symbol(k)]);
+    }
+    let source = generate_model(&model).unwrap();
+    let native = CModel::new(Library::build(&source.code).unwrap(), &source.description).unwrap();
+    let d = &source.description;
+    let ids: Vec<&str> = d.parameters.iter().map(|p| p.id.as_str()).collect();
+    let at = |id: &str| ids.iter().position(|p| *p == id).unwrap();
+    let functions: [fn(f64) -> f64; 4] = [
+        f::math_normal_ppf,
+        f::math_normal_cdf,
+        f::math_log1p,
+        f::math_expm1,
+    ];
+    for x in [1e-300, 1e-10, 0.025, 0.3, 0.5, 0.975, 1.0 - 1e-10] {
+        let mut p = vec![0.0; ids.len() + d.n_constants as usize];
+        let mut y = vec![0.0; d.states.len()];
+        native.defaults(&mut p, &mut y);
+        p[at("k")] = x;
+        let mut fixed = vec![0u8; ids.len() + d.states.len()];
+        fixed[at("k")] = 1;
+        native.init(0.0, &mut p, &mut y, &fixed);
+        for (id, function) in ["a", "b", "c", "d"].into_iter().zip(functions) {
+            let (found, expected) = (p[at(id)], function(x));
+            assert!(
+                ulps(found, expected) <= 4,
+                "{id} of {x:e}: C {found:e}, mathlib {expected:e}"
+            );
+        }
+    }
 }

@@ -72,6 +72,7 @@
 mod builder;
 pub mod derive;
 mod discontinuity;
+pub mod draws;
 pub mod driven;
 pub mod eval;
 mod expr;
@@ -381,6 +382,9 @@ pub struct Model {
     /// The unit definitions the units name by their id because pint has no unit of them (a
     /// factor which is no prefix), the name to its expression of pint.
     pub unit_definitions: BTreeMap<String, String>,
+    /// The ids of the draws of distrib of the initial assignments ([`draws`](mod@draws)), in
+    /// the order of their parameters; empty without.
+    pub draws: Vec<String>,
 }
 
 impl Model {

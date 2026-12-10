@@ -56,6 +56,10 @@ pub struct ReferencesRequest {
     /// see [`crate::ScanRequest::units`].
     #[serde(default, skip_serializing_if = "Ordered::is_empty")]
     pub units: Ordered<String>,
+    /// The seed of the simulation of the references, the draws of distrib of the model drawn
+    /// from it; none when it is absent, which a model with draws refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
 }
 
 /// The reference of a target.
@@ -150,7 +154,7 @@ pub fn references_request(
         before_events: false,
         selections: output_columns(&targets),
         settings: request.settings.clone().unwrap_or_default(),
-        seed: sbmlsim_abi::DEFAULT_SEED,
+        seed: request.seed,
         sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,

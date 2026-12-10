@@ -146,7 +146,7 @@ pub fn base_request(
         before_events: false,
         selections: output_columns(selections),
         settings: settings.clone(),
-        seed: sbmlsim_abi::DEFAULT_SEED,
+        seed: None,
         sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,

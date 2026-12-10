@@ -271,29 +271,35 @@ fn planned_dict<'py>(py: Python<'py>, planned: Planned) -> PyResult<Bound<'py, P
 /// `rows` (the position in the residual vector of every row of the request), `mappings` (the
 /// `mapping`, `start` and `measurements` of every mapping of the residual vector), `priors`
 /// (the number of the rows of the priors, the last ones) and `models` (the `FitModel` of every
-/// model by its id). `fit`, the JSON text of the options of a fit of the document
+/// model by its id); `draws` of the dict is the ids of the draws of distrib of every model
+/// which draws, by its id. `fit`, the JSON text of the options of a fit of the document
 /// (`sbmlsim_fitproblem::FitOptions`), gives the request of the cost the optimizer and the
-/// starts of that fit.
+/// starts of that fit. `seed` (an integer of [0, 2^64)) is the seed of the draws of distrib of
+/// the models: every condition draws from the child seed of its index; none without it, which
+/// a model with draws refuses when it is simulated.
 ///
 /// Raises `FitProblemError` for a document which cannot be planned, the gaps of a problem the
 /// engine does not fit among them, and for options of a fit it does not run.
 #[pyfunction]
-#[pyo3(signature = (document, models, fit=None))]
+#[pyo3(signature = (document, models, fit=None, seed=None))]
 pub(crate) fn fitproblem_build<'py>(
     py: Python<'py>,
     document: &str,
     models: &Bound<'py, PyDict>,
     fit: Option<&str>,
+    seed: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let document = document_of(document)?;
     let models = models_of(py, models)?;
     let options = sbmlsim_fitproblem::Options {
         fit: fit.map(fit_options).transpose()?,
+        seed: seed.as_ref().map(crate::sensitivity::seed_of).transpose()?,
     };
     let built = py
         .detach(|| sbmlsim_fitproblem::build_with(&document, &models, &options))
         .map_err(fitproblem_error)?;
     let out = PyDict::new(py);
+    out.set_item("draws", built.draws)?;
     out.set_item("cost", planned_dict(py, built.cost)?)?;
     match built.evaluation {
         Ok(evaluation) => {
@@ -340,11 +346,14 @@ pub(crate) fn fitproblem_plans(
 /// refused, and a Fisher information which requires the sensitivities of a problem which has
 /// none, which a fit asks before its first start.
 ///
+/// `draw_seed` (an integer of [0, 2^64)) is the seed of the draws of distrib of the models; a
+/// document of models with draws without it raises `FitProblemError` naming it.
+///
 /// Returns the answer as its JSON text (`NaN` is `null`, an infinity `"inf"`/`"-inf"`), empty
 /// for a check. Raises `FitProblemError` for a document which cannot be planned and for what
 /// the analyses refuse (of the kinds `analysis` and `unsupported`).
 #[pyfunction]
-#[pyo3(signature = (document, models, cost, evaluation, request, *, fitted=None, check=false, threads=None, observe=None, derive=None))]
+#[pyo3(signature = (document, models, cost, evaluation, request, *, fitted=None, check=false, threads=None, observe=None, derive=None, draw_seed=None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fitproblem_analyses(
     py: Python<'_>,
@@ -358,6 +367,7 @@ pub(crate) fn fitproblem_analyses(
     threads: Option<usize>,
     observe: Option<Bound<'_, PyAny>>,
     derive: Option<Bound<'_, PyAny>>,
+    draw_seed: Option<Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     use sbmlsim_fitproblem::analyses::{
         Analyses, AnalysisRequest, Miss, ParameterSet, run_analyses,
@@ -374,8 +384,17 @@ pub(crate) fn fitproblem_analyses(
     let evaluation = evaluation.map(crate::runtime::models_of).transpose()?;
     let observe = observe.map(crate::runtime::host_of);
     let derive = derive.map(document_derive_of);
+    let draw_seed = draw_seed
+        .as_ref()
+        .map(crate::sensitivity::seed_of)
+        .transpose()?;
     let answer = py.detach(|| -> Result<String, FitProblemError> {
-        let built = sbmlsim_fitproblem::build(&document, &inputs)?;
+        let options = sbmlsim_fitproblem::Options {
+            fit: None,
+            seed: draw_seed,
+        };
+        let built = sbmlsim_fitproblem::build_with(&document, &inputs, &options)?;
+        built.check_draw_seed(draw_seed, "draw_seed")?;
         let mut analyses = Analyses::new(&document, &built)?;
         if let Some(predictive) = &request.predictive_check {
             analyses = analyses.with_variability(
@@ -433,9 +452,11 @@ pub(crate) struct DocumentProblemPy {
 /// `fitproblem_build` reads them), the loaded models of the fit of its request of the cost and of
 /// its request of the evaluation (none where the evaluation is no request), the threads and the
 /// functions of the host. Raises `FitProblemError` for a document which cannot be planned or
-/// fitted, a document whose groups derive values without `derive`.
+/// fitted, a document whose groups derive values without `derive`. `draw_seed` (an integer of
+/// [0, 2^64)) is the seed of the draws of distrib of the models; a document of models with
+/// draws without it raises `FitProblemError` naming it.
 #[pyfunction]
-#[pyo3(signature = (document, models, cost, evaluation, *, threads=None, observe=None, derive=None))]
+#[pyo3(signature = (document, models, cost, evaluation, *, threads=None, observe=None, derive=None, draw_seed=None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fitproblem_document_problem(
     py: Python<'_>,
@@ -446,7 +467,12 @@ pub(crate) fn fitproblem_document_problem(
     threads: Option<usize>,
     observe: Option<Bound<'_, PyAny>>,
     derive: Option<Bound<'_, PyAny>>,
+    draw_seed: Option<Bound<'_, PyAny>>,
 ) -> PyResult<DocumentProblemPy> {
+    let draw_seed = draw_seed
+        .as_ref()
+        .map(crate::sensitivity::seed_of)
+        .transpose()?;
     let document = document_of(document)?;
     let inputs = models_of(py, models)?;
     let cost = crate::runtime::models_of(cost)?;
@@ -456,7 +482,7 @@ pub(crate) fn fitproblem_document_problem(
     let problem = py
         .detach(|| {
             sbmlsim_fitproblem::DocumentProblem::new(
-                &document, &inputs, cost, evaluation, threads, observe, derive,
+                &document, &inputs, cost, evaluation, threads, observe, derive, draw_seed,
             )
         })
         .map_err(fitproblem_error)?;

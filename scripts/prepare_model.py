@@ -23,8 +23,9 @@ does not need; a document without them is smaller), and the model is converted t
 the compiler no longer needs and which keeps a prepared model comparable to the ones of
 earlier runs. The uncertainties of `distrib` (`<distrib:listOfUncertainties>` of the
 parameters of a fit) are metadata and do not change a simulation; a distribution function of
-`distrib` in a math (`normal(0, 1)` as a csymbol) would change it, so such a model is refused,
-naming the element, as the compiler refuses it. The rest of the model (non-required packages
+`distrib` in a math (`normal(0, 1)` as a csymbol) is a draw, which roadrunner, the reference
+of the benchmarks, does not draw as the engine does, so such a model is refused, naming the
+element. The rest of the model (non-required packages
 such as `fbc` and `layout`, notes, annotations) is kept.
 
     uv run scripts/prepare_model.py model.xml -o prepared.xml

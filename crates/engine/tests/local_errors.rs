@@ -31,7 +31,7 @@ fn request(end: f64, output: Output, local_errors: bool) -> SimulationRequest {
             absolute_tolerance: Tolerance::Scalar(ATOL),
             ..IntegratorSettings::default()
         },
-        seed: 0,
+        seed: Some(0),
         sensitivities: vec![],
         local_errors,
         root_guard: None,

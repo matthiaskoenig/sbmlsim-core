@@ -150,14 +150,20 @@ impl DocumentProblem {
     /// functions of the host: the one of the observables of the host (`Custom`) and the one of
     /// the derived values of its groups (`derived`, the hybridizations of sbmlsim).
     ///
+    /// `draw_seed` is the seed of the draws of distrib of the models ([`crate::Options::seed`]):
+    /// every condition draws from the child seed of its index, the same at every evaluation and
+    /// in every fit of the handle, whatever the seed of the starts of a fit.
+    ///
     /// The problem of the cost is resolved here, so a problem the engine does not fit is
     /// refused when it is built and not at its first evaluation: its gaps, and a document which
     /// derives values of the host without a function which derives them.
     ///
     /// # Errors
     ///
-    /// The errors of [`crate::build`] (a document which cannot be planned, its gaps) and of the
-    /// problem of the cost.
+    /// The errors of [`crate::build`] (a document which cannot be planned, its gaps), a
+    /// document of models with draws of distrib without `draw_seed`
+    /// ([`crate::Built::check_draw_seed`]) and the errors of the problem of the cost.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         document: &FitProblem,
         models: &[ModelInput],
@@ -166,8 +172,14 @@ impl DocumentProblem {
         threads: Option<usize>,
         observe: Option<Arc<Observe>>,
         derive: Option<Arc<DocumentDerive>>,
+        draw_seed: Option<u64>,
     ) -> Result<DocumentProblem, FitProblemError> {
-        let built = crate::build(document, models)?;
+        let options = crate::Options {
+            fit: None,
+            seed: draw_seed,
+        };
+        let built = crate::build_with(document, models, &options)?;
+        built.check_draw_seed(draw_seed, "draw_seed")?;
         let analyses = Analyses::new(document, &built)?;
         let mut engines = Self::engines_of(
             &analyses,

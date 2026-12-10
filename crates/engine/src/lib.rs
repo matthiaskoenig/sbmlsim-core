@@ -93,8 +93,9 @@ mod steady;
 mod stepper;
 mod stops;
 
+use sbmlsim_abi::draws::{DRAW_U_PREFIX, DRAW_X_PREFIX, child_seed, draw_unit, no_seed};
 use sbmlsim_abi::{
-    IntegratorSettings, JacobianChoice, JacobianKind, LinearSolver, MODEL_CONTRACT,
+    DEFAULT_SEED, IntegratorSettings, JacobianChoice, JacobianKind, LinearSolver, MODEL_CONTRACT,
     ModelDescription, ModelSizes, Output, SIMULATION_CONTRACT, SimulationRequest, SimulationResult,
     SimulationStats, SparsityPattern, Tolerance, check_contract,
 };
@@ -215,7 +216,7 @@ impl PreparedRequest {
 
     /// Number of finite values required by each execution, in the varying ID order.
     pub fn n_values(&self) -> usize {
-        self.plan.varying.len()
+        self.plan.n_values
     }
 }
 
@@ -227,11 +228,39 @@ struct Plan {
     times: Vec<f64>,
     changes: Changes,
     preinit: Vec<(Target, f64)>,
+    /// The slots of `preinit` of the values of an execution: the ones of the varying ids of
+    /// the request, then the ones of the uniform numbers of the draws of distrib the engine
+    /// draws (`draws`).
     varying: Vec<usize>,
+    /// The number of values an execution is given, the varying ids of the request.
+    n_values: usize,
+    /// The ids of the draws the engine draws, of the slots after the first `n_values` of
+    /// `varying`: the draws which neither the request nor a varying id sets.
+    draws: Vec<String>,
+    /// The seed of the request.
+    seed: Option<u64>,
     config: Option<Config>,
     mask: Vec<u8>,
     /// The targets of the forward sensitivities of the run, resolved, with their ids.
     sensitivities: Vec<(String, Target)>,
+}
+
+impl Plan {
+    /// The values of the varying slots and the seed of the events of the point `point` of a
+    /// batch of the plan: `values`, then the uniform numbers of the draws of the child seed
+    /// `point` of the seed of the request (the seed itself for the point 0).
+    fn point<'a>(&self, values: &'a [f64], point: u64) -> (std::borrow::Cow<'a, [f64]>, u64) {
+        let seed = self.seed.map(|seed| child_seed(seed, point));
+        let events = seed.unwrap_or(DEFAULT_SEED);
+        // a request without a seed has no draws the engine draws (`draws_of` refuses it)
+        let (Some(seed), false) = (seed, self.draws.is_empty()) else {
+            return (std::borrow::Cow::Borrowed(values), events);
+        };
+        let mut all = Vec::with_capacity(values.len() + self.draws.len());
+        all.extend_from_slice(values);
+        all.extend(self.draws.iter().map(|id| draw_unit(seed, id)));
+        (std::borrow::Cow::Owned(all), events)
+    }
 }
 
 struct RunSettings {
@@ -242,7 +271,6 @@ struct RunSettings {
     steady_state: Option<sbmlsim_abi::SteadyState>,
     steady_state_after: Option<sbmlsim_abi::SteadyStateAfter>,
     before_events: bool,
-    seed: u64,
     /// Whether the rows carry the local error estimates of the integrator.
     local_errors: bool,
     /// The state the guard against roots which chatter starts with, which the result reports
@@ -332,8 +360,13 @@ impl Engine {
     }
 
     /// Initial selection values in selection-index order, before any event executes.
+    ///
+    /// A model with draws of distrib is refused: without a request there is no seed.
     pub fn initial_values(&mut self) -> Result<Vec<f64>, EngineError> {
         self.ensure_ready()?;
+        if !self.desc.draws.is_empty() {
+            return Err(no_seed(&self.desc));
+        }
         let model = &*self.model;
         let mut initialize = || {
             if let SolverCache::Delayed(cache) = &mut self.cache {
@@ -415,7 +448,7 @@ impl Engine {
         self.stats = SimulationStats::default();
         self.ensure_ready()?;
         let plan = prepare(&self.desc, &self.metadata, req, &[])?;
-        let rows = self.execute_plan(&plan, &[], prefix)?;
+        let rows = self.execute_plan(&plan, &[], 0, prefix)?;
         Ok(rows.with_columns(plan.names))
     }
 
@@ -439,12 +472,29 @@ impl Engine {
 
     /// Executes a prepared request with values in the varying ID order.
     /// Each result owns its output independently of other executions.
+    ///
+    /// It is the simulation of the request itself, with its seed: the point 0 of
+    /// [`Engine::simulate_prepared_at`].
     pub fn simulate_prepared(
         &mut self,
         prepared: &PreparedRequest,
         values: &[f64],
     ) -> Result<SimulationResult, EngineError> {
-        self.simulate_prepared_with_prefix(prepared, values, &|_| 0)
+        self.simulate_prepared_at(prepared, values, 0)
+    }
+
+    /// Executes a prepared request as the point `point` of a batch: the draws of distrib and
+    /// the order of simultaneous events come from the child seed `point` of the seed of the
+    /// request ([`sbmlsim_abi::draws::child_seed`], the seed itself for the point 0), so every
+    /// point of a batch draws its own, the same in every run of the batch. A request without a
+    /// seed stays without one.
+    pub fn simulate_prepared_at(
+        &mut self,
+        prepared: &PreparedRequest,
+        values: &[f64],
+        point: u64,
+    ) -> Result<SimulationResult, EngineError> {
+        self.simulate_prepared_with_prefix(prepared, values, point, &|_| 0)
             .map(Recorded::into_result)
     }
 
@@ -453,6 +503,7 @@ impl Engine {
         &mut self,
         prepared: &PreparedRequest,
         values: &[f64],
+        point: u64,
         prefix: &dyn Fn(&[String]) -> usize,
     ) -> Result<Recorded, EngineError> {
         self.stats = SimulationStats::default();
@@ -465,7 +516,7 @@ impl Engine {
                 prepared.n_values()
             )));
         }
-        let rows = self.execute_plan(&prepared.plan, values, prefix)?;
+        let rows = self.execute_plan(&prepared.plan, values, point, prefix)?;
         Ok(rows.with_columns(prepared.plan.names.clone()))
     }
 
@@ -482,9 +533,11 @@ impl Engine {
         &mut self,
         plan: &Plan,
         values: &[f64],
+        point: u64,
         prefix: &dyn Fn(&[String]) -> usize,
     ) -> Result<RecordedValues, EngineError> {
         self.ensure_ready()?;
+        let (values, seed) = plan.point(values, point);
         let mut execute = || {
             run(
                 &*self.model,
@@ -492,7 +545,8 @@ impl Engine {
                 &mut self.metadata,
                 &mut self.cache,
                 plan,
-                values,
+                &values,
+                seed,
                 &mut self.scratch,
                 prefix,
                 &mut self.stats,
@@ -602,13 +656,15 @@ pub fn simulate(
     let mut stats = SimulationStats::default();
     let mut metadata = Metadata::new(desc);
     let plan = prepare(desc, &metadata, req, &[])?;
+    let (values, seed) = plan.point(&[], 0);
     let result = run(
         model,
         desc,
         &mut metadata,
         &mut SolverCache::new(desc),
         &plan,
-        &[],
+        &values,
+        seed,
         &mut Scratch::default(),
         &|_| 0,
         &mut stats,
@@ -1085,6 +1141,67 @@ fn initial_values(
         model.init(INIT_TIME, p, y, fixed);
         model.check_error()?;
     }
+    check_draws(desc, p, y)
+}
+
+/// The uniform numbers of the draws of distrib of a model for the seed of a request, as values
+/// of the pre-initialization of the parameters `distrib__u__<id>`, but those which `given`
+/// (the pre-initialization of the request) sets itself: a value of the request pins a draw.
+/// None for a model without draws; a model with draws and no seed is refused.
+pub(crate) fn draws_of(
+    desc: &ModelDescription,
+    seed: Option<u64>,
+    given: &[(String, f64)],
+) -> Result<Vec<(String, f64)>, EngineError> {
+    if desc.draws.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(seed) = seed else {
+        return Err(no_seed(desc));
+    };
+    Ok(desc
+        .draws
+        .iter()
+        .map(|id| (format!("{DRAW_U_PREFIX}{id}"), draw_unit(seed, id)))
+        .filter(|(target, _)| !given.iter().any(|(id, _)| id == target))
+        .collect())
+}
+
+/// Checks that every draw of distrib of a model has a finite value once it is initialized: a
+/// truncated draw of an interval without mass (or of bounds in the wrong order) is NaN.
+fn check_draws(desc: &ModelDescription, p: &[f64], y: &[f64]) -> Result<(), EngineError> {
+    for id in &desc.draws {
+        let x = format!("{DRAW_X_PREFIX}{id}");
+        let Some(i) = desc.parameters.iter().position(|e| e.id == x) else {
+            continue;
+        };
+        if p[i].is_finite() {
+            continue;
+        }
+        // the initial assignment of a draw is evaluated whichever branch of a `piecewise` its
+        // site is in, so a draw of no value is an error only where it reaches its target (the
+        // id of a draw is `<target>__<n>`)
+        let target = id
+            .rsplit_once("__")
+            .map_or(id.as_str(), |(target, _)| target);
+        let value = match desc.parameters.iter().position(|e| e.id == target) {
+            Some(j) => Some(p[j]),
+            None => desc
+                .states
+                .iter()
+                .position(|e| e.id == target)
+                .map(|j| y[j]),
+        };
+        if value.is_some_and(f64::is_finite) {
+            continue;
+        }
+        return Err(request(format!(
+            "the draw {id} of distrib of model {} is {}: its interval has no mass, its bounds \
+             are in the wrong order or its arguments are outside their domain (a rate of 0, say) \
+             or no numbers",
+            desc.id, p[i]
+        )));
+    }
     Ok(())
 }
 
@@ -1119,6 +1236,15 @@ fn prepare(
         check_steady_state(&metadata.changes, steady)?;
         preinit.extend(steady.preinit.iter().cloned());
     }
+    // the draws come last, one slot each, which a varying id of the same draw takes over
+    let first_draw = preinit.len();
+    let seed = req.seed;
+    let drawn = draws_of(desc, seed, &preinit)?;
+    let drawn_ids: Vec<String> = drawn
+        .iter()
+        .map(|(target, _)| target[DRAW_U_PREFIX.len()..].to_string())
+        .collect();
+    preinit.extend(drawn);
     let preinit = resolve_preinit(&metadata.changes, &preinit)?;
     let targets = resolve_preinit(
         &metadata.changes,
@@ -1143,6 +1269,14 @@ fn prepare(
         };
         slots.push(slot);
     }
+    let n_values = slots.len();
+    let mut draws = Vec::with_capacity(drawn_ids.len());
+    for (slot, id) in (first_draw..).zip(drawn_ids) {
+        if !slots[..n_values].contains(&slot) {
+            slots.push(slot);
+            draws.push(id);
+        }
+    }
     let sensitivities = sensitivities_of(desc, metadata, req)?;
     let mut settings = req.settings.clone();
     let config = configure(desc, &mut settings, sensitivities.len())?;
@@ -1162,7 +1296,6 @@ fn prepare(
             }),
         steady_state_after: req.steady_state_after.clone(),
         before_events: req.before_events,
-        seed: req.seed,
         local_errors: req.local_errors,
         root_guard: req.root_guard.clone(),
     };
@@ -1214,6 +1347,9 @@ fn prepare(
         changes,
         preinit,
         varying: slots,
+        n_values,
+        draws,
+        seed,
         config,
         mask,
         sensitivities,
@@ -1330,6 +1466,16 @@ fn sensitivities_of(
 ) -> Result<Vec<(String, Target)>, EngineError> {
     if req.sensitivities.is_empty() {
         return Ok(Vec::new());
+    }
+    if let Some(id) = req
+        .sensitivities
+        .iter()
+        .find(|id| id.starts_with(DRAW_U_PREFIX) || id.starts_with(DRAW_X_PREFIX))
+    {
+        return Err(request(format!(
+            "{id} is a parameter of a draw of distrib, which the seed of the request draws: it \
+             is no parameter of the forward sensitivities"
+        )));
     }
     let refuse = |what: &str| {
         Err(EngineError::Unsupported(format!(
@@ -1493,6 +1639,7 @@ fn run(
     cache: &mut SolverCache,
     plan: &Plan,
     values: &[f64],
+    seed: u64,
     scratch: &mut Scratch,
     prefix: &dyn Fn(&[String]) -> usize,
     stats: &mut SimulationStats,
@@ -1505,6 +1652,7 @@ fn run(
             cache,
             plan,
             values,
+            seed,
             scratch,
             prefix,
             stats,
@@ -1517,14 +1665,15 @@ fn run(
             cache,
             plan,
             values,
+            seed,
             scratch,
             prefix,
             stats,
             delay::NoHistory,
         ),
-        SolverCache::Delayed(cache) => {
-            cache.run(model, desc, metadata, plan, values, scratch, prefix, stats)
-        }
+        SolverCache::Delayed(cache) => cache.run(
+            model, desc, metadata, plan, values, seed, scratch, prefix, stats,
+        ),
     }
 }
 
@@ -1578,6 +1727,7 @@ fn run_model<const DAE: bool, H: delay::Mode>(
     cache: &mut Option<Integrator<DAE, H>>,
     plan: &Plan,
     values: &[f64],
+    seed: u64,
     scratch: &mut Scratch,
     prefix: &dyn Fn(&[String]) -> usize,
     stats: &mut SimulationStats,
@@ -1789,7 +1939,7 @@ fn run_model<const DAE: bool, H: delay::Mode>(
             let mut events = Events::with_scratch(
                 model,
                 desc,
-                req.seed,
+                seed,
                 start,
                 end,
                 metadata.event_limits,
@@ -1999,7 +2149,7 @@ mod tests {
             before_events: false,
             selections: vec![],
             settings: IntegratorSettings::default(),
-            seed: 0,
+            seed: Some(0),
             sensitivities: vec![],
             local_errors: false,
             root_guard: None,
@@ -2053,7 +2203,7 @@ mod tests {
             before_events: false,
             selections: vec!["time".into(), "x".into(), "z".into()],
             settings: IntegratorSettings::default(),
-            seed: 0,
+            seed: Some(0),
             sensitivities: vec![],
             local_errors: false,
             root_guard: None,
@@ -2128,7 +2278,7 @@ mod tests {
             before_events: false,
             selections: selections.iter().map(|s| s.to_string()).collect(),
             settings: IntegratorSettings::default(),
-            seed: 0,
+            seed: Some(0),
             sensitivities: vec![],
             local_errors: false,
             root_guard: None,

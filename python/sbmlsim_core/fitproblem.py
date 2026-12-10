@@ -201,6 +201,7 @@ def build(
     *,
     runtime: Runtime | None = None,
     fit: Mapping[str, Any] | None = None,
+    seed: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The requests `fit/1` of a document `fitproblem/1` (a mapping or its JSON text).
 
@@ -217,6 +218,10 @@ def build(
     (see the page Fitting of the documentation); an argument the engine does not run is
     refused by its name.
 
+    `seed` is the seed of the draws of distrib of the models: every condition draws from the
+    child seed of its index, the same at every point of the search; none without it, which a
+    model with draws refuses when it is simulated.
+
     Returns `{"cost": ..., "evaluation": ..., "evaluation_error": ...}`, see the module;
     every number of a request is a float, an infinite noise the float `inf`. `evaluation` is
     `None` where a validation or outlier mapping is no curve of a request (e.g. the flags of
@@ -226,7 +231,7 @@ def build(
     `FitProblemError` for a document which cannot be planned.
     """
     options = None if fit is None else json.dumps(_texts(dict(fit)), allow_nan=False)
-    built = fitproblem_build(_text(document), dict(models), options)
+    built = fitproblem_build(_text(document), dict(models), options, seed)
     for name in ("cost", "evaluation"):
         planned = built[name]
         if planned is not None:
@@ -268,6 +273,7 @@ def fit(
     models: Mapping[str, ModelOf],
     *,
     seed: int,
+    draw_seed: int | None = None,
     runtime: Runtime | None = None,
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
@@ -285,6 +291,10 @@ def fit(
     set `fit`, into the answer's `identifiability`; what they refuse is refused
     before the first start runs. The fit runs on the problem of `document_problem`, whose
     `derive` answers the derived values of the groups of the document.
+
+    `seed` is the seed of the starts and `draw_seed` the seed of the draws of distrib of the
+    models (see `document_problem`), which do not depend on each other: another `seed` fits
+    the same draws.
     """
     problem = document_problem(
         document,
@@ -293,6 +303,7 @@ def fit(
         threads=threads,
         observe=observe,
         derive=derive,
+        draw_seed=draw_seed,
     )
     return problem.fit(
         seed=seed, on_run=on_run, identifiability=identifiability, **options
@@ -525,6 +536,7 @@ def analyses(
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
 ) -> dict[str, Any]:
     """The analyses of a document at a parameter set, in the engine.
 
@@ -535,6 +547,8 @@ def analyses(
     Returns `{"fisher", "posterior", "metrics", "profile", "predictive_check"}` of the ones
     asked for, shaped as sbmlsim 0.57's `to_dict()` and tables: an infinity is the float, a
     `NaN` of a table `None`. Raises `FitProblemError` for what the analyses refuse.
+
+    `draw_seed` is the seed of the draws of distrib of the models (see `document_problem`).
     """
     models = _inputs_for(models)
     cost, evaluation = _loaded_of(document, models, runtime, _needs_evaluation(request))
@@ -547,6 +561,7 @@ def analyses(
         threads=threads,
         observe=observe,
         derive=derive,
+        draw_seed=draw_seed,
     )
     result: dict[str, Any] = _answer(json.loads(answer))
     return result
@@ -758,6 +773,7 @@ def document_problem(
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
 ) -> DocumentProblem:
     """The problem of a document on the batch of the engine, built once.
 
@@ -775,6 +791,11 @@ def document_problem(
     point], "errors": [{"index", "message"}]}`; a point of an error fails its evaluation. The
     jacobian of such a problem is the one of the finite differences, its sensitivities are
     refused.
+
+    `draw_seed` is the seed of the draws of distrib of the models: every condition draws from
+    the child seed of its index, the same at every evaluation and in every fit of the
+    problem, whatever the `seed` of the starts of a fit. A document of models with draws
+    without it raises `FitProblemError` naming `draw_seed`.
     """
     runtime = runtime or Runtime()
     models = _inputs_for(models)
@@ -794,6 +815,7 @@ def document_problem(
         threads=threads,
         observe=observe,
         derive=derive,
+        draw_seed=draw_seed,
     )
     return DocumentProblem(native, document)
 
@@ -812,6 +834,7 @@ def fisher(
     runtime: Runtime | None = None,
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
     **options: Any,
 ) -> dict[str, Any]:
     """The Fisher information of a parameter set (pid to value).
@@ -821,7 +844,13 @@ def fisher(
     """
     request = {"parameter_set": _parameter_set(parameter_set, sid), "fisher": options}
     return analyses(
-        document, models, request, runtime=runtime, threads=threads, observe=observe
+        document,
+        models,
+        request,
+        runtime=runtime,
+        threads=threads,
+        observe=observe,
+        draw_seed=draw_seed,
     )["fisher"]
 
 
@@ -834,6 +863,7 @@ def posterior(
     runtime: Runtime | None = None,
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
     **options: Any,
 ) -> dict[str, Any]:
     """The Laplace approximation of the posterior at a parameter set.
@@ -846,7 +876,13 @@ def posterior(
         "posterior": options,
     }
     return analyses(
-        document, models, request, runtime=runtime, threads=threads, observe=observe
+        document,
+        models,
+        request,
+        runtime=runtime,
+        threads=threads,
+        observe=observe,
+        draw_seed=draw_seed,
     )["posterior"]
 
 
@@ -859,6 +895,7 @@ def metrics(
     runtime: Runtime | None = None,
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
 ) -> dict[str, Any]:
     """The metrics of a parameter set.
 
@@ -867,7 +904,13 @@ def metrics(
     """
     request = {"parameter_set": _parameter_set(parameter_set, sid), "metrics": True}
     return analyses(
-        document, models, request, runtime=runtime, threads=threads, observe=observe
+        document,
+        models,
+        request,
+        runtime=runtime,
+        threads=threads,
+        observe=observe,
+        draw_seed=draw_seed,
     )["metrics"]
 
 
@@ -881,6 +924,7 @@ def profile(
     runtime: Runtime | None = None,
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
     **settings: Any,
 ) -> dict[str, Any]:
     """The profile likelihood of parameters around a parameter set.
@@ -893,7 +937,13 @@ def profile(
         "profile": {"settings": settings, "pids": list(pids)},
     }
     return analyses(
-        document, models, request, runtime=runtime, threads=threads, observe=observe
+        document,
+        models,
+        request,
+        runtime=runtime,
+        threads=threads,
+        observe=observe,
+        draw_seed=draw_seed,
     )["profile"]
 
 
@@ -908,6 +958,7 @@ def predictive_check(
     n_subjects: int,
     seed: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
     **options: Any,
 ) -> dict[str, Any]:
     """The predictive check of a document at parameter vectors.
@@ -933,5 +984,11 @@ def predictive_check(
         },
     }
     return analyses(
-        document, models, request, runtime=runtime, threads=threads, observe=observe
+        document,
+        models,
+        request,
+        runtime=runtime,
+        threads=threads,
+        observe=observe,
+        draw_seed=draw_seed,
     )["predictive_check"]

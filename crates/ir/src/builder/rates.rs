@@ -140,7 +140,13 @@ impl Context for Builder<'_> {
             Some(Item::Compartment(_) | Item::Parameter(_) | Item::SpeciesReference(_)) => {
                 Ok(Expr::Symbol(self.symbols[id]))
             }
-            Some(Item::Reaction(j)) => self.reaction_rate(j),
+            Some(Item::Reaction(j)) => {
+                // the kinetic law is no part of the initial assignment which reads its rate
+                let drawing = self.drawing.take();
+                let rate = self.reaction_rate(j);
+                self.drawing = drawing;
+                rate
+            }
             Some(Item::Function(_)) => Err(invalid(format!(
                 "the function definition {id} is used as a value in {element}"
             ))),
@@ -158,7 +164,40 @@ impl Context for Builder<'_> {
         self.prehistory
     }
 
+    fn begin_draw(&mut self, distrib: Distrib, element: &str) -> Result<usize, CompileError> {
+        let Some((target, n)) = &mut self.drawing else {
+            return Err(expr::draw_refused(distrib, element));
+        };
+        let id = format!("{target}__{n}");
+        *n += 1;
+        self.draws.push((id, None));
+        Ok(self.draws.len() - 1)
+    }
+
+    fn end_draw(&mut self, site: usize, distrib: Distrib, args: Vec<Expr>) -> Expr {
+        self.draws[site].1 = Some((distrib, args));
+        Expr::Symbol(Symbol::Param(index(self.first_draw + 2 * site + 1)))
+    }
+
     fn rate_of(&mut self, id: &str, element: &str) -> Result<Expr, CompileError> {
+        let drawing = self.drawing.take();
+        let rate = self.rate_of_inner(id, element);
+        self.drawing = drawing;
+        rate
+    }
+
+    fn function(&self, id: &str) -> Option<Option<Node>> {
+        match self.items.get(id) {
+            Some(Item::Function(i)) => Some(self.m.function_definitions[*i].math.clone()),
+            _ => None,
+        }
+    }
+}
+
+impl Builder<'_> {
+    /// The rate of the value of `id` as the math of `element` sees it, see
+    /// [`Context::rate_of`].
+    fn rate_of_inner(&mut self, id: &str, element: &str) -> Result<Expr, CompileError> {
         self.rate_of_seen = true;
         match self.items.get(id).copied() {
             Some(Item::Reaction(_)) => return Err(unsupported("rateOf of a reaction", id)),
@@ -254,13 +293,6 @@ impl Context for Builder<'_> {
             Symbol::Common(_) | Symbol::Constant(_) => {
                 unreachable!("no entity is a symbol of the optimizer")
             }
-        }
-    }
-
-    fn function(&self, id: &str) -> Option<Option<Node>> {
-        match self.items.get(id) {
-            Some(Item::Function(i)) => Some(self.m.function_definitions[*i].math.clone()),
-            _ => None,
         }
     }
 }

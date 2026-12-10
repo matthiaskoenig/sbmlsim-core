@@ -65,6 +65,7 @@ fn problem_of(case: &Case, threads: usize) -> Result<DocumentProblem, String> {
         Some(threads),
         Some(Arc::new(observe)),
         Some(Arc::new(derive)),
+        None,
     )
     .map_err(|e| e.message)
 }
@@ -307,6 +308,7 @@ fn the_question_of_the_host_names_the_group_the_condition_and_the_parameter() {
             seen.lock().unwrap().push(question.clone());
             derive(question)
         })),
+        None,
     )
     .unwrap();
     let x = numbers(&case.problem()["points"][1]["x"]);
@@ -343,6 +345,7 @@ fn a_problem_which_derives_without_a_function_of_the_host_is_refused() {
         Some(1),
         None,
         None,
+        None,
     )
     .unwrap_err();
     assert!(error.message.contains("derive="), "{}", error.message);
@@ -376,6 +379,7 @@ fn a_point_the_host_fails_to_derive_fails_its_evaluation() {
             }
             Ok(answer)
         })),
+        None,
     )
     .unwrap();
     let ok = numbers(&points[0]["x"]);
@@ -478,6 +482,7 @@ fn a_curve_of_a_likelihood_over_a_dimension_is_drawn() {
         Some(1),
         None,
         None,
+        None,
     )
     .unwrap();
     let x = numbers(&case.problem()["points"][0]["x"]);
@@ -509,6 +514,7 @@ fn a_curve_whose_own_output_the_model_of_the_fit_does_not_carry_is_refused() {
         loaded(&built.cost),
         built.evaluation.as_ref().ok().map(loaded),
         Some(1),
+        None,
         None,
         None,
     )
@@ -610,6 +616,7 @@ fn a_factor_of_a_target_one_model_sets_reaches_the_conditions_of_every_model() {
         Some(1),
         None,
         None,
+        None,
     )
     .unwrap();
     let x = numbers(&case.problem()["points"][0]["x"]);
@@ -664,6 +671,7 @@ fn a_factor_of_an_amount_scales_the_concentration_a_simulation_sets() {
         loaded(&built.cost),
         evaluation,
         Some(1),
+        None,
         None,
         None,
     )
@@ -801,6 +809,7 @@ fn a_problem_derives_and_observes_at_once() {
                 errors: Vec::new(),
             })
         })),
+        None,
     )
     .unwrap();
     let plain = problem_of(&case, 2).unwrap();
@@ -944,6 +953,7 @@ fn the_curves_of_an_evaluation_which_is_no_request_are_the_ones_of_the_training_
         Some(1),
         None,
         None,
+        None,
     )
     .unwrap();
     let x = numbers(&case.problem()["points"][0]["x"]);
@@ -1027,6 +1037,7 @@ fn the_runs_of_some_indices_are_the_runs_of_the_whole_fit() {
             &case.models(),
             &Options {
                 fit: Some(options(some)),
+                ..Options::default()
             },
         )
         .unwrap_err();
@@ -1101,6 +1112,7 @@ fn a_run_whose_host_fails_fails_alone_and_the_others_go_on() {
             }
             derive(question)
         })),
+        None,
     )
     .unwrap();
     let options: FitOptions =
@@ -1186,4 +1198,49 @@ fn a_document_with_variable_step_size_is_refused() {
             "{refusal}"
         );
     }
+}
+
+/// The models of `toy_decay` with the initial concentration of `A` drawn from
+/// `uniform(0.9, 1.1)` of distrib.
+fn drawing_toy(case: &Case) -> Vec<sbmlsim_fitproblem::ModelInput> {
+    let draw = r#"<listOfInitialAssignments><initialAssignment symbol="A"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/uniform">uniform</csymbol><cn>0.9</cn><cn>1.1</cn></apply></math></initialAssignment></listOfInitialAssignments>
+    <listOfReactions>"#;
+    let sbml = case
+        .sbml()
+        .into_iter()
+        .map(|(id, text)| (id, text.replacen("<listOfReactions>", draw, 1)))
+        .collect();
+    support::compiled(sbml)
+}
+
+#[test]
+fn a_document_problem_of_draws_draws_from_its_draw_seed() {
+    let case = Case::read("toy_decay");
+    let document = case.document();
+    let inputs = drawing_toy(&case);
+    let built = build(&document, &inputs).unwrap();
+    let problem = |draw_seed: Option<u64>| {
+        DocumentProblem::new(
+            &document,
+            &inputs,
+            loaded(&built.cost),
+            built.evaluation.as_ref().ok().map(loaded),
+            Some(1),
+            None,
+            None,
+            draw_seed,
+        )
+    };
+    // without a seed of the draws it is refused, naming the draw and the seed
+    let error = problem(None).unwrap_err();
+    assert!(
+        error.message.contains("A__0") && error.message.contains("draw_seed"),
+        "{}",
+        error.message
+    );
+    // a seed of the draws gives one cost, and another seed another one
+    let x = vec![vec![TOY_RATE]];
+    let seven = problem(Some(7)).unwrap().cost(&x).unwrap();
+    assert_eq!(seven, problem(Some(7)).unwrap().cost(&x).unwrap());
+    assert_ne!(seven, problem(Some(8)).unwrap().cost(&x).unwrap());
 }

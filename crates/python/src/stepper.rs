@@ -149,6 +149,7 @@ impl Stepper {
         model: &Arc<sbmlsim_host::LoadedModel>,
         settings: Option<&Bound<'_, PyAny>>,
         changes: Option<&Bound<'_, PyAny>>,
+        seed: Option<u64>,
     ) -> PyResult<Stepper> {
         let settings = settings_of(settings)?;
         let changes = match changes {
@@ -156,7 +157,7 @@ impl Stepper {
             None => Vec::new(),
         };
         let stepper = py
-            .detach(|| model.stepper(settings, &changes))
+            .detach(|| model.stepper(settings, &changes, seed))
             .map_err(simulation_error)?;
         let ids = Arc::new(Ids::of(model.description()));
         Ok(Stepper {

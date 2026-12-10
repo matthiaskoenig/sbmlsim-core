@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use sbmlsim_sbml::math::{MAX_MATH_DEPTH, Node, Op as MathOp};
+use sbmlsim_sbml::math::{Distrib, MAX_MATH_DEPTH, Node, Op as MathOp};
 
 use crate::CompileError;
 
@@ -110,6 +110,14 @@ pub enum Op {
     Min,
     Rem,
     Quotient,
+    /// Internal: the quantile of the standard normal distribution (of the draws of distrib).
+    NormalPpf,
+    /// Internal: the distribution function of the standard normal distribution.
+    NormalCdf,
+    /// Internal: `ln(1 + x)`.
+    Log1p,
+    /// Internal: `e^x - 1`.
+    Expm1,
 }
 
 /// An expression.
@@ -212,6 +220,27 @@ pub(crate) trait Context {
     /// The math of the function definition `id`: `None` when there is no such definition,
     /// `Some(None)` when it has no math.
     fn function(&self, id: &str) -> Option<Option<Node>>;
+    /// Starts the draw `distrib` of distrib at a site of the math of `element`, before its
+    /// arguments are built, so the draws of a math are numbered in pre-order: the number of the
+    /// site, or the error of a math in which no draw is compiled (any but an initial
+    /// assignment).
+    fn begin_draw(&mut self, distrib: Distrib, element: &str) -> Result<usize, CompileError> {
+        Err(draw_refused(distrib, element))
+    }
+    /// The value of the draw of the site `site` (of [`Context::begin_draw`]) of its arguments.
+    fn end_draw(&mut self, site: usize, distrib: Distrib, args: Vec<Expr>) -> Expr {
+        let _ = (site, distrib, args);
+        unreachable!("no draw begins in this context")
+    }
+}
+
+/// The error of a draw of distrib in a math in which no draw is compiled.
+pub(crate) fn draw_refused(distrib: Distrib, element: &str) -> CompileError {
+    CompileError::Invalid(format!(
+        "the draw {} of distrib in {element} is not compiled: a draw is compiled only in an \
+         initial assignment",
+        distrib.name()
+    ))
 }
 
 /// Where an identifier of a math is resolved.
@@ -449,6 +478,14 @@ fn build_node_inner(
                 }
             },
             MathOp::Function(id) => inline(id, args, cx, scope, budget)?,
+            MathOp::Distrib(distrib) => {
+                let site = cx.begin_draw(*distrib, scope.element)?;
+                let args = args
+                    .iter()
+                    .map(|a| build_node(a, cx, scope, budget))
+                    .collect::<Result<_, _>>()?;
+                cx.end_draw(site, *distrib, args)
+            }
             other => Expr::Apply {
                 op: operator(other),
                 args: args
@@ -583,7 +620,7 @@ fn operator(op: &MathOp) -> Op {
         MathOp::Min => Op::Min,
         MathOp::Rem => Op::Rem,
         MathOp::Quotient => Op::Quotient,
-        MathOp::Delay | MathOp::RateOf | MathOp::Function(_) => {
+        MathOp::Delay | MathOp::RateOf | MathOp::Distrib(_) | MathOp::Function(_) => {
             unreachable!("resolved by the construction")
         }
     }

@@ -1126,3 +1126,60 @@ def test_a_fit_problem_names_a_refused_jacobian() -> None:
     with pytest.raises(ValueError):
         fit.jacobian(x)
     assert fit.optimizer_jacobian(x).shape == (fit.n_residuals, len(fit.parameters))
+
+
+_DRAW = (
+    '<listOfInitialAssignments><initialAssignment symbol="A">'
+    '<math xmlns="http://www.w3.org/1998/Math/MathML"><apply>'
+    '<csymbol encoding="text" '
+    'definitionURL="http://www.sbml.org/sbml/symbols/distrib/uniform">uniform</csymbol>'
+    "<cn>0.9</cn><cn>1.1</cn></apply></math></initialAssignment>"
+    "</listOfInitialAssignments><listOfReactions>"
+)
+
+
+def _drawing_toy() -> tuple[dict[str, Any], dict[str, str]]:
+    """`toy_decay` whose initial concentration of `A` is drawn from `uniform(0.9, 1.1)`."""
+    record = _record("toy_decay")
+    models = {
+        key: sbml.replace("<listOfReactions>", _DRAW, 1)
+        for key, sbml in _models(record).items()
+    }
+    return record["problem"]["problem"], models
+
+
+def test_a_fit_of_draws_draws_from_its_draw_seed() -> None:
+    """`draw_seed` draws the draws, `seed` the starts alone; without it the fit is refused."""
+    document, models = _drawing_toy()
+
+    def fitted(seed: int, draw_seed: int) -> float:
+        answer = fitproblem.fit(
+            document, models, seed=seed, draw_seed=draw_seed, size=1, threads=1
+        )
+        return float(answer["runs"][0]["values"][0])
+
+    seven = fitted(1, 7)
+    assert fitted(1, 7) == seven
+    # another seed of the starts finds the optimum of the same draws (to the tolerance of the
+    # optimizer, about 1e-5), another seed of the draws another one (about 0.1 away)
+    assert abs(fitted(2, 7) - seven) <= 1e-4 * seven
+    assert abs(fitted(1, 8) - seven) > 1e-2 * seven
+    with pytest.raises(fitproblem.FitProblemError, match=r"A__0.*draw_seed"):
+        fitproblem.fit(document, models, seed=1, size=1)
+
+
+def test_the_analyses_of_draws_draw_from_their_draw_seed() -> None:
+    """The analyses and a document problem take `draw_seed` as the fit does."""
+    document, models = _drawing_toy()
+    values = {"k": 0.2}
+    seven = fitproblem.metrics(document, models, values, draw_seed=7)
+    assert fitproblem.metrics(document, models, values, draw_seed=7) == seven
+    assert fitproblem.metrics(document, models, values, draw_seed=8) != seven
+    with pytest.raises(fitproblem.FitProblemError, match=r"A__0.*draw_seed"):
+        fitproblem.metrics(document, models, values)
+    problem = fitproblem.document_problem(document, models, draw_seed=7)
+    assert problem.cost([0.2]) == fitproblem.document_problem(
+        document, models, draw_seed=7
+    ).cost([0.2])
+    with pytest.raises(fitproblem.FitProblemError, match=r"A__0.*draw_seed"):
+        fitproblem.document_problem(document, models)

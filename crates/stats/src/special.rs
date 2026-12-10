@@ -39,8 +39,6 @@
 //! - Wichura, M. J. (1988). Algorithm AS 241: The percentage points of the normal distribution.
 //!   Journal of the Royal Statistical Society, Series C 37(3):477-484.
 
-use std::f64::consts::FRAC_1_SQRT_2;
-
 /// The logarithm of the square root of two pi, the constant of the formula of Stirling.
 const LN_SQRT_2PI: f64 = 0.918_938_533_204_672_8;
 
@@ -828,30 +826,18 @@ fn gamma_newton(a: f64, target: f64, upper: bool, start: f64, low: f64, high: f6
 }
 
 /// The distribution function of the standard normal distribution, `scipy.stats.norm.cdf`:
-/// `erf` around zero and `erfc` in the tails, the scheme of `ndtr` of scipy.
+/// `erf` around zero and `erfc` in the tails, the scheme of `ndtr` of scipy (the one of
+/// `sbmlsim_mathlib`, which the draws of distrib compute with).
 #[must_use]
 pub fn normal_cdf(x: f64) -> f64 {
-    let z = x * FRAC_1_SQRT_2;
-    if z.abs() < FRAC_1_SQRT_2 {
-        0.5 + 0.5 * libm::erf(z)
-    } else {
-        let tail = 0.5 * libm::erfc(z.abs());
-        if z > 0.0 { 1.0 - tail } else { tail }
-    }
+    sbmlsim_mathlib::f::math_normal_cdf(x)
 }
 
 /// The quantile of the standard normal distribution, `scipy.stats.norm.ppf`: the algorithm AS
-/// 241 of Wichura (`sbmlsim_sensitivity::normal_quantile`), minus and plus infinity at zero
-/// and one.
+/// 241 of Wichura (of `sbmlsim_mathlib`), minus and plus infinity at zero and one.
 #[must_use]
 pub fn normal_ppf(p: f64) -> f64 {
-    if p == 0.0 {
-        f64::NEG_INFINITY
-    } else if p == 1.0 {
-        f64::INFINITY
-    } else {
-        sbmlsim_sensitivity::normal_quantile(p)
-    }
+    sbmlsim_mathlib::f::math_normal_ppf(p)
 }
 
 /// The distribution function of the Student t distribution of `df` degrees of freedom,

@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 import { createCompiler } from "../compile.mjs";
 import { analyses, fisher, fit, metrics, predictiveCheck } from "../fit.mjs";
-import { FitProblemError, compileFitModel } from "../fitproblem.mjs";
+import { FitProblemError, build, compileFitModel } from "../fitproblem.mjs";
 import { ROOT, compilerWasm, loaderRuntime } from "./helpers.mjs";
 
 const TESTDATA = path.join(ROOT, "testdata", "fit");
@@ -186,4 +186,96 @@ test("a fit of a document analyses its best run, and what the analyses refuse is
     );
   }
   assert.equal(simulations(), before);
+});
+
+/** The models of `toy_decay` whose initial concentration of `A` is drawn from `uniform(0.9, 1.1)`. */
+function drawingToy(fixture) {
+  const draw =
+    '<listOfInitialAssignments><initialAssignment symbol="A"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply>' +
+    '<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/uniform">uniform</csymbol>' +
+    "<cn>0.9</cn><cn>1.1</cn></apply></math></initialAssignment></listOfInitialAssignments><listOfReactions>";
+  return Object.fromEntries(
+    Object.entries(models(fixture)).map(([id, sbml]) => [id, sbml.replace("<listOfReactions>", draw)]),
+  );
+}
+
+test("a fit and the analyses of draws draw from drawSeed, the starts from seed", async () => {
+  const fixture = record("toy_decay");
+  const document = fixture.problem.problem;
+  const given = drawingToy(fixture);
+  const options = { compiler: await compiler() };
+  const { simulate } = await host(fixture, given, options);
+  const fitted = async (seed, drawSeed) =>
+    (await fit(document, given, { ...options, simulate, seed, drawSeed, size: 1 })).runs[0].values[0];
+  const seven = await fitted(1, 7);
+  assert.equal(await fitted(1, 7), seven);
+  // another seed of the starts finds the optimum of the same draws, another seed of the draws
+  // another one
+  assert.ok(Math.abs((await fitted(2, 7)) - seven) <= 1e-4 * seven);
+  assert.ok(Math.abs((await fitted(1, 8n)) - seven) > 1e-2 * seven);
+  const named = (error) => error instanceof FitProblemError && /A__0.*drawSeed/.test(error.message);
+  await assert.rejects(fit(document, given, { ...options, simulate, seed: 1, size: 1 }), named);
+  const at = (drawSeed) => metrics(document, given, { k: 0.2 }, { ...options, simulate, drawSeed });
+  const metricsSeven = await at(7);
+  assert.deepEqual(await at(7), metricsSeven);
+  assert.notDeepEqual(await at(8), metricsSeven);
+  await assert.rejects(at(undefined), named);
+});
+
+/** `child_seed` of `sbmlsim_abi::draws`: the seed itself for 0, else SplitMix64 of the seed and the index. */
+function childSeed(seed, index) {
+  if (index === 0n) return seed;
+  const mask = (1n << 64n) - 1n;
+  const mix = (value) => {
+    let z = value & mask;
+    z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & mask;
+    z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & mask;
+    return z ^ (z >> 31n);
+  };
+  return mix(seed + mix(index * 0x9e3779b97f4a7c15n));
+}
+
+test("the seeds of the conditions of a fit in a page are the ones of the engine, to the bit", async () => {
+  // `gap_loss_function` with `f_GFR_Qki` drawn from `uniform(140, 160)`: two conditions, the
+  // second of a child seed past 2^53
+  const fixture = record("gap_loss_function");
+  const document = fixture.problem.problem;
+  const draw =
+    '<listOfInitialAssignments><initialAssignment symbol="f_GFR_Qki"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply>' +
+    '<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/uniform">uniform</csymbol>' +
+    "<cn>140</cn><cn>160</cn></apply></math></initialAssignment>";
+  const given = Object.fromEntries(
+    Object.entries(models(fixture)).map(([id, sbml]) => [id, sbml.replace("<listOfInitialAssignments>", draw)]),
+  );
+  const options = { compiler: await compiler() };
+  const expected = [0n, 1n].map((i) => childSeed(7n, i));
+  assert.equal(expected[1], 10475110756359771709n);
+  const built = build(document, given, { ...options, seed: 7 });
+  assert.deepEqual(
+    built.cost.request.conditions.map((c) => BigInt(c.request.seed)),
+    expected,
+  );
+  assert.ok(built.cost.request.conditions.every((c) => String(c.request.seed) === String(BigInt(c.request.seed))));
+  const { simulate } = await host(fixture, given, options);
+  const seen = new Set();
+  const seeing = (asked, of) => {
+    for (const { request } of asked) seen.add(String(request.seed));
+    return simulate(asked, of);
+  };
+  const done = await fit(document, given, { ...options, simulate: seeing, seed: 1, drawSeed: 7, size: 1 });
+  assert.deepEqual([...seen].sort(), expected.map(String).sort());
+  // the cost of python, `fitproblem.fit(document, models, seed=1, draw_seed=7, size=1)`
+  assert.ok(Math.abs(done.cost - 2.488277969900594) <= 1e-9 * 2.488277969900594, `${done.cost}`);
+});
+
+test("an invalid drawSeed is refused by its name", async () => {
+  const fixture = record("toy_decay");
+  const options = { compiler: await compiler() };
+  const { simulate } = await host(fixture, models(fixture), options);
+  for (const drawSeed of [2 ** 60, -1]) {
+    await assert.rejects(
+      fit(fixture.problem.problem, models(fixture), { ...options, simulate, seed: 1, size: 1, drawSeed }),
+      (error) => error instanceof RangeError && error.message.startsWith("drawSeed"),
+    );
+  }
 });

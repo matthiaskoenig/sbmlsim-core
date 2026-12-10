@@ -22,7 +22,7 @@ fn sensitivity_error(error: SensitivityError) -> PyErr {
 }
 
 /// A seed of python: an integer of `[0, 2^64)`.
-fn seed_of(seed: &Bound<'_, PyAny>) -> PyResult<u64> {
+pub(crate) fn seed_of(seed: &Bound<'_, PyAny>) -> PyResult<u64> {
     seed.extract::<u64>().map_err(|_| {
         PyValueError::new_err(format!(
             "A seed is an integer of [0, 2^64), not {}.",

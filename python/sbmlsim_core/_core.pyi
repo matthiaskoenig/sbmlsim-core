@@ -133,6 +133,7 @@ def fitproblem_analyses(
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
 ) -> str:
     """The analyses of the JSON text of a document at a parameter set, on the batch of the engine.
 
@@ -149,12 +150,14 @@ def fitproblem_build(
         str, str | tuple[str, CompiledModel | LoadedModel | Mapping[str, Any]]
     ],
     fit: str | None = None,
-) -> dict[str, dict[str, Any]]:
+    seed: int | None = None,
+) -> dict[str, Any]:
     """The requests `fit/1` of the cost and of the evaluation of the JSON text of a document.
 
     A number of a request which is not finite is the text JSON writes it as. `fit`, the JSON
     text of the options of a fit of the document, gives the request of the cost its optimizer
-    and its starts.
+    and its starts; `seed` is the seed of the draws of distrib of the models, whose ids by the
+    model are `draws`.
     """
 
 def fitproblem_check_options(options: str) -> None:
@@ -176,8 +179,13 @@ def fitproblem_document_problem(
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
 ) -> DocumentProblem:
-    """The problem of the JSON text of a document on the batch of the engine (since 0.48.0)."""
+    """The problem of the JSON text of a document on the batch of the engine (since 0.48.0).
+
+    `draw_seed` is the seed of the draws of distrib of the models, which a document of models
+    with draws needs.
+    """
 
 class DocumentProblem:
     """The problem of a document on the batch of the engine, built once (since 0.48.0)."""
@@ -512,8 +520,13 @@ class LoadedModel:
         self,
         settings: Mapping[str, Any] | None = None,
         changes: Mapping[str, float] | Sequence[tuple[str, float]] | None = None,
+        *,
+        seed: int | None = None,
     ) -> Stepper:
-        """A stepper of the model, initialized with `changes` (since 0.49.0)."""
+        """A stepper of the model, initialized with `changes` (since 0.49.0).
+
+        `seed` draws the draws of distrib of the model; a model with draws needs one.
+        """
 
     def prepare(
         self, request: dict[str, Any], *, varying: Sequence[str] = ...
@@ -689,6 +702,7 @@ class PetabProblem:
         extension: str = "read",
         runtime: Runtime | None = None,
         parameter_jacobian: bool = False,
+        seed: int | None = None,
     ) -> PetabProblem:
         """Reads a problem from its YAML file, with the files it names next to it.
 
@@ -696,6 +710,8 @@ class PetabProblem:
         memory bound apply to its simulations; a runtime of the default deadline without.
         `parameter_jacobian` compiles the models with the analytic parameter Jacobian, which
         the sensitivities of `fit_problem(jacobian="sensitivities")` integrate (since 0.77.0).
+        `seed` is the seed of the draws of distrib of the models: every simulation of the plan
+        draws from the child seed of its index, at every evaluation the same.
         """
 
     @staticmethod
@@ -709,6 +725,7 @@ class PetabProblem:
         extension: str = "read",
         runtime: Runtime | None = None,
         parameter_jacobian: bool = False,
+        seed: int | None = None,
     ) -> PetabProblem:
         """Reads a problem from the contents of its files, by their names."""
 
@@ -798,7 +815,11 @@ class BatchExecutor:
     def simulate_prepared(
         self, prepared: PreparedSimulation, points: Iterable[Sequence[float]]
     ) -> list[SimulationOutput | PointError]:
-        """Runs numeric rows in order, retaining workers and prepared plans."""
+        """Runs numeric rows in order, retaining workers and prepared plans.
+
+        The row `i` draws the draws of distrib of the child seed `i` of the seed of the
+        request, the seed itself for the row 0, so every row draws its own.
+        """
 
     def simulate_plans(
         self, plans: Iterable[tuple[PreparedSimulation, Sequence[float]]]

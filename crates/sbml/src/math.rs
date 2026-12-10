@@ -17,6 +17,59 @@ pub(crate) const TIME_URL: &str = "http://www.sbml.org/sbml/symbols/time";
 const AVOGADRO_URL: &str = "http://www.sbml.org/sbml/symbols/avogadro";
 pub(crate) const DELAY_URL: &str = "http://www.sbml.org/sbml/symbols/delay";
 pub(crate) const RATEOF_URL: &str = "http://www.sbml.org/sbml/symbols/rateOf";
+/// The prefix of the `definitionURL` of a csymbol of a distribution of the SBML package
+/// distrib, followed by the name of the distribution (`uniform`, `normal`).
+pub const DISTRIB_URL_PREFIX: &str = "http://www.sbml.org/sbml/symbols/distrib/";
+
+/// A distribution of the SBML package distrib which the compiler draws from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Distrib {
+    /// `uniform(a, b)`.
+    Uniform,
+    /// `normal(mean, sd)` and its truncated form `normal(mean, sd, lower, upper)`.
+    Normal,
+    /// `lognormal(m, s)` and `lognormal(m, s, lower, upper)`, `m` and `s` the mean and the
+    /// standard deviation of the natural logarithm.
+    LogNormal,
+    /// `exponential(rate)` and `exponential(rate, lower, upper)`.
+    Exponential,
+}
+
+impl Distrib {
+    /// The distribution of its name in distrib.
+    #[must_use]
+    pub fn of_name(name: &str) -> Option<Self> {
+        match name {
+            "uniform" => Some(Self::Uniform),
+            "normal" => Some(Self::Normal),
+            "lognormal" => Some(Self::LogNormal),
+            "exponential" => Some(Self::Exponential),
+            _ => None,
+        }
+    }
+
+    /// The name of the distribution in distrib.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Uniform => "uniform",
+            Self::Normal => "normal",
+            Self::LogNormal => "lognormal",
+            Self::Exponential => "exponential",
+        }
+    }
+
+    /// The numbers of arguments the distribution takes: its own and, where distrib has one, its
+    /// truncated form with the lower and the upper bound behind them.
+    #[must_use]
+    pub const fn arities(self) -> &'static [usize] {
+        match self {
+            Self::Uniform => &[2],
+            Self::Normal | Self::LogNormal => &[2, 4],
+            Self::Exponential => &[1, 3],
+        }
+    }
+}
 
 /// An operator or function.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +131,8 @@ pub enum Op {
     Delay,
     /// The csymbol `rateOf` applied to its argument.
     RateOf,
+    /// The csymbol of a distribution of distrib applied to its arguments: a draw.
+    Distrib(Distrib),
     /// A user function by its id.
     Function(String),
 }
@@ -417,6 +472,15 @@ fn apply(n: X) -> Result<Node, ReadError> {
         "csymbol" => match head.attribute("definitionURL") {
             Some(DELAY_URL) => Op::Delay,
             Some(RATEOF_URL) => Op::RateOf,
+            Some(url) if url.starts_with(DISTRIB_URL_PREFIX) => {
+                let name = &url[DISTRIB_URL_PREFIX.len()..];
+                Op::Distrib(Distrib::of_name(name).ok_or_else(|| {
+                    err(format!(
+                        "the distribution {name} of distrib is not compiled, only uniform, \
+                         normal, lognormal and exponential are"
+                    ))
+                })?)
+            }
             other => {
                 return Err(err(format!(
                     "csymbol {} cannot be applied",
@@ -437,6 +501,20 @@ fn apply(n: X) -> Result<Node, ReadError> {
         }
     }
     let n_args = args.len();
+    if let Op::Distrib(distrib) = op {
+        let allowed = distrib.arities();
+        if !allowed.contains(&n_args) {
+            let counts = allowed
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" or ");
+            return Err(err(format!(
+                "the draw {} of distrib takes {counts} arguments, found {n_args}",
+                distrib.name()
+            )));
+        }
+    }
     let arity = match op {
         Op::Divide | Op::Rem | Op::Quotient | Op::Implies => Some((2, 2)),
         Op::Power => Some((2, 2)),
@@ -451,6 +529,7 @@ fn apply(n: X) -> Result<Node, ReadError> {
         | Op::Not
         | Op::RateOf => Some((1, 1)),
         Op::Delay => Some((2, 2)),
+        Op::Distrib(_) => None,
         Op::Plus
         | Op::Times
         | Op::Eq
@@ -575,7 +654,7 @@ fn operator_name(op: &Op) -> Option<&'static str> {
         Op::Min => "min",
         Op::Rem => "rem",
         Op::Quotient => "quotient",
-        Op::Delay | Op::RateOf | Op::Function(_) => return None,
+        Op::Delay | Op::RateOf | Op::Distrib(_) | Op::Function(_) => return None,
     })
 }
 
@@ -660,6 +739,13 @@ fn write_node(node: &Node, out: &mut String) {
                 Op::RateOf => out.push_str(&format!(
                     "<csymbol encoding=\"text\" definitionURL=\"{RATEOF_URL}\"> rateOf </csymbol>"
                 )),
+                Op::Distrib(distrib) => {
+                    let name = distrib.name();
+                    out.push_str(&format!(
+                        "<csymbol encoding=\"text\" definitionURL=\"{DISTRIB_URL_PREFIX}{name}\"> \
+                         {name} </csymbol>"
+                    ));
+                }
                 Op::Root | Op::Log if args.len() == 2 => {
                     let (name, qualifier) = if *op == Op::Root {
                         ("root", "degree")

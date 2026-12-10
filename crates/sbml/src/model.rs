@@ -1172,8 +1172,9 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
 /// refused by [`check_read_package_elements`], because the reader would ignore it as it ignores
 /// everything which is not core. What reaches the mathematics is a draw, which the released
 /// package writes as a `<csymbol>` of a distribution
-/// (`http://www.sbml.org/sbml/symbols/distrib/normal`), refused by [`math`](crate::math) as an
-/// unknown csymbol wherever a math of the model stands, and the drafts of the package as a
+/// (`http://www.sbml.org/sbml/symbols/distrib/normal`), which [`math`](crate::math) reads for
+/// the distributions the compiler draws (in an initial assignment alone) and refuses by its name
+/// for the others, and the drafts of the package as a
 /// `<distrib:drawFromDistribution>` element, refused as an element of the namespace which is no
 /// uncertainty. The `<math>` of an uncertainty is no child of the parameter and is never read.
 const READ_REQUIRED_PACKAGES: [(&str, &[&str]); 4] = [

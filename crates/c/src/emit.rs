@@ -372,6 +372,118 @@ $Q $F sbmlsim_math_arccsch($F x) {
 #endif
 "#;
 
+/// The standard normal distribution of the inverse distribution functions of the draws of
+/// distrib, as mathlib computes it: the distribution function of `erf` around zero and `erfc` in
+/// the tails, and the quantile of the algorithm AS 241 of Wichura with the constants and the
+/// order of the operations of mathlib, since `<math.h>` has no quantile. Only in the C target:
+/// the QFunction and the CUDA target refuse a model with draws. `$Q` the qualifier.
+const NORMAL: &str = r#"#ifndef SBMLSIM_C_NORMAL
+#define SBMLSIM_C_NORMAL
+$Q double sbmlsim_math_normal_cdf(double x) {
+    double z = x * 0.7071067811865476;
+    if (fabs(z) < 0.7071067811865476) return 0.5 + 0.5 * erf(z);
+    double tail = 0.5 * erfc(fabs(z));
+    return z > 0.0 ? 1.0 - tail : tail;
+}
+$Q double sbmlsim_math_normal_quantile(double p) {
+
+    if (!(p > 0.0 && p < 1.0)) return NAN;
+    double q = p - 0.5;
+    if (fabs(q) <= 0.425) {
+        double r = 0.180625 - q * q;
+        return q
+            * (((((((2.5090809287301227e3 * r + 3.343057558358813e4) * r
+                + 6.72657709270087e4)
+                * r
+                + 4.592195393154987e4)
+                * r
+                + 1.373169376550946e4)
+                * r
+                + 1.9715909503065513e3)
+                * r
+                + 1.3314166789178438e2)
+                * r
+                + 3.3871328727963665)
+            / (((((((5.226495278852545e3 * r + 2.8729085735721943e4) * r
+                + 3.930789580009271e4)
+                * r
+                + 2.1213794301586597e4)
+                * r
+                + 5.394196021424751e3)
+                * r
+                + 6.871870074920579e2)
+                * r
+                + 4.231333070160091e1)
+                * r
+                + 1.0);
+    }
+    double tail = q < 0.0 ? p : 1.0 - p;
+    double r = sqrt(-log(tail));
+    double value;
+    if (r <= 5.0) {
+        r -= 1.6;
+        value = (((((((7.745450142783414e-4 * r + 2.2723844989269184e-2) * r
+            + 2.417807251774506e-1)
+            * r
+            + 1.2704582524523684)
+            * r
+            + 3.6478483247632045)
+            * r
+            + 5.769497221460691)
+            * r
+            + 4.630337846156546)
+            * r
+            + 1.4234371107496835)
+            / (((((((1.0507500716444168e-9 * r + 5.475938084995345e-4) * r
+                + 1.5198666563616457e-2)
+                * r
+                + 1.4810397642748008e-1)
+                * r
+                + 6.897673349851e-1)
+                * r
+                + 1.6763848301838038)
+                * r
+                + 2.053191626637759)
+                * r
+                + 1.0);
+    } else {
+        r -= 5.0;
+        value = (((((((2.0103343992922881e-7 * r + 2.7115555687434876e-5) * r
+            + 1.2426609473880784e-3)
+            * r
+            + 2.6532189526576124e-2)
+            * r
+            + 2.965605718285049e-1)
+            * r
+            + 1.7848265399172913)
+            * r
+            + 5.463784911164114)
+            * r
+            + 6.657904643501103)
+            / (((((((2.0442631033899397e-15 * r + 1.421511758316446e-7) * r
+                + 1.8463183175100548e-5)
+                * r
+                + 7.868691311456133e-4)
+                * r
+                + 1.4875361290850615e-2)
+                * r
+                + 1.369298809227358e-1)
+                * r
+                + 5.99832206555888e-1)
+                * r
+                + 1.0);
+    }
+    return q < 0.0 ? -value : value;
+
+}
+$Q double sbmlsim_math_normal_ppf(double p) {
+    if (p == 0.0) return -INFINITY;
+    if (p == 1.0) return INFINITY;
+    return sbmlsim_math_normal_quantile(p);
+}
+#endif
+"#;
+
 /// The operators of [`MATH`] in `double` with the numbers of `sbmlsim_ir::eval`, each function
 /// declared `qualifier` (`static inline`, or `CEED_QFUNCTION_HELPER` in a QFunction).
 pub(crate) fn math(qualifier: &str) -> String {
@@ -882,6 +994,10 @@ impl Body {
             Op::Exp => self.call("exp", &args[0], level),
             Op::Ln => self.call("log", &args[0], level),
             Op::Factorial => self.call("sbmlsim_math_factorial", &args[0], level),
+            Op::NormalPpf => self.call("sbmlsim_math_normal_ppf", &args[0], level),
+            Op::NormalCdf => self.call("sbmlsim_math_normal_cdf", &args[0], level),
+            Op::Log1p => self.call("log1p", &args[0], level),
+            Op::Expm1 => self.call("expm1", &args[0], level),
             Op::Sin => self.call("sin", &args[0], level),
             Op::Cos => self.call("cos", &args[0], level),
             Op::Tan => self.call("tan", &args[0], level),
@@ -1036,6 +1152,7 @@ pub(crate) fn source(
     unit.code
         .push_str("#include <math.h>\n#include <stdint.h>\n\n");
     unit.code.push_str(&math("static inline"));
+    unit.code.push_str(&NORMAL.replace("$Q", "static inline"));
     unit.code.push('\n');
 
     if let Some(h) = history {

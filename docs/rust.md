@@ -46,7 +46,7 @@ fn main() -> anyhow::Result<()> {
         steady_state: None,
         steady_state_after: None,
         before_events: false,
-        seed: 0,
+        seed: Some(0),
         sensitivities: vec![],
     };
     let result = instance.simulate(&request)?;
@@ -99,7 +99,7 @@ fn main() -> anyhow::Result<()> {
         steady_state: None,
         steady_state_after: None,
         before_events: false,
-        seed: 0,
+        seed: Some(0),
         sensitivities: vec![],
     };
     // the request is validated and resolved once; a point of the scan is the value of `k`
@@ -192,12 +192,12 @@ The native C model passes all 53 previously supported delay cases against the SB
 
 ## A stepper
 
-`sbmlsim_engine::Stepper` is an instance of a model which is advanced from a given state, one interval at a time, for a caller which couples the model to something else and changes its state between two intervals (operator splitting: the transport of species between many instances of a cell model). `Stepper::new` initializes the model as a simulation does, with `changes` as the pre-initialization values of a request (`S` the amount of a species, `[S]` its concentration, any other id its value), and creates its integrator memory once; the linear solver is the one of the settings (`Auto`: dense up to `KLU_THRESHOLD` states, KLU above). The description is an `Arc`, which the steppers of one model share. `state()` and `parameters()` (without the constants behind them) are the initial values after `new`, which a caller can also hand to the [QFunction target](#the-qfunction-target).
+`sbmlsim_engine::Stepper` is an instance of a model which is advanced from a given state, one interval at a time, for a caller which couples the model to something else and changes its state between two intervals (operator splitting: the transport of species between many instances of a cell model). `Stepper::new` initializes the model as a simulation does, with `changes` as the pre-initialization values of a request (`S` the amount of a species, `[S]` its concentration, any other id its value) and the seed of a request (`Option<u64>`, the seed of the draws of distrib of the model and of the order of its events), and creates its integrator memory once; the linear solver is the one of the settings (`Auto`: dense up to `KLU_THRESHOLD` states, KLU above). The description is an `Arc`, which the steppers of one model share. `state()` and `parameters()` (without the constants behind them) are the initial values after `new`, which a caller can also hand to the [QFunction target](#the-qfunction-target).
 
 ```rust
 use sbmlsim_engine::Stepper;
 
-let mut stepper = Stepper::new(Box::new(model), description, settings, &[("k".into(), 0.5)])?;
+let mut stepper = Stepper::new(Box::new(model), description, settings, &[("k".into(), 0.5)], None)?;
 let mut y = stepper.state().to_vec();
 for k in 0..1440 {
     y[2] = 0.0; // what the caller changes

@@ -4,8 +4,10 @@
 //! and a predictive check, the arithmetic of the analyses in this module and the simulations and
 //! the observables of the host (sbmlsim's `Custom`) in the page.
 //!
-//! - `fitproblem_analysis_open` of `{"document", "models", "analysis", "fitted"}` (the document and the
-//!   models as `fitproblem_build` takes them, and the request of the analyses,
+//! - `fitproblem_analysis_open` of `{"document", "models", "analysis", "fitted", "seed"}` (the
+//!   document and the models as `fitproblem_build` takes them, `seed` the seed of the draws of
+//!   distrib of the models, which `drawSeed` of `js/fit.mjs` gives and a document of models with
+//!   draws needs, and the request of the analyses,
 //!   `sbmlsim_fitproblem::analyses::AnalysisRequest`: `parameter_set`, `fisher`, `posterior`,
 //!   `metrics`, `profile`, `predictive_check`, and `fitted`, the values of the parameters of a fit
 //!   in the units of the model, the parameter set `fit` of a request which gives none): 1 and
@@ -74,7 +76,14 @@ fn open(input: &[u8]) -> Result<String, String> {
     let request = input
         .analysis
         .ok_or_else(|| failure("TypeError", "the input of the call has no analysis", &[]))?;
-    let built = sbmlsim_fitproblem::build(&document, &models).map_err(of_error)?;
+    let options = sbmlsim_fitproblem::Options {
+        fit: None,
+        seed: input.seed,
+    };
+    let built = sbmlsim_fitproblem::build_with(&document, &models, &options).map_err(of_error)?;
+    built
+        .check_draw_seed(input.seed, "drawSeed")
+        .map_err(of_error)?;
     let mut analyses = Analyses::new(&document, &built).map_err(of_error)?;
     if let Some(check) = &request.predictive_check {
         analyses = analyses

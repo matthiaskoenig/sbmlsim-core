@@ -1456,6 +1456,7 @@ pub fn description(
         initial_assignments: initial_assignments(model),
         time_dependent,
         autonomous: !time_dependent && model.driven.is_empty(),
+        draws: model.draws.clone(),
     }
 }
 

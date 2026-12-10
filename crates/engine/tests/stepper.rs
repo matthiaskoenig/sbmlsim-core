@@ -98,7 +98,7 @@ fn simulate(
             .chain(states.iter().cloned())
             .collect(),
         settings,
-        seed: 1,
+        seed: Some(1),
     };
     let mut instance = runtime()
         .instantiate(&compiled.wasm, &compiled.description)
@@ -140,6 +140,7 @@ fn advance_matches_simulate() {
                 description.clone(),
                 settings(),
                 &preinit,
+                None,
             )
             .unwrap();
             check(stepper.state(), &expected[0], &|| {
@@ -175,6 +176,7 @@ fn advance_from_changed_state() {
             description.clone(),
             settings(),
             &preinit,
+            None,
         )
         .unwrap();
         let y = stepper.state().to_vec();
@@ -228,7 +230,7 @@ fn check_case_in_steps(name: &str) {
         .chain(UNEVEN.iter().map(|f| case.start + f * case.duration))
         .collect();
     let expected = simulate(&compiled, vec![], &times, settings.clone());
-    let mut stepper = Stepper::new(Box::new(model), description, settings, &[]).unwrap();
+    let mut stepper = Stepper::new(Box::new(model), description, settings, &[], None).unwrap();
     check(stepper.state(), &expected[0], &|| {
         format!("{name} at the start")
     });
@@ -264,6 +266,7 @@ fn refusals_leave_the_stepper_usable() {
         description.clone(),
         settings(),
         &[],
+        None,
     )
     .unwrap();
     let y = stepper.state().to_vec();
@@ -296,6 +299,7 @@ fn refusals_leave_the_stepper_usable() {
             description.clone(),
             settings(),
             &[("no such id".to_string(), 1.0)],
+            None,
         ),
         Err(EngineError::Request(_))
     ));
@@ -304,7 +308,7 @@ fn refusals_leave_the_stepper_usable() {
         ..settings()
     };
     assert!(matches!(
-        Stepper::new(Box::new(model), description, invalid, &[]),
+        Stepper::new(Box::new(model), description, invalid, &[], None),
         Err(EngineError::Request(_))
     ));
 }
@@ -332,6 +336,7 @@ fn parameters_after_initialization() {
         description,
         settings(),
         &[("k".into(), 3.0)],
+        None,
     )
     .unwrap();
     assert_eq!(stepper.parameters().len(), n);
@@ -366,9 +371,15 @@ fn initializer_reuses_buffers_across_distinct_cells() {
     let a = changes(0.5, 2.0, 0.75);
     let b = changes(2.0, 0.25, 3.0);
     for values in [&a, &b, &a] {
-        let fresh =
-            Stepper::new(Box::new(model.clone()), desc.clone(), settings(), values).unwrap();
-        let (states, parameters) = initializer.initialize(values).unwrap();
+        let fresh = Stepper::new(
+            Box::new(model.clone()),
+            desc.clone(),
+            settings(),
+            values,
+            None,
+        )
+        .unwrap();
+        let (states, parameters) = initializer.initialize(values, None).unwrap();
         assert_eq!(bits(states), bits(fresh.state()));
         assert_eq!(bits(parameters), bits(fresh.parameters()));
         assert_eq!(parameters.len(), desc.parameters.len());
@@ -376,13 +387,19 @@ fn initializer_reuses_buffers_across_distinct_cells() {
         assert_eq!(states[state_c], values[0].1 * values[2].1);
     }
     let invalid = [("missing".to_string(), 1.0)];
-    let error = initializer.initialize(&invalid).unwrap_err();
-    let fresh_error = Stepper::new(Box::new(model.clone()), desc.clone(), settings(), &invalid)
-        .err()
-        .unwrap();
+    let error = initializer.initialize(&invalid, None).unwrap_err();
+    let fresh_error = Stepper::new(
+        Box::new(model.clone()),
+        desc.clone(),
+        settings(),
+        &invalid,
+        None,
+    )
+    .err()
+    .unwrap();
     assert_eq!(error.to_string(), fresh_error.to_string());
-    let defaults = Stepper::new(Box::new(model), desc, settings(), &[]).unwrap();
-    let (states, parameters) = initializer.initialize(&[]).unwrap();
+    let defaults = Stepper::new(Box::new(model), desc, settings(), &[], None).unwrap();
+    let (states, parameters) = initializer.initialize(&[], None).unwrap();
     assert_eq!(bits(states), bits(defaults.state()));
     assert_eq!(bits(parameters), bits(defaults.parameters()));
 }
@@ -396,9 +413,15 @@ fn initializer_recomputes_consistent_algebraic_states() {
         Initializer::new(Box::new(model.clone()), desc.clone(), settings()).unwrap();
     for x in [2.0, 4.0, 2.0] {
         let changes = [("x".into(), x)];
-        let fresh =
-            Stepper::new(Box::new(model.clone()), desc.clone(), settings(), &changes).unwrap();
-        let (states, parameters) = initializer.initialize(&changes).unwrap();
+        let fresh = Stepper::new(
+            Box::new(model.clone()),
+            desc.clone(),
+            settings(),
+            &changes,
+            None,
+        )
+        .unwrap();
+        let (states, parameters) = initializer.initialize(&changes, None).unwrap();
         assert_eq!(bits(states), bits(fresh.state()));
         assert_eq!(bits(parameters), bits(fresh.parameters()));
         assert!((states[z] - 0.5 * x * x).abs() < 1e-10);
@@ -430,8 +453,14 @@ fn report_initializer_timing() {
     let expected: Vec<_> = sets
         .iter()
         .map(|changes| {
-            let fresh =
-                Stepper::new(Box::new(model.clone()), desc.clone(), settings(), changes).unwrap();
+            let fresh = Stepper::new(
+                Box::new(model.clone()),
+                desc.clone(),
+                settings(),
+                changes,
+                None,
+            )
+            .unwrap();
             (bits(fresh.state()), bits(fresh.parameters()))
         })
         .collect();
@@ -453,11 +482,16 @@ fn report_initializer_timing() {
         {
             let fresh;
             let (y, p) = match &mut initializer {
-                Some(initializer) => initializer.initialize(changes).unwrap(),
+                Some(initializer) => initializer.initialize(changes, None).unwrap(),
                 None => {
-                    fresh =
-                        Stepper::new(Box::new(model.clone()), desc.clone(), settings(), changes)
-                            .unwrap();
+                    fresh = Stepper::new(
+                        Box::new(model.clone()),
+                        desc.clone(),
+                        settings(),
+                        changes,
+                        None,
+                    )
+                    .unwrap();
                     (fresh.state(), fresh.parameters())
                 }
             };
@@ -486,7 +520,7 @@ fn report_initializer_timing() {
 #[test]
 fn memory_bytes_counts_the_solver() {
     let (model, description) = native(&cell_model());
-    let mut stepper = Stepper::new(Box::new(model), description, settings(), &[]).unwrap();
+    let mut stepper = Stepper::new(Box::new(model), description, settings(), &[], None).unwrap();
     let created = stepper.memory_bytes();
     let y = stepper.state().to_vec();
     stepper.advance(&y, 0.0, 1.0).unwrap();
@@ -521,6 +555,7 @@ fn report_memory_and_timing() {
             description.clone(),
             settings(),
             &sets[set % sets.len()],
+            None,
         )
         .unwrap()
     };
@@ -613,7 +648,14 @@ fn stepper_of(model: &EventModel) -> Stepper {
         absolute_tolerance: Tolerance::Scalar(1e-12),
         ..IntegratorSettings::default()
     };
-    Stepper::new(Box::new(model.clone()), model.description(), settings, &[]).unwrap()
+    Stepper::new(
+        Box::new(model.clone()),
+        model.description(),
+        settings,
+        &[],
+        None,
+    )
+    .unwrap()
 }
 
 /// Advances the stepper from its own state over the step ends `times` (from the first) and
@@ -703,7 +745,7 @@ fn simulate_states(model: &EventModel, times: &[f64]) -> Vec<Vec<f64>> {
             absolute_tolerance: Tolerance::Scalar(1e-12),
             ..IntegratorSettings::default()
         },
-        seed: 1,
+        seed: Some(1),
     };
     let result = sbmlsim_engine::simulate(model, &model.description(), &req).unwrap();
     result
@@ -797,6 +839,7 @@ fn steppers_on_threads_match_one_thread() {
                     std::sync::Arc::clone(&description),
                     settings(),
                     preinit,
+                    None,
                 )
                 .unwrap()
             })
@@ -886,7 +929,7 @@ fn simulate_selections(
         before_events: false,
         selections: selections.to_vec(),
         settings: settings(),
-        seed: 1,
+        seed: Some(1),
     };
     let mut instance = runtime()
         .instantiate(&compiled.wasm, &compiled.description)
@@ -908,8 +951,14 @@ fn values_are_the_selections_of_a_simulation() {
     let times: Vec<f64> = (0..=12).map(|k| 10.0 * f64::from(k)).collect();
     let preinit = cell_parameter_sets().remove(3);
     let expected = simulate_selections(&compiled, preinit.clone(), &times, &names);
-    let mut stepper =
-        Stepper::new(Box::new(model), description.clone(), settings(), &preinit).unwrap();
+    let mut stepper = Stepper::new(
+        Box::new(model),
+        description.clone(),
+        settings(),
+        &preinit,
+        None,
+    )
+    .unwrap();
     let readout = stepper.readout(&names).unwrap();
     assert_eq!(readout.len(), names.len());
     assert_eq!(stepper.time(), 0.0);
@@ -937,6 +986,7 @@ fn a_readout_of_an_unknown_selection_is_refused() {
         description.clone(),
         settings(),
         &[],
+        None,
     )
     .unwrap();
     match stepper.readout(&["time", "no such selection"]) {
@@ -947,7 +997,7 @@ fn a_readout_of_an_unknown_selection_is_refused() {
     }
     // a readout of another model is refused, and the stepper stays usable
     let decay = sbmlsim_engine::model::Decay { k: 0.5 };
-    let other = Stepper::new(Box::new(decay), decay.description(), settings(), &[]).unwrap();
+    let other = Stepper::new(Box::new(decay), decay.description(), settings(), &[], None).unwrap();
     let foreign = other.readout(&["y"]).unwrap();
     assert!(matches!(
         stepper.values(&foreign),
@@ -968,6 +1018,7 @@ fn set_state_is_an_advance_from_that_state() {
             description.clone(),
             settings(),
             &preinit,
+            None,
         )
         .unwrap()
     };
@@ -1019,6 +1070,7 @@ fn a_copy_advances_with_the_bits_of_its_source() {
         std::sync::Arc::clone(&description),
         settings(),
         &preinit,
+        None,
     )
     .unwrap();
     advance_series(&mut source, 0.0, 1.0, 20);
@@ -1068,7 +1120,8 @@ fn a_copy_carries_the_state_of_the_events() {
 #[test]
 fn a_failed_stepper_is_not_copied() {
     let model = sbmlsim_engine::model::NanRhs;
-    let mut stepper = Stepper::new(Box::new(model), model.description(), settings(), &[]).unwrap();
+    let mut stepper =
+        Stepper::new(Box::new(model), model.description(), settings(), &[], None).unwrap();
     let y = stepper.state().to_vec();
     assert!(stepper.advance(&y, 0.0, 3.0).is_err());
     assert!(matches!(
@@ -1080,7 +1133,8 @@ fn a_failed_stepper_is_not_copied() {
 #[test]
 fn a_rate_of_change_is_the_right_hand_side() {
     let decay = sbmlsim_engine::model::Decay { k: 0.5 };
-    let mut stepper = Stepper::new(Box::new(decay), decay.description(), settings(), &[]).unwrap();
+    let mut stepper =
+        Stepper::new(Box::new(decay), decay.description(), settings(), &[], None).unwrap();
     let y = stepper.state().to_vec();
     stepper.advance(&y, 0.0, 1.5).unwrap();
     let readout = stepper.readout(&["y'", "y", "k'"]).unwrap();
@@ -1097,6 +1151,7 @@ fn a_rate_of_change_is_the_right_hand_side() {
         description.clone(),
         settings(),
         &cell_parameter_sets()[2],
+        None,
     )
     .unwrap();
     let y = stepper.state().to_vec();
@@ -1134,6 +1189,7 @@ fn an_elasticity_is_the_derivative_of_a_rate_in_a_concentration() {
         description.clone(),
         settings(),
         &cell_parameter_sets()[4],
+        None,
     )
     .unwrap();
     let y = stepper.state().to_vec();
@@ -1204,6 +1260,7 @@ fn set_values_sets_by_selection_one_after_the_other() {
         description.clone(),
         settings(),
         &cell_parameter_sets()[1],
+        None,
     )
     .unwrap();
     let y = stepper.state().to_vec();
@@ -1286,6 +1343,7 @@ fn a_copy_of_a_model_of_algebraic_rules_has_the_bits_of_its_source() {
         std::sync::Arc::clone(&description),
         settings(),
         &[],
+        None,
     )
     .unwrap();
     advance_series(&mut source, 0.0, 0.5, 10);
@@ -1314,6 +1372,7 @@ fn an_elasticity_at_a_tiny_concentration_takes_a_step_of_the_tolerances() {
         description.clone(),
         settings(),
         &cell_parameter_sets()[4],
+        None,
     )
     .unwrap();
     let y = stepper.state().to_vec();

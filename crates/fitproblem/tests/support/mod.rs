@@ -77,7 +77,8 @@ pub fn cases() -> Vec<String> {
 }
 
 /// The models of their SBML by id compiled, as a host gives them.
-fn compiled(sbml: Vec<(String, String)>) -> Vec<ModelInput> {
+/// The models of SBML texts compiled, as a host gives them.
+pub fn compiled(sbml: Vec<(String, String)>) -> Vec<ModelInput> {
     sbml.into_iter()
         .map(|(id, sbml)| {
             let compiled =

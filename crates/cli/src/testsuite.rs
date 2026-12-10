@@ -595,7 +595,7 @@ pub fn case_request(settings: &CaseSettings) -> SimulationRequest {
             absolute_tolerance: Tolerance::Scalar(INTEGRATOR_TOLERANCE),
             ..IntegratorSettings::default()
         },
-        seed: EVENT_SEED,
+        seed: Some(EVENT_SEED),
     }
 }
 

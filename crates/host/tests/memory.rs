@@ -39,7 +39,7 @@ fn request(end: f64, output: Output) -> SimulationRequest {
             stiff: false,
             ..IntegratorSettings::default()
         },
-        seed: 0,
+        seed: Some(0),
     }
 }
 

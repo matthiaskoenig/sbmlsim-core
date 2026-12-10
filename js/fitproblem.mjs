@@ -24,7 +24,17 @@
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 
-import { answerNumber, askTell, callHandle, callJson, documentInput } from "./calls.mjs";
+import {
+  answerNumber,
+  askTell,
+  callHandle,
+  callJson,
+  documentInput,
+  parseJson,
+  seedDigits,
+  stringifyJson,
+  withSeed,
+} from "./calls.mjs";
 
 /** The contract of the document of a fit of sbmlsim. */
 export const FITPROBLEM_CONTRACT = "fitproblem/1";
@@ -81,19 +91,22 @@ function callHandleOf(compiler, name, head, inputs) {
  *
  * @param {object|string} document the document `fitproblem/1` or its JSON text
  * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
- * @param {{compiler: {exports: object}, fit?: object}} options the compiler of `compile.mjs`,
+ * @param {{compiler: {exports: object}, fit?: object, seed?: bigint|number}} options the compiler of `compile.mjs`,
  *   and a fit of the document as sbmlsim runs it, whose optimizer and starts the request of the
  *   cost carries: `{seed, algorithm?, size?, sampling?, min_bound?, max_seconds?, arguments?}`,
  *   `algorithm` `"LEAST_SQUARE"` (the default) or `"DIFFERENTIAL_EVOLUTION"`, `size` the runs (5),
  *   `sampling` of the starts (`"LOGUNIFORM_LHS"`, ...) and `arguments` the ones of scipy by their
  *   names, with the defaults of sbmlsim; the loss function of the settings is carried by the
- *   request as `loss`, which the fit applies to the residuals of its curves
- * @returns {{cost: object, evaluation: object|null, evaluation_error: object|null}} see the module
+ *   request as `loss`, which the fit applies to the residuals of its curves; `seed` the seed of
+ *   the draws of distrib of the models, every condition drawing from the child seed of its index
+ * @returns {{cost: object, evaluation: object|null, evaluation_error: object|null, draws:
+ *   Record<string, string[]>}} see the module; `draws` the ids of the draws of distrib of every
+ *   model which draws by its id
  * @throws {FitProblemError} for a document which cannot be planned, or a fit it does not run
  */
-export function build(document, models, { compiler, fit } = {}) {
-  const input = inputText(document, models, { fit });
-  return JSON.parse(callJson(compiler, "fitproblem_build", input, fail).text);
+export function build(document, models, { compiler, fit, seed } = {}) {
+  const input = withSeed(inputText(document, models, { fit }), seedDigits(seed, "the seed of a fit problem"));
+  return parseJson(callJson(compiler, "fitproblem_build", input, fail).text);
 }
 
 /**
@@ -106,7 +119,7 @@ export function build(document, models, { compiler, fit } = {}) {
  * @throws {FitProblemError} for a document which does not fit its models
  */
 export function plans(document, models, { compiler } = {}) {
-  return JSON.parse(callJson(compiler, "fitproblem_plans", inputText(document, models), fail).text);
+  return parseJson(callJson(compiler, "fitproblem_plans", inputText(document, models), fail).text);
 }
 
 /**
@@ -174,7 +187,7 @@ export async function fitRequest(
   { compiler, simulate, observe, models = ["model"], signal } = {},
 ) {
   if (typeof simulate !== "function") throw new TypeError("a fit is given the function simulate");
-  const input = new TextEncoder().encode(JSON.stringify({ request, models }));
+  const input = new TextEncoder().encode(stringifyJson({ request, models }));
   const { json: opened } = callHandleOf(compiler, "fitproblem_fit_open", [], [input]);
   const handle = opened.fit;
   try {

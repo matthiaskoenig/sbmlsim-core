@@ -780,7 +780,7 @@ pub unsafe extern "C" fn engine_simulate_prepared(id: i32, ptr: i32, n_values: i
     set_output(OutputBuffer::default());
     let guard = plan.carries_root_guard();
     let result = engine
-        .simulate_prepared_with_prefix(&plan, values, &|columns| header_slots(columns, guard));
+        .simulate_prepared_with_prefix(&plan, values, 0, &|columns| header_slots(columns, guard));
     let stats = engine.stats().words().map(u64::to_le);
     STATE.with_borrow_mut(|state| {
         state.engine = Some(engine);

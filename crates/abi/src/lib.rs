@@ -104,6 +104,12 @@
 //! [`SimulationRequest`] (0.12.0) with the `sensitivities` of a [`SimulationResult`], both
 //! absent by default, which an engine before 0.12.0 refuses the same way.
 //!
+//! The `seed` of `simulation/1` is optional, changed in place after 0.77.0: absent is none,
+//! not the seed 1. A model without draws of distrib orders its events as the seed 1 without
+//! one ([`DEFAULT_SEED`]), so its results keep their bits; a model with draws refuses a request
+//! without a seed (see [`draws`]: the draws, the child seeds of a request which fans out into
+//! many simulations, the refusals).
+//!
 //! Additions of `model/2` since its release, which a description of a release before reads as
 //! it did: the [`ModelDescription::time_unit`], the [`ModelDescription::initial_assignments`],
 //! [`ModelDescription::time_dependent`] and [`ModelDescription::unit_definitions`] (0.45.0),
@@ -114,6 +120,10 @@
 //! The [`ModelDescription::time_roots`] (0.78.0), absent and empty by default, which a reader
 //! before 0.78.0 refuses as an unknown field: a description without them has every root
 //! function located by CVODE, as before.
+//!
+//! The [`ModelDescription::draws`] of `model/2`, changed in place after 0.77.0: the ids of the
+//! draws of distrib of the model, absent when there is none, which tells a host that the model
+//! needs a seed; a reader before refuses it as an unknown field.
 //!
 //! A batched kernel (`kernel/2`, [`KERNEL_CONTRACT`]) is a model of ordinary differential
 //! equations together with the Rosenbrock integrator RODAS4 of the QFunction target of the C
@@ -196,6 +206,7 @@
 //! [`ENGINE_OUTPUT_FORMAT`], the version of the layout of its output and its counters, which
 //! the hosts check before they use it.
 
+pub mod draws;
 pub mod history;
 mod host_derived;
 mod host_observables;
@@ -414,6 +425,15 @@ pub struct ModelDescription {
     /// Older and custom model descriptions carry no proof by default.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub autonomous: bool,
+    /// The ids of the draws of distrib of the initial assignments of the model, in the order of
+    /// their parameters (see [`draws`]); absent for a model without draws. The draw `<id>` is
+    /// the parameter `distrib__u__<id>`, a uniform number of (0, 1) the engine sets from the
+    /// seed of the request before the initialization, and the parameter `distrib__x__<id>`,
+    /// its value, which an initial assignment computes from it. A request for a model with
+    /// draws needs a seed ([`SimulationRequest::seed`]). The parameters of the draws are no
+    /// selections, and no sensitivity or fitted parameter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draws: Vec<String>,
 }
 
 /// A driven species: a species which left the state vector and follows the prescribed path
@@ -967,7 +987,7 @@ mod tests {
                 stability_limit_detection: true,
                 suppress_algebraic: true,
             },
-            seed: 42,
+            seed: Some(42),
             sensitivities: vec!["k".to_string(), "V".to_string()],
             local_errors: true,
             root_guard: Some(RootGuardState {
@@ -1141,6 +1161,7 @@ mod tests {
             initial_assignments: vec!["S".to_string()],
             time_dependent: true,
             autonomous: false,
+            draws: Vec::new(),
         };
         let sizes = ModelSizes::of(&d);
         assert_eq!(sizes.words(), [1, 0, 1, 1, 3, 2, 1]);

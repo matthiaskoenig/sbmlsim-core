@@ -78,7 +78,7 @@ fn exchange_matches_closed_form() {
     let (model, desc) = native(&uptake(), &["X"]);
     let ex = state(&desc, "X__exchange");
     let c = state(&desc, "C");
-    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[]).unwrap();
+    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[], None).unwrap();
     // the initial path: the initial amount over the size of blood
     let value = desc.driven[0].value as usize;
     assert_eq!(stepper.parameters()[value], 0.3 / VB);
@@ -110,7 +110,7 @@ fn parameters_change_between_advances() {
     let value = desc.driven[0].value as usize;
     // `k * blood` is a constant of the optimizer, which `assign` computes
     assert!(desc.n_constants > 0);
-    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[]).unwrap();
+    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[], None).unwrap();
 
     stepper
         .set_parameters(&path(&desc, 2.0, -0.5, 0.0))
@@ -143,7 +143,7 @@ fn parameters_change_between_advances() {
 #[test]
 fn set_parameters_refusals_change_nothing() {
     let (model, desc) = native(&uptake(), &["X"]);
-    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[]).unwrap();
+    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[], None).unwrap();
     let before = stepper.parameters().to_vec();
     let value = desc.driven[0].value;
     let n = desc.parameters.len() as u32;
@@ -175,7 +175,7 @@ fn set_parameters_refuses_the_target_of_a_rule() {
             ),
         );
     let (model, desc) = native(&sbml, &["X"]);
-    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[]).unwrap();
+    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[], None).unwrap();
     let error = stepper
         .set_parameters(&[(parameter(&desc, "a"), 1.0)])
         .unwrap_err();
@@ -196,7 +196,7 @@ fn set_parameters_fires_an_event_at_the_next_advance() {
     let (model, desc) = native(&sbml, &["X"]);
     let c = state(&desc, "C");
     let k = parameter(&desc, "k");
-    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[]).unwrap();
+    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[], None).unwrap();
     stepper.set_parameters(&path(&desc, 2.0, 0.0, 0.0)).unwrap();
     let y = stepper.state().to_vec();
     stepper.advance(&y, 0.0, 1.0).unwrap();
@@ -255,7 +255,7 @@ fn compiled_module_matches_closed_form() {
         before_events: false,
         selections: vec!["X__exchange".into(), "C".into(), "[X]".into()],
         settings: settings(),
-        seed: 1,
+        seed: Some(1),
     };
     let runtime = Runtime::embedded().unwrap();
     let mut instance = runtime
@@ -290,7 +290,7 @@ fn driven_spt_model_compiles() {
     assert_eq!(compiled.description.states, desc.states);
     assert!(desc.states.iter().all(|s| !ids.contains(&s.id.as_str())));
 
-    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[]).unwrap();
+    let mut stepper = Stepper::new(Box::new(model), desc.clone(), settings(), &[], None).unwrap();
     let s_ext = state(&desc, "S_ext__exchange");
     let p_ext = state(&desc, "P_ext__exchange");
     let mut exchanged = [0.0; 2];

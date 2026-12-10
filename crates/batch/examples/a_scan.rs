@@ -27,7 +27,7 @@ fn main() -> anyhow::Result<()> {
         steady_state: None,
         steady_state_after: None,
         before_events: false,
-        seed: 0,
+        seed: Some(0),
         sensitivities: vec![],
         local_errors: false,
         root_guard: None,

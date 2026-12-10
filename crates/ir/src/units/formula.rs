@@ -12,7 +12,7 @@
 //! function definition and gives a later node of the same address its units (case 00856 of the
 //! SBML Test Suite, a call of a function definition in the arguments of a call of it).
 
-use sbmlsim_sbml::math::{Node, Op};
+use sbmlsim_sbml::math::{Distrib, Node, Op};
 use sbmlsim_sbml::{Compartment, LocalParameter, Model, Species};
 
 use super::algebra::{
@@ -166,6 +166,13 @@ impl<'m> Formatter<'m> {
                 ud
             }
             Op::Function(name) => self.function(name, args),
+            // a draw of uniform or normal has the units of its arguments, which share them;
+            // one of lognormal or exponential has units the arguments do not declare
+            Op::Distrib(Distrib::Uniform | Distrib::Normal) => self.arg_units_return(&children),
+            Op::Distrib(Distrib::LogNormal | Distrib::Exponential) => {
+                self.undeclared = true;
+                Vec::new()
+            }
             Op::Log => self.dimensionless_return(true, &children),
             Op::Exp
             | Op::Ln

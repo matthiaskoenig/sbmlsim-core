@@ -64,13 +64,13 @@
 //! no `double` constant; elsewhere it includes `<math.h>`. It compiles on the host as
 //! C++17 under `-Wall -Wextra -Werror`, with `REAL` double and float.
 //!
-//! Refused ([`CError::Unsupported`], naming the feature): events, delays, algebraic rules, a
-//! model without states, a model without an analytic Jacobian and a model whose rates depend on
-//! the time through an operator without a derivative. A point parameter which is no parameter
-//! or constant compartment of the model (a state, a species, or no symbol of the model), which
-//! an assignment rule assigns or which is listed twice is a [`CError::Invalid`], and so is a
-//! parameter fixed at its initial value which reads a point parameter (the source would fix it
-//! at the value of the default of the point parameter).
+//! Refused ([`CError::Unsupported`], naming the feature): draws of distrib (#377), events,
+//! delays, algebraic rules, a model without states, a model without an analytic Jacobian and a
+//! model whose rates depend on the time through an operator without a derivative. A point
+//! parameter which is no parameter or constant compartment of the model (a state, a species, or
+//! no symbol of the model), which an assignment rule assigns or which is listed twice is a
+//! [`CError::Invalid`], and so is a parameter fixed at its initial value which reads a point
+//! parameter (the source would fix it at the value of the default of the point parameter).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -163,6 +163,16 @@ pub fn generate_cuda_model(
              without events, delays and algebraic rules (the engine integrates such a model)"
         ),
     };
+    if !model.draws.is_empty() {
+        // the engine draws the draws of a request, a kernel of points has no seed per point
+        return Err(CError::Unsupported {
+            feature: format!(
+                "the draws {} of distrib in the CUDA target, whose points draw no numbers yet \
+                 (#377; the engine and the C target draw them from the seed of a request)",
+                model.draws.join(", ")
+            ),
+        });
+    }
     if !model.events.is_empty() {
         return Err(unsupported("a model with events"));
     }
