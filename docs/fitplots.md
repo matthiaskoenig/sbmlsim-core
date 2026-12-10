@@ -88,7 +88,7 @@ The input of `goodness_of_fit`, `bland_altman`, `residual_boxplot`, `cost_bar` a
 | `sigma` | list of numbers | the noise of every measurement (`evaluate(x).sigma`); the residuals and the cost are weighted by it |
 | `observables` | list of rows | the observable table, rows with `observableId` and `noiseDistribution`, for the noise of the measurements of every observable |
 | `by` | `observable` or `experiment` | a panel per observable coloured by experiment (default), or the reverse |
-| `curves` | list of curves | simulated curves for `observables`, each `observable`, `experiment`, `time` and `values`; the prediction at the measured times without |
+| `curves` | list of curves | simulated curves for `observables`, each `observable`, `experiment`, `time` and `values` (the answer of `predict` of a PEtab problem as it is); the prediction at the measured times without |
 | `log` | bool | a log axis of the values in `observables` |
 | `title` | string | the title |
 
