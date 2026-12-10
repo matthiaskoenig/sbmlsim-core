@@ -132,6 +132,7 @@ fn evaluation_answer(plan: &Plan, evaluation: &sbmlsim_petab::Evaluation) -> Val
         "unnorm_log_posterior": number(evaluation.unnorm_log_posterior()),
         "simulated": numbers(&evaluation.simulated),
         "sigma": numbers(&evaluation.sigma),
+        "log_likelihoods": numbers(&evaluation.log_likelihoods),
         "failures": evaluation.failures,
         "simulation_table": plan.simulation_table(evaluation),
     })

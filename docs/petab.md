@@ -38,12 +38,12 @@ print(dict(zip(problem.parameters, answer["x"])), answer["objective"])
 | `n_measurements`, `n_simulations` | the measurements and the simulations of an evaluation, one simulation per experiment of a model |
 | `requests(x=None)` | the requests of [`simulation/1`](simulating.md#the-request-simulation1) of the simulations at a point |
 | `simulation_metadata` | a fresh dictionary of immutable tuples in measurement order, containing `observableId`, `experimentId` and `time`, with `modelId` first for problems with multiple models |
-| `evaluate(x=None, *, simulation_table=True)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated` and `sigma` (per measurement), `simulation_table` and `failures` |
+| `evaluate(x=None, *, simulation_table=True)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated`, `sigma` and `log_likelihoods` (per measurement), `simulation_table` and `failures` |
 | `llh(x=None)` | the log-likelihood alone |
 | `fit(settings=None, threads=None)` | a fit from the nominal values with an optimizer of the engine; `settings` is the `optimizer` of [`fit/1`](fitting.md#the-optimizer); gives `x`, the `objective` of PEtab, the `status` and the counts of the optimizer |
 | `fit_problem(threads=None, jacobian="auto")`, `cost_offset` | the [`FitProblem`](fitting.md#python) of an optimizer of python, whose cost is the objective plus `cost_offset`; `jacobian` is `"auto"`, `"sensitivities"`, `"difference_quotient"` or `"central_differences"` (since 0.77.0, see [the jacobian of a step](fitting.md#the-jacobian-of-a-step)) |
 
-By default, `evaluate()` includes the simulation table as TSV. When using the numerical arrays directly, pass `simulation_table=False` to skip formatting and omit the `simulation_table` entry. Each evaluation returns its own `simulated` and `sigma` arrays. Their rows align with `problem.simulation_metadata`, whose column tuples are shared across evaluations. Editing the returned dictionary leaves the cached columns intact.
+By default, `evaluate()` includes the simulation table as TSV. When using the numerical arrays directly, pass `simulation_table=False` to skip formatting and omit the `simulation_table` entry. Each evaluation returns its own `simulated`, `sigma` and `log_likelihoods` arrays (since 0.77.0 the last, the log-likelihood each measurement contributes: 0 for one which is no data of the likelihood, and their sum is `llh`). Their rows align with `problem.simulation_metadata`, whose column tuples are shared across evaluations. Editing the returned dictionary leaves the cached columns intact.
 
 In Rust:
 

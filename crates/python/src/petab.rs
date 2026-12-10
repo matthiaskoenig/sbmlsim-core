@@ -138,6 +138,10 @@ fn evaluation_dict<'py>(
     }
     out.set_item("simulated", PyArray1::from_vec(py, evaluation.simulated))?;
     out.set_item("sigma", PyArray1::from_vec(py, evaluation.sigma))?;
+    out.set_item(
+        "log_likelihoods",
+        PyArray1::from_vec(py, evaluation.log_likelihoods),
+    )?;
     out.set_item("failures", evaluation.failures)?;
     Ok(out)
 }

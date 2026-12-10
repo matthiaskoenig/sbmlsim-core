@@ -119,6 +119,12 @@ def test_a_problem_is_evaluated_at_its_nominal_values() -> None:
     llh = -0.5 * chi2 - 3 * math.log(math.sqrt(2 * math.pi) * 0.1)
     assert evaluation["chi2"] == pytest.approx(chi2, rel=1e-6)
     assert evaluation["llh"] == pytest.approx(llh, rel=1e-6)
+    log_likelihoods = [
+        -0.5 * ((m - y) / 0.1) ** 2 - math.log(math.sqrt(2 * math.pi) * 0.1)
+        for m, y in zip(measured, simulated, strict=True)
+    ]
+    assert evaluation["log_likelihoods"] == pytest.approx(log_likelihoods, abs=1e-6)
+    assert evaluation["log_likelihoods"].sum() == pytest.approx(evaluation["llh"])
     assert problem.llh([0.5]) == evaluation["llh"]
     assert evaluation["simulation_table"].startswith("observableId\texperimentId")
     assert evaluation["failures"] == []
