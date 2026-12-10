@@ -475,3 +475,13 @@ test("the cases of the PEtab test suite pass in a page", async (t) => {
   t.diagnostic(`${passed} cases pass`);
   assert.ok(passed >= 31, `${passed} cases passed`);
 });
+
+test("the seed of a problem is an integer of 64 bits, a bigint past 2^53", async () => {
+  const given = { compiler: await compiler(), runtime: await loaderRuntime() };
+  const open = (seed) => openPetab({ ...given, files: files(), options: { seed } });
+  const problem = await open(2n ** 64n - 1n);
+  problem.close();
+  for (const seed of [2 ** 60, -1, 0.5, 2n ** 64n]) {
+    await assert.rejects(open(seed), RangeError, `${seed}`);
+  }
+});

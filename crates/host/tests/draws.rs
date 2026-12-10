@@ -366,3 +366,16 @@ fn a_draw_is_no_sensitivity_parameter() {
         );
     }
 }
+
+#[test]
+fn a_draw_in_a_branch_not_taken_is_no_refusal() {
+    // `piecewise(exponential(r), r > 0, 0)` at `r = 0`: the draw has no mass, but the branch
+    // which reads it is not taken, so the initialization goes on with `p = 0`
+    let guarded = format!(
+        "<piecewise><piece>{}<apply><gt/><ci>r</ci><cn>0</cn></apply></piece><otherwise><cn>0</cn></otherwise></piecewise>",
+        draw("exponential", &["r"])
+    );
+    let model = compiled(&sbml(&[("r", "<cn>0</cn>".to_string()), ("p", guarded)]));
+    let result = native(&model).simulate(&request(&["p"], Some(7))).unwrap();
+    assert_eq!(result.values[0], 0.0);
+}

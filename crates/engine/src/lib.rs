@@ -1090,7 +1090,7 @@ fn initial_values(
         model.init(INIT_TIME, p, y, fixed);
         model.check_error()?;
     }
-    check_draws(desc, p)
+    check_draws(desc, p, y)
 }
 
 /// The uniform numbers of the draws of distrib of a model for the seed of a request, as values
@@ -1118,18 +1118,38 @@ pub(crate) fn draws_of(
 
 /// Checks that every draw of distrib of a model has a finite value once it is initialized: a
 /// truncated draw of an interval without mass (or of bounds in the wrong order) is NaN.
-fn check_draws(desc: &ModelDescription, p: &[f64]) -> Result<(), EngineError> {
+fn check_draws(desc: &ModelDescription, p: &[f64], y: &[f64]) -> Result<(), EngineError> {
     for id in &desc.draws {
         let x = format!("{DRAW_X_PREFIX}{id}");
-        if let Some(i) = desc.parameters.iter().position(|e| e.id == x)
-            && !p[i].is_finite()
-        {
-            return Err(request(format!(
-                "the draw {id} of distrib of model {} is {}: its interval has no mass, its \
-                 bounds are in the wrong order or its arguments are no numbers",
-                desc.id, p[i]
-            )));
+        let Some(i) = desc.parameters.iter().position(|e| e.id == x) else {
+            continue;
+        };
+        if p[i].is_finite() {
+            continue;
         }
+        // the initial assignment of a draw is evaluated whichever branch of a `piecewise` its
+        // site is in, so a draw of no value is an error only where it reaches its target (the
+        // id of a draw is `<target>__<n>`)
+        let target = id
+            .rsplit_once("__")
+            .map_or(id.as_str(), |(target, _)| target);
+        let value = match desc.parameters.iter().position(|e| e.id == target) {
+            Some(j) => Some(p[j]),
+            None => desc
+                .states
+                .iter()
+                .position(|e| e.id == target)
+                .map(|j| y[j]),
+        };
+        if value.is_some_and(f64::is_finite) {
+            continue;
+        }
+        return Err(request(format!(
+            "the draw {id} of distrib of model {} is {}: its interval has no mass, its bounds \
+             are in the wrong order or its arguments are outside their domain (a rate of 0, say) \
+             or no numbers",
+            desc.id, p[i]
+        )));
     }
     Ok(())
 }

@@ -24,7 +24,7 @@
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 
-import { answerNumber, askTell, callHandle, callJson, documentInput } from "./calls.mjs";
+import { answerNumber, askTell, callHandle, callJson, documentInput, seedDigits, withSeed } from "./calls.mjs";
 
 /** The contract of the document of a fit of sbmlsim. */
 export const FITPROBLEM_CONTRACT = "fitproblem/1";
@@ -81,7 +81,7 @@ function callHandleOf(compiler, name, head, inputs) {
  *
  * @param {object|string} document the document `fitproblem/1` or its JSON text
  * @param {Record<string, string|{sbml: string, description?: object}>} models the models by id
- * @param {{compiler: {exports: object}, fit?: object, seed?: number}} options the compiler of `compile.mjs`,
+ * @param {{compiler: {exports: object}, fit?: object, seed?: bigint|number}} options the compiler of `compile.mjs`,
  *   and a fit of the document as sbmlsim runs it, whose optimizer and starts the request of the
  *   cost carries: `{seed, algorithm?, size?, sampling?, min_bound?, max_seconds?, arguments?}`,
  *   `algorithm` `"LEAST_SQUARE"` (the default) or `"DIFFERENTIAL_EVOLUTION"`, `size` the runs (5),
@@ -93,7 +93,7 @@ function callHandleOf(compiler, name, head, inputs) {
  * @throws {FitProblemError} for a document which cannot be planned, or a fit it does not run
  */
 export function build(document, models, { compiler, fit, seed } = {}) {
-  const input = inputText(document, models, { fit, seed });
+  const input = withSeed(inputText(document, models, { fit }), seedDigits(seed, "the seed of a fit problem"));
   return JSON.parse(callJson(compiler, "fitproblem_build", input, fail).text);
 }
 

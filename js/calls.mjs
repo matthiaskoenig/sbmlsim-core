@@ -212,6 +212,31 @@ export function drawSeed() {
   return (high & 0x1fffff) * 2 ** 32 + low;
 }
 
+/**
+ * The digits of a seed of the draws of distrib, an integer of `[0, 2^64)`: a `BigInt`, or a
+ * number up to 2^53 (a double holds no integer past it exactly); `undefined` for none.
+ *
+ * @param {bigint|number|undefined|null} seed the seed
+ * @param {string} what the seed in words, for the error
+ * @returns {string|undefined} its digits
+ * @throws {RangeError} for anything else
+ */
+export function seedDigits(seed, what) {
+  if (seed === undefined || seed === null) return undefined;
+  const valid =
+    typeof seed === "bigint" ? seed >= 0n && seed <= U64_MAX : Number.isSafeInteger(seed) && seed >= 0;
+  if (!valid) {
+    throw new RangeError(`${what} is an integer of [0, 2^64), a bigint past 2^53, not ${String(seed)}`);
+  }
+  return seed.toString();
+}
+
+/** The JSON of an object `text` with the field `seed` of the digits `digits`, unchanged without. */
+export function withSeed(text, digits) {
+  if (digits === undefined) return text;
+  return text === "{}" ? `{"seed":${digits}}` : `${text.slice(0, -1)},"seed":${digits}}`;
+}
+
 /** The doubles of the little-endian bytes of an answer. */
 function toDoubles(bytes) {
   if (LITTLE_ENDIAN) return new Float64Array(bytes.buffer, bytes.byteOffset, bytes.length / 8);

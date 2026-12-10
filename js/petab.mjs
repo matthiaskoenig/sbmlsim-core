@@ -29,7 +29,7 @@
 // engine of the page, on the workers of a pool next to each other, and tells their results.
 // The optimizer and its evaluations are the ones of `sbmlsim-core petab --fit`.
 
-import { encodeResults } from "./calls.mjs";
+import { encodeResults, seedDigits, withSeed } from "./calls.mjs";
 import { withBuffers } from "./compile.mjs";
 import { EngineError } from "./loader.mjs";
 
@@ -99,7 +99,7 @@ function yamlName(names, yaml) {
   return candidates[0];
 }
 
-/** The options of `petab_open` from those of `openPetab`. */
+/** The JSON of the options of `petab_open` from those of `openPetab`. */
 function openOptions({ relativeTolerance, absoluteTolerance, dataAtChange, extension, seed, ...rest }) {
   const unknown = Object.keys(rest);
   if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
@@ -108,8 +108,7 @@ function openOptions({ relativeTolerance, absoluteTolerance, dataAtChange, exten
   if (absoluteTolerance !== undefined) options.absolute_tolerance = absoluteTolerance;
   if (dataAtChange !== undefined) options.data_at_change = dataAtChange;
   if (extension !== undefined) options.extension = extension;
-  if (seed !== undefined) options.seed = seed;
-  return options;
+  return withSeed(JSON.stringify(options), seedDigits(seed, "the seed of a PEtab problem"));
 }
 
 /** The calls of the PEtab interface of one instance of `compiler.wasm`. */
@@ -580,7 +579,7 @@ class PoolEngine {
  *   file, the tables and the SBML of the models, as text or as the bytes of their UTF-8
  * @param {string} [options.yaml] the name of the YAML file, without it the one file of `.yaml`
  *   or `.yml`
- * @param {{relativeTolerance?: number, absoluteTolerance?: number, dataAtChange?: "after"|"before", extension?: "read"|"ignore", seed?: number}} [options.options]
+ * @param {{relativeTolerance?: number, absoluteTolerance?: number, dataAtChange?: "after"|"before", extension?: "read"|"ignore", seed?: bigint|number}} [options.options]
  *   the tolerances of the integrator, the state a measurement at a change reads and whether
  *   the extension of sbmlsim is read, as `sbmlsim_core.petab.Problem.from_files` takes them, and
  *   the seed of the draws of distrib of the models (every simulation of the plan drawing from the
@@ -596,12 +595,11 @@ export async function openPetab({ compiler, runtime, pool, files, yaml, options 
   if (!files || typeof files !== "object") throw new TypeError("openPetab needs the files");
   const entries = files instanceof Map ? [...files.entries()] : Object.entries(files);
   const texts = Object.fromEntries(entries.map(([name, content]) => [name, fileText(name, content)]));
-  const request = {
-    yaml: yamlName(Object.keys(texts), yaml),
-    files: texts,
-    options: openOptions(options),
-  };
-  const summary = api.json("petab_open", [], [new TextEncoder().encode(JSON.stringify(request))]);
+  const optionsText = openOptions(options);
+  // the options as their text, which carries a seed past 2^53 as its digits
+  const name = JSON.stringify(yamlName(Object.keys(texts), yaml));
+  const request = `{"yaml":${name},"files":${JSON.stringify(texts)},"options":${optionsText}}`;
+  const summary = api.json("petab_open", [], [new TextEncoder().encode(request)]);
   const compiled = [];
   try {
     for (let k = 0; k < summary.models.length; k += 1) {

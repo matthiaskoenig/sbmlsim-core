@@ -21,6 +21,7 @@
 //
 // Plain ECMAScript without dependencies and without APIs of Node.
 
+import { seedDigits, withSeed } from "./calls.mjs";
 import { EngineError, UnsupportedError } from "./loader.mjs";
 
 /** The most steppers an instance holds at once (`MAX_STEPPERS` of `crates/abi`). */
@@ -93,14 +94,7 @@ export function createStepper(instance, { settings = {}, changes = {}, seed } = 
       throw new TypeError(`the change of ${id} is ${value}, no finite number`);
     }
   }
-  let input = JSON.stringify({ settings, changes: pairs });
-  if (seed !== undefined && seed !== null) {
-    // the digits of the seed, of 64 bits, which a double does not hold past 2^53
-    const valid =
-      typeof seed === "bigint" ? seed >= 0n && seed < 2n ** 64n : Number.isSafeInteger(seed) && seed >= 0;
-    if (!valid) throw new RangeError(`the seed of a stepper is an integer of [0, 2^64), not ${seed}`);
-    input = `${input.slice(0, -1)},"seed":${seed.toString()}}`;
-  }
+  const input = withSeed(JSON.stringify({ settings, changes: pairs }), seedDigits(seed, "the seed of a stepper"));
   const code = instance.call(instance.exports.engine_stepper_new, input);
   const { header, values } = instance.valuesOutput(code, "engine_stepper_new");
   const shared = {

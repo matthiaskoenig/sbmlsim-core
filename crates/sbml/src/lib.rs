@@ -48,11 +48,12 @@
 //! which gave its value, and the mathematics of the model is the same without it; such a
 //! package is matched by its namespace URI, never by its prefix, and only the elements of an
 //! uncertainty are read of it, every other element of its namespace being refused instead of
-//! ignored. What a package computes is refused whatever `required` says, in either shape a
-//! draw of `distrib` has: a `<csymbol>` of a distribution in a math of the model is an unknown
-//! csymbol, and a `<distrib:drawFromDistribution>` element, the draw of the drafts of the
-//! package, is an element of the namespace which is no uncertainty, so neither is dropped on
-//! the way to a deterministic simulation.
+//! ignored. A draw of `distrib` is read as the `<csymbol>` of its distribution (uniform,
+//! normal, lognormal, exponential), which the compiler draws in an initial assignment and
+//! refuses everywhere else; the `<csymbol>` of any other distribution is refused by its name,
+//! and a `<distrib:drawFromDistribution>` element, the draw of the drafts of the package, is an
+//! element of the namespace which is no uncertainty, so no draw is dropped on the way to a
+//! simulation.
 //!
 //! The package `fbc` is read into [`Model::fbc`] and onto the reaction, the flux bounds as the
 //! identifiers of the parameters which carry them:

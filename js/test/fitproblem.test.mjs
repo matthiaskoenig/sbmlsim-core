@@ -486,3 +486,14 @@ test("a fit of a Custom observable asks the page for its values", async () => {
     (error) => error instanceof FitProblemError && /observe function/.test(error.message),
   );
 });
+
+test("the seed of a build is an integer of 64 bits, a bigint past 2^53", async () => {
+  const name = CASES.find((n) => record(n).problem.request !== null);
+  const fixture = record(name);
+  const options = { compiler: await compiler() };
+  build(fixture.problem.problem, models(fixture), { ...options, seed: 2n ** 64n - 1n });
+  build(fixture.problem.problem, models(fixture), { ...options, seed: 0 });
+  for (const seed of [2 ** 60, -1, 0.5, 2n ** 64n, "1"]) {
+    assert.throws(() => build(fixture.problem.problem, models(fixture), { ...options, seed }), RangeError, `${seed}`);
+  }
+});
