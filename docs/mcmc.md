@@ -13,12 +13,13 @@ from sbmlsim_core import petab
 
 problem = petab.Problem.from_yaml("problem.yaml")
 fit = problem.fit()
-answer = problem.sample(fit["x"], method="parallel_tempering", samples=5000, seed=1,
-                        proposal={"cov0": 1e-3})
-answer["x"].shape                  # (4, 5001, d): chains, samples, parameters (log10 scale)
-answer["values"][0]                # the samples of the posterior chain in the units of the model
-answer["diagnostics"]["burn_in"]   # the burn-in of the Geweke test
-answer["diagnostics"]["ess"]       # the effective sample size of every parameter
+answer = problem.sample(
+    fit["x"], method="parallel_tempering", samples=5000, seed=1, proposal={"cov0": 1e-3}
+)
+answer["x"].shape  # (4, 5001, d): chains, samples, parameters (log10 scale)
+answer["values"][0]  # the samples of the posterior chain in the units of the model
+answer["diagnostics"]["burn_in"]  # the burn-in of the Geweke test
+answer["diagnostics"]["ess"]  # the effective sample size of every parameter
 ```
 
 ## What is sampled
