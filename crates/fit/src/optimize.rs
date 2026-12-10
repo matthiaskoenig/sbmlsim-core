@@ -25,6 +25,10 @@ use crate::problem::FitError;
 #[cfg(feature = "native")]
 use crate::problem::Problem;
 use crate::scaling::XScale;
+use crate::solvers::{
+    Bobyqa, CmaEs, Cobyla, Direct, Gbnm, Lbfgsb, Mads, Marquardt, NelderMead, ParticleSwarm, Slsqp,
+    Tnc,
+};
 
 /// The initial radius of the scaled trust region of a fit, `None` for the one the optimizer
 /// takes by itself.
@@ -57,6 +61,17 @@ macro_rules! levenberg_marquardt {
     ($settings:expr) => {{
         let settings: &$crate::Settings = $settings;
         let mut solver = basin::BoundedLevenbergMarquardt::new();
+        if let $crate::Algorithm::LevenbergMarquardt(options) = settings.algorithm {
+            if let Some(tau) = options.tau {
+                solver = solver.with_tau(tau);
+            }
+            if let Some(rstep) = options.rstep {
+                solver = solver.with_rstep(rstep);
+            }
+            if let Some(theta) = options.theta {
+                solver = solver.with_theta(theta);
+            }
+        }
         if let Some(tolerance) = settings.gradient_tolerance {
             solver = solver.with_absolute_scaled_gradient_tolerance(tolerance);
         }
@@ -94,9 +109,12 @@ impl Stop {
     }
 }
 
-/// Which optimizer runs a fit.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+/// Which optimizer runs a fit: its name, or a block of its name with its options.
+///
+/// In the settings an optimizer is its name, `"lbfgsb"`, which takes the defaults of its
+/// options, or a block of one field, its name, with its options, `{"lbfgsb": {"memory": 20}}`.
+/// [`crate::METHODS`] lists the fields of the settings every one reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Algorithm {
     /// Trust region reflective, the `trf` of `scipy.optimize.least_squares`,
     /// which keeps its steps inside the bounds by reflecting them.
@@ -105,13 +123,252 @@ pub enum Algorithm {
     /// The Levenberg-Marquardt of a box of basin, which solves a damped normal equation per
     /// step. It reads the tolerances, the iterations and the time alone, and settings of the
     /// trust region (`loss`, `f_scale`, `x_scale`, `diff_step`, `max_evaluations`) are refused.
-    LevenbergMarquardt,
+    LevenbergMarquardt(Marquardt),
     /// The differential evolution of `scipy.optimize.differential_evolution` (`best1bin`,
     /// `updating="deferred"`), the global search of a fit whose optimum
     /// is unknown: a generation of its population is one batch of the engine, and none of its
     /// members needs a derivative. It minimizes the least squares of its members, so a robust
     /// `loss` is refused.
     DifferentialEvolution(Evolution),
+    /// L-BFGS-B of basin, [`crate::solvers::Lbfgsb`].
+    Lbfgsb(Lbfgsb),
+    /// The truncated Newton method of basin, [`crate::solvers::Tnc`].
+    Tnc(Tnc),
+    /// SLSQP of basin, [`crate::solvers::Slsqp`].
+    Slsqp(Slsqp),
+    /// BOBYQA of basin, [`crate::solvers::Bobyqa`].
+    Bobyqa(Bobyqa),
+    /// COBYLA of basin, [`crate::solvers::Cobyla`].
+    Cobyla(Cobyla),
+    /// The Nelder-Mead of basin, [`crate::solvers::NelderMead`].
+    NelderMead(NelderMead),
+    /// MADS of basin, [`crate::solvers::Mads`].
+    Mads(Mads),
+    /// The CMA-ES for a box of basin, [`crate::solvers::CmaEs`].
+    CmaEs(CmaEs),
+    /// The particle swarm of basin, [`crate::solvers::ParticleSwarm`].
+    ParticleSwarm(ParticleSwarm),
+    /// DIRECT of basin, [`crate::solvers::Direct`].
+    Direct(Direct),
+    /// The globalized bounded Nelder-Mead of basin, [`crate::solvers::Gbnm`].
+    Gbnm(Gbnm),
+}
+
+/// The options of an optimizer without any, `{"trust_region": {}}`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NoOptions {}
+
+impl Algorithm {
+    /// The name of the optimizer in the settings.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Algorithm::TrustRegion => "trust_region",
+            Algorithm::LevenbergMarquardt(_) => "levenberg_marquardt",
+            Algorithm::DifferentialEvolution(_) => "differential_evolution",
+            Algorithm::Lbfgsb(_) => "lbfgsb",
+            Algorithm::Tnc(_) => "tnc",
+            Algorithm::Slsqp(_) => "slsqp",
+            Algorithm::Bobyqa(_) => "bobyqa",
+            Algorithm::Cobyla(_) => "cobyla",
+            Algorithm::NelderMead(_) => "nelder_mead",
+            Algorithm::Mads(_) => "mads",
+            Algorithm::CmaEs(_) => "cma_es",
+            Algorithm::ParticleSwarm(_) => "particle_swarm",
+            Algorithm::Direct(_) => "direct",
+            Algorithm::Gbnm(_) => "gbnm",
+        }
+    }
+
+    /// What the optimizer is, its entry of [`crate::METHODS`].
+    #[must_use]
+    pub fn method(&self) -> &'static crate::solvers::Method {
+        crate::solvers::method(self.name()).expect("every algorithm is a method")
+    }
+
+    /// Whether the optimizer is one of basin which [`crate::solvers`] runs, and not the trust
+    /// region, the differential evolution or the Levenberg-Marquardt.
+    #[must_use]
+    pub(crate) fn of_solvers(&self) -> bool {
+        !matches!(
+            self,
+            Algorithm::TrustRegion
+                | Algorithm::LevenbergMarquardt(_)
+                | Algorithm::DifferentialEvolution(_)
+        )
+    }
+
+    /// Refuses options out of their range.
+    pub(crate) fn check(&self) -> Result<(), FitError> {
+        match self {
+            Algorithm::TrustRegion | Algorithm::DifferentialEvolution(_) => Ok(()),
+            Algorithm::LevenbergMarquardt(options) => options.check(),
+            Algorithm::Lbfgsb(options) => options.check(),
+            Algorithm::Tnc(options) => options.check(),
+            Algorithm::Slsqp(options) => options.check(),
+            Algorithm::Bobyqa(options) => options.check(),
+            Algorithm::Cobyla(options) => options.check(),
+            Algorithm::NelderMead(options) => options.check(),
+            Algorithm::Mads(options) => options.check(),
+            Algorithm::CmaEs(options) => options.check(),
+            Algorithm::ParticleSwarm(options) => options.check(),
+            Algorithm::Direct(options) => options.check(),
+            Algorithm::Gbnm(options) => options.check(),
+        }
+    }
+}
+
+impl Serialize for Algorithm {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        /// The name of an optimizer of default options, else a block of its options.
+        fn block<S: serde::Serializer, T: Serialize + Default + PartialEq>(
+            serializer: S,
+            name: &'static str,
+            options: &T,
+        ) -> Result<S::Ok, S::Error> {
+            if *options == T::default() {
+                serializer.serialize_str(name)
+            } else {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry(name, options)?;
+                map.end()
+            }
+        }
+        let name = self.name();
+        match self {
+            Algorithm::TrustRegion => serializer.serialize_str(name),
+            Algorithm::LevenbergMarquardt(o) => block(serializer, name, o),
+            // an evolution has always been a block
+            Algorithm::DifferentialEvolution(o) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry(name, o)?;
+                map.end()
+            }
+            Algorithm::Lbfgsb(o) => block(serializer, name, o),
+            Algorithm::Tnc(o) => block(serializer, name, o),
+            Algorithm::Slsqp(o) => block(serializer, name, o),
+            Algorithm::Bobyqa(o) => block(serializer, name, o),
+            Algorithm::Cobyla(o) => block(serializer, name, o),
+            Algorithm::NelderMead(o) => block(serializer, name, o),
+            Algorithm::Mads(o) => block(serializer, name, o),
+            Algorithm::CmaEs(o) => block(serializer, name, o),
+            Algorithm::ParticleSwarm(o) => block(serializer, name, o),
+            Algorithm::Direct(o) => block(serializer, name, o),
+            Algorithm::Gbnm(o) => block(serializer, name, o),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Algorithm {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Algorithm, D::Error> {
+        struct Visitor;
+
+        /// The names of the optimizers, which an unknown one lists.
+        const NAMES: [&str; 14] = [
+            "trust_region",
+            "levenberg_marquardt",
+            "differential_evolution",
+            "lbfgsb",
+            "tnc",
+            "slsqp",
+            "bobyqa",
+            "cobyla",
+            "nelder_mead",
+            "mads",
+            "cma_es",
+            "particle_swarm",
+            "direct",
+            "gbnm",
+        ];
+
+        /// The optimizer of a name with the options `next` reads.
+        fn named<E: serde::de::Error>(
+            name: &str,
+            next: impl FnOnce(&'static str) -> Result<Algorithm, E>,
+        ) -> Result<Algorithm, E> {
+            match NAMES.iter().find(|known| **known == name) {
+                Some(known) => next(known),
+                None => Err(E::unknown_variant(name, &NAMES)),
+            }
+        }
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Algorithm;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter
+                    .write_str("the name of an optimizer, or a block of its name with its options")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<Algorithm, E> {
+                named(name, |name| {
+                    Ok(match name {
+                        "trust_region" => Algorithm::TrustRegion,
+                        "levenberg_marquardt" => {
+                            Algorithm::LevenbergMarquardt(Marquardt::default())
+                        }
+                        "differential_evolution" => {
+                            Algorithm::DifferentialEvolution(Evolution::default())
+                        }
+                        "lbfgsb" => Algorithm::Lbfgsb(Lbfgsb::default()),
+                        "tnc" => Algorithm::Tnc(Tnc::default()),
+                        "slsqp" => Algorithm::Slsqp(Slsqp::default()),
+                        "bobyqa" => Algorithm::Bobyqa(Bobyqa::default()),
+                        "cobyla" => Algorithm::Cobyla(Cobyla::default()),
+                        "nelder_mead" => Algorithm::NelderMead(NelderMead::default()),
+                        "mads" => Algorithm::Mads(Mads::default()),
+                        "cma_es" => Algorithm::CmaEs(CmaEs::default()),
+                        "particle_swarm" => Algorithm::ParticleSwarm(ParticleSwarm::default()),
+                        "direct" => Algorithm::Direct(Direct::default()),
+                        _ => Algorithm::Gbnm(Gbnm::default()),
+                    })
+                })
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Algorithm, A::Error> {
+                use serde::de::Error;
+                let Some(name) = map.next_key::<String>()? else {
+                    return Err(A::Error::custom("the block of an optimizer names it"));
+                };
+                let algorithm = named(&name, |name| {
+                    Ok(match name {
+                        "trust_region" => {
+                            map.next_value::<NoOptions>()?;
+                            Algorithm::TrustRegion
+                        }
+                        "levenberg_marquardt" => Algorithm::LevenbergMarquardt(map.next_value()?),
+                        "differential_evolution" => {
+                            Algorithm::DifferentialEvolution(map.next_value()?)
+                        }
+                        "lbfgsb" => Algorithm::Lbfgsb(map.next_value()?),
+                        "tnc" => Algorithm::Tnc(map.next_value()?),
+                        "slsqp" => Algorithm::Slsqp(map.next_value()?),
+                        "bobyqa" => Algorithm::Bobyqa(map.next_value()?),
+                        "cobyla" => Algorithm::Cobyla(map.next_value()?),
+                        "nelder_mead" => Algorithm::NelderMead(map.next_value()?),
+                        "mads" => Algorithm::Mads(map.next_value()?),
+                        "cma_es" => Algorithm::CmaEs(map.next_value()?),
+                        "particle_swarm" => Algorithm::ParticleSwarm(map.next_value()?),
+                        "direct" => Algorithm::Direct(map.next_value()?),
+                        _ => Algorithm::Gbnm(map.next_value()?),
+                    })
+                })?;
+                if map.next_key::<String>()?.is_some() {
+                    return Err(A::Error::custom(
+                        "the block of an optimizer has one field, its name",
+                    ));
+                }
+                Ok(algorithm)
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
 }
 
 /// The range of the factor of the mutation of scipy, which a generation draws its factor from.
@@ -399,7 +656,7 @@ impl Constraints for LeastSquares<'_> {
 
 /// The error of the optimizer, which carries the one of an evaluation.
 #[cfg(feature = "native")]
-fn fault(error: ConstraintSolveError<FitError>) -> FitError {
+pub(crate) fn fault(error: ConstraintSolveError<FitError>) -> FitError {
     match error {
         ConstraintSolveError::Evaluation(error) => error,
         ConstraintSolveError::InvalidConstraints(error) => {
@@ -463,8 +720,25 @@ fn evolution(
     upper: &[f64],
     run: u64,
 ) -> Result<crate::evolution::Evolution, FitError> {
-    // the population is drawn in the box of the search space, which a bound that is not
-    // finite there leaves without a size
+    finite_box("differential_evolution", names, lower, upper)?;
+    let config =
+        crate::evolution::Config::of(evolution, settings.max_iterations, lower, upper, run)?;
+    Ok(crate::evolution::Evolution::new(config))
+}
+
+/// Refuses a bound which is not finite in the search space, which the box of a global optimizer
+/// (the population of an evolution or of a swarm, the rectangles of DIRECT) needs, naming the
+/// parameter.
+///
+/// # Errors
+///
+/// The first parameter of a bound which is not finite.
+pub(crate) fn finite_box(
+    method: &str,
+    names: &[String],
+    lower: &[f64],
+    upper: &[f64],
+) -> Result<(), FitError> {
     if let Some((name, (low, high))) = names
         .iter()
         .zip(lower.iter().zip(upper))
@@ -473,14 +747,16 @@ fn evolution(
         return Err(FitError::Parameter {
             id: name.clone(),
             message: format!(
-                "is searched between {low} and {high}, and a differential evolution draws its \
-                 population in a box whose bounds are finite"
+                "is searched between {low} and {high}, and {} in a box whose bounds are finite",
+                if method == "differential_evolution" {
+                    "a differential evolution draws its population".to_string()
+                } else {
+                    format!("the {method} searches")
+                }
             ),
         });
     }
-    let config =
-        crate::evolution::Config::of(evolution, settings.max_iterations, lower, upper, run)?;
-    Ok(crate::evolution::Evolution::new(config))
+    Ok(())
 }
 
 /// The least squares of the settings with the trust region, the polish of an evolution: its
@@ -603,12 +879,19 @@ impl Driver {
                 evolution: self::evolution(&evolution, settings, names, lower, upper, run)?,
                 polish: evolution.polish,
             },
-            Algorithm::LevenbergMarquardt => {
+            Algorithm::LevenbergMarquardt(_) => {
                 return Err(FitError::Optimizer(
                     "is the Levenberg-Marquardt of basin, which runs over a problem of a fit \
                      only"
                         .to_string(),
                 ));
+            }
+            algorithm => {
+                return Err(FitError::Optimizer(format!(
+                    "is the {} of basin, which runs a fit on the batch of the engine only, not \
+                     the fit of a host which simulates itself or a function of a test",
+                    algorithm.name()
+                )));
             }
         };
         Ok(Driver {
@@ -775,54 +1058,60 @@ pub fn minimize<O: Objective>(
 
 /// The time a fit may take, `None` for a fit of no limit (an infinite time among them).
 #[cfg(feature = "native")]
-fn budget_of(settings: &Settings) -> Option<Duration> {
+pub(crate) fn budget_of(settings: &Settings) -> Option<Duration> {
     settings
         .max_seconds
         .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
 }
 
-/// Refuses the settings an optimizer would ignore, naming the field: the Levenberg-Marquardt
-/// of basin reads the tolerances, the iterations and the time alone, so a robust `loss`, an
-/// `f_scale`, an `x_scale`, a `diff_step` or a `max_evaluations` of it would be accepted and
-/// do nothing; a differential evolution minimizes the least squares of its members, so a
-/// robust `loss` would be minimized by its polish alone, which would compare a robust cost
-/// with the linear costs of the population.
+/// The fields of the settings which are set, by their names in [`crate::solvers::FIELDS`]: a
+/// field at its default is no setting an optimizer could ignore.
+fn set_fields(settings: &Settings) -> Vec<&'static str> {
+    let set = [
+        false,
+        settings.max_seconds.is_some(),
+        settings.gradient_tolerance.is_some(),
+        settings.step_tolerance.is_some(),
+        settings.cost_tolerance.is_some(),
+        settings.max_evaluations.is_some(),
+        settings.loss != Loss::Linear,
+        settings.f_scale != 1.0,
+        !settings.x_scale.is_one(),
+        settings.diff_step.is_some(),
+        settings.automatic_diff_step.is_some(),
+    ];
+    crate::solvers::FIELDS
+        .iter()
+        .zip(set)
+        .filter_map(|(field, set)| set.then_some(*field))
+        .collect()
+}
+
+/// Refuses the settings an optimizer would ignore, naming the field: every optimizer reads the
+/// fields of the settings its entry of [`crate::METHODS`] lists, so a robust `loss` of the
+/// Levenberg-Marquardt, which reads the tolerances, the iterations and the time alone, or a
+/// `step_tolerance` of L-BFGS-B, which has no test of the step, would be accepted and do
+/// nothing; a differential evolution minimizes the least squares of its members, so a robust
+/// `loss` would be minimized by its polish alone, which would compare a robust cost with the
+/// linear costs of the population. Options of the block of the optimizer out of their range are
+/// refused as well.
 ///
 /// # Errors
 ///
 /// The first such field of the settings.
 fn refuse_ignored(settings: &Settings) -> Result<(), FitError> {
-    let ignored = match settings.algorithm {
-        Algorithm::LevenbergMarquardt => {
-            if settings.loss != Loss::Linear {
-                Some("loss")
-            } else if settings.f_scale != 1.0 {
-                Some("f_scale")
-            } else if !settings.x_scale.is_one() {
-                Some("x_scale")
-            } else if settings.automatic_diff_step.is_some() {
-                Some("automatic_diff_step")
-            } else if settings.diff_step.is_some() {
-                Some("diff_step")
-            } else if settings.max_evaluations.is_some() {
-                Some("max_evaluations")
-            } else {
-                None
-            }
-            .map(|field| (field, "the Levenberg-Marquardt, which reads the tolerances, the iterations and the time alone"))
-        }
-        Algorithm::DifferentialEvolution(_) => (settings.loss != Loss::Linear).then_some((
-            "loss",
-            "a differential evolution, which minimizes the least squares of its members",
-        )),
-        Algorithm::TrustRegion => None,
-    };
-    match ignored {
-        Some((field, optimizer)) => Err(FitError::Optimizer(format!(
-            "has a {field}, which {optimizer} would ignore; only the trust region reads it"
-        ))),
-        None => Ok(()),
+    let method = settings.algorithm.method();
+    if let Some(field) = set_fields(settings)
+        .into_iter()
+        .find(|field| !method.settings.contains(field))
+    {
+        return Err(FitError::Optimizer(format!(
+            "has a {field}, which the optimizer {} would ignore: it reads {}",
+            method.name,
+            method.settings.join(", ")
+        )));
     }
+    settings.algorithm.check()
 }
 
 /// Checks the settings of an optimizer against a problem before a run of it starts: what the
@@ -846,11 +1135,16 @@ pub(crate) fn check(
             "has the max_seconds {seconds}, and a time is not negative"
         )));
     }
-    if settings.algorithm == Algorithm::LevenbergMarquardt {
-        return Ok(());
-    }
     let (lower, upper) = problem.bounds();
     let names: Vec<String> = problem.parameters().iter().map(|p| p.id.clone()).collect();
+    if settings.algorithm.method().finite_bounds {
+        finite_box(settings.algorithm.name(), &names, &lower, &upper)?;
+    }
+    if matches!(settings.algorithm, Algorithm::LevenbergMarquardt(_))
+        || settings.algorithm.of_solvers()
+    {
+        return Ok(());
+    }
     Driver::new(settings, &problem.start(), &lower, &upper, &names, 0).map(|_| ())
 }
 
@@ -902,8 +1196,15 @@ pub(crate) fn run(
             None
         }
     };
+    if settings.algorithm.method().finite_bounds {
+        let names: Vec<String> = problem.parameters().iter().map(|p| p.id.clone()).collect();
+        finite_box(settings.algorithm.name(), &names, &lower, &upper)?;
+    }
     let minimum = match settings.algorithm {
-        Algorithm::LevenbergMarquardt => levenberg_marquardt_run(problem, settings, from, stop)?,
+        Algorithm::LevenbergMarquardt(_) => levenberg_marquardt_run(problem, settings, from, stop)?,
+        algorithm if algorithm.of_solvers() => {
+            crate::solvers::run(problem, settings, from, stop, index)?
+        }
         _ => {
             let names: Vec<String> = problem.parameters().iter().map(|p| p.id.clone()).collect();
             let mut driver = Driver::new(settings, from, &lower, &upper, &names, index)?;

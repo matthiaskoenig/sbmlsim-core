@@ -67,6 +67,7 @@ mod problem;
 mod reduction;
 mod request;
 mod scaling;
+pub mod solvers;
 mod svd;
 mod told;
 mod trf;
@@ -104,6 +105,7 @@ pub use request::{
     PriorRequest, TermRequest,
 };
 pub use scaling::XScale;
+pub use solvers::{METHODS, Method};
 pub use told::Telling;
 pub use trf::{CONVERGED, FAILED_RUN};
 pub use walk::{DELTA_95, Walk};

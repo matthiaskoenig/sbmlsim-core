@@ -16,6 +16,17 @@ Since 0.30.0: the sequential and the diverging colour maps of matplotlib in lowe
 FIGURE_CONTRACT: str
 FIT_CONTRACT: str
 FIT_CONVERGED: list[str]
+
+class FitMethod(TypedDict):
+    """An optimizer of a fit, an entry of `FIT_METHODS`."""
+
+    kind: str
+    settings: list[str]
+    options: list[str]
+    uses_start: bool
+    finite_bounds: bool
+
+FIT_METHODS: dict[str, FitMethod]
 """The statuses of a run of a fit which converged, scipy's `success`."""
 FIT_FAILED_RUN: str
 """The status of a run of a fit which failed with an error of its own, its `message` the error."""

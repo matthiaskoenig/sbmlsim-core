@@ -42,7 +42,8 @@ export const FITPROBLEM_CONTRACT = "fitproblem/1";
 /**
  * The statuses of a run of a fit which converged, scipy's `success` (`sbmlsim_core.FIT_CONVERGED`
  * of python, `sbmlsim_fit::CONVERGED`): the trust region at its `gtol`, `ftol`, `xtol` or both of
- * the latter, and a differential evolution whose population converged.
+ * the latter, a differential evolution whose population converged, and the convergence tests of
+ * the optimizers of basin.
  */
 export const FIT_CONVERGED = Object.freeze([
   "SolverConverged",
@@ -50,6 +51,15 @@ export const FIT_CONVERGED = Object.freeze([
   "RelativeParamTolerance",
   "RelativeCostAndParamTolerance",
   "PopulationConverged",
+  "GradientTolerance",
+  "RelativeGradientTolerance",
+  "ProjectedGradientTolerance",
+  "ParamTolerance",
+  "CostTolerance",
+  "SimplexTolerance",
+  "CmaEsTolerance",
+  "RhoTolerance",
+  "MeshTolerance",
 ]);
 
 /**

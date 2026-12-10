@@ -83,7 +83,7 @@ fn the_trust_region_asked_for_its_evaluations_is_the_one_of_the_batch() {
 #[test]
 fn the_levenberg_marquardt_asked_for_its_evaluations_is_the_one_of_the_batch() {
     let settings = Settings {
-        algorithm: Algorithm::LevenbergMarquardt,
+        algorithm: Algorithm::LevenbergMarquardt(Default::default()),
         ..Settings::default()
     };
     let (fit, _) = asked(&settings);
@@ -250,7 +250,7 @@ fn a_stopped_fit_of_an_optimizer_which_runs_again_from_its_start_keeps_its_steps
     // the Levenberg-Marquardt runs every step again from its start, which a stop must not
     // take for the boundary it ends at
     let settings = Settings {
-        algorithm: Algorithm::LevenbergMarquardt,
+        algorithm: Algorithm::LevenbergMarquardt(Default::default()),
         ..Settings::default()
     };
     let (full, _) = asked(&settings);

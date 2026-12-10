@@ -39,7 +39,16 @@
         "RelativeCostTolerance",
         "RelativeParamTolerance",
         "RelativeCostAndParamTolerance",
-        "PopulationConverged"
+        "PopulationConverged",
+        "GradientTolerance",
+        "RelativeGradientTolerance",
+        "ProjectedGradientTolerance",
+        "ParamTolerance",
+        "CostTolerance",
+        "SimplexTolerance",
+        "CmaEsTolerance",
+        "RhoTolerance",
+        "MeshTolerance"
       ]
     },
     "FIT_FAILED_RUN": {

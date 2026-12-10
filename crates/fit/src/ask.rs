@@ -824,7 +824,7 @@ impl Asking {
                 let index = self.runs.len();
                 let from = self.points[index].clone();
                 self.run = Some(match self.settings.algorithm {
-                    Algorithm::LevenbergMarquardt => Box::new(Marquardt {
+                    Algorithm::LevenbergMarquardt(_) => Box::new(Marquardt {
                         settings: self.settings.clone(),
                         start: from,
                     }),

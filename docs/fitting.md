@@ -385,11 +385,66 @@ A residual which is not finite, e.g. the half-life of a `PK` analysis without a 
 
 A simulation is exact only to the relative tolerance of its integrator, so the cost of a fit carries a noise of about that size, and the last iterations of a run without `step_tolerance` and `cost_tolerance` chase that noise rather than end at a step or a change of the cost they call small enough. sbmlsim gives all three the relative tolerance of its integrator, at least `1e-8` (`default_tolerance`), and so does the fit of a [PEtab problem](petab.md#the-fit) where its settings give none.
 
-| `algorithm` | what it does |
-|---|---|
-| `"trust_region"` | trust region reflective, the `trf` of `scipy.optimize.least_squares`, which keeps its steps inside the bounds by reflecting them; without any finite bound it is scipy's `trf_no_bounds`. The default |
-| `"levenberg_marquardt"` | the Levenberg-Marquardt of a box of [basin](https://crates.io/crates/basin), which solves a damped normal equation per step. It reads `max_iterations`, `max_seconds` and the three tolerances, which are basin's and not scipy's, and a `loss`, an `f_scale`, an `x_scale`, a `diff_step` or a `max_evaluations` of it, which it would ignore, is refused by its name (since 0.48.0) |
-| `{"differential_evolution": {...}}` | the differential evolution of scipy, the global search of a fit whose optimum is unknown. A generation of its population is one batch of the engine and none of its members needs a derivative. Its population is drawn in the box of the bounds, so a parameter whose bound is not finite in the space it is searched in is refused. It minimizes the least squares of its members, so a robust `loss` of it, which its polish alone would minimize, is refused (since 0.48.0); `x_scale`, `diff_step` and `max_evaluations` are the ones of its polish |
+An optimizer is the `algorithm` of the settings, by its name (`"lbfgsb"`, with the defaults of its options) or as a block of its name with its options (`{"lbfgsb": {"memory": 20}}`); the name of one without options is its block of no options (`{"trust_region": {}}`). An unknown name or option is refused by its name. Every optimizer reads the fields of the settings of its row below, and a field it would ignore is refused by its name, so that a setting never does nothing: a `loss` of the Levenberg-Marquardt, a `step_tolerance` of L-BFGS-B, which has no test of the step, or a `gradient_tolerance` of a derivative free optimizer. The tolerances a fit of a [PEtab problem](petab.md#the-fit) gives where its settings give none are the ones its optimizer reads. `sbmlsim_core.FIT_METHODS` of python gives this table: by name, the `kind`, the `settings` an optimizer reads, its `options`, whether it `uses_start` and whether it needs `finite_bounds`.
+
+| `algorithm` | kind | reads of the settings | what it does |
+|---|---|---|---|
+| `"trust_region"` | least squares | all | trust region reflective, the `trf` of `scipy.optimize.least_squares`, which keeps its steps inside the bounds by reflecting them; without any finite bound it is scipy's `trf_no_bounds`. The default |
+| `"levenberg_marquardt"` | least squares | `max_iterations`, `max_seconds`, the three tolerances (basin's, not scipy's) | the Levenberg-Marquardt of a box of [basin](https://crates.io/crates/basin), which solves a damped normal equation per step |
+| `"differential_evolution"` | global | all but `loss` (the ones of the least squares are the ones of its polish) | the differential evolution of scipy, the global search of a fit whose optimum is unknown. A generation of its population is one batch of the engine and none of its members needs a derivative. Its population is drawn in the box of the bounds, so a parameter whose bound is not finite in the space it is searched in is refused. It minimizes the least squares of its members, so a robust `loss` of it, which its polish alone would minimize, is refused (since 0.48.0); `x_scale`, `diff_step` and `max_evaluations` are the ones of its polish |
+| `"lbfgsb"` | gradient | `max_iterations`, `max_seconds`, `max_evaluations`, `gradient_tolerance` (the projected gradient, scipy's `pgtol`), `cost_tolerance` (the relative reduction of the cost, scipy's `ftol`) | L-BFGS-B of Byrd, Lu, Nocedal and Zhu, the `L-BFGS-B` of `scipy.optimize.minimize`, of basin: a limited memory quasi-Newton model, a Cauchy point and a subspace minimization within the bounds (since 0.79.0) |
+| `"tnc"` | gradient | `max_iterations`, `max_seconds`, `max_evaluations`, `gradient_tolerance` (the projected gradient) | the truncated Newton method for a box of Nash, the `TNC` of `scipy.optimize.minimize`, of basin: a conjugate gradient solves the Newton equation of a step with the products of the Hessian from differences of the gradient (since 0.79.0) |
+| `"slsqp"` | gradient | `max_iterations`, `max_seconds`, `max_evaluations` | the sequential least squares programming of Kraft, the `SLSQP` of `scipy.optimize.minimize`, of basin: a quadratic program of a quasi-Newton model per step, for few parameters (since 0.79.0) |
+| `"bobyqa"` | derivative free | `max_iterations`, `max_seconds`, `max_evaluations` | BOBYQA of Powell, of basin: a quadratic model of the cost interpolated in a trust region, whose radius shrinks to `final_radius` (since 0.79.0) |
+| `"cobyla"` | derivative free | `max_iterations`, `max_seconds`, `max_evaluations` | COBYLA of Powell, of basin: a linear model of the cost in a trust region, with the bounds as its constraints (since 0.79.0) |
+| `"nelder_mead"` | derivative free | `max_iterations`, `max_seconds`, `max_evaluations` | the simplex of Nelder and Mead of basin, whose trial points are projected into the bounds (since 0.79.0) |
+| `"mads"` | derivative free | `max_iterations`, `max_seconds`, `max_evaluations` | the mesh adaptive direct search (OrthoMADS) of Audet and Dennis, of basin, which polls the cost on a mesh it refines (since 0.79.0) |
+| `"cma_es"` | global | `max_iterations`, `max_seconds`, `max_evaluations` | the covariance matrix adaptation evolution strategy of Hansen for a box (an adaptive penalty of the bounds), of basin, the global search of `pycma`: a generation around a mean which starts at the start of the run; its members are evaluated next to each other on the threads of the problem (since 0.79.0) |
+| `"particle_swarm"` | global | `max_iterations`, `max_seconds`, `max_evaluations` | the global best particle swarm of Standard PSO 2006 of basin, whose particles start uniform in the box of the bounds and are evaluated next to each other on the threads of the problem; it refuses a bound which is not finite (since 0.79.0) |
+| `"direct"` | global | `max_iterations`, `max_seconds`, `max_evaluations` | DIRECT of Jones, Perttunen and Stuckman, of basin: a deterministic search of the box of the bounds, which divides the rectangles that may hold the optimum and starts at the center of the box; it refuses a bound which is not finite (since 0.79.0) |
+| `"gbnm"` | global | `max_iterations`, `max_seconds`, `max_evaluations` | the globalized bounded Nelder-Mead of Luersen and Le Riche, of basin: restarts of a bounded Nelder-Mead from points away from the earlier ones, the first from the start of the run; it refuses a bound which is not finite (since 0.79.0) |
+
+`max_evaluations` of an optimizer of basin is the limit of its evaluations of the cost (`MaxCostEvals`, none by default), the one of the trust region and the polish of an evolution the `max_nfev` of scipy. An optimizer of basin minimizes the cost of the fit, half the sum of the squares of its residuals; a gradient optimizer takes the gradient `Jᵀ r` of the jacobian of the engine (its sensitivities or the difference quotients of the problem, [the jacobian](#the-jacobian-of-a-step)), with the residuals and the jacobian of a point out of one batch, and the row of every failure residual zero, as the trust region does. Its status is the termination of basin: it converged at `GradientTolerance`, `RelativeGradientTolerance`, `ProjectedGradientTolerance`, `ParamTolerance`, `CostTolerance`, `SimplexTolerance`, `CmaEsTolerance`, `RhoTolerance` or `MeshTolerance` (`CONVERGED`), and stopped at `MaxIter`, `MaxCostEvals`, `MaxTime`, `UserRequested` or `SolverFailed`. The optimizers of basin besides the Levenberg-Marquardt run a fit on the batch of the engine (python, rust, the command line), not the fit of a host which simulates itself (a page, [JavaScript](javascript.md)), which refuses them. A stochastic one (`cma_es`, `particle_swarm`, `gbnm`) draws from its `seed`: the same seed gives the same fit whatever the threads are, and the run `k` of a fit of several starts draws from the child seed `k` of it (the seed itself for the first run).
+
+The options of the block of every optimizer, the defaults of basin (or of scipy) where the block gives none:
+
+| `algorithm` | option | default | what it sets |
+|---|---|---|---|
+| `levenberg_marquardt` | `tau` | `1e-3` | the initial damping, `μ₀ = τ max diag(JᵀJ)`: smaller (`1e-6`) for a start next to the optimum, larger (`1`) for one far from it |
+| | `rstep` | `1e-10` | how far a start next to a finite bound is moved inside, `rstep · max(1, abs(bound))`, scipy's `make_strictly_feasible` |
+| | `theta` | `0.99995` | the share of a step to a bound which is taken, in `(0, 1)` |
+| `lbfgsb` | `memory` | 10 | the corrections of the limited memory, scipy's `maxcor` |
+| `tnc` | `memory` | 10 | the pairs of the limited memory preconditioner, 0 for none |
+| | `max_cg_iterations` | 50 | the iterations of the conjugate gradient of a step |
+| | `cg_tolerance` | 0.5 | the residual of the conjugate gradient relative to the gradient, in `(0, 1)` |
+| | `difference_step` | `√ε` | the relative step of the differences of the gradient, in `[√ε, 0.1]` |
+| `slsqp` | `accuracy` | `1e-6` | the accuracy of the optimum, scipy's `ftol` |
+| | `max_subproblem_iterations` | basin's | the iterations of the quadratic program of a step |
+| `bobyqa` | `initial_radius` | 1 | the initial radius of the trust region in the search space, at most a quarter of the narrowest box |
+| | `final_radius` | `1e-6` | the final radius, the accuracy of the optimum (`RhoTolerance`); not above `initial_radius` |
+| | `interpolation_points` | `2n + 1` | the points of the interpolation, between `n + 2` and `(n + 1)(n + 2) / 2` |
+| `cobyla` | `initial_radius`, `final_radius` | 1, `1e-6` | as of `bobyqa` |
+| `nelder_mead` | `adaptive` | false | the coefficients of Gao and Han, which adapt to the dimension, scipy's `adaptive` |
+| | `simplex_size_tolerance` | basin's | the size of the simplex it converges at, scipy's `xatol` |
+| | `simplex_cost_tolerance` | basin's | the spread of the costs of the simplex it converges at, scipy's `fatol` |
+| `mads` | `initial_poll_size` | 1 | the initial poll size in the search space |
+| | `minimum_poll_size` | `1e-6` | the poll size it converges at (`MeshTolerance`) |
+| `cma_es` | `seed` | 0 | the seed of its draws |
+| | `sigma` | a quarter of the narrowest finite box, else 1 | the initial step size in the search space |
+| | `population` | `4 + ⌊3 ln n⌋` | the members of a generation, `λ`, at least 4 |
+| | `distribution_tolerance` | none | the size of the distribution it converges at, `σ max dᵢ` (`TolX`) |
+| `particle_swarm` | `seed` | 0 | the seed of its draws |
+| | `swarm_size` | `10 + ⌊2 √n⌋` | the particles |
+| | `inertia` | `1 / (2 ln 2)` | the inertia of a velocity |
+| | `cognitive`, `social` | `0.5 + ln 2` | the pull to the best point of a particle and of the swarm |
+| `direct` | `epsilon` | `1e-4` | the factor of a potential improvement |
+| | `radius_tolerance` | `1e-6` | the radius of the best rectangle in the unit box it converges at |
+| | `volume_tolerance` | none | the volume of the best rectangle relative to the box it converges at |
+| `gbnm` | `seed` | 0 | the seed of its draws |
+| | `restart_candidates` | 10 | the candidates a restart chooses its start from |
+| | `initial_simplex_fraction` | 0.05 | the size of the initial simplex relative to the box, in `(0, 1)` |
+
+An option out of its range is refused by its name before the fit runs. The optimizers of scipy and basin of the same name agree in their algorithm, not in their bits.
 
 The block of a differential evolution, scipy's defaults where it gives none: `seed` (0 by default; the same seed gives the same fit whatever the threads are, and the run `k` of a fit of several starts draws from the stream of the seed advanced by `k · 2⁹⁶` draws), `population` (the members, `max(5, 15 · parameters)` by default, scipy's `popsize` 15), `f` (a fixed factor of the mutation) or `dither` (the range a factor is drawn from per generation, `[0.5, 1]`, scipy's `mutation`; a factor and both ends of a range are in scipy's `[0, 2)`, since 0.48.0), `cr` (the crossover, 0.7, scipy's `recombination`), `tol` and `atol` (0.01 and 0: the evolution converges where the standard deviation of the costs of its population is within `atol + tol |mean|`), and `polish` (true: the trust region of the least squares fields of the settings from the best member, whose optimum replaces it when it converged to a lower cost, as scipy keeps a polish; its iterations are limited by `max_evaluations` and not by the generations, and its counts are added to the ones of the evolution; its status is the `polish_status` of the run, while the `status` of the run is the one of the population). The population starts as a Latin hypercube of the stream of the seed, a generation mutates every member into `best + F (r₀ − r₁)` of two other members, crosses it over and keeps a trial whose cost is not larger than the one of its member.
 

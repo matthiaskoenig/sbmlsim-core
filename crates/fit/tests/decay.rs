@@ -103,7 +103,10 @@ fn the_threads_of_the_batch_do_not_reach_the_residuals() {
 #[test]
 fn the_fit_finds_the_parameter_of_the_data() {
     for scale in [Scale::Lin, Scale::Log10] {
-        for algorithm in [Algorithm::TrustRegion, Algorithm::LevenbergMarquardt] {
+        for algorithm in [
+            Algorithm::TrustRegion,
+            Algorithm::LevenbergMarquardt(Default::default()),
+        ] {
             let problem = problem(3.0, scale, 4);
             let settings = Settings {
                 algorithm,
@@ -186,7 +189,10 @@ fn a_run_stops_at_the_tolerance_of_its_step() {
     // without it a least squares run has no test of its step and spends its last
     // iterations on the noise of the integrator, which it leaves as `NumericalNoProgress`;
     // `Settings::step_tolerance` says what that costs
-    for algorithm in [Algorithm::TrustRegion, Algorithm::LevenbergMarquardt] {
+    for algorithm in [
+        Algorithm::TrustRegion,
+        Algorithm::LevenbergMarquardt(Default::default()),
+    ] {
         let problem = problem(3.0, Scale::Log10, 4);
         let ground = problem
             .optimize(&Settings {
@@ -218,7 +224,10 @@ fn a_run_stops_at_the_tolerance_of_its_step() {
 
 #[test]
 fn a_run_stops_at_the_tolerance_of_its_cost() {
-    for algorithm in [Algorithm::TrustRegion, Algorithm::LevenbergMarquardt] {
+    for algorithm in [
+        Algorithm::TrustRegion,
+        Algorithm::LevenbergMarquardt(Default::default()),
+    ] {
         let problem = Problem::new(inconsistent(3.0), model(), 4).unwrap();
         let ground = problem
             .optimize(&Settings {
@@ -256,7 +265,10 @@ fn a_run_stops_at_the_tolerance_of_its_cost() {
 fn the_tolerances_of_a_run_which_converges_leave_its_optimum_where_it_is() {
     // the tolerances a caller gives are the ones of the noise of the integrator, where a
     // run has converged already: turning them on moves no optimum
-    for algorithm in [Algorithm::TrustRegion, Algorithm::LevenbergMarquardt] {
+    for algorithm in [
+        Algorithm::TrustRegion,
+        Algorithm::LevenbergMarquardt(Default::default()),
+    ] {
         for definition in [definition(3.0, Scale::Log10), inconsistent(3.0)] {
             let problem = Problem::new(definition, model(), 4).unwrap();
             let ground = problem
