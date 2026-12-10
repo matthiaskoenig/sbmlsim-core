@@ -33,15 +33,13 @@
 //!
 //! - The roots of the conditions of `piecewise` are located with continuous root functions of
 //!   their operands (`a - b`, `min` and `max` for `and` and `or`), libroadrunner's with the
-//!   booleans of the branches (`1` or `-1`); both stop where the selected branch changes. The
-//!   kinetic laws with local parameters have them too, libroadrunner's none (a slip of its
-//!   generator).
+//!   booleans of the branches (`1` or `-1`); both stop where the selected branch changes.
 //! - The steps towards one output time are bounded by `maximum_num_steps` across the returns of
 //!   CVODE at roots and its restarts at the roots of discontinuities (`roots`);
 //!   libroadrunner counts the steps of one call of CVODE, which every return at a root ends,
 //!   so a model whose roots chatter may run far longer there (the sliding mode
-//!   `x' = piecewise(-1, x > 0, 1)` at rtol 1e-3, atol 1e-6: 28.6 million steps in
-//!   libroadrunner, `CV_TOO_MUCH_WORK` within 20000 steps of one output interval here).
+//!   `x' = piecewise(-1, x > 0, 1)` at rtol 1e-4, atol 1e-8 over [0, 1.1]: 102 million steps
+//!   in libroadrunner 2.12.0, `CV_TOO_MUCH_WORK` within 20000 steps here; sys-bio/roadrunner#1505).
 //! - The executions of events within the relative tolerance (as a distance in time) of the last
 //!   applied root share the budget of steps towards one output time (`roots`), so
 //!   events which accumulate end in `CV_TOO_MUCH_WORK`: the bouncing ball (`x' = v`,

@@ -6,20 +6,20 @@ Simulate SBML models in browsers and in Node. [sbmlsim-core](https://matthiaskoe
 |---|---|---|
 | `loader.mjs` | `sbmlsim-core` | runs `engine.wasm`, `mathlib.wasm` and a compiled `model.wasm` |
 | `compile.mjs` | `sbmlsim-core/compile` | compiles SBML text into `model.wasm` and its description with `compiler.wasm` |
-| `petab.mjs` (since 0.39.0) | `sbmlsim-core/petab` | a problem of PEtab v2 read, simulated and evaluated (log-likelihood, `chi2`, priors, simulation table) |
-| `stats.mjs` (since 0.43.0) | `sbmlsim-core/stats` | the statistics of the analyses with `compiler.wasm`: every function of `sbmlsim_core.stats` of python (metrics of a fit, Fisher information, posterior, draws, probability statements), with its bits |
-| `sampling.mjs` (since 0.46.0) | `sbmlsim-core/sampling` | the designs of a scan of sbmlsim (`design/1`, the unit cube of a record), the distributions of the designs (quantiles, distribution functions, units), the formulas of distrib, the domains an SBML model states and the local index of a local design, with `compiler.wasm`: every function of `sbmlsim_core.sampling` of python, with its bits and errors |
-| `sensitivity.mjs` (since 0.46.0) | `sbmlsim-core/sensitivity` | the global sensitivity analysis with `compiler.wasm`: the designs of Saltelli, FAST and Morris, the estimators of their indices and the classes of the IPCS, every function of `sbmlsim_core.sensitivity` of python, with its bits and errors |
-| `chaos.mjs` (since 0.46.0) | `sbmlsim-core/chaos` | the polynomial chaos expansion with `compiler.wasm`: its basis, its fit with the choice of its degree and its Sobol indices, and its surrogate, every function of `sbmlsim_core.chaos` of python, with its bits and errors |
-| `uncertainty.mjs` (since 0.46.0) | `sbmlsim-core/uncertainty` | the propagation of uncertainty with `compiler.wasm`, the contract `propagation/1` as asks and tells, and the moments of an uncertain value, every name of `sbmlsim_core.uncertainty` of python, with its bits and errors |
-| `units.mjs` (since 0.45.0) | `sbmlsim-core/units` | the units of pint: the factor of a unit expression to the root units and its dimensions, conversion factors, units defined |
-| `scan.mjs` (since 0.45.0) | `sbmlsim-core/scan` | a scan of sbmlsim (a simulation, its dimensions and observables) planned in `compiler.wasm`, simulated with the loader or a pool and assembled into its result, and the references of the targets of a design (since 0.46.0), computed by the engine core |
-| `fitproblem.mjs` (since 0.48.0) | `sbmlsim-core/fitproblem` | the requests `fit/1` of a fit of sbmlsim (`fitproblem/1`) planned in `compiler.wasm`, the compiled models of the fit and the fit of a request ask/tell (`fitRequest`) |
-| `fit.mjs` (since 0.48.0) | `sbmlsim-core/fit` | the fit of a document and the analyses of a fit (`fit`, `analyses`, `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck`) in a page, every function of `sbmlsim_core.fitproblem` of python by the same name |
-| `kernel.mjs` (since 0.41.0) | `sbmlsim-core/kernel` | instantiates the batched kernel of a model (`compiler.compileKernel`), which advances many instances of it per call |
+| `petab.mjs` | `sbmlsim-core/petab` | a PEtab v2 problem read, simulated, evaluated and fitted |
+| `stats.mjs` | `sbmlsim-core/stats` | the statistics of the analyses of a fit, as `sbmlsim_core.stats` |
+| `sampling.mjs` | `sbmlsim-core/sampling` | the designs and distributions of a scan, the distrib formulas and the domains of a model, as `sbmlsim_core.sampling` |
+| `sensitivity.mjs` | `sbmlsim-core/sensitivity` | global sensitivity analysis (Saltelli, FAST, Morris) and the IPCS classes, as `sbmlsim_core.sensitivity` |
+| `chaos.mjs` | `sbmlsim-core/chaos` | the polynomial chaos expansion, its fit and its surrogate, as `sbmlsim_core.chaos` |
+| `uncertainty.mjs` | `sbmlsim-core/uncertainty` | the propagation of uncertainty (`propagation/1`) and the moments of an uncertain value, as `sbmlsim_core.uncertainty` |
+| `units.mjs` | `sbmlsim-core/units` | the units of pint: factors, dimensions, conversions |
+| `scan.mjs` | `sbmlsim-core/scan` | a scan of sbmlsim planned in `compiler.wasm` and simulated with the loader or a pool |
+| `fitproblem.mjs` | `sbmlsim-core/fitproblem` | a fit problem of sbmlsim (`fitproblem/1`) planned into `fit/1` requests |
+| `fit.mjs` | `sbmlsim-core/fit` | the fit of a document and its analyses (`fit`, `analyses`, `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck`) |
+| `kernel.mjs` | `sbmlsim-core/kernel` | the batched kernel of a model, which advances many instances per call |
 | `pool.mjs` (with `worker.mjs`) | `sbmlsim-core/pool` | a pool of Web Workers (worker threads in Node) which run the loader off the main thread |
-| `panels.mjs` | `sbmlsim-core/panels` | the routes of the panel service of sbmlsim, answered inside a page from an exported bundle (`panelbundle/6`): the panels, the map panels, the live figures and, since 0.65.0, the population panels (`GET .../populations/{id}`, `POST .../populations/{id}/simulate` with `{values?, scan, variant?}`, answered as `populationresult/1`: the scalars and draws of every patient at one value of the scan, a patient which does not integrate `null` in every scalar and draw and listed in `status.failed`) |
-| `summary.mjs` (since 0.65.0) | `sbmlsim-core/summary` | the summaries of a sample of a population panel: `boxStats(values, whis = 1.5)` (the box of the mark `box`) and `histogram(values, bins = 20)` (the mark `histogram`), as `box_stats` and `histogram` of `sbmlsim.sensitivity.plots` compute them, by their bits; also `sbmlsimCore.boxStats` and `sbmlsimCore.histogram` of the inline build |
+| `panels.mjs` | `sbmlsim-core/panels` | the routes of the panel service of sbmlsim, answered inside a page from an exported bundle (`panelbundle/6`): panels, map panels, live figures and population panels |
+| `summary.mjs` | `sbmlsim-core/summary` | `boxStats(values, whis = 1.5)` and `histogram(values, bins = 20)` of a sample of a population panel |
 | `simulate.mjs` | the command `sbmlsim-core-simulate` | the CSV of a simulation in Node |
 
 A model is compiled in the host with `compile.mjs`, or ahead of time with the command line of the repository (`sbmlsim-core compile model.xml -o DIR`). Both run the same compiler, so a model compiled in a page gives the `model.wasm` the command line writes, byte for byte.
@@ -103,13 +103,11 @@ const { wasm, description } = compiler.compile(await readFile("model.xml", "utf8
 const instance = await runtime.instantiate(wasm, description);
 ```
 
-`compiler.wasm` is the compiler of the command line built for `wasm32-unknown-unknown`: the same reader of SBML, the same model representation and the same code generation, so the module and the description are the ones of `sbmlsim-core compile`. It reads no file and imports nothing of the host, so a page compiles a model a visitor drops into it without a server.
+`compiler.wasm` is the compiler of the command line built for `wasm32-unknown-unknown`, so the module and the description are the ones of `sbmlsim-core compile`. It reads no file and imports nothing from the host, so a page compiles a model without a server.
 
-`compile` is synchronous and takes a few milliseconds for a model of the size of the repressilator; a model which the compiler refuses raises a `CompileError` with its message. `optimize: false` leaves the optimizer of the compiler out (the results are the same) and `jacobian` is `"auto"`, `"difference-quotient"` or `"analytic"`, as the command line takes them. One compiler compiles any number of models, one after the other.
+`compile` is synchronous; a refused model raises a `CompileError`. Options: `optimize` (default `true`) and `jacobian` (`"auto"`, `"difference-quotient"` or `"analytic"`), as on the command line.
 
 ## Evaluate a PEtab problem
-
-Since 0.39.0:
 
 ```js
 import { openPetab } from "sbmlsim-core/petab";
@@ -122,16 +120,16 @@ problem.parameters; // the estimated parameters, with problem.nominal, problem.l
 const evaluation = await problem.evaluate();
 const atX = await problem.evaluate([0.5, 0.4, 3]);
 const simulations = await problem.simulations(); // [{ model, request, result }], the time courses
-// since 0.40.0, the fit of the command line (`sbmlsim-core petab --fit`): x, objective, status, runs, ...
+// the fit of the command line (`sbmlsim-core petab --fit`): x, objective, status, runs, ...
 const fit = await problem.fit({ starts: 4, signal, onStep: ({ step }) => {} });
 problem.close();
 ```
 
-The problem is read, planned and evaluated by `compiler.wasm` (the Rust of the command line `sbmlsim-core petab` and of `sbmlsim_core.petab` in python), and its simulations run on `engine.wasm`, on the thread of the caller with a `runtime` or on the workers of a `pool`. Both hosts run the same engine, so a page gives the log-likelihood and the simulation table of the command line bit for bit. A problem which is not read or planned raises a `PetabError` with the reason; a simulation which fails is a failure of the evaluation (`failures`) and a log-likelihood of `NaN`. A fit (since 0.40.0) runs the optimizer of `sbmlsim-fit` in `compiler.wasm`, which asks for the simulations of every step and gets them from the engine of the page, so it finds the optimum of the command line; its jacobian is the finite differences of the simulations.
+The problem is read, planned and evaluated by `compiler.wasm`, and its simulations run on `engine.wasm`, on the caller's thread with a `runtime` or on the workers of a `pool`, with the log-likelihood and simulation table of the command line bit for bit. A problem which cannot be read or planned raises a `PetabError`; a failed simulation is listed in `failures` and gives a log-likelihood of `NaN`. The fit finds the optimum of the command line.
 
 ## Draw a figure
 
-`plot.wasm` is the renderer of the figures of sbmlsim (a `figure/1` spec) built for `wasm32-wasip1`: it gives the SVG the python package draws, byte for byte, the geometry of the figure in pixels and the data point under a pointer. Every call is synchronous (5 to 10 ms for the benchmark figure in Node), so a redraw on a knob drag runs on the main thread:
+`plot.wasm` is the renderer of the figures of sbmlsim (a `figure/1` spec) built for `wasm32-wasip1`: it gives the SVG the python package draws, byte for byte, the geometry of the figure in pixels and the data point under a pointer. Every call is synchronous:
 
 ```js
 import { loadPlot } from "sbmlsim-core/plot";
@@ -142,7 +140,7 @@ const { width, height, plots, legend_entries } = plot.geometry(spec); // width, 
 const hit = plot.pick(spec, x, y, 8); // { plot, element, index, values } in data units, or null
 ```
 
-`pick` parses the spec and plans the layout on every call. A figure a pointer moves over is prepared once, which answers without either (about 0.1 ms per pick in Node for the benchmark figure):
+`pick` parses the spec and plans the layout on every call. For a figure a pointer moves over, prepare it once:
 
 ```js
 const figure = plot.prepare(spec); // parsed and laid out once
@@ -152,9 +150,9 @@ figure.geometry();
 figure.dispose(); // frees it in the module; a disposed figure throws when it is used; a figure dropped without `dispose()` is released when it is garbage collected, which is no deterministic point, so dispose it
 ```
 
-Since 0.78.0 a column of a spec may be `{"f64": "<base64>"}`, the base64 of its doubles in little endian order, beside an array of numbers and `null`; the renderer reads both, and `columnValues(column)` (`import { columnValues } from "sbmlsim-core/plot"`) gives a `Float64Array` of either, a gap NaN.
+A column of a spec may be `{"f64": "<base64>"}`, the base64 of its doubles in little endian order, beside an array of numbers and `null`; the renderer reads both, and `columnValues(column)` (`import { columnValues } from "sbmlsim-core/plot"`) gives a `Float64Array` of either, a gap NaN.
 
-A spec the renderer refuses raises a `PlotError` whose message is `path: what is wrong`, and the `Plot` stays usable. Any other failure out of the module (a panic, which aborts it, a trap, a stack overflow, an exhausted memory) leaves its memory in an unknown state, so that `Plot` is broken: the call throws an `Error` which carries the message of the panic, every later call throws too, and `loadPlot` gives a new instance. A string is a path in Node and a URL in a browser. A page which inlines everything uses `sbmlsimCore.loadPlot` of the inline build with the bytes of `sbmlsim_core.plot_wasm()`.
+A refused spec raises a `PlotError` (`path: what is wrong`) and the `Plot` stays usable. Any other failure (a panic, trap or exhausted memory) breaks that `Plot`: every later call throws, and `loadPlot` gives a new instance.
 
 ## A static app of interactive panels
 
@@ -174,10 +172,10 @@ A spec the renderer refuses raises a `PlotError` whose message is `path: what is
 <sbmlsim-app endpoint="local:glimepiride" model="glimepiride"></sbmlsim-app>
 ```
 
-The [glimepiride app](https://matthiaskoenig.github.io/sbmlsim-web/examples/glimepiride/) is built this way. The [JavaScript page](https://matthiaskoenig.github.io/sbmlsim-core/javascript/) of the documentation describes every module, option and route.
+The [glimepiride app](https://matthiaskoenig.github.io/sbmlsim-web/examples/glimepiride/) is built this way. The [JavaScript page](https://matthiaskoenig.github.io/sbmlsim-core/javascript/) documents every module, option and route.
 
-`figure.mjs` (since 0.28.0) makes a rendered figure interactive (`attachFigure(container, plot, spec, { readout, select, toggle, format })`, a `FigureHandle` with `hidden()`, `selected()`, `update(spec)` and `dispose()`): the legend entries are toggle buttons (click, Enter, Space; Shift+Enter selects, Escape clears), a click on a point or a curve selects its group, and a tooltip reads out the point under the pointer. Since 0.52.0 `update(spec)` recolours the polygons of a `polygons` element in place when only their `values` or `scale` changed (with `plot.colors`, the fills of the renderer), and a click, Enter or Space on a polygon of a `pickable` element dispatches `sbmlsim-pick` on the container with `{element, polygon, index}`. `hydrate.mjs` (`sbmlsim-core/hydrate`, since 0.28.0) does it for a static report: `await hydrateFigures(document, { wasm })` attaches every `<figure data-figure="KEY">` whose direct child `<script type="application/json" data-figure-spec="KEY">` holds its `figure/1` spec (the static SVG may be a direct child or deeper inside the figure), marks it `data-hydrated` (a second call skips it) and leaves a broken one static with a `console.warn`. Since 0.74.0 a figure may carry its spec beside the page instead (`data-figure-spec-src="URL"`, a script which calls `sbmlsimCore.figureSpec(document.currentScript, spec)`), which is loaded when the figure comes near the viewport, so a page of many figures carries the numbers of none of them. See the [JavaScript page](https://matthiaskoenig.github.io/sbmlsim-core/javascript/#interactive-figures).
+`figure.mjs` makes a rendered figure interactive (`attachFigure(container, plot, spec, { readout, select, toggle, format })`): legend toggles, selection and a read-out of the point under the pointer. `hydrate.mjs` (`hydrateFigures(document, { wasm })`) does it for every `<figure data-figure="KEY">` of a static report. See [Interactive figures](https://matthiaskoenig.github.io/sbmlsim-core/javascript/#interactive-figures).
 
 ## License
 
-The JavaScript is MIT licensed. `runtime/engine.wasm` contains SUNDIALS (BSD-3-Clause) and KLU with AMD, COLAMD and BTF of SuiteSparse (LGPL-2.1-or-later), whose notices and sources are named in `runtime/THIRD_PARTY.md`, which also names the crates in `runtime/plot.wasm`, the renderer of the figures of sbmlsim (charton under Apache-2.0 and permissively licensed crates, with the texts of their licenses); the package as a whole is `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`.
+The JavaScript is MIT licensed. `runtime/engine.wasm` contains SUNDIALS (BSD-3-Clause) and KLU with AMD, COLAMD and BTF of SuiteSparse (LGPL-2.1-or-later), and `runtime/plot.wasm` contains charton (Apache-2.0) and permissively licensed crates; `runtime/THIRD_PARTY.md` has the notices and license texts. The package as a whole is `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`.
