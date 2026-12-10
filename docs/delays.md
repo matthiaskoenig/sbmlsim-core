@@ -1,7 +1,7 @@
 # Delay differential equations
 
-The compiler supports the SBML MathML `delay` function in expressions, rules,
-initial assignments, and events. A model such as
+This page covers delay differential equations: the SBML MathML `delay` function
+in expressions, rules, initial assignments and events. A model such as
 
 ```text
 dx/dt = delay(x, 1)
@@ -20,9 +20,9 @@ has `x(1) = 2`, `x(2) = 3.5`, and `x(3) = 37/6`. Encode `delay` as the SBML
 </apply>
 ```
 
-Simulation requests and results use the same API as ordinary ODE models.
-Prepared requests, repeated simulations, native execution, Wasmtime, and
-JavaScript execution support delays.
+Requests and results are those of ordinary ODE models. Prepared requests,
+repeated simulations, the native engine, wasmtime and JavaScript all support
+delays.
 
 ## History and initialization
 
@@ -84,31 +84,28 @@ A duration which depends on the state or on the time has no bound, so such a
 model keeps every accepted step and its history grows with the horizon. Give the
 delays constant durations where the model allows it.
 
-The measured effect on a chain of 20 Mackey-Glass equations with a delay of 2,
-integrated to t = 6400 at `relative_tolerance` 1e-9, is a peak resident size of
-17 MB instead of 1638 MB, and 2.65 s instead of 3.51 s. The same model without
-the bound fails with flag `-1006` once its history outgrows its room.
+On a chain of 20 Mackey-Glass equations with a delay of 2, integrated to
+t = 6400 at `relative_tolerance` 1e-9, the bound gives a peak resident size of
+17 MB instead of 1638 MB and 2.65 s instead of 3.51 s; without it the run fails
+with flag `-1006` once its history outgrows its room.
 
 ## Ordinary ODEs
 
-Models without `delay` keep their existing compiled module and description
-bytes. The solver selects the DDE path once per model. Ordinary ODE integrators
-use a zero-sized history type, without history allocation, recording, or lookup
-in solver callbacks. The DDE history ABI is an optional model custom section.
+A model without `delay` compiles without any history code: the DDE history ABI
+is an optional custom section of the model. The solver selects the DDE path once
+per model; ordinary ODE integrators use a zero-sized history type, with no history
+allocation, recording or lookup in solver callbacks.
 
-In the fixed comparison against the preceding engine, 10 of 48 ordinary ODE
-workloads showed a slowdown, seven showed a speedup, and 31 were inconclusive.
-The largest measured slowdowns were 3.90% for native prepared Robertson with
-KLU and 2.30% for prepared Adams on WASM. Three baseline controls also showed
-timing differences. The retained implementation did not meet the zero-overhead
-criterion. [Performance results and simultaneous confidence intervals](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/dde-performance/results-019e226.md)
+The DDE support is not free for ordinary ODEs: against the engine without it,
+of 48 benchmarked workloads 10 were slower, 7 faster and 31 inconclusive, the largest slowdowns being 3.90%
+(native prepared Robertson with KLU) and 2.30% (prepared Adams on WASM). See the
+[performance results and simultaneous confidence intervals](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/dde-performance/results-019e226.md).
 
 ## Validation
 
-All 53 prepared SBML Test Suite delay cases pass with optimization enabled and
-disabled and with the difference Jacobian option. The complete suite passes
-1,754 of 1,789 cases. The remaining 35 require unsupported fast reactions.
-Additional integration tests cover nested, zero, state-dependent, and tiny
-delays, prehistory, concentrations, events, narrow pulses, prepared replay,
-steady-state phases, negative starts, algebraic prehistory, invalid durations,
-and step budgets, including rejected overlapping trials.
+All 53 delay cases of the SBML Test Suite pass, with and without the optimizer
+and with the difference Jacobian (see [Test suite](testsuite.md)). Integration
+tests also cover nested, zero, state-dependent and tiny delays, prehistory,
+concentrations, events, narrow pulses, prepared replay, steady-state phases,
+negative starts, algebraic prehistory, invalid durations and step budgets,
+including rejected overlapping trials.

@@ -1,6 +1,8 @@
 # Units
 
-The units of sbmlsim are those of [pint](https://pint.readthedocs.io), its registry `sbmlsim.units.ureg`. Since 0.45.0 the same arithmetic runs here, in the crate `sbmlsim-units`: a registry which parses the unit expressions sbmlsim uses, gives their factors to the root units of pint and their dimensions, defines units and converts values. It is one authority for the conversions of the scan planner, of python (`sbmlsim_core.units`) and of a page (`js/units.mjs` on `compiler.wasm`), and its numbers are pint's: the factor of every expression of the corpus of sbmlsim (`testdata/units_corpus.json`, the units of its packaged and test models, of its documentation and tests and the forms of PK-DB) is the one of pint to the last bit, and the parity holds it to 1e-15 relative.
+This page covers the unit registry of the crate `sbmlsim-units`. The units of sbmlsim are those of [pint](https://pint.readthedocs.io) (its registry `sbmlsim.units.ureg`), and `sbmlsim-units` runs the same arithmetic: it parses the unit expressions sbmlsim uses, gives their factors to the root units of pint and their dimensions, defines units and converts values. It is the one authority for the conversions of the scan planner, of Python (`sbmlsim_core.units`) and of a page (`js/units.mjs` on `compiler.wasm`).
+
+Its numbers are pint's: the factor of every expression of the sbmlsim corpus (`testdata/units_corpus.json`: the units of its packaged and test models, its documentation and tests, and the forms of PK-DB) equals pint's to the last bit, and the parity test holds it to 1e-15 relative.
 
 | | Rust | Python | JavaScript |
 |---|---|---|---|
@@ -16,7 +18,7 @@ The units of sbmlsim are those of [pint](https://pint.readthedocs.io), its regis
 
 ## Expressions
 
-An expression is what pint reads for the units sbmlsim uses:
+An expression is what pint reads, for the units sbmlsim uses:
 
 - products, quotients and integer powers (`*`, `/`, `**` or `^`, ` per `), parentheses, and juxtaposition as a product (`kg m`), with the priorities of pint: `**` binds tightest and to the right, then a sign, then `*`, `/` and juxtaposition alike from the left, so `1/kg m` is `m/kg`;
 - numbers, whose value is part of the factor: `ml/min/(1.73*m^2)` and `micromol/(0.5*hr)`, the forms of PK-DB;
@@ -24,9 +26,9 @@ An expression is what pint reads for the units sbmlsim uses:
 - the names of pint, short and long, and their plurals: `mg`, `milligram`, `milligrams`, `hr`, `hour`, `h`, `min`, `minute`, `day`, `l`, `liter`, `litre`, `mol`, `mole`, `M` and `molar`, `kg`, `m`, `s`, `dimensionless`, the derived units of SI (`newton`, `pascal`, `joule`, `watt`, `volt`, `ohm`, `katal`, ...), `mmHg`, `Da`, `percent`;
 - the units sbmlsim adds: `none` and `item` as counts and `percent` as `0.01 * count`.
 
-A name is read as pint reads it: a name or alias first, so `min` is a minute and `cd` a candela, else the first prefix and name which make it up (`mmol`, `µg`), the plural `s` last (`ms` is a millisecond, `grams` a gram). The table holds the units of pint which sbmlsim uses; a name of pint which it has not is an error, never another unit under a prefix.
+A name is read as pint reads it: a name or alias first, so `min` is a minute and `cd` a candela, else the first prefix and name which make it up (`mmol`, `µg`), the plural `s` last (`ms` is a millisecond, `grams` a gram). The registry holds the units of pint that sbmlsim uses; any other name is an error, never another unit under a prefix.
 
-A power of units is an integer: pint reads `m**0.5`, which no unit of sbmlsim has, and the registry refuses it (a number may have any power, `4**0.5 * m`).
+A power of a unit must be an integer: pint reads `m**0.5`, which no unit of sbmlsim has, but the registry refuses it (a number may have any power, `4**0.5 * m`).
 
 ## Factors and dimensions
 
@@ -63,11 +65,11 @@ units.convert([1, 2], "hr", "min"); // Float64Array [60, 120]
 units.close();
 ```
 
-`createUnits` takes `compiler.wasm` built with the feature `units` (the default) as a compiler of `compile.mjs`, an instance, a module or its bytes. The python dimensions are keyed by the names of pint with float exponents, so they compare with `ureg.Quantity(1, expr).to_root_units().dimensionality` directly.
+`createUnits` takes `compiler.wasm` built with the feature `units` (the default), as a compiler of `compile.mjs`, an instance, a module or its bytes. The Python dimensions are keyed by pint's names with float exponents, so they compare directly with `ureg.Quantity(1, expr).to_root_units().dimensionality`.
 
 ## Defining units
 
-`define(name, expression)` defines a unit by an expression of the units of the registry, as `define` of pint, e.g. an international unit of a substance, which the registry does not define since it is specific to the substance:
+`define(name, expression)` defines a unit from units of the registry, as `define` of pint does; for example an international unit, which is specific to its substance:
 
 ```python
 registry.define("IU_insulin", "0.0347 * mg")
@@ -78,24 +80,24 @@ registry.define("IU_insulin", "0.045 * mg")  # UnitError: defined as '0.0347 * m
 
 A name which is a unit already, also under a prefix or as a plural (`mg`, `hours`), is refused unless the expression gives it the same factor and dimensions.
 
-`builtin_named(expression)` (Rust) is the expression with every unit a caller defined replaced by its definition, down to the builtin units, as pint names them: `milliIU_insulin/ml` with `IU_insulin = 0.0347 * mg` is `milligram / milliliter`. The scan planner analyses a PK observable of a unit of the host in this expansion, since the kernel of pkpdutils reads builtin units only ([Scans](scan.md)).
+`builtin_named(expression)` (Rust) replaces every caller-defined unit by its definition, down to builtin units named as pint names them: `milliIU_insulin/ml` with `IU_insulin = 0.0347 * mg` is `milligram / milliliter`. The scan planner analyses a PK observable with a host-defined unit in this expansion, since the kernel of pkpdutils reads only builtin units ([Scans](scan.md)).
 
 ## The units of a model
 
-`with_model_units(units, unit_ids)` is a copy of the registry with the units of a model: `units` the unit expressions of its entities by id (the `units` of its `model/2` description, which `unit_of(id)` gives), `unit_ids` its unit definitions, an id with its expression. A unit id names a unit in every expression the copy parses, replaced by its expression as a whole and only once, as `UnitsInformation.quantity` of sbmlsim does:
+`with_model_units(units, unit_ids)` is a copy of the registry with the units of a model: `units` the unit expressions of its entities by id (the `units` of its [`model/2` description](simulating.md#the-description-model2), which `unit_of(id)` returns), and `unit_ids` its unit definitions, id to expression. In every expression the copy parses, a unit id is replaced by its expression as a whole, once, as `UnitsInformation.quantity` of sbmlsim does:
 
 ```python
 model = registry.with_model_units(unit_ids={"mg_per_min": "mg/min"})
 model.factor("mg_per_min/kg", "mg/min/kg")  # 1.0, mg_per_min/kg is (mg/min)/kg
 ```
 
-In a page `withModelUnits({ units, unitIds })` gives the copy, a registry of its own in the module which its caller closes, and `unitOf(id)` the unit of an entity (`null` without one). The `unit_definitions` of a `model/2` description (the unit definitions its units name by their id because pint has no unit of them) are such unit ids.
+In a page `withModelUnits({ units, unitIds })` returns the copy, a registry of its own in the module which the caller closes, and `unitOf(id)` the unit of an entity (`null` without one). The `unit_definitions` of a `model/2` description are such unit ids.
 
 A unit id wins over a unit of the registry of the same name, since the model defines what its id means, and an empty expression is dimensionless.
 
 ## Temperatures with an offset
 
-The temperatures with an offset, `degC` (`degree_Celsius`, `°C`, `celsius`, `degreeC`) and `degF` (`degree_Fahrenheit`, `°F`, `fahrenheit`, `degreeF`), are read as pint reads them in `Quantity(value, unit)`, the path of sbmlsim for the value of a change, a pre-initialization or a dimension (since 0.45.2):
+The temperatures with an offset, `degC` (`degree_Celsius`, `°C`, `celsius`, `degreeC`) and `degF` (`degree_Fahrenheit`, `°F`, `fahrenheit`, `degreeF`), are read as pint reads them in `Quantity(value, unit)`, which is how sbmlsim reads the value of a change, a pre-initialization or a dimension:
 
 - alone, an offset unit is a temperature, which `convert` converts affinely as pint converts a quantity: into its reference, `value * scale + offset`, by the factor of the references, and from the reference of the target, `(value - offset) / scale`. `37 degC` is `310.15 kelvin` and `98.6 degF` is `37.00000000000006 degC`, the bits of pint. An affine map has no factor, so `parse` and `factor` refuse a temperature alone;
 - in a product, a quotient or a power, an offset unit is a temperature difference, the unit pint names `delta_degree_Celsius` and the registry has as well (`delta_degC`, `ΔdegC`): `degC/min` is `delta_degree_Celsius / minute`, which converts into `K/min` by 1 and into `degF/min` by `1.7999999999999998`;
@@ -108,7 +110,7 @@ registry.factor("degC/min", "K/hr")  # 60.0
 registry.factor("degC", "kelvin")  # UnitError: a temperature has no factor
 ```
 
-`testdata/units_offset.json` holds these conversions, differences and refusals as pint computes them (`scripts/units_offset.py`, run in the environment of sbmlsim), and the tests in Rust, python and JavaScript hold the registry to their bits.
+The tests in Rust, Python and JavaScript hold the registry to the bits of pint for these conversions, differences and refusals (`testdata/units_offset.json`, written by `scripts/units_offset.py` in the environment of sbmlsim).
 
 ## Errors
 

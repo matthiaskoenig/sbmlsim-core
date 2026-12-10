@@ -1,10 +1,11 @@
 # ODE source exports
 
-`sbmlsim-core` derives one equation system from SBML and renders Python/NumPy,
-Diffrax/JAX, Julia, R, Markdown, LaTeX and Typst. The Rust crate `sbmlsim-ode`
-owns the analysis, expression printers and templates. Native Python, the CLI,
-and import-free browser WASM use that implementation. Generation needs neither
-libSBML nor a Python template engine.
+This page covers exporting the equations of an SBML model as source code or
+documents. `sbmlsim-core` derives one equation system from SBML and renders it as
+Python/NumPy, Diffrax/JAX, Julia, R, Markdown, LaTeX or Typst. The Rust crate
+`sbmlsim-ode` owns the analysis, expression printers and templates, which Python,
+the CLI and the browser WASM build share. Generation needs neither libSBML nor a
+Python template engine.
 
 ## Python
 
@@ -43,10 +44,10 @@ Source locations resolve within the supplied root. The source set is limited to
 submodels. The portable core performs no filesystem or network access.
 
 `system.typeset(links)` returns linked LaTeX equations as JSON-compatible data;
-callers may supply opaque symbol, local-parameter and metadata links. It does not
-require a report implementation. `system.render_template(path, fmt="python")`
-renders a custom MiniJinja template with the same target context and embedded
-format templates. A template has no filesystem or interpreter access.
+callers may supply opaque symbol, local-parameter and metadata links.
+`system.render_template(path, fmt="python")` renders a custom MiniJinja template
+with the same target context and embedded format templates. A template has no
+filesystem or interpreter access.
 
 ## Command line
 
@@ -77,7 +78,7 @@ const file = compiler.exportOde(await sourceFile.arrayBuffer(), "diffrax", {
 interactive page, run generation in a worker so large models do not block input.
 The module has no host imports and uses the same fixtures as the native bindings.
 
-## Mathematical behavior and migration
+## Mathematical behavior
 
 States retain their declared amount or concentration conventions. Concentration
 states include dilution for changing compartments. Initial assignments, local
@@ -91,11 +92,9 @@ dilution equations from redetermining constrained species; algebraic compartment
 sizes retain their symbolic derivatives in concentration balances. Other unsupported
 constructs remain diagnostic entries alongside the equations. Executable exports
 refuse constructs their generated solver cannot implement, including algebraic
-rules and delay functions. This export layer does not change the existing
-`model/2` simulation compiler or its amount-state convention.
+rules and delay functions. The exports are independent of the `model/2`
+simulation compiler and its amount-state convention.
 
-This replaces the former `sbmlode` generator. Import `OdeSystem` from
-`sbmlsim_core`. The migration fixtures preserve 56 complete generated files,
-14,672 executable expression cases, and the LaTeX and Typst math corpus. Headers
-now identify `sbmlsim-core`. Numerical tests execute the generated Python event
-and variable-compartment models against their former outputs.
+The test fixtures hold 56 complete generated files, 14,672 executable expression
+cases and a LaTeX and Typst math corpus; numerical tests run the generated Python
+event and variable-compartment models against reference outputs.
