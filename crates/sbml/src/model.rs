@@ -346,8 +346,7 @@ pub struct Model {
     pub id: Option<String>,
     /// The name (the `name` of the model of Level 2 and 3; Level 1 names it by its id).
     pub name: Option<String>,
-    /// The version of the level of the document, which decides the Avogadro constant of the
-    /// unit kind `avogadro` (6.02214179e23 of Level 3 Version 1, 6.02214076e23 of Version 2).
+    /// The version of the level of the document.
     pub version: u32,
     /// The default substance units.
     pub substance_units: Option<String>,
