@@ -3,13 +3,22 @@
 // the dashboard and a test drive the same code; the host comes in as `core`, the object the
 // inline build defines (`sbmlsimCore`).
 
-/** The statuses of a run which reached a tolerance of its own, not a stop from outside. */
+/** The statuses of a run which reached a tolerance of its own, not a stop from outside: `FIT_CONVERGED` of the host. */
 export const CONVERGED = new Set([
   "SolverConverged",
   "RelativeCostTolerance",
   "RelativeParamTolerance",
   "RelativeCostAndParamTolerance",
   "PopulationConverged",
+  "GradientTolerance",
+  "RelativeGradientTolerance",
+  "ProjectedGradientTolerance",
+  "ParamTolerance",
+  "CostTolerance",
+  "SimplexTolerance",
+  "CmaEsTolerance",
+  "RhoTolerance",
+  "MeshTolerance",
 ]);
 
 /** The summary of an open problem, which the page shows: plain data, which a worker posts. */

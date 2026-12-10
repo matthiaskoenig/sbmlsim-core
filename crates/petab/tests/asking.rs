@@ -120,7 +120,7 @@ fn the_fit_of_the_demo_asked_for_its_simulations_is_the_one_of_the_batch() {
     };
     compare("demo, evolution", demo(), &runtime, &evolution).unwrap();
     let levenberg = Settings {
-        algorithm: Algorithm::LevenbergMarquardt,
+        algorithm: Algorithm::LevenbergMarquardt(Default::default()),
         ..Settings::default()
     };
     compare("demo, Levenberg-Marquardt", demo(), &runtime, &levenberg).unwrap();

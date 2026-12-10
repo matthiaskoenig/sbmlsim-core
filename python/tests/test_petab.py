@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+import sbmlsim_core
 from sbmlsim_core import Runtime, SbmlsimCoreError, UnsupportedError, petab
 
 MODEL = """<?xml version="1.0" encoding="UTF-8"?>
@@ -222,6 +223,47 @@ def test_the_starts_of_a_fit_problem_run_next_to_each_other() -> None:
         fit_problem.optimize(starts, {"unknown": 1})
     with pytest.raises(ValueError, match="1 parameters"):
         fit_problem.optimize([[0.0, 1.0]])
+
+
+def test_every_optimizer_of_the_fit_methods_runs_a_fit_problem() -> None:
+    problem = petab.Problem.from_files(
+        files(), "problem.yaml", relative_tolerance=1e-10, absolute_tolerance=1e-12
+    )
+    fit_problem = problem.fit_problem(threads=2, jacobian="sensitivities")
+    assert set(sbmlsim_core.FIT_METHODS) >= {"trust_region", "lbfgsb", "cma_es"}
+    start = [math.log10(2.0)]
+    for name, method in sbmlsim_core.FIT_METHODS.items():
+        assert method["kind"] in {
+            "least_squares",
+            "gradient",
+            "derivative_free",
+            "global",
+        }
+        assert "max_iterations" in method["settings"]
+        # the tolerances an optimizer reads, which end it at the noise of the data
+        settings = {"algorithm": name, "max_iterations": 500} | {
+            field: 1e-10 for field in method["settings"] if field.endswith("_tolerance")
+        }
+        (run,) = fit_problem.optimize([start], settings)
+        assert "error" not in run, f"{name}: {run.get('error')}"
+        assert 10 ** run["x"][0] == pytest.approx(0.3, rel=1e-3), name
+        assert run["evaluations"] > 0, name
+        assert (run["jacobians"] > 0) == (
+            method["kind"] in {"least_squares", "gradient"}
+            or (name == "differential_evolution")
+        ), name
+    # the options of an optimizer are its block
+    (run,) = fit_problem.optimize(
+        [start],
+        {"algorithm": {"cma_es": {"seed": 3, "population": 8}}, "max_iterations": 50},
+    )
+    assert "error" not in run
+    with pytest.raises(ValueError, match="unknown field `memry`"):
+        fit_problem.optimize([start], {"algorithm": {"lbfgsb": {"memry": 3}}})
+    (run,) = fit_problem.optimize(
+        [start], {"algorithm": "bobyqa", "gradient_tolerance": 1e-6}
+    )
+    assert "would ignore" in run["error"]
 
 
 @pytest.mark.parametrize("parameter_jacobian", [False, True])

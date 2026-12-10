@@ -16,7 +16,7 @@ use fixture::problem;
 /// reads, by the name of the field.
 fn levenberg_marquardt() -> Vec<(&'static str, Settings)> {
     let base = Settings {
-        algorithm: Algorithm::LevenbergMarquardt,
+        algorithm: Algorithm::LevenbergMarquardt(Default::default()),
         ..Settings::default()
     };
     vec![
@@ -89,8 +89,9 @@ impl Objective for Line {
 
 fn assert_refused(refusal: &str, field: &str) {
     assert!(
-        refusal.starts_with(&format!("the optimizer of the fit has a {field}, which"))
-            && refusal.contains("would ignore; only the trust region reads it"),
+        refusal.starts_with(&format!(
+            "the optimizer of the fit has a {field}, which the optimizer"
+        )) && refusal.contains("would ignore: it reads max_iterations"),
         "{field}: {refusal}"
     );
 }
@@ -101,7 +102,7 @@ fn a_field_the_levenberg_marquardt_would_ignore_is_refused_by_its_name() {
     for (field, settings) in levenberg_marquardt() {
         let refusal = problem.optimize(&settings).unwrap_err().to_string();
         assert_refused(&refusal, field);
-        assert!(refusal.contains("the Levenberg-Marquardt"), "{refusal}");
+        assert!(refusal.contains("levenberg_marquardt"), "{refusal}");
 
         let fresh = fixture::problem(3.0, Scale::Lin, 4);
         let refusal = Asking::new(fresh, settings, &problem.start())
@@ -118,7 +119,7 @@ fn a_differential_evolution_of_a_robust_loss_is_refused() {
 
     let refusal = problem.optimize(&settings).unwrap_err().to_string();
     assert_refused(&refusal, "loss");
-    assert!(refusal.contains("a differential evolution"), "{refusal}");
+    assert!(refusal.contains("differential_evolution"), "{refusal}");
 
     let refusal = Asking::new(
         fixture::problem(3.0, Scale::Lin, 4),

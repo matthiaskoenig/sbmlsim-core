@@ -725,8 +725,8 @@ best.runs;      // every fit, in the order of the starts; `best` is the one of t
 | option | what it is |
 | --- | --- |
 | `starts` | start points, or their number: the nominal values plus points drawn uniformly with `seed` (`log10` for positive bounds); default the nominal values |
-| `algorithm` | `"trustRegion"` (default), `"levenbergMarquardt"` or `{ differentialEvolution: { seed, population, f, cr, polish } }` ([optimizers](fitting.md#the-optimizer)); start `k` evolves the population of run `k` of the seed |
-| `maxIterations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | stopping rules; `maxIterations` 100, tolerances default to the integrator's relative tolerance, at least `1e-8` ([the fit](petab.md#the-fit)) |
+| `algorithm` | an [optimizer](fitting.md#the-optimizer) by its camel case name, `"trustRegion"` (default), `"levenbergMarquardt"`, `"lbfgsb"`, `"nelderMead"`, `"cmaEs"`, ..., or a block of it with camel case options (`{ differentialEvolution: { seed, population, f, cr, polish } }`, `{ tnc: { maxCgIterations: 20 } }`); `FIT_METHODS` of `fitproblem.mjs` lists them. Start `k` draws from run `k` of the seed; a generation of a population is one step, simulated in parallel on the pool |
+| `maxIterations`, `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | stopping rules, refused where the optimizer ignores them; `maxIterations` 100, tolerances default to the integrator's relative tolerance, at least `1e-8` ([the fit](petab.md#the-fit)) |
 | `maxSeconds`, `signal` | stop at the next step with the best point (`status` `UserRequested`) |
 | `onStep` | called after every step with `start`, `step`, `simulations`, `seconds` |
 

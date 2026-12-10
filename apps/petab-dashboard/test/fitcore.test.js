@@ -11,12 +11,17 @@ import vm from "node:vm";
 import { Worker } from "node:worker_threads";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createSession, openProblem, runFit } from "../src/core/fitcore.js";
+import { FIT_CONVERGED } from "../../../js/fitproblem.mjs";
+import { CONVERGED, createSession, openProblem, runFit } from "../src/core/fitcore.js";
 import { defaultSettings, fitRequest } from "../src/core/settings.js";
 import EXAMPLES from "../examples/index.json";
 import { ROOT, exampleFiles, runtimeDir } from "./helpers.js";
 
 const runtime = runtimeDir();
+
+it("counts a run as converged at the statuses of FIT_CONVERGED of the host", () => {
+  expect([...CONVERGED]).toEqual([...FIT_CONVERGED]);
+});
 
 describe.skipIf(runtime === null)("the fit of the dashboard", () => {
   let core;

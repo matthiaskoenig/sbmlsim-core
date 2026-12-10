@@ -661,20 +661,25 @@ impl Plan {
     }
 
     /// The settings of a fit of the plan: `settings`, with [`Plan::fit_tolerance`] for each of
-    /// `gradient_tolerance`, `step_tolerance` and `cost_tolerance` they do not give.
+    /// `gradient_tolerance`, `step_tolerance` and `cost_tolerance` they do not give and its
+    /// optimizer reads ([`sbmlsim_fit::METHODS`]).
     ///
     /// Every fit of a plan takes them: [`Executor::fit`] (the command line and python) and the
     /// fit a host of JavaScript drives ask/tell (`compiler.wasm`).
     #[must_use]
     pub fn fit_settings(&self, settings: &Settings) -> Settings {
         let tolerance = self.fit_tolerance();
+        let reads = settings.algorithm.method().settings;
         let mut settings = settings.clone();
-        for value in [
-            &mut settings.gradient_tolerance,
-            &mut settings.step_tolerance,
-            &mut settings.cost_tolerance,
+        for (field, value) in [
+            ("gradient_tolerance", &mut settings.gradient_tolerance),
+            ("step_tolerance", &mut settings.step_tolerance),
+            ("cost_tolerance", &mut settings.cost_tolerance),
         ] {
-            value.get_or_insert(tolerance);
+            // an optimizer without such a test would refuse it
+            if reads.contains(&field) {
+                value.get_or_insert(tolerance);
+            }
         }
         settings
     }

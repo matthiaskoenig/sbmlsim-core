@@ -88,7 +88,7 @@ fn optimizers() -> Vec<Settings> {
     vec![
         Settings::default(),
         Settings {
-            algorithm: Algorithm::LevenbergMarquardt,
+            algorithm: Algorithm::LevenbergMarquardt(Default::default()),
             ..Settings::default()
         },
         Settings {
@@ -185,7 +185,7 @@ fn the_trust_region_asked_for_its_evaluations_is_the_one_of_the_batch() {
 #[test]
 fn the_levenberg_marquardt_asked_for_its_evaluations_is_the_one_of_the_batch() {
     let settings = Settings {
-        algorithm: Algorithm::LevenbergMarquardt,
+        algorithm: Algorithm::LevenbergMarquardt(Default::default()),
         ..Settings::default()
     };
     let (fit, _) = asked(&settings);
@@ -209,6 +209,95 @@ fn the_evolution_and_its_polish_asked_for_their_evaluations_are_the_ones_of_the_
     assert!(!fit.status.contains("polish"), "{}", fit.status);
     // a generation is one ask of all of its members
     assert!(asks >= 1 + 1 + 6, "{asks}");
+}
+
+/// Drives a fit to its end, and counts the asks and the simulations.
+fn drive_counting(mut asking: Asking) -> (Fit, usize, u64) {
+    let (mut asks, mut simulated) = (0, 0);
+    loop {
+        match asking.ask().unwrap() {
+            Ask::Simulate(simulations) => {
+                asks += 1;
+                simulated += simulations.len() as u64;
+                asking.tell(simulate(&simulations)).unwrap();
+            }
+            Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
+            Ask::Done(fit) => return (fit, asks, simulated),
+            _ => unreachable!("an ask of a later release"),
+        }
+    }
+}
+
+#[test]
+fn every_optimizer_of_basin_asked_for_its_evaluations_is_the_one_of_the_batch() {
+    for name in [
+        "lbfgsb",
+        "tnc",
+        "slsqp",
+        "bobyqa",
+        "cobyla",
+        "nelder_mead",
+        "mads",
+        "cma_es",
+        "particle_swarm",
+        "direct",
+        "gbnm",
+    ] {
+        let settings = Settings {
+            algorithm: serde_json::from_str(&format!("\"{name}\"")).unwrap(),
+            max_iterations: 40,
+            ..Settings::default()
+        };
+        let problem = Problem::new(pair(1.0, 2.0, Scale::Log10), model(), 2).unwrap();
+        let batch = problem.optimize(&settings).unwrap();
+        let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
+        let (fit, asks, simulated) = drive_counting(Asking::open(opening, settings, Vec::new()));
+        assert_same(&batch, &fit);
+        // the host simulates no point the batch does not: a generation is one ask of all of
+        // its members, and a population runs no step on the placeholders of its misses
+        assert!(
+            simulated <= problem.simulations(),
+            "{name}: {simulated} simulations asked, {} on the batch",
+            problem.simulations()
+        );
+        if matches!(name, "cma_es" | "particle_swarm") {
+            assert!(
+                (asks as u64) < fit.iterations + 4,
+                "{name}: {asks} asks for {} generations",
+                fit.iterations
+            );
+        }
+    }
+}
+
+#[test]
+fn a_stopped_fit_of_an_optimizer_of_basin_ends_at_the_step_it_reached() {
+    for name in ["lbfgsb", "cma_es"] {
+        let settings = Settings {
+            algorithm: serde_json::from_str(&format!("\"{name}\"")).unwrap(),
+            max_iterations: 200,
+            ..Settings::default()
+        };
+        let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
+        let mut asking = Asking::open(opening, settings, Vec::new());
+        let mut asks = 0;
+        let fit = loop {
+            match asking.ask().unwrap() {
+                Ask::Simulate(simulations) => {
+                    asks += 1;
+                    asking.tell(simulate(&simulations)).unwrap();
+                    if asks == 20 {
+                        asking.stop();
+                    }
+                }
+                Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
+                Ask::Done(fit) => break fit,
+                _ => unreachable!("an ask of a later release"),
+            }
+        };
+        assert_eq!(fit.status, "UserRequested", "{name}");
+        assert!(fit.iterations > 0 && fit.evaluations > 0, "{name}: {fit:?}");
+    }
 }
 
 #[test]
@@ -354,7 +443,7 @@ fn a_stopped_fit_of_an_optimizer_which_runs_again_from_its_start_keeps_its_steps
     // the Levenberg-Marquardt runs every step again from its start, which a stop must not
     // take for the boundary it ends at
     let settings = Settings {
-        algorithm: Algorithm::LevenbergMarquardt,
+        algorithm: Algorithm::LevenbergMarquardt(Default::default()),
         ..Settings::default()
     };
     let (full, _) = asked(&settings);

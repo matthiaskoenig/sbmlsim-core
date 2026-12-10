@@ -39,12 +39,255 @@
         "RelativeCostTolerance",
         "RelativeParamTolerance",
         "RelativeCostAndParamTolerance",
-        "PopulationConverged"
+        "PopulationConverged",
+        "GradientTolerance",
+        "RelativeGradientTolerance",
+        "ProjectedGradientTolerance",
+        "ParamTolerance",
+        "CostTolerance",
+        "SimplexTolerance",
+        "CmaEsTolerance",
+        "RhoTolerance",
+        "MeshTolerance"
       ]
     },
     "FIT_FAILED_RUN": {
       "javascript": "FIT_FAILED_RUN",
       "value": "Failed"
+    },
+    "FIT_METHODS": {
+      "javascript": "FIT_METHODS",
+      "value": {
+        "trust_region": {
+          "kind": "least_squares",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "gradient_tolerance",
+            "step_tolerance",
+            "cost_tolerance",
+            "max_evaluations",
+            "loss",
+            "f_scale",
+            "x_scale",
+            "diff_step",
+            "automatic_diff_step"
+          ],
+          "options": [],
+          "uses_start": true,
+          "finite_bounds": false
+        },
+        "levenberg_marquardt": {
+          "kind": "least_squares",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "gradient_tolerance",
+            "step_tolerance",
+            "cost_tolerance"
+          ],
+          "options": [
+            "tau",
+            "rstep",
+            "theta"
+          ],
+          "uses_start": true,
+          "finite_bounds": false
+        },
+        "differential_evolution": {
+          "kind": "global",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "gradient_tolerance",
+            "step_tolerance",
+            "cost_tolerance",
+            "max_evaluations",
+            "x_scale",
+            "diff_step",
+            "automatic_diff_step"
+          ],
+          "options": [
+            "seed",
+            "population",
+            "f",
+            "dither",
+            "cr",
+            "tol",
+            "atol",
+            "polish"
+          ],
+          "uses_start": false,
+          "finite_bounds": true
+        },
+        "lbfgsb": {
+          "kind": "gradient",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations",
+            "gradient_tolerance",
+            "cost_tolerance"
+          ],
+          "options": [
+            "memory"
+          ],
+          "uses_start": true,
+          "finite_bounds": false
+        },
+        "tnc": {
+          "kind": "gradient",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations",
+            "gradient_tolerance"
+          ],
+          "options": [
+            "memory",
+            "max_cg_iterations",
+            "cg_tolerance",
+            "difference_step"
+          ],
+          "uses_start": true,
+          "finite_bounds": false
+        },
+        "slsqp": {
+          "kind": "gradient",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations"
+          ],
+          "options": [
+            "accuracy",
+            "max_subproblem_iterations"
+          ],
+          "uses_start": true,
+          "finite_bounds": false
+        },
+        "bobyqa": {
+          "kind": "derivative_free",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations"
+          ],
+          "options": [
+            "initial_radius",
+            "final_radius",
+            "interpolation_points"
+          ],
+          "uses_start": true,
+          "finite_bounds": false
+        },
+        "cobyla": {
+          "kind": "derivative_free",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations"
+          ],
+          "options": [
+            "initial_radius",
+            "final_radius"
+          ],
+          "uses_start": true,
+          "finite_bounds": false
+        },
+        "nelder_mead": {
+          "kind": "derivative_free",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations"
+          ],
+          "options": [
+            "adaptive",
+            "simplex_size_tolerance",
+            "simplex_cost_tolerance"
+          ],
+          "uses_start": true,
+          "finite_bounds": false
+        },
+        "mads": {
+          "kind": "derivative_free",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations"
+          ],
+          "options": [
+            "initial_poll_size",
+            "minimum_poll_size"
+          ],
+          "uses_start": true,
+          "finite_bounds": false
+        },
+        "cma_es": {
+          "kind": "global",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations"
+          ],
+          "options": [
+            "seed",
+            "sigma",
+            "population",
+            "distribution_tolerance"
+          ],
+          "uses_start": true,
+          "finite_bounds": false
+        },
+        "particle_swarm": {
+          "kind": "global",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations"
+          ],
+          "options": [
+            "seed",
+            "swarm_size",
+            "inertia",
+            "cognitive",
+            "social"
+          ],
+          "uses_start": false,
+          "finite_bounds": true
+        },
+        "direct": {
+          "kind": "global",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations"
+          ],
+          "options": [
+            "epsilon",
+            "radius_tolerance",
+            "volume_tolerance"
+          ],
+          "uses_start": false,
+          "finite_bounds": true
+        },
+        "gbnm": {
+          "kind": "global",
+          "settings": [
+            "max_iterations",
+            "max_seconds",
+            "max_evaluations"
+          ],
+          "options": [
+            "seed",
+            "restart_candidates",
+            "initial_simplex_fraction"
+          ],
+          "uses_start": true,
+          "finite_bounds": true
+        }
+      }
     }
   }
 }

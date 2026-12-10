@@ -38,6 +38,7 @@
 
 import { bytesOf, camel, encodeResults, parseJson, seedDigits, stringifyJson, withSeed } from "./calls.mjs";
 import { withBuffers } from "./compile.mjs";
+import { FIT_METHODS } from "./fitproblem.mjs";
 import { EngineError } from "./loader.mjs";
 import { simulationSlots } from "./pool.mjs";
 
@@ -319,10 +320,19 @@ class PetabProblem {
    *   uniformly in the space the optimizer searches (`log10` of a parameter of positive bounds)
    *   with `seed`; the nominal values alone without it
    * @param {number} [options.seed] the seed of the drawn starts (0)
-   * @param {"trustRegion"|"levenbergMarquardt"|{differentialEvolution: object}} [options.algorithm]
-   *   the optimizer, trust region reflective by default; a differential evolution takes
-   *   `{ seed, population, f, cr, polish }`
+   * @param {string|object} [options.algorithm] the optimizer, trust region reflective
+   *   (`"trustRegion"`) by default: the name in camel case of one of `FIT_METHODS` of
+   *   `fitproblem.mjs` (`"levenbergMarquardt"`, `"lbfgsb"`, `"tnc"`, `"slsqp"`, `"bobyqa"`,
+   *   `"cobyla"`, `"nelderMead"`, `"mads"`, `"cmaEs"`, `"particleSwarm"`, `"direct"`,
+   *   `"gbnm"`), or a block of that name with its options in camel case
+   *   (`{ differentialEvolution: { seed, population, f, cr, polish } }`,
+   *   `{ cmaEs: { seed: 7, population: 12 } }`), see the optimizers of `fit/1`. A generation of
+   *   a population (`differentialEvolution`, `cmaEs`, `particleSwarm`, `direct`) is one step
+   *   whose simulations run next to each other on the workers; an optimizer refuses a setting
+   *   it would ignore
    * @param {number} [options.maxIterations] the iterations of a fit (100)
+   * @param {number} [options.maxEvaluations] the evaluations of the cost a fit may take, the
+   *   `max_evaluations` of `fit/1` (`max_nfev` of the trust region)
    * @param {number} [options.gradientTolerance] the tolerance of the scaled gradient (`gtol`)
    * @param {number} [options.stepTolerance] the relative tolerance of the step (`xtol`)
    * @param {number} [options.costTolerance] the relative tolerance of the cost (`ftol`); each
@@ -775,6 +785,52 @@ class PetabProblem {
   }
 }
 
+/** The name of `fit/1` of a name in camel case: `nelderMead` is `nelder_mead`. */
+function snakeCase(name) {
+  return name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+
+/** The name in camel case of a name of `fit/1`: `nelder_mead` is `nelderMead`. */
+function camelCase(name) {
+  return name.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+}
+
+/**
+ * The `algorithm` of `sbmlsim_fit::Settings` of the option `algorithm` of `fit`: the name of an
+ * optimizer of `FIT_METHODS` in camel case, or a block of that name with its options in camel
+ * case (`{ cmaEs: { seed: 7, population: 12 } }`).
+ */
+function fitAlgorithm(algorithm) {
+  const names = Object.keys(FIT_METHODS).map(camelCase);
+  const known = `algorithm is one of ${names.join(", ")}, or a block of one of them with its options`;
+  let name = algorithm;
+  let options = {};
+  if (typeof algorithm !== "string") {
+    const keys = algorithm !== null && typeof algorithm === "object" ? Object.keys(algorithm) : [];
+    if (keys.length !== 1) throw new TypeError(known);
+    [name] = keys;
+    options = algorithm[name] ?? {};
+    if (typeof options !== "object" || Array.isArray(options)) {
+      throw new TypeError(`the options of the algorithm ${name} are an object`);
+    }
+  }
+  const method = FIT_METHODS[snakeCase(name)];
+  if (method === undefined || camelCase(snakeCase(name)) !== name) throw new TypeError(known);
+  const block = {};
+  for (const [key, value] of Object.entries(options)) {
+    const field = snakeCase(key);
+    if (!method.options.includes(field) || camelCase(field) !== key) {
+      const own = method.options.map(camelCase);
+      throw new TypeError(
+        `the algorithm ${name} has no option ${key}; its options are ${own.length > 0 ? own.join(", ") : "none"}`,
+      );
+    }
+    block[field] = value;
+  }
+  // a block without options is the name, as the batch writes it
+  return Object.keys(block).length > 0 ? { [snakeCase(name)]: block } : snakeCase(name);
+}
+
 /** The kinds of the tables of a problem of PEtab v2, as `problem.tables` names them. */
 const TABLE_KINDS = ["conditions", "experiments", "observables", "measurements", "parameters", "mappings"];
 
@@ -792,18 +848,21 @@ function tablesOf(tables) {
 }
 
 /** The settings of `sbmlsim_fit::Settings` from the options of `fit`. */
-function fitSettings({ algorithm, maxIterations, gradientTolerance, stepTolerance, costTolerance, ...rest }) {
+function fitSettings({
+  algorithm,
+  maxIterations,
+  maxEvaluations,
+  gradientTolerance,
+  stepTolerance,
+  costTolerance,
+  ...rest
+}) {
   const unknown = Object.keys(rest);
   if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
   const settings = {};
-  if (algorithm === "trustRegion") settings.algorithm = "trust_region";
-  else if (algorithm === "levenbergMarquardt") settings.algorithm = "levenberg_marquardt";
-  else if (algorithm?.differentialEvolution !== undefined) {
-    settings.algorithm = { differential_evolution: algorithm.differentialEvolution };
-  } else if (algorithm !== undefined) {
-    throw new TypeError("algorithm is trustRegion, levenbergMarquardt or { differentialEvolution }");
-  }
+  if (algorithm !== undefined) settings.algorithm = fitAlgorithm(algorithm);
   if (maxIterations !== undefined) settings.max_iterations = maxIterations;
+  if (maxEvaluations !== undefined) settings.max_evaluations = maxEvaluations;
   if (gradientTolerance !== undefined) settings.gradient_tolerance = gradientTolerance;
   if (stepTolerance !== undefined) settings.step_tolerance = stepTolerance;
   if (costTolerance !== undefined) settings.cost_tolerance = costTolerance;
