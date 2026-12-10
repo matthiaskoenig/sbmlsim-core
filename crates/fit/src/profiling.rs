@@ -319,6 +319,36 @@ pub struct Scans {
 }
 
 impl Scans {
+    /// Checks the optimizer of the fits of the points before a scan walks: a point it refuses
+    /// would be a failed point, and a profile of failed points says nothing. The fits of the
+    /// points minimize the least squares the profile reports, so a robust `loss` is refused
+    /// too, and so is the Levenberg-Marquardt, which fits a [`crate::Problem`] only.
+    ///
+    /// # Errors
+    ///
+    /// What the optimizer refuses for the bounds of the scans.
+    pub fn check(&self) -> Result<(), FitError> {
+        if self.optimizer.loss != crate::Loss::Linear {
+            return Err(FitError::Optimizer(
+                "has a robust loss, and the fits of a profile minimize the least squares it \
+                 reports"
+                    .to_string(),
+            ));
+        }
+        if !self.settings.reoptimize || self.lower.len() < 2 {
+            return Ok(());
+        }
+        let start: Vec<f64> = self
+            .lower
+            .iter()
+            .zip(&self.upper)
+            .map(|(l, u)| if l.is_finite() { *l } else { u.min(0.0) })
+            .collect();
+        let names: Vec<String> = (0..start.len()).map(|k| format!("x{k}")).collect();
+        crate::optimize::Driver::new(&self.optimizer, &start, &self.lower, &self.upper, &names, 0)
+            .map(|_| ())
+    }
+
     /// The cost of a point, sbmlsim's `cost_least_square`: infinite where an integration of the
     /// point failed, a point which did not converge.
     ///

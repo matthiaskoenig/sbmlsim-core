@@ -501,8 +501,9 @@ impl PetabProblemPy {
     /// of the data in the space the fit searches the parameters, with the `covariance`, the
     /// `standard_errors`, the `correlation` and the confidence `intervals` of the `level`.
     /// `jacobian` is `"auto"` (the forward sensitivities where every experiment carries them,
-    /// else the central differences), `"sensitivities"` or `"central_differences"` of the
-    /// relative `step` (the cube root of the relative tolerance without). The dict is the input
+    /// else the central differences; with a `step` always the central differences),
+    /// `"sensitivities"` or `"central_differences"` of the relative `step` (the cube root of
+    /// the relative tolerance without, finite and positive). The dict is the input
     /// of `fitplots.correlation` as it is.
     #[pyo3(signature = (x=None, *, level=0.95, jacobian="auto", step=None, rank_tolerance=None, threads=None))]
     #[allow(clippy::too_many_arguments)]

@@ -14,7 +14,7 @@ use sbmlsim_fit::{Settings, Simulation};
 use sbmlsim_host::{LoadedModel, ModuleCache, NativeCRuntime};
 use sbmlsim_petab::analyses::{
     AnalysisAnswer, AnalysisAsk, AnalysisAsking, AnalysisRequest, FisherRequest, JacobianOf,
-    Method, ProfileRequest, SensitivityRequest,
+    Method, ProfileRequest, SensitivityDesign, SensitivityRequest,
 };
 use sbmlsim_petab::{Executor, InMemory, Options, PetabProblem, Plan};
 
@@ -647,4 +647,152 @@ fn the_analyses_are_the_inputs_of_the_plots_of_a_fit() {
             "curves": curves,
         }),
     );
+}
+
+#[test]
+fn the_design_of_a_global_sensitivity_keeps_to_the_bounds_of_a_log_scale() {
+    // bounds whose logarithms do not round trip: 10^log10(30) is 29.999999999999996
+    let plan = plan_of(&[
+        ("problem.yaml", YAML.to_string()),
+        ("model.xml", MODEL.to_string()),
+        ("observables.tsv", OBSERVABLES.to_string()),
+        ("measurements.tsv", measurements()),
+        (
+            "parameters.tsv",
+            "parameterId\tlowerBound\tupperBound\tnominalValue\testimate
+k1\t0.2\t5\t0.8\ttrue
+k2\t30\t100\t50\ttrue
+k3\t0.01\t10\t1\ttrue
+"
+            .to_string(),
+        ),
+    ]);
+    let executor = Executor::new(plan).unwrap();
+    let request = SensitivityRequest {
+        method: Method::Morris,
+        samples: Some(20),
+        ..SensitivityRequest::default()
+    };
+    let design = SensitivityDesign::new(
+        executor.plan(),
+        &executor
+            .plan()
+            .definition(&executor.plan().nominal())
+            .unwrap(),
+        &request,
+    )
+    .unwrap();
+    for point in &design.points {
+        assert!((0.2..=5.0).contains(&point[0]), "{point:?}");
+        assert!((30.0..=100.0).contains(&point[1]), "{point:?}");
+    }
+    let answer = executor.global_sensitivity(&request).unwrap();
+    assert_eq!(answer.failed, 0);
+    let mu_star = answer.outputs[0].mu_star.as_ref().unwrap();
+    assert!(mu_star.iter().all(|v| v.is_finite()), "{mu_star:?}");
+}
+
+#[test]
+fn a_profile_refuses_an_optimizer_which_cannot_fit_its_points() {
+    let (executor, x) = fitted();
+    for optimizer in [
+        Settings {
+            algorithm: sbmlsim_fit::Algorithm::LevenbergMarquardt,
+            ..Settings::default()
+        },
+        Settings {
+            loss: sbmlsim_fit::Loss::SoftL1,
+            ..Settings::default()
+        },
+    ] {
+        let request = ProfileRequest {
+            parameters: vec!["k1".into()],
+            optimizer: optimizer.clone(),
+            ..ProfileRequest::default()
+        };
+        assert!(
+            executor.profile_likelihood(&x, &request, 2).is_err(),
+            "{optimizer:?}"
+        );
+        assert!(
+            AnalysisAsking::new(
+                executor.plan(),
+                &x,
+                &AnalysisRequest::Profile(Box::new(request))
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn an_observable_of_a_failed_point_has_no_aggregated_sobol_index() {
+    let plan = conversion();
+    let definition = plan.definition(&plan.nominal()).unwrap();
+    let request = SensitivityRequest {
+        samples: Some(16),
+        observables: vec!["obs_a".into()],
+        ..SensitivityRequest::default()
+    };
+    let design = SensitivityDesign::new(&plan, &definition, &request).unwrap();
+    let objectives: Vec<f64> = design.points.iter().map(|p| p[0] + p[1]).collect();
+    let mut simulated: Vec<Vec<f64>> = design
+        .points
+        .iter()
+        .map(|p| {
+            design
+                .measurements
+                .iter()
+                .map(|&m| p[0] * (m + 1) as f64)
+                .collect()
+        })
+        .collect();
+    simulated[3][2] = f64::NAN;
+    let answer = design.indices(&objectives, &simulated).unwrap();
+    let obs_a = &answer.outputs[1];
+    assert!(
+        obs_a.s1.as_ref().unwrap().iter().all(|v| v.is_nan()),
+        "{:?}",
+        obs_a.s1
+    );
+    assert!(obs_a.st.as_ref().unwrap().iter().all(|v| v.is_nan()));
+}
+
+#[test]
+fn a_prediction_of_a_steady_state_measurement_has_finite_times() {
+    let plan = plan_of(&[
+        ("problem.yaml", YAML.to_string()),
+        ("model.xml", MODEL.to_string()),
+        ("observables.tsv", OBSERVABLES.to_string()),
+        ("measurements.tsv", measurements() + "obs_a\tinf\t0.375\n"),
+        ("parameters.tsv", PARAMETERS.to_string()),
+    ]);
+    let executor = Executor::new(plan).unwrap();
+    let curves = executor.predict(&[0.5, 0.3, 1.0], 50).unwrap();
+    for curve in &curves {
+        assert!(curve.time.iter().all(|t| t.is_finite()), "{:?}", curve.time);
+        assert_eq!(curve.time.len(), curve.values.len());
+    }
+}
+
+#[test]
+fn a_step_which_is_not_positive_and_a_repeated_observable_are_refused() {
+    let (executor, x) = fitted();
+    for step in [0.0, -1e-3, f64::NAN, f64::INFINITY] {
+        let request = FisherRequest {
+            jacobian: JacobianOf::CentralDifferences,
+            step: Some(step),
+            ..FisherRequest::default()
+        };
+        assert!(
+            executor.fisher_information(&x, &request, 2).is_err(),
+            "{step}"
+        );
+    }
+    let request = SensitivityRequest {
+        samples: Some(16),
+        observables: vec!["obs_a".into(), "obs_a".into()],
+        ..SensitivityRequest::default()
+    };
+    assert!(executor.global_sensitivity(&request).is_err());
 }

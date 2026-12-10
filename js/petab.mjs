@@ -36,7 +36,7 @@
 // grid of times (`petab_predict_requests`, `petab_predict`). Their answers are the inputs of
 // `profiles`, `correlation`, `sensitivity` and `observables` of `createFitPlots` as they are.
 
-import { camel, encodeResults, parseJson, seedDigits, stringifyJson, withSeed } from "./calls.mjs";
+import { bytesOf, camel, encodeResults, parseJson, seedDigits, stringifyJson, withSeed } from "./calls.mjs";
 import { withBuffers } from "./compile.mjs";
 import { EngineError } from "./loader.mjs";
 
@@ -524,8 +524,8 @@ class PetabProblem {
    * one, usually the `x` of `fit`), the walk of `sbmlsim-petab` in `compiler.wasm` whose fits
    * the engine of the problem simulates: every point of a profile fits the other parameters
    * again, and a scan ends at the threshold of the confidence level, at a bound or after
-   * `maxPoints`. The two scans of every parameter walk next to each other, their simulations
-   * on the workers of a pool at once. The answer is the input of `profiles` of
+   * `maxPoints`. The scans of all parameters walk next to each other, the simulations of their
+   * next points on the workers of a pool at once. The answer is the input of `profiles` of
    * `createFitPlots` as it is.
    *
    * @param {ArrayLike<number>} [x] the point, the values of the estimated parameters
@@ -533,7 +533,8 @@ class PetabProblem {
    * @param {string[]} [options.parameters] the ids to profile, every estimated parameter without
    * @param {number} [options.alpha] the confidence level (0.95)
    * @param {number} [options.degreesOfFreedom] of the chi-squared threshold (1)
-   * @param {number} [options.initialStep] the first step, in standard errors (0.1)
+   * @param {number} [options.initialStep] the first step in the search space of a parameter
+   *   without a standard error (0.1); else the first step is from its standard error
    * @param {number} [options.minStep] the smallest step (0.01)
    * @param {number} [options.maxStep] the largest step (1)
    * @param {number} [options.stepFactor] how the step grows and shrinks (2)
@@ -745,7 +746,7 @@ class PetabProblem {
       await yieldToHost();
     }
     this.checkOpen();
-    const bytes = new Uint8Array(values.buffer);
+    const bytes = bytesOf([values]);
     return analysisValue(this.api.json("petab_sensitivity_indices", [this.handle], [request, bytes]));
   }
 

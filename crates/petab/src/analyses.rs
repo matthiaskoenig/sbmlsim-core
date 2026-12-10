@@ -235,6 +235,30 @@ pub struct FisherRequest {
     pub rank_tolerance: f64,
 }
 
+impl FisherRequest {
+    /// Checks the level and the step.
+    ///
+    /// # Errors
+    ///
+    /// A level outside of (0, 1) and a step which is not finite and positive.
+    pub fn check(&self) -> Result<(), PetabError> {
+        if !(self.level > 0.0 && self.level < 1.0) {
+            return Err(PetabError::Invalid(format!(
+                "the confidence level is in (0, 1), not {}",
+                self.level
+            )));
+        }
+        if let Some(step) = self.step
+            && !(step.is_finite() && step > 0.0)
+        {
+            return Err(PetabError::Invalid(format!(
+                "the step of the central differences is finite and positive, not {step}"
+            )));
+        }
+        Ok(())
+    }
+}
+
 impl Default for FisherRequest {
     fn default() -> FisherRequest {
         FisherRequest {
@@ -304,13 +328,7 @@ pub fn fisher_information<S: Source>(
     request: &FisherRequest,
     source: &mut S,
 ) -> Result<FisherAnswer, Miss> {
-    if !(request.level > 0.0 && request.level < 1.0) {
-        return Err(PetabError::Invalid(format!(
-            "the confidence level is in (0, 1), not {}",
-            request.level
-        ))
-        .into());
-    }
+    request.check()?;
     let space = Space::of(definition);
     space.check(x)?;
     let k = x.len();
@@ -574,6 +592,9 @@ impl Profiling {
             upper,
             optimizer: plan.fit_settings(&request.optimizer),
         };
+        scans
+            .check()
+            .map_err(|error| PetabError::Invalid(error.to_string()))?;
         Ok(Profiling {
             space,
             scans,
@@ -674,8 +695,8 @@ impl Profiling {
         points
     }
 
-    /// Walks the scans one after the other as far as the source answers; `true` once every
-    /// scan has ended. Every point walked is reported to `on_point`.
+    /// Walks every scan as far as the source answers, so the points all of them wait for are
+    /// asked at once; `true` once every scan has ended. Every point walked is reported to `on_point`.
     ///
     /// # Errors
     ///
@@ -687,18 +708,31 @@ impl Profiling {
         on_point: &mut dyn FnMut(ProfilePoint),
     ) -> Result<bool, Miss> {
         self.prepare(source)?;
+        // every scan walks until it waits for its residuals, so a host simulates the points of
+        // all of them at once
+        let mut pending = false;
         for at in 0..self.walks.len() {
             loop {
                 let walked = self.walks[at].advance(&self.scans, source);
                 for point in self.new_points() {
                     on_point(point);
                 }
-                if !walked? {
-                    break;
+                match walked {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(Miss::Pending) => {
+                        pending = true;
+                        break;
+                    }
+                    Err(error) => return Err(error),
                 }
             }
         }
-        Ok(true)
+        if pending {
+            Err(Miss::Pending)
+        } else {
+            Ok(true)
+        }
     }
 
     /// The profiles of the scans walked so far, with their intervals and classes.
@@ -963,7 +997,12 @@ impl SensitivityDesign {
             ));
         }
         let mut measurements = Vec::new();
-        for observable in &request.observables {
+        for (k, observable) in request.observables.iter().enumerate() {
+            if request.observables[..k].contains(observable) {
+                return Err(PetabError::Invalid(format!(
+                    "the observable '{observable}' is given twice"
+                )));
+            }
             let rows: Vec<usize> = plan
                 .measurements
                 .iter()
@@ -1003,7 +1042,15 @@ impl SensitivityDesign {
                     .enumerate()
                     .map(|(k, u)| lower[k] + u * (upper[k] - lower[k]))
                     .collect();
-                space.to_model(&x)
+                // the logarithm of a bound does not always come back as the bound
+                // (`10^log10(30)` is `29.999999999999996`), and a value outside of the bounds
+                // has a log prior of `-inf`
+                space
+                    .to_model(&x)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, value)| value.max(space.lower[k]).min(space.upper[k]))
+                    .collect()
             })
             .collect();
         Ok(SensitivityDesign {
@@ -1115,6 +1162,14 @@ impl SensitivityDesign {
         let request = &self.request;
         let d = self.space.ids.len();
         let sensitivity = |e: sbmlsim_sensitivity::SensitivityError| PetabError::Invalid(e.0);
+        let unknown: Vec<bool> = (0..columns)
+            .map(|c| {
+                y.iter()
+                    .skip(c)
+                    .step_by(columns.max(1))
+                    .any(|v| !v.is_finite())
+            })
+            .collect();
         let y = MatrixRef::new(y, self.points.len(), columns).map_err(sensitivity)?;
         let bootstrap = Bootstrap {
             conf_level: request.conf_level,
@@ -1123,7 +1178,9 @@ impl SensitivityDesign {
                 seed: request.seed,
             },
         };
-        Ok(match request.method {
+        // an element of a point which failed has no index: the estimators would read its
+        // `NaN` as an element of no variance, of zero indices
+        let mut estimated = match request.method {
             Method::Sobol => {
                 let indices = sbmlsim_sensitivity::sobol_indices(y, d, false, &bootstrap, 1)
                     .map_err(sensitivity)?;
@@ -1137,7 +1194,25 @@ impl SensitivityDesign {
                         .map_err(sensitivity)?;
                 Estimated::Morris(effects)
             }
-        })
+        };
+        if unknown.contains(&true) {
+            let matrices = match &mut estimated {
+                Estimated::Sobol(i) => [&mut i.s1, &mut i.st, &mut i.s1_conf, &mut i.st_conf],
+                Estimated::Morris(e) => {
+                    [&mut e.mu, &mut e.mu_star, &mut e.sigma, &mut e.mu_star_conf]
+                }
+            };
+            for matrix in matrices {
+                for r in 0..matrix.rows {
+                    for (c, unknown) in unknown.iter().enumerate() {
+                        if *unknown {
+                            matrix.data[r * matrix.columns + c] = f64::NAN;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(estimated)
     }
 }
 
@@ -1160,7 +1235,9 @@ fn aggregate(matrix: &sbmlsim_sensitivity::Matrix, weights: Option<&[f64]>) -> V
             match weights {
                 Some(weights) => {
                     let total: f64 = weights.iter().sum();
-                    if total > 0.0 {
+                    if total.is_nan() {
+                        f64::NAN
+                    } else if total > 0.0 {
                         row.iter().zip(weights).map(|(v, w)| v * w).sum::<f64>() / total
                     } else {
                         0.0
@@ -1291,6 +1368,8 @@ impl Plan {
                     request.end = end;
                 }
                 request.output = Output::Times(times);
+                // a measurement at the time `inf` is no time of a curve
+                request.steady_state_after = None;
                 request
             })
             .collect()
@@ -1641,6 +1720,7 @@ impl AnalysisAsking {
                             .to_string(),
                     ));
                 }
+                request.check()?;
                 Space::of(&definition).check(x)?;
                 Asked::Fisher(request.clone())
             }
@@ -1675,7 +1755,7 @@ impl AnalysisAsking {
     pub fn ask(&mut self) -> Result<AnalysisAsk, PetabError> {
         let mut points = Vec::new();
         if let Some(ask) = self.told.telling.ask() {
-            return Ok(self.asking(ask, points));
+            return self.asking(ask, points);
         }
         let done = match &mut self.kind {
             Asked::Profile(profiling) => profiling
@@ -1697,15 +1777,17 @@ impl AnalysisAsking {
                 let ask = self.told.telling.ask().ok_or_else(|| {
                     PetabError::Engine("the analysis missed an evaluation it did not ask".into())
                 })?;
-                Ok(self.asking(ask, points))
+                self.asking(ask, points)
             }
         }
     }
 
-    fn asking(&self, ask: Ask, points: Vec<ProfilePoint>) -> AnalysisAsk {
+    fn asking(&self, ask: Ask, points: Vec<ProfilePoint>) -> Result<AnalysisAsk, PetabError> {
         match ask {
-            Ask::Simulate(simulations) => AnalysisAsk::Simulate(simulations, points),
-            _ => unreachable!("the residuals of a PEtab problem ask for simulations only"),
+            Ask::Simulate(simulations) => Ok(AnalysisAsk::Simulate(simulations, points)),
+            _ => Err(PetabError::Engine(
+                "the residuals of a PEtab problem ask for simulations only".to_string(),
+            )),
         }
     }
 
