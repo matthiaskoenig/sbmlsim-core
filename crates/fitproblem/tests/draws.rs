@@ -2,6 +2,10 @@
 //! simulation of its own and draws from the child seed of the index of its point among the
 //! points of every group, the same in the request of the cost and of the evaluation, and every
 //! evaluation of a condition at other values of the parameters keeps its seed.
+//!
+//! The cases are read from the file system, which a test in wasm32-wasip1 has not.
+
+#![cfg(not(target_arch = "wasm32"))]
 
 mod support;
 
