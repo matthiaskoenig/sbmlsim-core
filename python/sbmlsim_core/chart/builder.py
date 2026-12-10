@@ -3200,10 +3200,14 @@ class Chart:
     def to_json(self) -> str:
         """Get the spec as the JSON text the renderer reads.
 
+        The JSON is compact, without a space between its tokens, and every
+        number is the shortest text which reads back as the same double, so
+        `json.loads` gives the spec exactly.
+
         Returns:
             The JSON, in which a gap is `null` and never `NaN`.
         """
-        return json.dumps(self.spec(), allow_nan=False)
+        return json.dumps(self.spec(), allow_nan=False, separators=(",", ":"))
 
     def svg(self) -> str:
         """Draw the chart as SVG.
@@ -3246,7 +3250,8 @@ class Chart:
     ) -> Path:
         """Save the chart as SVG, PNG or JSON by the suffix of the path.
 
-        The file is written atomically.
+        The file is written atomically. The JSON is the compact text of
+        `to_json`.
 
         Args:
             path: the file, its suffix `.svg`, `.png` or `.json`.
@@ -3266,7 +3271,7 @@ class Chart:
         elif suffix == ".png":
             write_bytes_atomic(path, self.png(dpi, threads))
         elif suffix == ".json":
-            write_text_atomic(path, json.dumps(self.spec(), allow_nan=False, indent=2))
+            write_text_atomic(path, self.to_json())
         else:
             raise ValueError(
                 f"A chart is saved as {', '.join(SAVE_SUFFIXES)}, not as "
