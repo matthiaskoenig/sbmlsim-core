@@ -164,6 +164,35 @@ pub struct Built {
     /// residuals a host evaluates itself, as sbmlsim does in python. It is never a gap: the gaps
     /// of a problem are the ones of its training data, and the cost does not depend on it.
     pub evaluation: Result<Planned, FitProblemError>,
+    /// The draws of distrib of the models of the document, the ids of the draws of every model
+    /// which draws by the id of the model ([`sbmlsim_abi::ModelDescription::draws`]): what
+    /// needs a seed of the draws ([`Options::seed`]).
+    pub draws: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl Built {
+    /// Refuses the requests of a document whose models draw without a seed of the draws, which
+    /// a host names `option` (`draw_seed` of the document problem of Rust and python), so a fit
+    /// or an analysis of such a document is refused before it simulates and not by its first
+    /// condition.
+    ///
+    /// # Errors
+    ///
+    /// A [`crate::ErrorKind::Model`] which names the draws and `option`.
+    pub fn check_draw_seed(&self, seed: Option<u64>, option: &str) -> Result<(), FitProblemError> {
+        if seed.is_some() || self.draws.is_empty() {
+            return Ok(());
+        }
+        let draws: Vec<String> = self
+            .draws
+            .iter()
+            .map(|(model, ids)| format!("model '{model}' draws {}", ids.join(", ")))
+            .collect();
+        Err(FitProblemError::model(format!(
+            "The {} of distrib in its initial assignments: give {option}, the seed of the draws.",
+            draws.join(" and the ")
+        )))
+    }
 }
 
 /// What a request is built of: the mappings which are its curves.
@@ -355,10 +384,18 @@ pub fn build_with(
         cost.request.optimizer = run.optimizer;
         cost.request.starts = run.starts;
     }
+    let draws = document
+        .models
+        .iter()
+        .filter_map(|id| models.iter().find(|m| m.id == *id))
+        .filter(|m| !m.description.draws.is_empty())
+        .map(|m| (m.id.clone(), m.description.draws.clone()))
+        .collect();
     Ok(Built {
         cost,
         evaluation: planned(&resolved, Of::Evaluation, options.seed)
             .map_err(|err| evaluation_error(&document.id, err)),
+        draws,
     })
 }
 

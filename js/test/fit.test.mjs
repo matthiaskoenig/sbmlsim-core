@@ -187,3 +187,37 @@ test("a fit of a document analyses its best run, and what the analyses refuse is
   }
   assert.equal(simulations(), before);
 });
+
+/** The models of `toy_decay` whose initial concentration of `A` is drawn from `uniform(0.9, 1.1)`. */
+function drawingToy(fixture) {
+  const draw =
+    '<listOfInitialAssignments><initialAssignment symbol="A"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply>' +
+    '<csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/uniform">uniform</csymbol>' +
+    "<cn>0.9</cn><cn>1.1</cn></apply></math></initialAssignment></listOfInitialAssignments><listOfReactions>";
+  return Object.fromEntries(
+    Object.entries(models(fixture)).map(([id, sbml]) => [id, sbml.replace("<listOfReactions>", draw)]),
+  );
+}
+
+test("a fit and the analyses of draws draw from drawSeed, the starts from seed", async () => {
+  const fixture = record("toy_decay");
+  const document = fixture.problem.problem;
+  const given = drawingToy(fixture);
+  const options = { compiler: await compiler() };
+  const { simulate } = await host(fixture, given, options);
+  const fitted = async (seed, drawSeed) =>
+    (await fit(document, given, { ...options, simulate, seed, drawSeed, size: 1 })).runs[0].values[0];
+  const seven = await fitted(1, 7);
+  assert.equal(await fitted(1, 7), seven);
+  // another seed of the starts finds the optimum of the same draws, another seed of the draws
+  // another one
+  assert.ok(Math.abs((await fitted(2, 7)) - seven) <= 1e-4 * seven);
+  assert.ok(Math.abs((await fitted(1, 8n)) - seven) > 1e-2 * seven);
+  const named = (error) => error instanceof FitProblemError && /A__0.*drawSeed/.test(error.message);
+  await assert.rejects(fit(document, given, { ...options, simulate, seed: 1, size: 1 }), named);
+  const at = (drawSeed) => metrics(document, given, { k: 0.2 }, { ...options, simulate, drawSeed });
+  const metricsSeven = await at(7);
+  assert.deepEqual(await at(7), metricsSeven);
+  assert.notDeepEqual(await at(8), metricsSeven);
+  await assert.rejects(at(undefined), named);
+});

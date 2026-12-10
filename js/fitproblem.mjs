@@ -89,7 +89,9 @@ function callHandleOf(compiler, name, head, inputs) {
  *   names, with the defaults of sbmlsim; the loss function of the settings is carried by the
  *   request as `loss`, which the fit applies to the residuals of its curves; `seed` the seed of
  *   the draws of distrib of the models, every condition drawing from the child seed of its index
- * @returns {{cost: object, evaluation: object|null, evaluation_error: object|null}} see the module
+ * @returns {{cost: object, evaluation: object|null, evaluation_error: object|null, draws:
+ *   Record<string, string[]>}} see the module; `draws` the ids of the draws of distrib of every
+ *   model which draws by its id
  * @throws {FitProblemError} for a document which cannot be planned, or a fit it does not run
  */
 export function build(document, models, { compiler, fit, seed } = {}) {

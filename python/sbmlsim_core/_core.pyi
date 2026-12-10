@@ -133,6 +133,7 @@ def fitproblem_analyses(
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
 ) -> str:
     """The analyses of the JSON text of a document at a parameter set, on the batch of the engine.
 
@@ -150,12 +151,13 @@ def fitproblem_build(
     ],
     fit: str | None = None,
     seed: int | None = None,
-) -> dict[str, dict[str, Any]]:
+) -> dict[str, Any]:
     """The requests `fit/1` of the cost and of the evaluation of the JSON text of a document.
 
     A number of a request which is not finite is the text JSON writes it as. `fit`, the JSON
     text of the options of a fit of the document, gives the request of the cost its optimizer
-    and its starts.
+    and its starts; `seed` is the seed of the draws of distrib of the models, whose ids by the
+    model are `draws`.
     """
 
 def fitproblem_check_options(options: str) -> None:
@@ -177,8 +179,13 @@ def fitproblem_document_problem(
     threads: int | None = None,
     observe: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
     derive: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    draw_seed: int | None = None,
 ) -> DocumentProblem:
-    """The problem of the JSON text of a document on the batch of the engine (since 0.48.0)."""
+    """The problem of the JSON text of a document on the batch of the engine (since 0.48.0).
+
+    `draw_seed` is the seed of the draws of distrib of the models, which a document of models
+    with draws needs.
+    """
 
 class DocumentProblem:
     """The problem of a document on the batch of the engine, built once (since 0.48.0)."""
