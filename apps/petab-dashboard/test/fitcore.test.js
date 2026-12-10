@@ -187,6 +187,7 @@ describe.skipIf(runtime === null)("the fit of the dashboard", () => {
       expect(curve).toMatchObject({ observable: expect.any(String) });
       expect(curve.time.length).toBeGreaterThanOrEqual(200);
       expect(curve.values.length).toBe(curve.time.length);
+      expect(Array.isArray(curve.time) && Array.isArray(curve.values)).toBe(true);
       session.problem.predict = async () => {
         throw new Error("the prediction broke");
       };

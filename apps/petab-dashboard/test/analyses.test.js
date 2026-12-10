@@ -90,12 +90,12 @@ describe("the progress of a profile", () => {
     expect(progress.points).toHaveLength(4);
   });
 
-  it("counts a scan which ended early as done", () => {
+  it("counts the scans ended, which every point of a batch reports alike", () => {
     const progress = createProfileProgress({ parameters: ["k1", "k2"], maxPoints: 10 });
-    takeProfilePoints(progress, [point("k1", false, 0.9, 10, 0), point("k1", false, 0.5, 13, 1)]);
-    // the scan down of k1 ended at its second point: one of four scans
+    // a batch in which the scan down of k1 ended: its points all carry one scan done
+    takeProfilePoints(progress, [point("k1", false, 0.5, 13, 1), point("k1", true, 1.1, 10, 1), point("k2", false, 1.9, 10, 1)]);
     expect(profileFraction(progress)).toBeCloseTo(1 / 4, 12);
-    takeProfilePoints(progress, [point("k1", true, 1.5, 13, 2), point("k2", false, 1.5, 13, 3), point("k2", true, 2.5, 13, 4)]);
+    takeProfilePoints(progress, [point("k1", true, 1.5, 13, 4), point("k2", false, 1.5, 13, 4), point("k2", true, 2.5, 13, 4)]);
     expect(profileFraction(progress)).toBe(1);
   });
 

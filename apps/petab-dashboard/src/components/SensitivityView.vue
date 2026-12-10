@@ -37,6 +37,15 @@ const evaluations = computed(() => {
   return samples * (d.value + (method.value.value === "sobol" ? 2 : 1));
 });
 
+// the samples of one method are no samples of the other: base samples of Sobol, trajectories of Morris
+watch(
+  () => settings.value.method,
+  () => {
+    settings.value.samples = "";
+    clearError("samples");
+  },
+);
+
 const allObservables = computed(() => observables.value.length > 0 && settings.value.observables.length === observables.value.length);
 function chooseAll(all) {
   settings.value.observables = all ? [...observables.value] : [];
@@ -135,13 +144,14 @@ const morris = computed(() => {
             <span class="field-hint">Observables, over all their measurements: {{ settings.observables.length }} of {{ observables.length }}</span>
             <button class="button quiet small" type="button" @click="chooseAll(!allObservables)">{{ allObservables ? "None" : "All" }}</button>
           </div>
-          <div v-if="observables.length > 0" class="choices" :class="{ invalid: state.analysisErrors.outputs }">
+          <div v-if="observables.length > 0" class="choices" :class="{ invalid: state.analysisErrors.outputs }" role="group" aria-label="Observables"
+            :aria-invalid="state.analysisErrors.outputs ? 'true' : undefined" :aria-describedby="state.analysisErrors.outputs ? 'outputs-error' : undefined">
             <label v-for="id in observables" :key="id" class="check" :title="id">
               <input v-model="settings.observables" type="checkbox" :value="id" name="observables" @change="clearError('outputs')" />
               <span class="mono">{{ id }}</span>
             </label>
           </div>
-          <span v-if="state.analysisErrors.outputs" class="field-error">Choose {{ state.analysisErrors.outputs }}.</span>
+          <span v-if="state.analysisErrors.outputs" id="outputs-error" class="field-error">Choose {{ state.analysisErrors.outputs }}.</span>
         </fieldset>
       </div>
       <div class="actions">

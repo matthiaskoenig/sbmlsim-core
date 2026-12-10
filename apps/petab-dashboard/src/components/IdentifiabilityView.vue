@@ -211,9 +211,12 @@ const levelLabel = (level) => LEVELS.find(({ value }) => value === level)?.label
             <h3>Standard errors</h3>
             <span v-if="fisherFacts" class="card-note">intervals at {{ levelLabel(fisherFacts.level) }}, normal</span>
           </div>
-          <div v-if="!fisher || fisher.status === 'running'" class="empty">
+          <div v-if="!fisher || fisher.status === 'running'" class="empty" role="status" aria-live="polite">
             <span class="spinner"></span>
             <span>{{ fisher ? "Computing the Fisher information from the central differences" : "Waiting for the engine" }}</span>
+            <button v-if="fisher" class="button small" type="button" :disabled="fisher.cancelling" @click="store.cancel()">
+              <span v-if="fisher.cancelling" class="spinner"></span><Icon v-else name="stop" />{{ fisher.cancelling ? "Stopping" : "Cancel" }}
+            </button>
           </div>
           <div v-else-if="fisher.status !== 'done'" class="card-body">
             <div class="alert">
@@ -283,14 +286,16 @@ const levelLabel = (level) => LEVELS.find(({ value }) => value === level)?.label
                 <span class="field-hint">{{ settings.profileParameters.length }} of {{ summary.parameters.length }}</span>
                 <button class="button quiet small" type="button" @click="chooseAll(!allChosen)">{{ allChosen ? "None" : "All" }}</button>
               </div>
-              <div class="choices" :class="{ invalid: state.analysisErrors.profileParameters }">
+              <div class="choices" :class="{ invalid: state.analysisErrors.profileParameters }" role="group" aria-label="Parameters to profile"
+                :aria-invalid="state.analysisErrors.profileParameters ? 'true' : undefined"
+                :aria-describedby="state.analysisErrors.profileParameters ? 'profileParameters-error' : undefined">
                 <label v-for="parameter in summary.parameters" :key="parameter.id" class="check" :title="parameter.id">
                   <input v-model="settings.profileParameters" type="checkbox" :value="parameter.id" name="profileParameters"
                     @change="clearError('profileParameters')" />
                   <span class="mono">{{ parameter.id }}</span>
                 </label>
               </div>
-              <span v-if="state.analysisErrors.profileParameters" class="field-error">Choose {{ state.analysisErrors.profileParameters }}.</span>
+              <span v-if="state.analysisErrors.profileParameters" id="profileParameters-error" class="field-error">Choose {{ state.analysisErrors.profileParameters }}.</span>
             </fieldset>
             <fieldset :disabled="profiling">
               <legend>Walk</legend>

@@ -118,6 +118,52 @@ describe("the analyses of the store", () => {
     expect(store.state.analysisSettings.maxPoints).toBe("");
   });
 
+  it("keep the settings of the analyses when a fit opens the problem again, and drop the analyses of other tolerances", async () => {
+    const { store, engine } = await opened();
+    Object.assign(store.state.analysisSettings, { profileParameters: ["k2"], method: "morris" });
+    await store.sensitivity();
+    store.state.settings.starts = "1";
+    store.state.settings.workers = "2";
+    await store.fit();
+    expect(engine.opened).toHaveLength(2);
+    // other workers simulate alike: the sensitivity stays
+    expect(store.state.analyses.sensitivity.status).toBe("done");
+    store.state.settings.relativeTolerance = "1e-10";
+    await store.fit();
+    expect(engine.opened).toHaveLength(3);
+    expect(store.state.analyses.sensitivity).toBeNull();
+    expect(store.state.analysisSettings).toMatchObject({ profileParameters: ["k2"], method: "morris" });
+    expect(store.point.value).toMatchObject({ source: "fit" });
+  });
+
+  it("open a problem the engine lost again before an analysis, as it was, keeping the fit", async () => {
+    const engine = fakeEngine();
+    const fisher = engine.fisher;
+    engine.fisher = async () => {
+      engine.fisher = fisher;
+      throw new EngineError("Error", "The worker of the fit stopped", { lost: true });
+    };
+    const { store } = await opened(engine);
+    store.state.settings.starts = "1";
+    await store.fit();
+    store.state.settings.relativeTolerance = "1e-10";
+    expect(await store.fisher()).toBe(false);
+    expect(store.state.problem.openedWith).toBeNull();
+    expect(await store.fisher()).toBe(true);
+    expect(engine.opened).toHaveLength(2);
+    // with the tolerances it had, not the ones of the form
+    expect(engine.opened[1].options).toEqual(engine.opened[0].options);
+    expect(store.point.value).toMatchObject({ source: "fit", x: [3, 4] });
+    expect(store.state.busy).toBeNull();
+  });
+
+  it("start no analysis without a problem", async () => {
+    const store = createStore({ engine: fakeEngine() });
+    expect(await store.profile()).toBe(false);
+    expect(await store.sensitivity()).toBe(false);
+    expect(await store.fisher()).toBe(false);
+  });
+
   it("profile from the objective of the point where it is known: of the fit or of the Fisher information", async () => {
     const { store, engine } = await opened();
     await store.profile();

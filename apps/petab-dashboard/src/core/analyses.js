@@ -83,19 +83,15 @@ const scanKey = (parameter, upwards) => `${parameter}\u0000${upwards ? "up" : "d
  *   most points of a scan
  */
 export function createProfileProgress({ parameters, maxPoints }) {
-  return { parameters: [...parameters], maxPoints, scans: 2 * parameters.length, scansDone: 0, counts: new Map(), ended: new Set(), points: [], fraction: 0 };
+  return { parameters: [...parameters], maxPoints, scans: 2 * parameters.length, scansDone: 0, counts: new Map(), points: [], fraction: 0 };
 }
 
-/**
- * Takes the points of a profile as they come in. A point which raised the scans done ended its
- * own scan (the walk reports the last point of a scan with the scan counted).
- */
+/** Takes the points of a profile as they come in, with the scans ended of all. */
 export function takeProfilePoints(progress, points) {
   for (const { parameter, upwards, value, objective, converged, scansDone, scans } of points) {
     const key = scanKey(parameter, upwards);
     progress.points.push({ parameter, upwards, value, objective, converged });
     progress.counts.set(key, (progress.counts.get(key) ?? 0) + 1);
-    if (scansDone > progress.scansDone) progress.ended.add(key);
     progress.scansDone = Math.max(progress.scansDone, scansDone);
     if (scans) progress.scans = scans;
   }
@@ -103,13 +99,14 @@ export function takeProfilePoints(progress, points) {
 }
 
 /**
- * The share of a profile done, from 0 to 1: every scan by its points of the most points, a scan
- * which ended as done, never less than the scans done and never less than before.
+ * The share of a profile done, from 0 to 1: the larger of the scans ended and of every scan by
+ * its points of the most points (the walk reports how many scans ended, not which), never less
+ * than before.
  */
 export function profileFraction(progress) {
   if (progress.scans === 0) return 0;
   let filled = 0;
-  for (const [key, count] of progress.counts) filled += progress.ended.has(key) ? 1 : Math.min(1, count / progress.maxPoints);
+  for (const count of progress.counts.values()) filled += Math.min(1, count / progress.maxPoints);
   const fraction = Math.min(1, Math.max(filled, progress.scansDone) / progress.scans);
   progress.fraction = Math.max(progress.fraction, fraction);
   return progress.fraction;

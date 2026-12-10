@@ -51,11 +51,16 @@ function entitiesOf(files, yaml, tables) {
   return entities;
 }
 
+/** Whether the options `a` and `b` simulate alike: the same tolerances of the integrator. */
+function sameTolerances(a, b) {
+  return a.relativeTolerance === b.relativeTolerance && a.absoluteTolerance === b.absoluteTolerance;
+}
+
 /** Whether a problem opened with the options `a` is open with `b`; never for `a` of `null`, a
  * problem the engine lost. */
 function sameOpen(a, b) {
   if (a === null) return false;
-  return a.relativeTolerance === b.relativeTolerance && a.absoluteTolerance === b.absoluteTolerance && a.workers === b.workers;
+  return sameTolerances(a, b) && a.workers === b.workers;
 }
 
 /**
@@ -82,17 +87,24 @@ export function createStore({ engine, cores = 4 }) {
   /** The point the identifiability reads: the best fit, else the nominal values. */
   const point = computed(() => (state.problem ? analysisPoint({ summary: state.problem.summary, result: state.result }) : null));
 
-  /** Opens a problem from its files, closing the one before. */
-  async function open({ files, yaml, title, source, example = null }) {
+  /**
+   * Opens a problem from its files, closing the one before, with the settings of the fit or the
+   * options `as` it was opened with before. `again` opens the problem which is open again: its fit
+   * and its analyses stay, but the analyses of other tolerances of the integrator. `hold` keeps
+   * the engine busy after a problem opened, for the action which opened it.
+   */
+  async function open({ files, yaml, title, source, example = null }, { again = false, as = null, hold = false } = {}) {
     if (state.busy) return false;
-    const { options } = openRequest(state.settings);
-    const workers = workersOf(state.settings);
+    const options = as ? { relativeTolerance: as.relativeTolerance, absoluteTolerance: as.absoluteTolerance } : openRequest(state.settings).options;
+    const workers = as ? as.workers : workersOf(state.settings);
+    const previous = state.problem;
+    let opened = false;
     state.busy = "opening";
     state.error = null;
     state.stage = "Starting the engine";
     try {
-      const opened = await engine.open({ files, yaml, workers, options }, { onStage: (text) => (state.stage = text) });
-      const { summary } = opened;
+      const answer = await engine.open({ files, yaml, workers, options }, { onStage: (text) => (state.stage = text) });
+      const { summary } = answer;
       const entities = entitiesOf(files, yaml, summary.tables);
       state.problem = {
         title,
@@ -103,24 +115,33 @@ export function createStore({ engine, cores = 4 }) {
         summary: markRaw(summary),
         entities: markRaw(entities),
         index: markRaw(buildIndex(summary.tables, entities)),
-        workers: opened.workers,
-        fallback: opened.fallback,
+        workers: answer.workers,
+        fallback: answer.fallback,
+        // the options the engine has the problem open with, `null` once it lost it, and the
+        // ones it was opened with, which stay
         openedWith: { ...options, workers },
+        openedAs: { ...options, workers },
         files: markRaw(files),
       };
-      state.fit = null;
-      state.result = null;
-      state.analysisSettings = defaultAnalysisSettings(summary);
-      state.analysisErrors = {};
-      state.analyses = noAnalyses();
+      if (!again) {
+        state.fit = null;
+        state.result = null;
+        state.analysisSettings = defaultAnalysisSettings(summary);
+        state.analysisErrors = {};
+        state.analyses = noAnalyses();
+      } else if (!sameTolerances(previous.openedAs, options)) {
+        // the analyses simulated with other tolerances
+        state.analyses = noAnalyses();
+      }
+      opened = true;
       return true;
     } catch (error) {
-      // a worker which stopped lost the problem it had open: the next fit opens it again
+      // a worker which stopped lost the problem it had open: the next action opens it again
       if (error.lost && state.problem) state.problem.openedWith = null;
       state.error = { title: "The problem could not be opened", message: error.message };
       return false;
     } finally {
-      state.busy = null;
+      if (!(hold && opened)) state.busy = null;
       state.stage = "";
     }
   }
@@ -191,9 +212,9 @@ export function createStore({ engine, cores = 4 }) {
     state.errors = { ...request.errors, ...opening.errors };
     if (Object.keys(state.errors).length > 0) return false;
     const workers = workersOf(state.settings);
-    if (!sameOpen(state.problem.openedWith, { ...opening.options, workers })) {
-      const { files, yaml, title, source, example } = state.problem;
-      if (!(await open({ files, yaml, title, source, example }))) return false;
+    // the engine stays busy from the opening to the fit, so no other action starts between
+    if (!sameOpen(state.problem.openedWith, { ...opening.options, workers }) && !(await open(state.problem, { again: true, hold: true }))) {
+      return false;
     }
     const starts = request.options.starts;
     state.fit = {
@@ -248,6 +269,10 @@ export function createStore({ engine, cores = 4 }) {
    * then done with the value, stopped by a cancel, or failed with the refusal of the engine.
    */
   async function analyse(key, entry, run) {
+    // a problem the engine lost (its worker stopped) opens again as it was, its analyses kept
+    if (state.problem.openedWith === null && !(await open(state.problem, { again: true, as: state.problem.openedAs, hold: true }))) {
+      return false;
+    }
     state.analyses[key] = { status: "running", value: null, error: null, cancelling: false, began: performance.now(), seconds: null, ...entry };
     const current = state.analyses[key];
     state.busy = key;
@@ -292,7 +317,8 @@ export function createStore({ engine, cores = 4 }) {
 
   /** The profiles of the chosen parameters at the point, their points shown as they come in. */
   async function profile() {
-    const { options, errors } = profileRequest(state.analysisSettings, state.problem?.summary ?? { parameters: [] });
+    if (!state.problem) return false;
+    const { options, errors } = profileRequest(state.analysisSettings, state.problem.summary);
     if (!ready(errors, ["profileParameters", "maxPoints"])) return false;
     const at = point.value;
     const progress = markRaw(createProfileProgress({ parameters: options.parameters, maxPoints: options.maxPoints ?? MAX_POINTS }));
@@ -317,7 +343,8 @@ export function createStore({ engine, cores = 4 }) {
 
   /** The global sensitivity of the chosen outputs over the bounds, its batches shown as they end. */
   async function sensitivity() {
-    const { options, errors } = sensitivityRequest(state.analysisSettings ?? { objective: true, observables: [] }, state.problem?.summary);
+    if (!state.problem) return false;
+    const { options, errors } = sensitivityRequest(state.analysisSettings, state.problem.summary);
     if (!ready(errors, ["outputs", "samples"])) return false;
     return analyse("sensitivity", { options: markRaw(options), progress: null }, (current) =>
       engine.sensitivity(options, {
