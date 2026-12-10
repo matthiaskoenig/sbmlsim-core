@@ -129,7 +129,7 @@ async function testPool() {
       async simulate(key, request, options) {
         calls.push({ request, signal: options?.signal });
         await gate;
-        if (failing && key.endsWith(`#${runOf(failing.population).model}`) && patientOf(failing.population, request) === failing.k) {
+        if (failing && key.endsWith(`/${bundle.models[runOf(failing.population).model].compiled}/`) && patientOf(failing.population, request) === failing.k) {
           throw new EngineError("integration", "the patient of the test does not integrate");
         }
         const result = await pool.simulate(key, request, options);

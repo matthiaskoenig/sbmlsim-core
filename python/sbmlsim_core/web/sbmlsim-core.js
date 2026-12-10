@@ -2352,6 +2352,7 @@ var sbmlsimCore = (() => {
     }
     const runs = new Runs(maxRunBytes, maxRunEntries, maxInflightRuns);
     const models = /* @__PURE__ */ new Map();
+    const compiledModels = /* @__PURE__ */ new Map();
     let loading = null;
     let ownPool = null;
     let closed = false;
@@ -2387,18 +2388,36 @@ var sbmlsimCore = (() => {
       }
       return loading;
     };
+    const compiledOf = (pool, compiled) => {
+      const dir = new URL(`${String(compiled).replace(/\/+$/, "")}/`, bundleUrl);
+      let model = compiledModels.get(dir.href);
+      if (!model) {
+        model = (async () => {
+          const [wasm, text2] = await Promise.all([
+            bytesOf3(new URL("model.wasm", dir)),
+            bytesOf3(new URL("model.json", dir)).then((bytes) => new TextDecoder().decode(bytes))
+          ]);
+          const description = JSON.parse(text2);
+          const poolKey = dir.href;
+          if (!pool.hasModel(poolKey)) {
+            await pool.addModel(poolKey, wasm, text2).catch((error) => {
+              if (!pool.hasModel(poolKey)) throw error;
+            });
+          }
+          return { poolKey, description };
+        })();
+        model.catch(() => compiledModels.delete(dir.href));
+        compiledModels.set(dir.href, model);
+      }
+      return model;
+    };
     const modelOf = (bundleData, pool, key) => {
       let model = models.get(key);
       if (!model) {
         model = (async () => {
           const entry = bundleData.models?.[key];
           if (!entry) throw new Error(`the bundle has no model ${key}`);
-          const dir = String(entry.compiled).replace(/\/+$/, "");
-          const [wasm, text2] = await Promise.all([
-            bytesOf3(new URL(`${dir}/model.wasm`, bundleUrl)),
-            bytesOf3(new URL(`${dir}/model.json`, bundleUrl)).then((bytes) => new TextDecoder().decode(bytes))
-          ]);
-          const description = JSON.parse(text2);
+          const { poolKey, description } = await compiledOf(pool, entry.compiled);
           const settings = { ...entry.settings };
           const tolerances = entry.absolute_tolerances ?? {};
           if (Object.keys(tolerances).length > 0) {
@@ -2412,12 +2431,6 @@ var sbmlsimCore = (() => {
                 return value;
               })
             };
-          }
-          const poolKey = `${bundleUrl.href}#${key}`;
-          if (!pool.hasModel(poolKey)) {
-            await pool.addModel(poolKey, wasm, text2).catch((error) => {
-              if (!pool.hasModel(poolKey)) throw error;
-            });
           }
           return { poolKey, selections: entry.selections, settings };
         })();

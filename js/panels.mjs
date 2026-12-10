@@ -1544,6 +1544,7 @@ export function createPanelEndpoint(options) {
   }
   const runs = new Runs(maxRunBytes, maxRunEntries, maxInflightRuns);
   const models = new Map();
+  const compiledModels = new Map();
   let loading = null;
   let ownPool = null;
   let closed = false;
@@ -1590,9 +1591,40 @@ export function createPanelEndpoint(options) {
   };
 
   /**
-   * A model of the bundle in the pool, loaded once (again after a failure): its selections and
-   * its settings with the absolute tolerance per state in the order of the states of its
-   * `model.json`.
+   * A compiled model of the bundle (the directory `compiled` of a model entry) in the pool, loaded
+   * and added once (again after a failure): its key in the pool and its description. The model
+   * keys of a variant name one compiled model (`sbmlsim.serve.export`), so the pool compiles it
+   * once and a worker instantiates it once, whichever model key a run names.
+   */
+  const compiledOf = (pool, compiled) => {
+    const dir = new URL(`${String(compiled).replace(/\/+$/, "")}/`, bundleUrl);
+    let model = compiledModels.get(dir.href);
+    if (!model) {
+      model = (async () => {
+        const [wasm, text] = await Promise.all([
+          bytesOf(new URL("model.wasm", dir)),
+          bytesOf(new URL("model.json", dir)).then((bytes) => new TextDecoder().decode(bytes)),
+        ]);
+        const description = JSON.parse(text);
+        const poolKey = dir.href;
+        if (!pool.hasModel(poolKey)) {
+          // another endpoint on the same pool may have added it meanwhile
+          await pool.addModel(poolKey, wasm, text).catch((error) => {
+            if (!pool.hasModel(poolKey)) throw error;
+          });
+        }
+        return { poolKey, description };
+      })();
+      model.catch(() => compiledModels.delete(dir.href));
+      compiledModels.set(dir.href, model);
+    }
+    return model;
+  };
+
+  /**
+   * A model of the bundle in the pool, loaded once (again after a failure): the key of its
+   * compiled model in the pool, its selections and its settings with the absolute tolerance per
+   * state in the order of the states of its `model.json`.
    */
   const modelOf = (bundleData, pool, key) => {
     let model = models.get(key);
@@ -1600,12 +1632,7 @@ export function createPanelEndpoint(options) {
       model = (async () => {
         const entry = bundleData.models?.[key];
         if (!entry) throw new Error(`the bundle has no model ${key}`);
-        const dir = String(entry.compiled).replace(/\/+$/, "");
-        const [wasm, text] = await Promise.all([
-          bytesOf(new URL(`${dir}/model.wasm`, bundleUrl)),
-          bytesOf(new URL(`${dir}/model.json`, bundleUrl)).then((bytes) => new TextDecoder().decode(bytes)),
-        ]);
-        const description = JSON.parse(text);
+        const { poolKey, description } = await compiledOf(pool, entry.compiled);
         const settings = { ...entry.settings };
         const tolerances = entry.absolute_tolerances ?? {};
         if (Object.keys(tolerances).length > 0) {
@@ -1619,13 +1646,6 @@ export function createPanelEndpoint(options) {
               return value;
             }),
           };
-        }
-        const poolKey = `${bundleUrl.href}#${key}`;
-        if (!pool.hasModel(poolKey)) {
-          // another endpoint on the same pool may have added it meanwhile
-          await pool.addModel(poolKey, wasm, text).catch((error) => {
-            if (!pool.hasModel(poolKey)) throw error;
-          });
         }
         return { poolKey, selections: entry.selections, settings };
       })();
