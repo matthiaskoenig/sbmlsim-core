@@ -18,8 +18,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub const FITPROBLEM_CONTRACT: &str = "fitproblem/1.1";
 
 /// Whether a document of a contract is read: `fitproblem/1` (the minor version 0) and every
-/// `fitproblem/1.<minor>` up to the one of [`FITPROBLEM_CONTRACT`]. A minor version only adds
-/// to the contract, so a document of an earlier one means the same.
+/// `fitproblem/1.<minor>` up to the one of [`FITPROBLEM_CONTRACT`], which a document read is a
+/// document of. A minor version adds to the contract; the minor version 1 changes what an earlier
+/// one meant by an estimated noise parameter of a likelihood, which was fixed at its value.
 #[must_use]
 pub fn readable_contract(contract: &str) -> bool {
     let minor = |text: &str| -> Option<u32> {
@@ -499,40 +500,66 @@ impl Serialize for FitProblem {
 }
 
 impl<'de> Deserialize<'de> for FitProblem {
-    /// A document with its estimated noise parameters joined to its parameters
-    /// ([`FitProblem::join_noise_parameters`]).
+    /// A document of a readable contract ([`readable_contract`]) with its estimated noise
+    /// parameters joined to its parameters ([`FitProblem::join_noise_parameters`]), which is a
+    /// document of [`FITPROBLEM_CONTRACT`] then; another contract is refused by
+    /// [`FitProblem::check`].
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<FitProblem, D::Error> {
         let mut document = FitProblem::deserialize(deserializer)?;
-        document
-            .join_noise_parameters()
-            .map_err(|err| serde::de::Error::custom(err.message))?;
+        if readable_contract(&document.contract) {
+            document
+                .join_noise_parameters()
+                .map_err(|err| serde::de::Error::custom(err.message))?;
+            FITPROBLEM_CONTRACT.clone_into(&mut document.contract);
+        }
         Ok(document)
     }
 }
 
 impl FitProblem {
-    /// Joins every noise parameter of the mappings with `estimate` to the parameters of the
-    /// document, once per id, after them and in the order of the mappings, as PEtab estimates a
-    /// parameter which is no entity of the model: its bounds and its value (the start) are the
-    /// ones of the noise parameter, its scale its own or else the default scale of the
-    /// settings, its prior uniform over the bounds, and it sets the constant of its id, which
-    /// every model of the fit adds, in every condition ([`Parameter::noise`]); it is no target
-    /// of a group, which writes an entity of the model. A noise parameter which is a parameter
-    /// of the document already (a document read back) is not joined again. Reading a document
-    /// joins them.
+    /// Joins the estimated noise parameters of a likelihood to the parameters of the document,
+    /// as PEtab estimates a parameter which is no entity of the model.
+    ///
+    /// A noise parameter is joined when the objective reads the noise (not least squares) and
+    /// a training mapping estimates it (`estimate`), once per id, after the parameters and in
+    /// the order of the mappings: its bounds and its value (the start) are the ones of the
+    /// noise parameter, its scale its own or else the default scale of the settings, its prior
+    /// uniform over the bounds, and it sets the constant of its id, which every model of the
+    /// fit adds, in every condition ([`Parameter::noise`]); it is no target of a group, which
+    /// writes an entity of the model. Every mapping which names it, of any kind, names the same
+    /// noise parameter, which the evaluated mappings read at the value of the fit. A noise
+    /// parameter which is a parameter of the document already (a document read back) is not
+    /// joined again. Reading a document joins them.
     ///
     /// # Errors
     ///
-    /// Two mappings which give an estimated noise parameter another value or other bounds.
+    /// Two mappings which name a joined noise parameter differently (another value, other
+    /// bounds, another scale or not estimated); bounds which do not hold the value or are not
+    /// positive on a logarithmic scale; a parameter of the document of its id which is another
+    /// one; a parameter of the document which is a noise parameter no mapping estimates.
     pub fn join_noise_parameters(&mut self) -> Result<(), crate::FitProblemError> {
+        use crate::FitProblemError as E;
+        let likelihood = self.settings.objective != Objective::LeastSquares;
+        let estimated: Vec<&str> = self
+            .mappings
+            .iter()
+            .filter(|mapping| likelihood && mapping.kind == Kind::Training)
+            .flat_map(|mapping| mapping.noise.parameters.iter())
+            .filter(|p| p.estimate)
+            .map(|p| p.id.as_str())
+            .collect();
         let mut joined: Vec<(&NoiseParameter, &str)> = Vec::new();
         for mapping in &self.mappings {
-            for parameter in mapping.noise.parameters.iter().filter(|p| p.estimate) {
+            for parameter in &mapping.noise.parameters {
+                if !estimated.contains(&parameter.id.as_str()) {
+                    continue;
+                }
                 match joined.iter().find(|(p, _)| p.id == parameter.id) {
                     Some((first, at)) if *first != parameter => {
-                        return Err(crate::FitProblemError::document(format!(
+                        return Err(E::document(format!(
                             "has the estimated noise parameter '{}' of the mappings '{at}' and \
-                             '{}', which give it another value or other bounds",
+                             '{}', which give it another value, other bounds, another scale or \
+                             do not estimate it",
                             parameter.id, mapping.id
                         )));
                     }
@@ -546,10 +573,31 @@ impl FitProblem {
             ParameterScale::Log => sbmlsim_fit::Scale::Log,
             ParameterScale::Log10 => sbmlsim_fit::Scale::Log10,
         };
-        let added: Vec<Parameter> = joined
-            .into_iter()
-            .filter(|(p, _)| !self.parameters.iter().any(|q| q.id == p.id))
-            .map(|(p, _)| Parameter {
+        let mut added: Vec<Parameter> = Vec::new();
+        for (p, at) in joined {
+            let scale = p.scale.unwrap_or(default);
+            let logarithmic = scale != sbmlsim_fit::Scale::Lin;
+            if !(p.lower.is_finite() && p.upper.is_finite())
+                || p.lower > p.upper
+                || !(p.lower..=p.upper).contains(&p.value)
+                || (logarithmic && p.lower <= 0.0)
+            {
+                return Err(E::document(format!(
+                    "has the estimated noise parameter '{}' of the mapping '{at}' of the value \
+                     {} and the bounds [{}, {}], which do not hold the value or are not \
+                     positive on the scale '{}'",
+                    p.id,
+                    p.value,
+                    p.lower,
+                    p.upper,
+                    match scale {
+                        sbmlsim_fit::Scale::Lin => "lin",
+                        sbmlsim_fit::Scale::Log => "log",
+                        sbmlsim_fit::Scale::Log10 => "log10",
+                    }
+                )));
+            }
+            let parameter = Parameter {
                 id: p.id.clone(),
                 target: p.id.clone(),
                 external: false,
@@ -560,7 +608,7 @@ impl FitProblem {
                 upper: p.upper,
                 start: p.value,
                 start_value: Some(p.value),
-                scale: p.scale.unwrap_or(default),
+                scale,
                 prior: None,
                 groups: (0..self.groups.len()).collect(),
                 // a linear scale of its own under the linear default, which `scale` does not
@@ -569,8 +617,31 @@ impl FitProblem {
                     && default == sbmlsim_fit::Scale::Lin)
                     .then_some(true),
                 noise: true,
-            })
-            .collect();
+            };
+            match self.parameters.iter().find(|q| q.id == p.id) {
+                // the parameter of a document read back
+                Some(existing) if *existing == parameter => {}
+                Some(_) => {
+                    return Err(E::document(format!(
+                        "has the parameter '{}', which is another one than the estimated noise \
+                         parameter '{}' of the mapping '{at}'",
+                        p.id, p.id
+                    )));
+                }
+                None => added.push(parameter),
+            }
+        }
+        if let Some(orphan) = self
+            .parameters
+            .iter()
+            .find(|q| q.noise && !estimated.contains(&q.id.as_str()))
+        {
+            return Err(E::document(format!(
+                "has the noise parameter '{}', which no training mapping of a likelihood \
+                 estimates",
+                orphan.id
+            )));
+        }
         self.parameters.extend(added);
         Ok(())
     }

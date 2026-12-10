@@ -391,3 +391,132 @@ fn a_document_of_the_contract_before_the_estimated_noise_is_read() {
     }
     assert_eq!(sbmlsim_fitproblem::FITPROBLEM_CONTRACT, "fitproblem/1.1");
 }
+
+/// The message of the refusal of a document edited by `edit`.
+fn refusal(edit: impl FnOnce(&mut Value)) -> String {
+    let case = Case::read("toy_decay");
+    let mut document = case.problem()["problem"].clone();
+    document["settings"]["objective"] = json!("likelihood");
+    let rows = document["mappings"][0]["data"]["y"]
+        .as_array()
+        .unwrap()
+        .len();
+    let mut noise = noise(0.0, 1e-3);
+    noise["placeholder_values"] = json!(vec![json!([0.0]); rows]);
+    document["mappings"][0]["noise"] = noise;
+    edit(&mut document);
+    FitProblem::from_json(&document.to_string())
+        .map(|_| String::new())
+        .unwrap_or_else(|err| err.message)
+}
+
+#[test]
+fn a_noise_parameter_of_least_squares_is_no_parameter_of_the_fit() {
+    // least squares reads no noise, so an estimated noise parameter would be a flat direction
+    let (document, _) = document_with(|document| {
+        document["settings"]["objective"] = json!("least_squares");
+    });
+    let ids: Vec<&str> = document.parameters.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["k"]);
+}
+
+#[test]
+fn a_noise_parameter_of_evaluated_mappings_alone_is_no_parameter_of_the_fit() {
+    let (document, _) = document_with(|document| {
+        document["mappings"][2]["kind"] = json!("validation");
+        for (k, id) in [(0, "sigma_t"), (1, "sigma_t"), (2, "sigma_v")] {
+            let noise = &mut document["mappings"][k]["noise"];
+            noise["formula"] = json!(format!("sqrt(sd^2 + {id}^2)"));
+            noise["parameters"][0]["id"] = json!(id);
+        }
+    });
+    let ids: Vec<&str> = document.parameters.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["k", "sigma_t"]);
+}
+
+#[test]
+fn a_document_of_the_minor_version_0_is_read_with_its_noise_parameters_joined() {
+    let (document, _) = document();
+    // the toy decay of the fixtures is a document of `fitproblem/1`, which the reader writes
+    // as one of the contract of its noise parameters
+    assert_eq!(
+        Case::read("toy_decay").problem()["problem"]["contract"],
+        "fitproblem/1"
+    );
+    assert_eq!(document.contract, "fitproblem/1.1");
+}
+
+#[test]
+fn a_noise_parameter_estimated_in_one_mapping_and_fixed_in_another_is_refused() {
+    let message = refusal(|document| {
+        let mut second = document["mappings"][0].clone();
+        second["id"] = json!("ToyDecay.second");
+        second["mapping"] = json!("second");
+        second["noise"]["parameters"][0]["estimate"] = json!(false);
+        document["mappings"] = json!([document["mappings"][0].clone(), second]);
+        document["groups"][0]["mappings"] = json!([0, 1]);
+    });
+    assert!(
+        message.contains("'sigma_s'") && message.contains("ToyDecay.second"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_parameter_of_the_document_of_the_id_of_a_noise_parameter_is_refused_unless_it_is_it() {
+    let base = |document: &Value| -> Value {
+        json!({
+            "id": "sigma_s", "target": "sigma_s", "external": false, "versioned": false,
+            "unit": null, "resolved_unit": null, "lower": 1e-3, "upper": 10.0, "start": 1.0,
+            "start_value": 1.0, "scale": "log10", "prior": null,
+            "groups": (0..document["groups"].as_array().unwrap().len()).collect::<Vec<_>>(),
+            "noise": true
+        })
+    };
+    // the one the reader joins, read back
+    assert_eq!(
+        refusal(|document| {
+            let parameter = base(document);
+            document["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .push(parameter);
+        }),
+        ""
+    );
+    // other bounds, a parameter which is no noise parameter, and one which no mapping names
+    for edit in [
+        (|p: &mut Value| p["lower"] = json!(5.0)) as fn(&mut Value),
+        |p: &mut Value| p["noise"] = json!(false),
+        |p: &mut Value| p["id"] = json!("orphan"),
+    ] {
+        let message = refusal(|document| {
+            let mut parameter = base(document);
+            edit(&mut parameter);
+            document["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .push(parameter);
+        });
+        assert!(
+            message.contains("'sigma_s'") || message.contains("'orphan'"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_noise_parameter_whose_bounds_do_not_fit_its_scale_or_value_is_refused() {
+    for (lower, upper, value) in [(0.0, 10.0, 1.0), (2.0, 1.0, 1.5), (1e-3, 10.0, 20.0)] {
+        let message = refusal(|document| {
+            let parameter = &mut document["mappings"][0]["noise"]["parameters"][0];
+            parameter["lower"] = json!(lower);
+            parameter["upper"] = json!(upper);
+            parameter["value"] = json!(value);
+        });
+        assert!(
+            message.contains("'sigma_s'") && message.contains("ToyDecay.fm_decay_A"),
+            "{lower} {upper} {value}: {message}"
+        );
+    }
+}
