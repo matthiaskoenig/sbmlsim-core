@@ -28,8 +28,15 @@
 // differences of a jacobian, the members of a generation), this module simulates them on the
 // engine of the page, on the workers of a pool next to each other, and tells their results.
 // The optimizer and its evaluations are the ones of `sbmlsim-core petab --fit`.
+//
+// The analyses at a point are the ones of `sbmlsim-petab` in `compiler.wasm` as well, their
+// simulations on the engine of the page: `profile` and `fisher` ask/tell (`petab_analysis_*`),
+// `sensitivity` evaluates the points of the design of `petab_sensitivity_design` and reads the
+// indices off them (`petab_sensitivity_indices`), `predict` simulates the requests of a fine
+// grid of times (`petab_predict_requests`, `petab_predict`). Their answers are the inputs of
+// `profiles`, `correlation`, `sensitivity` and `observables` of `createFitPlots` as they are.
 
-import { encodeResults, parseJson, seedDigits, withSeed } from "./calls.mjs";
+import { bytesOf, camel, encodeResults, parseJson, seedDigits, stringifyJson, withSeed } from "./calls.mjs";
 import { withBuffers } from "./compile.mjs";
 import { EngineError } from "./loader.mjs";
 import { simulationSlots } from "./pool.mjs";
@@ -54,6 +61,24 @@ const FIT_EXPORTS = [
   "petab_fit_stop",
   "petab_fit_close",
 ];
+
+/**
+ * The exports of `compiler.wasm` the analyses of a problem need (the profile likelihood, the
+ * Fisher information, the global sensitivity and the prediction), the feature `fit`.
+ */
+const ANALYSIS_EXPORTS = [
+  "petab_analysis_open",
+  "petab_analysis_ask",
+  "petab_analysis_tell",
+  "petab_analysis_close",
+  "petab_sensitivity_design",
+  "petab_sensitivity_indices",
+  "petab_predict_requests",
+  "petab_predict",
+];
+
+/** The most simulations a global sensitivity hands the engine at once. */
+const SENSITIVITY_BATCH = 1024;
 
 /** The most simulations of the problems on a pool which are in its queue at once. */
 const POOL_WINDOW = 256;
@@ -343,7 +368,8 @@ class PetabProblem {
     const fits = [];
     try {
       for (const start of points) {
-        const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start) }));
+        // the number of the start: the start k of an evolution draws the population of run k
+        const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start), run: fits.length }));
         fits.push({ start, ...this.api.json("petab_fit_open", [this.handle], [input]) });
       }
     } catch (error) {
@@ -469,6 +495,277 @@ class PetabProblem {
     };
   }
 
+  /** Throws for a `compiler.wasm` without the analyses, the feature `fit`. */
+  checkAnalyses() {
+    this.checkOpen();
+    const missing = ANALYSIS_EXPORTS.filter((name) => this.api.exports[name] === undefined);
+    if (missing.length > 0) {
+      throw new Error(
+        `compiler.wasm does not export ${missing.join(", ")}: it is built without the feature fit`,
+      );
+    }
+  }
+
+  /**
+   * The profile likelihood of estimated parameters around a point (the nominal values without
+   * one, usually the `x` of `fit`), the walk of `sbmlsim-petab` in `compiler.wasm` whose fits
+   * the engine of the problem simulates: every point of a profile fits the other parameters
+   * again, and a scan ends at the threshold of the confidence level, at a bound or after
+   * `maxPoints`. The scans of all parameters walk next to each other, the simulations of their
+   * next points on the workers of a pool at once. The answer is the input of `profiles` of
+   * `createFitPlots` as it is.
+   *
+   * @param {ArrayLike<number>} [x] the point, the values of the estimated parameters
+   * @param {object} [options]
+   * @param {string[]} [options.parameters] the ids to profile, every estimated parameter without
+   * @param {number} [options.alpha] the confidence level (0.95)
+   * @param {number} [options.degreesOfFreedom] of the chi-squared threshold (1)
+   * @param {number} [options.initialStep] the first step in the search space of a parameter
+   *   without a standard error (0.1); else the first step is from its standard error
+   * @param {number} [options.minStep] the smallest step (0.01)
+   * @param {number} [options.maxStep] the largest step (1)
+   * @param {number} [options.stepFactor] how the step grows and shrinks (2)
+   * @param {number} [options.maxCostFraction] the largest rise of a step, of the threshold (0.2)
+   * @param {number} [options.maxPoints] the most points of a scan (50)
+   * @param {number} [options.flatness] the rise below which a profile is flat (0.05)
+   * @param {boolean} [options.reoptimize] whether every point fits the others again (true)
+   * @param {object} [options.optimizer] the settings of the fits of the points, the options
+   *   `algorithm`, `maxIterations` and the tolerances of `fit`
+   * @param {(point: {parameter: string, upwards: boolean, value: number, objective: number,
+   *   converged: boolean, x: Float64Array, scansDone: number, scans: number}) => void} [options.onPoint]
+   *   called with every point once it is walked, with the scans done of all
+   * @param {AbortSignal} [options.signal] rejects with its reason at the next step
+   * @returns {Promise<{threshold: number, minimum: number, level: number, parameters: string[],
+   *   x: Float64Array, profiles: object[]}>} every profile with its `values`, `objectives`,
+   *   `converged`, `paths` (the point of every value), `interval` (`null` for an end the
+   *   profile does not reach) and `identifiability`
+   */
+  async profile(x, options = {}) {
+    const {
+      parameters = [],
+      alpha,
+      degreesOfFreedom,
+      initialStep,
+      minStep,
+      maxStep,
+      stepFactor,
+      maxCostFraction,
+      maxPoints,
+      flatness,
+      reoptimize,
+      optimizer = {},
+      onPoint,
+      signal,
+      ...rest
+    } = options;
+    const unknown = Object.keys(rest);
+    if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+    const walk = {
+      alpha,
+      degrees_of_freedom: degreesOfFreedom,
+      initial_step: initialStep,
+      min_step: minStep,
+      max_step: maxStep,
+      step_factor: stepFactor,
+      max_cost_fraction: maxCostFraction,
+      max_points: maxPoints,
+      flatness,
+      reoptimize,
+    };
+    const settings = Object.fromEntries(Object.entries(walk).filter(([, value]) => value !== undefined));
+    const analysis = { profile: { parameters, settings, optimizer: fitSettings(optimizer) } };
+    const done = await this.analyze(x, analysis, { onPoint, signal });
+    return analysisValue(done.profiles);
+  }
+
+  /**
+   * The Fisher information at a point (the nominal values without one): `J'J` of the residuals
+   * of the data in the space the fit searches the parameters, from the central differences of
+   * the simulations (the tables of `engine.wasm` carry no sensitivities), with the covariance,
+   * the standard errors, the correlation and the confidence intervals of `level`. The answer
+   * is the input of `correlation` of `createFitPlots` as it is.
+   *
+   * @param {ArrayLike<number>} [x] the point
+   * @param {object} [options]
+   * @param {number} [options.level] the level of the intervals (0.95)
+   * @param {"auto"|"centralDifferences"} [options.jacobian] the central differences either way
+   * @param {number} [options.step] the relative step, the cube root of the relative tolerance
+   *   of the integrator without
+   * @param {number} [options.rankTolerance] the relative tolerance of the spectrum (1e-8)
+   * @param {AbortSignal} [options.signal] rejects with its reason at the next step
+   * @returns {Promise<{parameters: string[], x: Float64Array, scales: string[], objective: number,
+   *   n: number, information: Float64Array[], spectrum: Float64Array, rank: number,
+   *   condition: number, covariance: Float64Array[], standardErrors: Float64Array,
+   *   correlation: Float64Array[], intervals: Float64Array[], level: number, jacobian: string,
+   *   step: number}>} the information, `NaN` for the errors of a parameter it does not determine
+   */
+  async fisher(x, options = {}) {
+    const { level, jacobian = "auto", step, rankTolerance, signal, ...rest } = options;
+    const unknown = Object.keys(rest);
+    if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+    const jacobians = { auto: "auto", centralDifferences: "central_differences" };
+    if (jacobians[jacobian] === undefined) {
+      throw new TypeError("jacobian is auto or centralDifferences: the tables of the engine carry no sensitivities");
+    }
+    const fisher = { jacobian: jacobians[jacobian] };
+    if (level !== undefined) fisher.level = level;
+    if (step !== undefined) fisher.step = step;
+    if (rankTolerance !== undefined) fisher.rank_tolerance = rankTolerance;
+    const done = await this.analyze(x, { fisher }, { signal });
+    return analysisValue(done.fisher);
+  }
+
+  /** Runs an analysis of `compiler.wasm` ask/tell to its answer. */
+  async analyze(x, analysis, { onPoint, signal }) {
+    this.checkAnalyses();
+    signal?.throwIfAborted();
+    const input = new TextEncoder().encode(JSON.stringify({ x: this.point(x), analysis }));
+    const { analysis: id } = this.api.json("petab_analysis_open", [this.handle], [input]);
+    try {
+      for (;;) {
+        this.checkOpen();
+        signal?.throwIfAborted();
+        const answer = this.api.json("petab_analysis_ask", [id], []);
+        for (const point of answer.points) onPoint?.(analysisValue(point));
+        if (answer.done !== undefined) return answer.done;
+        let results;
+        try {
+          results = await this.engine.simulate(answer.simulate, signal);
+        } catch (error) {
+          signal?.throwIfAborted();
+          throw error;
+        }
+        const encoded = encodeResults(results);
+        const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
+        const { status, answers } = this.api.call("petab_analysis_tell", [id], [told, encoded.bytes], 2);
+        if (status !== 1) {
+          throw new PetabError(new TextDecoder().decode(answers[0]) || "petab_analysis_tell failed");
+        }
+        await yieldToHost();
+      }
+    } finally {
+      this.api.exports.petab_analysis_close(id);
+    }
+  }
+
+  /**
+   * The global sensitivity of the objective and of the simulated values of observables at
+   * their measurements over the bounds of the estimated parameters, uniform on the scale the
+   * fit searches them (`log10` of a parameter of positive bounds): the design and the
+   * estimators of `sbmlsim-sensitivity` in `compiler.wasm`, every point of the design evaluated
+   * on the engine of the problem, on the workers of a pool next to each other. The answer of
+   * Sobol is the input of `sensitivity` of `createFitPlots` as it is.
+   *
+   * @param {object} [options]
+   * @param {"sobol"|"morris"} [options.method] the first order and total indices of Sobol from
+   *   the design of Saltelli, or the elementary effects of Morris (sobol)
+   * @param {number} [options.samples] the base samples of Sobol (512, `d + 2` evaluations each)
+   *   or the trajectories of Morris (64, `d + 1` evaluations each)
+   * @param {number} [options.levels] the levels of the grid of Morris (4)
+   * @param {number|bigint} [options.seed] the seed of the design (0)
+   * @param {boolean} [options.objective] whether the objective is an output (true)
+   * @param {string[]} [options.observables] the observables whose simulated values are outputs
+   * @param {number} [options.confLevel] the level of the intervals of the bootstrap (0.95)
+   * @param {number} [options.resamples] the resamples of the bootstrap (100)
+   * @param {(progress: {done: number, total: number, seconds: number}) => void} [options.onProgress]
+   *   called after every batch of evaluated points
+   * @param {AbortSignal} [options.signal] rejects with its reason at the next batch
+   * @returns {Promise<{parameters: string[], method: string, lower: Float64Array,
+   *   upper: Float64Array, scales: string[], evaluations: number, failed: number,
+   *   outputs: object[], observables: object[]}>} the indices of every output (`S1`, `ST`,
+   *   `S1Conf`, `STConf` of Sobol, `mu`, `muStar`, `sigma`, `muStarConf` of Morris), an
+   *   observable over all its measurements, and of every observable at each of its
+   *   measurements, one row per parameter; a point whose simulations failed is `failed`
+   */
+  async sensitivity(options = {}) {
+    const {
+      method,
+      samples,
+      levels,
+      seed,
+      objective,
+      observables,
+      confLevel,
+      resamples,
+      onProgress,
+      signal,
+      ...rest
+    } = options;
+    const unknown = Object.keys(rest);
+    if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+    this.checkAnalyses();
+    signal?.throwIfAborted();
+    const fields = { method, samples, levels, seed, objective, observables, conf_level: confLevel, resamples };
+    const request = new TextEncoder().encode(
+      stringifyJson(Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))),
+    );
+    const design = this.api.json("petab_sensitivity_design", [this.handle], [request]);
+    const points = design.points;
+    const measurements = design.measurements;
+    const n = points.length;
+    const m = measurements.length;
+    const values = new Float64Array(n * (1 + m));
+    const began = performance.now();
+    const batch = Math.max(1, Math.floor(SENSITIVITY_BATCH / Math.max(1, this.nSimulations)));
+    for (let first = 0; first < n; first += batch) {
+      this.checkOpen();
+      signal?.throwIfAborted();
+      const chunk = points.slice(first, first + batch).map((point) => Array.from(point, number));
+      const planned = chunk.flatMap((point) => this.requests(point));
+      let results;
+      try {
+        results = await this.engine.simulate(planned, signal);
+      } catch (error) {
+        signal?.throwIfAborted();
+        throw error;
+      }
+      for (const [k, point] of chunk.entries()) {
+        const at = first + k;
+        const own = results.slice(k * this.nSimulations, (k + 1) * this.nSimulations);
+        const evaluation = this.evaluateSimulations(
+          point,
+          own.map((result) => ({ result })),
+        );
+        values[at] = -evaluation.unnormLogPosterior;
+        for (const [j, row] of measurements.entries()) values[n + at * m + j] = evaluation.simulated[row];
+      }
+      onProgress?.({ done: Math.min(n, first + batch), total: n, seconds: (performance.now() - began) / 1000 });
+      await yieldToHost();
+    }
+    this.checkOpen();
+    const bytes = bytesOf([values]);
+    return analysisValue(this.api.json("petab_sensitivity_indices", [this.handle], [request, bytes]));
+  }
+
+  /**
+   * The prediction at a point (the nominal values without one): every experiment simulated on
+   * `points` times from its start to its last measured time, the measured times among them,
+   * and every observable of its measurements read off it, the `curves` of `observables` of
+   * `createFitPlots`.
+   *
+   * @param {ArrayLike<number>} [x] the point
+   * @param {object} [options]
+   * @param {number} [options.points] the times of the grid (200)
+   * @param {AbortSignal} [options.signal] aborts the simulations not yet done
+   * @returns {Promise<{observable: string, experiment: string|null, simulation: number,
+   *   time: Float64Array, values: Float64Array}[]>} a curve per observable of the
+   *   measurements of every simulation
+   * @throws {PetabError} for a simulation which failed
+   */
+  async predict(x, { points, signal, ...rest } = {}) {
+    const unknown = Object.keys(rest);
+    if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+    this.checkAnalyses();
+    const input = { x: this.point(x) };
+    if (points !== undefined) input.points = points;
+    const planned = this.api.json("petab_predict_requests", [this.handle], [new TextEncoder().encode(JSON.stringify(input))]);
+    const results = await this.engine.simulate(planned, signal);
+    this.checkOpen();
+    const encoded = encodeResults(results);
+    const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
+    return analysisValue(this.api.json("petab_predict", [this.handle], [told, encoded.bytes]));
+  }
+
   /** Drops the problem, its plan in `compiler.wasm` and its models in the engine. */
   close() {
     if (this.closed) return;
@@ -511,6 +808,35 @@ function fitSettings({ algorithm, maxIterations, gradientTolerance, stepToleranc
   if (stepTolerance !== undefined) settings.step_tolerance = stepTolerance;
   if (costTolerance !== undefined) settings.cost_tolerance = costTolerance;
   return settings;
+}
+
+/**
+ * The fields of the answers of the analyses which are numbers: a number, the numbers of an array
+ * (a `Float64Array`, a plain array where one is `null`) or the rows of a matrix.
+ */
+const NUMERIC = new Set([
+  "threshold", "minimum", "level", "x", "values", "objectives", "paths", "value", "objective",
+  "lower", "upper", "interval", "information", "spectrum", "condition", "covariance",
+  "standard_errors", "correlation", "intervals", "step", "times", "time", "S1", "ST", "S1_conf",
+  "ST_conf", "mu", "mu_star", "sigma", "mu_star_conf",
+]);
+
+/** The numbers of a numeric field of an answer. */
+function numeric(value) {
+  if (value === null) return null;
+  if (!Array.isArray(value)) return number(value);
+  if (value.some((item) => Array.isArray(item))) return value.map(numeric);
+  if (value.includes(null)) return value.map((item) => (item === null ? null : number(item)));
+  return numbers(value);
+}
+
+/** An answer of an analysis with its keys in camelCase (`standardErrors`, `S1Conf`) and its numbers. */
+function analysisValue(value) {
+  if (Array.isArray(value)) return value.map(analysisValue);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [camel(key), NUMERIC.has(key) ? numeric(item) : analysisValue(item)]),
+  );
 }
 
 /** Gives the event loop of the host a turn: `scheduler.yield` of a browser, else a timeout. */

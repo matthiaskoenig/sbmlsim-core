@@ -148,6 +148,56 @@ impl Executor {
         self.run(&self.plan.requests(x))
     }
 
+    /// Evaluates the problem at points of the estimated parameters, the simulations of every
+    /// point next to each other, as many points at once as fill the threads.
+    #[must_use]
+    pub fn evaluate_many(&self, points: &[Vec<f64>]) -> Vec<Evaluation> {
+        let n = self.plan.simulations.len();
+        // a chunk of points is one run of the workers, so the requests of a design of
+        // thousands of points are not all in memory at once
+        let chunk = (4096 / n.max(1)).max(1);
+        let mut evaluations = Vec::with_capacity(points.len());
+        for part in points.chunks(chunk) {
+            let requests: Vec<SimulationRequest> =
+                part.iter().flat_map(|x| self.plan.requests(x)).collect();
+            let results = self.run_requests(&requests);
+            for (x, results) in part.iter().zip(results.chunks(n.max(1))) {
+                evaluations.push(self.plan.evaluate(x, results));
+            }
+        }
+        evaluations
+    }
+
+    /// Runs requests of the simulations of the plan, the requests of every simulation in its
+    /// order once or several times over (of several points), next to each other.
+    pub(crate) fn run_requests(
+        &self,
+        requests: &[SimulationRequest],
+    ) -> Vec<Result<SimulationResult, String>> {
+        let n = self.plan.simulations.len();
+        if requests.is_empty() || n == 0 {
+            return Vec::new();
+        }
+        let workers = match self.workers(requests.len()) {
+            Ok(workers) => workers,
+            Err(message) => return vec![Err(message.clone()); requests.len()],
+        };
+        let items: Vec<_> = requests
+            .iter()
+            .enumerate()
+            .map(|(k, request)| (request, &self.plan.simulations[k % n]))
+            .collect();
+        workers
+            .map_at(
+                &items,
+                |(_, simulation)| simulation.model,
+                |instance, (request, _)| instance.simulate(request),
+            )
+            .into_iter()
+            .map(|result| result.map_err(|err| err.to_string()))
+            .collect()
+    }
+
     /// Runs one request per simulation of the plan, next to each other.
     fn run(&self, requests: &[SimulationRequest]) -> Vec<Result<SimulationResult, String>> {
         if requests.is_empty() {

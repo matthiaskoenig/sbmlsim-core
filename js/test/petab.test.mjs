@@ -568,3 +568,51 @@ test("the seed of a problem is an integer of 64 bits, a bigint past 2^53", async
     await assert.rejects(open(seed), RangeError, `${seed}`);
   }
 });
+
+test("two problems which fit at once on one pool share its queue and both finish", async () => {
+  // each problem alone stays within the queue of the pool; together they would overflow it,
+  // unless every caller of the pool takes its slots
+  const runtime = await loaderRuntime();
+  const pool = await createPool({ ...runtime.modules, workers: 2, maxQueuedJobs: 4, createWorker: nodeWorker });
+  try {
+    const alone = await openPetab({ compiler: await compiler(), runtime, files: files() });
+    const one = await openPetab({ compiler: await compiler(), pool, files: files() });
+    const other = await openPetab({ compiler: await compiler(), pool, files: files() });
+    const options = { starts: 4, seed: 5, maxIterations: 5 };
+    const expected = (await alone.fit(options)).runs.map(({ objective }) => objective);
+    const [a, b] = await Promise.all([one.fit(options), other.fit(options)]);
+    assert.deepEqual(a.runs.map(({ objective }) => objective), expected);
+    assert.deepEqual(b.runs.map(({ objective }) => objective), expected);
+    for (const problem of [alone, one, other]) problem.close();
+  } finally {
+    pool.close();
+  }
+});
+
+test("the starts of an evolution queue no more simulations than the pool takes, each its own population", async () => {
+  // Boehm 2014: one simulation per evaluation; differential evolution asks for a population
+  // of evaluations at once in every start, which together exceed a small queue of the pool
+  const directory = path.join(ROOT, "apps", "petab-dashboard", "examples", "Boehm_JProteomeRes2014");
+  const files = {};
+  for (const name of readdirSync(directory)) {
+    if (/\.(ya?ml|tsv|xml)$/.test(name)) files[name] = readFileSync(path.join(directory, name), "utf8");
+  }
+  const runtime = await loaderRuntime();
+  const pool = await createPool({ ...runtime.modules, workers: 2, maxQueuedJobs: 16, createWorker: nodeWorker });
+  try {
+    const problem = await openPetab({ compiler: await compiler(), pool, files });
+    const result = await problem.fit({
+      starts: 3,
+      algorithm: { differentialEvolution: { seed: 1, population: 12 } },
+      maxIterations: 2,
+    });
+    assert.equal(result.runs.length, 3);
+    for (const run of result.runs) assert.equal(run.error, null);
+    // every start evolves a population of its own, as the runs of one fit of the engine do
+    const objectives = new Set(result.runs.map((run) => run.objective));
+    assert.equal(objectives.size, 3, `${[...objectives]}`);
+    problem.close();
+  } finally {
+    pool.close();
+  }
+});

@@ -87,9 +87,9 @@ struct OpenOptions {
 
 /// A request of a simulation of the plan and the index of its model.
 #[derive(Serialize)]
-struct PlannedRequest {
-    model: usize,
-    request: sbmlsim_abi::SimulationRequest,
+pub(crate) struct PlannedRequest {
+    pub(crate) model: usize,
+    pub(crate) request: sbmlsim_abi::SimulationRequest,
 }
 
 /// What [`evaluate`] reads: the values of the estimated parameters (their nominal values when
@@ -106,7 +106,7 @@ struct EvaluateRequest {
 /// them), so they are the strings `"NaN"`, `"Infinity"` and `"-Infinity"`, which `Number` of
 /// JavaScript reads back; a log-likelihood of a failed simulation is `NaN`, a log prior
 /// outside of the bounds `-inf`.
-fn number(value: f64) -> Value {
+pub(crate) fn number(value: f64) -> Value {
     if value.is_finite() {
         Value::from(value)
     } else if value.is_nan() {
@@ -140,7 +140,10 @@ fn evaluation_answer(plan: &Plan, evaluation: &sbmlsim_petab::Evaluation) -> Val
     })
 }
 
-fn with_plan<T>(handle: usize, work: impl FnOnce(&Plan) -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn with_plan<T>(
+    handle: usize,
+    work: impl FnOnce(&Plan) -> Result<T, String>,
+) -> Result<T, String> {
     PROBLEMS.with(|problems| {
         let problems = problems.borrow();
         let plan = problems
@@ -151,7 +154,7 @@ fn with_plan<T>(handle: usize, work: impl FnOnce(&Plan) -> Result<T, String>) ->
     })
 }
 
-fn point(plan: &Plan, x: Option<Vec<f64>>) -> Result<Vec<f64>, String> {
+pub(crate) fn point(plan: &Plan, x: Option<Vec<f64>>) -> Result<Vec<f64>, String> {
     let wanted = plan.estimated().len();
     match x {
         None => Ok(plan.nominal()),
@@ -358,6 +361,9 @@ pub fn evaluate(handle: usize, input: &[u8], values: &[u8]) -> Result<String, St
 struct FitRequest {
     settings: Settings,
     start: Option<Vec<f64>>,
+    /// The number of the run in a fit of several starts, each a fit of its own on the host:
+    /// the run `k` of a differential evolution draws the population of run `k` of its seed.
+    run: u64,
 }
 
 /// What [`fit_tell`] reads: the result of every simulation of the last [`fit_ask`], in its
@@ -384,8 +390,8 @@ fn with_fit<T>(
     })
 }
 
-/// Starts a fit of an open problem from the JSON `{"settings": {...}, "start": [...]}` (both
-/// optional; the settings of `sbmlsim_fit::Settings`, whose `max_seconds` the host measures)
+/// Starts a fit of an open problem from the JSON `{"settings": {...}, "start": [...], "run": k}`
+/// (all optional; `run` the number of the start in a fit of several, 0 by default; the settings of `sbmlsim_fit::Settings`, whose `max_seconds` the host measures)
 /// and gives the JSON `{"fit": handle, "offset": number}`: the handle the other calls of a
 /// fit take and what its cost carries on top of the objective of PEtab.
 ///
@@ -411,7 +417,8 @@ pub fn fit_open(handle: usize, input: &[u8]) -> Result<String, String> {
         let models: Vec<String> = plan.models.iter().map(|model| model.id.clone()).collect();
         let opening = Opening::new(definition, &models).map_err(|err| err.to_string())?;
         Ok((
-            Asking::open(opening, plan.fit_settings(&request.settings), Vec::new()),
+            Asking::open(opening, plan.fit_settings(&request.settings), Vec::new())
+                .numbered_from(request.run),
             offset,
         ))
     })?;

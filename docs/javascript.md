@@ -699,6 +699,7 @@ problem.close();
 | `evaluate(x, { simulations, signal })` | `llh`, `chi2`, `logPrior`, `logPriors`, `unnormLogPosterior`, `simulated` and `sigma` (per measurement), `failures` (`[{ simulation, message }]`), `simulationTable` (text) |
 | `evaluateSimulations(x, simulations)` | the same, synchronous |
 | `fit(options)` | [the fit of a problem](#the-fit-of-a-problem) |
+| `profile(x, options)`, `fisher(x, options)`, `sensitivity(options)`, `predict(x, { points })` | [the analyses at a point](petab.md#analyses-at-a-point), the inputs of `createFitPlots` |
 | `close()` | drops the problem |
 
 A point `x` defaults to the nominal values. A failed simulation gives `NaN` measurements and `llh`; a log prior outside its support is `-Infinity`. A pool runs the simulations in parallel; use one to fit.
@@ -724,12 +725,27 @@ best.runs;      // every fit, in the order of the starts; `best` is the one of t
 | option | what it is |
 | --- | --- |
 | `starts` | start points, or their number: the nominal values plus points drawn uniformly with `seed` (`log10` for positive bounds); default the nominal values |
-| `algorithm` | `"trustRegion"` (default), `"levenbergMarquardt"` or `{ differentialEvolution: { seed, population, f, cr, polish } }` ([optimizers](fitting.md#the-optimizer)) |
+| `algorithm` | `"trustRegion"` (default), `"levenbergMarquardt"` or `{ differentialEvolution: { seed, population, f, cr, polish } }` ([optimizers](fitting.md#the-optimizer)); start `k` evolves the population of run `k` of the seed |
 | `maxIterations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | stopping rules; `maxIterations` 100, tolerances default to the integrator's relative tolerance, at least `1e-8` ([the fit](petab.md#the-fit)) |
 | `maxSeconds`, `signal` | stop at the next step with the best point (`status` `UserRequested`) |
 | `onStep` | called after every step with `start`, `step`, `simulations`, `seconds` |
 
-The answer carries `x`, `objective`, `cost` (objective plus the `offset` of [the fit](petab.md#the-fit)), `iterations`, `evaluations`, `jacobians`, `status` ([the answer](fitting.md#the-answer)), `simulations`, `start`, `seconds` and `runs`. The page yields between steps, so it stays responsive. The jacobian is forward differences.
+The answer carries `x`, `objective`, `cost` (objective plus the `offset` of [the fit](petab.md#the-fit)), `iterations`, `evaluations`, `jacobians`, `status` ([the answer](fitting.md#the-answer)), `simulations`, `start`, `seconds` and `runs`. The page yields between steps, so it stays responsive. On a pool, the simulations of all starts, of the analyses and of every other caller of the pool together stay within its `maxQueuedJobs`. The jacobian is forward differences.
+
+### The analyses of a problem
+
+The [analyses at a point](petab.md#analyses-at-a-point) run in `compiler.wasm` with their simulations on the engine of the page:
+
+```js
+const profiles = await problem.profile(fit.x, { parameters: ["k1"], maxPoints: 30, onPoint, signal });
+const fisher = await problem.fisher(fit.x); // central differences, standardErrors, correlation, intervals
+const sobol = await problem.sensitivity({ samples: 512, observables: ["obs_a"], onProgress, signal });
+const curves = await problem.predict(fit.x, { points: 200 });
+const { profiles: profilesPlot, correlation, sensitivity } = createFitPlots({ plot });
+plot.render(profilesPlot(profiles));
+```
+
+`profile` takes the settings of the walk in camelCase (`alpha`, `degreesOfFreedom`, `initialStep`, `minStep`, `maxStep`, `stepFactor`, `maxCostFraction`, `maxPoints`, `flatness`, `reoptimize`) and `optimizer`, the settings of `fit`; `onPoint` gets every walked point with `scansDone` of `scans`. `sensitivity` takes `method` (`"sobol"`, `"morris"`), `samples`, `levels`, `seed`, `objective`, `observables`, `confLevel` and `resamples`; `onProgress` gets `done` of `total` points. An aborted `signal` rejects with its reason. The keys of the answers are in camelCase (`standardErrors`, `S1Conf`, `muStar`) and their numbers `Float64Array`s.
 
 ### A problem evaluated in this page
 
