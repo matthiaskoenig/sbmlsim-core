@@ -163,6 +163,7 @@ Preparation resolves output columns, times, changes and varying targets once; ev
 | `sbmlsim-units` | pint units: parsing, conversions, the unit ids of a model, see [Units](units.md) |
 | `sbmlsim-chaos` | polynomial chaos expansion: multi-indices, design matrix, surrogate, fit with degree selection and Sobol indices |
 | `sbmlsim-thin` | Ramer-Douglas-Peucker thinning of a figure line, behind `sbmlsim_core.chart.thinning` |
+| `sbmlsim-fitplots` | the figures of a fit as `figure/1` specs, in python and in `plot.wasm`, see [Fit plots](fitplots.md) |
 | `sbmlsim-csolvers` | CVODE and SuiteSparse, built from source |
 | `sbmlsim-cli` | the command line `sbmlsim-core` |
 | `sbmlsim-sbml` | the SBML core reader, every level and version, on crates.io |
