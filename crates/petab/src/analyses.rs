@@ -280,7 +280,7 @@ pub struct FisherAnswer {
     pub correlation: Vec<Vec<f64>>,
     /// The confidence interval of every parameter at the level, in the units of the model:
     /// `value -+ z se` on its scale; not a number where the error is none.
-    pub intervals: Vec<[f64; 2]>,
+    pub intervals: Vec<Vec<f64>>,
     /// The confidence level of the intervals.
     pub level: f64,
     /// `sensitivities` or `central_differences`.
@@ -413,7 +413,7 @@ pub fn fisher_information<S: Source>(
         covariance: square(&statistics.covariance),
         standard_errors: statistics.standard_errors,
         correlation: square(&statistics.correlation),
-        intervals: intervals.into_iter().map(|(l, u)| [l, u]).collect(),
+        intervals: intervals.into_iter().map(|(l, u)| vec![l, u]).collect(),
         level: request.level,
         jacobian: of.to_string(),
         step,
@@ -484,7 +484,7 @@ pub struct Profile {
     pub scale: String,
     /// The confidence interval `[lower, upper]`, `None` on a side where the profile stays below
     /// the threshold up to the bound.
-    pub interval: [Option<f64>; 2],
+    pub interval: Vec<Option<f64>>,
     /// `identifiable`, `non_identifiable_lower`, `non_identifiable_upper`,
     /// `non_identifiable` or `structural`; `None` where a point failed or did not converge.
     pub identifiability: Option<String>,
@@ -744,7 +744,7 @@ impl Profiling {
                     lower: self.space.lower[index],
                     upper: self.space.upper[index],
                     scale: scale_name(scale).to_string(),
-                    interval: [profile.ci_lower, profile.ci_upper],
+                    interval: vec![profile.ci_lower, profile.ci_upper],
                     identifiability: profile.identifiability.map(|i| i.name().to_string()),
                 }
             })

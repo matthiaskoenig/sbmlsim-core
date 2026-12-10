@@ -463,6 +463,154 @@ impl PetabProblemPy {
         Ok(out)
     }
 
+    /// The profile likelihood of estimated parameters around a point (the nominal values
+    /// without one, usually the best fit `x` of `fit`): every point fits the other parameters
+    /// again, a scan ends at the threshold of the confidence level, at the bound or after
+    /// `max_points`. `parameters` are the ids to profile (every estimated parameter without),
+    /// `settings` the walk (`alpha`, `degrees_of_freedom`, `initial_step`, `min_step`,
+    /// `max_step`, `step_factor`, `max_cost_fraction`, `max_points`, `flatness`,
+    /// `reoptimize`) and `optimizer` the settings of the fits of the points, as the ones of
+    /// `fit`. Gives a dict of the `threshold`, the `minimum` objective, the `level`, the
+    /// `parameters`, the point `x` and the `profiles`, each with its `values`, `objectives`,
+    /// `converged`, `paths`, `interval` and `identifiability`, the input of
+    /// `fitplots.profiles`.
+    #[pyo3(signature = (x=None, *, parameters=None, settings=None, optimizer=None, threads=None))]
+    fn profile<'py>(
+        &self,
+        py: Python<'py>,
+        x: Option<Vec<f64>>,
+        parameters: Option<Vec<String>>,
+        settings: Option<&Bound<'_, PyAny>>,
+        optimizer: Option<&Bound<'_, PyAny>>,
+        threads: Option<usize>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let x = self.point(x)?;
+        let request = sbmlsim_petab::analyses::ProfileRequest {
+            parameters: parameters.unwrap_or_default(),
+            settings: from_python(settings, "settings")?,
+            optimizer: from_python(optimizer, "optimizer")?,
+        };
+        let threads = threads.unwrap_or_else(default_threads);
+        let answer = py
+            .detach(|| self.executor.profile_likelihood(&x, &request, threads))
+            .map_err(petab_error)?;
+        to_python(py, &answer)
+    }
+
+    /// The Fisher information at a point (the nominal values without): `J'J` of the residuals
+    /// of the data in the space the fit searches the parameters, with the `covariance`, the
+    /// `standard_errors`, the `correlation` and the confidence `intervals` of the `level`.
+    /// `jacobian` is `"auto"` (the forward sensitivities where every experiment carries them,
+    /// else the central differences), `"sensitivities"` or `"central_differences"` of the
+    /// relative `step` (the cube root of the relative tolerance without). The dict is the input
+    /// of `fitplots.correlation` as it is.
+    #[pyo3(signature = (x=None, *, level=0.95, jacobian="auto", step=None, rank_tolerance=None, threads=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn fisher<'py>(
+        &self,
+        py: Python<'py>,
+        x: Option<Vec<f64>>,
+        level: f64,
+        jacobian: &str,
+        step: Option<f64>,
+        rank_tolerance: Option<f64>,
+        threads: Option<usize>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        use sbmlsim_petab::analyses::{FisherRequest, JacobianOf};
+        let x = self.point(x)?;
+        let jacobian = match jacobian {
+            "auto" => JacobianOf::Auto,
+            "sensitivities" => JacobianOf::Sensitivities,
+            "central_differences" => JacobianOf::CentralDifferences,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "jacobian: {other:?} is none of \"auto\", \"sensitivities\" and \
+                     \"central_differences\""
+                )));
+            }
+        };
+        let defaults = FisherRequest::default();
+        let request = FisherRequest {
+            level,
+            jacobian,
+            step,
+            rank_tolerance: rank_tolerance.unwrap_or(defaults.rank_tolerance),
+        };
+        let threads = threads.unwrap_or_else(default_threads);
+        let answer = py
+            .detach(|| self.executor.fisher_information(&x, &request, threads))
+            .map_err(petab_error)?;
+        to_python(py, &answer)
+    }
+
+    /// The global sensitivity of the objective and of the simulated values of `observables` at
+    /// their measurements over the bounds of the estimated parameters, uniform on the scale
+    /// the fit searches them: `method` `"sobol"` (the first order and total indices of the
+    /// matrix of Saltelli of `samples` base samples, 512 without, each `d + 2` evaluations) or
+    /// `"morris"` (the elementary effects of `samples` trajectories, 64 without, on a grid of
+    /// `levels`), the intervals the bootstrap of `resamples` at `conf_level`. Gives a dict of
+    /// the `outputs` (the objective and every observable over its measurements, the input of
+    /// `fitplots.sensitivity` for Sobol) and the indices of every observable at each of its
+    /// measurements (`observables`).
+    #[pyo3(signature = (*, method="sobol", samples=None, levels=4, seed=0, objective=true, observables=None, conf_level=0.95, resamples=100))]
+    #[allow(clippy::too_many_arguments)]
+    fn sensitivity<'py>(
+        &self,
+        py: Python<'py>,
+        method: &str,
+        samples: Option<usize>,
+        levels: usize,
+        seed: u64,
+        objective: bool,
+        observables: Option<Vec<String>>,
+        conf_level: f64,
+        resamples: usize,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        use sbmlsim_petab::analyses::{Method, SensitivityRequest};
+        let method = match method {
+            "sobol" => Method::Sobol,
+            "morris" => Method::Morris,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "method: {other:?} is none of \"sobol\" and \"morris\""
+                )));
+            }
+        };
+        let request = SensitivityRequest {
+            method,
+            samples,
+            levels,
+            seed,
+            objective,
+            observables: observables.unwrap_or_default(),
+            conf_level,
+            resamples,
+        };
+        let answer = py
+            .detach(|| self.executor.global_sensitivity(&request))
+            .map_err(petab_error)?;
+        to_python(py, &answer)
+    }
+
+    /// The prediction at a point (the nominal values without): every experiment simulated on
+    /// `points` times from its start to its last measured time, the measured times among them,
+    /// and every observable of its measurements read off it. Gives a list of curves, each
+    /// with its `observable`, `experiment`, `simulation`, `time` and `values`, the `curves` of
+    /// `fitplots.observables`.
+    #[pyo3(signature = (x=None, *, points=200))]
+    fn predict<'py>(
+        &self,
+        py: Python<'py>,
+        x: Option<Vec<f64>>,
+        points: usize,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let x = self.point(x)?;
+        let curves = py
+            .detach(|| self.executor.predict(&x, points))
+            .map_err(petab_error)?;
+        to_python(py, &curves)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Problem(parameters={}, measurements={}, simulations={}, models={})",
@@ -472,6 +620,27 @@ impl PetabProblemPy {
             self.plan().models.len()
         )
     }
+}
+
+/// A value of a request read from python, its default without one.
+fn from_python<T: serde::de::DeserializeOwned + Default>(
+    value: Option<&Bound<'_, PyAny>>,
+    name: &str,
+) -> PyResult<T> {
+    match value {
+        None => Ok(T::default()),
+        Some(value) => {
+            serde_path_to_error::deserialize(&mut pythonize::Depythonizer::from_object(value))
+                .map_err(|error| {
+                    PyValueError::new_err(format!("{name}: {}: {}", error.path(), error.inner()))
+                })
+        }
+    }
+}
+
+/// An answer as the dicts, lists and floats of python.
+fn to_python<'py, T: serde::Serialize>(py: Python<'py>, value: &T) -> PyResult<Bound<'py, PyAny>> {
+    pythonize::pythonize(py, value).map_err(|error| PyValueError::new_err(error.to_string()))
 }
 
 fn default_threads() -> usize {

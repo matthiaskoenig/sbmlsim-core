@@ -137,8 +137,7 @@ fn the_profile_of_an_identifiable_parameter_is_the_parabola_of_its_error() {
     assert_eq!(k1.parameter, "k1");
     assert_eq!(k1.identifiability.as_deref(), Some("identifiable"));
     assert_eq!(k1.scale, "log10");
-    let [lower, upper] = k1.interval;
-    let (lower, upper) = (lower.unwrap(), upper.unwrap());
+    let (lower, upper) = (k1.interval[0].unwrap(), k1.interval[1].unwrap());
     assert!(lower < x[0] && x[0] < upper, "{lower} {} {upper}", x[0]);
     // near the optimum the profile is the parabola of the standard error of the Fisher
     // information (in log10), which the fit of the other parameters makes the marginal one
@@ -162,7 +161,7 @@ fn the_profile_of_an_identifiable_parameter_is_the_parabola_of_its_error() {
         k1.objectives
     );
     // the interval of the profile is the one of the Fisher information to first order
-    let [fisher_lower, fisher_upper] = fisher.intervals[0];
+    let (fisher_lower, fisher_upper) = (fisher.intervals[0][0], fisher.intervals[0][1]);
     assert!((lower.log10() - fisher_lower.log10()).abs() < 0.1 * se * 2.0);
     assert!((upper.log10() - fisher_upper.log10()).abs() < 0.1 * se * 2.0);
 
@@ -526,4 +525,126 @@ fn the_analyses_of_a_page_are_the_ones_of_the_batch() {
         }
     }
     assert!((page.minimum - native.minimum).abs() < 1e-9);
+}
+
+/// The Boehm problem of the examples of the dashboard: 9 parameters, one experiment of 48
+/// measurements of 3 observables.
+fn boehm() -> Executor {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/petab-dashboard/examples/Boehm_JProteomeRes2014/problem.yaml");
+    let problem = PetabProblem::from_path(path).unwrap();
+    Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap()
+}
+
+#[test]
+fn the_analyses_of_boehm_at_its_best_fit() {
+    let executor = boehm();
+    let began = std::time::Instant::now();
+    let fit = executor.fit(&Settings::default(), 4).unwrap();
+    let fitted = began.elapsed().as_secs_f64();
+    let x = fit.x;
+
+    let began = std::time::Instant::now();
+    let fisher = executor
+        .fisher_information(&x, &FisherRequest::default(), 4)
+        .unwrap();
+    let fisher_seconds = began.elapsed().as_secs_f64();
+    assert_eq!(fisher.jacobian, "sensitivities");
+    assert_eq!(fisher.parameters.len(), 9);
+
+    let began = std::time::Instant::now();
+    let profiles = executor
+        .profile_likelihood(&x, &ProfileRequest::default(), 4)
+        .unwrap();
+    let profile_seconds = began.elapsed().as_secs_f64();
+    assert_eq!(profiles.profiles.len(), 9);
+    assert!((profiles.minimum - fit.objective).abs() < 1e-3 * fit.objective.abs());
+    let identifiable = profiles
+        .profiles
+        .iter()
+        .filter(|p| p.identifiability.as_deref() == Some("identifiable"))
+        .count();
+
+    let began = std::time::Instant::now();
+    let sobol = executor
+        .global_sensitivity(&SensitivityRequest {
+            samples: Some(256),
+            observables: vec!["pSTAT5A_rel".into()],
+            ..SensitivityRequest::default()
+        })
+        .unwrap();
+    let sobol_seconds = began.elapsed().as_secs_f64();
+    assert_eq!(sobol.evaluations, 256 * 11);
+
+    let began = std::time::Instant::now();
+    let curves = executor.predict(&x, 200).unwrap();
+    let predict_seconds = began.elapsed().as_secs_f64();
+    assert_eq!(curves.len(), 3);
+    eprintln!(
+        "boehm: fit {fitted:.2} s (objective {}), fisher {fisher_seconds:.3} s, profiles of 9 \
+         parameters {profile_seconds:.2} s ({identifiable} identifiable, points {:?}), sobol of \
+         {} evaluations {sobol_seconds:.2} s ({} failed), prediction {predict_seconds:.3} s",
+        fit.objective,
+        profiles
+            .profiles
+            .iter()
+            .map(|p| p.values.len())
+            .collect::<Vec<_>>(),
+        sobol.evaluations,
+        sobol.failed
+    );
+}
+
+/// The SVG of a plot of `sbmlsim-fitplots` of an input.
+fn rendered(plot: &str, input: &serde_json::Value) -> String {
+    let text = sbmlsim_fitplots::build(plot, &input.to_string())
+        .unwrap_or_else(|error| panic!("{plot}: {error}"));
+    let figure = sbmlsim_plot::parse(&text).unwrap_or_else(|error| panic!("{plot}: {error}"));
+    let svg = sbmlsim_plot::render_svg(&figure);
+    assert!(svg.starts_with("<svg") && !svg.contains("NaN"), "{plot}");
+    svg
+}
+
+#[test]
+fn the_analyses_are_the_inputs_of_the_plots_of_a_fit() {
+    let (executor, x) = fitted();
+    let profiles = executor
+        .profile_likelihood(&x, &ProfileRequest::default(), 2)
+        .unwrap();
+    let svg = rendered("profiles", &serde_json::to_value(&profiles).unwrap());
+    assert!(svg.contains("k1") && svg.contains("k3"));
+    let fisher = executor
+        .fisher_information(&x, &FisherRequest::default(), 2)
+        .unwrap();
+    rendered("correlation", &serde_json::to_value(&fisher).unwrap());
+    let sensitivity = executor
+        .global_sensitivity(&SensitivityRequest {
+            samples: Some(64),
+            observables: vec!["obs_a".into(), "obs_b".into()],
+            ..SensitivityRequest::default()
+        })
+        .unwrap();
+    let svg = rendered("sensitivity", &serde_json::to_value(&sensitivity).unwrap());
+    assert!(svg.contains("obs_b"));
+    let curves = executor.predict(&x, 100).unwrap();
+    let evaluation = executor.evaluate(&x);
+    let measurements: Vec<serde_json::Value> = executor
+        .plan()
+        .measurements
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "observableId": m.observable, "time": m.time, "measurement": m.value
+            })
+        })
+        .collect();
+    rendered(
+        "observables",
+        &serde_json::json!({
+            "measurements": measurements,
+            "simulated": evaluation.simulated,
+            "sigma": evaluation.sigma,
+            "curves": curves,
+        }),
+    );
 }

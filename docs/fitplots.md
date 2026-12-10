@@ -133,7 +133,7 @@ The cost of `cost_bar` is the sum of the squared (weighted) residuals. A steady 
 | Field | Type | Meaning |
 |---|---|---|
 | `parameters` | list of strings | the rows and columns |
-| `matrix` | list of rows | the correlations, `null` where undefined |
+| `matrix` | list of rows | the correlations, `null` where undefined; also read as `correlation`, so the Fisher information of a PEtab problem is an input as it is |
 | `title` | string | the title |
 
 ### Sensitivity

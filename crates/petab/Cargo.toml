@@ -45,5 +45,8 @@ sbmlsim-host = { path = "../host", default-features = false, features = ["native
 
 [dev-dependencies]
 serde_json.workspace = true
+# the analyses render through the plots of the fit
+sbmlsim-fitplots = { path = "../fitplots" }
+sbmlsim-plot = { path = "../plot" }
 sbmlsim-fit = { path = "../fit" }
 sbmlsim-host = { path = "../host", features = ["native"] }
