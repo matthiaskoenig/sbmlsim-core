@@ -234,6 +234,43 @@ test("a pool evaluates a problem with the bits of the loader", async () => {
   }
 });
 
+test("a problem gives its YAML and its tables as its files give them", async () => {
+  const directory = path.join(ROOT, "docs", "demo", "conversion");
+  const read = (name) => readFileSync(path.join(directory, name), "utf8");
+  const names = readdirSync(directory).filter((name) => /\.(ya?ml|tsv|xml)$/.test(name));
+  const problem = await openPetab({
+    compiler: await compiler(),
+    runtime: await loaderRuntime(),
+    files: Object.fromEntries(names.map((name) => [name, read(name)])),
+  });
+  try {
+    const { tables } = problem;
+    assert.equal(tables.yaml.format_version, "2.0.0");
+    assert.deepEqual(tables.yaml.measurement_files, ["measurements.tsv"]);
+    for (const [kind, file] of [
+      ["conditions", "conditions.tsv"],
+      ["experiments", "experiments.tsv"],
+      ["observables", "observables.tsv"],
+      ["measurements", "measurements.tsv"],
+      ["parameters", "parameters.tsv"],
+    ]) {
+      // every row of the file as an object of its cells by the columns of its header
+      const [header, ...lines] = read(file).trim().split("\n").map((line) => line.split("\t"));
+      assert.deepEqual(tables[kind].columns, header, kind);
+      assert.equal(tables[kind].rows.length, lines.length, kind);
+      for (const [k, line] of lines.entries()) {
+        const row = Object.fromEntries(header.map((column, c) => [column, (line[c] ?? "").trim()]));
+        assert.deepEqual(tables[kind].rows[k], row, `${kind} ${k}`);
+      }
+    }
+    assert.equal(tables.measurements.rows.length, problem.nMeasurements);
+    // a kind of table the problem has no file of
+    assert.deepEqual(tables.mappings, { columns: [], rows: [] });
+  } finally {
+    problem.close();
+  }
+});
+
 test("a problem which is not read or planned is refused with the reason", async () => {
   const options = { compiler: await compiler(), runtime: await loaderRuntime() };
   const missing = { ...files(), "observables.tsv": "observableId\tobservableFormula\nobs_a\tA\n" };
@@ -242,6 +279,16 @@ test("a problem which is not read or planned is refused with the reason", async 
     assert.match(error.message, /noiseFormula/);
     return true;
   });
+  // a file the YAML names and the files lack is named
+  const { "measurements.tsv": _, ...incomplete } = files();
+  await assert.rejects(openPetab({ ...options, files: incomplete }), /'measurements\.tsv'/);
+  // a problem of PEtab 1 is refused by its version, with the converter
+  const v1 = {
+    ...files(),
+    "problem.yaml":
+      "format_version: 1\nparameter_file: parameters.tsv\nproblems:\n  - sbml_files: [model.xml]\n    condition_files: [conditions.tsv]\n",
+  };
+  await assert.rejects(openPetab({ ...options, files: v1 }), /format version 1.*petab1to2/s);
   const bytes = Object.fromEntries(
     Object.entries(files()).map(([name, text]) => [name, new TextEncoder().encode(text)]),
   );

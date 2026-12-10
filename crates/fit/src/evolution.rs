@@ -190,6 +190,14 @@ impl Evolution {
             .collect()
     }
 
+    /// The generation the evolution is at and the cost of its best member; `None` before its
+    /// population is evaluated.
+    pub(crate) fn position(&self) -> Option<(u64, f64)> {
+        self.state
+            .as_ref()
+            .map(|state| (state.generation, state.costs[0]))
+    }
+
     /// Where the evolution ends when it is stopped now, `None` before its population is
     /// evaluated.
     pub(crate) fn stopped(&self) -> Option<Ended> {

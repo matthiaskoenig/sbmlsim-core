@@ -143,6 +143,23 @@ test("a page fits the problem of the demo as the command line does", async (t) =
     assert.ok(steps.length >= fit.iterations, `${steps.length}`);
     assert.equal(steps.at(-1).simulations, fit.simulations);
     assert.ok(steps.every((step, k) => step.step === k + 1 && step.start === 0));
+    // the trace of a run: its cost at the start and after every iteration, the last its cost
+    assert.ok(fit.trace instanceof Float64Array);
+    assert.equal(fit.trace.length, fit.iterations + 1);
+    assert.equal(fit.trace.at(-1), fit.cost);
+    assert.deepEqual(fit.runs[0].trace, fit.trace);
+    assert.ok(Math.abs(fit.trace[0] - fit.offset + nominal.llh) < 1e-9 * Math.abs(nominal.llh), `${fit.trace[0]}`);
+    assert.ok(fit.trace.every((cost, k) => k === 0 || cost <= fit.trace[k - 1]), `${fit.trace}`);
+    // every step reports the cost of the iteration its run is at, from its first evaluation on
+    assert.equal(steps[0].cost, null);
+    assert.equal(steps[0].iteration, null);
+    for (const step of steps.filter(({ cost }) => cost !== null)) {
+      assert.equal(step.cost, fit.trace[step.iteration], `${step.step}`);
+      assert.equal(step.objective, step.cost - fit.offset);
+    }
+    assert.equal(steps.at(-1).iteration, fit.iterations);
+    assert.equal(steps.at(-1).cost, fit.cost);
+    assert.equal(steps.at(-1).objective, fit.objective);
     if (!cliHasPetab()) {
       if (process.env.SBMLSIM_CORE_REQUIRE_CASES) throw new Error("the command line has no command petab");
       t.diagnostic("the command line has no command petab (build it with --features native)");
@@ -236,6 +253,8 @@ test("a fit which is aborted answers with the point it reached", async () => {
     });
     assert.equal(fit.status, "UserRequested");
     assert.ok(fit.iterations < full.iterations, `${fit.iterations} ${full.iterations}`);
+    assert.equal(fit.trace.length, fit.iterations + 1);
+    assert.deepEqual(fit.trace, full.trace.subarray(0, fit.trace.length));
     const stopped = await problem.fit({ maxSeconds: 0 });
     assert.equal(stopped.status, "UserRequested");
   } finally {

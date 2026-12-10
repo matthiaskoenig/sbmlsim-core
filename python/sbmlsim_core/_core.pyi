@@ -678,8 +678,9 @@ class FitProblem:
         The starts are points of the search space; they share the threads of the problem
         with the simulations of their evaluations, the GIL released. `settings` is the
         `optimizer` of a request of `fit/1`. One dict per start: `x`, `cost`, `start_cost`,
-        `status`, `polish_status`, `iterations`, `evaluations`, `jacobians` and `seconds`, or
-        `error` for a run which failed.
+        `status`, `polish_status`, `iterations`, `evaluations`, `jacobians`, `seconds` and
+        `trace` (the cost at the start and after every iteration), or `error` for a run which
+        failed.
         """
 
 class PetabProblem:
@@ -801,7 +802,8 @@ class PetabProblem:
 
         A tolerance of the optimizer which `settings` does not give (`gradient_tolerance`,
         `step_tolerance`, `cost_tolerance`) is the relative tolerance of the integrator,
-        at least 1e-8.
+        at least 1e-8. The `trace` of the answer is the cost at the start and after every
+        iteration.
         """
 
 class BatchExecutor:

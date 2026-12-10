@@ -187,6 +187,13 @@ class PetabProblem {
     this.nSimulations = summary.simulations;
     /** The number of the measurements. */
     this.nMeasurements = summary.measurements;
+    /**
+     * The YAML file and the tables as the files give them: `yaml`, the YAML as an object, and
+     * `conditions`, `experiments`, `observables`, `measurements`, `parameters` and `mappings`,
+     * each `{ columns, rows }`, every row an object of its cells (text) by its columns; a kind
+     * the problem has no file of is a table without columns and rows.
+     */
+    this.tables = tablesOf(summary.tables);
     this.engine = engine;
     this.closed = false;
   }
@@ -303,15 +310,20 @@ class PetabProblem {
    *   after which they stop at the best point they reached
    * @param {AbortSignal} [options.signal] stops the fits at their next step, with the best
    *   point they reached
-   * @param {(step: {start: number, step: number, simulations: number, seconds: number}) => void} [options.onStep]
-   *   called after the simulations of every step of every fit
+   * @param {(step: {start: number, step: number, simulations: number, seconds: number,
+   *   iteration: number|null, cost: number|null, objective: number|null}) => void} [options.onStep]
+   *   called after the simulations of every step of every fit, with the iteration its optimizer
+   *   is at once it took them, the `cost` of its point there and the `objective` of PEtab of
+   *   that point (`null` before the fit evaluated its start); a step which ends no iteration
+   *   reports the iteration of the one before
    * @returns {Promise<{x: Float64Array, objective: number, cost: number, iterations: number,
    *   evaluations: number, jacobians: number, status: string, polishStatus: string|null,
-   *   simulations: number, seconds: number, start: Float64Array, runs: object[]}>} the best
-   *   fit (`status` one name of the optimizer, of an evolution the one of its population,
-   *   `polishStatus` the status of its polish), the one of the
+   *   simulations: number, seconds: number, start: Float64Array, trace: Float64Array,
+   *   runs: object[]}>} the best fit (`status` one name of the optimizer, of an evolution the
+   *   one of its population, `polishStatus` the status of its polish), the one of the
    *   lowest `objective` (the negative log posterior, the negative log-likelihood of a problem
-   *   without priors), and every fit as `runs`, in the order of the starts
+   *   without priors), and every fit as `runs`, in the order of the starts; the `trace` of a
+   *   fit is its cost at the start and after every iteration, `iterations + 1` costs
    */
   async fit(options = {}) {
     this.checkOpen();
@@ -390,26 +402,14 @@ class PetabProblem {
   /** Runs one fit to its end: asks, simulates on the engine of the problem, tells. */
   async run({ fit, offset, start }, k, { began, onStep, check }) {
     let simulations = 0;
-    for (let step = 1; ; step += 1) {
+    const shift = number(offset);
+    const ask = () => {
       this.checkOpen();
       check();
-      const answer = this.api.json("petab_fit_ask", [fit], []);
-      if (answer.done !== undefined) {
-        const done = answer.done;
-        return {
-          x: numbers(done.x),
-          objective: number(done.objective),
-          cost: number(done.cost),
-          offset: number(offset),
-          iterations: done.iterations,
-          evaluations: done.evaluations,
-          jacobians: done.jacobians,
-          status: done.status,
-          polishStatus: done.polish_status ?? null,
-          simulations,
-          start: Float64Array.from(start),
-        };
-      }
+      return this.api.json("petab_fit_ask", [fit], []);
+    };
+    let answer = ask();
+    for (let step = 1; answer.done === undefined; step += 1) {
       // the simulations of a step run to their end: a fit is stopped between its steps
       const results = await this.engine.simulate(answer.simulate);
       simulations += results.length;
@@ -417,9 +417,38 @@ class PetabProblem {
       const input = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
       const { status, answers } = this.api.call("petab_fit_tell", [fit], [input, encoded.bytes], 2);
       if (status !== 1) throw new PetabError(new TextDecoder().decode(answers[0]) || "petab_fit_tell failed");
-      onStep?.({ start: k, step, simulations, seconds: (performance.now() - began) / 1000 });
       await yieldToHost();
+      // the next ask runs the optimizer over the simulations it was told, so it knows where
+      // the step took it
+      answer = ask();
+      const at = answer.done ?? answer;
+      const iteration = answer.done?.iterations ?? at.iteration ?? null;
+      const cost = at.cost === null || at.cost === undefined ? null : number(at.cost);
+      onStep?.({
+        start: k,
+        step,
+        simulations,
+        seconds: (performance.now() - began) / 1000,
+        iteration,
+        cost,
+        objective: cost === null ? null : cost - shift,
+      });
     }
+    const done = answer.done;
+    return {
+      x: numbers(done.x),
+      objective: number(done.objective),
+      cost: number(done.cost),
+      offset: shift,
+      iterations: done.iterations,
+      evaluations: done.evaluations,
+      jacobians: done.jacobians,
+      status: done.status,
+      polishStatus: done.polish_status ?? null,
+      simulations,
+      start: Float64Array.from(start),
+      trace: numbers(done.trace),
+    };
   }
 
   /** Drops the problem, its plan in `compiler.wasm` and its models in the engine. */
@@ -429,6 +458,22 @@ class PetabProblem {
     this.api.exports.petab_close(this.handle);
     this.engine.close();
   }
+}
+
+/** The kinds of the tables of a problem of PEtab v2, as `problem.tables` names them. */
+const TABLE_KINDS = ["conditions", "experiments", "observables", "measurements", "parameters", "mappings"];
+
+/** The tables of the summary of `petab_open` with every row as an object by its columns. */
+function tablesOf(tables) {
+  const out = { yaml: tables.yaml };
+  for (const kind of TABLE_KINDS) {
+    const { columns, rows } = tables[kind];
+    out[kind] = {
+      columns,
+      rows: rows.map((cells) => Object.fromEntries(columns.map((column, k) => [column, cells[k]]))),
+    };
+  }
+  return out;
 }
 
 /** The settings of `sbmlsim_fit::Settings` from the options of `fit`. */

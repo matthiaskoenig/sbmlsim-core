@@ -41,7 +41,8 @@ pub use plan::{
     DataAtChange, Evaluation, ExtensionPolicy, InitialValue, Noise, Options, ParameterScale, Plan,
     PlanParameter, PlannedMeasurement, PlannedModel, PlannedSimulation, SensitivityLink,
 };
-pub use problem::{Directory, Files, InMemory, PetabProblem};
+pub use problem::{Directory, Files, InMemory, PetabProblem, Tables};
+pub use tables::Table;
 
 #[cfg(feature = "native")]
 pub use execute::{Executor, FitAnswer};
