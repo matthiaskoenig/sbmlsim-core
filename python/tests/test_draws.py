@@ -32,8 +32,8 @@ def model() -> sbmlsim_core.LoadedModel:
     return sbmlsim_core.Runtime().load_compiled(sbmlsim_core.compile_sbml(SBML))
 
 
-def p(seed: int | None) -> float:
-    """The value of `p` of a simulation with the seed `seed`, none without it."""
+def request_of(seed: int | None) -> dict:
+    """A simulation of `p` from 0 to 1 with the seed `seed`, none without it."""
     request = {
         "contract": sbmlsim_core.SIMULATION_CONTRACT,
         "start": 0.0,
@@ -55,7 +55,12 @@ def p(seed: int | None) -> float:
     }
     if seed is not None:
         request["seed"] = seed
-    return float(model().instance().simulate(request).values[0, 1])
+    return request
+
+
+def p(seed: int | None) -> float:
+    """The value of `p` of a simulation with the seed `seed`, none without it."""
+    return float(model().instance().simulate(request_of(seed)).values[0, 1])
 
 
 def test_the_description_lists_the_draws() -> None:
@@ -82,3 +87,20 @@ def test_a_stepper_draws_from_its_seed() -> None:
     assert stepper.parameters[index] == p(7)
     with pytest.raises(sbmlsim_core.RequestError, match=r"p__0.*seed"):
         model().stepper()
+
+
+def test_every_point_of_a_prepared_batch_draws_its_own() -> None:
+    prepared = model().prepare(request_of(7), varying=["x"])
+    points = [[1.0 + i] for i in range(6)]
+    with model().batch_executor(threads=2) as executor:
+        first = [
+            float(t.values[0, 1]) for t in executor.simulate_prepared(prepared, points)
+        ]
+        again = [
+            float(t.values[0, 1]) for t in executor.simulate_prepared(prepared, points)
+        ]
+    assert len(set(first)) == len(first), first
+    assert all(2.0 < drawn < 4.0 for drawn in first), first
+    # the same batch again draws the same, and the point 0 draws as the seed itself
+    assert again == first
+    assert first[0] == p(7)

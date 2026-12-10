@@ -550,7 +550,8 @@ impl BatchExecutor {
         })
     }
 
-    /// Runs numeric rows in order on the retained workers.
+    /// Runs numeric rows in order on the retained workers; the row `i` draws the draws of
+    /// distrib of the child seed `i` of the seed of the request (the seed itself for the row 0).
     fn simulate_prepared(
         &self,
         py: Python<'_>,
@@ -571,8 +572,9 @@ impl BatchExecutor {
         py.detach(|| state.pool.ensure(points.len()))
             .map_err(batch_error)?;
         let workers = state.pool.workers().expect("the pool of a batch which ran");
-        run_batch(py, workers, &points, point_at, |instance, values| {
-            instance.simulate_prepared(&prepared.prepared, values)
+        let read = |point: &Bound<'_, PyAny>, at: usize| Ok((at as u64, point_at(point, at)?));
+        run_batch(py, workers, &points, read, |instance, (at, values)| {
+            instance.simulate_prepared_at(&prepared.prepared, values, *at)
         })
     }
 

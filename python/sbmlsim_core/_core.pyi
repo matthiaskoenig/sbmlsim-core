@@ -778,7 +778,11 @@ class BatchExecutor:
     def simulate_prepared(
         self, prepared: PreparedSimulation, points: Iterable[Sequence[float]]
     ) -> list[SimulationOutput | PointError]:
-        """Runs numeric rows in order, retaining workers and prepared plans."""
+        """Runs numeric rows in order, retaining workers and prepared plans.
+
+        The row `i` draws the draws of distrib of the child seed `i` of the seed of the
+        request, the seed itself for the row 0, so every row draws its own.
+        """
 
     def simulate_plans(
         self, plans: Iterable[tuple[PreparedSimulation, Sequence[float]]]

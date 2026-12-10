@@ -84,9 +84,22 @@ impl NativeInstance {
         prepared: &crate::PreparedSimulation,
         values: &[f64],
     ) -> Result<SimulationResult, EngineError> {
+        self.simulate_prepared_at(prepared, values, 0)
+    }
+
+    /// [`NativeInstance::simulate_prepared`] as the point `point` of a batch, whose draws of
+    /// distrib and order of simultaneous events come from the child seed `point` of the seed
+    /// of the request (the seed itself for the point 0; see
+    /// `sbmlsim_engine::Engine::simulate_prepared_at`).
+    pub fn simulate_prepared_at(
+        &mut self,
+        prepared: &crate::PreparedSimulation,
+        values: &[f64],
+        point: u64,
+    ) -> Result<SimulationResult, EngineError> {
         self.store.begin();
         let plan = self.plan_of(prepared)?;
-        self.engine.simulate_prepared(&plan, values)
+        self.engine.simulate_prepared_at(&plan, values, point)
     }
 
     /// Reads the initialized selections of the model, in the order of the description and
