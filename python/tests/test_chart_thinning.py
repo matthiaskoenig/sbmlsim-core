@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from sbmlsim_core.chart import Chart, ChartAxis
+from sbmlsim_core.chart import Chart, ChartAxis, plain_spec
 from sbmlsim_core.chart.thinning import (
     THIN_MIN_POINTS,
     THIN_TOLERANCE,
@@ -51,8 +51,11 @@ def _doses(n: int = 5000, seed: int = 1) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _spec(chart: Chart) -> dict[str, Any]:
-    """Get the spec of a chart through its JSON, as the renderer reads it."""
-    return json.loads(chart.to_json())
+    """Get the spec of a chart through its JSON, as the renderer reads it.
+
+    The long columns of the JSON are encoded, and given as arrays here.
+    """
+    return plain_spec(json.loads(chart.to_json()))
 
 
 def _kept_of(original: np.ndarray, thinned: list[float | None]) -> np.ndarray:

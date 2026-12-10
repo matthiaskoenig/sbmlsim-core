@@ -46,6 +46,8 @@ canvas.onpointermove = (e) => show(figure.pick(e.offsetX, e.offsetY));
 figure.dispose();
 ```
 
+A column of a spec, an array of numbers and `null` (a gap), may since 0.78.0 also be `{"f64": "<base64>"}`, the base64 of its doubles in little endian order, which `Chart.to_json` of the python package writes for the long columns of lines ([the columns of 0.78.0](plot.md#the-columns-of-0780)). The renderer reads both forms, so `render`, `prepare`, `attachFigure` and `hydrateFigures` take such a spec as it is, without decoding it first. A page which reads the numbers of a spec itself takes them from `columnValues(column)` of `sbmlsim-core/plot`, a `Float64Array` of a column of either form, a gap NaN, in browsers and Node alike (`atob` and `DataView`, no `Buffer`).
+
 `plot.colors({scale, values, missing})` (since 0.52.0) gives the colours `#rrggbb` the renderer fills the polygons of a `polygons` element with, one per value, `missing` for a value without one. A refused spec raises a `PlotError`. The contract, the classes of the SVG and the measured times are on the page [Figures](plot.md).
 
 `figure.mjs` draws a spec into a container (replacing an SVG already there, e.g. the static figure of a report) and makes it interactive with the DOM alone, also from `file://`:

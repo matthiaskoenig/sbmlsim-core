@@ -3119,6 +3119,33 @@ var sbmlsimCore = (() => {
     instance.exports._initialize?.();
     return { exports: instance.exports, diagnostics: () => written.trim().slice(0, MAX_DIAGNOSTICS) };
   }
+  function columnValues(column) {
+    if (Array.isArray(column)) {
+      return Float64Array.from(column, (v) => typeof v === "number" && Number.isFinite(v) ? v : NaN);
+    }
+    const keys = column !== null && typeof column === "object" ? Object.keys(column) : [];
+    if (keys.length !== 1 || keys[0] !== "f64" || typeof column.f64 !== "string") {
+      throw new PlotError('a column is an array of numbers or {"f64": "<base64>"}');
+    }
+    let binary;
+    try {
+      binary = atob(column.f64);
+    } catch {
+      throw new PlotError("`f64` is no base64 of doubles");
+    }
+    if (binary.length % 8 !== 0) {
+      throw new PlotError(`\`f64\` holds ${binary.length} bytes, which are no whole doubles of 8 bytes`);
+    }
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const view = new DataView(bytes.buffer);
+    const values = new Float64Array(binary.length / 8);
+    for (let i = 0; i < values.length; i += 1) {
+      const v = view.getFloat64(i * 8, true);
+      values[i] = Number.isFinite(v) ? v : NaN;
+    }
+    return values;
+  }
   function textOf(spec) {
     const text2 = typeof spec === "string" ? spec : JSON.stringify(spec);
     if (typeof text2 !== "string") throw new TypeError("the spec is not JSON");
@@ -3442,6 +3469,13 @@ var sbmlsimCore = (() => {
     if (ka.length !== keys(b).length) return false;
     return ka.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
   }
+  function valueCount(column) {
+    try {
+      return columnValues(column).length;
+    } catch {
+      return void 0;
+    }
+  }
   function recolouredElements(current, next) {
     const plots = /* @__PURE__ */ new Set(["plots"]);
     const elements = /* @__PURE__ */ new Set(["elements"]);
@@ -3456,7 +3490,7 @@ var sbmlsimCore = (() => {
       for (let e = 0; e < eb.length; e += 1) {
         const [x, y] = [ea[e], eb[e]];
         if (x?.kind === "polygons" && y?.kind === "polygons") {
-          if (!sameBut(x, y, RECOLOURED) || y.values?.length !== y.rings?.length) return null;
+          if (!sameBut(x, y, RECOLOURED) || valueCount(y.values) !== y.rings?.length) return null;
           if (!sameJson(x.values, y.values) || !sameJson(x.scale, y.scale)) changed.push([x, y]);
         } else if (!sameJson(x, y)) {
           return null;
@@ -3621,7 +3655,7 @@ var sbmlsimCore = (() => {
         }
         break;
       case "polygons": {
-        const value = element.values?.[hit.index];
+        const value = element.values === void 0 ? void 0 : columnValues(element.values)[hit.index];
         const bar = plot.colorbar ?? plot.colorbars?.[0];
         const label = bar?.label ? oneLine(bar.label) : "value";
         lines.push([label, typeof value === "number" && Number.isFinite(value) ? format(value) : "no value"]);

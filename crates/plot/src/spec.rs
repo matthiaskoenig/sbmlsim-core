@@ -3,7 +3,9 @@
 //! Every object refuses unknown fields and uses snake case. A field with a default may be absent.
 //!
 //! In every numeric data array JSON `null` is a gap, a value which is not there, and reads as
-//! `f64::NAN`; a NaN is written as `null`.
+//! `f64::NAN`; a NaN is written as `null`. Since 0.78.0 such an array, a column of an element,
+//! may also be given as `{"f64": "<base64>"}`, the base64 of its doubles (see
+//! [`decode_f64`]), which reads as the same numbers.
 
 // a negated comparison also refuses NaN, which is intended
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -974,25 +976,120 @@ fn kind_fields(kind: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// Serde helpers of the numeric data arrays: JSON `null` is a gap and reads as NaN, and a NaN
-/// is written as `null`.
+pub use nums::{decode_f64, encode_f64};
+
+/// Serde helpers of the numeric data arrays, the columns of the elements: JSON `null` is a gap
+/// and reads as NaN, and a NaN is written as `null`. A column is read from either of its two
+/// forms (see [`nums::Column`]) and written as an array.
 mod nums {
+    use std::fmt;
+
+    use base64::Engine as _;
+    use serde::de::{self, MapAccess, SeqAccess, Visitor};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    fn gap(v: Option<f64>) -> f64 {
-        v.unwrap_or(f64::NAN)
-    }
+    /// The key of the encoded form of a column, `{"f64": "<base64>"}`.
+    pub const F64: &str = "f64";
+
     fn value(v: &f64) -> Option<f64> {
         if v.is_nan() { None } else { Some(*v) }
+    }
+
+    /// The numbers of a column given as the base64 (RFC 4648, the standard alphabet with its
+    /// padding) of its doubles, each the 8 bytes of IEEE 754 binary64 in little endian order. A
+    /// value which is not finite (NaN of any payload or an infinity) is a gap, as `null` is in
+    /// an array, and reads as NaN; every other double reads back bit for bit.
+    ///
+    /// # Errors
+    ///
+    /// Gives the message of a text which is no such base64 or whose bytes are no whole doubles.
+    pub fn decode_f64(text: &str) -> Result<Vec<f64>, String> {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .map_err(|e| format!("`{F64}` is no base64 of doubles: {e}"))?;
+        if bytes.len() % 8 != 0 {
+            return Err(format!(
+                "`{F64}` holds {} bytes, which are no whole doubles of 8 bytes",
+                bytes.len()
+            ));
+        }
+        Ok(bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|b| {
+                let v = f64::from_le_bytes(*b);
+                if v.is_finite() { v } else { f64::NAN }
+            })
+            .collect())
+    }
+
+    /// The base64 of [`decode_f64`] of the doubles of a column, a value which is not finite
+    /// written as the quiet NaN `0x7ff8000000000000`, so the numbers of a column have one text.
+    pub fn encode_f64(values: &[f64]) -> String {
+        let mut bytes = Vec::with_capacity(values.len() * 8);
+        for v in values {
+            let v = if v.is_finite() { *v } else { f64::NAN };
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    /// A column of an element: a JSON array of numbers and `null`, or (since 0.78.0) the object
+    /// `{"f64": "<base64>"}` of its doubles (see [`decode_f64`]). Both read as the same numbers,
+    /// a gap as NaN.
+    pub struct Column(pub Vec<f64>);
+
+    impl<'de> Deserialize<'de> for Column {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            d.deserialize_any(ColumnVisitor)
+        }
+    }
+
+    struct ColumnVisitor;
+
+    impl<'de> Visitor<'de> for ColumnVisitor {
+        type Value = Column;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            write!(
+                f,
+                "an array of numbers and null or {{\"{F64}\": \"<base64>\"}}"
+            )
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Column, A::Error> {
+            let mut values = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(1 << 20));
+            while let Some(v) = seq.next_element::<Option<f64>>()? {
+                values.push(v.unwrap_or(f64::NAN));
+            }
+            Ok(Column(values))
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Column, A::Error> {
+            let mut values = None;
+            while let Some(key) = map.next_key::<String>()? {
+                if key != F64 {
+                    return Err(de::Error::custom(format!(
+                        "unknown field `{key}` of a column, expected `{F64}`"
+                    )));
+                }
+                if values.is_some() {
+                    return Err(de::Error::duplicate_field(F64));
+                }
+                let text: String = map.next_value()?;
+                values = Some(decode_f64(&text).map_err(de::Error::custom)?);
+            }
+            values
+                .map(Column)
+                .ok_or_else(|| de::Error::missing_field(F64))
+        }
     }
 
     pub mod vec {
         use super::*;
         pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f64>, D::Error> {
-            Ok(Vec::<Option<f64>>::deserialize(d)?
-                .into_iter()
-                .map(gap)
-                .collect())
+            Ok(Column::deserialize(d)?.0)
         }
         pub fn serialize<S: Serializer>(v: &[f64], s: S) -> Result<S::Ok, S::Error> {
             v.iter().map(value).collect::<Vec<_>>().serialize(s)
@@ -1002,8 +1099,7 @@ mod nums {
     pub mod opt_vec {
         use super::*;
         pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<f64>>, D::Error> {
-            Ok(Option::<Vec<Option<f64>>>::deserialize(d)?
-                .map(|v| v.into_iter().map(gap).collect()))
+            Ok(Option::<Column>::deserialize(d)?.map(|c| c.0))
         }
         pub fn serialize<S: Serializer>(v: &Option<Vec<f64>>, s: S) -> Result<S::Ok, S::Error> {
             match v {
@@ -1016,9 +1112,9 @@ mod nums {
     pub mod rows {
         use super::*;
         pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<f64>>, D::Error> {
-            Ok(Vec::<Vec<Option<f64>>>::deserialize(d)?
+            Ok(Vec::<Column>::deserialize(d)?
                 .into_iter()
-                .map(|r| r.into_iter().map(gap).collect())
+                .map(|c| c.0)
                 .collect())
         }
         pub fn serialize<S: Serializer>(v: &[Vec<f64>], s: S) -> Result<S::Ok, S::Error> {
@@ -1099,17 +1195,21 @@ impl Serialize for Errors {
 impl<'de> Deserialize<'de> for Errors {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let numbers = |v: serde_json::Value, side: &str| -> Result<Vec<f64>, D::Error> {
-            let values: Vec<Option<f64>> = serde_json::from_value(v).map_err(|e| {
+            let values: nums::Column = serde_json::from_value(v).map_err(|e| {
                 D::Error::custom(if side.is_empty() {
                     format!("expected an array of numbers: {e}")
                 } else {
                     format!("`{side}`: expected an array of numbers: {e}")
                 })
             })?;
-            Ok(values.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect())
+            Ok(values.0)
         };
         match serde_json::Value::deserialize(d)? {
             v @ serde_json::Value::Array(_) => Ok(Errors::Symmetric(numbers(v, "")?)),
+            // the errors as one column of doubles (since 0.78.0)
+            serde_json::Value::Object(map) if map.contains_key(nums::F64) => Ok(Errors::Symmetric(
+                numbers(serde_json::Value::Object(map), "")?,
+            )),
             serde_json::Value::Object(mut map) => {
                 if let Some(k) = map.keys().find(|k| *k != "low" && *k != "high") {
                     return Err(D::Error::custom(format!(
@@ -1125,7 +1225,7 @@ impl<'de> Deserialize<'de> for Errors {
                 Ok(Errors::Sides { low, high })
             }
             other => Err(D::Error::custom(format!(
-                "expected an array of errors or {{\"low\": [...], \"high\": [...]}}, got {other}"
+                "expected an array of errors, {{\"f64\": \"<base64>\"}} or {{\"low\": [...], \"high\": [...]}}, got {other}"
             ))),
         }
     }

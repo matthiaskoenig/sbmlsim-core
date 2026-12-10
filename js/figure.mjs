@@ -43,6 +43,8 @@
 // whole figure is taken and dropped when the filter does not keep it. The read-out runs once per
 // animation frame, on the last pointer move; it is a live region only when a click shows it.
 
+import { columnValues } from "./plot.mjs";
+
 /** The id of the stylesheet the module injects, once per document. */
 export const STYLE_ID = "sbmlsim-figure-style";
 
@@ -103,6 +105,15 @@ function sameBut(a, b, skip) {
   return ka.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
 }
 
+/** The number of values of a column of either form, `undefined` for one which is none. */
+function valueCount(column) {
+  try {
+    return columnValues(column).length;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The `polygons` elements whose `values` or `scale` differ between `current` and `next`, as
  * `[current, next]` pairs, when that is all which differs between the two specs; `null` when
@@ -125,7 +136,7 @@ function recolouredElements(current, next) {
       const [x, y] = [ea[e], eb[e]];
       if (x?.kind === "polygons" && y?.kind === "polygons") {
         // values of another length are refused by the renderer, which a new drawing reports
-        if (!sameBut(x, y, RECOLOURED) || y.values?.length !== y.rings?.length) return null;
+        if (!sameBut(x, y, RECOLOURED) || valueCount(y.values) !== y.rings?.length) return null;
         if (!sameJson(x.values, y.values) || !sameJson(x.scale, y.scale)) changed.push([x, y]);
       } else if (!sameJson(x, y)) {
         return null;
@@ -356,7 +367,7 @@ function readoutLines(hit, plot, element, format) {
       break;
     case "polygons": {
       // the value of the spec drawn now, which a recolouring updates
-      const value = element.values?.[hit.index];
+      const value = element.values === undefined ? undefined : columnValues(element.values)[hit.index];
       const bar = plot.colorbar ?? plot.colorbars?.[0];
       const label = bar?.label ? oneLine(bar.label) : "value";
       lines.push([label, typeof value === "number" && Number.isFinite(value) ? format(value) : "no value"]);

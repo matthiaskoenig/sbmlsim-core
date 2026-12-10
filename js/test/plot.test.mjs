@@ -7,7 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 
-import { Plot, PlotError, loadPlot } from "../plot.mjs";
+import { Plot, PlotError, columnValues, loadPlot } from "../plot.mjs";
 import { ROOT, growPast2GiB, runtimeDir } from "./helpers.mjs";
 
 const SPECS = path.join(ROOT, "crates", "plot", "tests", "specs");
@@ -292,4 +292,48 @@ test("a trap makes the plot unusable", async () => {
   assert.throws(() => plot.geometry(SIMPLE), /unusable/);
   // another Plot is not affected
   assert.ok((await loadPlot(wasm())).render(SIMPLE).startsWith("<svg"));
+});
+
+/** The bits of a double, as a hex text. */
+const bits = (v) => {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, v, true);
+  return view.getBigUint64(0, true).toString(16);
+};
+
+test("columnValues reads both forms of a column bit for bit", () => {
+  const awkward = [0, -0, 5e-324, -5e-324, 2.225073858507201e-308, 1 / 3, -2 / 3, 0.1 + 0.2, Number.MAX_VALUE, -Number.MAX_VALUE];
+  const view = new DataView(new ArrayBuffer((awkward.length + 3) * 8));
+  awkward.forEach((v, i) => view.setFloat64(i * 8, v, true));
+  // a gap: the quiet NaN of a writer, another NaN and an infinity
+  view.setBigUint64(awkward.length * 8, 0x7ff8000000000000n, true);
+  view.setBigUint64((awkward.length + 1) * 8, 0xfff8deadbeef0000n, true);
+  view.setFloat64((awkward.length + 2) * 8, Infinity, true);
+  const column = { f64: Buffer.from(view.buffer).toString("base64") };
+  const values = columnValues(column);
+  assert.ok(values instanceof Float64Array);
+  assert.deepEqual([...values.slice(0, awkward.length)].map(bits), awkward.map(bits));
+  assert.ok([...values.slice(awkward.length)].every(Number.isNaN));
+  // an array, a gap null
+  assert.deepEqual([...columnValues([1, null, -0])].map(bits), [1, NaN, -0].map(bits));
+  assert.deepEqual(columnValues({ f64: "" }).length, 0);
+  assert.throws(() => columnValues({ f64: "AAAAAAAAAA==" }), (e) => e instanceof PlotError && /7 bytes/.test(e.message));
+  assert.throws(() => columnValues({ f64: "AA*A" }), PlotError);
+  assert.throws(() => columnValues({ f32: "AAAAAAAAAAA=" }), PlotError);
+  assert.throws(() => columnValues(3), PlotError);
+});
+
+test("a spec of encoded columns draws the bytes of its arrays", async () => {
+  const plot = await loadPlot(wasm());
+  const encoded = readFileSync(path.join(SPECS, "f64_columns.json"), "utf8");
+  assert.match(encoded, /"f64"/);
+  assert.equal(plot.render(encoded), plot.render(spec("every_kind")));
+  assert.equal(plot.render(JSON.parse(encoded)), readFileSync(path.join(GOLDEN, "every_kind.svg"), "utf8"));
+  const figure = plot.prepare(encoded);
+  assert.deepEqual(figure.geometry(), plot.geometry(spec("every_kind")));
+  figure.dispose();
+  // a column which is no base64 of doubles is refused with its path
+  const broken = JSON.parse(encoded);
+  broken.plots[0].elements[0].y = { f64: "AAAAAAAAAA==" };
+  assert.throws(() => plot.render(broken), (e) => e instanceof PlotError && /^plots\[0\]\.elements\[0\]: `f64` holds 7 bytes/.test(e.message));
 });
