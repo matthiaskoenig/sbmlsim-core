@@ -2,9 +2,9 @@
 
 The PEtab dashboard opens a [PEtab](https://petab.readthedocs.io) v2 problem in the page, links its tables to each other and fits it with the engine of sbmlsim-core.
 
-<iframe src="../petab_app/" title="PEtab dashboard" loading="lazy" style="width: 100%; height: 48rem; border: 1px solid var(--md-default-fg-color--lightest); border-radius: 6px;"></iframe>
+<iframe src="petab_app/" title="PEtab dashboard" loading="lazy" style="width: 100%; height: 48rem; border: 1px solid var(--md-default-fg-color--lightest); border-radius: 6px;"></iframe>
 
-[Open the dashboard on a page of its own](../petab_app/){ target="_blank" }
+[Open the dashboard on a page of its own](petab_app/index.html){ target="_blank" }
 
 ## What it does
 
