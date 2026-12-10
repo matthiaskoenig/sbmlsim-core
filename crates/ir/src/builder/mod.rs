@@ -9,7 +9,7 @@ use outputs::ordered;
 
 use std::collections::HashMap;
 
-use sbmlsim_sbml::math::Node;
+use sbmlsim_sbml::math::{Distrib, Node};
 use sbmlsim_sbml::{
     Event as SbmlEvent, InitialAssignment, Model as Sbml, Rule, SpeciesReference, Trigger,
 };
@@ -60,6 +60,10 @@ struct SpeciesInfo {
     value: SpeciesValue,
 }
 
+/// A draw of an initial assignment: its id and, once its arguments are built, its distribution
+/// and its arguments.
+type DrawSite = (String, Option<(Distrib, Vec<Expr>)>);
+
 struct Builder<'m> {
     m: &'m Sbml,
     items: HashMap<&'m str, Item>,
@@ -87,6 +91,14 @@ struct Builder<'m> {
     /// The ids `rateOf` reads, each once, in the order of their first read.
     rate_of: Vec<String>,
     prehistory: bool,
+    /// The initial assignment whose math is being built, in which a draw is compiled: its
+    /// target and the number of its draws so far; `None` for every other math.
+    drawing: Option<(String, usize)>,
+    /// The draws of the initial assignments, in the order of their sites: the id and, once its
+    /// arguments are built, the distribution and the arguments.
+    draws: Vec<DrawSite>,
+    /// The index in `p` of the first parameter of the draws, behind those of the model.
+    first_draw: usize,
 }
 
 fn invalid(message: String) -> CompileError {
@@ -201,6 +213,11 @@ fn build_with_history(m: &Sbml, prehistory: bool) -> Result<Model, CompileError>
             rules.push((b.symbols[variable.as_str()], e));
         }
     }
+    // the initial values and assignments, and the hidden parameters of their draws
+    b.first_draw = parameters.len();
+    let mut initial_entries = b.initial_values()?;
+    initial_entries.extend(b.initial_assignments()?);
+    initial_entries.extend(b.draw_parameters(&mut parameters));
     let id_of = |s: Symbol| match s {
         Symbol::State(i) => states[i as usize].id.clone(),
         Symbol::Param(i) => parameters[i as usize].id.clone(),
@@ -210,8 +227,7 @@ fn build_with_history(m: &Sbml, prehistory: bool) -> Result<Model, CompileError>
         Symbol::Constant(_) => unreachable!("no rule assigns a constant of the optimizer"),
     };
     let assignment_rules = ordered(rules.clone(), id_of, "assignment rules")?;
-    let mut entries = b.initial_values()?;
-    entries.extend(b.initial_assignments()?);
+    let mut entries = initial_entries;
     entries.extend(rules);
     let initial = ordered(entries, id_of, "initial assignments and assignment rules")?;
 
@@ -263,5 +279,6 @@ fn build_with_history(m: &Sbml, prehistory: bool) -> Result<Model, CompileError>
         time_unit: units.get("time").cloned(),
         units,
         unit_definitions,
+        draws: b.draws.into_iter().map(|(id, _)| id).collect(),
     })
 }

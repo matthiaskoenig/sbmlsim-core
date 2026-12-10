@@ -399,6 +399,15 @@ pub struct ModelDescription {
     /// Older and custom model descriptions carry no proof by default.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub autonomous: bool,
+    /// The ids of the draws of distrib of the initial assignments of the model, in the order of
+    /// their parameters (see [`draws`]); absent for a model without draws. The draw `<id>` is
+    /// the parameter `distrib__u__<id>`, a uniform number of (0, 1) the engine sets from the
+    /// seed of the request before the initialization, and the parameter `distrib__x__<id>`,
+    /// its value, which an initial assignment computes from it. A request for a model with
+    /// draws needs a seed ([`SimulationRequest::seed`]). The parameters of the draws are no
+    /// selections, and no sensitivity or fitted parameter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draws: Vec<String>,
 }
 
 /// A driven species: a species which left the state vector and follows the prescribed path
@@ -1125,6 +1134,7 @@ mod tests {
             initial_assignments: vec!["S".to_string()],
             time_dependent: true,
             autonomous: false,
+            draws: Vec::new(),
         };
         let sizes = ModelSizes::of(&d);
         assert_eq!(sizes.words(), [1, 0, 1, 1, 3, 2, 1]);

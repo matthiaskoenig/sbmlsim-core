@@ -1,6 +1,7 @@
 //! The initial evaluations, the events and the selections.
 
 use super::*;
+use sbmlsim_abi::draws::{DRAW_U_PREFIX, DRAW_X_PREFIX};
 
 /// The order of evaluations as assignments, or the error naming a cycle.
 pub(super) fn ordered(
@@ -74,7 +75,10 @@ impl<'m> Builder<'m> {
             let s = ia.symbol.as_str();
             let element = name(ia.id.as_ref(), "initialAssignment", position, Some(s));
             let math = ia.math.as_ref().expect("an initial assignment with math");
-            let value = expr::build(math, self, &Scope::global(&element))?;
+            self.drawing = Some((s.to_string(), 0));
+            let value = expr::build(math, self, &Scope::global(&element));
+            self.drawing = None;
+            let value = value?;
             let e = match self.items[s] {
                 Item::Species(i) => {
                     let info = self.species[i];
@@ -89,6 +93,28 @@ impl<'m> Builder<'m> {
             out.push((self.symbols[s], e));
         }
         Ok(out)
+    }
+
+    /// The two hidden parameters of every draw of the initial assignments, pushed behind
+    /// `parameters`, and the initial assignments of their values, see [`crate::draws`].
+    pub(super) fn draw_parameters(&self, parameters: &mut Vec<Entity>) -> Vec<(Symbol, Expr)> {
+        let mut out = Vec::new();
+        for (id, draw) in &self.draws {
+            let (distrib, args) = draw.as_ref().expect("a draw with its arguments");
+            let u = Symbol::Param(index(parameters.len()));
+            for prefix in [DRAW_U_PREFIX, DRAW_X_PREFIX] {
+                parameters.push(Entity {
+                    id: format!("{prefix}{id}"),
+                    kind: EntityKind::Parameter,
+                    default: f64::NAN,
+                    settable: true,
+                    unit: None,
+                });
+            }
+            let x = Symbol::Param(index(parameters.len() - 1));
+            out.push((x, crate::draws::inverse(*distrib, Expr::Symbol(u), args)));
+        }
+        out
     }
 
     /// The event `e` of its trigger `t` with the math `math`; a delay or a priority without math

@@ -218,6 +218,7 @@ mod test_models {
             initial_assignments: Vec::new(),
             time_dependent: false,
             autonomous: false,
+            draws: Vec::new(),
         }
     }
 
@@ -765,6 +766,7 @@ mod test_models {
                 initial_assignments: Vec::new(),
                 time_dependent: false,
                 autonomous: false,
+                draws: Vec::new(),
             }
         }
     }

@@ -1,6 +1,7 @@
 //! Structural matching of algebraic rules to unknowns, before choosing storage for species.
 
 use super::*;
+use sbmlsim_sbml::math::Distrib;
 use sbmlsim_structural::match_rows;
 use std::collections::{HashSet, VecDeque};
 
@@ -40,6 +41,16 @@ impl Context for Dependencies<'_, '_> {
 
     fn function(&self, id: &str) -> Option<Option<Node>> {
         self.builder.function(id)
+    }
+
+    // a draw reads the symbols of its arguments; whether it is compiled where it is, the
+    // construction of the model decides
+    fn begin_draw(&mut self, _: Distrib, _: &str) -> Result<usize, CompileError> {
+        Ok(0)
+    }
+
+    fn end_draw(&mut self, _: usize, _: Distrib, args: Vec<Expr>) -> Expr {
+        Expr::apply(Op::Plus, args)
     }
 }
 
