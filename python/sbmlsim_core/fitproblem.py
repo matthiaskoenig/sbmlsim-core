@@ -972,11 +972,9 @@ def predictive_check(
     """
     if seed is None:
         seed = secrets.randbits(32)
-    # the parameter set of the request is the first vector
-    ids = [p["id"] for p in json.loads(_text(document))["parameters"]]
-    first = dict(zip(ids, map(float, parameters[0]), strict=True))
+    # the parameter set of the analyses is the first vector, of every parameter of the problem
+    # (the estimated noise parameters of the document included)
     request = {
-        "parameter_set": _parameter_set(first, "parameter_set"),
         "predictive_check": {
             "parameters": [list(map(float, vector)) for vector in parameters],
             "variability": dict(variability),

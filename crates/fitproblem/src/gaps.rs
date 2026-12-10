@@ -115,6 +115,22 @@ pub(crate) fn gaps_of(inputs: &Inputs<'_>) -> Vec<Gap> {
                 ),
             ));
         }
+        // an estimated noise parameter is a constant of the models of the fit of its own id
+        if parameter.noise
+            && let Some(at) = inputs
+                .sbml
+                .iter()
+                .position(|sbml| crate::entities::is_element(sbml, &parameter.id))
+        {
+            gaps.push(Gap::new(
+                "parameter",
+                format!(
+                    "the estimated noise parameter '{}' is an entity of the model '{}', and a \
+                     noise parameter is none",
+                    parameter.id, document.models[at]
+                ),
+            ));
+        }
         if parameter.external && !derives {
             gaps.push(Gap::new(
                 "parameter",

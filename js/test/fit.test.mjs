@@ -11,7 +11,7 @@ import { test } from "node:test";
 
 import { createCompiler } from "../compile.mjs";
 import { analyses, fisher, fit, metrics, predictiveCheck } from "../fit.mjs";
-import { FitProblemError, build, compileFitModel } from "../fitproblem.mjs";
+import { FITPROBLEM_CONTRACT, FitProblemError, build, compileFitModel } from "../fitproblem.mjs";
 import { ROOT, compilerWasm, loaderRuntime } from "./helpers.mjs";
 
 const TESTDATA = path.join(ROOT, "testdata", "fit");
@@ -186,6 +186,76 @@ test("a fit of a document analyses its best run, and what the analyses refuse is
     );
   }
   assert.equal(simulations(), before);
+});
+
+/** Standard normal draws (python's `random.Random(391).gauss`), ten per curve. */
+const Z = [
+  -2.5241, 0.1139, -0.9944, -1.098, 1.3532, 1.7925, 1.1381, 0.2651, 0.8983, -1.2655, 0.076, 1.0492, -0.5459, 0.458,
+  0.9026, -0.7517, -0.801, 0.5291, -1.0092, -1.0179, 0.7792, -0.8429, -0.2234, -0.1226, 1.6603, -1.7298, -1.7896,
+  -0.666, -0.3742, -1.1416,
+];
+
+/**
+ * The document of `toy_decay` with three curves of synthetic data of the rate 0.2 and the noise
+ * 0.25 of the logarithm over the SD of their rows (none, 0.05 and 0.1), a likelihood whose three
+ * mappings share the estimated noise parameter `sigma_s` of `sqrt(sd^2 + sigma_s^2)`.
+ */
+function sharedNoise(fixture) {
+  const document = structuredClone(fixture.problem.problem);
+  document.contract = FITPROBLEM_CONTRACT;
+  document.settings.objective = "likelihood";
+  const times = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const template = document.mappings[0];
+  document.mappings = [0, 0.05, 0.1].map((sdLog, c) => {
+    const mapping = structuredClone(template);
+    const sigma = Math.sqrt(sdLog * sdLog + 0.25 * 0.25);
+    mapping.id = `ToyDecay.fm_decay_${c}`;
+    mapping.mapping = `fm_decay_${c}`;
+    mapping.data.x = times;
+    mapping.data.y = times.map((t, i) => Math.exp(-0.2 * t + sigma * Z[10 * c + i]));
+    mapping.weights.points = times.map(() => 1);
+    mapping.noise = {
+      declared: true,
+      formula: "sqrt(sd^2 + sigma_s^2)",
+      distribution: "log-normal",
+      observable: null,
+      placeholders: ["sd"],
+      placeholder_values: times.map(() => [sdLog]),
+      parameters: [{ id: "sigma_s", value: 1, estimate: true, lower: 1e-3, upper: 10 }],
+      selections: [],
+    };
+    return mapping;
+  });
+  document.groups[0].mappings = [0, 1, 2];
+  return document;
+}
+
+test("a noise parameter the document estimates is a parameter of a fit, its analyses and a predictive check", async () => {
+  const fixture = record("toy_decay");
+  const document = sharedNoise(fixture);
+  const given = models(fixture);
+  const options = { compiler: await compiler() };
+  const { simulate } = await host({ problem: { problem: document } }, given, options);
+  const done = await fit(document, given, {
+    ...options,
+    simulate,
+    seed: 7,
+    size: 3,
+    identifiability: { fisher: {} },
+  });
+  // one parameter of the three mappings, after the parameters of the document
+  assert.deepEqual(done.identifiability.fisher.pids, ["k", "sigma_s"]);
+  const [rate, sigma] = done.x;
+  assert.ok(Math.abs(rate - 0.2) < 0.02, `the rate ${rate}`);
+  assert.ok(Math.abs(sigma - 0.25) < 0.25 * 0.25, `the noise ${sigma}`);
+  const check = await predictiveCheck(
+    document,
+    given,
+    [done.x],
+    { factors: { k: { type: "LogNormal", median: null, cv: 0.3 } } },
+    { ...options, simulate, n_subjects: 8, seed: 7 },
+  );
+  assert.equal(check.n_subjects, 8);
 });
 
 /** The models of `toy_decay` whose initial concentration of `A` is drawn from `uniform(0.9, 1.1)`. */
