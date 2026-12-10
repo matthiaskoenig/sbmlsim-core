@@ -447,6 +447,14 @@ fn build_node_inner(
                 }
             },
             MathOp::Function(id) => inline(id, args, cx, scope, budget)?,
+            MathOp::Distrib(distrib) => {
+                return Err(CompileError::Invalid(format!(
+                    "the draw {} of distrib in {} is not compiled: a draw is compiled only in \
+                     an initial assignment",
+                    distrib.name(),
+                    scope.element
+                )));
+            }
             other => Expr::Apply {
                 op: operator(other),
                 args: args
@@ -581,7 +589,7 @@ fn operator(op: &MathOp) -> Op {
         MathOp::Min => Op::Min,
         MathOp::Rem => Op::Rem,
         MathOp::Quotient => Op::Quotient,
-        MathOp::Delay | MathOp::RateOf | MathOp::Function(_) => {
+        MathOp::Delay | MathOp::RateOf | MathOp::Distrib(_) | MathOp::Function(_) => {
             unreachable!("resolved by the construction")
         }
     }

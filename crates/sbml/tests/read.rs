@@ -1,4 +1,4 @@
-use sbmlsim_sbml::math::{Node, Op};
+use sbmlsim_sbml::math::{DISTRIB_URL_PREFIX, Distrib, Node, Op, to_mathml};
 use sbmlsim_sbml::{ReadError, Rule, Unit, read};
 
 fn data(name: &str) -> String {
@@ -401,38 +401,91 @@ fn refuses_a_draw_in_an_event() {
     assert!(message.contains(DISTRIB_NS), "{message}");
 }
 
+/// The csymbol of the distribution `name` of distrib applied to `args`, as MathML.
+fn draw_math(name: &str, args: &[&str]) -> String {
+    let args: String = args.iter().map(|a| format!("<cn>{a}</cn>")).collect();
+    format!(
+        r#"<apply><csymbol encoding="text" definitionURL="{DISTRIB_URL_PREFIX}{name}">{name}</csymbol>{args}</apply>"#
+    )
+}
+
 #[test]
-fn refuses_a_distrib_draw_in_a_rule() {
-    // an uncertainty annotates, a draw computes: a csymbol of a distribution of distrib in the
-    // math of the model is refused and the message names it, although distrib is read
-    let rule = |math: &str| {
-        format!(
-            r#"<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" xmlns:distrib="http://www.sbml.org/sbml/level3/version1/distrib/version1" level="3" version="2" distrib:required="true"><model>
-<listOfParameters><parameter id="b" constant="false"/></listOfParameters>
-<listOfRules><assignmentRule variable="b"><math xmlns="http://www.w3.org/1998/Math/MathML">{math}</math></assignmentRule></listOfRules>
-</model></sbml>"#
-        )
-    };
-    const NORMAL: &str = "http://www.sbml.org/sbml/symbols/distrib/normal";
-    let message = |math: &str| match read(&rule(math)).unwrap_err() {
-        ReadError::Xml(m) => m,
-        other => panic!("a draw is refused as a math which is not understood: {other}"),
-    };
-    let applied = message(&format!(
-        r#"<apply><csymbol encoding="text" definitionURL="{NORMAL}">normal</csymbol><cn>0</cn><cn>1</cn></apply>"#
-    ));
-    assert!(
-        applied.contains(&format!("csymbol of the definitionURL {NORMAL}")),
-        "{applied}"
-    );
+fn a_draw_of_distrib_is_read() {
+    let forms: [(&str, &[&str], Distrib); 7] = [
+        ("uniform", &["0", "1"], Distrib::Uniform),
+        ("normal", &["0", "1"], Distrib::Normal),
+        ("normal", &["0", "1", "-2", "2"], Distrib::Normal),
+        ("lognormal", &["0", "1"], Distrib::LogNormal),
+        ("lognormal", &["0", "1", "0.5", "3"], Distrib::LogNormal),
+        ("exponential", &["2"], Distrib::Exponential),
+        ("exponential", &["2", "0", "4"], Distrib::Exponential),
+    ];
+    for (name, args, distrib) in forms {
+        let node = math(&draw_math(name, args));
+        assert_eq!(
+            node,
+            Node::Apply {
+                op: Op::Distrib(distrib),
+                args: args
+                    .iter()
+                    .map(|a| Node::number(a.parse().unwrap()))
+                    .collect(),
+            },
+            "{name} of {args:?}"
+        );
+    }
+}
+
+#[test]
+fn a_draw_has_its_arity() {
+    for (name, args, allowed) in [
+        ("uniform", &["0", "1", "2"][..], "2"),
+        ("normal", &["0", "1", "2"][..], "2 or 4"),
+        ("exponential", &["0", "1"][..], "1 or 3"),
+    ] {
+        let message = bad_math(&draw_math(name, args)).to_string();
+        assert!(message.contains(name), "{message}");
+        assert!(message.contains(allowed), "{message}");
+    }
+}
+
+#[test]
+fn another_distribution_is_refused_by_name() {
+    let message = bad_math(&draw_math("gamma", &["1", "2"])).to_string();
+    assert!(message.contains("gamma"), "{message}");
+    assert!(message.contains("distrib"), "{message}");
+}
+
+#[test]
+fn a_bare_draw_is_refused() {
     // the csymbol on its own, outside of an operator position
-    let bare = message(&format!(
-        r#"<csymbol encoding="text" definitionURL="{NORMAL}">normal</csymbol>"#
-    ));
+    let normal = format!("{DISTRIB_URL_PREFIX}normal");
+    let message = bad_math(&format!(
+        r#"<csymbol encoding="text" definitionURL="{normal}">normal</csymbol>"#
+    ))
+    .to_string();
     assert!(
-        bare.contains(&format!("csymbol of the definitionURL {NORMAL}")),
-        "{bare}"
+        message.contains(&format!("csymbol of the definitionURL {normal}")),
+        "{message}"
     );
+}
+
+#[test]
+fn a_draw_is_written_back() {
+    for (name, args) in [
+        ("uniform", &["0", "1"][..]),
+        ("normal", &["0", "1", "-2", "2"][..]),
+        ("lognormal", &["0", "1"][..]),
+        ("exponential", &["2", "0", "4"][..]),
+    ] {
+        let node = math(&draw_math(name, args));
+        let written = to_mathml(&node);
+        let body = written
+            .strip_prefix(r#"<math xmlns="http://www.w3.org/1998/Math/MathML">"#)
+            .and_then(|w| w.strip_suffix("</math>"))
+            .expect("a <math> element");
+        assert_eq!(math(body), node, "{name}");
+    }
 }
 
 #[test]
