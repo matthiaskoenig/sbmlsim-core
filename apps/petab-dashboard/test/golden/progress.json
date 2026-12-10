@@ -8,7 +8,7 @@
   },
   "plots": [
     {
-      "id": "cost",
+      "id": "objective",
       "row": 0,
       "column": 0,
       "x": {
@@ -24,7 +24,7 @@
         ]
       },
       "y": {
-        "label": "cost",
+        "label": "objective",
         "scale": "log",
         "grid": true,
         "max_decades": 14

@@ -18,6 +18,40 @@ export function formatNumber(value, digits = 4) {
   return String(Number(number.toPrecision(digits)));
 }
 
+/** The text of a value which is no finite number, `null` for a finite one. */
+function special(value) {
+  if (value === null || value === undefined || value === "") return "–";
+  const number = Number(value);
+  if (Number.isNaN(number)) return "NaN";
+  if (!Number.isFinite(number)) return number > 0 ? "∞" : "−∞";
+  return null;
+}
+
+/**
+ * The format of a column of numbers: every value with the same decimals, which give its largest
+ * magnitude `significant` digits, so the column lines up on its decimal point; a column of the
+ * very large or very small in exponents of `significant` digits.
+ *
+ * @param {ArrayLike<number|null>} values the values of the column
+ * @param {number} significant the digits of its largest value
+ * @returns {(value: number|null) => string} the text of a value of the column
+ */
+export function columnFormat(values, significant) {
+  let largest = 0;
+  for (const value of Array.from(values)) {
+    if (typeof value === "number" && Number.isFinite(value)) largest = Math.max(largest, Math.abs(value));
+  }
+  const exponent = largest >= 1e6 || (largest > 0 && largest < 1e-3);
+  const decimals = largest === 0 ? significant - 1 : Math.min(8, Math.max(0, significant - 1 - Math.floor(Math.log10(largest))));
+  return (value) => {
+    const text = special(value);
+    if (text !== null) return text;
+    const number = Number(value);
+    if (exponent) return number.toExponential(significant - 1);
+    return number.toFixed(decimals);
+  };
+}
+
 /** A duration in seconds: tenths of a second below a minute, else minutes and seconds. */
 export function formatDuration(seconds) {
   if (seconds < 60) return `${Number(seconds.toFixed(1))} s`;

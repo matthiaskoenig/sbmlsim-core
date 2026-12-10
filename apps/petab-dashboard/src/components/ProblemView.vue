@@ -4,7 +4,7 @@
 import { computed, inject, ref } from "vue";
 
 import { EXAMPLES } from "../core/examples.js";
-import { formatNumber } from "../core/format.js";
+import { columnFormat } from "../core/format.js";
 import Icon from "./Icon.vue";
 
 const store = inject("store");
@@ -28,6 +28,12 @@ const stats = computed(() => {
     ["Estimated parameters", summary.parameters.length],
     ["Workers", problem.value.workers],
   ];
+});
+
+/** The nominal values and the bounds of the estimated parameters, each column in one format. */
+const formats = computed(() => {
+  const parameters = problem.value?.summary.parameters ?? [];
+  return Object.fromEntries(["nominal", "lower", "upper"].map((key) => [key, columnFormat(parameters.map((p) => p[key]), 5)]));
 });
 
 function referenceText(reference) {
@@ -118,9 +124,9 @@ function leave(event) {
             <tbody>
               <tr v-for="parameter in problem.summary.parameters" :key="parameter.id">
                 <td class="mono id">{{ parameter.id }}</td>
-                <td class="num">{{ formatNumber(parameter.nominal) }}</td>
-                <td class="num">{{ formatNumber(parameter.lower) }}</td>
-                <td class="num">{{ formatNumber(parameter.upper) }}</td>
+                <td class="num mono">{{ formats.nominal(parameter.nominal) }}</td>
+                <td class="num mono">{{ formats.lower(parameter.lower) }}</td>
+                <td class="num mono">{{ formats.upper(parameter.upper) }}</td>
               </tr>
             </tbody>
           </table>

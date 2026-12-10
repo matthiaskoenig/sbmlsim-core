@@ -1,9 +1,9 @@
 <script setup>
-// The fit: its settings beside its progress, the cost of every iteration of every start live.
+// The fit: its settings beside its progress, the objective of every iteration of every start live.
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 
 import { CONVERGED } from "../core/fitcore.js";
-import { formatDuration, formatNumber } from "../core/format.js";
+import { columnFormat, formatDuration, formatNumber } from "../core/format.js";
 import { progressSpec } from "../core/progress.js";
 import { ALGORITHMS } from "../core/settings.js";
 import FigureView from "./FigureView.vue";
@@ -94,6 +94,12 @@ const counters = computed(() => {
   };
 });
 
+/** The objectives of the starts, and the best of the counters with them, in one format. */
+const objectiveText = computed(() => {
+  void state.fit?.version;
+  return columnFormat(state.result?.runs.map(({ objective }) => objective) ?? state.fit?.latest ?? [], 7);
+});
+
 const startRows = computed(() => {
   const fit = state.fit;
   if (!fit) return [];
@@ -101,7 +107,7 @@ const startRows = computed(() => {
   return fit.latest.map((objective, k) => ({
     start: k,
     iteration: Math.max(0, fit.traces[k].length - 1),
-    objective,
+    objective: state.result?.runs[k]?.objective ?? objective,
     done: fit.done[k],
     best: fit.best === k,
     status: state.result?.runs[k]?.status,
@@ -250,12 +256,12 @@ const startRows = computed(() => {
       <div v-else-if="!state.fit" class="empty">
         <Icon name="chart" />
         <strong>No fit yet</strong>
-        <span>Start a fit: the cost of every iteration of every start is drawn here as it runs.</span>
+        <span>Start a fit: the objective of every iteration of every start is drawn here as it runs.</span>
       </div>
       <div v-else class="card-body progress-body">
         <dl class="counters">
           <div><dt>Starts done</dt><dd>{{ counters.done }} <small>/ {{ state.fit.starts }}</small></dd></div>
-          <div><dt>Best objective</dt><dd>{{ formatNumber(counters.best, 6) }}</dd></div>
+          <div><dt>Best objective</dt><dd>{{ objectiveText(counters.best) }}</dd></div>
           <div><dt>Simulations</dt><dd>{{ counters.simulations.toLocaleString("en") }}</dd></div>
           <div><dt>Per second</dt><dd>{{ counters.rate >= 100 ? Math.round(counters.rate).toLocaleString("en") : counters.rate.toFixed(1) }}</dd></div>
           <div><dt>Elapsed</dt><dd>{{ formatDuration(counters.seconds) }}</dd></div>
@@ -263,7 +269,7 @@ const startRows = computed(() => {
         <div class="bar" role="progressbar" aria-label="Starts done" :aria-valuenow="counters.done" aria-valuemin="0" :aria-valuemax="state.fit.starts">
           <span :style="{ width: `${(100 * counters.done) / state.fit.starts}%` }"></span>
         </div>
-        <FigureView v-if="spec" :spec="spec" :height="300" label="Cost against iteration of every start" />
+        <FigureView v-if="spec" :spec="spec" :height="300" label="Objective against iteration of every start" />
         <div v-else class="waiting"><span class="spinner"></span>Evaluating the starts</div>
         <div class="starts">
           <table>
@@ -274,7 +280,7 @@ const startRows = computed(() => {
               <tr v-for="row in startRows" :key="row.start" :class="{ best: row.best }">
                 <td>{{ row.start + 1 }}<span v-if="row.start === 0" class="faint"> nominal</span></td>
                 <td class="num">{{ row.iteration }}</td>
-                <td class="num">{{ formatNumber(row.objective, 6) }}</td>
+                <td class="num mono">{{ objectiveText(row.objective) }}</td>
                 <td>
                   <span v-if="row.status" class="badge" :class="CONVERGED.has(row.status) ? 'ok' : row.status === 'Failed' ? 'danger' : 'warn'"
                     :title="row.error ?? undefined">{{ row.status }}</span>

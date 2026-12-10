@@ -1,5 +1,6 @@
-// The live figure of a fit: the cost of every iteration of every start, a `figure/1` spec which
-// plot.wasm draws (`attachFigure`, and `FigureHandle.update` as the costs come in).
+// The live figure of a fit: the objective of every iteration of every start (the negative log
+// likelihood or log posterior of PEtab, the cost of the optimizer less a constant), a `figure/1`
+// spec which plot.wasm draws (`attachFigure`, and `FigureHandle.update` as the values come in).
 
 /** The colour of the best start: indigo, the colour of the documentation. */
 export const BEST_COLOR = "#5c6bc0";
@@ -20,7 +21,7 @@ function iterationTicks(last) {
   return ticks;
 }
 
-/** The decades of positive values, so a log axis shows the costs of the starts and of the optimum. */
+/** The decades of positive values, so a log axis shows the values of the starts and of the optimum. */
 function decades(values) {
   const low = values.reduce((a, b) => Math.min(a, b), Infinity);
   const high = values.reduce((a, b) => Math.max(a, b), -Infinity);
@@ -28,13 +29,13 @@ function decades(values) {
 }
 
 /**
- * The figure of the cost against the iteration of every start.
+ * The figure of the objective against the iteration of every start.
  *
- * @param {ArrayLike<number|null>[]} traces the costs of every start by iteration, a hole or a
+ * @param {ArrayLike<number|null>[]} traces the objectives of every start by iteration, a hole or a
  *   value which is no finite number where none is known
  * @param {{best?: number, width?: number, height?: number}} [options] the start to stress, and
  *   the size of the figure in pixels
- * @returns {object|null} the spec, `null` while no start has a cost
+ * @returns {object|null} the spec, `null` while no start has a value
  */
 export function progressSpec(traces, { best, width = 640, height = 300 } = {}) {
   const elements = [];
@@ -44,10 +45,10 @@ export function progressSpec(traces, { best, width = 640, height = 300 } = {}) {
     const x = [];
     const y = [];
     for (let k = 0; k < (trace?.length ?? 0); k += 1) {
-      const cost = trace[k];
-      if (typeof cost !== "number" || !Number.isFinite(cost)) continue;
+      const value = trace[k];
+      if (typeof value !== "number" || !Number.isFinite(value)) continue;
       x.push(k);
-      y.push(cost);
+      y.push(value);
     }
     if (x.length === 0) continue;
     for (const value of y) values.push(value);
@@ -76,13 +77,13 @@ export function progressSpec(traces, { best, width = 640, height = 300 } = {}) {
     grid: { rows: 1, columns: 1 },
     plots: [
       {
-        id: "cost",
+        id: "objective",
         row: 0,
         column: 0,
         x: { label: "iteration", min: 0, max: last, ticks: iterationTicks(last) },
         y: log
-          ? { label: "cost", scale: "log", grid: true, max_decades: decades(values) }
-          : { label: "cost", scale: "linear", grid: true },
+          ? { label: "objective", scale: "log", grid: true, max_decades: decades(values) }
+          : { label: "objective", scale: "linear", grid: true },
         legend: Array.from(traces).length <= LEGEND_MOST,
         legend_loc: "upper_right",
         elements,

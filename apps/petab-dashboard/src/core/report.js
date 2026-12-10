@@ -8,7 +8,7 @@
 /** The plots of the fit report, in the order the results view shows them. */
 export const REPORT_PLOTS = [
   { key: "waterfall", title: "Waterfall", note: "the objective of every start, sorted" },
-  { key: "traces", title: "Optimizer traces", note: "the cost of every iteration of every start" },
+  { key: "traces", title: "Optimizer traces", note: "the objective of every iteration of every start" },
   { key: "goodness", title: "Goodness of fit", note: "the prediction against the measurement" },
   { key: "bland-altman", title: "Bland-Altman", note: "the difference against the mean" },
   { key: "residuals", title: "Residuals", note: "the residuals of every observable" },

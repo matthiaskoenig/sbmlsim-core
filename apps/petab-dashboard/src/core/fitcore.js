@@ -90,6 +90,7 @@ function runOf(run, index) {
     x: Array.from(run.x),
     objective: run.objective,
     cost: run.cost,
+    offset: run.offset,
     iterations: run.iterations,
     evaluations: run.evaluations,
     jacobians: run.jacobians,

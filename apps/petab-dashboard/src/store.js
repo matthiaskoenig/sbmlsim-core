@@ -139,7 +139,8 @@ export function createStore({ engine, cores = 4 }) {
       const failed = step.done && !Number.isFinite(step.cost);
       if (step.cost !== null && step.iteration !== null && !failed) {
         const trace = fit.traces[at];
-        trace[step.iteration] = step.cost;
+        // the objective, as the counters and the runs show it: the cost less the offset
+        trace[step.iteration] = step.objective;
         trace.length = step.iteration + 1;
         fit.latest[at] = step.objective;
       }
@@ -191,7 +192,7 @@ export function createStore({ engine, cores = 4 }) {
       });
       // the traces of the runs, exact where a step was not posted
       result.runs.forEach((run, k) => {
-        state.fit.traces[k] = [...run.trace];
+        state.fit.traces[k] = run.trace.map((cost) => cost - run.offset);
         // a run which a cancel or the time limit stopped did not finish
         state.fit.done[k] = run.status !== "UserRequested";
       });

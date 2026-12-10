@@ -92,8 +92,8 @@ describe("the store", () => {
       { start: 1, step: 2, simulations: 4, seconds: 0.2, iteration: 1, cost: 12, objective: 2, done: true },
     ];
     const runs = [
-      { objective: 5, status: "UserRequested", trace: [50, 15], iterations: 1, simulations: 4 },
-      { objective: 2, status: "RelativeCostTolerance", trace: [30, 12], iterations: 1, simulations: 4 },
+      { objective: 5, offset: 10, status: "UserRequested", trace: [50, 15], iterations: 1, simulations: 4 },
+      { objective: 2, offset: 10, status: "RelativeCostTolerance", trace: [30, 12], iterations: 1, simulations: 4 },
     ];
     const engine = fakeEngine({ runs, steps });
     const store = createStore({ engine });
@@ -104,7 +104,8 @@ describe("the store", () => {
     const { fit } = store.state;
     expect(fit.simulations).toEqual([2, 4]);
     expect(fit.best).toBe(1);
-    expect(fit.traces).toEqual([[50, 15], [30, 12]]);
+    // the objective of every iteration, the cost less the offset of the problem
+    expect(fit.traces).toEqual([[40, 5], [20, 2]]);
     // a run which was stopped did not finish
     expect(fit.done).toEqual([false, true]);
     expect(store.state.result.best.index).toBe(1);
@@ -179,7 +180,7 @@ describe("the store", () => {
       { start: 0, step: 2, simulations: 4, seconds: 0.2, iteration: 1, cost: 5, objective: 4, done: false },
       { start: 0, step: 3, simulations: 6, seconds: 0.3, iteration: 0, cost: Infinity, objective: Infinity, done: true },
     ]);
-    expect(store.state.fit.traces[0]).toEqual([9, 5]);
+    expect(store.state.fit.traces[0]).toEqual([8, 4]);
     expect(store.state.fit.done[0]).toBe(true);
     expect(store.state.fit.latest[0]).toBe(4);
   });

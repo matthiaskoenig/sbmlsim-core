@@ -3,7 +3,7 @@
 // and the plots of the fit report (`reportFigures`, the seam of sbmlsim-fitplots).
 import { computed, inject, shallowRef, watch } from "vue";
 
-import { formatDuration, formatNumber } from "../core/format.js";
+import { columnFormat, formatDuration, formatNumber } from "../core/format.js";
 import { REPORT_PLOTS, reportFigures } from "../core/report.js";
 import FigureView from "./FigureView.vue";
 import Icon from "./Icon.vue";
@@ -12,13 +12,16 @@ const { state } = inject("store");
 const result = computed(() => state.result);
 const summary = computed(() => state.problem.summary);
 
+/** The objectives of the runs, the best one of the metrics with them: one format. */
+const objectiveText = computed(() => columnFormat(result.value.runs.map(({ objective }) => objective), 7));
+
 const metrics = computed(() => {
   const { best, runs, seconds, evaluation } = result.value;
   const converged = runs.filter(({ converged }) => converged).length;
   return [
-    ["Best objective", formatNumber(best.objective, 7), "negative log-likelihood (posterior with priors)"],
-    ["Log-likelihood", formatNumber(evaluation?.llh, 7), null],
-    ["χ²", formatNumber(evaluation?.chi2, 6), null],
+    ["Best objective", objectiveText.value(best.objective), "negative log-likelihood (posterior with priors)"],
+    ["Log-likelihood", objectiveText.value(evaluation?.llh ?? null), null],
+    ["χ²", columnFormat([evaluation?.chi2], 6)(evaluation?.chi2 ?? null), null],
     ["Converged", `${converged} / ${runs.length}`, "runs which reached a tolerance"],
     ["Simulations", runs.reduce((n, run) => n + run.simulations, 0).toLocaleString("en"), null],
     ["Time", formatDuration(seconds), null],
@@ -39,6 +42,10 @@ function position(value, lower, upper) {
   if (!(b > a)) return 0.5;
   return Math.min(1, Math.max(0, (v - a) / (b - a)));
 }
+
+/** The fitted values in one format, and the bounds in another. */
+const valueText = computed(() => columnFormat(Array.from(result.value.best.x), 5));
+const boundText = computed(() => columnFormat(summary.value.parameters.flatMap(({ lower, upper }) => [lower, upper]), 3));
 
 const parameters = computed(() =>
   summary.value.parameters.map((parameter, k) => {
@@ -143,14 +150,14 @@ function download() {
             <tbody>
               <tr v-for="parameter in parameters" :key="parameter.id">
                 <td class="mono id">{{ parameter.id }}</td>
-                <td class="num mono">{{ formatNumber(parameter.value, 5) }}</td>
+                <td class="num mono">{{ valueText(parameter.value) }}</td>
                 <td>
                   <div class="bounds">
-                    <span class="bound num">{{ formatNumber(parameter.lower, 3) }}</span>
+                    <span class="bound num">{{ boundText(parameter.lower) }}</span>
                     <span class="track" :title="parameter.edge ? 'at a bound' : undefined">
                       <span class="dot" :class="{ edge: parameter.edge }" :style="{ left: `${parameter.at * 100}%` }"></span>
                     </span>
-                    <span class="bound num">{{ formatNumber(parameter.upper, 3) }}</span>
+                    <span class="bound num">{{ boundText(parameter.upper) }}</span>
                   </div>
                 </td>
               </tr>
@@ -173,7 +180,7 @@ function download() {
               <tr v-for="(run, rank) in runs" :key="run.index" :class="{ best: run.index === result.best.index }">
                 <td class="num faint">{{ rank + 1 }}</td>
                 <td class="num">{{ run.index + 1 }}</td>
-                <td class="num mono">{{ formatNumber(run.objective, 7) }}</td>
+                <td class="num mono">{{ objectiveText(run.objective) }}</td>
                 <td class="num">{{ run.iterations }}</td>
                 <td class="num">{{ run.simulations.toLocaleString("en") }}</td>
                 <td>

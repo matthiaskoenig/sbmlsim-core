@@ -63,6 +63,7 @@ describe.skipIf(runtime === null)("the fit of the dashboard", () => {
     for (const run of result.runs) {
       expect(run.trace.length).toBe(run.iterations + 1);
       expect(run.trace.at(-1)).toBe(run.cost);
+      expect(run.cost - run.offset).toBeCloseTo(run.objective, 9);
     }
     expect(result.best.objective).toBe(Math.min(...result.runs.map(({ objective }) => objective)));
     expect(new Set(steps.map(({ start }) => start))).toEqual(new Set([0, 1]));

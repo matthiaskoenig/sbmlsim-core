@@ -1,4 +1,4 @@
-// The live figure of a fit: the cost of every iteration of every start, as a `figure/1` spec
+// The live figure of a fit: the objective of every iteration of every start, as a `figure/1` spec
 // which plot.wasm draws.
 
 import path from "node:path";
@@ -12,7 +12,7 @@ import { runtimeDir } from "./helpers.js";
 const curves = (spec) => spec.plots[0].elements;
 
 describe("progressSpec", () => {
-  it("draws a curve of cost against iteration per start, the best one stressed", () => {
+  it("draws a curve of objective against iteration per start, the best one stressed", () => {
     const spec = progressSpec([[10, 4, 2], [8, 6, 5, 4.5]], { best: 0 });
     expect(spec.contract).toBe("figure/1");
     expect(curves(spec).map(({ x, y }) => [x, y])).toEqual([
@@ -20,6 +20,7 @@ describe("progressSpec", () => {
       [[0, 1, 2, 3], [8, 6, 5, 4.5]],
     ]);
     expect(spec.plots[0].y.scale).toBe("log");
+    expect(spec.plots[0].y.label).toBe("objective");
     expect(curves(spec)[0].style.line.width).toBeGreaterThan(curves(spec)[1].style.line.width);
     expect(curves(spec).map(({ label }) => label)).toEqual(["start 1", "start 2"]);
   });
@@ -55,7 +56,7 @@ describe("progressSpec", () => {
     expect(text).toBe(readFileSync(golden, "utf8"));
   });
 
-  it("draws a cost which is not positive on a linear axis", () => {
+  it("draws an objective which is not positive on a linear axis", () => {
     expect(progressSpec([[1, 0]]).plots[0].y.scale).toBe("linear");
   });
 

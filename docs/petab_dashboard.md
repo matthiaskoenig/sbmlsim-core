@@ -12,7 +12,7 @@ Open one of the examples, or drop the files of your own problem: its YAML, its T
 
 The tables show every id as a link: a name in a cell goes to the row which defines it, the id in its defining cell lists the rows of every table which use it, and back and forward retrace the way.
 
-A fit runs from several starts at once, the nominal point and points drawn in the bounds, and draws the cost of every iteration of every start as it runs; a fit can be cancelled at any step.
+A fit runs from several starts at once, the nominal point and points drawn in the bounds, and draws the objective of every iteration of every start as it runs; a fit can be cancelled at any step.
 
 The results are the best parameters within their bounds, every run with its status, and the log-likelihood against the reference of an example.
 
