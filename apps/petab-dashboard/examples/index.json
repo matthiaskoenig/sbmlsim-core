@@ -1,0 +1,26 @@
+[
+  {
+    "id": "Boehm_JProteomeRes2014",
+    "title": "Boehm 2014, STAT5 dimerization",
+    "citation": "Boehm et al., J. Proteome Res. 13 (2014) 5685",
+    "note": "A problem of the PEtab benchmark collection: three observables which are formulas over several species, and a published optimum a fit reaches.",
+    "yaml": "problem.yaml",
+    "reference": { "kind": "optimum", "llh": -138.2 }
+  },
+  {
+    "id": "Perelson_Science1996",
+    "title": "Perelson 1996, HIV decay",
+    "citation": "Perelson et al., Science 271 (1996) 1582",
+    "note": "The smallest problem: the viral load of HIV-1 over the first week of a protease inhibitor, a decay of two compartments.",
+    "yaml": "problem.yaml",
+    "reference": null
+  },
+  {
+    "id": "hctz_iv",
+    "title": "Hydrochlorothiazide, intravenous",
+    "citation": "Beermann et al. 1976, fitted in sbmlsim",
+    "note": "A whole-body pharmacokinetic model of 228 kB compiled in the browser, with three parameters over decades.",
+    "yaml": "problem.yaml",
+    "reference": { "kind": "nominal", "llh": -10.1238 }
+  }
+]
