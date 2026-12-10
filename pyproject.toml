@@ -15,8 +15,8 @@ license = "MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND BSD-2-C
 # LICENSE-Noto) included
 license-files = ["LICENSE", "THIRD_PARTY.md"]
 authors = [{ name = "Matthias König" }]
-requires-python = ">=3.14"
-# rust-numpy 0.30 recommends numpy >= 1.16.0; python 3.14 itself has wheels from numpy 2.3
+requires-python = ">=3.12"
+# rust-numpy 0.30 recommends numpy >= 1.16.0; python 3.12 itself has wheels from numpy 1.26
 dependencies = ["numpy>=1.16.0"]
 keywords = ["SBML", "WebAssembly", "simulation", "systems biology", "CVODE"]
 classifiers = [
@@ -27,6 +27,8 @@ classifiers = [
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
   "Programming Language :: Rust",
@@ -61,7 +63,7 @@ filterwarnings = ["error"]
 # the style of sbmlsim (.ruff.toml of its repository), over the python of this repository
 [tool.ruff]
 line-length = 88
-target-version = "py314"
+target-version = "py312"
 extend-exclude = ["spike", "third_party", "target"]
 
 [tool.ruff.lint]

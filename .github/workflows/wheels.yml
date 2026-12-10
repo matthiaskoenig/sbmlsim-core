@@ -4,9 +4,10 @@
 # SBMLSIM_CORE_WASM_DIR, so the extension of every platform runs the bits of the JavaScript host.
 # The linux wheels are linked with zig against glibc 2.28 (manylinux_2_28). Every wheel is
 # installed in a fresh environment, imported from outside the checkout, and the tests of
-# python/tests and the type check of python/typecheck run against it: on python 3.14 and 3.15 on
-# linux and macOS, on python 3.14 alone on windows, whose tests are the slowest (one and a half
-# minutes per python, after the longest build) and set the time of a run. Called by
+# python/tests and the type check of python/typecheck run against it: on every python from 3.12
+# to 3.15 on linux x86_64, on the oldest and the newest (3.12 and 3.15) on linux aarch64 and
+# macOS, on python 3.12 alone on windows, whose tests are the slowest (one and a half minutes per
+# python, after the longest build) and set the time of a run. Called by
 # `ci`: a push to develop builds and tests all five wheels, and `publish` publishes the artifacts
 # `wheel-*` and `runtime` of that run for a tag on its commit; a pull request builds the wheels
 # without the one of macos-x86_64, whose runners are the scarcest (macOS runners are shared by
@@ -36,11 +37,11 @@ jobs:
           PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
         run: |
           all='[
-            {"name": "linux-x86_64", "os": "ubuntu-latest", "args": "--zig --compatibility manylinux_2_28", "pythons": "3.14 3.15"},
-            {"name": "linux-aarch64", "os": "ubuntu-24.04-arm", "args": "--zig --compatibility manylinux_2_28", "pythons": "3.14 3.15"},
-            {"name": "macos-arm64", "os": "macos-latest", "args": "", "pythons": "3.14 3.15"},
-            {"name": "macos-x86_64", "os": "macos-15-intel", "args": "", "pythons": "3.14 3.15"},
-            {"name": "windows-x86_64", "os": "windows-latest", "args": "", "pythons": "3.14"}
+            {"name": "linux-x86_64", "os": "ubuntu-latest", "args": "--zig --compatibility manylinux_2_28", "pythons": "3.12 3.13 3.14 3.15"},
+            {"name": "linux-aarch64", "os": "ubuntu-24.04-arm", "args": "--zig --compatibility manylinux_2_28", "pythons": "3.12 3.15"},
+            {"name": "macos-arm64", "os": "macos-latest", "args": "", "pythons": "3.12 3.15"},
+            {"name": "macos-x86_64", "os": "macos-15-intel", "args": "", "pythons": "3.12 3.15"},
+            {"name": "windows-x86_64", "os": "windows-latest", "args": "", "pythons": "3.12"}
           ]'
           if [ "$PULL_REQUEST" = true ]; then
             all="$(jq -c 'map(select(.name != "macos-x86_64"))' <<< "$all")"
@@ -129,15 +130,16 @@ jobs:
         run: |
           export SBMLSIM_CORE_WASM_DIR="$GITHUB_WORKSPACE/runtime"
           uvx --from "$MATURIN" maturin build --release --locked ${{ matrix.args }} --out dist
-      - name: The wheel is abi3 for python 3.14
+      - name: The wheel is abi3 for python 3.12
         run: |
           ls dist
           test "$(ls dist/*.whl | wc -l)" -eq 1
-          test -n "$(ls dist/sbmlsim_core-*-cp314-abi3-*.whl)"
+          test -n "$(ls dist/sbmlsim_core-*-cp312-abi3-*.whl)"
       - name: The tests and the type check against the installed wheel, on python ${{ matrix.pythons }}
-        # the wheel is cp314-abi3, one build for every later python; the tests hold it on the
-        # current python and, on linux and macOS, on the next one as well, which windows leaves to
-        # them: the next python changes the interpreter, not the extension of a platform
+        # the wheel is cp312-abi3, one build for every later python; the tests hold it on the
+        # oldest python it claims (3.12, the floor of pypesto and of the embedding hosts) and on
+        # the newest on every platform but windows, and on every python between on linux x86_64:
+        # a later python changes the interpreter, not the extension of a platform
         env:
           PYTHONS: ${{ matrix.pythons }}
         run: |
