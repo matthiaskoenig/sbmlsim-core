@@ -148,7 +148,7 @@ An **inset plot** has its own axes, ticks and legend (always inside) over a whit
 ### Ticks
 
 - **Lines and scripts**: a tick label may hold `\n` (`"0\nfasted"`) and `^{...}` superscripts.
-- **Computed labels** follow matplotlib. A log axis writes plain labels (`0.01`, `1`, `100`) unless a labelled tick reaches 1e5 or lies below 1e-3; then `m×10^{n}` and `10^{n}`. A linear axis whose largest tick is at least 1e6 or below 1e-4 divides its labels by that power and shows `×10^{n}` at the axis end (class `sbmlsim-axis-multiplier`). Color bar labels always carry their power.
+- **Computed labels** follow matplotlib. A log axis writes plain labels (`0.01`, `1`, `100`) unless a labelled tick reaches 1e5 or lies below 1e-3; then `m×10^{n}` and `10^{n}`. A linear axis whose largest tick is at least 1e6 or below 1e-4 divides its labels by that power and shows `×10^{n}` at the axis end (class `sbmlsim-axis-multiplier`); at the end of the bottom axis it has a line of its own, above the axis title. Color bar labels always carry their power.
 - **Log tick positions**: with three decades or more, at the decades (every few decades when they do not fit), with minor ticks at 2 to 9; with fewer, a ladder of 1-2-5, 1-3 or 1-2-3-5 per decade with the other integers as minor ticks; a span under about a factor of 2.5 takes linear ticks.
 - **Minor ticks** are shorter and thinner, in a group `sbmlsim-ticks`. Grid lines are at the major ticks; given `ticks` are the major ticks.
 
@@ -180,7 +180,7 @@ An element is one flat object with the common fields and the fields of its `kind
 | `curve` | `x`, `y`, optional `xerr`, `yerr`, `error_cap` (0), `error_width` (1) | a line and/or markers with error bars, all of the length of `x`, see [Error bars](#error-bars) |
 | `band` | `x`, `low`, `high`, optional `median`, `median_z` | a band between two curves with a median line; `median_z` see [Drawing order](#drawing-order) |
 | `area` | `x`, `from`, `to` | a filled area between two curves |
-| `bar` | `x`, `height`, optional `err`, `horizontal` (false), `width`, `base`, `error_cap` (0), `error_width` (1), `edge_color`, `edge_width` | bars at positions or category indices; `width` in axis units, positive |
+| `bar` | `x`, `height`, optional `err`, `horizontal` (false), `width`, `base`, `error_cap` (0), `error_width` (1), `error_color`, `edge_color`, `edge_width` | bars at positions or category indices; `width` in axis units, positive |
 | `box` | `positions`, `stats`, optional `width`, `median_color`, `median_opacity`, `whisker_opacity` | box plots, one `stats` per position |
 | `violin` | `positions`, `densities` | violins, one `Density` (`values` and `density` of one length) per position |
 | `histogram` | `edges`, `counts`, optional `base`, `edge_color`, `edge_width` | `edges` has one more value than `counts` and is not empty |
@@ -195,7 +195,7 @@ An element is one flat object with the common fields and the fields of its `kind
 
 Details of the kinds:
 
-- **bar**: outlined only by a style `line` whose type is not `none`. `base` (one per bar, matplotlib's `bottom`) stacks bars. `edge_color` and `edge_width` (pixels, not negative; matplotlib's `edgecolor`, `linewidth`) outline every bar, in the element color and the style line width (1) when one is absent.
+- **bar**: outlined only by a style `line` whose type is not `none`. The error bars are in `error_color` (matplotlib's `ecolor`), else in the ink of the axes and the titles. `base` (one per bar, matplotlib's `bottom`) stacks bars. `edge_color` and `edge_width` (pixels, not negative; matplotlib's `edgecolor`, `linewidth`) outline every bar, in the element color and the style line width (1) when one is absent.
 - **box**: `stats` are `low_whisker <= q1 <= median <= q3 <= high_whisker` and `outliers` (empty). `width` (positive) is in x units (matplotlib's `widths`), on a category axis a share of the slot; absent, half the spacing of the positions. `median_color`, `whisker_opacity` and `median_opacity` (0 to 1) style median and whiskers.
 - **histogram**: `base`, `edge_color` and `edge_width` as for bars; neighbouring bins share one outline.
 - **heatmap**: `values` has one row per name of `rows`, each of the length of `columns`; `scale` is a ColorScale; `text` has the shape of `values`. Without edges the cells lie on the categories of the axes (a linear axis without categories takes the names of the first heatmap). `x_edges` (one more than the columns, at least 2, finite, strictly monotonic) put the columns on a numeric x axis instead (matplotlib's `pcolormesh`), so the heatmap shares its axis with other plots; `columns` may then be empty or must match. `y_edges` likewise for rows. A pick along an axis of edges reads out `x_low`, `x_high`, `y_low`, `y_high`.

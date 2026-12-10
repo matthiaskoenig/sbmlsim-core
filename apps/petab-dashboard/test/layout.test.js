@@ -183,6 +183,12 @@ describe("themed", () => {
     expect(dark.plots[0].elements[0].style.marker).toEqual({ type: "diamond", fill: "none", edge: DARK.text });
   });
 
+  it("draws the black error bars of bars in the colour of the text", () => {
+    const indices = { id: "S1_0", kind: "bar", x: [0], height: [0.5], err: [0.1], error_color: "#000000", style: { color: "#2a78d6" } };
+    const dark = themed({ ...spec, plots: [{ ...spec.plots[0], elements: [indices] }] }, "dark");
+    expect(dark.plots[0].elements[0]).toMatchObject({ error_color: DARK.text, style: { color: "#2a78d6" } });
+  });
+
   it("keeps a white text over a bar white, which reads on the colour of the bar", () => {
     const share = { id: "share_0", kind: "text", text: "16 (33%)", style: { color: "#ffffff" } };
     const dark = themed({ ...spec, plots: [{ ...spec.plots[0], elements: [share] }] }, "dark");

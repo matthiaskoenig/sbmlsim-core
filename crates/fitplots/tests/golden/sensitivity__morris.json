@@ -44,6 +44,7 @@
             512.9
           ],
           "error_cap": 3.0,
+          "error_color": "#000000",
           "height": [
             1023.8,
             61.5,
@@ -119,7 +120,7 @@
       "title": "objective",
       "x": {
         "grid": true,
-        "label": "μ* and σ",
+        "label": "Elementary effect (μ* and σ)",
         "label_visible": true,
         "max": 3018.75,
         "min": 0.0,
@@ -227,7 +228,7 @@
       "title": "pSTAT5A_rel",
       "x": {
         "grid": true,
-        "label": "μ* and σ",
+        "label": "Elementary effect (μ* and σ)",
         "label_visible": true,
         "max": 13.4925,
         "min": 0.0,
@@ -335,7 +336,7 @@
       "title": "pSTAT5B_rel",
       "x": {
         "grid": true,
-        "label": "μ* and σ",
+        "label": "Elementary effect (μ* and σ)",
         "label_visible": true,
         "max": 11.13,
         "min": 0.0,

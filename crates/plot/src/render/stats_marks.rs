@@ -228,6 +228,8 @@ pub(crate) struct Bars<'a> {
     pub error_cap: f64,
     /// The width of the lines of the error bars in pixels.
     pub error_width: f64,
+    /// The colour of the error bars, the ink of the theme without one (since 0.79.0).
+    pub error_color: Option<&'a str>,
     /// The width and the height of the panel in pixels.
     pub panel: (f64, f64),
     /// The colour and the width of the edges (since 0.34.0).
@@ -277,7 +279,7 @@ pub(crate) fn bar_layers(
     if let Some(err) = bars.err {
         let centers: Vec<f64> = bars.x.iter().map(|x| along.u(*x)).collect();
         let stroke = Stroke {
-            color: theme::FG.to_string(),
+            color: bars.error_color.unwrap_or(theme::FG).to_string(),
             width: bars.error_width,
             dash: Vec::new(),
             opacity: style.opacity,

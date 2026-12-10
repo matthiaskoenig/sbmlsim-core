@@ -5,7 +5,7 @@ use sbmlsim_plot::{Anchor, ElementKind, Errors, Style};
 
 use crate::Built;
 use crate::build::{
-    NOTE_COLOR, S1_COLOR, ST_COLOR, category_axis, element, figure, grid_of, labelled, plot,
+    BLACK, NOTE_COLOR, S1_COLOR, ST_COLOR, category_axis, element, figure, grid_of, labelled, plot,
     right_legend, text, title_of, used_groups, widest,
 };
 use crate::input::{Sensitivity, SensitivityOutput};
@@ -55,8 +55,7 @@ pub fn sensitivity(s: &Sensitivity) -> Built {
     let label = match s.method.as_deref() {
         Some("sobol") => "Sobol index",
         Some("fast") => "FAST index",
-        // short, so the multiplier of large effects at the end of a narrow axis stays clear of it
-        Some("morris") => "\u{3bc}* and \u{3c3}",
+        Some("morris") => "Elementary effect (\u{3bc}* and \u{3c3})",
         _ => "Sensitivity index",
     };
     let panels = s.outputs.len();
@@ -150,6 +149,8 @@ pub fn sensitivity(s: &Sensitivity) -> Built {
                     width: Some(BAR),
                     error_cap: 3.0,
                     error_width: None,
+                    // black, as matplotlib draws them, which a dark page recolours
+                    error_color: conf.as_ref().map(|_| BLACK.to_owned()),
                     base: None,
                     edge_color: None,
                     edge_width: None,

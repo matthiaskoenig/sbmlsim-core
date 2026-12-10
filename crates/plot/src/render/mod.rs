@@ -244,13 +244,15 @@ fn axis_layout(
         (true, false) => TICK_LENGTH,
         (false, false) => 0.0,
     };
-    // the multiplier of the bottom axis goes below its tick labels at its right end, beside
-    // the title (that of a left axis above the panel, see `prepare`)
+    // the multiplier of the bottom axis goes below its tick labels at its right end, and the
+    // title below its line (since 0.79.0), so a title as wide as a narrow axis never runs into
+    // it (that of a left axis above the panel, see `prepare`)
     let multiplier = multiplier
         .filter(|_| axis.ticks_visible)
         .map(str::to_string);
     let title_room = match &multiplier {
-        Some(_) if bottom => title_room.max(TITLE_GAP + tick),
+        Some(_) if bottom && title_room > 0.0 => title_room + tick + MULTIPLIER_GAP,
+        Some(_) if bottom => TITLE_GAP + tick,
         _ => title_room,
     };
     AxisLayout {

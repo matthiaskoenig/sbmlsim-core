@@ -196,7 +196,7 @@ export const DARK = { text: "#e3e5ee", muted: "#a3a9bc", paper: "#2a2d39", red: 
 const DARKENED = { "#000000": DARK.text, "#1b1f24": DARK.text, "#696969": DARK.muted, "#8b0000": DARK.red, "#c8c8c8": DARK.grey, "#ffffff": DARK.paper };
 
 /** The fields of an element and of its style which hold a colour (docs/plot.md). */
-const COLOURS = new Set(["color", "fill", "edge", "edge_color", "stroke", "median_color", "missing", "fill_alt", "background"]);
+const COLOURS = new Set(["color", "fill", "edge", "edge_color", "error_color", "stroke", "median_color", "missing", "fill_alt", "background"]);
 
 /**
  * An element and its style with their colours in the ones of a dark page; nothing else changes.

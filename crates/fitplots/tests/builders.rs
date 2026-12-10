@@ -757,7 +757,9 @@ fn morris_draws_mu_star_and_sigma_per_output() {
     assert_eq!(of_group(&s, 0, "sigma")[0]["style"]["color"], "#eb6834");
     assert!(texts(&s, 0).contains(&"n/a".to_owned()));
     let x = &s["plots"][0]["x"];
-    assert_eq!(x["label"], "\u{3bc}* and \u{3c3}");
+    assert_eq!(x["label"], "Elementary effect (\u{3bc}* and \u{3c3})");
+    // the error bars in black, which the colours of a dark page replace
+    assert_eq!(mu_star["error_color"], "#000000");
     assert!(x["max"].as_f64().unwrap() >= 150.0, "{x}");
     assert_eq!(s["legends"][0]["groups"], json!(["mu_star", "sigma"]));
     // the effects of Morris below 1 keep their own scale, not the one of the indices of Sobol

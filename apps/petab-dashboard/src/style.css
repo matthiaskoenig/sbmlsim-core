@@ -624,11 +624,6 @@ legend {
   stroke: var(--border);
 }
 
-/* the ink of the renderer an element takes no colour of its own in: the error bars of bars */
-.figure .sbmlsim-element path[stroke="#1b1f24"] {
-  stroke: var(--text);
-}
-
 .figure .sbmlsim-legend-frame {
   fill: var(--raised);
   stroke: var(--border);

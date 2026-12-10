@@ -420,6 +420,7 @@ fn bars(id: &str, positions: Vec<f64>, heights: Vec<f64>, color: &str) -> sbmlsi
             width: Some(0.7),
             error_cap: 0.0,
             error_width: None,
+            error_color: None,
             base: None,
             edge_color: None,
             edge_width: None,
