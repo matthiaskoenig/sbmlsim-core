@@ -588,6 +588,8 @@ pub struct Asking {
     /// is asked for, see [`Ask::Observe`].
     observing: Option<Observing>,
     stopped: bool,
+    /// The number of its first run in a fit of several runs, see [`Asking::numbered_from`].
+    first_run: u64,
 }
 
 /// An evaluation whose simulations were told: the values of its varying targets and the outputs
@@ -670,7 +672,18 @@ impl Asking {
             wanted: Vec::new(),
             observing: None,
             stopped: false,
+            first_run: 0,
         }
+    }
+
+    /// The fit as the runs of a larger fit from its run `run` on: a host which runs every start
+    /// of a fit as an asking of its own numbers them, so that the run `k` of a differential
+    /// evolution draws from the stream of run `k` of the seed, as it does in one asking of
+    /// every start, and not the population of run 0 in every start.
+    #[must_use]
+    pub fn numbered_from(mut self, run: u64) -> Asking {
+        self.first_run = run;
+        self
     }
 
     /// The problem of the fit, once its definition is resolved.
@@ -883,7 +896,7 @@ impl Asking {
                             &lower,
                             &upper,
                             &names,
-                            index as u64,
+                            self.first_run + index as u64,
                         ) {
                             Ok(driver) => Box::new(Driven(driver)),
                             // an error of the run fails it alone

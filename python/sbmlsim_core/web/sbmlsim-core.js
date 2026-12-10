@@ -5127,19 +5127,24 @@ var sbmlsimCore = (() => {
       return parseJson(text2);
     }
   };
-  async function windowed(items, window, work) {
-    const results = new Array(items.length);
-    let next = 0;
-    const lane = async () => {
-      while (next < items.length) {
-        const k = next;
-        next += 1;
-        results[k] = await work(items[k], k);
+  var Limiter = class {
+    constructor(size) {
+      this.size = size;
+      this.running = 0;
+      this.waiting = [];
+    }
+    async run(task) {
+      if (this.running >= this.size) await new Promise((resolve) => this.waiting.push(resolve));
+      else this.running += 1;
+      try {
+        return await task();
+      } finally {
+        const next = this.waiting.shift();
+        if (next) next();
+        else this.running -= 1;
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(window, items.length) }, lane));
-    return results;
-  }
+    }
+  };
   function isFailure(error) {
     return error instanceof EngineError || error?.name === "EngineError";
   }
@@ -5306,7 +5311,7 @@ var sbmlsimCore = (() => {
       const fits = [];
       try {
         for (const start of points) {
-          const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start) }));
+          const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start), run: fits.length }));
           fits.push({ start, ...this.api.json("petab_fit_open", [this.handle], [input]) });
         }
       } catch (error) {
@@ -5519,6 +5524,7 @@ var sbmlsimCore = (() => {
       const id = nextPoolKey;
       nextPoolKey += 1;
       this.keys = compiled.map((_, k) => `petab-${id}-${k}`);
+      this.limiter = new Limiter(Math.max(1, Math.min(POOL_WINDOW, pool.maxQueuedJobs ?? POOL_WINDOW)));
     }
     async open() {
       for (const [k, { wasm, description }] of this.compiled.entries()) {
@@ -5526,14 +5532,18 @@ var sbmlsimCore = (() => {
       }
     }
     async simulate(planned, signal) {
-      return windowed(planned, POOL_WINDOW, async ({ model, request }) => {
-        try {
-          return await this.pool.simulate(this.keys[model], request, { signal });
-        } catch (error) {
-          if (!isFailure(error)) throw error;
-          return { error: error.message, kind: error.kind };
-        }
-      });
+      return Promise.all(
+        planned.map(
+          ({ model, request }) => this.limiter.run(async () => {
+            try {
+              return await this.pool.simulate(this.keys[model], request, { signal });
+            } catch (error) {
+              if (!isFailure(error)) throw error;
+              return { error: error.message, kind: error.kind };
+            }
+          })
+        )
+      );
     }
     close() {
       for (const key of this.keys) {
