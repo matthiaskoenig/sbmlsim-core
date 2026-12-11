@@ -4,14 +4,19 @@
 //! The fit is the decay model `y' = -k y` of two parameters, `k` and the initial value of
 //! `y`, against the data of the model at `k = 0.3` and `y = 1`.
 
+use std::sync::{Arc, OnceLock};
+
+use sbmlsim_abi::{HostDerive, HostDerived};
+use sbmlsim_compiler::{CompileOptions, compile};
 use sbmlsim_fit::{
-    DELTA_95, Fisher, Problem, Profile, Scale, Settings, Stop, Walk, fisher, profile, profiles,
+    DEFAULT_MODEL, DELTA_95, Derive, Fisher, Problem, Profile, Scale, Settings, Stop, Walk, fisher,
+    profile, profiles,
 };
 
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use fixture::{K, model, next_to_each_other, one_point, pair};
+use fixture::{K, Meeting, model, one_point, pair, runtime};
 
 /// The problem of the fit of `k` and `y` and the optimum of that fit.
 fn fitted(scale: Scale) -> (Problem, Vec<f64>) {
@@ -267,50 +272,102 @@ fn the_fisher_information_of_a_parameter_the_data_does_not_determine_is_singular
     assert!(singular.contains("k"), "{singular}");
 }
 
+/// The decay model of the fit of a pair whose rate is `h k y`, with a parameter `h` which no
+/// parameter of the fit sets: its condition leaves it to the host to derive, which is where a
+/// [`Meeting`] of the walk of a profile takes place.
+const HOOKED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="decay">
+    <listOfParameters>
+      <parameter id="y" value="1" constant="false"/>
+      <parameter id="k" value="0.5" constant="true"/>
+      <parameter id="h" value="1" constant="true"/>
+    </listOfParameters>
+    <listOfRules>
+      <rateRule variable="y">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply><minus/>
+            <apply><times/><ci>h</ci><ci>k</ci><ci>y</ci></apply>
+          </apply>
+        </math>
+      </rateRule>
+    </listOfRules>
+  </model>
+</sbml>
+"#;
+
 #[test]
 fn the_profiles_of_the_parameters_of_a_fit_run_on_the_threads_of_its_batch() {
     // the profiles of both parameters of the fit, every point of them a fit of the other one:
     // the chains of the walk are the two sides of each of the two profiles, four of them, and
-    // they run next to each other
-    let (problem, at) = fitted(Scale::Log10);
-    let walk_all = || {
-        let began = std::time::Instant::now();
-        let walked = profiles(
-            &problem,
-            &Settings::default(),
-            &at,
-            &[],
-            &walk(),
-            &[],
-            &Stop::new(),
-        )
-        .unwrap();
-        (began.elapsed().as_secs_f64(), walked)
-    };
-
-    next_to_each_other("the walk of the two profiles", || {
-        let (took, walked) = walk_all();
-        assert_eq!(walked.len(), 2);
-        let chains: Vec<f64> = walked.iter().flat_map(sides).collect();
-        assert_eq!(chains.len(), 4);
-        (took, chains)
+    // they meet at the first evaluation of their first point, where the host derives `h` (the
+    // 1 of the model, so the fit is the one of the pair). That evaluation holds one parameter
+    // a step away from the optimum and starts the other one at it, which names the chain; the
+    // cost at the optimum each profile starts from, before its sides, is no chain
+    let compiled = compile(HOOKED, &CompileOptions::default()).unwrap();
+    let hooked = Arc::new(
+        runtime()
+            .load(&compiled.wasm, &compiled.description)
+            .unwrap(),
+    );
+    let mut definition = pair(0.5, 2.0, Scale::Log10);
+    definition.conditions[0].host = vec!["h".to_string()];
+    let meeting = Arc::new(Meeting::new(4));
+    // the optimum of `k` and `y`, once the fit found it: the evaluations of the fit itself
+    // arrive nowhere
+    let optimum: Arc<OnceLock<[f64; 2]>> = Arc::default();
+    let (arriving, at_optimum) = (Arc::clone(&meeting), Arc::clone(&optimum));
+    let derive: Arc<Derive> = Arc::new(move |question: &HostDerive| {
+        if let (Some(optimum), Some(point)) = (at_optimum.get(), question.points.first()) {
+            let moved: Vec<String> = ["k", "y"]
+                .iter()
+                .zip(optimum)
+                .filter_map(|(id, at)| {
+                    let value = point.values[*id];
+                    ((value - at).abs() > 1e-3 * at.abs()).then(|| {
+                        let side = if value < *at { "below" } else { "above" };
+                        format!("{id} {side}")
+                    })
+                })
+                .collect();
+            if !moved.is_empty() {
+                arriving.arrive(moved.join(", "));
+            }
+        }
+        Ok(HostDerived {
+            values: vec![vec![1.0]; question.points.len()],
+            errors: Vec::new(),
+        })
     });
-    // the two sides of one profile run next to each other as well
-    next_to_each_other("the profile of the first parameter", || {
-        let (_, walked) = walk_all();
-        let one = &walked[0];
-        (one.seconds, sides(one).to_vec())
-    });
-}
+    let problem = Problem::of_models_derived(
+        definition,
+        vec![(DEFAULT_MODEL.to_string(), hooked)],
+        4,
+        Some(derive),
+    )
+    .unwrap();
+    let fit = problem.optimize(&Settings::default()).unwrap();
+    assert!(fit.cost < 1e-9, "the fit of the pair ends at {}", fit.cost);
+    optimum.set([fit.values[0], fit.values[1]]).unwrap();
+    meeting.open();
 
-/// The seconds of the points below the optimum and the ones above it, the two chains of a
-/// profile: the fit of a point starts at the optimum of the point before it on its own side.
-fn sides(profile: &Profile) -> [f64; 2] {
-    let mut sides = [0.0; 2];
-    for point in &profile.points {
-        sides[usize::from(point.value > profile.at)] += point.seconds;
-    }
-    sides
+    let walked = profiles(
+        &problem,
+        &Settings::default(),
+        &fit.x,
+        &[],
+        &walk(),
+        &[],
+        &Stop::new(),
+    )
+    .unwrap();
+
+    assert_eq!(walked.len(), 2);
+    // the two sides of one profile run next to each other as well as the profiles do
+    assert_eq!(
+        meeting.met("the sides of the two profiles"),
+        ["k above", "k below", "y above", "y below"]
+    );
 }
 
 #[test]
