@@ -131,16 +131,19 @@ function column(result, name, factor = 1) {
 const bits = (numbers) => Array.from(new BigUint64Array(new Float64Array(numbers).buffer));
 
 /**
- * A pool which counts the simulations it is asked for and keeps their signals; `hold()` keeps
- * them from starting until `release()`.
+ * A pool which counts the simulations it is asked for (`asked(n)` resolves once it was asked
+ * for `n` of them) and keeps their signals; `hold()` keeps them from starting until
+ * `release()`.
  */
 async function countingPool() {
   const pool = await createPool({ ...runtimeBytes(), workers: 2, createWorker: nodeWorker });
   const calls = [];
   let gate = Promise.resolve();
   let open = () => {};
+  const asking = [];
   return {
     calls,
+    asked: (n) => (calls.length >= n ? Promise.resolve() : new Promise((resolve) => asking.push({ n, resolve }))),
     hold() {
       gate = new Promise((resolve) => {
         open = resolve;
@@ -152,6 +155,7 @@ async function countingPool() {
       hasModel: (key) => pool.hasModel(key),
       async simulate(key, request, options) {
         calls.push({ request, signal: options?.signal });
+        for (const waiting of asking) if (calls.length === waiting.n) waiting.resolve();
         await gate;
         return pool.simulate(key, request, options);
       },
@@ -160,7 +164,10 @@ async function countingPool() {
   };
 }
 
-/** Waits for the timers and the I/O of a few milliseconds. */
+/**
+ * Waits for the timers and the I/O of a few milliseconds: only before an assertion that
+ * something does not happen, which a busy machine can make no less true.
+ */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 before(async () => {
@@ -527,7 +534,7 @@ test("the panels of one state share one run", async () => {
 });
 
 test("a request which aborts is rejected and its run is dropped when nobody waits for it", async () => {
-  const { pool, calls, hold, release } = await countingPool();
+  const { pool, calls, asked, hold, release } = await countingPool();
   const shared = create({ pool });
   closing.push(pool);
   await simulate(shared, "amount"); // loads the model
@@ -536,7 +543,7 @@ test("a request which aborts is rejected and its run is dropped when nobody wait
   hold();
   const controller = new AbortController();
   const aborted = simulate(shared, "amount", { grid: { dose: 8, renal: 8 } }, { signal: controller.signal });
-  await settle();
+  await asked(64);
   assert.equal(calls.length, 64);
   controller.abort();
   await assert.rejects(aborted, { name: "AbortError" });
@@ -549,13 +556,14 @@ test("a request which aborts is rejected and its run is dropped when nobody wait
   assert.deepEqual(again.body.status.failed, [0, 8, 16, 24, 32, 40, 48, 56]);
   assert.equal(calls.length, 64);
   assert.ok(calls.every((c) => !c.signal.aborted));
-  // two requests of one run, one aborts: the other gets its answer
+  // two requests of one run, one aborts: the other gets its answer. The one which stays asks
+  // first, so that the run is its own however late the other one joins it.
   calls.length = 0;
   hold();
   const first = new AbortController();
-  const waiting = simulate(shared, "amount", { grid: { dose: 4, renal: 8 } }, { signal: first.signal });
   const staying = simulate(shared, "conc", { grid: { dose: 4, renal: 8 } });
-  await settle();
+  const waiting = simulate(shared, "amount", { grid: { dose: 4, renal: 8 } }, { signal: first.signal });
+  await asked(32);
   first.abort(new Error("superseded"));
   await assert.rejects(waiting, /superseded/);
   release();
@@ -593,14 +601,14 @@ test("panel cache byte budget charges keys and metadata", async () => {
 });
 
 test("panel runs beyond the count cap wait for a run to finish instead of being refused", async () => {
-  const { pool, calls, hold, release } = await countingPool();
+  const { pool, calls, asked, hold, release } = await countingPool();
   const bounded = create({ pool, maxInflightRuns: 1 });
   closing.push(pool);
   await simulate(bounded, "amount");
   calls.length = 0;
   hold();
   const running = simulate(bounded, "amount", { values: { dose: 0.02 } });
-  await settle();
+  await asked(1);
   assert.equal(calls.length, 1);
   // a second run waits for the first, and a request of it joins it while it waits
   const waiting = simulate(bounded, "amount", { values: { dose: 0.015 } });
@@ -905,23 +913,46 @@ test("the spec hash of an answer carries the draws it was run with", async () =>
   assert.equal(await hash({ draws: 2 }), await hash({ draws: 2 }));
 });
 
-/** Workers of which the first one hangs (it never answers), the others are workers of the pool. */
-function firstWorkerHangs() {
+/**
+ * Workers of which the first one hangs (it never answers), the others are workers of the pool;
+ * `taken()` is called once the first one is given a job, after its deadline started.
+ */
+function firstWorkerHangs(taken = () => {}) {
   let count = 0;
-  return (url) => (count++ === 0 ? new Worker("setInterval(() => {}, 1000);", { eval: true }) : nodeWorker(url));
+  return (url) => {
+    if (count++ > 0) return nodeWorker(url);
+    const worker = new Worker("setInterval(() => {}, 1000);", { eval: true });
+    const post = worker.postMessage.bind(worker);
+    worker.postMessage = (message, transfer) => {
+      post(message, transfer);
+      // the messages of the setup of a worker carry no id, the one of a job does
+      if (message?.id !== undefined) taken();
+    };
+    return worker;
+  };
 }
 
-test("a simulation past the deadline of its request is a point which failed, and a queued one runs", async () => {
-  const late = create({ workers: 1, createWorker: firstWorkerHangs() });
+test("a simulation past the deadline of its request is a point which failed, and a queued one runs", async (t) => {
+  // The deadlines follow a clock of the test, so a busy machine neither lets one pass while a
+  // worker starts nor holds a simulation back past its own; the 300 ms of the hanging worker
+  // pass at once, once it was given its job.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let taken;
+  const given = new Promise((resolve) => {
+    taken = resolve;
+  });
+  const late = create({ workers: 1, createWorker: firstWorkerHangs(() => taken()) });
   const headers = { "content-type": "application/json", [DEADLINE_HEADER]: "300" };
-  const started = Date.now();
   // the first simulation runs on the worker which hangs; the second one waits in the queue
-  // longer than the deadline, which counts from when a worker takes it, and then runs
-  const [first, second] = await Promise.all([
+  // for the deadline of the first, which counts from when a worker takes it, and then runs
+  // under a deadline of its own
+  const answers = Promise.all([
     simulate(late, "amount", { values: { dose: 0.01 } }, { headers }),
     simulate(late, "amount", { values: { dose: 0.02 } }, { headers }),
   ]);
-  assert.ok(Date.now() - started >= 300);
+  await given;
+  t.mock.timers.tick(300);
+  const [first, second] = await answers;
   assert.equal(first.status, 200);
   assert.deepEqual(first.body.status, { ok: false, points: 1, failed: [0] });
   assert.ok(first.body.curves.B[0].every((value) => value === null));

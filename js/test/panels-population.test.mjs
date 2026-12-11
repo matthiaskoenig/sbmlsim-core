@@ -98,8 +98,8 @@ function patientOf(population, request) {
 }
 
 /**
- * A pool of worker threads whose simulations are counted and may be held (`hold()` until
- * `release()`), changed (`fail(population, k)`, the patient `k` an error of the engine) and kept
+ * A pool of worker threads whose simulations are counted (`asked(n)` resolves once it was asked
+ * for `n` of them) and may be held (`hold()` until `release()`), changed (`fail(population, k)`, the patient `k` an error of the engine) and kept
  * (`results`, the request and the result of every simulation).
  */
 async function testPool() {
@@ -109,10 +109,12 @@ async function testPool() {
   let gate = Promise.resolve();
   let open = () => {};
   let failing = null;
+  const asking = [];
   closing.push(pool);
   return {
     calls,
     results,
+    asked: (n) => (calls.length >= n ? Promise.resolve() : new Promise((resolve) => asking.push({ n, resolve }))),
     hold() {
       gate = new Promise((resolve) => {
         open = resolve;
@@ -128,6 +130,7 @@ async function testPool() {
       hasModel: (key) => pool.hasModel(key),
       async simulate(key, request, options) {
         calls.push({ request, signal: options?.signal });
+        for (const waiting of asking) if (calls.length === waiting.n) waiting.resolve();
         await gate;
         if (failing && key.endsWith(`/${bundle.models[runOf(failing.population).model].compiled}/`) && patientOf(failing.population, request) === failing.k) {
           throw new EngineError("integration", "the patient of the test does not integrate");
@@ -141,8 +144,6 @@ async function testPool() {
   };
 }
 
-/** Waits for the timers and the I/O of a few milliseconds. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 before(() => {
   file = populationBundle();
@@ -449,15 +450,16 @@ test("a declaration of another contract or over the limit of simulations is a br
 });
 
 test("an aborted request rejects with its reason and frees its queue", async () => {
-  const { pool, calls, hold, release } = await testPool();
+  const { pool, calls, asked, hold, release } = await testPool();
   const on = create({ pool, maxQueuedSimulations: 4 });
   await simulate("risk", { scan: 0.1 }, { on }); // loads the model
   calls.length = 0;
   hold();
   const controller = new AbortController();
   const aborted = simulate("risk", { scan: 0.5 }, { on, signal: controller.signal });
-  await settle();
-  // at most the simulations of the queue of the pool are handed to it
+  // at most the simulations of the queue of the pool are handed to it, and none of them ends
+  // while the pool holds them
+  await asked(4);
   assert.equal(calls.length, 4);
   controller.abort(new Error("the knobs changed"));
   await assert.rejects(aborted, /the knobs changed/);

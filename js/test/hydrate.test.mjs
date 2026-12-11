@@ -15,6 +15,11 @@ import { ROOT, runtimeDir } from "./helpers.mjs";
 
 const SPECS = path.join(ROOT, "crates", "plot", "tests", "specs");
 const wasm = () => readFileSync(path.join(runtimeDir(), "plot.wasm"));
+/**
+ * How long a test waits for a page to hydrate. Only a page which never hydrates waits this long,
+ * so it is no measure of how fast the machine is, only of how long such a failure takes to show.
+ */
+const PATIENCE_MS = 120_000;
 
 const beside = (key, src) =>
   `<figure data-figure="${key}" data-figure-spec-src="${src}">` +
@@ -118,8 +123,11 @@ test("the_generated_page_script_hydrates_a_report", async (t) => {
   context.WebAssembly = WebAssembly;
   context.Uint8Array = Uint8Array;
   vm.runInContext(text, context);
-  for (let i = 0; i < 100 && !document.querySelector("figure[data-hydrated]"); i++) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  // the script compiles the renderer before it hydrates, which a busy machine can make take
+  // long: the test waits for it
+  const since = performance.now();
+  while (!document.querySelector("figure[data-hydrated]") && performance.now() - since < PATIENCE_MS) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
   const svg = document.querySelector("figure svg");
   assert.ok(document.querySelector("figure[data-hydrated]"));

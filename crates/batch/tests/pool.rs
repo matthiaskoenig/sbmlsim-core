@@ -6,7 +6,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sbmlsim_abi::{EngineError, ModelDescription, SimulationRequest, SimulationResult};
 use sbmlsim_batch::{
@@ -146,36 +146,102 @@ fn an_error_of_the_feed_stops_the_batch() {
     assert!(ran.load(Ordering::SeqCst) <= 2);
 }
 
+/// How long a point waits at the [`Gate`] of a batch. Only a batch which never asks its watch
+/// while its points wait, or a caller which a busy machine holds back for this long, waits
+/// this long, so it is no measure of how fast the machine is, only of how long such a failure
+/// takes to show.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+/// Where the points of a batch wait until its watch stops it, which proves that the watch is
+/// asked while points run and that the points which had not started when it stopped the batch
+/// do not run, whatever else the machine runs.
+///
+/// A point which arrives at the gate before the stop waits there; it does so turning, not
+/// sleeping, so that opening the gate wakes no thread which could take the place of the caller
+/// on its core between the watch stopping the batch and the batch reading the stop. A point
+/// which arrives after the stop came in that moment all the same, which only a caller held
+/// back by a busy machine leaves: one of every thread waits there for [`PATIENCE`], so that the pool
+/// cannot run through the batch before the batch reads the stop.
+#[derive(Default)]
+struct Gate {
+    /// The points which arrived at the gate, and [`STOPPED`] once the watch stopped the batch,
+    /// so that a point tells in one step whether it arrived before the stop.
+    state: AtomicUsize,
+    /// The points which arrived after the stop.
+    late: AtomicUsize,
+}
+
+/// The bit of the state of a [`Gate`] which tells that the watch stopped the batch.
+const STOPPED: usize = 1 << (usize::BITS - 1);
+
+impl Gate {
+    /// Waits at the gate until the batch is stopped.
+    fn pass(&self, threads: usize) {
+        if self.state.fetch_add(1, Ordering::SeqCst) & STOPPED != 0 {
+            // more late points than threads are a batch which runs on after its stop, which
+            // fails the test without waiting for them
+            if self.late.fetch_add(1, Ordering::SeqCst) < threads {
+                std::thread::sleep(PATIENCE);
+            }
+            return;
+        }
+        let since = Instant::now();
+        while !self.stopped() && since.elapsed() < PATIENCE {
+            std::thread::yield_now();
+        }
+    }
+
+    /// Whether the watch stopped the batch.
+    fn stopped(&self) -> bool {
+        self.state.load(Ordering::SeqCst) & STOPPED != 0
+    }
+
+    /// The points which arrived at the gate.
+    fn arrived(&self) -> usize {
+        self.state.load(Ordering::SeqCst) & !STOPPED
+    }
+
+    /// The watch of the batch, which stops it once `parties` points wait at the gate: then no
+    /// thread of the pool is free to bring another one.
+    fn watch(&self, parties: usize) -> Result<(), &'static str> {
+        if self.arrived() < parties {
+            return Ok(());
+        }
+        self.state.fetch_or(STOPPED, Ordering::SeqCst);
+        Err("stopped")
+    }
+}
+
 #[test]
 fn a_stopped_batch_runs_no_point_after_the_stop() {
     let workers = Workers::new(model(), 2).unwrap();
     let requests = requests(1..=64);
-    let (started, ran) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let gate = Gate::default();
+    let finished = AtomicUsize::new(0);
     let points = workers.map_fed(
         requests.len(),
         |range| Ok::<_, &str>(requests[range].to_vec()),
         |instance, request| {
-            started.store(true, Ordering::SeqCst);
-            // every point is long enough for the watch of the caller to stop the batch
-            // before the last one starts
-            std::thread::sleep(Duration::from_millis(5));
-            ran.fetch_add(1, Ordering::SeqCst);
-            instance.simulate(request)
+            gate.pass(workers.threads());
+            let point = instance.simulate(request);
+            finished.fetch_add(1, Ordering::SeqCst);
+            point
         },
         Duration::from_millis(1),
-        || match started.load(Ordering::SeqCst) {
-            true => Err("stopped"),
-            false => Ok(()),
-        },
+        // a point of every thread of the pool waits at the gate when the watch stops the batch
+        || gate.watch(workers.threads()),
     );
     assert_eq!(points.unwrap_err(), "stopped");
-    // what ran is final once the batch answers: no thread of the pool works on after it
-    let after = ran.load(Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(20));
-    assert_eq!(ran.load(Ordering::SeqCst), after);
+    // what ran is final once the batch answers: every point which started has finished, so no
+    // thread of the pool works on after it
+    let (started, late) = (gate.arrived(), gate.late.load(Ordering::SeqCst));
+    assert_eq!(finished.load(Ordering::SeqCst), started);
+    // the points which waited at the gate ran, and no other one but at most one of every
+    // thread which came in the moment between the stop and the batch reading it
+    assert_eq!(started - late, workers.threads());
     assert!(
-        after < requests.len(),
-        "{after} points of a stopped batch ran"
+        late <= workers.threads(),
+        "{started} points of a stopped batch ran, {late} of them after the stop"
     );
 }
 

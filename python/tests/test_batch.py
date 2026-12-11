@@ -1,7 +1,5 @@
 """Tests of `LoadedModel.simulate_many`, the batch of requests over rayon threads."""
 
-import _thread
-import sys
 import threading
 import time
 from pathlib import Path
@@ -216,52 +214,47 @@ def test_threads_below_one_is_refused(decay):
 
 
 @pytest.mark.parametrize("persistent", [False, True])
-def test_a_long_batch_is_interrupted(decay, persistent):
+def test_a_long_batch_is_interrupted(decay, persistent, interrupting):
     # The interrupt has to reach the batch while it runs, which only the check of the signals
-    # while the pool simulates sees: an interrupt which is pending before the call is raised by the interpreter
-    # at the call itself (CPython 3.14), and one which arrives after the batch returned says
-    # nothing about the batch. The switch interval keeps the main thread from handing the GIL
-    # to the timer in the eval loop, so the timer cannot run before the batch releases it for
-    # its pool, and the batch is 160 requests, ten times the 16 of the calibration and about
-    # 6 s of work, so it cannot have finished before the timer either.
+    # while the pool simulates sees: an interrupt which is pending before the call is raised
+    # by the interpreter at the call itself (CPython 3.14), and one which arrives after the
+    # batch returned says nothing about the batch. So it is raised once the batch lets go
+    # of the GIL for its pool, and the batch is 160 requests, ten times the 16 of the
+    # calibration and about 6 s of work, which it stops long before their end.
     #
-    # The interrupt is caught here rather than with `pytest.raises`, because the elapsed time
-    # is the whole claim of the test and `pytest.raises` would not reach it: a batch which
-    # never checks the signals returns, and the interrupt which is pending then is raised
-    # inside `__exit__`, where it ends the session instead of failing the test.
+    # The work the batch did is the CPU time of the process, which other processes on the
+    # machine do not stretch, unlike the time of the clock: a batch which never checks the
+    # signals runs ten tenths. The interrupt is caught here rather than with
+    # `pytest.raises`, because the work is the whole claim of the test and `pytest.raises`
+    # would not reach it: a batch which never checks the signals returns, and the interrupt
+    # which is pending then is raised inside `__exit__`, where it ends the session instead
+    # of failing the test.
     requests = [slow_request() for _ in range(160)]
-    # Calibrate a tenth of the batch on this runner. An absolute threshold is unreliable
-    # when other test processes compete for CPU; a batch without signal checks runs ten
-    # tenths.
-    calibrated = time.perf_counter()
+    calibrated = time.process_time()
     decay.simulate_many(requests[:16], threads=2)
-    tenth_seconds = time.perf_counter() - calibrated
-    interrupt = threading.Timer(0.02, _thread.interrupt_main)
-    switch = sys.getswitchinterval()
-    sys.setswitchinterval(1000.0)
-    started = time.perf_counter()
+    tenth = time.process_time() - calibrated
+    started = time.process_time()
     try:
-        interrupt.start()
-        if persistent:
-            with decay.batch_executor(threads=2) as executor:
-                executor.simulate_many(requests)
-        else:
-            decay.simulate_many(requests, threads=2)
-        # the batch ran to its end, so the interrupt is pending now: a backward jump of the
-        # interpreter raises it, which happens here and not in the assertions below
-        for _ in range(1000):
-            pass
+        with interrupting():
+            if persistent:
+                with decay.batch_executor(threads=2) as executor:
+                    executor.simulate_many(requests)
+            else:
+                decay.simulate_many(requests, threads=2)
+            # the batch ran to its end, so the interrupt is pending now: a backward jump of
+            # the interpreter raises it, which happens here and not in the assertions below
+            for _ in range(1000):
+                pass
         interrupted = False
     except KeyboardInterrupt:
         interrupted = True
-    finally:
-        interrupt.cancel()
-        sys.setswitchinterval(switch)
-    elapsed = time.perf_counter() - started
+    work = time.process_time() - started
     assert interrupted, "the batch was never interrupted"
-    # Leave a margin of five tenths for scheduling variation while still rejecting the
-    # whole batch of a mutation that only delivers the interrupt after returning to Python.
-    assert elapsed < 5 * tenth_seconds
+    # Leave a margin of five tenths while still rejecting the whole batch of a mutation that
+    # only delivers the interrupt after returning to Python.
+    assert work < 5 * tenth, (
+        f"the batch did {work:.2f} s of work, a tenth is {tenth:.2f} s"
+    )
 
 
 def test_executor_repeated_calls_and_failures_recover(decay):
