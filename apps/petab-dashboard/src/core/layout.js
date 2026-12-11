@@ -128,9 +128,12 @@ export function layoutSpec(spec, { width, height, expanded = false, titled = fal
  */
 export function sizeFigure(spec, box, plot, build = null) {
   if (build) {
-    const { width } = layoutSpec(spec, box);
     // the legends stay where the box puts them, which the width drawn at would move
-    return sizeFigure(build(width), { narrow: box.width < NARROW, ...box, width }, plot);
+    const at = (width) => sizeFigure(build(width), { narrow: box.width < NARROW, ...box, width }, plot);
+    const { width } = layoutSpec(spec, box);
+    const sized = at(width);
+    // a figure narrowed for legends outside it is built again for the width it is drawn at
+    return sized.width === width ? sized : at(sized.width);
   }
   const first = layoutSpec(spec, box);
   const drawn = plot.geometry(first);

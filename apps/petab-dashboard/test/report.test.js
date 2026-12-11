@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { createFitPlots, loadPlot } from "../../../js/plot.mjs";
 import { noiseParameters } from "../src/core/noise.js";
-import { REPORT_GROUPS, REPORT_PLOTS, reportFigures, reportInputs } from "../src/core/report.js";
+import { REPORT_GROUPS, REPORT_PLOTS, remembered, reportFigures, reportInputs } from "../src/core/report.js";
 import { exampleTables, runtimeDir } from "./helpers.js";
 
 const tables = exampleTables("Perelson_Science1996");
@@ -269,6 +269,24 @@ describe.skipIf(runtime === null)("reportFigures through plot.wasm", () => {
         expect(plot.render(spec)).toMatch(/^<svg/);
       }
     }
+  });
+
+  it("builds a figure for a width once, of the eight widths used last", () => {
+    const asked = [];
+    const build = remembered((width) => {
+      asked.push(width);
+      return { width };
+    });
+    const first = build(360);
+    // a theme or a height which changes draws the figure of the same width again
+    expect(build(360)).toBe(first);
+    for (const width of [400, 410, 420, 430, 440, 450, 460]) build(width);
+    expect(build(360)).toBe(first);
+    expect(asked).toEqual([360, 400, 410, 420, 430, 440, 450, 460]);
+    // the ninth width forgets the one used longest ago, 400
+    build(470);
+    build(400);
+    expect(asked.slice(-2)).toEqual([470, 400]);
   });
 
   it("shows every decade of the traces, which a fit from a far start spans more than six of", () => {

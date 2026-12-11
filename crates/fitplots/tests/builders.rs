@@ -544,7 +544,15 @@ fn the_shares_of_the_cost_bars_fit_into_their_panel() {
     wide["simulated"][5] = json!(40.001);
     let mut inputs = Vec::new();
     for e in [evaluation(), wide] {
-        for width in [None, Some(1200.0), Some(360.0), Some(280.0)] {
+        for width in [
+            None,
+            Some(1200.0),
+            Some(450.0),
+            Some(360.0),
+            Some(330.0),
+            Some(300.0),
+            Some(280.0),
+        ] {
             let mut e = e.clone();
             if let Some(width) = width {
                 e["width"] = json!(width);
@@ -561,6 +569,16 @@ fn the_shares_of_the_cost_bars_fit_into_their_panel() {
         if let Some(width) = width {
             assert_eq!(s["width"], json!(width));
         }
+        // the room for the shares leaves the longest bar at least 0.4 of the panel
+        let longest = numbers(&of_group(&s, 0, "cost")[0]["height"])
+            .into_iter()
+            .fold(f64::NAN, f64::max);
+        let length = pixel(longest, &plot.x, &plot.rect) - plot.rect.x;
+        assert!(
+            length >= 0.4 * plot.rect.width - 0.5,
+            "{width:?}: the longest bar is {length} of the panel of {}",
+            plot.rect.width
+        );
         for t in elements(&s, 0).iter().filter(|e| e["kind"] == "text") {
             let at = pixel(t["x"].as_f64().unwrap(), &plot.x, &plot.rect);
             let width = sbmlsim_plot::text_width(t["text"].as_str().unwrap(), 10.0);
@@ -1028,7 +1046,7 @@ fn the_values_of_the_parameters_fit_into_the_figure_at_its_width() {
     let input = json!({"parameters": ["sigma_s__Cveplasma_mid1oh", "LI__MID1OH2GLU_k", "k"],
                        "lower": [1e-3, 0.03, 1e-12], "upper": [10.0, 30.0, 1e12],
                        "x": [0.2373, 1.414, 123_456.7]});
-    for width in [None, Some(420.0), Some(360.0)] {
+    for width in [None, Some(470.0), Some(420.0), Some(360.0)] {
         let mut input = input.clone();
         if let Some(width) = width {
             input["width"] = json!(width);
@@ -1049,6 +1067,13 @@ fn the_values_of_the_parameters_fit_into_the_figure_at_its_width() {
                 plot.rect.x + plot.rect.width
             );
         }
+        // the room for the values leaves the bounds at least 0.4 of the panel
+        let upper = pixel(1.0, &plot.x, &plot.rect) - plot.rect.x;
+        assert!(
+            upper >= 0.4 * plot.rect.width - 0.5,
+            "{width:?}: the bounds take {upper} of the panel of {}",
+            plot.rect.width
+        );
         let label = s["plots"][0]["x"]["label"].as_str().unwrap();
         assert_eq!(label == LABEL, width.is_none(), "{width:?}: {label}");
         let half = sbmlsim_plot::text_width(label, 13.0) / 2.0;
@@ -1058,6 +1083,30 @@ fn the_values_of_the_parameters_fit_into_the_figure_at_its_width() {
             "{width:?}: {label}"
         );
     }
+}
+
+/// The labels of the groups of the residuals are rotated for the width the figure is drawn at:
+/// level at the builder's width, rotated on a narrow one, where they would overlap.
+#[test]
+fn the_labels_of_the_residual_groups_turn_for_the_width_drawn_at() {
+    let mut e = evaluation();
+    for (k, m) in e["measurements"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        m["observableId"] = json!(format!("group_{k}"));
+    }
+    let own = spec("residual_boxplot", e.clone());
+    assert_eq!(own["plots"][0]["x"]["tick_rotation"], 0.0);
+    let mut narrow = e;
+    narrow["width"] = json!(200.0);
+    let narrow = spec("residual_boxplot", narrow);
+    assert_eq!(narrow["width"], 200.0);
+    assert!(narrow["plots"][0]["x"]["tick_rotation"].as_f64().unwrap() > 0.0);
+    // the turned labels take room below the panel, which the figure grows by
+    assert!(narrow["height"].as_f64().unwrap() > own["height"].as_f64().unwrap());
 }
 
 /// The groups of the residuals are named by the label given, e.g. error groups for which the
@@ -1096,14 +1145,18 @@ fn a_width_is_a_positive_number() {
             json!({"parameters": ["k"], "lower": [0.1], "upper": [10.0], "x": [1.0]}),
         ),
     ] {
-        for width in [json!(0.0), json!(-360.0), json!("NaN")] {
+        for width in [json!(0.0), json!(-360.0), json!("NaN"), json!("Infinity")] {
             input["width"] = width.clone();
             let error = sbmlsim_fitplots::build(plot, &input.to_string()).unwrap_err();
             assert!(
-                error.to_string().contains("width"),
+                error.to_string().contains("is not a positive number"),
                 "{plot} {width}: {error}"
             );
         }
+        // a number as a text, as every number of an input
+        input["width"] = json!("480");
+        let s = spec(plot, input);
+        assert_eq!(s["width"], 480.0);
     }
 }
 

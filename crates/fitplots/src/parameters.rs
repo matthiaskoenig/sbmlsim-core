@@ -265,6 +265,10 @@ const VALUE_GAP: f64 = 6.0;
 /// given alone.
 const MOST_SHARE: f64 = 0.45;
 
+/// The largest share of its panel the end of the axis leaves a value alone: the bounds keep at
+/// least the rest of the panel, at a width too narrow for the value as well.
+const MOST_VALUE_SHARE: f64 = 0.6;
+
 /// The share of the width of the panel a value takes, with its gap.
 fn share_of(text: &str, size: Option<f64>, panel: f64) -> f64 {
     (sbmlsim_plot::text_width(text, size.unwrap_or(10.0)) + VALUE_GAP) / panel
@@ -313,10 +317,8 @@ fn fit_values(f: &mut Figure) {
         };
         let mut end = LEAST_END;
         for (x, text, size) in values(plot) {
-            let share = share_of(text, size, panel);
-            if share < 0.9 {
-                end = end.max(min + (x - min) / (1.0 - share));
-            }
+            let share = share_of(text, size, panel).min(MOST_VALUE_SHARE);
+            end = end.max(min + (x - min) / (1.0 - share));
         }
         plot.x.max = Some(end);
     }

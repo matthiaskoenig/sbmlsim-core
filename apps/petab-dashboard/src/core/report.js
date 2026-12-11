@@ -117,6 +117,29 @@ export function reportInputs({ summary, result, evaluation, curves = null, noise
   return inputs;
 }
 
+/** The number of widths whose figures `remembered` keeps, the ones used last. */
+const REMEMBERED = 8;
+
+/**
+ * The build of a figure for a width which keeps the figures of the last widths it was built for:
+ * a change of the theme or of the height, or a card which returns to its width, draws a figure
+ * built already instead of building it again from its input.
+ *
+ * @param {(width: number) => object} build the spec of the builder for a width
+ * @returns {(width: number) => object} the same, remembered
+ */
+export function remembered(build) {
+  const specs = new Map();
+  return (width) => {
+    const spec = specs.has(width) ? specs.get(width) : build(width);
+    // the last one used is the last one forgotten
+    specs.delete(width);
+    specs.set(width, spec);
+    if (specs.size > REMEMBERED) specs.delete(specs.keys().next().value);
+    return spec;
+  };
+}
+
 /**
  * The figures of the fit report of a result, in the order of `REPORT_PLOTS`: each its `key`,
  * `title` and `group`, and its `spec`, or the `note` of a plot with nothing to show, or the
@@ -138,7 +161,7 @@ export function reportFigures({ summary, result, evaluation, curves = null, nois
     try {
       const spec = fitPlots[builder](input);
       if (!atWidth) return { ...figure, spec };
-      return { ...figure, spec, build: (width) => fitPlots[builder]({ ...input, width }) };
+      return { ...figure, spec, build: remembered((width) => fitPlots[builder]({ ...input, width })) };
     } catch (error) {
       return { ...figure, error: error.message };
     }
