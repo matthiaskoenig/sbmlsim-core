@@ -106,6 +106,19 @@ pub(crate) fn pick<'py>(
     }
 }
 
+/// The colour the renderer gives the element `index` of the `count` cycled elements of a plot
+/// without a colour of their own, `#rrggbb` (since 0.82.0): so a caller gives another element the
+/// colour of such an element, e.g. the prediction band of a band of the cycle.
+#[pyfunction]
+pub(crate) fn series_color(index: usize, count: usize) -> PyResult<String> {
+    if index >= count {
+        return Err(PyValueError::new_err(format!(
+            "the element {index} of {count} cycled elements is none of them"
+        )));
+    }
+    Ok(sbmlsim_plot::series_color(index, count))
+}
+
 /// The colour map of [`color_scale`]: a name, or stops `(position, "#rrggbb")` (since 0.31.0).
 #[derive(FromPyObject)]
 pub(crate) enum ColorMap {

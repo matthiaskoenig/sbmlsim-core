@@ -10,7 +10,8 @@
 // of a grid, the draw `g * draws + d` of the band of the point `g`, the patient of a population.
 // The answers are compared with the answers of the service of sbmlsim to the same requests
 // (`service-answers.json`) by their bits: the draws, the integration and the scalars of the
-// arithmetic are the engine's on both sides.
+// arithmetic are the engine's on both sides, and the prediction band of the fitted log noise of
+// `x` (since 0.82.0) the kernel of `stats` on the service and its mirror `noise.mjs` here.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -122,6 +123,7 @@ test("childSeed is child_seed of the engine: the seed itself for 0, SplitMix64 o
 test("the draws of every part answer what the service answers, by their bits", async () => {
   const recorded = JSON.parse(readFileSync(path.join(path.dirname(file), "service-answers.json"), "utf8"));
   assert.equal(Object.keys(recorded).length, 11);
+  let predicted = 0;
   for (const [key, served] of Object.entries(recorded)) {
     const { status, body } = await post(served.route, served.request);
     assert.equal(status, 200, `${key}: ${JSON.stringify(body)}`);
@@ -165,8 +167,20 @@ test("the draws of every part answer what the service answers, by their bits", a
       for (const [curve, draws] of Object.entries(band.curves ?? {})) {
         draws.forEach((row, d) => assert.deepEqual(bits(body.uncertainty.curves[curve][d]), bits(row), `${key} ${curve} draw ${d}`));
       }
+      // the prediction band of the fitted log noise of `x`, the roots of the kernel of the service
+      assert.deepEqual(body.uncertainty.noise, band.noise, key);
+      assert.deepEqual(Object.keys(body.uncertainty.prediction), Object.keys(band.prediction), key);
+      for (const [curve, points] of Object.entries(band.prediction)) {
+        points.forEach((ends, g) => {
+          assert.deepEqual(bits(body.uncertainty.prediction[curve][g].low), bits(ends.low), `${key} ${curve} ${g} prediction low`);
+          assert.deepEqual(bits(body.uncertainty.prediction[curve][g].high), bits(ends.high), `${key} ${curve} ${g} prediction high`);
+        });
+        predicted += points.length;
+      }
     }
   }
+  // the band of one point and of the grid of two points carry it
+  assert.equal(predicted, 3);
 });
 
 test("a request carries the child seed of its point, the largest seed by its digits", async () => {

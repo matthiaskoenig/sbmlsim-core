@@ -116,13 +116,23 @@ impl ObservationNoise {
         match self.kind {
             NoiseKind::Additive => Some((f, self.a)),
             NoiseKind::Proportional => Some((f, self.b * f.abs())),
-            NoiseKind::Combined => {
-                let bf = self.b * f;
-                Some((f, (self.a * self.a + bf * bf).sqrt()))
-            }
+            NoiseKind::Combined => Some((f, hypot(self.a, self.b * f))),
             NoiseKind::Log => (f > 0.0).then(|| (math_log(f), self.s)),
         }
     }
+}
+
+/// `sqrt(x^2 + y^2)` without its overflow and underflow: the larger times `sqrt(1 + r^2)` of the
+/// ratio `r` of the smaller to it, the operations `noise.mjs` repeats (`f64::hypot` is not the
+/// same bits in JavaScript).
+fn hypot(x: f64, y: f64) -> f64 {
+    let (x, y) = (x.abs(), y.abs());
+    let (large, small) = if x >= y { (x, y) } else { (y, x) };
+    if large == 0.0 {
+        return 0.0;
+    }
+    let r = small / large;
+    large * (1.0 + r * r).sqrt()
 }
 
 /// `1 / sqrt(2 pi)`.
@@ -147,11 +157,17 @@ fn mixture_at(members: &[(f64, f64)], z: f64) -> (f64, f64) {
 }
 
 /// The quantile `q` in `(0, 1)` of the mixture of normal members `(location, scale)` with equal
-/// weights, `NaN` without members.
+/// weights, `NaN` without members: the smallest `z` whose distribution function is at least `q`,
+/// to a tolerance of `4 eps` of the larger end of its first bracket.
 ///
-/// The root lies between the smallest and the largest quantile of the members, the bracket;
-/// Newton's steps from its middle where they stay inside it, else bisections; it ends at a step
-/// of at most `4 eps` of the larger end of the bracket, or after 200 steps.
+/// The root lies between the smallest and the largest quantile of the members, the bracket, whose
+/// lower end has a distribution function of at most `q` and its upper end of at least `q`. The
+/// steps are Newton's from the middle of the bracket where they stay inside it and are at most
+/// half of the step before (else bisections, so a step on a narrow member, whose density is large
+/// where its distribution function is far from `q`, does not stall); a Newton step below the
+/// tolerance is a step of the tolerance towards the root, which brackets the root within it or
+/// moves on. It ends when the bracket is within the tolerance, at its upper end, which takes at
+/// most about 110 steps of `f64`; 200 bound them.
 #[must_use]
 pub fn mixture_quantile(members: &[(f64, f64)], q: f64) -> f64 {
     if members.is_empty() {
@@ -173,6 +189,7 @@ pub fn mixture_quantile(members: &[(f64, f64)], q: f64) -> f64 {
         return lo;
     }
     let tolerance = 4.0 * f64::EPSILON * lo.abs().max(hi.abs());
+    let mut step = hi - lo;
     let mut z = lo + 0.5 * (hi - lo);
     for _ in 0..200 {
         let (cdf, pdf) = mixture_at(members, z);
@@ -185,18 +202,29 @@ pub fn mixture_quantile(members: &[(f64, f64)], q: f64) -> f64 {
         } else {
             hi = z;
         }
-        let newton = z - g / pdf;
-        let next = if pdf > 0.0 && newton > lo && newton < hi {
-            newton
-        } else {
-            lo + 0.5 * (hi - lo)
-        };
-        if (next - z).abs() <= tolerance || hi - lo <= tolerance {
-            return next;
+        if hi - lo <= tolerance {
+            return hi;
         }
+        let newton = z - g / pdf;
+        let mut next = lo + 0.5 * (hi - lo);
+        if pdf > 0.0 && newton > lo && newton < hi && (newton - z).abs() <= 0.5 * step {
+            next = newton;
+            if (newton - z).abs() < tolerance {
+                // a step of the tolerance towards the root, inside the bracket
+                let towards = if g < 0.0 {
+                    z + tolerance
+                } else {
+                    z - tolerance
+                };
+                if towards > lo && towards < hi {
+                    next = towards;
+                }
+            }
+        }
+        step = (next - z).abs();
         z = next;
     }
-    z
+    hi
 }
 
 /// The prediction band of the observations of draws, see the module.
@@ -356,6 +384,35 @@ mod tests {
         );
         let (cdf, _) = mixture_at(&[(0.0, 0.0), (1.0, 0.2)], found[1]);
         close(cdf, 0.75, 1e-12);
+    }
+
+    #[test]
+    fn a_narrow_member_does_not_stall_the_root() {
+        // a Newton step on the member of 1e-17, whose density is large where the distribution
+        // function is far from q, is no root: the root is the one of a point mass at 0
+        let noise = ObservationNoise::new("proportional", 0.0, 1.0, 0.0).unwrap();
+        let narrow = band(&noise, &[-1.0, 1e-17, 1.0, 1.0, 1.0], 1, &[0.5]);
+        let point = band(&noise, &[-1.0, 0.0, 1.0, 1.0, 1.0], 1, &[0.5]);
+        close(narrow[0], point[0], 1e-12);
+        let members: Vec<(f64, f64)> = [-1.0, 1e-17, 1.0, 1.0, 1.0]
+            .iter()
+            .filter_map(|&f| noise.member(f))
+            .collect();
+        close(mixture_at(&members, narrow[0]).0, 0.5, 1e-12);
+        let combined = ObservationNoise::new("combined", 1e-17, 1.0, 0.0).unwrap();
+        let found = band(&combined, &[-1.0, 1e-17, 1.0, 1.0, 1.0], 1, &[0.5]);
+        close(found[0], point[0], 1e-12);
+    }
+
+    #[test]
+    fn the_scale_of_combined_noise_neither_overflows_nor_underflows() {
+        let large = ObservationNoise::new("combined", 1e200, 1.0, 0.0).unwrap();
+        assert_eq!(large.member(1e200), Some((1e200, 1e200 * 2f64.sqrt())));
+        let small = ObservationNoise::new("combined", 1e-200, 1e-10, 0.0).unwrap();
+        let (_, scale) = small.member(1e-190).unwrap();
+        close(scale, 1e-200 * 2f64.sqrt(), 1e-15);
+        let found = band(&large, &[1e200, 2e200], 2, &[0.05, 0.95]);
+        assert!(found.iter().all(|v| v.is_finite()), "{found:?}");
     }
 
     #[test]

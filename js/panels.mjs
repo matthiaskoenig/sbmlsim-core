@@ -1472,6 +1472,34 @@ function percentile(sample, share) {
 }
 
 /**
+ * Checks the noise of the uncertainty of every panel of a bundle (since `panelbundle/8`, 0.82.0):
+ * an object of curves of the panel which are not converted (the noise is of an observable, not
+ * of its conversion), each a noise of `checkNoise`. Throws for a bundle sbmlsim does not write,
+ * a 500 of every request.
+ */
+function checkNoises(bundleData) {
+  for (const [variant, answers] of Object.entries(bundleData.answers)) {
+    for (const [id, entry] of Object.entries(answers?.panels ?? {})) {
+      const noise = entry?.run?.uncertainty?.noise;
+      if (noise === undefined) continue;
+      if (noise === null || typeof noise !== "object" || Array.isArray(noise)) {
+        throw new Error(`the noise of the uncertainty of the panel ${id} of the variant '${variant}' is no object`);
+      }
+      const curveIds = (entry.declaration?.curves ?? []).map((curve) => curve.id);
+      for (const [curve, one] of Object.entries(noise)) {
+        if (!curveIds.includes(curve)) {
+          throw new Error(`the noise of the uncertainty of the panel ${id} names the curve ${curve}, which the panel has not`);
+        }
+        if ((entry.run.curves?.[curve]?.conversion ?? null) !== null) {
+          throw new Error(`the noise of the uncertainty of the panel ${id} is of the curve ${curve}, which converts its values`);
+        }
+        checkNoise(one);
+      }
+    }
+  }
+}
+
+/**
  * Checks the variant of a bundle (since `panelbundle/6`, 0.78.0): the variant whose answers a
  * request without a variant gets, a key of `answers`, which has no key "" of its own. Throws for
  * a bundle sbmlsim does not write, a 500 of every request.
@@ -1502,7 +1530,8 @@ function checkVariant(bundleData) {
  * - `workers`: the most workers of the pool (`defaultWorkers()` of `pool.mjs` without).
  * - `createWorker`: creates a worker of the pool (`createPool` of `pool.mjs`).
  * - `pool`: a pool of `createPool` to run on instead of one of its own (e.g. shared by the
- *   endpoints of several bundles), which `close()` leaves open.
+ *   endpoints of several bundles), which `close()` leaves open; the endpoint still loads
+ *   `runtime.mathlib` for the prediction bands of a run with fitted noise (`noise.mjs`).
  * - `fetch`: loads the files of the bundle and the runtime (`globalThis.fetch` without).
  * - `maxRunBytes`: numeric buffers plus estimated metadata (`MAX_RUN_BYTES` without).
  * - `maxRunEntries`: maximum cached successful runs (128); failed runs are not stored.
@@ -1596,6 +1625,7 @@ export function createPanelEndpoint(options) {
           throw new Error(`the bundle is of the contract ${data?.contract}, not ${BUNDLE_CONTRACT}`);
         }
         checkVariant(data);
+        checkNoises(data);
         let pool = givenPool;
         if (!pool) {
           const [engine, mathlib] = await Promise.all([runtimeModule(runtime.engine), runtimeModule(runtime.mathlib)]);
@@ -1850,12 +1880,9 @@ export function createPanelEndpoint(options) {
       const low = (1 - level) / 2;
       const high = (1 + level) / 2;
       const curveIds = (declaration.curves ?? []).map((curve) => curve.id);
-      // the noise of the observations of the curves with a fitted error model, see `js/noise.mjs`
+      // the noise of the observations of the curves with a fitted error model, see `js/noise.mjs`,
+      // checked when the bundle is read (`checkNoises`)
       const noise = run.uncertainty.noise ?? {};
-      for (const [id, one] of Object.entries(noise)) {
-        if (!curveIds.includes(id)) throw new Error(`the noise of the uncertainty names the curve ${id}, which the panel ${panel} has not`);
-        checkNoise(one);
-      }
       const math = Object.keys(noise).length > 0 ? await noiseMathOf() : null;
       const ofPoint = async (point, g) => {
         // the draws of a band are a run of their own, the grid by the draws in C order: the draw
@@ -1884,6 +1911,9 @@ export function createPanelEndpoint(options) {
         }
         const prediction = {};
         for (const id of Object.keys(noise)) {
+          // the roots of a prediction band take a while on the thread of the page (about 0.1 s
+          // for 256 draws of 500 times): yield to it before every curve of every point
+          await new Promise((resolve) => setTimeout(resolve, 0));
           const [lower, upper] = predictionBand(noise[id], drawn.curves[id], [low, high], math);
           prediction[id] = { low: lower, high: upper };
         }

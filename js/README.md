@@ -20,6 +20,7 @@ Simulate SBML models in browsers and in Node. [sbmlsim-core](https://matthiaskoe
 | `kernel.mjs` | `sbmlsim-core/kernel` | the batched kernel of a model, which advances many instances per call |
 | `pool.mjs` (with `worker.mjs`) | `sbmlsim-core/pool` | a pool of Web Workers (worker threads in Node) which run the loader off the main thread |
 | `panels.mjs` | `sbmlsim-core/panels` | the routes of the panel service of sbmlsim, answered inside a page from an exported bundle (`panelbundle/8`): panels, map panels, live figures and population panels |
+| `noise.mjs` | `sbmlsim-core/noise` | the prediction band of the noise of a fitted error model over the draws of a band, the bits of `prediction_band` of `stats` on the functions of `mathlib.wasm` |
 | `summary.mjs` | `sbmlsim-core/summary` | `boxStats(values, whis = 1.5)` and `histogram(values, bins = 20)` of a sample of a population panel |
 | `simulate.mjs` | the command `sbmlsim-core-simulate` | the CSV of a simulation in Node |
 

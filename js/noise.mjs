@@ -60,6 +60,20 @@ export function checkNoise(noise) {
   }
 }
 
+/**
+ * `sqrt(x^2 + y^2)` without its overflow and underflow, `hypot` of the crate (`Math.hypot` is not
+ * the same bits as Rust).
+ */
+function hypot(x, y) {
+  const ax = Math.abs(x);
+  const ay = Math.abs(y);
+  const large = ax >= ay ? ax : ay;
+  const small = ax >= ay ? ay : ax;
+  if (large === 0) return 0;
+  const r = small / large;
+  return large * Math.sqrt(1 + r * r);
+}
+
 /** The location and the scale of the observation of a value, `null` for no member. */
 function member(noise, f, math) {
   if (typeof f !== "number" || !Number.isFinite(f)) return null;
@@ -68,10 +82,8 @@ function member(noise, f, math) {
       return [f, noise.a];
     case "proportional":
       return [f, noise.b * Math.abs(f)];
-    case "combined": {
-      const bf = noise.b * f;
-      return [f, Math.sqrt(noise.a * noise.a + bf * bf)];
-    }
+    case "combined":
+      return [f, hypot(noise.a, noise.b * f)];
     default:
       return f > 0 ? [math.log(f), noise.s] : null;
   }
@@ -96,7 +108,7 @@ function mixtureAt(members, z, math) {
 
 /**
  * The quantile `q` in `(0, 1)` of the mixture of normal members `[location, scale]` with equal
- * weights, `NaN` without members; `mixture_quantile` of the crate.
+ * weights, `NaN` without members; `mixture_quantile` of the crate, step by step.
  */
 export function mixtureQuantile(members, q, math) {
   if (members.length === 0) return NaN;
@@ -110,19 +122,29 @@ export function mixtureQuantile(members, q, math) {
   }
   if (lo >= hi) return lo;
   const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(lo), Math.abs(hi));
+  let step = hi - lo;
   let z = lo + 0.5 * (hi - lo);
-  for (let step = 0; step < 200; step += 1) {
+  for (let k = 0; k < 200; k += 1) {
     const [cdf, pdf] = mixtureAt(members, z, math);
     const g = cdf - q;
     if (g === 0) return z;
     if (g < 0) lo = z;
     else hi = z;
+    if (hi - lo <= tolerance) return hi;
     const newton = z - g / pdf;
-    const next = pdf > 0 && newton > lo && newton < hi ? newton : lo + 0.5 * (hi - lo);
-    if (Math.abs(next - z) <= tolerance || hi - lo <= tolerance) return next;
+    let next = lo + 0.5 * (hi - lo);
+    if (pdf > 0 && newton > lo && newton < hi && Math.abs(newton - z) <= 0.5 * step) {
+      next = newton;
+      if (Math.abs(newton - z) < tolerance) {
+        // a step of the tolerance towards the root, inside the bracket
+        const towards = g < 0 ? z + tolerance : z - tolerance;
+        if (towards > lo && towards < hi) next = towards;
+      }
+    }
+    step = Math.abs(next - z);
     z = next;
   }
-  return z;
+  return hi;
 }
 
 /**
@@ -141,6 +163,9 @@ export function predictionBand(noise, rows, probabilities, math) {
     if (!(q > 0 && q < 1)) throw new Error(`The probability of a quantile of a prediction band is in (0, 1), not ${q}.`);
   }
   const times = rows.length === 0 ? 0 : rows[0].length;
+  if (rows.some((row) => row.length !== times)) {
+    throw new Error(`The rows of the draws of a prediction band have other lengths than ${times}.`);
+  }
   const band = probabilities.map(() => new Array(times));
   const members = [];
   for (let t = 0; t < times; t += 1) {

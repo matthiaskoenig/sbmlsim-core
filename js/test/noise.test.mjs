@@ -95,6 +95,15 @@ test("one draw is the quantile of its noise", async () => {
   }
 });
 
+test("a narrow member does not stall the root, and rows of other lengths are refused", async () => {
+  const math = await mathOf();
+  const noise = { kind: "proportional", b: 1 };
+  const [[narrow]] = predictionBand(noise, [[-1], [1e-17], [1], [1], [1]], [0.5], math);
+  const [[point]] = predictionBand(noise, [[-1], [0], [1], [1], [1]], [0.5], math);
+  assert.ok(Math.abs(narrow - point) <= 1e-12 * Math.abs(point), `${narrow} != ${point}`);
+  assert.throws(() => predictionBand(noise, [[1, 2], [1]], [0.5], math), /other lengths than 2/);
+});
+
 test("a time without a member has no band, and a mixture without members no quantile", async () => {
   const math = await mathOf();
   const [low, high] = predictionBand({ kind: "log", s: 0.3 }, [[0, 1], [null, 2]], [0.05, 0.95], math);

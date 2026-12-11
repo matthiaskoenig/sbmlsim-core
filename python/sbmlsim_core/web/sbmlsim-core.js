@@ -1610,6 +1610,15 @@ var sbmlsimCore = (() => {
       }
     }
   }
+  function hypot(x, y) {
+    const ax = Math.abs(x);
+    const ay = Math.abs(y);
+    const large = ax >= ay ? ax : ay;
+    const small = ax >= ay ? ay : ax;
+    if (large === 0) return 0;
+    const r = small / large;
+    return large * Math.sqrt(1 + r * r);
+  }
   function member(noise, f, math) {
     if (typeof f !== "number" || !Number.isFinite(f)) return null;
     switch (noise.kind) {
@@ -1617,10 +1626,8 @@ var sbmlsimCore = (() => {
         return [f, noise.a];
       case "proportional":
         return [f, noise.b * Math.abs(f)];
-      case "combined": {
-        const bf = noise.b * f;
-        return [f, Math.sqrt(noise.a * noise.a + bf * bf)];
-      }
+      case "combined":
+        return [f, hypot(noise.a, noise.b * f)];
       default:
         return f > 0 ? [math.log(f), noise.s] : null;
     }
@@ -1652,19 +1659,28 @@ var sbmlsimCore = (() => {
     }
     if (lo >= hi) return lo;
     const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(lo), Math.abs(hi));
+    let step = hi - lo;
     let z = lo + 0.5 * (hi - lo);
-    for (let step = 0; step < 200; step += 1) {
+    for (let k = 0; k < 200; k += 1) {
       const [cdf, pdf] = mixtureAt(members, z, math);
       const g = cdf - q;
       if (g === 0) return z;
       if (g < 0) lo = z;
       else hi = z;
+      if (hi - lo <= tolerance) return hi;
       const newton = z - g / pdf;
-      const next = pdf > 0 && newton > lo && newton < hi ? newton : lo + 0.5 * (hi - lo);
-      if (Math.abs(next - z) <= tolerance || hi - lo <= tolerance) return next;
+      let next = lo + 0.5 * (hi - lo);
+      if (pdf > 0 && newton > lo && newton < hi && Math.abs(newton - z) <= 0.5 * step) {
+        next = newton;
+        if (Math.abs(newton - z) < tolerance) {
+          const towards = g < 0 ? z + tolerance : z - tolerance;
+          if (towards > lo && towards < hi) next = towards;
+        }
+      }
+      step = Math.abs(next - z);
       z = next;
     }
-    return z;
+    return hi;
   }
   function predictionBand(noise, rows, probabilities, math) {
     checkNoise(noise);
@@ -1672,6 +1688,9 @@ var sbmlsimCore = (() => {
       if (!(q > 0 && q < 1)) throw new Error(`The probability of a quantile of a prediction band is in (0, 1), not ${q}.`);
     }
     const times = rows.length === 0 ? 0 : rows[0].length;
+    if (rows.some((row) => row.length !== times)) {
+      throw new Error(`The rows of the draws of a prediction band have other lengths than ${times}.`);
+    }
     const band = probabilities.map(() => new Array(times));
     const members = [];
     for (let t = 0; t < times; t += 1) {
@@ -3094,6 +3113,27 @@ var sbmlsimCore = (() => {
     const high = Math.ceil(at);
     return sorted[low] + (at - low) * (sorted[high] - sorted[low]);
   }
+  function checkNoises(bundleData) {
+    for (const [variant, answers] of Object.entries(bundleData.answers)) {
+      for (const [id, entry] of Object.entries(answers?.panels ?? {})) {
+        const noise = entry?.run?.uncertainty?.noise;
+        if (noise === void 0) continue;
+        if (noise === null || typeof noise !== "object" || Array.isArray(noise)) {
+          throw new Error(`the noise of the uncertainty of the panel ${id} of the variant '${variant}' is no object`);
+        }
+        const curveIds = (entry.declaration?.curves ?? []).map((curve) => curve.id);
+        for (const [curve, one] of Object.entries(noise)) {
+          if (!curveIds.includes(curve)) {
+            throw new Error(`the noise of the uncertainty of the panel ${id} names the curve ${curve}, which the panel has not`);
+          }
+          if ((entry.run.curves?.[curve]?.conversion ?? null) !== null) {
+            throw new Error(`the noise of the uncertainty of the panel ${id} is of the curve ${curve}, which converts its values`);
+          }
+          checkNoise(one);
+        }
+      }
+    }
+  }
   function checkVariant(bundleData) {
     const { answers, variant } = bundleData;
     if (answers === null || typeof answers !== "object" || Array.isArray(answers)) {
@@ -3168,6 +3208,7 @@ var sbmlsimCore = (() => {
             throw new Error(`the bundle is of the contract ${data?.contract}, not ${BUNDLE_CONTRACT}`);
           }
           checkVariant(data);
+          checkNoises(data);
           let pool = givenPool;
           if (!pool) {
             const [engine, mathlib] = await Promise.all([runtimeModule(runtime.engine), runtimeModule(runtime.mathlib)]);
@@ -3362,10 +3403,6 @@ var sbmlsimCore = (() => {
         const high = (1 + level) / 2;
         const curveIds = (declaration.curves ?? []).map((curve) => curve.id);
         const noise = run.uncertainty.noise ?? {};
-        for (const [id, one] of Object.entries(noise)) {
-          if (!curveIds.includes(id)) throw new Error(`the noise of the uncertainty names the curve ${id}, which the panel ${panel} has not`);
-          checkNoise(one);
-        }
         const math = Object.keys(noise).length > 0 ? await noiseMathOf() : null;
         const ofPoint = async (point, g) => {
           const drawPoints = vectors.map((vector, d) => {
@@ -3392,6 +3429,7 @@ var sbmlsimCore = (() => {
           }
           const prediction2 = {};
           for (const id of Object.keys(noise)) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
             const [lower, upper] = predictionBand(noise[id], drawn.curves[id], [low, high], math);
             prediction2[id] = { low: lower, high: upper };
           }

@@ -106,7 +106,7 @@ The statistics of `sbmlsim.uncertainty.statistics`, which drop `NaN` draws:
 | `"combined"` | `N(f, a^2 + (b f)^2)` |
 | `"log"` | `ln y ~ N(ln f, s^2)` |
 
-The quantiles are the exact roots of the distribution function of the mixture, no sample of the noise: one draw gives `f ± z a` and `f exp(±z s)`. A draw which is `NaN`, and for `"log"` one which is not positive, is no member, and a time without a member is `nan`. The kernel computes with the functions of `mathlib.wasm`, so the panel endpoint of a page (`js/noise.mjs`) answers the same bits.
+The quantiles are the exact roots of the distribution function of the mixture, no sample of the noise: one draw gives `f ± z a` and `f exp(±z s)`. A draw which is not finite (`NaN` of a draw which did not integrate), and for `"log"` one which is not positive, is no member, and a time without a member is `nan`. The kernel computes with the functions of `mathlib.wasm`, so the panel endpoint of a page (`js/noise.mjs`) answers the same bits.
 
 ```python
 import numpy as np

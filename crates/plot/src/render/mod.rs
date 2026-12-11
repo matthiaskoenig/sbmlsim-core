@@ -48,12 +48,14 @@ const RAMP: [[f64; 3]; 6] = [
     [30.0, 156.0, 137.0],
 ];
 
-/// The colour of the series at `index` of `count`, `seriesColour` of sbmlsim-web.
+/// The colour of the series at `index` of `count`, `seriesColour` of sbmlsim-web: the colour the
+/// renderer gives the element `index` of the `count` cycled elements of a plot without a colour.
 ///
 /// The share `index / (count - 1)` is read between the two anchors of the ramp around it, mixed
 /// in sRGB as the `color-mix` of the web app with its percentage rounded to two decimals, and
 /// written as `#rrggbb`.
-pub(crate) fn series_color(index: usize, count: usize) -> String {
+#[must_use]
+pub fn series_color(index: usize, count: usize) -> String {
     let share = if count > 1 {
         index as f64 / (count - 1) as f64
     } else {

@@ -1244,7 +1244,7 @@ const response = await endpoint("local:glimepiride/api/models/glimepiride/app", 
 | `bundle` | the URL of `bundle.json` |
 | `runtime` | `{ engine, mathlib }`: URLs, modules or bytes; default `./runtime/` next to `panels.mjs` |
 | `workers`, `createWorker` | as for [the worker pool](#the-worker-pool) |
-| `pool` | a pool to use instead of an own one, e.g. shared by several bundles |
+| `pool` | a pool to use instead of an own one, e.g. shared by several bundles; the endpoint still loads `runtime.mathlib` for the prediction bands of a run with fitted noise |
 | `fetch` | loads the files, default `globalThis.fetch` |
 | `maxRunBytes` | byte budget of the run cache, default `MAX_RUN_BYTES` (64 MiB) |
 | `maxRunEntries` | the most cached runs, default `128` |

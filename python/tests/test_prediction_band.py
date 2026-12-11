@@ -62,6 +62,18 @@ def test_draws_which_are_no_members_are_left_out() -> None:
     assert np.isfinite(found[:, 1]).all()
 
 
+def test_a_narrow_member_does_not_stall_the_root() -> None:
+    """A Newton step on a member of a tiny scale is no root."""
+    narrow = stats.prediction_band(
+        [[-1.0], [1e-17], [1.0], [1.0], [1.0]], "proportional", [0.5], b=1.0
+    )
+    point = stats.prediction_band(
+        [[-1.0], [0.0], [1.0], [1.0], [1.0]], "proportional", [0.5], b=1.0
+    )
+    assert narrow[0, 0] == pytest.approx(point[0, 0], rel=1e-12)
+    assert point[0, 0] == pytest.approx(0.1806, abs=1e-4)
+
+
 @pytest.mark.parametrize("kind", ["additive", "proportional", "combined", "log"])
 def test_the_coverage_of_synthetic_observations_is_the_level(kind: str) -> None:
     rng = np.random.default_rng(11)

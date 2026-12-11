@@ -149,6 +149,21 @@ def test_geometry_and_pick() -> None:
     assert sbmlsim_core.pick(spec, -50.0, -50.0) is None
 
 
+def test_series_color_is_the_colour_of_the_cycle() -> None:
+    """The colours the renderer gives the bands of a plot without a colour of their own."""
+    assert sbmlsim_core.series_color(0, 2) == "#440154"
+    assert sbmlsim_core.series_color(1, 2) == "#1e9c89"
+    spec = json.loads(json.dumps(CURVE))
+    spec["plots"][0]["elements"] = [
+        {"id": "a", "kind": "band", "x": [0, 1], "low": [0, 1], "high": [1, 2]},
+        {"id": "b", "kind": "band", "x": [0, 1], "low": [2, 3], "high": [3, 4]},
+    ]
+    svg = sbmlsim_core.render_svg(json.dumps(spec))
+    assert "#440154" in svg and "#1e9c89" in svg
+    with pytest.raises(ValueError, match="none of them"):
+        sbmlsim_core.series_color(2, 2)
+
+
 def test_color_scale_viridis() -> None:
     colors = sbmlsim_core.color_scale(
         "viridis", 0.0, 1.0, [0.0, 0.5, 1.0, float("nan")]
