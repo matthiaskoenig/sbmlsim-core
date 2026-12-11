@@ -1,7 +1,5 @@
 """Tests of `LoadedModel.simulate_many`, the batch of requests over rayon threads."""
 
-import _thread
-import sys
 import threading
 import time
 from pathlib import Path
@@ -254,7 +252,9 @@ def test_a_long_batch_is_interrupted(decay, persistent, interrupting):
     assert interrupted, "the batch was never interrupted"
     # Leave a margin of five tenths while still rejecting the whole batch of a mutation that
     # only delivers the interrupt after returning to Python.
-    assert work < 5 * tenth, f"the batch did {work:.2f} s of work, a tenth is {tenth:.2f} s"
+    assert work < 5 * tenth, (
+        f"the batch did {work:.2f} s of work, a tenth is {tenth:.2f} s"
+    )
 
 
 def test_executor_repeated_calls_and_failures_recover(decay):

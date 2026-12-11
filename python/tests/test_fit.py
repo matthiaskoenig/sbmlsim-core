@@ -1,6 +1,5 @@
 """Tests of `LoadedModel.fit`, the fit of a model on the batch of the engine (`fit/1`)."""
 
-import _thread
 import sys
 import threading
 import time

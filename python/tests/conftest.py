@@ -3,14 +3,14 @@
 import _thread
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 
 import pytest
 
 
 @contextmanager
-def _interrupting() -> Iterator[None]:
+def _interrupting() -> Generator[None]:
     """Interrupts the main thread once a call of the block lets go of the GIL.
 
     A thread waits for the GIL from the start of the block on, and the switch interval
