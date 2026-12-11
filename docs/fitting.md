@@ -457,6 +457,8 @@ With `k` parameters:
 | `"central_differences"` | `2k + 1` | about `1e-6` relative | central differences, one-sided second order at a bound (scipy's `3-point`). For a model whose sensitivities the engine refuses (an algebraic rule, a delay). Refused when a host simulates |
 | `"sensitivities"` | 1 | about `1e-8` | integrates `dy/dp` with `y` ([forward sensitivities](simulating.md#forward-sensitivities)). A condition whose sensitivities the engine refuses (an algebraic rule, a delay, the iterative linear solver) is refused with the reason |
 
+A condition whose sensitivities fail to integrate where its simulation does not (a stiff model at the maximum number of steps) falls back to central differences for that condition alone: its rows are the ones `"central_differences"` gives them, out of `2k + 1` simulations of that condition, and the point is not a failed one. A condition whose simulation fails as well is a failed point, as with the differences. The answer counts the fallbacks in `sensitivity_fallbacks`, `FitProblem.evaluate(x, jacobian=True)` in `fallbacks` and `FitProblem.sensitivity_fallbacks` over its life. The fallback is native only: a fit in a page takes the differences of the tables of its host and never the sensitivities.
+
 `"auto"`, the default, takes the differences, which are as fast as the sensitivities per Jacobian ([bench/OPTIMIZATION.md](https://github.com/matthiaskoenig/sbmlsim-core/blob/main/bench/OPTIMIZATION.md)). Ask for `"sensitivities"` where accuracy matters: the Fisher information and the profile of a poorly determined parameter.
 
 ## The answer
@@ -486,6 +488,7 @@ With `k` parameters:
 | `parameters` | every parameter's `value` on the linear scale and `x` in the search space |
 | `iterations`, `evaluations`, `jacobians` | the counts of the optimizer |
 | `simulations` | the simulations of every run and every profile |
+| `sensitivity_fallbacks` | the conditions whose sensitivities failed where their simulation did not, once per Jacobian, see [the jacobian of a step](#the-jacobian-of-a-step); absent for none |
 | `jacobian` | what `"auto"` resolved to; every run carries it too |
 | `seconds` | the time of the runs, without the identifiability |
 | `residuals` | the residuals of the optimum in [the order of the rows](#the-priors) |

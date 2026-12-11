@@ -597,6 +597,12 @@ class FitEvaluation(TypedDict):
     """The jacobian of the point, as `FitProblem.jacobian`; `None` unless asked for."""
     failed: bool
     """Whether the integration of a condition of the point failed."""
+    fallbacks: int
+    """The conditions whose forward sensitivities failed where their simulation did not.
+
+    Their rows of the jacobian are central differences instead; 0 without `jacobian` and for
+    a jacobian of the differences (since 0.81.0).
+    """
 
 class FitProblem:
     """The objective of a fit of the engine: the residuals and the jacobian of a point."""
@@ -643,6 +649,15 @@ class FitProblem:
     @property
     def simulations(self) -> int:
         """The simulations the problem has run since it was built."""
+
+    @property
+    def sensitivity_fallbacks(self) -> int:
+        """The conditions whose forward sensitivities fell back to central differences.
+
+        Counted over every jacobian of the sensitivities since the problem was built, once per
+        jacobian: their sensitivities failed to integrate where their simulation did not
+        (since 0.81.0).
+        """
 
     def values(self, x: Sequence[float]) -> list[float]:
         """The values of the parameters at a point, on the linear scale."""

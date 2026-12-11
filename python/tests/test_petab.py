@@ -284,6 +284,9 @@ def test_the_sensitivities_of_a_fit_problem_are_the_derivatives(
     z = math.log10(0.5)
     evaluation = fit_problem.evaluate([z], jacobian=True)
     assert not evaluation["failed"]
+    # every experiment integrates its sensitivities: none fell back to the differences
+    assert evaluation["fallbacks"] == 0
+    assert fit_problem.sensitivity_fallbacks == 0
     residuals = evaluation["residuals"]
     jacobian = evaluation["jacobian"]
     assert jacobian is not None
@@ -340,6 +343,7 @@ def test_a_fit_problem_evaluates_without_a_jacobian() -> None:
     evaluation = fit_problem.evaluate(x)
     assert evaluation["jacobian"] is None
     assert not evaluation["failed"]
+    assert evaluation["fallbacks"] == 0
     assert list(evaluation["residuals"]) == list(fit_problem.residuals(x))
     with_jacobian = fit_problem.evaluate(x, jacobian=True)
     assert list(with_jacobian["residuals"]) == list(fit_problem.residuals(x))

@@ -128,6 +128,14 @@ impl FitProblem {
         self.problem.simulations()
     }
 
+    /// The conditions whose forward sensitivities failed to integrate where their simulation
+    /// did not, over every jacobian of the sensitivities since the problem was built: their
+    /// rows took the central differences instead, once per jacobian.
+    #[getter]
+    fn sensitivity_fallbacks(&self) -> u64 {
+        self.problem.sensitivity_fallbacks()
+    }
+
     /// The values of the parameters at a point of the search space, on the linear scale.
     fn values(&self, x: Vec<f64>) -> PyResult<Vec<f64>> {
         Ok(self.problem.parameter_values(&self.point(x)?))
@@ -180,7 +188,9 @@ impl FitProblem {
 
     /// The residuals at a point, its jacobian with `jacobian`, and whether the integration of
     /// a condition of the point failed, as a dict of `residuals`, `jacobian` (`None` without
-    /// `jacobian`) and `failed`: one batch of the engine, the one of `residuals` or the one of
+    /// `jacobian`), `failed` and `fallbacks`, the conditions whose forward sensitivities
+    /// failed where their simulation did not and whose rows are central differences instead
+    /// (0 without `jacobian` and for the differences): one batch of the engine, the one of `residuals` or the one of
     /// `jacobian`, whose simulations simulate the point itself and give its residuals as well.
     ///
     /// It is the call of a host whose objective is a value and its gradient, the half sum of
@@ -210,6 +220,7 @@ impl FitProblem {
             out.set_item("residuals", PyArray1::from_vec(py, linearized.residuals))?;
             out.set_item("jacobian", PyArray2::from_owned_array(py, jacobian))?;
             out.set_item("failed", linearized.failed)?;
+            out.set_item("fallbacks", linearized.fallbacks)?;
         } else {
             let (residuals, failed) = py
                 .detach(|| self.problem.residuals_failed(std::slice::from_ref(&x)))
@@ -218,6 +229,7 @@ impl FitProblem {
             out.set_item("residuals", PyArray1::from_vec(py, residuals))?;
             out.set_item("jacobian", py.None())?;
             out.set_item("failed", failed)?;
+            out.set_item("fallbacks", 0)?;
         }
         Ok(out)
     }
