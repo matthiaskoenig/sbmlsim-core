@@ -1,0 +1,5 @@
+observableId	observableFormula	noiseFormula	noiseDistribution	observablePlaceholders	noisePlaceholders
+obs_a	observableParameter1_obs_a * A + observableParameter2_obs_a	noiseParameter1_obs_a	normal	observableParameter1_obs_a;observableParameter2_obs_a	noiseParameter1_obs_a
+obs_b	scale_b * B	0.05	normal		
+obs_c	A + B + offset_c	sd_c	normal		
+obs_d	B	sigma_d	normal		

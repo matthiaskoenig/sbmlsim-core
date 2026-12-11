@@ -385,12 +385,15 @@ impl PetabProblemPy {
     /// `"difference_quotient"`, the forward differences over a relative step of `1e-3`, or
     /// `"central_differences"`, the central differences over the same step, twice the
     /// simulations of the forward ones for derivatives exact to the square of the step.
-    #[pyo3(signature = (*, threads=None, jacobian="auto"))]
+    /// `hierarchical` gives the problem of the hierarchical fit (see `fit`), whose parameters
+    /// are the estimated ones which are no inner parameter.
+    #[pyo3(signature = (*, threads=None, jacobian="auto", hierarchical=false))]
     fn fit_problem(
         &self,
         py: Python<'_>,
         threads: Option<usize>,
         jacobian: &str,
+        hierarchical: bool,
     ) -> PyResult<crate::fit::FitProblem> {
         let choice = match jacobian {
             "auto" => sbmlsim_fit::JacobianChoice::Auto,
@@ -407,7 +410,11 @@ impl PetabProblemPy {
         let threads = threads.unwrap_or_else(default_threads);
         let problem = py
             .detach(|| {
-                let mut definition = self.executor.definition(&self.plan().nominal())?;
+                let start = self.plan().nominal();
+                if hierarchical {
+                    return self.executor.hierarchical_problem(&start, choice, threads);
+                }
+                let mut definition = self.executor.definition(&start)?;
                 definition.jacobian = choice;
                 self.executor.problem_of(definition, threads)
             })
@@ -429,13 +436,19 @@ impl PetabProblemPy {
     /// PEtab's `objective` (the negative log posterior, the negative log-likelihood of a
     /// problem without priors), the `status` of the optimizer, the `polish_status` of the polish of
     /// an evolution (`None` without one), its counts and its `trace`, the `cost` at the start
-    /// and after every iteration.
-    #[pyo3(signature = (settings=None, *, threads=None))]
+    /// and after every iteration, and the ids of the `inner_parameters` of a hierarchical fit.
+    ///
+    /// `hierarchical` fits hierarchically: the offsets, scalings and sigmas the problem marks
+    /// (the column `parameterType` of its parameter table) are solved in closed form at every
+    /// evaluation and the optimizer searches the other estimated parameters; `x` holds every
+    /// estimated parameter still, the inner ones at their optimum.
+    #[pyo3(signature = (settings=None, *, threads=None, hierarchical=false))]
     fn fit<'py>(
         &self,
         py: Python<'py>,
         settings: Option<&Bound<'_, PyAny>>,
         threads: Option<usize>,
+        hierarchical: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let settings: sbmlsim_fit::Settings = match settings {
             None => sbmlsim_fit::Settings::default(),
@@ -448,10 +461,17 @@ impl PetabProblemPy {
         };
         let threads = threads.unwrap_or_else(default_threads);
         let answer = py
-            .detach(|| self.executor.fit(&settings, threads))
+            .detach(|| {
+                if hierarchical {
+                    self.executor.fit_hierarchical(&settings, threads)
+                } else {
+                    self.executor.fit(&settings, threads)
+                }
+            })
             .map_err(petab_error)?;
         let out = PyDict::new(py);
         out.set_item("x", answer.x)?;
+        out.set_item("inner_parameters", answer.inner_parameters)?;
         out.set_item("objective", answer.objective)?;
         out.set_item("cost", answer.fit.cost)?;
         out.set_item("status", answer.fit.status)?;

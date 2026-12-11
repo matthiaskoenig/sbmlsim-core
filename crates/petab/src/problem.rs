@@ -145,6 +145,10 @@ pub struct ParameterRow {
     pub estimate: bool,
     /// Its prior.
     pub prior: Option<PriorSpec>,
+    /// What it is in the hierarchical optimization of pyPESTO, the column `parameterType` of
+    /// the table: `offset`, `scaling` or `sigma`, see `docs/petab.md`; `None` for an empty
+    /// cell or a table without the column.
+    pub parameter_type: Option<String>,
 }
 
 /// A row of the mapping table.
@@ -572,6 +576,7 @@ fn parameters(table: &Table) -> Result<Vec<ParameterRow>, PetabError> {
     let nominal = table.column("nominalValue");
     let distribution = table.column("priorDistribution");
     let prior_parameters = table.column("priorParameters");
+    let parameter_type = table.column("parameterType");
     table
         .rows
         .iter()
@@ -630,6 +635,8 @@ fn parameters(table: &Table) -> Result<Vec<ParameterRow>, PetabError> {
                 nominal: value(nominal, "nominalValue")?,
                 estimate: estimated,
                 prior,
+                parameter_type: (!cell(parameter_type).is_empty())
+                    .then(|| cell(parameter_type).to_string()),
             };
             if row.id.is_empty() {
                 return Err(table_error(table, k, "has no parameterId".to_string()));
