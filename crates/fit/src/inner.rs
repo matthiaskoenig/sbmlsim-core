@@ -199,9 +199,9 @@ pub(crate) struct Profiled {
 /// what the rows and their derivatives are made of (the latter read by the jacobian of the
 /// sensitivities, which a page does not compute).
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
-struct Solution {
+pub(crate) struct Solution {
     /// The value of every inner parameter.
-    values: Vec<f64>,
+    pub(crate) values: Vec<f64>,
     /// The simulated value `y` of every measurement.
     y: Vec<f64>,
     /// The prediction `h = s * y + b + c` of every measurement.
@@ -481,7 +481,7 @@ impl Profiled {
 
     /// The inner parameters at their optimum for the rows of an evaluation before the inner
     /// problem.
-    fn solve(&self, raw: &[f64]) -> Solution {
+    pub(crate) fn solve(&self, raw: &[f64]) -> Solution {
         let n = self.rows.len();
         let y: Vec<f64> = self.rows.iter().map(|row| raw[row.data]).collect();
         let mut values: Vec<f64> = self.parameters.iter().map(|p| p.kind.neutral()).collect();
@@ -668,17 +668,17 @@ impl Profiled {
     }
 
     /// Writes the two rows of the likelihood of every inner measurement over the rows of an
-    /// evaluation before the inner problem; [`FAILED_RESIDUAL`] for every one of them where a
-    /// condition of an inner measurement failed.
-    pub(crate) fn profile(&self, residuals: &mut [f64], failed: bool) {
-        if failed {
+    /// evaluation before the inner problem, of the inner parameters at their optimum there
+    /// (the [`Profiled::solve`] of those rows); [`FAILED_RESIDUAL`] for every one of them
+    /// without one, where a condition of an inner measurement failed.
+    pub(crate) fn profile(&self, residuals: &mut [f64], solution: Option<&Solution>) {
+        let Some(solution) = solution else {
             for row in &self.rows {
                 residuals[row.data] = FAILED_RESIDUAL;
                 residuals[row.scale] = FAILED_RESIDUAL;
             }
             return;
-        }
-        let solution = self.solve(residuals);
+        };
         for (k, row) in self.rows.iter().enumerate() {
             let rows = measurement_rows(
                 NoiseKind::Normal,
@@ -693,49 +693,38 @@ impl Profiled {
 
     /// Writes the rows of the jacobian of every inner measurement, `k` columns, over the rows
     /// of the jacobian before the inner problem: the total derivatives of the rows of
-    /// [`Profiled::profile`], with the derivatives of the inner optimum, from the residuals
-    /// before the inner problem (`raw`). The rows are zero where a condition of an inner
-    /// measurement failed, as the rows of a failed condition are.
+    /// [`Profiled::profile`], with the derivatives of the inner optimum `solution` of the
+    /// residuals before the inner problem. The rows are zero without one, where a condition of
+    /// an inner measurement failed, as the rows of a failed condition are.
+    ///
+    /// The derivatives of the simulated values and of the noise of a column are read off the
+    /// rows of the jacobian before they are written, so the only buffers are the derivatives
+    /// of the inner parameters and of the predictions, one block of `k` columns each.
     #[cfg(any(feature = "native", test))]
     #[allow(clippy::similar_names, clippy::too_many_lines)]
     pub(crate) fn profile_jacobian(
         &self,
-        raw: &[f64],
+        solution: Option<&Solution>,
         jacobian: &mut [f64],
         k: usize,
-        failed: bool,
     ) {
-        if failed {
+        let Some(solution) = solution else {
             for row in &self.rows {
                 jacobian[row.data * k..(row.data + 1) * k].fill(0.0);
                 jacobian[row.scale * k..(row.scale + 1) * k].fill(0.0);
             }
             return;
-        }
-        let solution = self.solve(raw);
+        };
         let n = self.rows.len();
-        let dy: Vec<Vec<f64>> = self
-            .rows
-            .iter()
-            .map(|row| jacobian[row.data * k..(row.data + 1) * k].to_vec())
-            .collect();
-        // the derivative of the standard deviation of a column, and of the weight of it
-        let mut dsigma: Vec<Vec<f64>> = self
-            .rows
-            .iter()
-            .map(|row| match row.noise {
-                InnerNoise::Column => jacobian[row.scale * k..(row.scale + 1) * k].to_vec(),
-                _ => vec![0.0; k],
-            })
-            .collect();
-        let dweight: Vec<Option<Vec<f64>>> = (0..n)
-            .map(|i| {
-                let (w, sigma) = (solution.weights[i], solution.sigma[i]);
-                (matches!(self.rows[i].noise, InnerNoise::Column) && w > 0.0 && sigma.is_finite())
-                    .then(|| dsigma[i].iter().map(|d| -2.0 * w * d / sigma).collect())
-            })
-            .collect();
-        let mut dvalues: Vec<Vec<f64>> = vec![vec![0.0; k]; self.parameters.len()];
+        // the derivative of the weight of a noise of a column, from the derivative of the
+        // standard deviation in its row
+        let weighs = |i: usize| {
+            let (w, sigma) = (solution.weights[i], solution.sigma[i]);
+            matches!(self.rows[i].noise, InnerNoise::Column) && w > 0.0 && sigma.is_finite()
+        };
+        let mut dvalues = vec![0.0; self.parameters.len() * k];
+        let mut rhs_s = vec![0.0; k];
+        let mut rhs_b = vec![0.0; k];
         for (pair, &(s_free, b_free)) in self.pairs.iter().zip(&solution.free) {
             if !s_free && !b_free {
                 continue;
@@ -743,97 +732,95 @@ impl Profiled {
             let s = pair.scaling.map_or(1.0, |at| solution.values[at]);
             let b = pair.offset.map_or(0.0, |at| solution.values[at]);
             let (mut mss, mut msb, mut mbb) = (0.0, 0.0, 0.0);
-            let mut rhs_s = vec![0.0; k];
-            let mut rhs_b = vec![0.0; k];
+            rhs_s.fill(0.0);
+            rhs_b.fill(0.0);
             for &i in &pair.members {
+                let row = &self.rows[i];
                 let (w, y) = (solution.weights[i], solution.y[i]);
-                let z = self.rows[i].value - self.rows[i].constant;
+                let z = row.value - row.constant;
                 let e = z - s * y - b;
                 mss += w * y * y;
                 msb += w * y;
                 mbb += w;
+                let weighed = weighs(i);
+                let sigma = solution.sigma[i];
                 for c in 0..k {
-                    let dw = dweight[i].as_ref().map_or(0.0, |dw| dw[c]);
-                    rhs_s[c] += dw * y * e + w * dy[i][c] * (e - s * y);
-                    rhs_b[c] += dw * e - w * s * dy[i][c];
+                    let dy = jacobian[row.data * k + c];
+                    let dw = if weighed {
+                        -2.0 * w * jacobian[row.scale * k + c] / sigma
+                    } else {
+                        0.0
+                    };
+                    rhs_s[c] += dw * y * e + w * dy * (e - s * y);
+                    rhs_b[c] += dw * e - w * s * dy;
                 }
             }
-            let (ds, db): (Vec<f64>, Vec<f64>) = match (s_free, b_free) {
-                (true, true) => {
-                    let det = mss * mbb - msb * msb;
-                    (0..k)
-                        .map(|c| {
-                            (
-                                (mbb * rhs_s[c] - msb * rhs_b[c]) / det,
-                                (mss * rhs_b[c] - msb * rhs_s[c]) / det,
-                            )
-                        })
-                        .unzip()
+            let det = mss * mbb - msb * msb;
+            for c in 0..k {
+                let (ds, db) = match (s_free, b_free) {
+                    (true, true) => (
+                        (mbb * rhs_s[c] - msb * rhs_b[c]) / det,
+                        (mss * rhs_b[c] - msb * rhs_s[c]) / det,
+                    ),
+                    (true, false) => (rhs_s[c] / mss, 0.0),
+                    (false, true) => (0.0, rhs_b[c] / mbb),
+                    (false, false) => unreachable!("skipped above"),
+                };
+                if let Some(at) = pair.scaling {
+                    dvalues[at * k + c] = ds;
                 }
-                (true, false) => (rhs_s.iter().map(|r| r / mss).collect(), vec![0.0; k]),
-                (false, true) => (vec![0.0; k], rhs_b.iter().map(|r| r / mbb).collect()),
-                (false, false) => unreachable!("skipped above"),
-            };
-            if let Some(at) = pair.scaling {
-                dvalues[at] = ds;
-            }
-            if let Some(at) = pair.offset {
-                dvalues[at] = db;
+                if let Some(at) = pair.offset {
+                    dvalues[at * k + c] = db;
+                }
             }
         }
         // the derivative of the prediction of every measurement
-        let dh: Vec<Vec<f64>> = (0..n)
-            .map(|i| {
-                let row = &self.rows[i];
-                let s = row.scaling.map_or(1.0, |at| solution.values[at]);
-                (0..k)
-                    .map(|c| {
-                        let ds = row.scaling.map_or(0.0, |at| dvalues[at][c]);
-                        let db = row.offset.map_or(0.0, |at| dvalues[at][c]);
-                        ds * solution.y[i] + s * dy[i][c] + db
-                    })
-                    .collect()
-            })
-            .collect();
+        let mut dh = vec![0.0; n * k];
+        for (i, row) in self.rows.iter().enumerate() {
+            let s = row.scaling.map_or(1.0, |at| solution.values[at]);
+            for c in 0..k {
+                let ds = row.scaling.map_or(0.0, |at| dvalues[at * k + c]);
+                let db = row.offset.map_or(0.0, |at| dvalues[at * k + c]);
+                dh[i * k + c] = ds * solution.y[i] + s * jacobian[row.data * k + c] + db;
+            }
+        }
         for (group, &free) in self.sigmas.iter().zip(&solution.sigma_free) {
             if !free {
                 continue;
             }
             let sigma = solution.values[group.parameter];
             let scale = 1.0 / (group.members.len() as f64 * sigma);
-            let mut d = vec![0.0; k];
+            let d = &mut dvalues[group.parameter * k..(group.parameter + 1) * k];
+            d.fill(0.0);
             for &i in &group.members {
                 let deviation = self.rows[i].value - solution.h[i];
                 for (c, value) in d.iter_mut().enumerate() {
-                    *value -= scale * deviation * dh[i][c];
+                    *value -= scale * deviation * dh[i * k + c];
                 }
             }
-            dvalues[group.parameter] = d;
         }
         for (i, row) in self.rows.iter().enumerate() {
-            if let InnerNoise::Parameter(at) = row.noise {
-                dsigma[i].clone_from(&dvalues[at]);
-            }
-        }
-        for (i, row) in self.rows.iter().enumerate() {
-            let data = &mut jacobian[row.data * k..(row.data + 1) * k];
             let Some(rows) = measurement_rows(
                 NoiseKind::Normal,
                 solution.sigma[i],
                 row.value,
                 solution.h[i],
             ) else {
-                data.fill(0.0);
+                jacobian[row.data * k..(row.data + 1) * k].fill(0.0);
                 jacobian[row.scale * k..(row.scale + 1) * k].fill(0.0);
                 continue;
             };
             for c in 0..k {
-                data[c] = (dh[i][c] - rows.r * dsigma[i][c]) / rows.sigma;
-            }
-            let scale = &mut jacobian[row.scale * k..(row.scale + 1) * k];
-            for c in 0..k {
-                scale[c] = if rows.scale_root > 0.0 {
-                    (dsigma[i][c] / rows.sigma) / rows.scale_root
+                // the derivative of the standard deviation: of its column, read before its
+                // row is written, or of its inner parameter
+                let dsigma = match row.noise {
+                    InnerNoise::Column => jacobian[row.scale * k + c],
+                    InnerNoise::Parameter(at) => dvalues[at * k + c],
+                    InnerNoise::Number(_) => 0.0,
+                };
+                jacobian[row.data * k + c] = (dh[i * k + c] - rows.r * dsigma) / rows.sigma;
+                jacobian[row.scale * k + c] = if rows.scale_root > 0.0 {
+                    (dsigma / rows.sigma) / rows.scale_root
                 } else {
                     0.0
                 };
@@ -1161,7 +1148,8 @@ mod tests {
 
     fn profiled_residuals(problem: &Profiled, p: &[f64]) -> Vec<f64> {
         let (mut raw, _) = simulated(p);
-        problem.profile(&mut raw, false);
+        let solution = problem.solve(&raw);
+        problem.profile(&mut raw, Some(&solution));
         raw
     }
 
@@ -1229,7 +1217,7 @@ mod tests {
         for (inner, name) in cases {
             let problem = profiled(inner.clone());
             let (raw, mut jacobian) = simulated(&p);
-            problem.profile_jacobian(&raw, &mut jacobian, 2, false);
+            problem.profile_jacobian(Some(&problem.solve(&raw)), &mut jacobian, 2);
             let residuals = profiled_residuals(&problem, &p);
             for c in 0..2 {
                 let h = 1e-6;

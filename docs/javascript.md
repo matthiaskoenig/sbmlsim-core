@@ -740,7 +740,7 @@ relative.innerParameters; // their ids; `relative.x` holds them at their optimum
 | `maxIterations`, `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | stopping rules, refused where the optimizer ignores them; `maxIterations` 100, tolerances default to the integrator's relative tolerance, at least `1e-8` ([the fit](petab.md#the-fit)) |
 | `maxSeconds`, `signal` | stop at the next step with the best point (`status` `UserRequested`) |
 | `onStep` | called after every step with `start`, `step`, `simulations`, `seconds` |
-| `hierarchical` | `true` fits hierarchically, as `sbmlsim-core petab --fit --hierarchical`: the offsets, scalings and sigmas the problem marks (column `parameterType`) are solved in closed form at every evaluation and the optimizer searches the other parameters, see [hierarchical optimization](petab.md#hierarchical-optimization). The inner values of a start are ignored, and a last step simulates the optimum for the inner parameters there |
+| `hierarchical` | `true` fits hierarchically, as `sbmlsim-core petab --fit --hierarchical`: the offsets, scalings and sigmas the problem marks (column `parameterType`) are solved in closed form at every evaluation and the optimizer searches the other parameters, see [hierarchical optimization](petab.md#hierarchical-optimization). The inner values of a start are ignored, and the inner parameters of the answer are the ones of the evaluation the fit ended at |
 
 The answer carries `x` (every estimated parameter, the inner ones of a hierarchical fit at their optimum, whose ids are `innerParameters`, empty otherwise), `objective`, `cost` (objective plus the `offset` of [the fit](petab.md#the-fit)), `iterations`, `evaluations`, `jacobians`, `status` ([the answer](fitting.md#the-answer)), `simulations`, `start`, `seconds` and `runs`. The page yields between steps, so it stays responsive. On a pool, the simulations of all starts, of the analyses and of every other caller of the pool together stay within its `maxQueuedJobs`. The jacobian is forward differences.
 
@@ -785,6 +785,8 @@ sampled.diagnostics;                  // burnIn, converged, autocorrelation, ess
 | `ensemble` | `walkers`, `stretch`, `ball` |
 | `onProgress` | called after every batch with `iterations`, `evaluations`, `seconds`, and the `acceptance`, the point `x` and the `logPosterior` of every chain |
 | `signal` | stops the sampling at its next batch; the answer has the samples of the iterations it completed and `stopped` |
+
+A batch is the points a sampler moves at once, one per chain of a Metropolis sampler or a tempering and half of the walkers of an ensemble, so a pool helps a sampling only as far as its batches fill it: give the adaptive Metropolis sampler several starts, a tempering several `chains`, and an ensemble at least twice as many `walkers` as the pool has workers (see [using the pool](mcmc.md#in-a-page)).
 
 The answer has the `chains` (each with `x` and `values`, a `Float64Array` per sample, `logPosterior`, `logPrior`, `beta` and `acceptance`), `swapRates`, `iterations`, `evaluations`, `stopped`, `diagnostics`, the `settings` with their defaults and `seconds`. A page samples the chains of `sbmlsim-core petab --sample request.json --browser`, which simulates on `engine.wasm` as well, to the bit.
 

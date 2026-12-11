@@ -449,3 +449,99 @@ fn a_tell_of_other_points_and_a_start_of_no_density_are_refused() {
         "{starts}"
     );
 }
+
+/// The normal target cut at `x0 = 0`: no density to the right of it.
+fn half_normal(x: &[f64]) -> f64 {
+    if x[0] > 0.0 {
+        f64::NEG_INFINITY
+    } else {
+        normal(x)
+    }
+}
+
+#[test]
+fn the_walkers_drawn_where_the_density_is_none_are_drawn_again() {
+    let settings = SampleSettings {
+        method: Method::Ensemble,
+        samples: 50,
+        seed: 5,
+        ensemble: Some(EnsembleSettings {
+            walkers: Some(12),
+            ball: 0.01,
+            ..EnsembleSettings::default()
+        }),
+        ..SampleSettings::default()
+    };
+    // a start on the edge: about half of the ball around it has no density
+    let start = vec![0.0, -2.0];
+    let mut batches = Vec::new();
+    let mut run = || {
+        let mut sizes = Vec::new();
+        let chains = sample(
+            &settings,
+            &WIDE.0,
+            &WIDE.1,
+            std::slice::from_ref(&start),
+            |points| {
+                sizes.push(points.len());
+                points
+                    .iter()
+                    .map(|x| LogDensity::of(half_normal(x)))
+                    .collect()
+            },
+        )
+        .unwrap();
+        batches.push(sizes);
+        chains
+    };
+    let (a, b) = (run(), run());
+    // one seed draws the same walkers again
+    assert_eq!(a, b);
+    assert_eq!(batches[0][0], 12);
+    // the walkers of no density are asked for again, and the walkers of a density are not
+    let mut sampler =
+        Sampler::new(&settings, &WIDE.0, &WIDE.1, std::slice::from_ref(&start)).unwrap();
+    let Ask::Evaluate(first) = sampler.ask() else {
+        panic!("the starts are asked first")
+    };
+    let told: Vec<LogDensity> = first
+        .iter()
+        .map(|x| LogDensity::of(half_normal(x)))
+        .collect();
+    let none = told.iter().filter(|density| !density.is_finite()).count();
+    assert!(none > 0 && none < 12, "{none}");
+    sampler.tell(&told).unwrap();
+    let Ask::Evaluate(again) = sampler.ask() else {
+        panic!("the walkers of no density are asked for again")
+    };
+    assert_eq!(again.len(), none);
+    assert!(again.iter().all(|point| !first.contains(point)));
+    for chain in &a.chains {
+        assert!(chain.log_posterior[0].is_finite(), "{:?}", chain.x[0]);
+        assert!(chain.x[0][0] <= 0.0);
+    }
+
+    // walkers which never find a density are refused, naming the walker and its start
+    let nowhere = |x: &[f64]| -> f64 {
+        if x == [0.0, -2.0] {
+            0.0
+        } else {
+            f64::NEG_INFINITY
+        }
+    };
+    let mut sampler =
+        Sampler::new(&settings, &WIDE.0, &WIDE.1, std::slice::from_ref(&start)).unwrap();
+    let message = loop {
+        let Ask::Evaluate(points) = sampler.ask() else {
+            panic!("the sampling is refused before it starts")
+        };
+        let told: Vec<LogDensity> = points.iter().map(|x| LogDensity::of(nowhere(x))).collect();
+        if let Err(error) = sampler.tell(&told) {
+            break error.to_string();
+        }
+    };
+    assert!(
+        message.contains("the walker 1 of the ensemble") && message.contains("start 0"),
+        "{message}"
+    );
+}

@@ -5427,8 +5427,9 @@ var sbmlsimCore = (() => {
      *   and sigmas the problem marks (the column `parameterType` of its parameter table) are
      *   solved in closed form at every evaluation and the optimizer searches the other estimated
      *   parameters, the fit of `sbmlsim-core petab --fit --hierarchical`; `x` holds every
-     *   estimated parameter still, the inner ones at their optimum, which the fit simulates once
-     *   more in a last step. The inner parameters of a start are ignored
+     *   estimated parameter still, the inner ones at their optimum, the ones of the evaluation
+     *   the fit ended at. A start which ends where a condition of an inner measurement fails to
+     *   integrate is a failed run of that error. The inner parameters of a start are ignored
      * @param {(step: {start: number, step: number, simulations: number, seconds: number,
      *   iteration: number|null, cost: number|null, objective: number|null, done: boolean}) => void} [options.onStep]
      *   called after the simulations of every step of every fit, with the iteration its optimizer

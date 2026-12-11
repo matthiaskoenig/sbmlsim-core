@@ -186,3 +186,84 @@ fn the_words_of_an_answer_are_written_at_any_alignment() {
     assert_eq!((read(2), read(3)), (0, 0), "no module");
     free(read(0), read(1));
 }
+
+/// The files of the problem of relative data of the hierarchical fit of `sbmlsim-petab`.
+#[cfg(feature = "fit")]
+fn hierarchical_files() -> Value {
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../petab/tests/data/hierarchical");
+    let mut files = serde_json::Map::new();
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        files.insert(name, Value::String(std::fs::read_to_string(&path).unwrap()));
+    }
+    Value::Object(files)
+}
+
+/// Settings an optimizer would ignore are refused when the fit opens, before any simulation,
+/// as the batch refuses them.
+#[cfg(feature = "fit")]
+#[test]
+fn a_page_refuses_the_settings_of_a_fit_before_it_simulates() {
+    let request = json!({ "yaml": "problem.yaml", "files": files() });
+    let summary: Value =
+        serde_json::from_str(&sbmlsim_wasm::petab::open(request.to_string().as_bytes()).unwrap())
+            .unwrap();
+    let handle = summary["handle"].as_u64().unwrap() as usize;
+    let input =
+        json!({ "settings": { "algorithm": { "cma_es": {} }, "gradient_tolerance": 1e-6 } });
+    let error = sbmlsim_wasm::petab::fit_open(handle, input.to_string().as_bytes()).unwrap_err();
+    assert!(
+        error.contains("gradient_tolerance") && error.contains("would ignore"),
+        "{error}"
+    );
+    sbmlsim_wasm::petab::close(handle);
+}
+
+/// A hierarchical fit of a page which ends where a condition of an inner measurement fails to
+/// integrate is a failed run which says so, instead of the start of its inner parameters with
+/// the objective of the optimum.
+#[cfg(feature = "fit")]
+#[test]
+fn a_hierarchical_fit_of_a_page_without_inner_parameters_at_its_end_is_a_failed_run() {
+    let request = json!({ "yaml": "problem.yaml", "files": hierarchical_files() });
+    let summary: Value =
+        serde_json::from_str(&sbmlsim_wasm::petab::open(request.to_string().as_bytes()).unwrap())
+            .unwrap();
+    let handle = summary["handle"].as_u64().unwrap() as usize;
+    let opened: Value = serde_json::from_str(
+        &sbmlsim_wasm::petab::fit_open(handle, br#"{"hierarchical": true}"#).unwrap(),
+    )
+    .unwrap();
+    let fit = opened["fit"].as_u64().unwrap() as usize;
+    // a host whose every integration fails
+    let mut asks = 0;
+    let done = loop {
+        let answer: Value =
+            serde_json::from_str(&sbmlsim_wasm::petab::fit_ask(fit).unwrap()).unwrap();
+        if let Some(done) = answer.get("done") {
+            break done.clone();
+        }
+        asks += 1;
+        assert!(asks < 1000, "the fit does not end");
+        let n = answer["simulate"].as_array().unwrap().len();
+        let failed = json!({ "error": "the integration failed", "kind": "integration" });
+        let input = json!({ "results": vec![failed; n] });
+        sbmlsim_wasm::petab::fit_tell(fit, input.to_string().as_bytes(), &[]).unwrap();
+    };
+    assert_eq!(done["status"], "Failed", "{done}");
+    let error = done["error"].as_str().unwrap();
+    assert!(
+        error.contains("the hierarchical fit ended at") && error.contains("has no optimum"),
+        "{error}"
+    );
+    assert_eq!(
+        done["inner_parameters"],
+        json!([
+            "scale_a", "offset_a", "sigma_a", "scale_b", "offset_c", "sigma_d"
+        ])
+    );
+    sbmlsim_wasm::petab::fit_close(fit);
+    sbmlsim_wasm::petab::close(handle);
+}
