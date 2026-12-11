@@ -6,6 +6,10 @@
 //! [`bic_from_mse`]), the coefficient of determination ([`r_squared`]) and the root mean square
 //! of the normalized residuals ([`nrmse`]).
 //!
+//! The information criteria of a fit of a likelihood, from its negative log-likelihood, as
+//! petab-select computes them ([`aic`], [`aicc`], [`bic`]), and the Akaike weights of models
+//! compared by one of them ([`akaike_weights`]).
+//!
 //! The criteria of the data points, a measured value `y` and its prediction `f`: the fold
 //! criterion `y/fold <= f <= y*fold` of the points with a ratio, a positive and finite value
 //! and prediction ([`fold_counts`], [`fold_accepted`]), the uncertainty criterion
@@ -127,6 +131,66 @@ pub fn bic_from_mse(mse: f64, n: i64, k: i64) -> Result<f64> {
         return Ok(f64::NEG_INFINITY);
     }
     Ok(n as f64 * libm::log(mse) + k as f64 * libm::log(n as f64))
+}
+
+/// Akaike Information Criterion (AIC) of a fit of a likelihood, `2 k + 2 nllh` of its negative
+/// log-likelihood `nllh` at the optimum and `k` estimated parameters.
+#[must_use]
+pub fn aic(nllh: f64, k: usize) -> f64 {
+    2.0 * k as f64 + 2.0 * nllh
+}
+
+/// The AIC corrected for a small number of data points (AICc), `AIC + 2 k (k + 1) / (n - k -
+/// 1)` of `n` data points: the AIC for `k = 0`, and `inf` for `n <= k + 1`, where the
+/// correction is not defined and a model of that many parameters is never preferred.
+#[must_use]
+pub fn aicc(nllh: f64, k: usize, n: usize) -> f64 {
+    if k == 0 {
+        return aic(nllh, 0);
+    }
+    if n <= k + 1 {
+        return f64::INFINITY;
+    }
+    let parameters = k as f64;
+    aic(nllh, k) + 2.0 * parameters * (parameters + 1.0) / (n as f64 - parameters - 1.0)
+}
+
+/// Bayesian Information Criterion (BIC) of a fit of a likelihood, `k ln(n) + 2 nllh` of `n` data
+/// points; `nan` without data points.
+#[must_use]
+pub fn bic(nllh: f64, k: usize, n: usize) -> f64 {
+    if n == 0 {
+        return f64::NAN;
+    }
+    k as f64 * libm::log(n as f64) + 2.0 * nllh
+}
+
+/// The Akaike weights of models compared by an information criterion, `exp(-d_i / 2) / sum_j
+/// exp(-d_j / 2)` of the differences `d_i` of their criteria to the smallest: the probability
+/// of every model to be the best of them. A criterion which is not finite has the weight 0,
+/// and the weights of criteria none of which is finite are all 0.
+#[must_use]
+pub fn akaike_weights(criteria: &[f64]) -> Vec<f64> {
+    let best = criteria
+        .iter()
+        .copied()
+        .filter(|value| value.is_finite())
+        .fold(f64::INFINITY, f64::min);
+    if !best.is_finite() {
+        return vec![0.0; criteria.len()];
+    }
+    let likelihoods: Vec<f64> = criteria
+        .iter()
+        .map(|&value| {
+            if value.is_finite() {
+                libm::exp(-0.5 * (value - best))
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let total: f64 = likelihoods.iter().sum();
+    likelihoods.iter().map(|value| value / total).collect()
 }
 
 /// Coefficient of determination (R²) of a prediction, `1 - SSE / SST`, negative for a

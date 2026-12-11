@@ -62,8 +62,50 @@ impl StartSampling {
 
 /// A uniform number of the open interval `(0, 1)`: the upper 53 bits of the next draw of the
 /// stream and one half, times `2^-53`, so the quantile of a prior is never the one of 0 or 1.
-fn open_uniform(stream: &mut Stream) -> f64 {
+pub(crate) fn open_uniform(stream: &mut Stream) -> f64 {
     ((stream.next_u64() >> 11) as f64 + 0.5) * (1.0 / (1u64 << 53) as f64)
+}
+
+/// How a start of the estimated parameters of a plan is drawn from uniform numbers of `(0, 1)`,
+/// one per estimated parameter: from the prior of the parameter, or uniformly in the space the
+/// fit searches it, see the module. [`Plan::draw_starts`] takes the numbers of a stream one
+/// after the other, and a model selection the number of every parameter of the table, so a
+/// parameter starts at the same values in every candidate which estimates it.
+pub(crate) struct StartDraw {
+    /// The indices of the estimated parameters in the parameter table, in their order.
+    estimated: Vec<usize>,
+    space: crate::SearchSpace,
+    scaled_lower: Vec<f64>,
+    scaled_upper: Vec<f64>,
+    priors: Vec<Option<crate::Prior>>,
+}
+
+impl StartDraw {
+    /// A start: `u(k)` is the uniform number of the parameter `k` of the parameter table.
+    pub(crate) fn point(&self, mut u: impl FnMut(usize) -> f64) -> Vec<f64> {
+        let space = &self.space;
+        self.estimated
+            .iter()
+            .enumerate()
+            .map(|(j, &k)| {
+                let u = u(k);
+                match &self.priors[j] {
+                    Some(prior) => prior.draw(u),
+                    None => {
+                        let scaled = self.scaled_lower[j]
+                            + u * (self.scaled_upper[j] - self.scaled_lower[j]);
+                        // the functions of libm, the same bits on every target
+                        let value = match space.scales[j] {
+                            sbmlsim_fit::Scale::Lin => scaled,
+                            sbmlsim_fit::Scale::Log => libm::exp(scaled),
+                            sbmlsim_fit::Scale::Log10 => libm::pow(10.0, scaled),
+                        };
+                        value.clamp(space.lower[j], space.upper[j])
+                    }
+                }
+            })
+            .collect()
+    }
 }
 
 impl Plan {
@@ -84,6 +126,20 @@ impl Plan {
             // no draw, so no bound to draw within: the fit of the nominal values alone
             return Ok(Vec::new());
         }
+        let draw = self.start_draw(sampling)?;
+        let mut stream = Stream::new(seed);
+        Ok((0..count)
+            .map(|_| draw.point(|_| open_uniform(&mut stream)))
+            .collect())
+    }
+
+    /// How a start of the estimated parameters is drawn from uniform numbers, see
+    /// [`StartDraw`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Plan::draw_starts`].
+    pub(crate) fn start_draw(&self, sampling: StartSampling) -> Result<StartDraw, PetabError> {
         let space = self.search_space();
         let estimated = self.estimated();
         let scaled_lower = space.to_search(&space.lower);
@@ -92,7 +148,7 @@ impl Plan {
         for (j, &k) in estimated.iter().enumerate() {
             let parameter = &self.parameters[k];
             let prior = match sampling {
-                StartSampling::Prior => parameter.prior.as_ref(),
+                StartSampling::Prior => parameter.prior.clone(),
                 StartSampling::Uniform => None,
             };
             if prior.is_none() && !(scaled_lower[j].is_finite() && scaled_upper[j].is_finite()) {
@@ -109,30 +165,13 @@ impl Plan {
             }
             priors.push(prior);
         }
-        let mut stream = Stream::new(seed);
-        let mut points = Vec::with_capacity(count);
-        for _ in 0..count {
-            let mut point = Vec::with_capacity(estimated.len());
-            for (j, prior) in priors.iter().enumerate() {
-                let u = open_uniform(&mut stream);
-                let value = match prior {
-                    Some(prior) => prior.draw(u),
-                    None => {
-                        let scaled = scaled_lower[j] + u * (scaled_upper[j] - scaled_lower[j]);
-                        // the functions of libm, the same bits on every target
-                        let value = match space.scales[j] {
-                            sbmlsim_fit::Scale::Lin => scaled,
-                            sbmlsim_fit::Scale::Log => libm::exp(scaled),
-                            sbmlsim_fit::Scale::Log10 => libm::pow(10.0, scaled),
-                        };
-                        value.clamp(space.lower[j], space.upper[j])
-                    }
-                };
-                point.push(value);
-            }
-            points.push(point);
-        }
-        Ok(points)
+        Ok(StartDraw {
+            estimated,
+            space,
+            scaled_lower,
+            scaled_upper,
+            priors,
+        })
     }
 
     /// The starts of a fit of `count` starts: the nominal values, then `count - 1` points of

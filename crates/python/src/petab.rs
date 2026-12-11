@@ -809,6 +809,91 @@ impl PetabProblemPy {
         ensemble_dict(py, answer)
     }
 
+    /// Selects a model among candidates which estimate different parameters (`select/1`), as
+    /// petab-select does: every candidate is the problem with the parameters of the `space`
+    /// estimated or fixed at a value, fitted from `starts` starts (its nominal values and
+    /// points drawn with `seed`, by `sampling` uniformly in the space of the fit or from the
+    /// priors, as the starts of `fit`) with the optimizer of `optimizer` (the settings of
+    /// `fit`), and compared by the information `criterion` (`"AIC"`, `"AICc"` or `"BIC"`) of
+    /// its best fit.
+    ///
+    /// `space` is the path of a table `model_space.tsv` of petab-select (a `str` or an
+    /// `os.PathLike`), its text (a `str` with a line break or a tab), or a list of subspaces
+    /// `{"id": "M1", "parameters": {"k1": [0, "estimate"], ...}}`. `method` is `"forward"`, `"backward"` or
+    /// `"brute_force"`; a stepwise search starts at the model `start` (an id such as
+    /// `"M1-000"`) or at the models of the fewest (forward) or most (backward) estimated
+    /// parameters, takes a step while it lowers the criterion by more than `threshold` and at
+    /// most `max_steps` steps. A space of more than `max_models` models (1024 by default) is
+    /// refused. The candidates of a step are fitted side by side on `threads` threads, and the
+    /// answer is the same on any number of them.
+    ///
+    /// Gives the answer of `select/1` as a dict: every candidate fitted (`id`, `parameters`,
+    /// `estimated`, `x`, `objective`, `n_estimated`, `n_measurements`, `n_priors`,
+    /// `criteria`, `runs`, `error`), the `steps` of the search, the `ranking` of the
+    /// candidates by the criterion with their Akaike weights, the id of the model `selected`,
+    /// why the search `stop`ped, the settings of the `fit` and the `seconds`.
+    #[pyo3(signature = (space, *, method="forward", criterion="AIC", start=None, threshold=0.0, starts=5, seed=0, sampling="uniform", optimizer=None, max_models=None, max_steps=None, threads=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn select<'py>(
+        &self,
+        py: Python<'py>,
+        space: &Bound<'_, PyAny>,
+        method: &str,
+        criterion: &str,
+        start: Option<String>,
+        threshold: f64,
+        starts: usize,
+        seed: u64,
+        sampling: &str,
+        optimizer: Option<&Bound<'_, PyAny>>,
+        max_models: Option<usize>,
+        max_steps: Option<usize>,
+        threads: Option<usize>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        use sbmlsim_petab::select::{ModelSpace, SelectFit, SelectRequest};
+        // a str of a line break or a tab is the text of a table, any other str or a path-like
+        // the path of its file
+        let text = space
+            .cast::<pyo3::types::PyString>()
+            .ok()
+            .map(|text| text.to_cow().map(|text| text.into_owned()))
+            .transpose()?;
+        let space = match text {
+            Some(text) if text.contains(['\n', '\t']) => {
+                ModelSpace::from_tsv(&text).map_err(petab_error)?
+            }
+            Some(_) => model_space_file(space)?,
+            None if space.hasattr("__fspath__")? => model_space_file(space)?,
+            None => from_python(Some(space), "space")?,
+        };
+        fn named<T: serde::de::DeserializeOwned>(name: &str, value: &str) -> PyResult<T> {
+            serde_json::from_value(serde_json::Value::String(value.to_string())).map_err(|_| {
+                PyValueError::new_err(format!("{name}: {value:?} is no {name} of select/1"))
+            })
+        }
+        let request = SelectRequest {
+            contract: None,
+            space,
+            method: named("method", method)?,
+            criterion: named("criterion", criterion)?,
+            start,
+            threshold,
+            max_models,
+            max_steps,
+            fit: SelectFit {
+                starts,
+                seed,
+                sampling: start_sampling(sampling)?,
+                optimizer: from_python(optimizer, "optimizer")?,
+            },
+        };
+        let threads = threads.unwrap_or_else(default_threads);
+        let answer = py
+            .detach(|| self.executor.select(&request, threads))
+            .map_err(petab_error)?;
+        to_python(py, &answer)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Problem(parameters={}, measurements={}, simulations={}, models={})",
@@ -1047,4 +1132,13 @@ fn to_python<'py, T: serde::Serialize>(py: Python<'py>, value: &T) -> PyResult<B
 
 fn default_threads() -> usize {
     std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+}
+
+/// The model space of the table `model_space.tsv` of petab-select at a path.
+fn model_space_file(path: &Bound<'_, PyAny>) -> PyResult<sbmlsim_petab::select::ModelSpace> {
+    let path: std::path::PathBuf = path.extract()?;
+    let text = std::fs::read_to_string(&path).map_err(|error| {
+        pyo3::exceptions::PyOSError::new_err(format!("cannot read {}: {error}", path.display()))
+    })?;
+    sbmlsim_petab::select::ModelSpace::from_tsv(&text).map_err(petab_error)
 }
