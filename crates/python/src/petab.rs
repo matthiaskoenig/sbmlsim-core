@@ -385,12 +385,15 @@ impl PetabProblemPy {
     /// `"difference_quotient"`, the forward differences over a relative step of `1e-3`, or
     /// `"central_differences"`, the central differences over the same step, twice the
     /// simulations of the forward ones for derivatives exact to the square of the step.
-    #[pyo3(signature = (*, threads=None, jacobian="auto"))]
+    /// `hierarchical` gives the problem of the hierarchical fit (see `fit`), whose parameters
+    /// are the estimated ones which are no inner parameter.
+    #[pyo3(signature = (*, threads=None, jacobian="auto", hierarchical=false))]
     fn fit_problem(
         &self,
         py: Python<'_>,
         threads: Option<usize>,
         jacobian: &str,
+        hierarchical: bool,
     ) -> PyResult<crate::fit::FitProblem> {
         let choice = match jacobian {
             "auto" => sbmlsim_fit::JacobianChoice::Auto,
@@ -407,7 +410,11 @@ impl PetabProblemPy {
         let threads = threads.unwrap_or_else(default_threads);
         let problem = py
             .detach(|| {
-                let mut definition = self.executor.definition(&self.plan().nominal())?;
+                let start = self.plan().nominal();
+                if hierarchical {
+                    return self.executor.hierarchical_problem(&start, choice, threads);
+                }
+                let mut definition = self.executor.definition(&start)?;
                 definition.jacobian = choice;
                 self.executor.problem_of(definition, threads)
             })
@@ -442,7 +449,13 @@ impl PetabProblemPy {
     /// (`None`), with the `seconds` of the whole fit and every run as `runs`, in the order of
     /// the starts. A run which failed stays at its start, of an infinite objective, the status
     /// `Failed`, an empty trace and its `error`; a fit whose every run failed raises.
-    #[pyo3(signature = (settings=None, *, starts=None, seed=0, sampling="uniform", threads=None))]
+    ///
+    /// `hierarchical` fits hierarchically: the offsets, scalings and sigmas the problem marks
+    /// (the column `parameterType` of its parameter table) are solved in closed form at every
+    /// evaluation and the optimizer searches the other estimated parameters; `x` holds every
+    /// estimated parameter still, the inner ones at their optimum, whose ids the answer gives
+    /// as `inner_parameters` (empty without).
+    #[pyo3(signature = (settings=None, *, starts=None, seed=0, sampling="uniform", threads=None, hierarchical=false))]
     fn fit<'py>(
         &self,
         py: Python<'py>,
@@ -451,6 +464,7 @@ impl PetabProblemPy {
         seed: u64,
         sampling: &str,
         threads: Option<usize>,
+        hierarchical: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let settings: sbmlsim_fit::Settings = match settings {
             None => sbmlsim_fit::Settings::default(),
@@ -487,7 +501,7 @@ impl PetabProblemPy {
         };
         let threads = threads.unwrap_or_else(default_threads);
         let answer = py
-            .detach(|| self.executor.fit_runs(&starts, &settings, threads))
+            .detach(|| self.executor.fit_runs(&starts, &settings, threads, hierarchical))
             .map_err(petab_error)?;
         fit_dict(py, &answer)
     }
@@ -793,6 +807,7 @@ fn fit_dict<'py>(
         .best()
         .ok_or_else(|| PyValueError::new_err("a fit has at least one start"))?;
     let out = run_dict(py, best)?;
+    out.set_item("inner_parameters", &answer.inner_parameters)?;
     out.set_item("seconds", answer.seconds)?;
     let runs = answer
         .runs

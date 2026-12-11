@@ -206,6 +206,7 @@ def _fit_value(stored: Any) -> dict[str, Any]:
         if run["objective"] < best["objective"] or math.isnan(best["objective"]):
             best = run
     value = dict(best)
+    value["inner_parameters"] = list(plain.get("inner_parameters", []))
     value["seconds"] = float(plain["seconds"])
     value["runs"] = runs
     return value
@@ -323,7 +324,10 @@ def _sample_value(stored: Any) -> dict[str, Any]:
 def _stored_value(kind: str, value: Any) -> Any:
     if kind == "fit":
         runs = value.get("runs", [value])
-        return {"runs": [_stored_run(run) for run in runs], "seconds": value["seconds"]}
+        stored = {"runs": [_stored_run(run) for run in runs], "seconds": value["seconds"]}
+        if value.get("inner_parameters"):
+            stored["inner_parameters"] = list(value["inner_parameters"])
+        return stored
     if kind == "sample":
         return _stored_sample(value)
     return value

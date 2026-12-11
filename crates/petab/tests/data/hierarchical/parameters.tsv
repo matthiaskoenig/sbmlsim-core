@@ -1,0 +1,10 @@
+parameterId	lowerBound	upperBound	nominalValue	estimate	parameterType
+k1	0.01	10	0.5	true	
+k2	0.01	10	0.5	true	
+sd_c	0.001	10	0.1	true	
+scale_a	0.01	100	1	true	scaling
+offset_a	-10	10	0	true	offset
+sigma_a	0.001	10	0.1	true	sigma
+scale_b	0.01	100	1	true	
+offset_c	-10	10	0	true	offset
+sigma_d	0.001	10	0.1	true	sigma

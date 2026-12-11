@@ -536,3 +536,42 @@ def test_the_sensitivities_and_the_starts_of_a_problem_draw_from_its_seed() -> N
     # the problem of a fit, whose batches and starts are its conditions, before them
     with pytest.raises(SbmlsimCoreError, match=r"d__0.*seed"):
         unseeded.fit_problem(threads=2)
+
+
+HIERARCHICAL = (
+    Path(__file__).parents[2] / "crates" / "petab" / "tests" / "data" / "hierarchical"
+)
+
+
+def test_a_hierarchical_fit_reaches_the_optimum_of_the_full_fit() -> None:
+    problem = petab.Problem.from_yaml(HIERARCHICAL / "problem.yaml")
+    settings = {"max_iterations": 500}
+    full = problem.fit(settings, threads=2)
+    hierarchical = problem.fit(settings, threads=2, hierarchical=True)
+    assert full["inner_parameters"] == []
+    assert hierarchical["inner_parameters"] == [
+        "scale_a",
+        "offset_a",
+        "sigma_a",
+        "scale_b",
+        "offset_c",
+        "sigma_d",
+    ]
+    # the answer is every estimated parameter, the inner ones at their optimum
+    assert len(hierarchical["x"]) == len(problem.parameters) == 9
+    assert hierarchical["objective"] == pytest.approx(full["objective"], rel=1e-6)
+    assert hierarchical["x"] == pytest.approx(full["x"], rel=1e-3)
+    assert hierarchical["objective"] == pytest.approx(
+        -problem.llh(hierarchical["x"]), rel=1e-9
+    )
+    # the problem of the hierarchical fit searches the outer parameters alone
+    fit_problem = problem.fit_problem(
+        threads=2, jacobian="sensitivities", hierarchical=True
+    )
+    assert fit_problem.parameters == ["k1", "k2", "sd_c"]
+
+
+def test_a_hierarchical_fit_of_a_problem_without_inner_parameters_is_refused() -> None:
+    problem = petab.Problem.from_files(files(), "problem.yaml")
+    with pytest.raises(UnsupportedError, match="marks no estimated parameter"):
+        problem.fit(hierarchical=True)

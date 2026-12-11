@@ -47,7 +47,7 @@ fn the_answers_of_the_analyses_read_back_to_the_bit() {
         max_iterations: 30,
         ..Settings::default()
     };
-    let mut fit = executor.fit_runs(&starts, &settings, 2).unwrap();
+    let mut fit = executor.fit_runs(&starts, &settings, 2, false).unwrap();
     // a run which failed: an infinite objective and cost
     fit.runs[2].objective = f64::INFINITY;
     fit.runs[2].cost = f64::INFINITY;

@@ -200,6 +200,10 @@ pub struct FitRuns {
     pub runs: Vec<FitRun>,
     /// The time the fit took.
     pub seconds: f64,
+    /// The ids of the inner parameters of a hierarchical fit, whose values in the `x` of a run
+    /// are their optimum at its outer ones; empty for a fit of every parameter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inner_parameters: Vec<String>,
 }
 
 impl FitRuns {
@@ -225,16 +229,22 @@ impl Executor {
     /// failed fails alone: it stays at its start with an infinite objective, the status
     /// `Failed`, an empty trace and its error.
     ///
+    /// `hierarchical` fits hierarchically as [`Executor::fit_hierarchical`]: the optimizer
+    /// searches the outer parameters from the outer values of every start, and the `x` of a run
+    /// holds every estimated parameter, the inner ones at their optimum; the run of the
+    /// nominal values is the fit of [`Executor::fit_hierarchical`].
+    ///
     /// # Errors
     ///
     /// No start, a start which is not one value per estimated parameter inside the bounds, the
-    /// refusals of [`Executor::problem`], and a fit whose every run failed, with the error of
-    /// the first.
+    /// refusals of [`Executor::problem`] (and of [`Executor::hierarchical_problem`]), and a fit
+    /// whose every run failed, with the error of the first.
     pub fn fit_runs(
         &self,
         starts: &[Vec<f64>],
         settings: &sbmlsim_fit::Settings,
         threads: usize,
+        hierarchical: bool,
     ) -> Result<FitRuns, PetabError> {
         let began = std::time::Instant::now();
         let Some(first) = starts.first() else {
@@ -242,20 +252,65 @@ impl Executor {
                 "a fit has at least one start".to_string(),
             ));
         };
-        let problem = self.problem_of(self.plan().definition(first)?, threads)?;
-        let offset = self.plan().cost_offset()?;
+        let plan = self.plan();
+        let (problem, outer) = if hierarchical {
+            // the optimizer searches the outer parameters, from the outer values of every start
+            let problem = self.hierarchical_problem(
+                first,
+                sbmlsim_fit::JacobianChoice::Auto,
+                threads,
+            )?;
+            let inner: Vec<usize> = plan.inner_plan()?.parameters.iter().map(|p| p.0).collect();
+            let estimated = plan.estimated();
+            let outer: Vec<Vec<f64>> = starts
+                .iter()
+                .map(|start| {
+                    estimated
+                        .iter()
+                        .zip(start)
+                        .filter(|(k, _)| !inner.contains(k))
+                        .map(|(_, value)| *value)
+                        .collect()
+                })
+                .collect();
+            (problem, outer)
+        } else {
+            (
+                self.problem_of(plan.definition(first)?, threads)?,
+                starts.to_vec(),
+            )
+        };
+        let offset = plan.cost_offset()?;
         let points = problem
-            .start_points(starts)
+            .start_points(&outer)
             .map_err(|err| PetabError::Invalid(format!("the fit {err}")))?;
-        let settings = self.plan().fit_settings(settings);
+        let settings = plan.fit_settings(settings);
         let answers = problem.optimize_starts(&settings, &points);
+        // every estimated parameter at the end of a run: a hierarchical one with the inner
+        // parameters at their optimum at its outer ones, or at its start where it failed
+        let point = |start: &[f64], fit: &sbmlsim_fit::Fit| -> Result<Vec<f64>, PetabError> {
+            if !hierarchical {
+                return Ok(fit.values.clone());
+            }
+            let inner = match fit.status == sbmlsim_fit::FAILED_RUN {
+                true => None,
+                false => problem.inner_at(&fit.x).ok(),
+            };
+            let inner = match inner {
+                Some(values) => values,
+                None => plan.inner_start(start)?,
+            };
+            plan.hierarchical_point(&fit.values, &inner)
+        };
         let runs: Vec<FitRun> = starts
             .iter()
             .zip(answers)
-            .map(|(start, answer)| match answer {
-                Ok((_, fit)) => FitRun {
+            .map(|(start, answer)| match answer.map_err(|e| e.to_string()).and_then(|(_, fit)| {
+                point(start, &fit).map(|x| (x, fit)).map_err(|e| e.to_string())
+            }) {
+                Ok((x, fit)) => FitRun {
                     start: start.clone(),
-                    x: fit.values.clone(),
+                    x,
                     objective: fit.cost - offset,
                     cost: fit.cost,
                     status: fit.status.clone(),
@@ -283,7 +338,7 @@ impl Executor {
                     simulations: None,
                     offset: None,
                     trace: Vec::new(),
-                    error: Some(err.to_string()),
+                    error: Some(err),
                 },
             })
             .collect();
@@ -298,6 +353,7 @@ impl Executor {
         Ok(FitRuns {
             runs,
             seconds: began.elapsed().as_secs_f64(),
+            inner_parameters: problem.inner_ids(),
         })
     }
 }

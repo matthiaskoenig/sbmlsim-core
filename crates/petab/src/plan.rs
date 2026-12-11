@@ -41,6 +41,7 @@ use sbmlsim_sbml::math::{Node, Op};
 use sbmlsim_sbml::{Document, Parameter, Rule};
 
 use crate::PetabError;
+use crate::hierarchical::{self, Hierarchical, InnerMeasurementPlan, InnerPlan};
 use crate::likelihood::{NoiseDistribution, Prior, PriorKind};
 use crate::math::{self, Formula};
 use crate::problem::PetabProblem;
@@ -293,6 +294,8 @@ pub struct Plan {
     pub parameter_jacobian: bool,
     /// The digest of the files of the problem, [`PetabProblem::digest`].
     pub digest: String,
+    /// The inner parameters of a hierarchical fit, see [`crate::hierarchical`].
+    pub hierarchical: Hierarchical,
 }
 
 /// What an id of a model is.
@@ -349,6 +352,9 @@ struct SbmlsimExtension {
     parameter_scale: Option<ParameterScale>,
     /// The scales of the parameters which have one of their own, `parameters.<id>.scale`.
     scales: HashMap<String, ParameterScale>,
+    /// The types of the inner parameters of a hierarchical fit,
+    /// `parameters.<id>.parameter_type`.
+    parameter_types: HashMap<String, String>,
 }
 
 fn read_extension(content: &serde_json::Value) -> Result<SbmlsimExtension, PetabError> {
@@ -379,6 +385,13 @@ fn read_extension(content: &serde_json::Value) -> Result<SbmlsimExtension, Petab
                 extension
                     .scales
                     .insert(id.clone(), scale(value, &format!("'{id}'"))?);
+            }
+            if let Some(value) = parameter.get("parameter_type") {
+                // checked where a hierarchical fit reads it, see `crate::hierarchical`
+                let name = value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_string);
+                extension.parameter_types.insert(id.clone(), name);
             }
         }
     }
@@ -590,6 +603,9 @@ impl Plan {
         let mut documents = Vec::with_capacity(problem.models.len());
         let mut kinds = Vec::with_capacity(problem.models.len());
         let mut additions = Vec::with_capacity(problem.models.len());
+        // the entities of every model before the plan adds to it, which an inner parameter
+        // is none of
+        let mut originals: Vec<HashSet<String>> = Vec::with_capacity(problem.models.len());
         for model in &problem.models {
             let document = sbmlsim_sbml::read(&model.sbml).map_err(|err| PetabError::Compile {
                 model: model.id.clone(),
@@ -597,6 +613,7 @@ impl Plan {
             })?;
             let mut known = entities(&document);
             let taken: HashSet<String> = known.keys().cloned().collect();
+            originals.push(taken.clone());
             if let Some(id) = taken.iter().find(|id| id.starts_with(PREFIX)) {
                 return Err(PetabError::Unsupported(format!(
                     "the model '{}' has the id '{id}', which begins with the prefix of the ids the plan adds",
@@ -686,6 +703,29 @@ impl Plan {
             measurement_simulation.push(simulation);
         }
 
+        // the inner parameters of a hierarchical fit, by their targets; the reason a
+        // hierarchical fit is refused, the first one met
+        let mut refused: Option<String> = None;
+        let marked = hierarchical::marks(
+            &problem
+                .parameters
+                .iter()
+                .map(|row| (row.id.clone(), row.estimate, row.parameter_type.clone()))
+                .collect::<Vec<_>>(),
+            &extension.parameter_types,
+        )
+        .unwrap_or_else(|message| {
+            refused = Some(message);
+            Vec::new()
+        });
+        let inner_of: HashMap<String, (usize, sbmlsim_fit::InnerKind)> = marked
+            .iter()
+            .enumerate()
+            .map(|(at, (k, kind))| (parameters[*k].target.clone(), (at, *kind)))
+            .collect();
+        let mut inner_measurements: Vec<Option<InnerMeasurementPlan>> =
+            Vec::with_capacity(problem.measurements.len());
+
         // the measurements, whose observables and noise become rules of their model
         let mut measurements = Vec::with_capacity(problem.measurements.len());
         for (row, measurement) in problem.measurements.iter().enumerate() {
@@ -752,12 +792,12 @@ impl Plan {
                 |node: &Node| math::substitute(node, &|symbol| values.get(symbol).cloned());
             let observed = placeholders(&formula(&observable.formula, &aliases)?);
             check(&observed, "observable", "")?;
+            let noise_held = placeholders(&formula(&observable.noise_formula, &aliases)?);
             let added = &mut additions[model];
-            let column = added.rule("observable", observed);
-            let noise_node = math::substitute(
-                &placeholders(&formula(&observable.noise_formula, &aliases)?),
-                &|symbol| (symbol == observable.id).then(|| Node::Symbol(column.clone())),
-            );
+            let column = added.rule("observable", observed.clone());
+            let noise_node = math::substitute(&noise_held, &|symbol| {
+                (symbol == observable.id).then(|| Node::Symbol(column.clone()))
+            });
             check(&noise_node, "noise", &column)?;
             let noise = if math::symbols(&noise_node).is_empty() && !math::reads_time(&noise_node) {
                 Noise::Number(
@@ -768,6 +808,31 @@ impl Plan {
             } else {
                 Noise::Column(added.rule("noise", noise_node))
             };
+            let inner = if inner_of.is_empty() {
+                None
+            } else {
+                match inner_measurement(
+                    &observed,
+                    &noise_held,
+                    observable,
+                    &inner_of,
+                    &column,
+                    added,
+                ) {
+                    Ok(inner) => inner,
+                    Err(message) => {
+                        refused.get_or_insert_with(|| {
+                            format!(
+                                "the measurement {} of '{}': {message}",
+                                row + 1,
+                                observable.id
+                            )
+                        });
+                        None
+                    }
+                }
+            };
+            inner_measurements.push(inner);
             let log_column = observable.distribution.logarithmic().then(|| {
                 added.rule(
                     "log",
@@ -1027,6 +1092,47 @@ impl Plan {
             });
         }
 
+        let hierarchical = if marked.is_empty() && refused.is_none() {
+            Hierarchical::None
+        } else {
+            // an inner parameter is read by its measurements alone
+            let read_elsewhere = marked.iter().find_map(|(k, kind)| {
+                let parameter = &parameters[*k];
+                let id = &parameter.id;
+                let name = kind.name();
+                if parameter.prior.is_some() {
+                    return Some(format!(
+                        "the {name} '{id}' has a prior, which its closed form does not carry"
+                    ));
+                }
+                if let Some(model) = originals.iter().position(|ids| ids.contains(&parameter.target))
+                {
+                    return Some(format!(
+                        "the {name} '{id}' is an entity of the model '{}', which its simulation                          reads",
+                        problem.models[model].id
+                    ));
+                }
+                problem.conditions.iter().find_map(|change| {
+                    let reads = resolve(&change.target) == parameter.target
+                        || formula(&change.value, &aliases)
+                            .is_ok_and(|node| math::symbols(&node).contains(&parameter.target));
+                    reads.then(|| {
+                        format!(
+                            "the {name} '{id}' is read or changed by the condition '{}', which                              its simulation reads",
+                            change.condition
+                        )
+                    })
+                })
+            });
+            match refused.or(read_elsewhere) {
+                Some(message) => Hierarchical::Refused(message),
+                None => Hierarchical::Ready(InnerPlan {
+                    parameters: marked,
+                    measurements: inner_measurements,
+                }),
+            }
+        };
+
         let models = problem
             .models
             .iter()
@@ -1048,6 +1154,7 @@ impl Plan {
             measurements,
             parameter_jacobian: options.parameter_jacobian,
             digest: problem.digest.clone(),
+            hierarchical,
         })
     }
 
@@ -1411,6 +1518,112 @@ impl Plan {
             failures,
         }
     }
+}
+
+/// What a measurement reads of the inner parameters of a hierarchical fit, see
+/// [`crate::hierarchical`]: its observable split into `s * y + c + b` (`y` a column the plan
+/// adds) and its sigma; `None` for a measurement which reads none.
+///
+/// # Errors
+///
+/// A measurement which reads an inner parameter other than the closed forms ask, the reason.
+fn inner_measurement(
+    observed: &Node,
+    noise: &Node,
+    observable: &crate::problem::Observable,
+    inner_of: &HashMap<String, (usize, sbmlsim_fit::InnerKind)>,
+    column: &str,
+    added: &mut Additions,
+) -> Result<Option<InnerMeasurementPlan>, String> {
+    use sbmlsim_fit::InnerKind;
+    let read = |node: &Node| -> Vec<(String, usize, InnerKind)> {
+        math::symbols(node)
+            .into_iter()
+            .filter_map(|symbol| {
+                inner_of
+                    .get(&symbol)
+                    .map(|(at, kind)| (symbol.clone(), *at, *kind))
+            })
+            .collect()
+    };
+    let in_observable = read(observed);
+    let in_noise = read(noise);
+    if in_observable.is_empty() && in_noise.is_empty() {
+        return Ok(None);
+    }
+    let mut offset: Option<(String, usize)> = None;
+    let mut scaling: Option<(String, usize)> = None;
+    for (symbol, at, kind) in &in_observable {
+        let slot = match kind {
+            InnerKind::Offset => &mut offset,
+            InnerKind::Scaling => &mut scaling,
+            InnerKind::Sigma => {
+                return Err(format!(
+                    "the observable reads the sigma '{symbol}', which is the noise formula alone"
+                ));
+            }
+        };
+        if let Some((known, _)) = slot {
+            return Err(format!(
+                "the observable reads the {} '{known}' and '{symbol}', one {} each at most",
+                kind.name(),
+                kind.name()
+            ));
+        }
+        *slot = Some((symbol.clone(), *at));
+    }
+    let mut sigma = None;
+    for (symbol, at, kind) in &in_noise {
+        if *kind != InnerKind::Sigma {
+            return Err(format!(
+                "the noise formula reads the {} '{symbol}', which belongs in the observable",
+                kind.name()
+            ));
+        }
+        if *noise != Node::Symbol(symbol.clone()) {
+            return Err(format!(
+                "the noise formula reads the sigma '{symbol}' and is not the sigma alone"
+            ));
+        }
+        sigma = Some(*at);
+    }
+    if observable.distribution != NoiseDistribution::Normal {
+        return Err(format!(
+            "it has the noise distribution '{}', and the closed forms of the inner parameters              are the ones of a normal noise",
+            observable.distribution.name()
+        ));
+    }
+    if (offset.is_some() || scaling.is_some()) && math::symbols(noise).contains(&observable.id) {
+        return Err(
+            "the noise formula reads the observable, which the offset and the scaling move"
+                .to_string(),
+        );
+    }
+    let (column, constant) = if offset.is_none() && scaling.is_none() {
+        (column.to_string(), 0.0)
+    } else {
+        let (y, constant) = hierarchical::split(
+            observed,
+            scaling.as_ref().map(|(symbol, _)| symbol.as_str()),
+            offset.as_ref().map(|(symbol, _)| symbol.as_str()),
+        )
+        .map_err(|reason| {
+            let names: Vec<String> = [&scaling, &offset]
+                .into_iter()
+                .flatten()
+                .map(|(symbol, _)| format!("'{symbol}'"))
+                .collect();
+            format!("{} {reason}", names.join(" and "))
+        })?;
+        (added.rule("inner", y), constant)
+    };
+    Ok(Some(InnerMeasurementPlan {
+        column,
+        constant,
+        offset: offset.map(|(_, at)| at),
+        scaling: scaling.map(|(_, at)| at),
+        sigma,
+    }))
 }
 
 /// The measurements of `before`: a measurement at a change after the start reads the state

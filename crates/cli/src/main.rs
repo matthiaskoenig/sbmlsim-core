@@ -159,6 +159,10 @@ struct PetabArgs {
     /// sampling into, which python and JavaScript read.
     #[arg(long, value_name = "FILE")]
     results: Option<PathBuf>,
+    /// Fits hierarchically: the offsets, scalings and sigmas the problem marks are solved in
+    /// closed form, and the optimizer searches the other parameters.
+    #[arg(long, requires = "fit")]
+    hierarchical: bool,
     /// Samples the posterior with a request of the contract `sample/1`, a JSON file (its
     /// starts the best fit with `--fit`, else the nominal values without), and writes the
     /// answer as JSON.
@@ -574,7 +578,12 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
         let starts = executor
             .plan()
             .fit_starts(args.starts, args.seed, sampling)?;
-        let runs = executor.fit_runs(&starts, &sbmlsim_fit::Settings::default(), threads)?;
+        let runs = executor.fit_runs(
+            &starts,
+            &sbmlsim_fit::Settings::default(),
+            threads,
+            args.hierarchical,
+        )?;
         let best = runs.best().context("a fit has a run")?.clone();
         let names: Vec<String> = executor
             .plan()

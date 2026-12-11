@@ -231,8 +231,8 @@ fn a_fit_of_several_starts_runs_every_start_the_same_on_any_number_of_threads() 
         max_iterations: 50,
         ..Settings::default()
     };
-    let one = executor.fit_runs(&starts, &settings, 1).unwrap();
-    let four = executor.fit_runs(&starts, &settings, 4).unwrap();
+    let one = executor.fit_runs(&starts, &settings, 1, false).unwrap();
+    let four = executor.fit_runs(&starts, &settings, 4, false).unwrap();
     assert_eq!(one.runs.len(), 4);
     for (a, b) in one.runs.iter().zip(&four.runs) {
         assert_eq!(a.start, b.start);
@@ -256,7 +256,7 @@ fn a_fit_of_several_starts_runs_every_start_the_same_on_any_number_of_threads() 
     assert_eq!(one.runs[0].evaluations, fit.fit.evaluations);
     // a start outside of the bounds is refused
     let error = executor
-        .fit_runs(&[vec![100.0, 0.5]], &settings, 1)
+        .fit_runs(&[vec![100.0, 0.5]], &settings, 1, false)
         .unwrap_err()
         .to_string();
     assert!(error.contains("outside its bounds"), "{error}");

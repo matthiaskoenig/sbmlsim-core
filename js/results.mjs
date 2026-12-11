@@ -254,8 +254,12 @@ function storedSample(sample) {
 /** The value of an answer of a kind as a store holds it. */
 function storedValue(kind, value) {
   switch (kind) {
-    case "fit":
-      return { runs: value.runs.map(storedRun), seconds: value.seconds };
+    case "fit": {
+      const stored = { runs: value.runs.map(storedRun), seconds: value.seconds };
+      const inner = value.innerParameters ?? value.runs[0]?.innerParameters ?? [];
+      if (inner.length > 0) stored.inner_parameters = [...inner];
+      return stored;
+    }
     case "profile":
       return snakeValue(value);
     case "sample":
@@ -270,7 +274,8 @@ function answerOf(kind, stored) {
   switch (kind) {
     case "fit": {
       const value = decode(stored, true);
-      const runs = value.runs.map(runValue);
+      const inner = value.inner_parameters ?? [];
+      const runs = value.runs.map((run) => ({ ...runValue(run), innerParameters: [...inner] }));
       // the best run as `fit` takes it: the lowest objective, the first of equal ones
       const best = runs.reduce((a, b) => (b.objective < a.objective || Number.isNaN(a.objective) ? b : a));
       return { ...best, seconds: value.seconds, runs };

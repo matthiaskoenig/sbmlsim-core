@@ -799,13 +799,16 @@ class PetabProblem:
         jacobian: Literal[
             "auto", "sensitivities", "difference_quotient", "central_differences"
         ] = "auto",
+        hierarchical: bool = False,
     ) -> FitProblem:
         """The problem of the fit of the engine, for an optimizer of python.
 
         `jacobian` is where its jacobian comes from (since 0.77.0): `auto`, what is fastest,
         `sensitivities`, the forward sensitivities, `difference_quotient`, the forward
         differences, or `central_differences`, the central differences, for a model whose
-        experiments carry no sensitivities (algebraic rules, delays).
+        experiments carry no sensitivities (algebraic rules, delays). `hierarchical` gives
+        the problem of the hierarchical fit, whose parameters are the estimated ones which
+        are no inner parameter (see `fit`).
         """
 
     def fit(
@@ -816,6 +819,7 @@ class PetabProblem:
         seed: int = 0,
         sampling: Literal["uniform", "prior"] = "uniform",
         threads: int | None = None,
+        hierarchical: bool = False,
     ) -> dict[str, Any]:
         """Fits the estimated parameters in the engine, from the nominal values or several starts.
 
@@ -825,7 +829,11 @@ class PetabProblem:
         number: the nominal values and `starts - 1` points of `draw_starts(starts - 1,
         seed=seed, sampling=sampling)`. The answer is the best run, with the `seconds` of the
         fit and every run as `runs`; the `trace` of a run is the cost at the start and after
-        every iteration.
+        every iteration. `hierarchical` solves the offsets, scalings and sigmas the problem
+        marks (the column `parameterType` of its parameter table) in closed form at every
+        evaluation, and the optimizer searches the other estimated parameters; `x` holds
+        every estimated parameter, the inner ones at their optimum, whose ids are
+        `inner_parameters`.
         """
 
     def draw_starts(
