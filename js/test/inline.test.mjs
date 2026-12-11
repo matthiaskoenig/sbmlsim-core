@@ -17,6 +17,7 @@ import {
   PANEL_MODEL,
   ROOT,
   compilerWasm,
+  drawsBundle,
   fileFetch,
   nodeWorker,
   panelBundle,
@@ -197,4 +198,57 @@ test("a file the bundle does not have is a 404 of the inline endpoint, and nothi
     globalThis.fetch = original;
   }
   assert.deepEqual(fetched, []);
+});
+
+test("the bundle as its JSON text keeps a seed past 2^53, which an object of JSON.parse rounds (since 0.81.0)", async () => {
+  // the panel of the largest seed of the draws toy of sbmlsim, whose grid draws what the service
+  // draws by its bits, from the bundle held in memory as its text
+  const bundleFile = drawsBundle();
+  const text = readFileSync(bundleFile, "utf8");
+  const content = JSON.parse(text);
+  const models = {};
+  for (const entry of Object.values(content.models)) {
+    for (const name of ["model.wasm", "model.json"]) {
+      models[`${entry.compiled}/${name}`] = readFileSync(path.join(path.dirname(bundleFile), entry.compiled, name));
+    }
+  }
+  const served = JSON.parse(readFileSync(path.join(path.dirname(bundleFile), "service-answers.json"), "utf8"))[
+    'panels/decay_big/simulate {"grid":{"x0":3}}'
+  ];
+  const endpoint = core.createInlineEndpoint({
+    bundle: text,
+    files: models,
+    ...runtimeBytes(),
+    workers: 1,
+    createWorker: () => new Worker(core.WORKER_SOURCE, { eval: true }),
+  });
+  try {
+    const response = await endpoint("local:draws/api/models/draws/panels/decay_big/simulate", {
+      method: "POST",
+      body: JSON.stringify(served.request),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    const doubles = (values) => Array.from(new BigUint64Array(Float64Array.from(values).buffer));
+    served.curves.x.forEach((row, g) => assert.deepEqual(doubles(body.curves.x[g]), doubles(row), `point ${g}`));
+  } finally {
+    endpoint.close();
+  }
+  // the object of JSON.parse holds the double nearest the seed, 2^64, which is no seed
+  const rounded = core.createInlineEndpoint({
+    bundle: content,
+    files: models,
+    ...runtimeBytes(),
+    workers: 1,
+    createWorker: () => new Worker(core.WORKER_SOURCE, { eval: true }),
+  });
+  try {
+    const response = await rounded("local:draws/api/models/draws/panels/decay_big/simulate", {
+      method: "POST",
+      body: JSON.stringify(served.request),
+    });
+    assert.equal(response.status, 500);
+  } finally {
+    rounded.close();
+  }
 });

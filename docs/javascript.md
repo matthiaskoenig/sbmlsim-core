@@ -1324,6 +1324,19 @@ Each patient is one simulation on the population SBML with its scores; its scala
 
 **Conversions.** A curve with `conversion` (`{factor, offset}`) is its value times the conversion factor plus its offset (`curveValue`).
 
+#### Draws of distrib
+
+A run of a panel which declares a seed carries it as `seed` (since 0.81.0), and the [draws of distrib](simulating.md#draws-of-distrib) of its model come from it. The service runs a panel as a scan of its seed, so the request of the point of the flat index `i` of a run carries `child_seed(seed, i)` (`childSeed` of `calls.mjs`, the seed itself for the point 0), as the service draws it:
+
+| run | the point `i` |
+|---|---|
+| a panel or a map panel | the point `i` of its grid; a state alone is the point 0 |
+| the band of a panel | the draw `d` of the point `g` is `i = g * draws + d`, the draws a run of their own |
+| a population panel | the patient `i` |
+| a live figure | every simulation the point 0: its run carries the seed of its point of the experiment |
+
+The answers have the bits of the service. A run of a model which draws (the `draws` of its `model.json`) without a seed is the 422 of the service, which names the draws and `PanelSimulation(seed=...)`; a seed which is no integer of `[0, 2^64)` is a 500. The bundle is read with `parseJson`, so a seed past 2^53 keeps its digits, and the answers are written with `stringifyJson`.
+
 #### Uncertainty bands
 
 A panel whose run carries an `uncertainty` (the fit sample of its model) runs every grid point once per requested draw. The answer's `uncertainty` holds `draws`, `fit`, `level`, `band` (per curve a `{ low, high }` per point, the percentiles over draws), `curves` (a row per draw, for a run of one point only) and `failed` (draws left out). The draws are the first of a latin hypercube sample, so the band settles as more are requested. More draws than the sample holds is a 422; a sample of more than `MAX_DRAWS` (256) a 500.
@@ -1361,7 +1374,7 @@ DIR/<model id>/models/<model key>/model.json    sbmlsim-core compile
 | `answers` | per variant: `app`; per panel `declaration`, `data`, `run`; per map panel (`maps`) and population panel (`populations`) `declaration`, `run`; per live figure (`figures`) `declaration`, `runs` |
 | `models` | per model key: `sbml` and `compiled` directories, `variant`, `selections`, `settings`, `absolute_tolerances` per state; keys sharing a `compiled` directory share one compiled model |
 
-A `run` holds `variant`, `model`, `model_sha256`, `start`, `end`, `points`, `changes`, `output`, `times`, `x`, `x_factor`, `x_shift`, `steady_state`, `units`, `curves`, `forms`, `preinit`, `knobs` and optionally `uncertainty` (`fit`, `level`, `seed`, `default_draws`, `max_draws`, `parameters`, `draws`). A population `run` adds `known`, `scores`, `draws`, `scalars` and `scan`. The export compiles derived knob targets into the model, so no simulation semantics live in JavaScript.
+A `run` holds `variant`, `model`, `model_sha256`, `start`, `end`, `points`, `changes`, `output`, `times`, `x`, `x_factor`, `x_shift`, `steady_state`, `units`, `curves`, `forms`, `preinit`, `knobs`, optionally `seed` (since 0.81.0, [Draws of distrib](#draws-of-distrib)) and optionally `uncertainty` (`fit`, `level`, `seed`, `default_draws`, `max_draws`, `parameters`, `draws`). A population `run` adds `known`, `scores`, `draws`, `scalars` and `scan`. The export compiles derived knob targets into the model, so no simulation semantics live in JavaScript.
 
 ### A static panel app
 
@@ -1403,7 +1416,7 @@ A `run` holds `variant`, `model`, `model_sha256`, `start`, `end`, `points`, `cha
 
 ### A panel app of one file
 
-`createInlineEndpoint({ bundle, files, engine, mathlib, workers })` of [the inline build](#the-inline-build) answers from a bundle held in memory (the bundle as an object, its compiled models as bytes by path, the runtime as bytes). Its workers start from a `blob:` URL, so the page opens from `file://` ([Python](python.md#a-page-of-one-file)).
+`createInlineEndpoint({ bundle, files, engine, mathlib, workers })` of [the inline build](#the-inline-build) answers from a bundle held in memory (the bundle as its JSON text or an object, its compiled models as bytes by path, the runtime as bytes). The text keeps a seed past 2^53, which `JSON.parse` of a page rounds to a double (since 0.81.0). Its workers start from a `blob:` URL, so the page opens from `file://` ([Python](python.md#a-page-of-one-file)).
 
 ## The inline build
 

@@ -11,8 +11,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 
+import { childSeed } from "../calls.mjs";
 import { createRuntime } from "../loader.mjs";
 import { MAP_NO_DRAWS, ONE_STATE, createPanelEndpoint, gridTimes } from "../panels.mjs";
+import { createPool } from "../pool.mjs";
 import { LOBULE_MODEL, fileFetch, lobuleBundle, nodeWorker, readModel, runtimeBytes, runtimeUrls } from "./helpers.mjs";
 
 const BASE = "local:lobule";
@@ -235,5 +237,34 @@ test("a grid of values of a panel and of a map panel answers what the service an
         assert.deepEqual(bits(body.curves[curve][index]), bits(row), `${route} ${curve} ${index}`);
       });
     }
+  }
+});
+
+test("the point of a grid of a map panel of a seed draws from its child seed (since 0.81.0)", async () => {
+  // the map of the bundle with the seed 7 of its panel, on a pool which records the seed of every
+  // request: the service runs the grid of a map panel as a scan of the seed, as it runs a panel
+  const file = lobuleBundle();
+  const seeded = structuredClone(bundle);
+  seeded.answers[seeded.variant].maps.lobule.run.seed = 7;
+  const other = path.join(path.dirname(file), "bundle-seed.json");
+  writeFileSync(other, JSON.stringify(seeded));
+  const pool = await createPool({ ...runtimeBytes(), workers: 2, createWorker: nodeWorker });
+  const seeds = [];
+  const simulate = pool.simulate.bind(pool);
+  pool.simulate = (key, request, options) => {
+    seeds.push(String(request.seed));
+    return simulate(key, request, options);
+  };
+  const map = createPanelEndpoint({ bundle: pathToFileURL(other), pool, fetch: fileFetch });
+  try {
+    const response = await map(`${BASE}/api/models/lobule/maps/lobule/simulate`, {
+      method: "POST",
+      body: JSON.stringify({ grid: { flow: [0.5, 1, 2] } }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(seeds.sort(), [0, 1, 2].map((g) => childSeed(7, g).toString()).sort());
+  } finally {
+    map.close();
+    pool.close();
   }
 });

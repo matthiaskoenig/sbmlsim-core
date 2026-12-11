@@ -302,6 +302,30 @@ export function populationBundle() {
   return populationBundlePath;
 }
 
+let drawsBundlePath = null;
+
+/**
+ * The bundle of the draws toy of sbmlsim (`fixtures/draws-bundle`, written by
+ * `scripts/panel_fixture.py` of sbmlsim from `tests.serve.draws_toy:PROJECT`: a decay whose rate
+ * an initial assignment draws, `k = normal(mu, 0.1)`, on a panel of the seed 7 with a band, a
+ * panel of the largest seed, a population of the seed 13 and the live figures of a simulation of
+ * the seed 7 and of a scan of the seed 11, with the answers of the service in
+ * `service-answers.json`), copied into a temporary directory with every model compiled by the
+ * command line (`models/<key>/`); gives the path of its `bundle.json`.
+ */
+export function drawsBundle() {
+  if (drawsBundlePath) return drawsBundlePath;
+  const dir = tempDir("sbmlsim-core-draws-bundle-");
+  cpSync(path.join(ROOT, "js", "test", "fixtures", "draws-bundle"), dir, { recursive: true });
+  const bundle = JSON.parse(readFileSync(path.join(dir, "bundle.json"), "utf8"));
+  for (const entry of Object.values(bundle.models)) {
+    const model = path.join(dir, entry.compiled);
+    runCli(["compile", "--browser", path.join(model, "model.xml"), "-o", model]);
+  }
+  drawsBundlePath = path.join(dir, "bundle.json");
+  return drawsBundlePath;
+}
+
 /** The `file:` URLs of `engine.wasm` and `mathlib.wasm` of the command line. */
 export function runtimeUrls() {
   const dir = runtimeDir();

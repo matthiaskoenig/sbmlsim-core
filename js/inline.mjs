@@ -14,6 +14,7 @@
 // the runtime (`sbmlsim_core.runtime_wasm()`), so a page and the models compiled in python are of
 // one release.
 
+import { stringifyJson } from "./calls.mjs";
 import { BUNDLE_CONTRACT, CORE_VERSION, ENGINE, createPanelEndpoint } from "./panels.mjs";
 
 export { BUNDLE_CONTRACT, CORE_VERSION, ENGINE };
@@ -97,7 +98,9 @@ function respond(body, status = 200) {
  * Creates the panel endpoint of a bundle held in memory, see `createPanelEndpoint` of
  * `panels.mjs`. Options:
  *
- * - `bundle`: the content of `bundle.json`, an object;
+ * - `bundle`: the content of `bundle.json`, its JSON text or an object (since 0.81.0 the text,
+ *   which the endpoint parses with `parseJson`, so a seed of a run past 2^53 keeps its digits,
+ *   which `JSON.parse` of a page rounds to a double; an object holds such a seed as a `BigInt`);
  * - `files`: the files of the bundle by their path in it (`models/<key>/model.wasm` as bytes,
  *   `models/<key>/model.json` as bytes or text);
  * - `engine`, `mathlib`: the bytes (or `WebAssembly.Module`s) of the runtime;
@@ -105,9 +108,11 @@ function respond(body, status = 200) {
  * - `createWorker`: creates a worker (`blobWorkers()` without).
  */
 export function createInlineEndpoint({ bundle, files = {}, engine, mathlib, workers, createWorker = blobWorkers() }) {
-  if (bundle === null || typeof bundle !== "object") throw new Error("createInlineEndpoint needs the bundle as an object");
+  if (typeof bundle !== "string" && (bundle === null || typeof bundle !== "object")) {
+    throw new Error("createInlineEndpoint needs the bundle as its JSON text or an object");
+  }
   if (!engine || !mathlib) throw new Error("createInlineEndpoint needs the engine and the math library");
-  const text = JSON.stringify(bundle);
+  const text = typeof bundle === "string" ? bundle : stringifyJson(bundle);
   const base = new URL(BUNDLE_URL);
   const load = async (url) => {
     const target = new URL(String(url), base);
