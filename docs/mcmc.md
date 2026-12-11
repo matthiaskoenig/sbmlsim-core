@@ -125,16 +125,25 @@ The samplers and the likelihood are the same Rust natively and in `compiler.wasm
 
 ## Benchmark
 
-The problem of Boehm et al. 2014 (9 parameters, one experiment of 48 measurements, `apps/petab-dashboard/examples/Boehm_JProteomeRes2014`), sampled from its best fit with 400 iterations of `seed` 11, `cov0` 1e-3 for the Metropolis chains and 20 walkers for the ensemble. Native is `sbmlsim-core petab --fit --sample` on the native engine on 20 threads, the page `problem.sample` of `petab.mjs` in Node 24 on the loader and on a pool of 4 workers, on one machine of 20 cores which other jobs shared (a load of about 25):
+The problem of Boehm et al. 2014 (9 parameters, one experiment of 48 measurements, `apps/petab-dashboard/examples/Boehm_JProteomeRes2014`), sampled from its best fit with 400 iterations of `seed` 11, `cov0` 1e-3 for the Metropolis chains and 20 walkers for the ensemble. Native is `sbmlsim-core petab --fit --sample` on the native engine on 20 threads, the page `problem.sample` of `petab.mjs` in Node 24 on the loader and on a pool of 4 workers, the best of three runs on one machine of 20 cores whose cores other jobs kept busy (a load of about 40):
 
 | method | samples | evaluations | native | page, loader | page, pool of 4 |
 |---|---|---|---|---|---|
-| `adaptive_metropolis` | 400 | 228 | 0.13 s, 3053 samples/s | 0.72 s, 553 samples/s | 0.62 s, 650 samples/s |
-| `parallel_tempering` | 1600 | 860 | 0.46 s, 3493 samples/s | 1.41 s, 1137 samples/s | 1.63 s, 983 samples/s |
-| `adaptive_parallel_tempering` | 1600 | 640 | 0.28 s, 5674 samples/s | 1.04 s, 1539 samples/s | 0.92 s, 1741 samples/s |
-| `ensemble` | 8000 | 6545 | 2.69 s, 2972 samples/s | 9.11 s, 878 samples/s | 2.91 s, 2748 samples/s |
+| `adaptive_metropolis` | 400 | 228 | 0.09 s, 4494 samples/s | 0.28 s, 1437 samples/s | 0.54 s, 746 samples/s |
+| `parallel_tempering` | 1600 | 860 | 0.20 s, 8040 samples/s | 0.96 s, 1671 samples/s | 1.20 s, 1330 samples/s |
+| `adaptive_parallel_tempering` | 1600 | 640 | 0.15 s, 10526 samples/s | 0.65 s, 2464 samples/s | 0.96 s, 1663 samples/s |
+| `ensemble` | 8000 | 6545 | 0.82 s, 9816 samples/s | 6.83 s, 1172 samples/s | 6.03 s, 1327 samples/s |
 
-A proposal outside of the bounds is not simulated, so the evaluations are fewer than the samples. A batch of the Metropolis samplers is a point per chain, one to four simulations here, which a pool cannot spread much; the ten walkers of a half of the ensemble run next to each other, and a pool of four workers samples three times as fast as the loader, as fast as the native engine of this problem. The chains of the page are the ones of `--browser` (which took 7.2 s for the ensemble, one simulation after the other on `engine.wasm` in wasmtime) to the bit, and those of the native engine part from them in the last bits, with the same burn-in and effective sample sizes to six digits.
+A proposal outside of the bounds is not simulated, so the evaluations are fewer than the samples. A page yields to its host after every batch, by `scheduler.yield` where a browser has it and else by a macrotask which no timer clamps (`setImmediate` in Node, a message to a `MessageChannel` of its own elsewhere). It yielded by a timeout of 0 before, which waits at least 1 ms in Node and 4 ms in a browser once timeouts nest, longer than the simulations of a batch of this problem: the page took 0.77 s on the loader for the adaptive Metropolis sampler, 2.28 s for the parallel tempering and 9.01 s for the ensemble. A batch of the Metropolis samplers is a point per chain, one to four simulations here, which a pool cannot spread much, and on a machine whose cores are all busy handing a batch to the workers costs more than it saves; the ten walkers of a half of the ensemble run next to each other. The chains of the page are the ones of `--browser` (which took 7.2 s for the ensemble, one simulation after the other on `engine.wasm` in wasmtime) to the bit, and those of the native engine part from them in the last bits, with the same burn-in and effective sample sizes to six digits.
+
+A single chain and four temperatures of 2000 iterations from the nominal values of the problem (the best fit of the benchmark collection), natively on 1 and 20 threads and in the page on the loader and on a pool of 8 workers, the best of three runs on the same machine, with the times of the page which yielded by a timeout in parentheses:
+
+| sampling | evaluations, native and page | native, 1 thread | native, 20 threads | page, loader | page, pool of 8 |
+|---|---|---|---|---|---|
+| `adaptive_metropolis`, 1 chain | 1260, 1282 | 0.89 s | 0.86 s | 1.94 s (4.91 s) | 3.03 s (6.26 s) |
+| `parallel_tempering`, 4 chains | 4451, 4458 | 2.83 s | 3.41 s | 6.61 s (12.17 s) | 6.15 s (9.82 s) |
+
+The native engine and `engine.wasm` differ in the last bits of their simulations, so the chains of the native engine and of the page part and evaluate a few different points. These are the samplings of the [reasoning above](#in-a-page) why a chain is not run ahead: the single chain asks for one point at a time, which no thread and no worker beyond the first can take, and the tempering for four per iteration, which on this machine, its cores busy, neither 20 threads nor 8 workers ran faster than one after the other.
 
 ## Against pyPESTO
 
