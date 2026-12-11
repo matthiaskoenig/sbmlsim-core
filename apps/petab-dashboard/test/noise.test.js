@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { measurementGroups, noiseGroups, noiseParameters, standardizedResiduals } from "../src/core/noise.js";
+import { measurementGroups, noiseGroups, noiseHint, noiseParameters, standardizedResiduals } from "../src/core/noise.js";
 import { exampleTables } from "./helpers.js";
 
 /** A table of rows, with the columns of its first row. */
@@ -100,6 +100,14 @@ describe("noiseParameters", () => {
     expect(noiseParameters(tables2, entities).has("k")).toBe(false);
   });
 
+  it("are not the parameters which a mapping maps onto the model, but those it only annotates", () => {
+    const tables = errorModelTables({ extension: false });
+    tables.mappings = table([{ petabEntityId: "sigma_s__Cve_a", modelEntityId: "" }]);
+    expect(noiseParameters(tables, entities).has("sigma_s__Cve_a")).toBe(true);
+    tables.mappings = table([{ petabEntityId: "sigma_s__Cve_a", modelEntityId: "k" }]);
+    expect(noiseParameters(tables, entities).has("sigma_s__Cve_a")).toBe(false);
+  });
+
   it("are the parameters of a role of the extension, whatever their use", () => {
     const tables = errorModelTables();
     tables.observables.rows[2].observableFormula = "sigma_s__Cve_b * Cve_b";
@@ -166,6 +174,17 @@ describe("standardizedResiduals", () => {
     expect(r[2]).toBe(0);
   });
 
+  it("are of the standard deviation sqrt(2) sigma of a laplace and a log-laplace noise, whose sigma is the scale", () => {
+    const r = standardizedResiduals({
+      measurements: [row("lin", 3, { noiseDistribution: "laplace" }), row("lap", Math.E ** 2)],
+      simulated: [1, 1],
+      sigma: [Math.SQRT2, 1],
+      observables,
+    });
+    expect(r[0]).toBeCloseTo(1, 12);
+    expect(r[1]).toBeCloseTo(Math.SQRT2, 12);
+  });
+
   it("take the distribution of a measurement before the one of its observable", () => {
     const r = standardizedResiduals({ measurements: [row("lin", 100, { noiseDistribution: "log-normal" })], simulated: [10], sigma: [Math.LN10], observables });
     expect(r[0]).toBeCloseTo(1, 12);
@@ -184,6 +203,16 @@ describe("standardizedResiduals", () => {
   it("refuse arrays of another length than the measurements", () => {
     expect(() => standardizedResiduals({ measurements: [row("lin", 1)], simulated: [1, 2], sigma: [1], observables })).toThrow(/1 measurements and 2 simulated/);
     expect(() => standardizedResiduals({ measurements: [row("lin", 1)], simulated: [1], sigma: [], observables })).toThrow(/1 measurements and 0 sigmas/);
+  });
+});
+
+describe("noiseHint", () => {
+  it("says what a noise parameter is, as far as it is known", () => {
+    expect(noiseHint({ role: "s", kind: "log", group: "Cve_a", observables: ["a_iv", "a_po"] })).toBe(
+      "A parameter of the noise of 2 observables: the SD of the logarithm of a log error model, error group Cve_a",
+    );
+    expect(noiseHint({ role: null, kind: null, group: null, observables: ["pSTAT5A_rel"] })).toBe("A parameter of the noise of one observable");
+    expect(noiseHint({ role: "a", kind: null, group: "g", observables: [] })).toBe("A parameter of an error model: the additive SD, error group g");
   });
 });
 

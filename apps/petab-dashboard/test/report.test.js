@@ -52,6 +52,9 @@ const evaluation = {
 /** The midazolam problem with an error model: its summary, an evaluation and its noise parameters. */
 const errorModel = (() => {
   const problem = exampleTables("midazolam_error_model");
+  // the groups of the noise parameters, as the extension of sbmlsim of its YAML gives them
+  const group = (name) => ({ group: name, role: "s" });
+  problem.yaml.extensions = { sbmlsim: { parameters: { sigma_s__Cveplasma_mid: group("Cveplasma_mid"), sigma_s__Cveplasma_mid1oh: group("Cveplasma_mid1oh") } } };
   const measured = problem.measurements.rows;
   return {
     summary: {
@@ -149,7 +152,7 @@ describe("reportInputs", () => {
     const measured = grouped.tables.measurements.rows;
     expect(input.title).toBe("Residuals by error group");
     expect(input.measurements).toHaveLength(measured.length);
-    expect(new Set(input.measurements.map(({ observableId }) => observableId))).toEqual(new Set(["sigma_s__Cveplasma_mid", "sigma_s__Cveplasma_mid1oh"]));
+    expect(new Set(input.measurements.map(({ observableId }) => observableId))).toEqual(new Set(["Cveplasma_mid", "Cveplasma_mid1oh"]));
     // the noise of the observable goes with the measurement, whose observable is its group now
     expect(input.measurements.every(({ noiseDistribution }) => noiseDistribution === "log-normal")).toBe(true);
     expect(input.measurements[0]).toMatchObject({ experimentId: measured[0].experimentId, time: measured[0].time, measurement: measured[0].measurement });
@@ -245,7 +248,7 @@ describe.skipIf(runtime === null)("reportFigures through plot.wasm", () => {
     expect(figure).toMatchObject({ title: "Residuals by error group", group: "quality" });
     const [panel] = figure.spec.plots;
     expect(panel.x.label).toBe("Error group");
-    expect(panel.x.categories).toEqual(["sigma_s__Cveplasma_mid", "sigma_s__Cveplasma_mid1oh"]);
+    expect(panel.x.categories).toEqual(["Cveplasma_mid", "Cveplasma_mid1oh"]);
     expect(panel.y.label).toBe("Weighted residual (ln y - ln f(x)) / σ");
     const points = panel.elements.filter(({ id }) => id.startsWith("points_")).flatMap(({ y }) => y);
     expect(points).toHaveLength(at.simulated.length);

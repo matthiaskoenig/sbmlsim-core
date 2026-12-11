@@ -4,6 +4,7 @@
 import { computed, inject, ref } from "vue";
 
 import { KIND_NAMES, resolve, TABLES } from "../core/links.js";
+import { noiseHint } from "../core/noise.js";
 import DataTable from "./DataTable.vue";
 import Icon from "./Icon.vue";
 
@@ -56,16 +57,17 @@ function move(by) {
 }
 
 /** The badge of a noise parameter where its id is defined, in the parameter table. */
-function mark(table) {
+const markNoise = computed(() => {
   const noise = state.problem.noise;
-  if (table !== "parameters" || !noise || noise.size === 0) return null;
+  if (!noise || noise.size === 0) return null;
   return (column, value) => {
     const info = column === "parameterId" ? noise.get(value) : null;
-    if (!info) return null;
-    const title = ["A parameter of the noise", info.kind && `${info.kind} error model`, info.group && `error group ${info.group}`].filter(Boolean).join(", ");
-    return { label: "noise", title };
+    return info ? { label: "noise", title: noiseHint(info) } : null;
   };
-}
+});
+
+/** The badges of the cells of a table: the noise parameters of the parameter table. */
+const mark = (table) => (table === "parameters" ? markNoise.value : null);
 
 const activeTable = computed(() => (place.value.kind === "table" ? place.value.table : null));
 </script>

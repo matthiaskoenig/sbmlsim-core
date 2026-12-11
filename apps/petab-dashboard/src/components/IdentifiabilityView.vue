@@ -561,10 +561,26 @@ const levelLabel = (level) => LEVELS.find(({ value }) => value === level)?.label
   font-size: 0.84rem;
 }
 
-.choices .check span {
+/* a long id ends in an ellipsis, its badge stays */
+.choices .check :deep(.parameter-id) {
+  min-width: 0;
+}
+
+.choices .check :deep(.name) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.choices .check :deep(.name .mono) {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.choices .check :deep(.noise) {
+  flex: none;
 }
 
 .progress-body {

@@ -122,7 +122,7 @@ watch(() => props.highlight, reveal, { immediate: true, flush: "post" });
                 @click.prevent="emit('follow', piece.target)">{{ piece.text }}</a>
               <template v-else>{{ piece.text }}</template>
             </template>
-            <span v-for="badge in marks(column, data.rows[k][column])" :key="badge.label" class="badge cell-mark" :title="badge.title">{{ badge.label }}</span>
+            <span v-for="badge in marks(column, data.rows[k][column])" :key="badge.label" class="badge accent small cell-mark" :title="badge.title">{{ badge.label }}</span>
           </td>
         </tr>
       </tbody>
@@ -146,12 +146,6 @@ watch(() => props.highlight, reveal, { immediate: true, flush: "post" });
 
 .cell-mark {
   margin-left: 0.4rem;
-  font-family: var(--font);
-  padding: 0 0.4rem;
-  font-size: 0.7rem;
-  line-height: 1.35;
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 
 .data-table.compact {

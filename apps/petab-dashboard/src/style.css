@@ -339,6 +339,14 @@ h2.section {
   color: var(--accent);
 }
 
+/* a badge beside an id in a line of text, e.g. a noise parameter */
+.badge.small {
+  padding: 0 0.4rem;
+  font-family: var(--font);
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+
 /* form fields */
 .field {
   display: grid;

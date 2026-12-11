@@ -73,7 +73,13 @@ const errorGroups = computed(() => {
   // the values at the best fit, a noise parameter which is not estimated at its nominal value
   const values = new Map(state.problem.summary.tables.parameters.rows.map(({ parameterId, nominalValue }) => [parameterId, Number(nominalValue)]));
   summary.value.parameters.forEach(({ id }, k) => values.set(id, result.value.best.x[k]));
-  const groups = noiseGroups({ tables: summary.value.tables, noise, evaluation, values });
+  let groups;
+  try {
+    groups = noiseGroups({ tables: summary.value.tables, noise, evaluation, values });
+  } catch {
+    // an evaluation which does not match the measurements has no residuals to show
+    return null;
+  }
   if (groups.length === 0) return null;
   const value = columnFormat(groups.flatMap(({ parameters }) => parameters.map(({ value }) => value)), 4);
   return { groups, value };
@@ -242,7 +248,7 @@ function download() {
     <section v-if="errorGroups" class="card">
       <div class="card-head">
         <h2>Noise</h2>
-        <span class="card-note">standardized residuals r = (y - f) / σ by error group, of ln y for a log noise</span>
+        <span class="card-note">standardized residuals r = (y - f) / sd by error group, of ln y for a log noise</span>
       </div>
       <div class="scroll">
         <table class="grid">
@@ -258,7 +264,7 @@ function download() {
           <tbody>
             <tr v-for="group in errorGroups.groups" :key="group.group">
               <td class="mono id">{{ group.group }}</td>
-              <td>{{ group.kind ?? group.distribution }}</td>
+              <td class="nowrap">{{ group.kind ? `${group.kind} (${group.distribution})` : group.distribution }}</td>
               <td>
                 <span v-for="parameter in group.parameters" :key="parameter.id" class="noise-value"
                   :title="parameter.role ? ROLES[parameter.role] : undefined">
@@ -267,8 +273,8 @@ function download() {
               </td>
               <td class="num">{{ group.observables }}</td>
               <td class="num">{{ group.n }}</td>
-              <td class="num mono">{{ formatNumber(group.mean, 3) }}</td>
-              <td class="num mono">{{ formatNumber(group.rms, 3) }}</td>
+              <td class="num mono">{{ group.n > 0 ? formatNumber(group.mean, 3) : "–" }}</td>
+              <td class="num mono">{{ group.n > 0 ? formatNumber(group.rms, 3) : "–" }}</td>
             </tr>
           </tbody>
         </table>
@@ -343,6 +349,10 @@ function download() {
 
 .faint {
   color: var(--faint);
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .noise-value {

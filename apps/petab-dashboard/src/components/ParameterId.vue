@@ -4,7 +4,7 @@
 // the extension of sbmlsim gives them.
 import { computed, inject } from "vue";
 
-import { ROLES } from "../core/noise.js";
+import { noiseHint } from "../core/noise.js";
 
 const props = defineProps({
   id: { type: String, required: true },
@@ -25,23 +25,14 @@ const details = computed(() => {
   return [info.kind, info.group].filter(Boolean).join(" · ") || null;
 });
 
-const hint = computed(() => {
-  const info = noise.value;
-  if (!info) return undefined;
-  const n = info.observables.length;
-  let text = `A parameter of the noise of ${n === 1 ? "one observable" : `${n} observables`}`;
-  if (info.role) text += `: the ${ROLES[info.role] ?? info.role}`;
-  if (info.kind) text += ` of a ${info.kind} error model`;
-  if (info.group) text += `, error group ${info.group}`;
-  return text;
-});
+const hint = computed(() => (noise.value ? noiseHint(noise.value) : undefined));
 </script>
 
 <template>
   <span class="parameter-id">
     <span class="name">
       <span class="mono"><template v-for="(part, k) in parts" :key="k"><wbr v-if="k > 0" />{{ part }}</template></span>
-      <span v-if="noise" class="badge noise" :title="hint">noise</span>
+      <span v-if="noise" class="badge accent small noise" :title="hint">noise</span>
     </span>
     <span v-if="detail && details" class="noise-detail">{{ details }}</span>
   </span>
@@ -56,15 +47,9 @@ const hint = computed(() => {
   overflow-wrap: break-word;
 }
 
-.badge.noise {
+.noise {
   margin-left: 0.35rem;
-  padding: 0 0.4rem;
-  font-family: var(--font);
-  font-size: 0.7rem;
-  line-height: 1.35;
   vertical-align: 0.05em;
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 
 .noise-detail {

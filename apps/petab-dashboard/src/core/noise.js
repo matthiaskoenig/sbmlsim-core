@@ -6,9 +6,11 @@
 // model of its parameters (`sbmlsim.fit.error_model`): the group and the role of every noise
 // parameter (`parameters`) and the error model of every fit mapping (`observables`), whose
 // parameter it is whatever its use. The standardized residual of a measurement is
-// `(y - f) / sigma` with the sigma of the evaluation, the estimated noise parameters at the
-// point included, of the natural logarithms for a log-normal or log-laplace noise, as PEtab and
-// the plots of `sbmlsim-fitplots` take it.
+// `(y - f) / sd` with the standard deviation of its noise at the point, from the sigma of the
+// evaluation, the estimated noise parameters included: of the natural logarithms for a
+// log-normal or log-laplace noise, as PEtab and the plots of `sbmlsim-fitplots` take it, and
+// with the sd `sqrt(2) sigma` of a laplace noise, whose sigma is the scale, so the residuals
+// of a noise which fits the data have the variance 1.
 
 /** The roles of the parameters of an error model of sbmlsim, by their letter. */
 export const ROLES = {
@@ -66,8 +68,10 @@ export function noiseParameters(tables, entities = new Map()) {
   for (const row of tables.conditions?.rows ?? []) {
     for (const id of [...identifiers(row.targetId), ...identifiers(row.targetValue)]) other.add(id);
   }
+  // a mapping which maps an id onto the model makes it one of the model; a row without a
+  // `modelEntityId` only annotates its id
   for (const row of tables.mappings?.rows ?? []) {
-    for (const id of [...identifiers(row.petabEntityId), ...identifiers(row.modelEntityId)]) other.add(id);
+    if (String(row.modelEntityId ?? "").trim()) for (const id of identifiers(row.petabEntityId)) other.add(id);
   }
 
   const extension = extensionOf(tables);
@@ -94,6 +98,22 @@ export function noiseParameters(tables, entities = new Map()) {
     });
   }
   return parameters;
+}
+
+/**
+ * What a noise parameter is, in words: of how many observables, its role, the kind of its error
+ * model and its group, as far as they are known.
+ *
+ * @param {{role: string|null, kind: string|null, group: string|null, observables: string[]}} info
+ *   a noise parameter of `noiseParameters`
+ */
+export function noiseHint({ role, kind, group, observables }) {
+  const n = observables.length;
+  let text = n === 0 ? "A parameter of an error model" : `A parameter of the noise of ${n === 1 ? "one observable" : `${n} observables`}`;
+  if (role) text += `: the ${ROLES[role] ?? role}`;
+  if (kind) text += ` of a ${kind} error model`;
+  if (group) text += `, error group ${group}`;
+  return text;
 }
 
 /** The label of a group of noise parameters: their groups, or their ids without. */
@@ -139,12 +159,17 @@ export function noiseDistributions(measurements, observables) {
 /** Whether a noise is of the logarithm of the value. */
 const logarithmic = (distribution) => distribution === "log-normal" || distribution === "log-laplace";
 
+/** The standard deviation of a noise of the scale `sigma`: `sqrt(2) sigma` of a laplace noise. */
+const deviation = (distribution, sigma) => (distribution === "laplace" || distribution === "log-laplace" ? Math.SQRT2 * sigma : sigma);
+
 /**
- * The standardized residuals of a point: `(y - f) / sigma` of every measurement, with `f` the
- * simulated value and `sigma` the standard deviation of its noise at the point
- * (`evaluate(x).sigma`, the estimated noise parameters included); `(ln y - ln f) / sigma` for a
- * log-normal or log-laplace noise, whose sigma is the one of the logarithm. NaN where the
- * simulation failed, the sigma is not positive or a logarithm is not defined.
+ * The standardized residuals of a point: `(y - f) / sd` of every measurement, with `f` the
+ * simulated value and `sd` the standard deviation of its noise at the point, of the sigma of
+ * `evaluate(x).sigma` (the estimated noise parameters included): the sigma itself of a normal
+ * noise, `sqrt(2) sigma` of a laplace noise, whose sigma is its scale; `(ln y - ln f) / sd` for a
+ * log-normal or log-laplace noise, whose sigma is the one of the logarithm. A noise which fits
+ * the data gives residuals of the variance 1. NaN where the simulation failed, the sigma is not
+ * positive or a logarithm is not defined.
  *
  * @param {object} options
  * @param {object[]} options.measurements the rows of the measurement table
@@ -163,9 +188,10 @@ export function standardizedResiduals({ measurements, simulated, sigma, observab
     const f = simulated[k];
     const s = sigma[k];
     if (!(s > 0) || !Number.isFinite(s) || !Number.isFinite(f) || !Number.isFinite(y)) return Number.NaN;
-    if (!logarithmic(distributions[k])) return (y - f) / s;
+    const sd = deviation(distributions[k], s);
+    if (!logarithmic(distributions[k])) return (y - f) / sd;
     if (!(y > 0) || !(f > 0)) return Number.NaN;
-    return (Math.log(y) - Math.log(f)) / s;
+    return (Math.log(y) - Math.log(f)) / sd;
   });
 }
 
