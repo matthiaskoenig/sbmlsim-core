@@ -2,15 +2,23 @@
 
 The statistics are checked against numpy (`np.quantile`, numpy's weighted `inverted_cdf`,
 `np.average`) of the predictions of the members, and the bands of the observation against
-the distribution function of the mixture of the noise models of scipy.
+the distribution function of the mixture of the normal noise models, from `math.erf`.
 """
 
+import math
 from pathlib import Path
 
 import numpy as np
 import pytest
 from sbmlsim_core import fitplots, petab
-from scipy import stats
+
+_ERF = np.vectorize(math.erf)
+
+
+def normal_cdf(z: float, mean: np.ndarray, sigma: float) -> np.ndarray:
+    """The distribution function of normal distributions at `z`."""
+    return 0.5 * (1.0 + _ERF((z - mean) / (sigma * math.sqrt(2.0))))
+
 
 ROOT = Path(__file__).resolve().parents[2]
 DEMO = ROOT / "docs" / "demo" / "conversion"
@@ -121,9 +129,7 @@ def test_the_observation_is_the_mixture_of_the_noise_models(
         for t in range(len(curve["time"])):
 
             def cdf(z: float, t: int = t, y: np.ndarray = y) -> float:
-                return float(
-                    np.average(stats.norm.cdf(z, y[:, t], sigma), weights=weights)
-                )
+                return float(np.average(normal_cdf(z, y[:, t], sigma), weights=weights))
 
             for q, z in [
                 (0.5, o["median"][t]),
