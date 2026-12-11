@@ -10,7 +10,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use common::{
     ALGEBRAIC_CASES, Case, EVENT_CASES, Random, cases, cell_model, cell_parameter_sets, uptake,
@@ -513,14 +513,19 @@ fn cache_reuses_library() {
     let first = Library::build_with(&source.code, &options).unwrap();
     let path = first.path().to_path_buf();
     assert!(path.starts_with(cache.path()), "{}", path.display());
-    let modified = fs::metadata(&path).unwrap().modified().unwrap();
     // unloaded, so the second build finds the library in the cache directory
     drop(first);
+    // the library is dated a day after the epoch, which a compilation of it again would
+    // replace with the time it wrote the file at, however fast or slow it is
+    let modified = std::time::UNIX_EPOCH + Duration::from_secs(86_400);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
 
-    let begin = Instant::now();
     let second = Library::build_with(&source.code, &options).unwrap();
-    let elapsed = begin.elapsed();
-    assert!(elapsed < Duration::from_millis(50), "{elapsed:?}");
     assert_eq!(second.path(), path);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     let libraries = fs::read_dir(cache.path())

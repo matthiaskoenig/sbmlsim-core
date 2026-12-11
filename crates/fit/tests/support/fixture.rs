@@ -7,7 +7,10 @@
 
 #![allow(dead_code)]
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashSet;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::thread::ThreadId;
+use std::time::Duration;
 
 use sbmlsim_abi::{ModelDescription, SimulationRequest};
 use sbmlsim_fit::{Curve, Definition, Parameter, Problem, Scale};
@@ -151,43 +154,103 @@ pub fn one_point(scale: Scale) -> Definition {
     definition
 }
 
-/// The runs of a piece of work [`next_to_each_other`] measures at most before it fails.
-const ATTEMPTS: usize = 6;
+/// How long a party of a [`Meeting`] waits for the others before the meeting fails. Only
+/// chains which do not run next to each other wait this long, so it is no measure of how fast
+/// the machine is, only of how long such a failure takes to show.
+const PATIENCE: Duration = Duration::from_secs(120);
 
-/// The pause after the failed run `k` (from 1) of [`next_to_each_other`] is `k` times this.
-const PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
-
-/// Asserts that a run of the chains of a piece of work took less than the chains themselves,
-/// which is what it takes when they run one after the other.
+/// The chains of a piece of work meeting each other while they run, which proves that they
+/// run next to each other on the threads of a pool, whatever else the machine runs.
 ///
-/// A chain is work whose steps wait for each other, a side of a profile or a run of a start,
-/// and the seconds of the chains are the ones their own steps report. A run of them next to
-/// each other takes the longest chain of them and a run of them one after the other all of
-/// them, so the assertion is that at least half of what the shorter ones add is gone. A pool
-/// of fewer threads than chains stretches the seconds of every chain which shares a thread as
-/// much as it stretches the whole run, but a machine busy with other work (the other tests of
-/// the binary) can hold a thread of the pool back for a whole run: `measure` runs the work and
-/// answers the seconds it took and the ones of its chains, and the assertion holds for one of
-/// [`ATTEMPTS`] runs of it. A run of a few milliseconds is over before the other tests are,
-/// so a failed run pauses longer every time (a [`PAUSE`] more), for the later runs to find
-/// the machine quieter.
-pub fn next_to_each_other(what: &str, mut measure: impl FnMut() -> (f64, Vec<f64>)) {
-    let mut failed = Vec::new();
-    for _ in 0..ATTEMPTS {
-        let (took, chains) = measure();
-        let all: f64 = chains.iter().sum();
-        let longest = chains.iter().copied().fold(0.0, f64::max);
-        if took < all - 0.5 * (all - longest) {
-            return;
-        }
-        failed.push(format!(
-            "took {took:.4} s, its {} chains {all:.4} s of the threads and the longest of them \
-             {longest:.4} s",
-            chains.len()
-        ));
-        if failed.len() < ATTEMPTS {
-            std::thread::sleep(PAUSE * u32::try_from(failed.len()).unwrap_or(u32::MAX));
+/// A chain is work whose steps wait for each other, a run of a start or a side of a profile.
+/// Every chain arrives once from the thread it runs on, at its first evaluation, before any
+/// work of it fans out over the pool (in the function of the host which derives the values of
+/// its condition), and waits there until all of them have arrived. Chains which run next to
+/// each other all arrive, however long a busy machine holds a thread of them back, since a
+/// thread which waits holds no work of the others. Chains which run one after the other
+/// never meet: the first one waits for the others, which do not begin before it ends, until
+/// its [`PATIENCE`] is over.
+pub struct Meeting {
+    parties: usize,
+    gathering: Mutex<Gathering>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Gathering {
+    /// Whether the meeting is open, before which nobody arrives: a problem asks the host
+    /// while it is made, on the thread of the test.
+    open: bool,
+    /// The thread and the name of every party which arrived, in the order they did.
+    arrived: Vec<(ThreadId, String)>,
+    /// Whether every party arrived, after which nobody waits any more.
+    met: bool,
+    /// Whether a party gave up waiting, after which nobody waits any more either.
+    missed: bool,
+}
+
+impl Meeting {
+    /// A meeting of `parties` chains.
+    pub fn new(parties: usize) -> Meeting {
+        Meeting {
+            parties,
+            gathering: Mutex::default(),
+            changed: Condvar::new(),
         }
     }
-    panic!("{what}, in every run: {}", failed.join("; "));
+
+    /// Opens the meeting, which every arrival before passes through.
+    pub fn open(&self) {
+        self.gathering.lock().unwrap().open = true;
+    }
+
+    /// Arrives at the meeting as the party `who` on the thread of the caller, and waits until
+    /// every other party has arrived too. A meeting which is not open yet, took place or
+    /// failed lets everyone through, so a chain arrives at its first evaluation and passes the
+    /// later ones.
+    pub fn arrive(&self, who: String) {
+        let mut gathering = self.gathering.lock().unwrap();
+        if !gathering.open || gathering.met || gathering.missed {
+            return;
+        }
+        gathering.arrived.push((std::thread::current().id(), who));
+        if gathering.arrived.len() == self.parties {
+            gathering.met = true;
+            self.changed.notify_all();
+            return;
+        }
+        let (mut gathering, waited) = self
+            .changed
+            .wait_timeout_while(gathering, PATIENCE, |gathering| {
+                !gathering.met && !gathering.missed
+            })
+            .unwrap();
+        if waited.timed_out() {
+            gathering.missed = true;
+            self.changed.notify_all();
+        }
+    }
+
+    /// The parties of the meeting, sorted, once they met on threads of their own; panics
+    /// with `what` if they did not.
+    pub fn met(&self, what: &str) -> Vec<String> {
+        let gathering = self.gathering.lock().unwrap();
+        let threads: HashSet<ThreadId> = gathering.arrived.iter().map(|(at, _)| *at).collect();
+        let mut parties: Vec<String> = gathering
+            .arrived
+            .iter()
+            .map(|(_, who)| who.clone())
+            .collect();
+        assert!(
+            gathering.met && threads.len() == self.parties,
+            "{what} did not run next to each other: {} of {} chains met, on {} threads, in \
+             {} s: {parties:?}",
+            parties.len(),
+            self.parties,
+            threads.len(),
+            PATIENCE.as_secs()
+        );
+        parties.sort();
+        parties
+    }
 }

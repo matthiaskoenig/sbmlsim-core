@@ -2,10 +2,12 @@
 
 use std::sync::Arc;
 
+use sbmlsim_abi::{HostDerive, HostDerived};
 use sbmlsim_compiler::{CompileOptions, compile};
 use sbmlsim_fit::{
-    FAILED_RESIDUAL, FIT_CONTRACT, FitAnswer, FitRequest, JacobianChoice, LIKELIHOOD_OFFSET, LN_2,
-    LN_2PI_HALF, NoiseKind, PriorKind, Problem, Stop, fit, fit_reporting, problem_of,
+    DEFAULT_MODEL, Derive, FAILED_RESIDUAL, FIT_CONTRACT, FitAnswer, FitRequest, JacobianChoice,
+    LIKELIHOOD_OFFSET, LN_2, LN_2PI_HALF, NoiseKind, PriorKind, Problem, Stop, fit, fit_reporting,
+    fit_reporting_problem, problem_of, problem_of_models_hosted,
 };
 use sbmlsim_host::LoadedModel;
 use serde_json::{Value, json};
@@ -13,7 +15,7 @@ use serde_json::{Value, json};
 #[path = "support/fixture.rs"]
 mod fixture;
 
-use fixture::{K, data, model, next_to_each_other, request, runtime};
+use fixture::{K, Meeting, data, model, request, runtime};
 
 /// The request of the fit of `k` of the decay model, as a host writes it.
 fn json(start: f64) -> Value {
@@ -166,24 +168,39 @@ fn a_fit_of_many_starts_keeps_the_best_of_them() {
 
 #[test]
 fn the_starts_of_a_fit_run_on_the_threads_of_its_batch() {
-    // four runs of the same start on four threads, which is the same work four times: the
-    // seconds of the answer are the ones of the longest run and not the sum of the four
+    // four runs of the same start on four threads, which meet at their first evaluation: the
+    // host derives the initial value of `y` (the 1 of the model, so the fit is the one of the
+    // data), and the function which does arrives at the meeting of the four runs before it
+    // answers, which only runs next to each other reach
     let mut request = json(3.0);
     request["starts"] = json!([[3.0], [3.0], [3.0], [3.0]]);
     request["threads"] = json!(4);
-
-    let mut answer = None;
-    next_to_each_other("the fit of the four starts", || {
-        let ran = run(request.clone()).unwrap();
-        assert_eq!(ran.runs.len(), 4);
-        let measured = (
-            ran.seconds,
-            ran.runs.iter().map(|run| run.seconds).collect(),
-        );
-        answer = Some(ran);
-        measured
+    request["conditions"][0]["derive"] = json!(["y"]);
+    let request: FitRequest = serde_json::from_value(request).unwrap();
+    let meeting = Arc::new(Meeting::new(4));
+    let arriving = Arc::clone(&meeting);
+    let derive: Arc<Derive> = Arc::new(move |question: &HostDerive| {
+        arriving.arrive(format!("{:?}", std::thread::current().id()));
+        Ok(HostDerived {
+            values: vec![vec![1.0]; question.points.len()],
+            errors: Vec::new(),
+        })
     });
-    let answer = answer.unwrap();
+
+    let problem = problem_of_models_hosted(
+        &request,
+        vec![(DEFAULT_MODEL.to_string(), model())],
+        None,
+        None,
+        Some(derive),
+    )
+    .unwrap();
+    meeting.open();
+
+    let answer = fit_reporting_problem(&problem, &request, &Stop::new(), None).unwrap();
+
+    meeting.met("the four starts of the fit");
+    assert_eq!(answer.runs.len(), 4);
     // and every one of them is the same fit, which no thread of the others disturbed
     let costs: Vec<f64> = answer.runs.iter().map(|run| run.cost).collect();
     assert!(
@@ -191,6 +208,11 @@ fn the_starts_of_a_fit_run_on_the_threads_of_its_batch() {
             .iter()
             .all(|cost| cost.to_bits() == costs[0].to_bits()),
         "{costs:?}"
+    );
+    assert!(
+        (answer.parameters[0].value - K).abs() < 1e-6,
+        "{} is not {K}",
+        answer.parameters[0].value
     );
 }
 
