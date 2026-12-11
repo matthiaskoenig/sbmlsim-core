@@ -594,7 +594,8 @@ def test_a_hierarchical_fit_takes_either_model_of_its_trust_region() -> None:
     assert gauss_newton["x"] == pytest.approx(bfgs["x"], rel=1e-3)
     with pytest.raises(ValueError, match="hessian"):
         problem.fit({"hessian": "newton"}, threads=2, hierarchical=True)
-    with pytest.raises(ValueError, match="hessian"):
+    # an optimizer of the cost alone has no model of the trust region
+    with pytest.raises(SbmlsimCoreError, match=r"hessian.*lbfgsb would ignore"):
         problem.fit({"algorithm": "lbfgsb", "hessian": "bfgs"}, threads=2)
 
 

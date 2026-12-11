@@ -5291,7 +5291,7 @@ var sbmlsimCore = (() => {
   var FIT_METHODS = Object.freeze({
     trust_region: Object.freeze({
       kind: "least_squares",
-      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "loss", "f_scale", "x_scale", "diff_step", "automatic_diff_step"]),
+      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "loss", "f_scale", "x_scale", "diff_step", "automatic_diff_step", "hessian"]),
       options: Object.freeze([]),
       uses_start: true,
       finite_bounds: false
@@ -5305,7 +5305,7 @@ var sbmlsimCore = (() => {
     }),
     differential_evolution: Object.freeze({
       kind: "global",
-      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "x_scale", "diff_step", "automatic_diff_step"]),
+      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "x_scale", "diff_step", "automatic_diff_step", "hessian"]),
       options: Object.freeze(["seed", "population", "f", "dither", "cr", "tol", "atol", "polish"]),
       uses_start: false,
       finite_bounds: true
@@ -5640,6 +5640,9 @@ var sbmlsimCore = (() => {
      *   whose simulations run next to each other on the workers; an optimizer refuses a setting
      *   it would ignore
      * @param {number} [options.maxIterations] the iterations of a fit (100)
+     * @param {"gaussNewton"|"bfgs"} [options.hessian] the Hessian of the model of the trust
+     *   region, the `hessian` of `fit/1`: the Gauss-Newton matrix, the default of
+     *   a fit of every parameter, or a BFGS approximation, the default of a hierarchical fit
      * @param {number} [options.maxEvaluations] the evaluations of the cost a fit may take, the
      *   `max_evaluations` of `fit/1` (`max_nfev` of the trust region)
      * @param {number} [options.gradientTolerance] the tolerance of the scaled gradient (`gtol`)
@@ -6700,12 +6703,19 @@ var sbmlsimCore = (() => {
     gradientTolerance,
     stepTolerance,
     costTolerance,
+    hessian,
     ...rest
   }) {
     const unknown = Object.keys(rest);
     if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
     const settings = {};
     if (algorithm !== void 0) settings.algorithm = fitAlgorithm(algorithm);
+    if (hessian !== void 0) {
+      if (hessian !== "gaussNewton" && hessian !== "bfgs") {
+        throw new TypeError(`hessian is "gaussNewton" or "bfgs", not ${JSON.stringify(hessian)}`);
+      }
+      settings.hessian = snakeCase(hessian);
+    }
     if (maxIterations !== void 0) settings.max_iterations = maxIterations;
     if (maxEvaluations !== void 0) settings.max_evaluations = maxEvaluations;
     if (gradientTolerance !== void 0) settings.gradient_tolerance = gradientTolerance;
