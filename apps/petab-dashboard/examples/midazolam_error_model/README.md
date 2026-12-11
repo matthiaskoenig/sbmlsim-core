@@ -38,7 +38,9 @@ STUDIES = ["Mandema1992", "Smith1981"]
 ESTIMATED = ["LI__MIDOH_k", "GU__MIDOH_k", "Kp_mid", "LI__MID1OH2GLU_k", "Kp_mid1oh"]
 FIT = "PK_20261020_020014__f2901"
 adopted = json.loads(
-    Path(f"pkdb_models/models/midazolam/models/output/fits/{FIT}/parameters.json").read_text()
+    Path(
+        f"pkdb_models/models/midazolam/models/output/fits/{FIT}/parameters.json"
+    ).read_text()
 )["sets"][0]["values"]
 
 definition = FIT_DEFINITIONS["PK"]
@@ -49,15 +51,24 @@ for parameter in definition.parameters:
         parameter = copy.copy(parameter)
         parameter.start_value = adopted[parameter.pid]
         parameters.append(parameter)
-settings = replace(definition.settings, objective=ObjectiveType.LIKELIHOOD, error_model=ErrorModel(kind="log"))
+settings = replace(
+    definition.settings,
+    objective=ObjectiveType.LIKELIHOOD,
+    error_model=ErrorModel(kind="log"),
+)
 definition = replace(definition, parameters=parameters, settings=settings)
 problem = definition.problem(
     opid="PK",
-    mapping_collections=[c for s in STUDIES for c in collections[s] if c.kind.value == "training"],
+    mapping_collections=[
+        c for s in STUDIES for c in collections[s] if c.kind.value == "training"
+    ],
     fixed_values={pid: value for pid, value in adopted.items() if pid not in ESTIMATED},
 )
 to_petab_problems(
-    problem, Path("petab"), settings=settings, required_extension=False,
+    problem,
+    Path("petab"),
+    settings=settings,
+    required_extension=False,
     origin=f"the adopted fit `{FIT}` of the model parameters, the start values of the noise parameters",
 )
 ```
