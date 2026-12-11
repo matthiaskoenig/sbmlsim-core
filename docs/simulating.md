@@ -240,6 +240,7 @@ One prepared simulation (`Instance.simulate_prepared`, `simulatePrepared`) and e
 The result carries `sensitivities: {parameters, values}`: the ids in requested order and `n_rows * columns.length * parameters.length` numbers; column `c` of row `r` in parameter `j` is `values[(r * columns.length + c) * parameters.length + j]`, 0 for the time column. [Python](python.md#compile-and-simulate) returns `out.sensitivities` of shape `(rows, columns, parameters)`.
 
 - They are integrated next to the states (CVODES staggered); the states equal those of a run without sensitivities. Accuracy is about 1e-8 relative.
+- The error control of a step is the one of the states. The corrector of a sensitivity converges in the tolerances of the states, with the absolute tolerance of a component raised to a thousand roundings of the largest component of that sensitivity (`2.2e-13` of it). Below that, a component near zero of a sensitivity of `1e6` stalls at the rounding of the largest one and the run stops at its maximum number of steps where the plain run succeeds.
 - Initial sensitivities include what the initialization derives from a target (e.g. a volume `Vli = BW * f_li`).
 - Changes propagate them: a value set to a number has no derivative after it, an increment (a dose) keeps it. Steady states integrate them until they are steady too.
 - Event and discontinuity times move with the targets, and the sensitivities jump accordingly, for every assignment, priority and delay.

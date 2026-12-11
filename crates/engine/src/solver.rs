@@ -1849,6 +1849,13 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
     /// quotient is accurate to about 1e-8, and a relative tolerance below that would make the
     /// error test of a sensitivity fail until the step size collapses.
     ///
+    /// The corrector of a sensitivity converges in the weights of the tolerances of the states
+    /// all the same (`CVodeSensEEtolerances`), whose absolute tolerance the build of CVODES
+    /// raises to a thousand roundings of the largest component of the sensitivity: below
+    /// that, the corrections of a component near 0 stall at the rounding the jacobian carries
+    /// over from the largest one, and the run stops at its maximum number of steps where the
+    /// run without sensitivities succeeds (`SENSITIVITY_WEIGHTS_PATCH` of `sbmlsim-csolvers`).
+    ///
     /// The corrector is the staggered one (`CV_STAGGERED`), which solves the states of a step
     /// to convergence by themselves and the sensitivities after them, so that the states of a
     /// run of sensitivities stay the states of the same run without them (1e-11 of them on the

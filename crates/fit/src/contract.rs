@@ -45,6 +45,11 @@ pub struct FitAnswer {
     /// The simulations every run of the fit ran together, and the ones of the profiles of its
     /// identifiability: what the fit cost the engine.
     pub simulations: u64,
+    /// The conditions whose forward sensitivities failed to integrate in a jacobian of the
+    /// fit where their simulation did not, whose rows took the central differences instead
+    /// ([`crate::Problem::sensitivity_fallbacks`]), once per jacobian; absent for none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sensitivity_fallbacks: u64,
     /// Where the jacobian of a step came from: `"sensitivities"`, `"difference_quotient"` or
     /// `"central_differences"`, which `"auto"` of the request resolves to.
     pub jacobian: JacobianChoice,
@@ -63,6 +68,11 @@ pub struct FitAnswer {
     /// a fit which carries priors, see [`Fisher::information`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fisher: Option<Fisher>,
+}
+
+/// Whether a count is none, which its field of an answer leaves out.
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 /// A parameter of the optimum of a fit.
@@ -389,6 +399,7 @@ pub fn fit_reporting_runs(
         |position: usize| -> u64 { runs.get(position).copied().unwrap_or(position as u64) };
     // the simulations of this fit, of a problem which may have run some before
     let before = problem.simulations();
+    let fallbacks = problem.sensitivity_fallbacks();
     // the optimizer of the request is refused before a run starts, and so is a Fisher
     // information of a problem which has no jacobian of the engine, which every run would
     // otherwise compute before the analysis refuses it
@@ -459,7 +470,7 @@ pub fn fit_reporting_runs(
     }
     let Some(best) = best else {
         let ran = began.elapsed().as_secs_f64();
-        return every_run_failed(request, problem, before, ran, runs);
+        return every_run_failed(request, problem, (before, fallbacks), ran, runs);
     };
     let ran = began.elapsed().as_secs_f64();
     // how well the data determines the optimum of the best run, when the fit asks for it
@@ -511,6 +522,7 @@ pub fn fit_reporting_runs(
         evaluations: best.evaluations,
         jacobians: best.jacobians,
         simulations: problem.simulations() - before,
+        sensitivity_fallbacks: problem.sensitivity_fallbacks() - fallbacks,
         jacobian: problem.jacobian_of(),
         seconds: ran,
         residuals: best.residuals,
@@ -563,10 +575,12 @@ fn failed_run(
 
 /// The answer of a fit whose every run failed, see [`fit_reporting_runs`]: the first run is
 /// its optimum, without residuals, and an identifiability of that optimum is refused.
+/// `(before, fallbacks)` are the simulations and the fallbacks of the sensitivities of the
+/// problem before the fit.
 fn every_run_failed(
     request: &FitRequest,
     problem: &Problem,
-    before: u64,
+    (before, fallbacks): (u64, u64),
     seconds: f64,
     runs: Vec<RunAnswer>,
 ) -> Result<FitAnswer, FitError> {
@@ -601,6 +615,7 @@ fn every_run_failed(
         evaluations: 0,
         jacobians: 0,
         simulations: problem.simulations() - before,
+        sensitivity_fallbacks: problem.sensitivity_fallbacks() - fallbacks,
         jacobian: problem.jacobian_of(),
         seconds,
         residuals: Vec::new(),
