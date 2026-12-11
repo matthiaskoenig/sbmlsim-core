@@ -133,3 +133,20 @@ The problem of Boehm et al. 2014 (9 parameters, one experiment of 48 measurement
 | `ensemble` | 8000 | 6545 | 2.69 s, 2972 samples/s | 9.11 s, 878 samples/s | 2.91 s, 2748 samples/s |
 
 A proposal outside of the bounds is not simulated, so the evaluations are fewer than the samples. A batch of the Metropolis samplers is a point per chain, one to four simulations here, which a pool cannot spread much; the ten walkers of a half of the ensemble run next to each other, and a pool of four workers samples three times as fast as the loader, as fast as the native engine of this problem. The chains of the page are the ones of `--browser` (which took 7.2 s for the ensemble, one simulation after the other on `engine.wasm` in wasmtime) to the bit, and those of the native engine part from them in the last bits, with the same burn-in and effective sample sizes to six digits.
+
+## Against pyPESTO
+
+`scripts/mcmc_pypesto.py` samples the conversion problem of the live demo, without priors and with a normal prior on `k1` and a log-normal one on `k2`, with every method and with the samplers of pyPESTO 0.8.0 on the same posterior (their objective the negative log posterior of the same evaluation), and compares both with the mean and the standard deviation of the posterior by quadrature on a grid. `z` is the distance of the mean of the samples after the burn-in from the one of the posterior in Monte Carlo standard errors (the standard deviation over the square root of the effective sample size), the ratio the one of the standard deviations; 20000 iterations of the adaptive Metropolis chains, 10000 of the temperings with 4 chains and 3000 of the ensembles of 6 walkers:
+
+| sampler | without priors: `z` of `k1`, `k2` | standard deviation / posterior | with priors: `z` of `k1`, `k2` | standard deviation / posterior |
+|---|---|---|---|---|
+| `adaptive_metropolis` | -0.97, -0.88 | 1.023, 1.013 | -0.46, -0.24 | 0.984, 0.987 |
+| `parallel_tempering` | -0.52, 0.03 | 1.016, 1.011 | -1.21, -1.15 | 1.060, 1.042 |
+| `adaptive_parallel_tempering` | -0.33, -0.40 | 1.026, 1.039 | 0.80, 0.35 | 1.034, 1.018 |
+| `ensemble` | 1.07, 1.23 | 1.037, 1.029 | 1.67, 1.59 | 1.026, 1.004 |
+| pyPESTO `AdaptiveMetropolisSampler` | 0.58, 0.24 | 0.994, 0.993 | -0.98, 0.47 | 1.000, 0.994 |
+| pyPESTO `ParallelTemperingSampler` | -1.24, -1.01 | 1.024, 1.022 | -1.10, -1.96 | 0.994, 1.005 |
+| pyPESTO `AdaptiveParallelTemperingSampler` | -1.05, -1.09 | 1.026, 1.038 | -0.43, -0.24 | 1.042, 1.062 |
+| pyPESTO `EmceeSampler` | -0.66, -0.63 | 0.972, 0.995 | -0.52, 0.24 | 1.025, 1.009 |
+
+Both sample the posterior to their Monte Carlo error; the chains of sbmlsim-core are the ones of their seed, those of pyPESTO, which draws from the global random state of numpy, differ from run to run. The log prior of an evaluation is the one of pyPESTO's `NegLogParameterPriors` on `log10` to 1e-13, the density of a prior at the value of its parameter without the Jacobian. The script is not part of CI, since pyPESTO and emcee are no dependencies of the repository.
