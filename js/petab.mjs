@@ -1651,20 +1651,43 @@ export function analysisValue(value) {
   );
 }
 
-/** Gives the event loop of the host a turn: `scheduler.yield` of a browser, else a timeout. */
+/** Gives the event loop of the host a turn: `scheduler.yield` of a browser, else a macrotask. */
 function yieldToHost() {
   // `scheduler.yield()` resumes its continuation before the other tasks of the queue, which is
   // what a fit on the thread of a page wants: the click which stops it is handled first and the
   // fit goes on without waiting behind everything else that queued meanwhile. A fit in a worker
   // is told to stop by a `message`, which is one of those other tasks, so a fit which only ever
   // yielded that way would starve the very message that stops it. Every MACROTASK_MS the yield
-  // is a macrotask instead, which lets the queue through: at most one such yield per 50 ms, and
-  // a clamped timer costs 4 ms of them.
+  // is a macrotask instead, which lets the queue through, at most one such yield per 50 ms.
   const now = performance.now();
   if (typeof globalThis.scheduler?.yield === "function" && now - lastMacrotask < MACROTASK_MS) {
     return globalThis.scheduler.yield();
   }
   lastMacrotask = now;
+  return macrotask();
+}
+
+/**
+ * A turn of the task queue which no timer clamps. A timeout of 0 waits at least 1 ms in Node and
+ * 4 ms in a browser once timeouts nest, longer than the simulations of a batch of a small problem,
+ * so an analysis which yielded by a timeout after every batch waited more than it simulated.
+ * `setImmediate` of Node runs once the events which are due have run, and a message to a channel
+ * of its own is a task of the queue of a browser behind the ones queued before it.
+ */
+function macrotask() {
+  if (typeof globalThis.setImmediate === "function") {
+    return new Promise((resolve) => globalThis.setImmediate(resolve));
+  }
+  if (typeof globalThis.MessageChannel === "function") {
+    return new Promise((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        port1.close();
+        resolve();
+      };
+      port2.postMessage(null);
+    });
+  }
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 

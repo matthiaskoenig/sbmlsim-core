@@ -6677,6 +6677,22 @@ var sbmlsimCore = (() => {
       return globalThis.scheduler.yield();
     }
     lastMacrotask = now;
+    return macrotask();
+  }
+  function macrotask() {
+    if (typeof globalThis.setImmediate === "function") {
+      return new Promise((resolve) => globalThis.setImmediate(resolve));
+    }
+    if (typeof globalThis.MessageChannel === "function") {
+      return new Promise((resolve) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => {
+          port1.close();
+          resolve();
+        };
+        port2.postMessage(null);
+      });
+    }
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
   var MACROTASK_MS = 50;
