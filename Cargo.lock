@@ -2816,12 +2816,6 @@ dependencies = [
 
 [[package]]
 name = "roxmltree"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
-
-[[package]]
-name = "roxmltree"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
@@ -3150,7 +3144,7 @@ dependencies = [
  "minijinja",
  "minijinja-contrib",
  "regex",
- "roxmltree 0.21.3",
+ "roxmltree",
  "sbmlsim-document",
  "sbmlsim-reader",
  "sbmlsim-structural",
@@ -3194,7 +3188,7 @@ dependencies = [
  "libm",
  "png",
  "resvg",
- "roxmltree 0.20.0",
+ "roxmltree",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -3204,7 +3198,7 @@ dependencies = [
 name = "sbmlsim-plot-wasm"
 version = "0.82.0"
 dependencies = [
- "roxmltree 0.20.0",
+ "roxmltree",
  "sbmlsim-fitplots",
  "sbmlsim-plot",
  "serde",
@@ -3249,7 +3243,7 @@ dependencies = [
 name = "sbmlsim-reader"
 version = "0.82.0"
 dependencies = [
- "roxmltree 0.21.3",
+ "roxmltree",
  "sbmlsim-document",
  "sha1",
  "thiserror 2.0.21",
@@ -3273,7 +3267,7 @@ dependencies = [
 name = "sbmlsim-sbml"
 version = "0.82.0"
 dependencies = [
- "roxmltree 0.20.0",
+ "roxmltree",
  "thiserror 2.0.21",
 ]
 
@@ -3982,7 +3976,7 @@ dependencies = [
  "kurbo",
  "log",
  "pico-args",
- "roxmltree 0.21.3",
+ "roxmltree",
  "simplecss",
  "siphasher",
  "skrifa",

@@ -49,7 +49,7 @@ serde = { version = "1", features = ["derive"] }
 # every number of a request, a description or a result is read back as the double it was
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 thiserror = "2"
-roxmltree = "0.20"
+roxmltree = "0.21"
 
 # `compiler.wasm` of `crates/wasm`, the compiler in a browser, and `plot.wasm` of
 # `crates/plot-wasm`, the renderer of the figures: as small as the page which fetches them
