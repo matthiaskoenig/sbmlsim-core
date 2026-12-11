@@ -320,7 +320,7 @@ The rows of the whole problem, in order:
 { "algorithm": { "differential_evolution": { "seed": 7, "population": 20, "polish": true } }, "max_iterations": 200, "max_seconds": 600.0 }
 ```
 
-The optimizers follow scipy as sbmlsim runs it: `least_squares` (`trf`, exact subproblem solver) and `differential_evolution` (`best1bin`, `updating="deferred"`) with sbmlsim's least squares polish. Optima agree with scipy's within the tolerances; every run is bitwise identical on every host and thread count. A trust region start of norm at most `1e-6` of the bounds box takes initial radius one (scipy: only a zero start).
+The optimizers follow scipy as sbmlsim runs it: `least_squares` (`trf`, exact subproblem solver) and `differential_evolution` (`best1bin`, `updating="deferred"`) with sbmlsim's least squares polish. Optima agree with scipy's within the tolerances; every run is bitwise identical on every host and thread count. A trust region start of norm at most `1e-6` of the bounds box takes initial radius one (scipy: only a zero start). With `"hessian": "bfgs"` the trust region keeps scipy's subproblem, scaling, reflections and tests of convergence, and replaces the Gauss-Newton matrix `JᵀJ` of its model by a BFGS matrix `B`: the rows of the model are the Cholesky factor `R` of `B = RᵀR` and `R⁻ᵀg`. A step against the curvature condition (`yᵀs <= 0`) leaves `B` as it is.
 
 | field | default | what it sets |
 |---|---|---|
@@ -336,6 +336,7 @@ The optimizers follow scipy as sbmlsim runs it: `least_squares` (`trf`, exact su
 | `x_scale` | 1 | scipy's `x_scale`: a number, one per parameter, or `"jac"` (inverse Jacobian column norms, never smaller than before) |
 | `automatic_diff_step` | none | a base step of the forward differences, scaled by `max(1, abs(x))`; a [fit problem](fitproblem.md#the-fit-of-a-document) sets `sqrt(rtol)` unless the caller gives `diff_step` |
 | `diff_step` | none | scipy's `diff_step`, the relative step of the forward differences, see below |
+| `hessian` | `"gauss_newton"`, `"bfgs"` for a [hierarchical fit](petab.md#hierarchical-optimization) | the Hessian of the model of a step of the trust region and of the polish of an evolution: `"gauss_newton"`, scipy's `JᵀJ`, or `"bfgs"`, a BFGS approximation of the Hessian of the cost from the gradients `Jᵀr` of the points it moves to (the model of [fides](https://github.com/fides-dev/fides)), which starts at `JᵀJ` of the start and a radius of one |
 
 A residual that is not finite (a `pk` half-life without terminal phase, a `NaN` from the host) is `FAILED_RESIDUAL` for the optimizers, with a zero Jacobian row; an analysis of such a point is refused.
 

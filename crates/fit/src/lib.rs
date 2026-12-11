@@ -116,5 +116,5 @@ pub use request::{
 pub use scaling::XScale;
 pub use solvers::{METHODS, Method};
 pub use told::Telling;
-pub use trf::{CONVERGED, FAILED_RUN};
+pub use trf::{CONVERGED, FAILED_RUN, Hessian};
 pub use walk::{DELTA_95, Walk};

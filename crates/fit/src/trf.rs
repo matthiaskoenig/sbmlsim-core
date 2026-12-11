@@ -21,6 +21,16 @@
 //! ([`crate::scaling::forward_steps`]). The trajectory is scipy's but not its bits: the singular
 //! value decomposition is the Jacobi one of [`crate::svd`] and not the one of LAPACK.
 //!
+//! The model of a step is scipy's Gauss-Newton one, `|f + J s|^2 / 2`, or, with the `hessian`
+//! `"bfgs"` of the settings ([`Hessian`]), `g's + s'Bs/2` of a BFGS approximation `B` of the
+//! Hessian of the cost, the model of the trust region of fides (Fröhlich and Sorger 2022) with
+//! its BFGS update, from the Gauss-Newton matrix of the start and a radius of one (`J'J` carries
+//! the scale of the problem, which the identity of fides' default does not). The subproblem
+//! stays the one of scipy: the rows of the model are the factor `R` of `B = R'R` and the
+//! residuals `R^-T g`, whose `J'f` is the gradient and whose `J'J` is `B`, so the scaling of
+//! Coleman and Li, the reflections, the update of the radius and the tests of convergence are
+//! the same.
+//!
 //! One rule is not scipy's, kept from the optimizer of basin before: the initial radius of a
 //! start whose norm is at most `1e-6` of the box of the finite bounds is one, the radius scipy
 //! takes for a start of zero, where scipy takes the scaled norm of the start, which collapses
@@ -31,6 +41,8 @@
 //! completes: an evaluation which a host has not given yet ends the call with the error of the
 //! objective and the next call runs the iteration again from where it began, so a host which
 //! is asked for its evaluations (`crate::Asking`) drives the same arithmetic as the batch.
+
+use serde::{Deserialize, Serialize};
 
 use crate::loss::{Loss, dot, robust_scaling};
 use crate::objective::Objective;
@@ -121,6 +133,31 @@ impl Status {
     }
 }
 
+/// The Hessian of the model of a step of the trust region.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hessian {
+    /// `J'J` of the jacobian of the residuals, the Gauss-Newton model of scipy.
+    GaussNewton,
+    /// The BFGS approximation of the Hessian of the cost from the gradients `J'f` of the
+    /// points the trust region moves to, the model of fides: it starts at the Gauss-Newton
+    /// matrix of the start and a radius of one. The model of a hierarchical fit, whose
+    /// profiled residuals have a Gauss-Newton matrix far from the Hessian of their cost.
+    Bfgs,
+}
+
+impl Hessian {
+    /// The Hessian of the settings, else the one of a fit whose problem is `profiled` over an
+    /// inner problem or not: BFGS for a hierarchical fit, Gauss-Newton for any other.
+    pub(crate) fn of(settings: Option<Hessian>, profiled: bool) -> Hessian {
+        settings.unwrap_or(if profiled {
+            Hessian::Bfgs
+        } else {
+            Hessian::GaussNewton
+        })
+    }
+}
+
 /// What a least squares optimizer runs with, its settings resolved for a problem.
 #[derive(Clone, Debug)]
 pub(crate) struct Config {
@@ -142,14 +179,19 @@ pub(crate) struct Config {
     /// with [`crate::DIFF_STEP`], see [`forward_steps`].
     pub diff_step: Option<f64>,
     pub default_step: f64,
+    /// The Hessian of the model of a step.
+    pub hessian: Hessian,
 }
 
 impl Config {
-    /// Checks the settings of the optimizer for `n` variables.
+    /// Checks the settings of the optimizer for `n` variables, of a fit whose problem is
+    /// `profiled` over an inner problem or not, which chooses the Hessian of its model where
+    /// the settings do not.
     pub(crate) fn of(
         settings: &crate::Settings,
         lower: &[f64],
         upper: &[f64],
+        profiled: bool,
     ) -> Result<Config, FitError> {
         let n = lower.len();
         let x_scale = settings.x_scale.values(n).map_err(FitError::Optimizer)?;
@@ -197,6 +239,7 @@ impl Config {
             max_iterations: settings.max_iterations,
             diff_step,
             default_step,
+            hessian: Hessian::of(settings.hessian, profiled),
         })
     }
 
@@ -223,6 +266,9 @@ struct State {
     scale_inv: Vec<f64>,
     delta: f64,
     alpha: f64,
+    /// The BFGS approximation of the Hessian of the cost, row major, of a model of
+    /// [`Hessian::Bfgs`]; `None` for the Gauss-Newton one.
+    bfgs: Option<Vec<f64>>,
     nfev: u64,
     njev: u64,
     iteration: u64,
@@ -294,7 +340,6 @@ impl Trf {
         let config = &self.config;
         let unbounded = config.unbounded();
         let n = state.x.len();
-        let m = state.f.len();
         let (mut v, dv) =
             scaling_vector(&state.x, &state.g, &config.lower, &config.upper, unbounded);
         let g_norm = if unbounded {
@@ -337,8 +382,15 @@ impl Trf {
             (d, diag_h)
         };
         let g_h: Vec<f64> = (0..n).map(|k| d[k] * state.g[k]).collect();
-        let j_h: Vec<f64> = state
-            .jacobian
+        // the rows of the model: the jacobian and the residuals, or the factor of the BFGS
+        // matrix and the residuals of the gradient there
+        let factored = state.bfgs.as_ref().map(|b| model_rows(b, &state.g, n));
+        let (rows_of_model, f_of_model) = match &factored {
+            Some((r, f)) => (r.as_slice(), f.as_slice()),
+            None => (state.jacobian.as_slice(), state.f.as_slice()),
+        };
+        let m = f_of_model.len();
+        let j_h: Vec<f64> = rows_of_model
             .chunks(n)
             .flat_map(|row| row.iter().zip(&d).map(|(j, d)| j * d))
             .collect();
@@ -358,7 +410,7 @@ impl Trf {
         let uf: Vec<f64> = (0..n)
             .map(|k| {
                 (0..m)
-                    .map(|i| decomposition.u[i * n + k] * state.f[i])
+                    .map(|i| decomposition.u[i * n + k] * f_of_model[i])
                     .sum()
             })
             .collect();
@@ -446,11 +498,18 @@ impl Trf {
         {
             let jacobian = self.jacobian(objective, &x_new, &f_new)?;
             state.njev += 1;
+            // the step the point took, which a BFGS update reads
+            let moved: Vec<f64> = x_new.iter().zip(&state.x).map(|(a, b)| a - b).collect();
             state.x = x_new;
             state.f_true = f_new.clone();
             state.cost = cost_new;
             let (f, jacobian) = scaled(&config.loss, config.f_scale, f_new, jacobian);
-            state.g = gradient(&jacobian, &f, n);
+            let g = gradient(&jacobian, &f, n);
+            if let Some(b) = &mut state.bfgs {
+                let y: Vec<f64> = g.iter().zip(&state.g).map(|(a, b)| a - b).collect();
+                bfgs_update(b, &moved, &y);
+            }
+            state.g = g;
             state.f = f;
             state.jacobian = jacobian;
             if config.x_scale.is_none() {
@@ -508,7 +567,12 @@ impl Trf {
             None => jacobian_scale(&jacobian, n, None),
             Some(scale) => (scale.clone(), scale.iter().map(|s| 1.0 / s).collect()),
         };
-        let delta = if crate::optimize::radius(&x, &config.lower, &config.upper).is_some() {
+        // a BFGS model starts at the Gauss-Newton matrix of the start, which carries the scale
+        // of the problem (fides' `init_with_hess`), and its radius at one, as fides does
+        let bfgs = (config.hessian == Hessian::Bfgs).then(|| gauss_newton_matrix(&jacobian, n));
+        let delta = if bfgs.is_some()
+            || crate::optimize::radius(&x, &config.lower, &config.upper).is_some()
+        {
             1.0
         } else {
             let values: Vec<f64> = if unbounded {
@@ -540,6 +604,7 @@ impl Trf {
             scale_inv,
             delta,
             alpha: 0.0,
+            bfgs,
             nfev: 1,
             njev: 1,
             iteration: 0,
@@ -641,6 +706,119 @@ fn gradient(jacobian: &[f64], f: &[f64], n: usize) -> Vec<f64> {
         }
     }
     g
+}
+
+/// The identity of `n` variables, row major.
+fn identity(n: usize) -> Vec<f64> {
+    let mut b = vec![0.0; n * n];
+    for k in 0..n {
+        b[k * n + k] = 1.0;
+    }
+    b
+}
+
+/// The relative ridge of the Gauss-Newton matrix a BFGS model starts at, which keeps it
+/// positive definite where the jacobian is singular.
+const RIDGE: f64 = 1e-8;
+
+/// `J'J` of a jacobian, row major, with a ridge of [`RIDGE`] times its largest diagonal entry
+/// (at least one): the start of a BFGS model, positive definite.
+fn gauss_newton_matrix(jacobian: &[f64], n: usize) -> Vec<f64> {
+    let mut b = vec![0.0; n * n];
+    for row in jacobian.chunks(n) {
+        for i in 0..n {
+            if row[i] == 0.0 {
+                continue;
+            }
+            for j in 0..n {
+                b[i * n + j] += row[i] * row[j];
+            }
+        }
+    }
+    let largest = (0..n).fold(1.0_f64, |most, k| most.max(b[k * n + k]));
+    let ridge = if largest.is_finite() {
+        RIDGE * largest
+    } else {
+        1.0
+    };
+    for k in 0..n {
+        b[k * n + k] += ridge;
+    }
+    if cholesky(&b, n).is_some() {
+        b
+    } else {
+        identity(n)
+    }
+}
+
+/// The rows of the model of a BFGS matrix `b` at the gradient `g`: the factor `R` of
+/// `b = R'R`, row major, and `R^-T g`, whose least squares model `|f + R s|^2 / 2` is
+/// `g's + s'bs/2` up to its constant. [`bfgs_update`] keeps `b` positive definite; were it not,
+/// the model would be the one of the identity, the start of the BFGS matrix.
+fn model_rows(b: &[f64], g: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    let lower = cholesky(b, n).unwrap_or_else(|| identity(n));
+    // `R = L'`, and `R^-T g` solves `L f = g`
+    let mut r = vec![0.0; n * n];
+    for i in 0..n {
+        for j in 0..=i {
+            r[j * n + i] = lower[i * n + j];
+        }
+    }
+    let mut f = vec![0.0; n];
+    for i in 0..n {
+        let mut sum = g[i];
+        for j in 0..i {
+            sum -= lower[i * n + j] * f[j];
+        }
+        f[i] = sum / lower[i * n + i];
+    }
+    (r, f)
+}
+
+/// The lower Cholesky factor of a symmetric matrix, row major, `None` for one which is not
+/// positive definite in floating point.
+fn cholesky(a: &[f64], n: usize) -> Option<Vec<f64>> {
+    let mut l = vec![0.0; n * n];
+    for i in 0..n {
+        for j in 0..=i {
+            let mut sum = a[i * n + j];
+            for k in 0..j {
+                sum -= l[i * n + k] * l[j * n + k];
+            }
+            if i == j {
+                if !(sum > 0.0 && sum.is_finite()) {
+                    return None;
+                }
+                l[i * n + i] = libm::sqrt(sum);
+            } else {
+                l[i * n + j] = sum / l[j * n + j];
+            }
+        }
+    }
+    Some(l)
+}
+
+/// The BFGS update of the matrix `b` by the step `s` and the change `y` of the gradient over
+/// it, `b + yy'/y's - bss'b/s'bs`, fides' `broyden_class_update` of BFGS: a step against the
+/// curvature condition (`y's <= 0`), or of no curvature of `b`, leaves `b` as it is, and so does
+/// an update which rounds out of the positive definite matrices, so that `b` stays one.
+fn bfgs_update(b: &mut [f64], s: &[f64], y: &[f64]) {
+    let n = s.len();
+    let bs: Vec<f64> = b.chunks(n).map(|row| dot(row, s)).collect();
+    let sbs = dot(s, &bs);
+    let ys = dot(y, s);
+    if !(ys > 0.0 && sbs > 0.0 && ys.is_finite() && sbs.is_finite()) {
+        return;
+    }
+    let mut updated = b.to_vec();
+    for i in 0..n {
+        for j in 0..n {
+            updated[i * n + j] += y[i] * y[j] / ys - bs[i] * bs[j] / sbs;
+        }
+    }
+    if cholesky(&updated, n).is_some() {
+        b.copy_from_slice(&updated);
+    }
 }
 
 /// The euclidean norm.
@@ -1112,9 +1290,63 @@ fn select_step(
 #[cfg(test)]
 mod tests {
     use super::{
-        CONVERGED, Status, intersect_trust_region, minimize_quadratic_1d, next_toward,
-        step_size_to_bound, strictly_feasible,
+        CONVERGED, Status, bfgs_update, cholesky, identity, intersect_trust_region,
+        minimize_quadratic_1d, model_rows, next_toward, step_size_to_bound, strictly_feasible,
     };
+
+    /// `a b`, row major, `n` by `n`.
+    fn product(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
+        let mut c = vec![0.0; n * n];
+        for i in 0..n {
+            for j in 0..n {
+                c[i * n + j] = (0..n).map(|k| a[i * n + k] * b[k * n + j]).sum();
+            }
+        }
+        c
+    }
+
+    #[test]
+    fn the_bfgs_update_holds_the_secant_equation_and_skips_negative_curvature() {
+        let n = 3;
+        let mut b = identity(n);
+        let (s, y) = ([0.5, -1.0, 0.25], [2.0, -1.5, 0.5]);
+        bfgs_update(&mut b, &s, &y);
+        // `B s = y`
+        for i in 0..n {
+            let bs: f64 = (0..n).map(|k| b[i * n + k] * s[k]).sum();
+            assert!((bs - y[i]).abs() < 1e-14, "{bs} != {}", y[i]);
+        }
+        assert!(cholesky(&b, n).is_some());
+        // a step against the curvature condition leaves the matrix as it is
+        let before = b.clone();
+        bfgs_update(&mut b, &[1.0, 0.0, 0.0], &[-1.0, 0.0, 0.0]);
+        assert_eq!(b, before);
+    }
+
+    #[test]
+    fn the_rows_of_a_bfgs_model_are_its_matrix_and_its_gradient() {
+        let n = 3;
+        let mut b = identity(n);
+        bfgs_update(&mut b, &[0.5, -1.0, 0.25], &[2.0, -1.5, 0.5]);
+        bfgs_update(&mut b, &[0.1, 0.3, -0.2], &[0.4, 0.2, -0.9]);
+        let g = [1.0, -2.0, 0.5];
+        let (r, f) = model_rows(&b, &g, n);
+        // `R'R = B`
+        let mut rt = vec![0.0; n * n];
+        for i in 0..n {
+            for j in 0..n {
+                rt[i * n + j] = r[j * n + i];
+            }
+        }
+        for (a, e) in product(&rt, &r, n).iter().zip(&b) {
+            assert!((a - e).abs() < 1e-13, "{a} != {e}");
+        }
+        // `R'f = g`
+        for i in 0..n {
+            let value: f64 = (0..n).map(|k| r[k * n + i] * f[k]).sum();
+            assert!((value - g[i]).abs() < 1e-13, "{value} != {}", g[i]);
+        }
+    }
 
     #[test]
     fn a_point_active_at_both_bounds_is_moved_from_the_upper_one() {

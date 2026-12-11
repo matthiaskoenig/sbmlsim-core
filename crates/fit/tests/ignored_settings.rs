@@ -4,7 +4,8 @@
 //! polish alone, and a factor of the mutation scipy refuses is refused as well.
 
 use sbmlsim_fit::{
-    Algorithm, Asking, Evolution, FitError, Loss, Objective, Scale, Settings, XScale, minimize,
+    Algorithm, Asking, Evolution, FitError, Hessian, Loss, Objective, Scale, Settings, XScale,
+    minimize,
 };
 
 #[path = "support/fixture.rs"]
@@ -52,6 +53,13 @@ fn levenberg_marquardt() -> Vec<(&'static str, Settings)> {
             "max_evaluations",
             Settings {
                 max_evaluations: Some(10),
+                ..base.clone()
+            },
+        ),
+        (
+            "hessian",
+            Settings {
+                hessian: Some(Hessian::Bfgs),
                 ..base
             },
         ),
@@ -148,6 +156,7 @@ fn the_trust_region_and_an_evolution_of_the_least_squares_read_their_fields() {
             x_scale: XScale::Jacobian,
             diff_step: Some(1e-4),
             max_evaluations: Some(50),
+            hessian: Some(Hessian::Bfgs),
             ..Settings::default()
         },
         Settings {
@@ -156,6 +165,7 @@ fn the_trust_region_and_an_evolution_of_the_least_squares_read_their_fields() {
             x_scale: XScale::Jacobian,
             diff_step: Some(1e-4),
             max_evaluations: Some(50),
+            hessian: Some(Hessian::GaussNewton),
             ..Settings::default()
         },
     ] {

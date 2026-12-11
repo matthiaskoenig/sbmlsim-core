@@ -3563,6 +3563,14 @@ impl Problem {
         Ok(self)
     }
 
+    /// Whether the residuals of the problem are profiled over the inner problem of a
+    /// hierarchical fit, whose trust region takes a BFGS model by default, see
+    /// [`crate::Settings::hessian`].
+    #[must_use]
+    pub fn profiled(&self) -> bool {
+        self.inner.is_some()
+    }
+
     /// The ids of the inner parameters of a hierarchical fit, in the order of
     /// [`crate::Inner::parameters`]; empty for a fit of every parameter.
     #[must_use]

@@ -73,7 +73,7 @@ export const FIT_CONVERGED = Object.freeze([
 export const FIT_METHODS = Object.freeze({
   trust_region: Object.freeze({
     kind: "least_squares",
-    settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "loss", "f_scale", "x_scale", "diff_step", "automatic_diff_step"]),
+    settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "loss", "f_scale", "x_scale", "diff_step", "automatic_diff_step", "hessian"]),
     options: Object.freeze([]),
     uses_start: true,
     finite_bounds: false,
@@ -87,7 +87,7 @@ export const FIT_METHODS = Object.freeze({
   }),
   differential_evolution: Object.freeze({
     kind: "global",
-    settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "x_scale", "diff_step", "automatic_diff_step"]),
+    settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "x_scale", "diff_step", "automatic_diff_step", "hessian"]),
     options: Object.freeze(["seed", "population", "f", "dither", "cr", "tol", "atol", "polish"]),
     uses_start: false,
     finite_bounds: true,

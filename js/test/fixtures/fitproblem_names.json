@@ -71,7 +71,8 @@
             "f_scale",
             "x_scale",
             "diff_step",
-            "automatic_diff_step"
+            "automatic_diff_step",
+            "hessian"
           ],
           "options": [],
           "uses_start": true,
@@ -105,7 +106,8 @@
             "max_evaluations",
             "x_scale",
             "diff_step",
-            "automatic_diff_step"
+            "automatic_diff_step",
+            "hessian"
           ],
           "options": [
             "seed",

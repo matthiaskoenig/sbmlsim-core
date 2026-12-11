@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::problem::FitError;
 
 /// A field of [`Settings`](crate::Settings) and whether a method reads it.
-pub(crate) const FIELDS: [&str; 11] = [
+pub(crate) const FIELDS: [&str; 12] = [
     "max_iterations",
     "max_seconds",
     "gradient_tolerance",
@@ -34,6 +34,7 @@ pub(crate) const FIELDS: [&str; 11] = [
     "x_scale",
     "diff_step",
     "automatic_diff_step",
+    "hessian",
 ];
 
 /// The fields of the settings every optimizer of basin reads: its iterations, its time and its
@@ -98,6 +99,7 @@ pub const METHODS: [Method; 14] = [
             "x_scale",
             "diff_step",
             "automatic_diff_step",
+            "hessian",
         ],
         options: &[
             "seed",
