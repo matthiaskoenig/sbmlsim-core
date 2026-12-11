@@ -66,7 +66,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: runtime
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
       - name: Build the command line, the engine and its math library
         run: |
           cargo build --release --locked -p sbmlsim-cli --features browser
@@ -122,7 +122,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: wheel-${{ matrix.name }}-${{ steps.uv.outputs.cache-key }}
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
       - name: The clang of LLVM, which compiles the C solvers for the target of MSVC
         if: runner.os == 'Windows'
         run: |
