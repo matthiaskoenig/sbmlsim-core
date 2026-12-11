@@ -279,7 +279,7 @@ fn a_stopped_fit_of_an_optimizer_of_basin_ends_at_the_step_it_reached() {
             ..Settings::default()
         };
         let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
-        let mut asking = Asking::open(opening, settings, Vec::new());
+        let mut asking = Asking::open(opening, settings.clone(), Vec::new());
         let mut asks = 0;
         let fit = loop {
             match asking.ask().unwrap() {
@@ -297,6 +297,21 @@ fn a_stopped_fit_of_an_optimizer_of_basin_ends_at_the_step_it_reached() {
         };
         assert_eq!(fit.status, "UserRequested", "{name}");
         assert!(fit.iterations > 0 && fit.evaluations > 0, "{name}: {fit:?}");
+        // it ends at the checkpoint of the last step it completed, the boundary the run which
+        // was not stopped passed on its way
+        let (full, _) = asked(&settings);
+        assert!(
+            fit.iterations < full.iterations,
+            "{name}: {}",
+            fit.iterations
+        );
+        assert_traced(&fit);
+        let before = fit.trace.len() - 1;
+        assert_eq!(
+            bits(&fit.trace[..before]),
+            bits(&full.trace[..before]),
+            "{name}"
+        );
     }
 }
 
@@ -439,7 +454,7 @@ fn a_tell_is_one_result_per_simulation_asked_for() {
 }
 
 #[test]
-fn a_stopped_fit_of_an_optimizer_which_runs_again_from_its_start_keeps_its_steps() {
+fn a_stopped_fit_of_the_levenberg_marquardt_keeps_its_steps() {
     // the Levenberg-Marquardt runs every step again from its start, which a stop must not
     // take for the boundary it ends at
     let settings = Settings {
@@ -543,4 +558,105 @@ fn a_fit_numbered_from_a_run_evolves_the_population_of_that_run() {
     assert_same(&both[0], &first[0]);
     assert_same(&both[1], &second[0]);
     assert_ne!(bits(&both[0].trace), bits(&both[1].trace));
+}
+
+/// Every optimizer of a fit: the three of the crate and the ones of basin.
+fn every_optimizer(max_iterations: u64) -> Vec<Settings> {
+    let mut every = optimizers();
+    for name in [
+        "lbfgsb",
+        "tnc",
+        "slsqp",
+        "bobyqa",
+        "cobyla",
+        "nelder_mead",
+        "mads",
+        "cma_es",
+        "particle_swarm",
+        "direct",
+        "gbnm",
+    ] {
+        every.push(Settings {
+            algorithm: serde_json::from_str(&format!("\"{name}\"")).unwrap(),
+            ..Settings::default()
+        });
+    }
+    for settings in &mut every {
+        settings.max_iterations = max_iterations;
+    }
+    every
+}
+
+/// The work of a fit driven to its end: the fit, its asks, the steps its optimizer ran and
+/// the most evaluations it kept at once.
+fn drive_working(mut asking: Asking) -> (Fit, u64, u64, usize) {
+    let (mut asks, mut kept) = (0, 0);
+    loop {
+        match asking.ask().unwrap() {
+            Ask::Simulate(simulations) => {
+                asks += 1;
+                asking.tell(simulate(&simulations)).unwrap();
+                kept = kept.max(asking.kept());
+            }
+            Ask::Observe(_) => unreachable!("the fit has no observable of the host"),
+            Ask::Done(fit) => return (fit, asks, asking.steps(), kept),
+            _ => unreachable!("an ask of a later release"),
+        }
+    }
+}
+
+/// A fit driven ask/tell from the definition, which it resolves itself.
+fn opened(settings: &Settings) -> Asking {
+    let opening = Opening::new(pair(1.0, 2.0, Scale::Log10), &["model".to_string()]).unwrap();
+    Asking::open(opening, settings.clone(), Vec::new())
+}
+
+#[test]
+fn the_work_of_an_optimizer_grows_with_its_steps_and_its_memory_stays_within_a_step() {
+    for settings in every_optimizer(200) {
+        if matches!(settings.algorithm, Algorithm::LevenbergMarquardt(_)) {
+            // its solver has no checkpoint: it runs again from its start
+            continue;
+        }
+        let name = format!("{:?}", settings.algorithm);
+        let (fit, asks, steps, kept) = drive_working(opened(&settings));
+        // an optimizer resumes from the step it completed last: it runs every step once, and
+        // the step it misses in once more per ask, never the steps before
+        assert!(
+            steps <= fit.iterations + asks + 4,
+            "{name}: {steps} steps for {} iterations in {asks} asks",
+            fit.iterations
+        );
+        // the evaluations of the steps it completed are dropped
+        assert!(
+            (kept as u64) < fit.evaluations + fit.jacobians,
+            "{name}: kept {kept} of {} evaluations and {} jacobians",
+            fit.evaluations,
+            fit.jacobians
+        );
+    }
+}
+
+#[test]
+fn a_population_keeps_the_evaluations_of_one_generation_however_long_it_runs() {
+    for name in ["cma_es", "particle_swarm"] {
+        let settings = |max_iterations| Settings {
+            algorithm: serde_json::from_str(&format!("\"{name}\"")).unwrap(),
+            max_iterations,
+            ..Settings::default()
+        };
+        let (short, short_asks, short_steps, short_kept) = drive_working(opened(&settings(50)));
+        let (long, long_asks, long_steps, long_kept) = drive_working(opened(&settings(400)));
+        assert_eq!((short.iterations, long.iterations), (50, 400), "{name}");
+        // one ask of a generation, and two steps of it: the one which misses its members and
+        // the one which takes them
+        assert_eq!((short_asks, long_asks), (52, 402), "{name}");
+        assert!(
+            short_steps <= 2 * 50 + 2 && long_steps <= 2 * 400 + 2,
+            "{name}"
+        );
+        // a generation and the point of the optimizer, whatever the generations before it
+        assert_eq!(short_kept, long_kept, "{name}");
+        assert!(long_kept <= 16, "{name}: {long_kept}");
+    }
 }
