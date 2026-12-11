@@ -1329,7 +1329,7 @@ pub const PREDICTION_POINTS: usize = 200;
 impl Plan {
     /// The requests of a prediction at the values of the estimated parameters: every
     /// simulation of the plan with `points` times evenly from its start to its last finite
-    /// measured time, the measured times among them.
+    /// measured time, the measured times and the times of its changes up to then among them.
     ///
     /// # Panics
     ///
@@ -1360,6 +1360,15 @@ impl Plan {
                     times.push(request.start);
                 }
                 times.extend(measured);
+                // the time of a change, whose rows before and after it draw the step of the
+                // curve there instead of a line between the times of the grid around it
+                times.extend(
+                    request
+                        .changes
+                        .iter()
+                        .map(|change| change.time)
+                        .filter(|&t| t.is_finite() && t > request.start && t <= end),
+                );
                 times.sort_by(f64::total_cmp);
                 times.dedup();
                 if request.end.is_finite() {

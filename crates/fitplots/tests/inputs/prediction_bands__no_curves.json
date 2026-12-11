@@ -1,0 +1,41 @@
+{
+ "measurements": [
+  {
+   "observableId": "obs_a",
+   "experimentId": "dosing",
+   "time": "0.5",
+   "measurement": "0.745"
+  },
+  {
+   "observableId": "obs_a",
+   "experimentId": "dosing",
+   "time": "1",
+   "measurement": "0.587"
+  },
+  {
+   "observableId": "obs_a",
+   "experimentId": "dosing",
+   "time": "2",
+   "measurement": "0.386"
+  },
+  {
+   "observableId": "obs_a",
+   "experimentId": "dosing",
+   "time": "3",
+   "measurement": "0.394"
+  },
+  {
+   "observableId": "obs_a",
+   "experimentId": "dosing",
+   "time": "4",
+   "measurement": "0.359"
+  },
+  {
+   "observableId": "obs_a",
+   "experimentId": "dosing",
+   "time": "6",
+   "measurement": "0.91"
+  }
+ ],
+ "curves": []
+}

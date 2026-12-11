@@ -48,6 +48,7 @@ A refused input raises `ValueError` in python and `PlotError` in JavaScript, wit
 | `cost_bar` | `cost_bar` | `costBar` | evaluation | the cost per group with its share of the total, inside a bar long enough for it, and the number of measurements |
 | `parameters` | `parameters` | `parameters` | parameters | the best fit within the bounds on the scale of every parameter, the nominal values, the converged starts, values at a bound |
 | `observables` | `observables` | `observables` | evaluation | data with error bars and the best fit over time per panel |
+| `prediction_bands` | `prediction_bands` | `predictionBands` | prediction bands | the median and the nested bands of the prediction of an ensemble over time per panel, the widest band of the observation dashed, with the data |
 | `profiles` | `profiles` | `profiles` | profiles | the profile likelihood of every parameter with the threshold, the interval and the identifiability |
 | `correlation` | `correlation` | `correlation` | correlation | the correlation matrix as a heat map |
 | `sensitivity` | `sensitivity` | `sensitivity` | sensitivity | the first order and total indices of Sobol or FAST, or `mu_star` and `sigma` of Morris, with their intervals, a panel per output |
@@ -93,6 +94,21 @@ The input of `goodness_of_fit`, `bland_altman`, `residual_boxplot`, `cost_bar` a
 | `title` | string | the title |
 
 The noise of a measurement is `normal`, `laplace`, `log-normal` or `log-laplace`: its `noiseDistribution`, else the one of its observable in `observables`, else `normal`; another name is an error. As PEtab, the residual of a measurement is `(y - f(x)) / sigma`, and of the natural logarithms `(ln y - ln f(x)) / sigma` for a log-normal or log-laplace noise, whose sigma is of the logarithm; a value which is not positive has no residual. `observables` draws the error bars of such a sigma from `y e^-sigma` to `y e^sigma`. The cost of `cost_bar` is the sum of the squared (weighted) residuals. A steady state measurement (`time` `inf`) has no place on a time axis and is left out of `observables`, which notes it.
+
+### Prediction bands
+
+The input of `prediction_bands`: the answer of `predict_ensemble` of a PEtab problem as it is, with the rows of its measurement table.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `curves` | list of curves | each `observable`, `experiment`, `time`, `prediction` and optional `observation`, the summaries with `median` and `bands` (each `level`, `lower` and `upper`) |
+| `measurements` | list of rows | the measurement table, rows with `observableId`, `experimentId`, `time` and `measurement`, drawn as the data; none without |
+| `observation` | bool | `false` leaves out the bands of the observation of curves which carry them |
+| `by` | `observable` or `experiment` | a panel per observable coloured by experiment (default), or the reverse |
+| `log` | bool | a log axis of the values; values which are not positive are left out |
+| `title` | string | the title |
+
+The bands of the prediction are nested areas, the narrower ones darker, beneath the median. Of the observation (the prediction with the noise of the measurements) the widest band is drawn as dashed lines.
 
 ### Parameters
 
@@ -148,7 +164,7 @@ The noise of a measurement is `normal`, `laplace`, `log-normal` or `log-laplace`
 
 ## Gallery
 
-The figures of the test inputs of the crate: a fit of the PEtab benchmark problem of Boehm et al. 2014 with eight starts, with synthetic traces, profiles, correlations and indices of its parameters.
+The figures of the test inputs of the crate: a fit of the PEtab benchmark problem of Boehm et al. 2014 with eight starts, with synthetic traces, profiles, correlations and indices of its parameters, and the bands of an ensemble of 101 samples of its posterior.
 
 ![Waterfall](images/fitplots/waterfall.svg)
 
@@ -165,6 +181,8 @@ The figures of the test inputs of the crate: a fit of the PEtab benchmark proble
 ![Parameters](images/fitplots/parameters.svg)
 
 ![Observables](images/fitplots/observables.svg)
+
+![Prediction bands](images/fitplots/prediction_bands.svg)
 
 ![Profile likelihoods](images/fitplots/profiles.svg)
 

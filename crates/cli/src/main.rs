@@ -153,11 +153,17 @@ struct PetabArgs {
     /// answer as JSON.
     #[arg(long, value_name = "REQUEST")]
     sample: Option<PathBuf>,
+    /// Predicts the bands of an ensemble with a request, a JSON file `{"members": [[...]],
+    /// "settings": {...}}` (its members the best fit with `--fit`, else the nominal values
+    /// without), and writes the answer as JSON.
+    #[arg(long, value_name = "REQUEST", conflicts_with = "sample")]
+    ensemble: Option<PathBuf>,
     /// Selects a model among candidates which estimate different parameters with a request of
     /// the contract `select/1`, a JSON file, and writes the answer as JSON.
-    #[arg(long, value_name = "REQUEST", conflicts_with = "sample")]
+    #[arg(long, value_name = "REQUEST", conflicts_with_all = ["sample", "ensemble"])]
     select: Option<PathBuf>,
-    /// The JSON file to write the answer of a sampling or a selection into (stdout without).
+    /// The JSON file to write the answer of a sampling, an ensemble or a selection into
+    /// (stdout without).
     #[arg(short, long)]
     output: Option<PathBuf>,
     /// The relative tolerance of the integrator; the one of the problem, else `1e-8`.
@@ -169,9 +175,10 @@ struct PetabArgs {
     /// The threads of a fit and a selection; the CPUs of the machine without.
     #[arg(short, long)]
     threads: Option<usize>,
-    /// Samples or selects with the simulations on `engine.wasm`, one after the other as a page
-    /// does, instead of on the native engine, so the chains and the fits are the ones of a page
-    /// to the bit.
+    /// Samples, predicts an ensemble or selects with the simulations on `engine.wasm`, one
+    /// after the other as a page does, instead of on the native engine, so the chains and the
+    /// bands are the ones of a page to the bit, and the fits of a selection the ones of a page
+    /// to the tolerance of the optimizer.
     #[cfg(feature = "browser")]
     #[arg(long)]
     browser: bool,
@@ -514,7 +521,8 @@ fn export_ode(
 }
 
 /// The command `petab`: the evaluation of a problem at its nominal values, its fit, the
-/// sampling of its posterior and the selection of its model.
+/// sampling of its posterior, the prediction bands of an ensemble and the selection of its
+/// model.
 fn petab(args: &PetabArgs) -> anyhow::Result<()> {
     let (relative, absolute) = (args.relative_tolerance, args.absolute_tolerance);
     let started = std::time::Instant::now();
@@ -589,7 +597,7 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
         let request: sbmlsim_petab::sample::SampleRequest = read_json(path)?;
         request.check()?;
         let starts = if request.starts.is_empty() {
-            vec![x]
+            vec![x.clone()]
         } else {
             request.starts
         };
@@ -611,7 +619,30 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
             chains.diagnostics.burn_in,
             chains.diagnostics.ess
         );
-        write_answer(&answer, args.output.as_deref())?;
+        write_answer(args.output.as_deref(), &serde_json::to_string(&answer)?)?;
+    }
+    if let Some(path) = &args.ensemble {
+        let mut request: sbmlsim_petab::ensemble::EnsembleRequest = read_json(path)?;
+        if request.members.is_empty() {
+            request.members = vec![x];
+        }
+        let began = std::time::Instant::now();
+        #[cfg(feature = "browser")]
+        let answer = if args.browser {
+            ensemble_on_engine_wasm(executor.plan(), &request)?
+        } else {
+            executor.predict_ensemble(&request.members, &request.settings)?
+        };
+        #[cfg(not(feature = "browser"))]
+        let answer = executor.predict_ensemble(&request.members, &request.settings)?;
+        eprintln!(
+            "{} members, {} failed, {} curves in {:.3} s",
+            answer.members,
+            answer.failures.len(),
+            answer.curves.len(),
+            began.elapsed().as_secs_f64()
+        );
+        write_answer(args.output.as_deref(), &serde_json::to_string(&answer)?)?;
     }
     if let Some(path) = &args.select {
         let request: sbmlsim_petab::select::SelectRequest = read_json(path)?;
@@ -636,21 +667,59 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
             answer.selected.as_deref().unwrap_or("none"),
             answer.stop
         );
-        write_answer(&answer, args.output.as_deref())?;
+        write_answer(args.output.as_deref(), &serde_json::to_string(&answer)?)?;
     }
     Ok(())
 }
 
-/// Writes an answer as JSON into a file, or to stdout without one.
-fn write_answer<T: serde::Serialize>(answer: &T, output: Option<&Path>) -> anyhow::Result<()> {
-    let json = serde_json::to_string(answer)?;
+/// Writes the JSON of an answer into a file, or to stdout without one.
+fn write_answer(output: Option<&Path>, json: &str) -> anyhow::Result<()> {
     match output {
         Some(path) => {
-            fs::write(path, json).with_context(|| format!("cannot write {}", path.display()))?;
+            fs::write(path, json).with_context(|| format!("cannot write {}", path.display()))
         }
-        None => println!("{json}"),
+        None => {
+            println!("{json}");
+            Ok(())
+        }
     }
-    Ok(())
+}
+
+/// Predicts the bands of an ensemble as a page does: the prediction asks for the simulations
+/// of every batch (`EnsembleAsking`, the ask/tell of `compiler.wasm`) and they run one after
+/// the other on instances of `engine.wasm`, the engine of a page, so the bands are the ones of
+/// a page to the bit. `Executor::predict_ensemble` simulates on the native engine, whose
+/// values may differ from the ones of `engine.wasm` within the tolerances of the integrator.
+#[cfg(feature = "browser")]
+fn ensemble_on_engine_wasm(
+    plan: &sbmlsim_petab::Plan,
+    request: &sbmlsim_petab::ensemble::EnsembleRequest,
+) -> anyhow::Result<sbmlsim_petab::ensemble::EnsemblePrediction> {
+    use sbmlsim_petab::ensemble::{EnsembleAsk, EnsembleAsking};
+    let runtime = sbmlsim_host::Runtime::embedded()?;
+    let mut instances = (0..plan.models.len())
+        .map(|k| {
+            let compiled = plan.compile(k)?;
+            runtime.instantiate(&compiled.wasm, &compiled.description)
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut asking = EnsembleAsking::new(plan, &request.members, &request.settings)?;
+    loop {
+        match asking.ask() {
+            EnsembleAsk::Simulate(simulations) => {
+                let results: Vec<_> = simulations
+                    .iter()
+                    .map(|simulation| {
+                        instances[simulation.model]
+                            .simulate(&simulation.request)
+                            .map_err(|error| error.to_string())
+                    })
+                    .collect();
+                asking.tell(&results)?;
+            }
+            EnsembleAsk::Done(answer) => return Ok(*answer),
+        }
+    }
 }
 
 /// Samples a problem as a page does: the sampling asks for the simulations of every batch
@@ -703,9 +772,10 @@ fn sample_on_engine_wasm(
 
 /// Selects a model as a page does: the selection asks for the simulations of the fits of every
 /// step (`SelectAsking`, the ask/tell of `compiler.wasm`) and they run one after the other on
-/// instances of `engine.wasm`, the engine of a page, so the fits are the ones of a page to the
-/// bit. `Executor::select` simulates on the native engine, whose doubles may differ from the
-/// ones of `engine.wasm` in their last bits, which the steps of an optimizer carry on.
+/// instances of `engine.wasm`, the engine of a page. `Executor::select` simulates on the
+/// native engine, whose doubles may differ from the ones of `engine.wasm` in their last bits,
+/// which the steps of an optimizer carry on. The fits of a page differ from these only where
+/// the math library of the platform and the libm of `compiler.wasm` do (`docs/selection.md`).
 #[cfg(feature = "browser")]
 fn select_on_engine_wasm(
     plan: &sbmlsim_petab::Plan,

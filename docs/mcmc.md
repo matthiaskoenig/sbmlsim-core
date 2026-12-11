@@ -83,6 +83,8 @@ The answer echoes the inverse temperatures as `betas`. The proposals of every te
 
 A stopped sampling answers the samples of the iterations it completed, the same as the first iterations of the sampling which was not stopped.
 
+The samples of the posterior after the burn-in are an ensemble whose [prediction bands](petab.md#prediction-bands-of-an-ensemble) show the uncertainty of the predictions: `petab.ensemble_from_sample(answer, burn_in=, thin=)` in python and `ensembleFromSample(answer, { burnIn, thin })` in JavaScript give its members, the `values` of the chains of the posterior.
+
 **Diagnostics.** The chains of the posterior are every chain but those of a temperature above 1. The burn-in of a chain is the sequential Geweke test of pyPESTO (`burn_in_by_sequential_geweke`, Ballnus et al. 2017): the chain without its first `i n / 20` samples is tested for equal means of its first tenth and its last half, the p-values of the parameters combined by Bonferroni, and the burn-in is the first start Holm's procedure of the level `2 (1 - Phi(zscore))` does not reject. The `burn_in` is the largest of the chains; a chain which passes no start is not `converged`. After the burn-in, `autocorrelation` is the integrated autocorrelation time of every parameter with the automatic window of Sokal as emcee estimates it (`c = 5`, of the mean autocorrelation function of the chains), and `ess` the samples of all chains after the burn-in divided by it.
 
 ## In Rust

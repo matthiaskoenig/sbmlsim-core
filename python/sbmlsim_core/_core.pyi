@@ -917,6 +917,27 @@ class PetabProblem:
         `log_posterior` and `log_prior` of every sample, the `acceptance` and `betas` of every
         chain, the `swap_rates` and the `diagnostics` (`burn_in`, `ess`, `autocorrelation`).
         """
+    def predict_ensemble(
+        self,
+        members: numpy.typing.ArrayLike,
+        *,
+        levels: Sequence[float] = (0.68, 0.95),
+        quantiles: Sequence[float] = (),
+        weights: numpy.typing.ArrayLike | None = None,
+        noise: bool = False,
+        points: int = 200,
+        batch: int = 1024,
+    ) -> dict[str, Any]:
+        """The prediction bands of an ensemble of points of the estimated parameters.
+
+        Every member (the values in the units of the model, as `predict` takes a point) is
+        predicted as `predict` does, and every curve is summarized at every time: `median`,
+        `mean`, `std`, the central `bands` of the `levels` and the `quantiles` (numpy's linear
+        quantiles, numpy's weighted `inverted_cdf` with `weights`), of the `prediction` and,
+        with `noise`, of the `observation` with the noise of the measurement. A member whose
+        simulations fail is left out and reported in `failures`. The answer is the input of
+        `fitplots.prediction_bands`.
+        """
     def select(
         self,
         space: str | PathLike[str] | Sequence[Mapping[str, Any]],

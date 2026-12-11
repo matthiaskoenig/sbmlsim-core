@@ -701,6 +701,7 @@ problem.close();
 | `fit(options)` | [the fit of a problem](#the-fit-of-a-problem) |
 | `profile(x, options)`, `fisher(x, options)`, `sensitivity(options)`, `predict(x, { points })` | [the analyses at a point](petab.md#analyses-at-a-point), the inputs of `createFitPlots` |
 | `sample(x, options)` | [the sampling of the posterior](#the-sampling-of-the-posterior) |
+| `predictEnsemble(members, options)` | [the prediction bands of an ensemble](#the-prediction-bands-of-an-ensemble) |
 | `select(options)` | [the selection of a model](#selecting-a-model) among candidates |
 | `close()` | drops the problem |
 
@@ -781,6 +782,28 @@ sampled.diagnostics;                  // burnIn, converged, autocorrelation, ess
 | `signal` | stops the sampling at its next batch; the answer has the samples of the iterations it completed and `stopped` |
 
 The answer has the `chains` (each with `x` and `values`, a `Float64Array` per sample, `logPosterior`, `logPrior`, `beta` and `acceptance`), `swapRates`, `iterations`, `evaluations`, `stopped`, `diagnostics`, the `settings` with their defaults and `seconds`. A page samples the chains of `sbmlsim-core petab --sample request.json --browser`, which simulates on `engine.wasm` as well, to the bit.
+
+### The prediction bands of an ensemble
+
+`predictEnsemble` gives the [prediction bands of an ensemble](petab.md#prediction-bands-of-an-ensemble): the prediction of every member simulated on the engine of the problem, a batch at a time on the workers of a pool, and summarized in `compiler.wasm`. `ensembleFromSample`, `ensembleFromProfiles` and `ensembleFromRuns` of `sbmlsim-core/petab` give the members of the answers of `sample`, `profile` and `fit`:
+
+```js
+import { ensembleFromSample } from "sbmlsim-core/petab";
+
+const sampled = await problem.sample(fit.x, { samples: 10000, seed: 1 });
+const members = ensembleFromSample(sampled, { burnIn: 1000, thin: 10 }); // the values of the samples
+const bands = await problem.predictEnsemble(members, {
+  levels: [0.68, 0.95],               // a band per level (these by default)
+  quantiles: [0.1, 0.9],              // further quantiles (none by default)
+  noise: true,                        // the bands of the observation as well
+  onProgress: ({ done, total }) => {}, // after every batch of members
+  signal: controller.signal,
+});
+const { predictionBands } = createFitPlots({ plot });
+plot.render(predictionBands({ ...bands, measurements }));
+```
+
+The options are `levels`, `quantiles`, `weights` (one per member), `noise`, `points` (200 times a curve), `batch` (1024 simulations at a time), `onProgress` and `signal`; an aborted `signal` rejects with its reason. The answer has the `parameters`, the number of `members`, the `failures` (`[{ member, message }]`), `weighted`, `levels`, `quantiles`, `seconds` and the `curves`, each with `observable`, `experiment`, `simulation`, `distribution`, `time` and the summaries `prediction` and `observation` (`null` without `noise`), each with `median`, `mean`, `std`, `bands` (`[{ level, lower, upper }]`) and `quantiles`, every series a `Float64Array`. A page gives the bands of `sbmlsim-core petab --ensemble request.json --browser` to the bit.
 
 ### Selecting a model
 
