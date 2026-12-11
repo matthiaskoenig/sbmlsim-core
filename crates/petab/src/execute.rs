@@ -8,15 +8,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 #[cfg(feature = "native")]
+use sbmlsim_abi::EngineError;
+#[cfg(feature = "native")]
 use sbmlsim_abi::{SimulationRequest, SimulationResult};
 #[cfg(feature = "native")]
-use sbmlsim_batch::Workers;
+use sbmlsim_batch::{Outcome, PointFailure, Workers};
 use sbmlsim_fit::{
     Condition, Curve, Definition, Derived, Form, JacobianChoice, Likelihood, NoiseKind, Parameter,
     Scale, Settings, Term,
 };
 #[cfg(feature = "native")]
-use sbmlsim_fit::{Fit, Problem};
+use sbmlsim_fit::{DIFF_STEP, Fit, Problem, Stencil};
 #[cfg(feature = "native")]
 use sbmlsim_host::LoadedModel;
 #[cfg(feature = "wasm-runtime")]
@@ -211,31 +213,39 @@ impl Executor {
 
     /// Runs one request per simulation of the plan, next to each other.
     fn run(&self, requests: &[SimulationRequest]) -> Vec<Result<SimulationResult, String>> {
-        if requests.is_empty() {
-            return Vec::new();
-        }
-        let workers = match self.workers(requests.len()) {
-            Ok(workers) => workers,
-            Err(message) => return vec![Err(message.clone()); requests.len()],
-        };
-        let items: Vec<_> = requests.iter().zip(&self.plan.simulations).collect();
-        let results = if items.len() == 1 {
-            workers.map_at_serial(
-                &items,
-                |(_, simulation)| simulation.model,
-                |instance, (request, _)| instance.simulate(request),
-            )
-        } else {
-            workers.map_at(
-                &items,
-                |(_, simulation)| simulation.model,
-                |instance, (request, _)| instance.simulate(request),
-            )
-        };
-        results
+        let items: Vec<_> = requests.iter().enumerate().collect();
+        self.run_at(&items)
             .into_iter()
             .map(|result| result.map_err(|err| err.to_string()))
             .collect()
+    }
+
+    /// Runs requests of simulations of the plan, each with the index of its simulation, next
+    /// to each other.
+    fn run_at(&self, items: &[(usize, &SimulationRequest)]) -> Vec<Outcome<SimulationResult>> {
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let workers = match self.workers(items.len()) {
+            Ok(workers) => workers,
+            Err(message) => {
+                return items
+                    .iter()
+                    .map(|_| Err(PointFailure::Engine(EngineError::Internal(message.clone()))))
+                    .collect();
+            }
+        };
+        let model = |(simulation, _): &(usize, &SimulationRequest)| {
+            self.plan.simulations[*simulation].model
+        };
+        let simulate =
+            |instance: &mut sbmlsim_host::NativeInstance,
+             (_, request): &(usize, &SimulationRequest)| { instance.simulate(request) };
+        if items.len() == 1 {
+            workers.map_at_serial(items, model, simulate)
+        } else {
+            workers.map_at(items, model, simulate)
+        }
     }
 
     /// The workers of a batch of `points` points: a pool of as many threads as the points
@@ -296,18 +306,181 @@ impl Executor {
     /// the simulations ([`Plan::simulated_sensitivities`]): `n_measurements * n_estimated`
     /// values, row major, exact to the tolerances of the integration.
     ///
+    /// A simulation whose sensitivities fail to integrate, or are not finite where its
+    /// simulated values are, while its simulation succeeds, takes the central differences of
+    /// its simulated values instead, as the jacobian of a fit does
+    /// ([`sbmlsim_fit::Problem::linearize`]): its evaluation is the one of its simulation and
+    /// [`SensitivityEvaluation::fallbacks`] names it. A simulation which fails without its
+    /// sensitivities as well, or refuses them, is a failure of the evaluation, with `NaN`
+    /// derivatives.
+    ///
     /// # Errors
     ///
     /// As [`Plan::sensitivity_request`].
-    pub fn evaluate_sensitivities(&self, x: &[f64]) -> Result<(Evaluation, Vec<f64>), PetabError> {
+    pub fn evaluate_sensitivities(&self, x: &[f64]) -> Result<SensitivityEvaluation, PetabError> {
         let (requests, links): (Vec<_>, Vec<_>) = (0..self.plan.simulations.len())
             .map(|simulation| self.plan.sensitivity_request(simulation, x))
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .unzip();
-        let results = self.run(&requests);
-        let sensitivities = self.plan.simulated_sensitivities(&results, &links);
-        Ok((self.plan.evaluate(x, &results), sensitivities))
+        let items: Vec<_> = requests.iter().enumerate().collect();
+        let outcomes = self.run_at(&items);
+        let mut failed: Vec<usize> = outcomes
+            .iter()
+            .enumerate()
+            .filter(|(_, outcome)| {
+                matches!(
+                    outcome,
+                    Err(PointFailure::Engine(EngineError::Integration { .. }))
+                )
+            })
+            .map(|(simulation, _)| simulation)
+            .collect();
+        let mut results: Vec<Result<SimulationResult, String>> = outcomes
+            .into_iter()
+            .map(|result| result.map_err(|err| err.to_string()))
+            .collect();
+        let mut derivatives = self.plan.simulated_sensitivities(&results, &links);
+        let n = x.len();
+        for (simulation, result) in results.iter().enumerate() {
+            let Ok(table) = result else { continue };
+            let simulated = self.plan.simulated_of(simulation, table);
+            let measurements = &self.plan.simulations[simulation].measurements;
+            if measurements.iter().zip(&simulated).any(|(&k, value)| {
+                value.is_finite()
+                    && derivatives[k * n..(k + 1) * n]
+                        .iter()
+                        .any(|d| !d.is_finite())
+            }) {
+                failed.push(simulation);
+            }
+        }
+        failed.sort_unstable();
+        let mut fallbacks = Vec::new();
+        for (simulation, fallback) in failed.iter().zip(self.differences(x, &failed)) {
+            let Some((table, rows)) = fallback else {
+                continue;
+            };
+            for (at, &k) in self.plan.simulations[*simulation]
+                .measurements
+                .iter()
+                .enumerate()
+            {
+                derivatives[k * n..(k + 1) * n].copy_from_slice(&rows[at * n..(at + 1) * n]);
+            }
+            results[*simulation] = Ok(table);
+            fallbacks.push(*simulation);
+        }
+        Ok(SensitivityEvaluation {
+            evaluation: self.plan.evaluate(x, &results),
+            derivatives,
+            fallbacks,
+        })
+    }
+
+    /// The simulations of `simulations` at the values of the estimated parameters without
+    /// their sensitivities, and the derivatives of their simulated values in the estimated
+    /// parameters (one row per measurement of a simulation, in its order) out of the central
+    /// differences of a fit ([`sbmlsim_fit::JacobianChoice::CentralDifferences`]): over a step
+    /// of [`DIFF_STEP`] of the search space ([`Plan::search_space`]), one-sided where the
+    /// central difference would cross a bound, and a forward difference where one of its two
+    /// points fails. `None` for a simulation which fails at the point, or at both points of a
+    /// difference.
+    fn differences(
+        &self,
+        x: &[f64],
+        simulations: &[usize],
+    ) -> Vec<Option<(SimulationResult, Vec<f64>)>> {
+        if simulations.is_empty() {
+            return Vec::new();
+        }
+        let space = self.plan.search_space();
+        let u = space.to_search(x);
+        let stencils: Vec<Stencil> = (0..x.len())
+            .map(|k| {
+                let step = DIFF_STEP * u[k].abs().max(1.0);
+                let lower = space.scales[k].to_search(space.lower[k]);
+                let upper = space.scales[k].to_search(space.upper[k]);
+                if u[k] - step >= lower && u[k] + step <= upper {
+                    Stencil::Central(step)
+                } else if u[k] + 2.0 * step <= upper {
+                    Stencil::OneSided(step)
+                } else {
+                    Stencil::OneSided(-step)
+                }
+            })
+            .collect();
+        // the points of the differences move one parameter each, the others stay at `x`
+        let points: Vec<Vec<f64>> = stencils
+            .iter()
+            .enumerate()
+            .flat_map(|(k, stencil)| stencil.shifts().into_iter().map(move |shift| (k, shift)))
+            .map(|(k, shift)| {
+                let mut point = x.to_vec();
+                point[k] = space.scales[k].to_model(u[k] + shift);
+                point
+            })
+            .collect();
+        let requests: Vec<(usize, SimulationRequest)> = simulations
+            .iter()
+            .flat_map(|&simulation| {
+                std::iter::once(x)
+                    .chain(points.iter().map(Vec::as_slice))
+                    .map(move |point| (simulation, self.plan.request(simulation, point)))
+            })
+            .collect();
+        let items: Vec<_> = requests
+            .iter()
+            .map(|(simulation, request)| (*simulation, request))
+            .collect();
+        let outcomes = self.run_at(&items);
+        let n = x.len();
+        outcomes
+            .chunks(points.len() + 1)
+            .zip(simulations)
+            .map(|(outcomes, &simulation)| {
+                let Ok(table) = &outcomes[0] else {
+                    return None;
+                };
+                let at = self.plan.simulated_of(simulation, table);
+                let moved: Vec<Option<Vec<f64>>> = outcomes[1..]
+                    .iter()
+                    .map(|outcome| {
+                        outcome
+                            .as_ref()
+                            .ok()
+                            .map(|table| self.plan.simulated_of(simulation, table))
+                    })
+                    .collect();
+                let mut rows = vec![0.0; at.len() * n];
+                let mut first = 0;
+                let mut values = Vec::with_capacity(2);
+                for (k, stencil) in stencils.iter().enumerate() {
+                    let moved = &moved[first..first + stencil.shifts().len()];
+                    first += moved.len();
+                    let (stencil, moved): (Stencil, Vec<&Vec<f64>>) = match (*stencil, moved) {
+                        (Stencil::Central(h), [Some(above), None]) => {
+                            (Stencil::Forward(h), vec![above])
+                        }
+                        (Stencil::Central(h), [None, Some(below)]) => {
+                            (Stencil::Forward(-h), vec![below])
+                        }
+                        (stencil, moved) => (
+                            stencil,
+                            moved.iter().map(Option::as_ref).collect::<Option<_>>()?,
+                        ),
+                    };
+                    // the difference is in the search space, the derivative in the value
+                    let chain = 1.0 / space.scales[k].derivative(u[k]);
+                    for (row, value) in at.iter().enumerate() {
+                        values.clear();
+                        values.extend(moved.iter().map(|point| point[row]));
+                        rows[row * n + k] = stencil.quotient(*value, &values) * chain;
+                    }
+                }
+                Some((table.clone(), rows))
+            })
+            .collect()
     }
 
     /// The definition of the fit of the problem, [`Plan::definition`].
@@ -318,6 +491,24 @@ impl Executor {
     pub fn definition(&self, start: &[f64]) -> Result<Definition, PetabError> {
         self.plan.definition(start)
     }
+}
+
+/// The evaluation of a problem with the derivatives of its simulated values in the estimated
+/// parameters, of [`Executor::evaluate_sensitivities`].
+#[cfg(feature = "native")]
+#[derive(Debug, Clone)]
+pub struct SensitivityEvaluation {
+    /// The evaluation at the point.
+    pub evaluation: Evaluation,
+    /// The derivatives of the simulated values of the measurements (in the order of the
+    /// measurement table) in the estimated parameters (in the order of [`Plan::estimated`]),
+    /// `n_measurements * n_estimated` values, row major, `NaN` in the rows of a failed
+    /// simulation.
+    pub derivatives: Vec<f64>,
+    /// The simulations, by their index, whose sensitivities failed to integrate, or were not
+    /// finite, where their simulation succeeded: their derivatives are the central
+    /// differences of their simulated values.
+    pub fallbacks: Vec<usize>,
 }
 
 /// The space a fit and a sampling search the estimated parameters of a plan in, in their

@@ -801,7 +801,10 @@ class PetabProblem:
         With `sensitivities` (since 0.78.0) the simulations integrate their forward
         sensitivities, and `simulated_sensitivities` holds the derivatives of `simulated` in
         the estimated parameters on their linear scale, one row per measurement, `NaN` in the
-        rows of a simulation which failed or refused them (algebraic rules, delays).
+        rows of a simulation which failed or refused them (algebraic rules, delays). A
+        simulation whose sensitivities fail to integrate, or are not finite, where its
+        simulation succeeds takes the central differences of its simulated values instead, as
+        the jacobian of a fit does, and `fallbacks` (since 0.81.0) counts those simulations.
         """
 
     def llh(self, x: Sequence[float] | None = None) -> float:

@@ -1382,6 +1382,31 @@ impl Plan {
         out
     }
 
+    /// The simulated values of the measurements of a simulation out of its table, in the order
+    /// of its [`PlannedSimulation::measurements`], as [`Plan::evaluate`] reads them: `NaN` for
+    /// a measurement whose time or column the table has not.
+    #[must_use]
+    pub fn simulated_of(&self, simulation: usize, table: &SimulationResult) -> Vec<f64> {
+        let width = table.columns.len();
+        let times: Vec<f64> = (0..table.n_rows)
+            .map(|row| table.values[row * width])
+            .collect();
+        self.simulations[simulation]
+            .measurements
+            .iter()
+            .map(|&k| {
+                let m = &self.measurements[k];
+                match (
+                    row_of(m.time, &times, m.after),
+                    table.columns.iter().position(|c| *c == m.column),
+                ) {
+                    (Some(row), Some(column)) => table.values[row * width + column],
+                    _ => f64::NAN,
+                }
+            })
+            .collect()
+    }
+
     /// Whether an estimated parameter has a prior, which makes the objective of PEtab the
     /// negative log posterior, with the uniform priors of the others, instead of the negative
     /// log-likelihood.
