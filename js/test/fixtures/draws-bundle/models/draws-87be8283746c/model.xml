@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?><sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" xmlns:distrib="http://www.sbml.org/sbml/level3/version1/distrib/version1" level="3" version="2" distrib:required="true">
+  <model metaid="draws" id="draws">
+    <listOfParameters>
+      <parameter id="mu" value="1" constant="true">
+        <distrib:listOfUncertainties>
+          <distrib:uncertainty name="fit draws">
+            <distrib:uncertParameter distrib:type="distribution">
+              <math xmlns="http://www.w3.org/1998/Math/MathML">
+                <apply>
+                  <csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/lognormal"> lognormal </csymbol>
+                  <cn> 0 </cn>
+                  <cn> 0.2 </cn>
+                </apply>
+              </math>
+            </distrib:uncertParameter>
+          </distrib:uncertainty>
+        </distrib:listOfUncertainties>
+      </parameter>
+      <parameter id="k" constant="true"/>
+      <parameter id="x0" value="1" constant="true"/>
+      <parameter id="x" constant="false"/>
+    <parameter id="panel_score__0" value="0.0" units="dimensionless" constant="true"/><parameter id="panel_draw__X0" units="dimensionless" constant="true"/></listOfParameters>
+    <listOfInitialAssignments>
+      <initialAssignment symbol="k">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/distrib/normal"> normal </csymbol>
+            <ci> mu </ci>
+            <cn> 0.1 </cn>
+          </apply>
+        </math>
+      </initialAssignment>
+      <initialAssignment symbol="x">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <ci> x0 </ci>
+        </math>
+      </initialAssignment>
+    <initialAssignment symbol="panel_draw__X0"><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/><cn type="real"> 1.0 </cn><apply><exp/><apply><times/><cn type="real"> 0.2 </cn><ci> panel_score__0 </ci></apply></apply></apply></math></initialAssignment><initialAssignment symbol="x0"><math xmlns="http://www.w3.org/1998/Math/MathML"><ci> panel_draw__X0 </ci></math></initialAssignment></listOfInitialAssignments>
+    <listOfRules>
+      <rateRule variable="x">
+        <math xmlns="http://www.w3.org/1998/Math/MathML">
+          <apply>
+            <times/>
+            <apply>
+              <minus/>
+              <ci> k </ci>
+            </apply>
+            <ci> x </ci>
+          </apply>
+        </math>
+      </rateRule>
+    </listOfRules>
+  </model>
+</sbml>

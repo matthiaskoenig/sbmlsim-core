@@ -17,6 +17,7 @@ import {
   PANEL_MODEL,
   ROOT,
   compilerWasm,
+  drawsBundle,
   fileFetch,
   nodeWorker,
   panelBundle,
@@ -84,7 +85,7 @@ test("the committed inline build is the one of the sources", () => {
 test("the inline build is one classic script of the version of the package", () => {
   const { version } = JSON.parse(readFileSync(path.join(ROOT, "js", "package.json"), "utf8"));
   assert.equal(core.CORE_VERSION, version);
-  assert.equal(core.BUNDLE_CONTRACT, "panelbundle/6");
+  assert.equal(core.BUNDLE_CONTRACT, "panelbundle/7");
   const text = readFileSync(SCRIPT, "utf8");
   for (const syntax of ["import.meta", "\nexport ", "\nimport "]) assert.ok(!text.includes(syntax), syntax);
   assert.equal(typeof core.WORKER_SOURCE, "string");
@@ -197,4 +198,71 @@ test("a file the bundle does not have is a 404 of the inline endpoint, and nothi
     globalThis.fetch = original;
   }
   assert.deepEqual(fetched, []);
+});
+
+test("the bundle as its JSON text keeps a seed past 2^53, which an object of JSON.parse rounds (since 0.81.0)", async () => {
+  // the panel of the largest seed of the draws toy of sbmlsim, whose grid draws what the service
+  // draws by its bits, from the bundle held in memory as its text
+  const bundleFile = drawsBundle();
+  const text = readFileSync(bundleFile, "utf8");
+  const content = JSON.parse(text);
+  const models = {};
+  for (const entry of Object.values(content.models)) {
+    for (const name of ["model.wasm", "model.json"]) {
+      models[`${entry.compiled}/${name}`] = readFileSync(path.join(path.dirname(bundleFile), entry.compiled, name));
+    }
+  }
+  const served = JSON.parse(readFileSync(path.join(path.dirname(bundleFile), "service-answers.json"), "utf8"))[
+    'panels/decay_big/simulate {"grid":{"x0":3}}'
+  ];
+  const endpoint = core.createInlineEndpoint({
+    bundle: text,
+    files: models,
+    ...runtimeBytes(),
+    workers: 1,
+    createWorker: () => new Worker(core.WORKER_SOURCE, { eval: true }),
+  });
+  try {
+    const response = await endpoint("local:draws/api/models/draws/panels/decay_big/simulate", {
+      method: "POST",
+      body: JSON.stringify(served.request),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    const doubles = (values) => Array.from(new BigUint64Array(Float64Array.from(values).buffer));
+    served.curves.x.forEach((row, g) => assert.deepEqual(doubles(body.curves.x[g]), doubles(row), `point ${g}`));
+  } finally {
+    endpoint.close();
+  }
+  // an object of JSON.parse holds the double nearest a seed past 2^53, which is another seed: the
+  // largest seed rounds to 2^64 and the child seed 12044954469832556778 of a point of a scan to a
+  // seed below 2^64, either refused instead of drawn from
+  assert.throws(
+    () => core.createInlineEndpoint({ bundle: content, files: models, ...runtimeBytes(), workers: 1 }),
+    /the seed 18446744073709552000, which is no integer below 2\^53 .* as its JSON text/,
+  );
+  const scan = JSON.parse(text.replaceAll("18446744073709551615", "7"));
+  assert.equal(scan.answers[scan.variant].figures.scan.runs["task_scan[1]"].seed, 12044954469832557000);
+  assert.throws(
+    () => core.createInlineEndpoint({ bundle: scan, files: models, ...runtimeBytes(), workers: 1 }),
+    /the seed \d+, which is no integer below 2\^53/,
+  );
+  // a seed below 2^53 of an object is the seed itself
+  const small = JSON.parse(text.replaceAll(/"seed": \d{17,}/g, '"seed": 7'));
+  const rounded = core.createInlineEndpoint({
+    bundle: small,
+    files: models,
+    ...runtimeBytes(),
+    workers: 1,
+    createWorker: () => new Worker(core.WORKER_SOURCE, { eval: true }),
+  });
+  try {
+    const response = await rounded("local:draws/api/models/draws/panels/decay_big/simulate", {
+      method: "POST",
+      body: JSON.stringify(served.request),
+    });
+    assert.equal(response.status, 200);
+  } finally {
+    rounded.close();
+  }
 });

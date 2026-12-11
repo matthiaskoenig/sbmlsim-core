@@ -1,6 +1,6 @@
 // The routes of the panel service of sbmlsim (`python -m sbmlsim.serve`) answered inside a page:
 // `createPanelEndpoint` gives a function with the signature of `fetch` which answers the
-// requests of the panels of one model from a bundle (`panelbundle/6`, written by
+// requests of the panels of one model from a bundle (`panelbundle/7`, written by
 // `python -m sbmlsim.serve --export`) and runs their simulations on a pool of workers
 // (`pool.mjs`), so a panel app is a static page without a server.
 //
@@ -82,6 +82,17 @@
 // included, and a knob of the condition equilibrates again; a condition without a steady state is a
 // point which did not integrate.
 //
+// A recipe of a panel which declares a seed carries it as `seed` (since 0.81.0, an integer of
+// `[0, 2^64)`, read from the bundle by `parseJson`, so a seed past 2^53 keeps its digits), which
+// the draws of distrib of its model come from. The service runs a panel as a scan of its seed, so
+// the point of the flat index `i` of a run sends the seed `child_seed(seed, i)` of sbmlsim-core
+// (`childSeed`, the seed itself for the point 0) as the `seed` of its request: the point `i` of a
+// grid of a panel or a map panel, the draw `g * draws + d` of the band of the point `g` (the draws
+// of a band are a run of their own, the grid by the draws in C order) and the patient `i` of a
+// population; a run of one state, a live figure among them, sends the seed itself, which is the
+// seed of its point of the experiment. A run of a model which draws (`draws` of its `model.json`)
+// without a seed is refused with the 422 of the service, which names the draws and the seed.
+//
 // A binding of a live figure (`livefigure/2`) has a `simulation` or, with `simulation: null`,
 // `points` (keys of runs) and `at`: its element has one point per key, the row of the run whose
 // delivered x, `(t + x_shift) * x_factor`, is `at` (the last of two), `null` for a run which did not
@@ -121,7 +132,11 @@
 // runs at most `MAX_DRAWS` simulations, which wait for the slots of the pool as the points of a
 // panel do and are dropped when the request aborts.
 //
-// The bundle is of the contract `panelbundle/6` since 0.78.0: its `variant` names the default
+// The bundle is of the contract `panelbundle/7` since 0.81.0: a run of a panel which declares a seed
+// carries it, `seed`, which the endpoint draws the seed of every point from (above); an endpoint of
+// before would run such a run without its seeds, so it refuses a `/7` bundle as one of another
+// contract, and this endpoint refuses a bundle of `/6`.
+// `panelbundle/6` (0.78.0): its `variant` names the default
 // variant, whose answers a request without a variant gets, and `answers` carries them once, under
 // that variant, without the key "". A bundle of `panelbundle/5` carried them twice, under "" and
 // under the variant, since its reader looked the answers up by the query alone. An endpoint of
@@ -196,6 +211,7 @@
 // scan instead of the grid and the draws. It identifies what was simulated by this endpoint; it is
 // not the hash of the service, whose engine and settings differ.
 
+import { childSeed, parseJson, stringifyJson } from "./calls.mjs";
 import { EngineError } from "./loader.mjs";
 import { DeadlineError, Slots, createPool, defaultWorkers, simulationSlots } from "./pool.mjs";
 
@@ -206,7 +222,7 @@ export const CORE_VERSION = "0.80.0";
 export const ENGINE = `sbmlsim-core ${CORE_VERSION}`;
 
 /** The contract of a bundle this endpoint reads. */
-export const BUNDLE_CONTRACT = "panelbundle/6";
+export const BUNDLE_CONTRACT = "panelbundle/7";
 
 /** The contract of the declaration and of the simulation of a panel. */
 export const PANEL_CONTRACT = "panel/2";
@@ -271,9 +287,23 @@ class HttpError extends Error {
   }
 }
 
-/** A JSON `Response`. */
+/**
+ * The JSON of a body: `JSON.stringify`, and a seed past 2^53 (a `BigInt`, see `parseJson`) by its
+ * digits, which `JSON.stringify` refuses, written by `stringifyJson`, whose replacer the large
+ * answers without one do not pay for.
+ */
+function bodyJson(body) {
+  try {
+    return JSON.stringify(body);
+  } catch (error) {
+    if (error instanceof TypeError) return stringifyJson(body);
+    throw error;
+  }
+}
+
+/** A JSON `Response`, a seed past 2^53 (a `BigInt`, see `parseJson`) by its digits. */
 function json(status, body, headers = {}) {
-  return new Response(JSON.stringify(body), {
+  return new Response(bodyJson(body), {
     status,
     headers: { "content-type": "application/json", ...headers },
   });
@@ -308,6 +338,8 @@ export function knobValues(knob, n = knob.steps) {
  * separators=(",", ":"))` of Python escapes it). A field whose value is `undefined` is left out.
  */
 export function canonicalJson(value) {
+  // a seed past 2^53, a `BigInt` of the bundle (`parseJson`), by its digits
+  if (typeof value === "bigint") return value.toString();
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value ?? null).replace(
       /[\u0080-￿]/g,
@@ -699,6 +731,48 @@ function product(axes) {
  */
 function failedPoint(error) {
   return error instanceof EngineError || error instanceof DeadlineError;
+}
+
+/**
+ * The seed of a run of a recipe (`seed`, since 0.81.0): a `BigInt`, `null` for a run without
+ * one. A seed which is no integer of `[0, 2^64)` is a bundle sbmlsim does not write, a 500.
+ */
+function runSeed(run, id) {
+  const seed = run.seed ?? null;
+  if (seed === null) return null;
+  const valid = typeof seed === "bigint" ? seed >= 0n && seed < 2n ** 64n : Number.isSafeInteger(seed) && seed >= 0;
+  if (!valid) throw new Error(`the run of ${id} has the seed ${String(seed)}, not an integer of [0, 2^64)`);
+  return BigInt(seed);
+}
+
+/**
+ * The seed of the point `index` of a run of the seed `seed`, `child_seed(seed, index)` of
+ * sbmlsim-core (`childSeed`), the seed itself for the point 0, as the digits a request carries;
+ * `null` for a run without a seed. The service runs a panel as a scan of its seed, whose point of
+ * the flat index `index` draws from that seed.
+ */
+function pointSeed(seed, index) {
+  return seed === null ? null : childSeed(seed, index).toString();
+}
+
+/**
+ * Refuses a run of a model which draws (the `draws` of its `model.json`) without a seed, as the
+ * service refuses a panel of such a model without one (`SeedError`, a 422): its every simulation
+ * draws from the seed, and the engine refuses a request without one.
+ */
+function checkSeed(info, seed, id) {
+  if (seed !== null || info.draws.length === 0) return;
+  throw new HttpError(
+    422,
+    `The panel '${id}' runs a model which draws ${info.draws.join(", ")} of distrib in its initial assignments, ` +
+      "which every simulation draws from its seed: the panel declares no seed, give it one, " +
+      "`PanelSimulation(seed=...)` or the attribute `seed` of its `simulation`.",
+  );
+}
+
+/** A request of `simulation/1` with the seed of its point, unchanged for a point without one. */
+function seeded(request, seed) {
+  return seed === null || seed === undefined ? request : { ...request, seed: BigInt(seed) };
 }
 
 /** The runs of the points of a model, shared by the requests of one state (see the module comment). */
@@ -1488,7 +1562,8 @@ export function createPanelEndpoint(options) {
       loading = (async () => {
         const response = await load(bundleUrl);
         if (!response.ok) throw new Error(`${bundleUrl} answers ${response.status}`);
-        const data = await response.json();
+        // a seed past 2^53 is a `BigInt` of its exact value, not the double nearest it
+        const data = parseJson(await response.text());
         if (data?.contract !== BUNDLE_CONTRACT) {
           throw new Error(`the bundle is of the contract ${data?.contract}, not ${BUNDLE_CONTRACT}`);
         }
@@ -1567,7 +1642,7 @@ export function createPanelEndpoint(options) {
             }),
           };
         }
-        return { poolKey, selections: entry.selections, settings };
+        return { poolKey, selections: entry.selections, settings, draws: description.draws ?? [] };
       })();
       model.catch(() => models.delete(key));
       models.set(key, model);
@@ -1603,7 +1678,8 @@ export function createPanelEndpoint(options) {
 
   /**
    * The run of the points of a run of a recipe (`Runs.get`): one request of `simulation/1` per
-   * point (`{preinit, changes}`), `null` for a point which does not integrate. An error of the
+   * point (`{preinit, changes, seed}`, the seed the digits of the seed of the point or `null`),
+   * `null` for a point which does not integrate. An error of the
    * engine is a point which failed, any other error fails the run; the simulations wait for a slot
    * of the pool (`MAX_QUEUED_SIMULATIONS`) in the order of the list.
    */
@@ -1612,19 +1688,22 @@ export function createPanelEndpoint(options) {
     const output = outputOf(run);
     const steadyState = steadyStateOf(run);
     return Promise.all(
-      list.map(({ preinit, changes }) =>
+      list.map(({ preinit, changes, seed }) =>
         slots.run(() => {
-          const request = {
-            contract: "simulation/1",
-            start: run.start,
-            end: run.end,
-            output,
-            preinit,
-            changes,
-            steady_state: steadyState,
-            selections: info.selections,
-            settings: info.settings,
-          };
+          const request = seeded(
+            {
+              contract: "simulation/1",
+              start: run.start,
+              end: run.end,
+              output,
+              preinit,
+              changes,
+              steady_state: steadyState,
+              selections: info.selections,
+              settings: info.settings,
+            },
+            seed,
+          );
           return pool.simulate(info.poolKey, request, { ...jobs, signal: runSignal }).catch((error) => {
             if (failedPoint(error)) return null;
             throw error;
@@ -1646,6 +1725,8 @@ export function createPanelEndpoint(options) {
     checkKnobs(panel, knobs, values, grid, run);
     const asked = resolveDraws(panel, run.uncertainty, draws);
     const info = await abortable(modelOf(bundleData, pool, run.model), signal);
+    const seed = runSeed(run, `the panel ${panel}`);
+    checkSeed(info, seed, panel);
 
     const axes = knobs
       .filter((knob) => knob.id in grid)
@@ -1657,12 +1738,17 @@ export function createPanelEndpoint(options) {
       }));
     const fixed = {};
     for (const knob of knobs) if (!(knob.id in grid)) fixed[knob.id] = values[knob.id] ?? knob.default;
-    const points = product(axes).map((point) => {
+    // the point of the flat index `g` of the grid draws from the child seed `g` of the seed
+    const points = product(axes).map((point, g) => {
       const state = { ...fixed };
       axes.forEach((axis, i) => {
         state[axis.id] = point[i];
       });
-      return { preinit: preinitOf(run, knobs, state, `the panel ${panel}`), changes: changesOf(run, state) };
+      return {
+        preinit: preinitOf(run, knobs, state, `the panel ${panel}`),
+        changes: changesOf(run, state),
+        seed: pointSeed(seed, g),
+      };
     });
 
     const output = outputOf(run);
@@ -1736,11 +1822,17 @@ export function createPanelEndpoint(options) {
       const low = (1 - level) / 2;
       const high = (1 + level) / 2;
       const curveIds = (declaration.curves ?? []).map((curve) => curve.id);
-      const ofPoint = async (point) => {
-        const drawPoints = vectors.map((vector) => {
+      const ofPoint = async (point, g) => {
+        // the draws of a band are a run of their own, the grid by the draws in C order: the draw
+        // `d` of the point `g` draws from the child seed `g * draws + d` of the seed
+        const drawPoints = vectors.map((vector, d) => {
           const preinit = new Map(point.preinit);
           parameters.forEach((id, k) => preinit.set(id, vector[k]));
-          return { preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), changes: point.changes };
+          return {
+            preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+            changes: point.changes,
+            seed: pointSeed(seed, g * asked + d),
+          };
         });
         const drawKey = JSON.stringify([run.model, run.start, run.end, run.points, output, run.steady_state, drawPoints]);
         const drawn = rowsOf(await runs.get(drawKey, runner(drawPoints), signal));
@@ -1824,12 +1916,15 @@ export function createPanelEndpoint(options) {
   /**
    * Runs one state of the knobs of a recipe: its pre-initialization, the target and the
    * parameter of every knob at its value, its timed changes and its doses, one request of
-   * `simulation/1`; `null` for a run which does not integrate.
+   * `simulation/1` of the seed of the point `index` of the run (the seed itself for 0, see
+   * `pointSeed`); `null` for a run which does not integrate.
    */
-  const runState = async (bundleData, pool, id, run, knobs, values, signal, jobs) => {
+  const runState = async (bundleData, pool, id, run, knobs, values, signal, jobs, index = 0) => {
     const info = await abortable(modelOf(bundleData, pool, run.model), signal);
+    const seed = runSeed(run, id);
+    checkSeed(info, seed, id);
     const state = stateOf(knobs, values);
-    const point = { preinit: preinitOf(run, knobs, state, id), changes: changesOf(run, state) };
+    const point = { preinit: preinitOf(run, knobs, state, id), changes: changesOf(run, state), seed: pointSeed(seed, index) };
     const key = JSON.stringify([run.model, run.start ?? 0, run.end, run.points, outputOf(run), run.steady_state, [point]]);
     const slots = simulationSlots(pool, maxQueuedSimulations);
     const [result] = await runs.get(
@@ -1840,17 +1935,20 @@ export function createPanelEndpoint(options) {
             () =>
               pool.simulate(
                 info.poolKey,
-                {
-                  contract: "simulation/1",
-                  start: run.start ?? 0,
-                  end: run.end,
-                  output: outputOf(run),
-                  preinit: point.preinit,
-                  changes: point.changes,
-                  steady_state: steadyStateOf(run),
-                  selections: info.selections,
-                  settings: info.settings,
-                },
+                seeded(
+                  {
+                    contract: "simulation/1",
+                    start: run.start ?? 0,
+                    end: run.end,
+                    output: outputOf(run),
+                    preinit: point.preinit,
+                    changes: point.changes,
+                    steady_state: steadyStateOf(run),
+                    selections: info.selections,
+                    settings: info.settings,
+                  },
+                  point.seed,
+                ),
                 { ...jobs, signal: runSignal },
               ),
             runSignal,
@@ -1939,7 +2037,8 @@ export function createPanelEndpoint(options) {
       });
       return state;
     });
-    const results = await Promise.all(states.map((state) => runState(bundleData, pool, id, run, knobs, state, signal, jobs)));
+    // the point of the flat index `g` of the grid draws from the child seed `g` of the seed
+    const results = await Promise.all(states.map((state, g) => runState(bundleData, pool, id, run, knobs, state, signal, jobs, g)));
     const ids = Object.keys(run.curves ?? {});
     const runsOf = results.map((result) => curvesOfRun(id, run, result, ids));
     const failed = results.flatMap((result, index) => (result === null ? [index] : []));
@@ -2016,7 +2115,7 @@ export function createPanelEndpoint(options) {
     const keys = Object.keys(answer.runs ?? {});
     const bindings = declaration.bindings ?? [];
     const results = await Promise.all(
-      keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal, jobs)),
+      keys.map((key) => runState(bundleData, pool, `${id}/${key}`, answer.runs[key], knobs, values, signal, jobs)),
     );
     const read = {};
     keys.forEach((key, k) => {
@@ -2135,11 +2234,14 @@ export function createPanelEndpoint(options) {
     }
     const parameters = run.scores.parameters;
     const changes = changesOf(run, numbers);
-    const points = run.scores.values.map((row) => {
+    const seed = runSeed(run, `the population ${id}`);
+    checkSeed(info, seed, id);
+    // the patient `i` draws from the child seed `i` of the seed
+    const points = run.scores.values.map((row, i) => {
       if (row.length !== parameters.length) throw new Error(`the run of the population ${id} has a row of ${row.length} scores, not ${parameters.length}`);
       const preinit = new Map(base);
       parameters.forEach((parameter, k) => preinit.set(parameter, row[k]));
-      return { preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), changes };
+      return { preinit: [...preinit].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), changes, seed: pointSeed(seed, i) };
     });
     const runKey = JSON.stringify([run.model, run.start, run.end, run.points, outputOf(run), run.steady_state, points]);
     const results = await runs.get(runKey, pointsRunner(pool, info, run, points, jobs), signal);

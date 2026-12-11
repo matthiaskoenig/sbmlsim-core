@@ -231,6 +231,40 @@ export function seedDigits(seed, what) {
   return seed.toString();
 }
 
+/** The mask of 64 bits of the arithmetic of a seed. */
+const U64_MASK = (1n << 64n) - 1n;
+
+/** The SplitMix64 finalizer of a value of 64 bits. */
+function mix64(value) {
+  let z = value & U64_MASK;
+  z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & U64_MASK;
+  z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & U64_MASK;
+  return z ^ (z >> 31n);
+}
+
+/**
+ * The seed of the simulation `index` of a run of many from the seed of the run: `child_seed` of
+ * `sbmlsim_abi::draws`, the seed itself for the simulation 0, else the SplitMix64 finalizer of the
+ * seed plus the one of the index times the golden ratio of 64 bits. It is the seed of the point
+ * `index` of a scan, the condition `index` of a fit and the experiment `index` of a PEtab problem,
+ * so a host which runs the simulations of a run one by one draws what the run draws.
+ *
+ * @param {bigint|number} seed the seed of the run, an integer of `[0, 2^64)`
+ * @param {bigint|number} index the index of the simulation, a whole number
+ * @returns {bigint} the seed of the simulation
+ * @throws {RangeError} for a seed or an index which is no such integer
+ */
+export function childSeed(seed, index) {
+  const digits = seedDigits(seed, "the seed of a run");
+  if (digits === undefined) throw new RangeError("the seed of a run is an integer of [0, 2^64), not none");
+  const parent = BigInt(digits);
+  const valid = typeof index === "bigint" ? index >= 0n : Number.isSafeInteger(index) && index >= 0;
+  if (!valid) throw new RangeError(`the index of a simulation is a whole number, not ${String(index)}`);
+  const at = BigInt(index);
+  if (at === 0n) return parent;
+  return mix64(parent + mix64(at * 0x9e3779b97f4a7c15n));
+}
+
 /** The JSON of an object `text` with the field `seed` of the digits `digits`, unchanged without. */
 export function withSeed(text, digits) {
   if (digits === undefined) return text;

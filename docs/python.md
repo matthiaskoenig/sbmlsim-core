@@ -292,7 +292,7 @@ The package carries everything a page needs to simulate models compiled here wit
 | `sbmlsim_core.web.figure_script()` | the script of a static report: the inline build and `plot.wasm` as base64, which hydrates every `<figure data-figure>`, see [Interactive figures](javascript.md#interactive-figures) |
 | `sbmlsim_core.THIRD_PARTY` | the notices of the engine's libraries, which a page distributing the engine must carry |
 
-`sbmlsimCore.createInlineEndpoint({ bundle, files, engine, mathlib })` is the [panel endpoint](javascript.md#the-panel-endpoint) of a bundle in memory: `bundle` is the content of `bundle.json`, `files` its compiled models by bundle path (`models/<key>/model.wasm` and `model.json`). A page which embeds the script, the runtime, a bundle and its models as base64 opens from `file://`.
+`sbmlsimCore.createInlineEndpoint({ bundle, files, engine, mathlib })` is the [panel endpoint](javascript.md#the-panel-endpoint) of a bundle in memory: `bundle` is the text of `bundle.json` (since 0.81.0; an object of `JSON.parse` would round a seed past 2^53) or its content, `files` its compiled models by bundle path (`models/<key>/model.wasm` and `model.json`). A page which embeds the script, the runtime, a bundle and its models as base64 opens from `file://`.
 
 ## Charts
 

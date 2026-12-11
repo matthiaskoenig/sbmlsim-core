@@ -300,7 +300,7 @@ test("the errors of the routes", async () => {
   assert.equal((await call(later, "/api/models/toy/app")).status, 200);
   // a bundle of another contract
   const other = create({ fetch: async () => new Response(JSON.stringify({ contract: "panelbundle/1" })) });
-  assert.match((await call(other, "/api/models/toy/app")).body.detail, /of the contract panelbundle\/1, not panelbundle\/6/);
+  assert.match((await call(other, "/api/models/toy/app")).body.detail, /of the contract panelbundle\/1, not panelbundle\/7/);
   // a bundle of `panelbundle/5`, which carries the answers of the default variant under "" as well
   const five = structuredClone(bundle);
   delete five.variant;
@@ -308,7 +308,13 @@ test("the errors of the routes", async () => {
   five.answers = { "": five.answers.default, ...five.answers };
   const refusedFive = await call(create({ fetch: bundleFetch(five) }), "/api/models/toy/app");
   assert.equal(refusedFive.status, 500);
-  assert.match(refusedFive.body.detail, /of the contract panelbundle\/5, not panelbundle\/6/);
+  assert.match(refusedFive.body.detail, /of the contract panelbundle\/5, not panelbundle\/7/);
+  // a bundle of `panelbundle/6`, whose runs carry no seed for an endpoint to draw from
+  const six = structuredClone(bundle);
+  six.contract = "panelbundle/6";
+  const refusedSix = await call(create({ fetch: bundleFetch(six) }), "/api/models/toy/app");
+  assert.equal(refusedSix.status, 500);
+  assert.match(refusedSix.body.detail, /of the contract panelbundle\/6, not panelbundle\/7/);
   // a declaration of a panel of another contract, e.g. `panel/1` without its bands
   const old = create({
     fetch: async (url) => {

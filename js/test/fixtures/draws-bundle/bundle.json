@@ -1,0 +1,1927 @@
+{
+ "contract": "panelbundle/7",
+ "model": "draws",
+ "title": "A decay at a drawn rate",
+ "sbmlsim": "0.73.0",
+ "variant": "draws",
+ "answers": {
+  "draws": {
+   "app": null,
+   "panels": {
+    "decay": {
+     "declaration": {
+      "contract": "panel/2",
+      "panel": {
+       "id": "decay",
+       "title": "Decay at a drawn rate",
+       "subtitle": "",
+       "x_label": "time",
+       "y_label": "",
+       "y_min": null,
+       "y_max": null,
+       "x_max": null,
+       "pk": false
+      },
+      "axes": [
+       {
+        "id": "x0",
+        "label": "x0",
+        "target": "x0",
+        "unit": null,
+        "kind": "range",
+        "min": 0.5,
+        "max": 2.0,
+        "steps": 3,
+        "choices": [],
+        "default": 1.0
+       }
+      ],
+      "curves": [
+       {
+        "id": "x",
+        "label": "x",
+        "unit": null,
+        "scale": "linear",
+        "conversion": null
+       }
+      ],
+      "data": [],
+      "bands": [],
+      "simulation": {
+       "variant": null,
+       "start": 0.0,
+       "end": 5.0,
+       "points": 20,
+       "x_unit": null,
+       "preinit": {},
+       "derived": {},
+       "dosing": [],
+       "uncertainty": {
+        "draws": 2,
+        "max_draws": 4,
+        "level": 0.8,
+        "seed": 0
+       },
+       "changes": [],
+       "output": "grid",
+       "times": [],
+       "steady_state": null,
+       "time_shift": 0.0,
+       "seed": 7
+      },
+      "limits": {
+       "end": 1000000.0,
+       "points": 2000,
+       "knobs": 16,
+       "grid": 64,
+       "curves": 16
+      }
+     },
+     "data": {
+      "contract": "paneldata/1",
+      "series": []
+     },
+     "run": {
+      "variant": "draws",
+      "model": "draws",
+      "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+      "start": 0.0,
+      "end": 5.0,
+      "points": 20,
+      "x": [
+       0.0,
+       0.25,
+       0.5,
+       0.75,
+       1.0,
+       1.25,
+       1.5,
+       1.75,
+       2.0,
+       2.25,
+       2.5,
+       2.75,
+       3.0,
+       3.25,
+       3.5,
+       3.75,
+       4.0,
+       4.25,
+       4.5,
+       4.75,
+       5.0
+      ],
+      "x_factor": 1.0,
+      "x_shift": 0.0,
+      "steady_state": null,
+      "units": {
+       "x": null
+      },
+      "curves": {
+       "x": {
+        "selection": "x",
+        "factor": 1.0
+       }
+      },
+      "preinit": [],
+      "changes": [],
+      "output": "grid",
+      "times": [],
+      "knobs": {
+       "x0": {
+        "target": "x0",
+        "factor": 1.0,
+        "offset": 0.0,
+        "parameter": null,
+        "unit": ""
+       }
+      },
+      "dosing": [],
+      "uncertainty": {
+       "fit": "fit draws",
+       "level": 0.8,
+       "seed": 0,
+       "default_draws": 2,
+       "max_draws": 4,
+       "parameters": [
+        "mu"
+       ],
+       "draws": [
+        [
+         1.0418147047610566
+        ],
+        [
+         1.2257033478391834
+        ],
+        [
+         0.764702113641414
+        ],
+        [
+         0.8753767315195491
+        ]
+       ]
+      },
+      "seed": 7
+     }
+    },
+    "decay_big": {
+     "declaration": {
+      "contract": "panel/2",
+      "panel": {
+       "id": "decay_big",
+       "title": "Decay at a drawn rate, the largest seed",
+       "subtitle": "",
+       "x_label": "time",
+       "y_label": "",
+       "y_min": null,
+       "y_max": null,
+       "x_max": null,
+       "pk": false
+      },
+      "axes": [
+       {
+        "id": "x0",
+        "label": "x0",
+        "target": "x0",
+        "unit": null,
+        "kind": "range",
+        "min": 0.5,
+        "max": 2.0,
+        "steps": 3,
+        "choices": [],
+        "default": 1.0
+       }
+      ],
+      "curves": [
+       {
+        "id": "x",
+        "label": "x",
+        "unit": null,
+        "scale": "linear",
+        "conversion": null
+       }
+      ],
+      "data": [],
+      "bands": [],
+      "simulation": {
+       "variant": null,
+       "start": 0.0,
+       "end": 5.0,
+       "points": 20,
+       "x_unit": null,
+       "preinit": {},
+       "derived": {},
+       "dosing": [],
+       "uncertainty": null,
+       "changes": [],
+       "output": "grid",
+       "times": [],
+       "steady_state": null,
+       "time_shift": 0.0,
+       "seed": 18446744073709551615
+      },
+      "limits": {
+       "end": 1000000.0,
+       "points": 2000,
+       "knobs": 16,
+       "grid": 64,
+       "curves": 16
+      }
+     },
+     "data": {
+      "contract": "paneldata/1",
+      "series": []
+     },
+     "run": {
+      "variant": "draws",
+      "model": "draws",
+      "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+      "start": 0.0,
+      "end": 5.0,
+      "points": 20,
+      "x": [
+       0.0,
+       0.25,
+       0.5,
+       0.75,
+       1.0,
+       1.25,
+       1.5,
+       1.75,
+       2.0,
+       2.25,
+       2.5,
+       2.75,
+       3.0,
+       3.25,
+       3.5,
+       3.75,
+       4.0,
+       4.25,
+       4.5,
+       4.75,
+       5.0
+      ],
+      "x_factor": 1.0,
+      "x_shift": 0.0,
+      "steady_state": null,
+      "units": {
+       "x": null
+      },
+      "curves": {
+       "x": {
+        "selection": "x",
+        "factor": 1.0
+       }
+      },
+      "preinit": [],
+      "changes": [],
+      "output": "grid",
+      "times": [],
+      "knobs": {
+       "x0": {
+        "target": "x0",
+        "factor": 1.0,
+        "offset": 0.0,
+        "parameter": null,
+        "unit": ""
+       }
+      },
+      "dosing": [],
+      "uncertainty": null,
+      "seed": 18446744073709551615
+     }
+    }
+   },
+   "maps": {},
+   "figures": {
+    "timecourse": {
+     "declaration": {
+      "contract": "livefigure/2",
+      "figure": {
+       "id": "timecourse",
+       "title": "Decay of the seed 7"
+      },
+      "spec": {
+       "contract": "figure/1",
+       "width": 504.0,
+       "height": 360.0,
+       "fonts": {
+        "title": 25.0,
+        "label": 18.0,
+        "tick": 15.0,
+        "tick_y": 15.0,
+        "legend": 13.0,
+        "title_weight": "bold",
+        "label_weight": "bold"
+       },
+       "grid": {
+        "rows": 1,
+        "columns": 1,
+        "wspace": 0.3,
+        "hspace": 0.3
+       },
+       "legend": {
+        "scope": "plot",
+        "position": "inside"
+       },
+       "plots": [
+        {
+         "id": "p0",
+         "row": 0,
+         "column": 0,
+         "row_span": 1,
+         "column_span": 1,
+         "x": {
+          "label": "time",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "y": {
+          "label": "x",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "legend": true,
+         "elements": [
+          {
+           "id": "e0",
+           "kind": "curve",
+           "label": "x",
+           "legend": "x",
+           "axis": "y",
+           "style": {
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          }
+         ]
+        }
+       ]
+      },
+      "bindings": [
+       {
+        "element": "e0",
+        "simulation": "task_decay",
+        "points": [],
+        "at": null,
+        "x": "time",
+        "y": "x",
+        "unit": null,
+        "yerr": null,
+        "x_unit": null,
+        "reads": []
+       }
+      ],
+      "simulations": {
+       "task_decay": {
+        "variant": "draws",
+        "start": 0.0,
+        "end": 5.0,
+        "points": 200,
+        "x_unit": null,
+        "preinit": {},
+        "derived": {},
+        "dosing": [],
+        "uncertainty": null,
+        "changes": [],
+        "output": "steps",
+        "times": [],
+        "steady_state": null,
+        "time_shift": 0.0,
+        "seed": 7
+       }
+      },
+      "axes": [],
+      "limits": {
+       "end": 1000000.0,
+       "points": 2000,
+       "knobs": 16,
+       "simulations": 256,
+       "bindings": 1024
+      }
+     },
+     "runs": {
+      "task_decay": {
+       "variant": "draws",
+       "model": "draws",
+       "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x": null,
+       "x_factor": 1.0,
+       "x_shift": 0.0,
+       "steady_state": null,
+       "units": {
+        "x": null
+       },
+       "curves": {
+        "x": {
+         "selection": "x",
+         "factor": 1.0
+        }
+       },
+       "preinit": [],
+       "changes": [],
+       "output": "steps",
+       "times": [],
+       "knobs": {},
+       "dosing": [],
+       "uncertainty": null,
+       "seed": 7
+      }
+     },
+     "bindings": {
+      "e0": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "x"
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      }
+     }
+    },
+    "scan": {
+     "declaration": {
+      "contract": "livefigure/2",
+      "figure": {
+       "id": "scan",
+       "title": "Decay of the scan of the seed 11"
+      },
+      "spec": {
+       "contract": "figure/1",
+       "width": 504.0,
+       "height": 360.0,
+       "fonts": {
+        "title": 25.0,
+        "label": 18.0,
+        "tick": 15.0,
+        "tick_y": 15.0,
+        "legend": 13.0,
+        "title_weight": "bold",
+        "label_weight": "bold"
+       },
+       "grid": {
+        "rows": 1,
+        "columns": 1,
+        "wspace": 0.3,
+        "hspace": 0.3
+       },
+       "legend": {
+        "scope": "plot",
+        "position": "inside"
+       },
+       "plots": [
+        {
+         "id": "p0",
+         "row": 0,
+         "column": 0,
+         "row_span": 1,
+         "column_span": 1,
+         "x": {
+          "label": "time",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "y": {
+          "label": "x",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "legend": true,
+         "elements": [
+          {
+           "id": "e0",
+           "kind": "curve",
+           "label": "x, x0 = 0.5",
+           "legend": "x, x0 = 0.5",
+           "axis": "y",
+           "style": {
+            "color": "#440154",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e1",
+           "kind": "curve",
+           "label": "x, x0 = 1",
+           "legend": "x, x0 = 1",
+           "axis": "y",
+           "style": {
+            "color": "#375b8d",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e2",
+           "kind": "curve",
+           "label": "x, x0 = 2",
+           "legend": "x, x0 = 2",
+           "axis": "y",
+           "style": {
+            "color": "#9bd93c",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          }
+         ]
+        }
+       ]
+      },
+      "bindings": [
+       {
+        "element": "e0",
+        "simulation": "task_scan[0]",
+        "points": [],
+        "at": null,
+        "x": "time",
+        "y": "x",
+        "unit": null,
+        "yerr": null,
+        "x_unit": null,
+        "reads": []
+       },
+       {
+        "element": "e1",
+        "simulation": "task_scan[1]",
+        "points": [],
+        "at": null,
+        "x": "time",
+        "y": "x",
+        "unit": null,
+        "yerr": null,
+        "x_unit": null,
+        "reads": []
+       },
+       {
+        "element": "e2",
+        "simulation": "task_scan[2]",
+        "points": [],
+        "at": null,
+        "x": "time",
+        "y": "x",
+        "unit": null,
+        "yerr": null,
+        "x_unit": null,
+        "reads": []
+       }
+      ],
+      "simulations": {
+       "task_scan[0]": {
+        "variant": "draws",
+        "start": 0.0,
+        "end": 5.0,
+        "points": 200,
+        "x_unit": null,
+        "preinit": {
+         "x0": 0.5
+        },
+        "derived": {},
+        "dosing": [],
+        "uncertainty": null,
+        "changes": [],
+        "output": "steps",
+        "times": [],
+        "steady_state": null,
+        "time_shift": 0.0,
+        "seed": 11
+       },
+       "task_scan[1]": {
+        "variant": "draws",
+        "start": 0.0,
+        "end": 5.0,
+        "points": 200,
+        "x_unit": null,
+        "preinit": {
+         "x0": 1.0
+        },
+        "derived": {},
+        "dosing": [],
+        "uncertainty": null,
+        "changes": [],
+        "output": "steps",
+        "times": [],
+        "steady_state": null,
+        "time_shift": 0.0,
+        "seed": 12044954469832556778
+       },
+       "task_scan[2]": {
+        "variant": "draws",
+        "start": 0.0,
+        "end": 5.0,
+        "points": 200,
+        "x_unit": null,
+        "preinit": {
+         "x0": 2.0
+        },
+        "derived": {},
+        "dosing": [],
+        "uncertainty": null,
+        "changes": [],
+        "output": "steps",
+        "times": [],
+        "steady_state": null,
+        "time_shift": 0.0,
+        "seed": 16081263674058681095
+       }
+      },
+      "axes": [],
+      "limits": {
+       "end": 1000000.0,
+       "points": 2000,
+       "knobs": 16,
+       "simulations": 256,
+       "bindings": 1024
+      }
+     },
+     "runs": {
+      "task_scan[0]": {
+       "variant": "draws",
+       "model": "draws",
+       "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x": null,
+       "x_factor": 1.0,
+       "x_shift": 0.0,
+       "steady_state": null,
+       "units": {
+        "x": null
+       },
+       "curves": {
+        "x": {
+         "selection": "x",
+         "factor": 1.0
+        }
+       },
+       "preinit": [
+        [
+         "x0",
+         0.5
+        ]
+       ],
+       "changes": [],
+       "output": "steps",
+       "times": [],
+       "knobs": {},
+       "dosing": [],
+       "uncertainty": null,
+       "seed": 11
+      },
+      "task_scan[1]": {
+       "variant": "draws",
+       "model": "draws",
+       "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x": null,
+       "x_factor": 1.0,
+       "x_shift": 0.0,
+       "steady_state": null,
+       "units": {
+        "x": null
+       },
+       "curves": {
+        "x": {
+         "selection": "x",
+         "factor": 1.0
+        }
+       },
+       "preinit": [
+        [
+         "x0",
+         1.0
+        ]
+       ],
+       "changes": [],
+       "output": "steps",
+       "times": [],
+       "knobs": {},
+       "dosing": [],
+       "uncertainty": null,
+       "seed": 12044954469832556778
+      },
+      "task_scan[2]": {
+       "variant": "draws",
+       "model": "draws",
+       "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x": null,
+       "x_factor": 1.0,
+       "x_shift": 0.0,
+       "steady_state": null,
+       "units": {
+        "x": null
+       },
+       "curves": {
+        "x": {
+         "selection": "x",
+         "factor": 1.0
+        }
+       },
+       "preinit": [
+        [
+         "x0",
+         2.0
+        ]
+       ],
+       "changes": [],
+       "output": "steps",
+       "times": [],
+       "knobs": {},
+       "dosing": [],
+       "uncertainty": null,
+       "seed": 16081263674058681095
+      }
+     },
+     "bindings": {
+      "e0": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "x"
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e1": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "x"
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e2": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "x"
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      }
+     }
+    },
+    "grid": {
+     "declaration": {
+      "contract": "livefigure/2",
+      "figure": {
+       "id": "grid",
+       "title": "Decay of the scan of two dimensions of the seed 17"
+      },
+      "spec": {
+       "contract": "figure/1",
+       "width": 504.0,
+       "height": 360.0,
+       "fonts": {
+        "title": 25.0,
+        "label": 18.0,
+        "tick": 15.0,
+        "tick_y": 15.0,
+        "legend": 13.0,
+        "title_weight": "bold",
+        "label_weight": "bold"
+       },
+       "grid": {
+        "rows": 1,
+        "columns": 1,
+        "wspace": 0.3,
+        "hspace": 0.3
+       },
+       "legend": {
+        "scope": "plot",
+        "position": "inside"
+       },
+       "plots": [
+        {
+         "id": "p0",
+         "row": 0,
+         "column": 0,
+         "row_span": 1,
+         "column_span": 1,
+         "x": {
+          "label": "time",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "y": {
+          "label": "x",
+          "scale": "linear",
+          "reverse": false,
+          "grid": false,
+          "label_visible": true,
+          "ticks_visible": true,
+          "tick_rotation": 0.0
+         },
+         "legend": true,
+         "elements": [
+          {
+           "id": "e0",
+           "kind": "curve",
+           "legend": "x, x0 = 0.5",
+           "axis": "y",
+           "style": {
+            "color": "#440154",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e1",
+           "kind": "curve",
+           "legend": "x, x0 = 0.5",
+           "axis": "y",
+           "style": {
+            "color": "#440154",
+            "opacity": 1.0,
+            "line": {
+             "type": "dashed",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e2",
+           "kind": "curve",
+           "legend": "x, x0 = 0.5",
+           "axis": "y",
+           "style": {
+            "color": "#440154",
+            "opacity": 1.0,
+            "line": {
+             "type": "dotted",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e3",
+           "kind": "curve",
+           "legend": "x, x0 = 2",
+           "axis": "y",
+           "style": {
+            "color": "#9bd93c",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e4",
+           "kind": "curve",
+           "legend": "x, x0 = 2",
+           "axis": "y",
+           "style": {
+            "color": "#9bd93c",
+            "opacity": 1.0,
+            "line": {
+             "type": "dashed",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e5",
+           "kind": "curve",
+           "legend": "x, x0 = 2",
+           "axis": "y",
+           "style": {
+            "color": "#9bd93c",
+            "opacity": 1.0,
+            "line": {
+             "type": "dotted",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e6",
+           "kind": "curve",
+           "label": "x, x0 = 0.5",
+           "legend": "x, x0 = 0.5",
+           "axis": "y",
+           "style": {
+            "color": "#440154",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e7",
+           "kind": "curve",
+           "label": "x, x0 = 2",
+           "legend": "x, x0 = 2",
+           "axis": "y",
+           "style": {
+            "color": "#9bd93c",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e8",
+           "kind": "curve",
+           "label": "mu = 0.8",
+           "legend": "mu = 0.8",
+           "axis": "y",
+           "style": {
+            "color": "#666666",
+            "opacity": 1.0,
+            "line": {
+             "type": "solid",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e9",
+           "kind": "curve",
+           "label": "mu = 1.2",
+           "legend": "mu = 1.2",
+           "axis": "y",
+           "style": {
+            "color": "#666666",
+            "opacity": 1.0,
+            "line": {
+             "type": "dashed",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          },
+          {
+           "id": "e10",
+           "kind": "curve",
+           "label": "mu = 1.6",
+           "legend": "mu = 1.6",
+           "axis": "y",
+           "style": {
+            "color": "#666666",
+            "opacity": 1.0,
+            "line": {
+             "type": "dotted",
+             "width": 2.0
+            },
+            "marker": {
+             "type": "none",
+             "size": 6.0,
+             "edge_width": 1.0
+            }
+           },
+           "x": [],
+           "y": []
+          }
+         ]
+        }
+       ]
+      },
+      "bindings": [
+       {
+        "element": "e0",
+        "simulation": "task_grid[0]",
+        "points": [],
+        "at": null,
+        "x": "time",
+        "y": "x",
+        "unit": null,
+        "yerr": null,
+        "x_unit": null,
+        "reads": []
+       },
+       {
+        "element": "e1",
+        "simulation": "task_grid[1]",
+        "points": [],
+        "at": null,
+        "x": "time",
+        "y": "x",
+        "unit": null,
+        "yerr": null,
+        "x_unit": null,
+        "reads": []
+       },
+       {
+        "element": "e2",
+        "simulation": "task_grid[2]",
+        "points": [],
+        "at": null,
+        "x": "time",
+        "y": "x",
+        "unit": null,
+        "yerr": null,
+        "x_unit": null,
+        "reads": []
+       },
+       {
+        "element": "e3",
+        "simulation": "task_grid[3]",
+        "points": [],
+        "at": null,
+        "x": "time",
+        "y": "x",
+        "unit": null,
+        "yerr": null,
+        "x_unit": null,
+        "reads": []
+       },
+       {
+        "element": "e4",
+        "simulation": "task_grid[4]",
+        "points": [],
+        "at": null,
+        "x": "time",
+        "y": "x",
+        "unit": null,
+        "yerr": null,
+        "x_unit": null,
+        "reads": []
+       },
+       {
+        "element": "e5",
+        "simulation": "task_grid[5]",
+        "points": [],
+        "at": null,
+        "x": "time",
+        "y": "x",
+        "unit": null,
+        "yerr": null,
+        "x_unit": null,
+        "reads": []
+       }
+      ],
+      "simulations": {
+       "task_grid[0]": {
+        "variant": "draws",
+        "start": 0.0,
+        "end": 5.0,
+        "points": 200,
+        "x_unit": null,
+        "preinit": {
+         "x0": 0.5,
+         "mu": 0.8
+        },
+        "derived": {},
+        "dosing": [],
+        "uncertainty": null,
+        "changes": [],
+        "output": "steps",
+        "times": [],
+        "steady_state": null,
+        "time_shift": 0.0,
+        "seed": 17
+       },
+       "task_grid[1]": {
+        "variant": "draws",
+        "start": 0.0,
+        "end": 5.0,
+        "points": 200,
+        "x_unit": null,
+        "preinit": {
+         "x0": 0.5,
+         "mu": 1.2
+        },
+        "derived": {},
+        "dosing": [],
+        "uncertainty": null,
+        "changes": [],
+        "output": "steps",
+        "times": [],
+        "steady_state": null,
+        "time_shift": 0.0,
+        "seed": 707123004788228928
+       },
+       "task_grid[2]": {
+        "variant": "draws",
+        "start": 0.0,
+        "end": 5.0,
+        "points": 200,
+        "x_unit": null,
+        "preinit": {
+         "x0": 0.5,
+         "mu": 1.6
+        },
+        "derived": {},
+        "dosing": [],
+        "uncertainty": null,
+        "changes": [],
+        "output": "steps",
+        "times": [],
+        "steady_state": null,
+        "time_shift": 0.0,
+        "seed": 16214043338492309806
+       },
+       "task_grid[3]": {
+        "variant": "draws",
+        "start": 0.0,
+        "end": 5.0,
+        "points": 200,
+        "x_unit": null,
+        "preinit": {
+         "x0": 2.0,
+         "mu": 0.8
+        },
+        "derived": {},
+        "dosing": [],
+        "uncertainty": null,
+        "changes": [],
+        "output": "steps",
+        "times": [],
+        "steady_state": null,
+        "time_shift": 0.0,
+        "seed": 542946459476761403
+       },
+       "task_grid[4]": {
+        "variant": "draws",
+        "start": 0.0,
+        "end": 5.0,
+        "points": 200,
+        "x_unit": null,
+        "preinit": {
+         "x0": 2.0,
+         "mu": 1.2
+        },
+        "derived": {},
+        "dosing": [],
+        "uncertainty": null,
+        "changes": [],
+        "output": "steps",
+        "times": [],
+        "steady_state": null,
+        "time_shift": 0.0,
+        "seed": 11303639417999605776
+       },
+       "task_grid[5]": {
+        "variant": "draws",
+        "start": 0.0,
+        "end": 5.0,
+        "points": 200,
+        "x_unit": null,
+        "preinit": {
+         "x0": 2.0,
+         "mu": 1.6
+        },
+        "derived": {},
+        "dosing": [],
+        "uncertainty": null,
+        "changes": [],
+        "output": "steps",
+        "times": [],
+        "steady_state": null,
+        "time_shift": 0.0,
+        "seed": 12181245816091518488
+       }
+      },
+      "axes": [],
+      "limits": {
+       "end": 1000000.0,
+       "points": 2000,
+       "knobs": 16,
+       "simulations": 256,
+       "bindings": 1024
+      }
+     },
+     "runs": {
+      "task_grid[0]": {
+       "variant": "draws",
+       "model": "draws",
+       "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x": null,
+       "x_factor": 1.0,
+       "x_shift": 0.0,
+       "steady_state": null,
+       "units": {
+        "x": null
+       },
+       "curves": {
+        "x": {
+         "selection": "x",
+         "factor": 1.0
+        }
+       },
+       "preinit": [
+        [
+         "mu",
+         0.8
+        ],
+        [
+         "x0",
+         0.5
+        ]
+       ],
+       "changes": [],
+       "output": "steps",
+       "times": [],
+       "knobs": {},
+       "dosing": [],
+       "uncertainty": null,
+       "seed": 17
+      },
+      "task_grid[1]": {
+       "variant": "draws",
+       "model": "draws",
+       "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x": null,
+       "x_factor": 1.0,
+       "x_shift": 0.0,
+       "steady_state": null,
+       "units": {
+        "x": null
+       },
+       "curves": {
+        "x": {
+         "selection": "x",
+         "factor": 1.0
+        }
+       },
+       "preinit": [
+        [
+         "mu",
+         1.2
+        ],
+        [
+         "x0",
+         0.5
+        ]
+       ],
+       "changes": [],
+       "output": "steps",
+       "times": [],
+       "knobs": {},
+       "dosing": [],
+       "uncertainty": null,
+       "seed": 707123004788228928
+      },
+      "task_grid[2]": {
+       "variant": "draws",
+       "model": "draws",
+       "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x": null,
+       "x_factor": 1.0,
+       "x_shift": 0.0,
+       "steady_state": null,
+       "units": {
+        "x": null
+       },
+       "curves": {
+        "x": {
+         "selection": "x",
+         "factor": 1.0
+        }
+       },
+       "preinit": [
+        [
+         "mu",
+         1.6
+        ],
+        [
+         "x0",
+         0.5
+        ]
+       ],
+       "changes": [],
+       "output": "steps",
+       "times": [],
+       "knobs": {},
+       "dosing": [],
+       "uncertainty": null,
+       "seed": 16214043338492309806
+      },
+      "task_grid[3]": {
+       "variant": "draws",
+       "model": "draws",
+       "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x": null,
+       "x_factor": 1.0,
+       "x_shift": 0.0,
+       "steady_state": null,
+       "units": {
+        "x": null
+       },
+       "curves": {
+        "x": {
+         "selection": "x",
+         "factor": 1.0
+        }
+       },
+       "preinit": [
+        [
+         "mu",
+         0.8
+        ],
+        [
+         "x0",
+         2.0
+        ]
+       ],
+       "changes": [],
+       "output": "steps",
+       "times": [],
+       "knobs": {},
+       "dosing": [],
+       "uncertainty": null,
+       "seed": 542946459476761403
+      },
+      "task_grid[4]": {
+       "variant": "draws",
+       "model": "draws",
+       "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x": null,
+       "x_factor": 1.0,
+       "x_shift": 0.0,
+       "steady_state": null,
+       "units": {
+        "x": null
+       },
+       "curves": {
+        "x": {
+         "selection": "x",
+         "factor": 1.0
+        }
+       },
+       "preinit": [
+        [
+         "mu",
+         1.2
+        ],
+        [
+         "x0",
+         2.0
+        ]
+       ],
+       "changes": [],
+       "output": "steps",
+       "times": [],
+       "knobs": {},
+       "dosing": [],
+       "uncertainty": null,
+       "seed": 11303639417999605776
+      },
+      "task_grid[5]": {
+       "variant": "draws",
+       "model": "draws",
+       "model_sha256": "dec9beffe6ab6a675bbd492855f7a0deabfd8322f164912774629c1430fc149a",
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x": null,
+       "x_factor": 1.0,
+       "x_shift": 0.0,
+       "steady_state": null,
+       "units": {
+        "x": null
+       },
+       "curves": {
+        "x": {
+         "selection": "x",
+         "factor": 1.0
+        }
+       },
+       "preinit": [
+        [
+         "mu",
+         1.6
+        ],
+        [
+         "x0",
+         2.0
+        ]
+       ],
+       "changes": [],
+       "output": "steps",
+       "times": [],
+       "knobs": {},
+       "dosing": [],
+       "uncertainty": null,
+       "seed": 12181245816091518488
+      }
+     },
+     "bindings": {
+      "e0": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "x"
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e1": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "x"
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e2": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "x"
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e3": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "x"
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e4": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "x"
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      },
+      "e5": {
+       "x": null,
+       "y": {
+        "tree": [
+         "sel",
+         "x"
+        ],
+        "factor": 1.0,
+        "unit": "dimensionless"
+       },
+       "yerr": null
+      }
+     }
+    }
+   },
+   "populations": {
+    "patients": {
+     "declaration": {
+      "contract": "populationpanel/1",
+      "panel": {
+       "id": "patients",
+       "title": "Patients of a drawn rate",
+       "subtitle": ""
+      },
+      "axes": [
+       {
+        "id": "mean",
+        "label": "mean rate",
+        "target": "mu",
+        "unit": null,
+        "kind": "range",
+        "min": 0.5,
+        "max": 1.5,
+        "steps": 5,
+        "choices": [],
+        "default": 1.0
+       }
+      ],
+      "simulation": {
+       "variant": null,
+       "start": 0.0,
+       "end": 5.0,
+       "points": 200,
+       "x_unit": null,
+       "preinit": {},
+       "derived": {},
+       "dosing": [],
+       "uncertainty": null,
+       "changes": [],
+       "output": "times",
+       "times": [
+        0.0,
+        1.0,
+        2.0,
+        5.0
+       ],
+       "steady_state": null,
+       "time_shift": 0.0,
+       "seed": 13
+      },
+      "population": {
+       "n": 8,
+       "seed": 3,
+       "draws": [
+        {
+         "kind": "lognormal",
+         "name": "X0",
+         "s": 0.2,
+         "scale": 1.0
+        }
+       ],
+       "measured": [],
+       "targets": {
+        "x0": "X0"
+       }
+      },
+      "scan": {
+       "knob": "mean",
+       "values": [
+        0.5,
+        1.5
+       ]
+      },
+      "scalars": [
+       {
+        "id": "x1",
+        "formula": "at(x, 1)",
+        "unit": null,
+        "label": "x at 1"
+       },
+       {
+        "id": "xend",
+        "formula": "at(x, 5)",
+        "unit": null,
+        "label": "x at the end"
+       }
+      ],
+      "plots": [
+       {
+        "kind": "box",
+        "scalar": "x1",
+        "y_label": "",
+        "y_min": null,
+        "y_max": null
+       }
+      ],
+      "limits": {
+       "draws": 256,
+       "scalars": 8,
+       "scan_values": 16,
+       "coordinates": 3,
+       "bins": 100,
+       "knobs": 16
+      }
+     },
+     "run": {
+      "variant": "draws",
+      "model": "draws-87be8283746c",
+      "model_sha256": "87be8283746c98b54321bb6be316cf8a84c7ee12ecd996b87d04834323c2dbb5",
+      "start": 0.0,
+      "end": 5.0,
+      "points": 200,
+      "x": [
+       0.0,
+       1.0,
+       2.0,
+       5.0
+      ],
+      "x_factor": 1.0,
+      "x_shift": 0.0,
+      "steady_state": null,
+      "units": {
+       "x": null,
+       "panel_draw__X0": "dimensionless"
+      },
+      "curves": {
+       "x": {
+        "selection": "x",
+        "factor": 1.0
+       },
+       "panel_draw__X0": {
+        "selection": "panel_draw__X0",
+        "factor": 1.0
+       }
+      },
+      "preinit": [],
+      "changes": [],
+      "output": "times",
+      "times": [
+       0.0,
+       1.0,
+       2.0,
+       5.0
+      ],
+      "knobs": {
+       "mean": {
+        "target": "mu",
+        "factor": 1.0,
+        "offset": 0.0,
+        "parameter": null,
+        "unit": ""
+       }
+      },
+      "dosing": [],
+      "uncertainty": null,
+      "seed": 13,
+      "known": {},
+      "scores": {
+       "parameters": [
+        "panel_score__0"
+       ],
+       "values": [
+        [
+         -1.6309406755085538
+        ],
+        [
+         0.3797043273224142
+        ],
+        [
+         1.1123868221288014
+        ],
+        [
+         1.0144768314455606
+        ],
+        [
+         0.3233796582441996
+        ],
+        [
+         -1.2201979979362556
+        ],
+        [
+         -0.914656264027092
+        ],
+        [
+         0.3173664273483884
+        ]
+       ]
+      },
+      "draws": {
+       "X0": "panel_draw__X0"
+      },
+      "scalars": [
+       {
+        "id": "x1",
+        "tree": [
+         "at",
+         [
+          "sel",
+          "x"
+         ],
+         1.0
+        ],
+        "factor": 1.0,
+        "unit": null
+       },
+       {
+        "id": "xend",
+        "tree": [
+         "at",
+         [
+          "sel",
+          "x"
+         ],
+         5.0
+        ],
+        "factor": 1.0,
+        "unit": null
+       }
+      ],
+      "scan": {
+       "knob": "mean",
+       "values": [
+        0.5,
+        1.5
+       ]
+      }
+     }
+    }
+   }
+  }
+ },
+ "models": {
+  "draws": {
+   "sbml": "models/draws/model.xml",
+   "compiled": "models/draws",
+   "variant": "draws",
+   "selections": [
+    "x"
+   ],
+   "settings": {
+    "relative_tolerance": 1e-10,
+    "absolute_tolerance": {
+     "scalar": 1e-10
+    },
+    "maximum_num_steps": 20000,
+    "maximum_time_step": 0.0,
+    "initial_time_step": 0.0,
+    "stiff": true,
+    "linear_solver": "auto",
+    "jacobian": "auto"
+   },
+   "absolute_tolerances": {
+    "x": 1e-10
+   }
+  },
+  "draws-87be8283746c": {
+   "sbml": "models/draws-87be8283746c/model.xml",
+   "compiled": "models/draws-87be8283746c",
+   "variant": "draws",
+   "selections": [
+    "panel_draw__X0",
+    "x"
+   ],
+   "settings": {
+    "relative_tolerance": 1e-10,
+    "absolute_tolerance": {
+     "scalar": 1e-10
+    },
+    "maximum_num_steps": 20000,
+    "maximum_time_step": 0.0,
+    "initial_time_step": 0.0,
+    "stiff": true,
+    "linear_solver": "auto",
+    "jacobian": "auto"
+   },
+   "absolute_tolerances": {
+    "x": 1e-10
+   }
+  }
+ }
+}
