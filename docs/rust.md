@@ -156,7 +156,7 @@ Preparation resolves output columns, times, changes and varying targets once; ev
 | `sbmlsim-host` | the hosts: `NativeCRuntime`, and the wasmtime `Runtime`, `LoadedModel`, `Instance` |
 | `sbmlsim-batch` | the thread pool of a batch |
 | `sbmlsim-fit` | fitting, the contract `fit/1`: objective, optimizers, profiles, Fisher information (feature `native`, the default); without it the objective over a host's tables and ask/tell optimizers for `wasm32-unknown-unknown`, see [Fitting](fitting.md#a-fit-whose-host-simulates) |
-| `sbmlsim-petab` | PEtab v2 (feature `native`); reader, plan, likelihood and fit definition also for `wasm32-unknown-unknown`, see [PEtab](petab.md) |
+| `sbmlsim-petab` | PEtab v2 (feature `native`); reader, plan, likelihood and fit definition also for `wasm32-unknown-unknown`, see [PEtab](petab.md); the sampling of the posterior ([Posterior sampling](mcmc.md)) and the selection of a model ([Model selection](selection.md)) |
 | `sbmlsim-scan` | the planner of `scan/1`, for `wasm32-unknown-unknown` too, see [Scans](scan.md) |
 | `sbmlsim-fitproblem` | the planner of `fitproblem/1`, for `wasm32-unknown-unknown` too, see [Fit problems](fitproblem.md) |
 | `sbmlsim-timecourse` | the timecourse rules of sbmlsim: interpolation onto a grid, PK analysis samples, reductions `max`, `min`, `mean` |

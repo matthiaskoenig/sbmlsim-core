@@ -1,7 +1,7 @@
 // The store of the results of the analyses of a PEtab problem (since 0.81.0), the contract
 // `results/1`: one JSON document of the identity of the problem and of the answers of `fit`,
-// `profile`, `sample` and `predictEnsemble` (the kind `ensemble`) of a problem of `petab.mjs`,
-// and of any other analysis as an opaque
+// `profile`, `sample`, `predictEnsemble` (the kind `ensemble`) and `select` of a problem of
+// `petab.mjs`, and of any other analysis as an opaque
 // value, which python (`sbmlsim_core.results`) and Rust (`sbmlsim_petab::results`) read and
 // write as well.
 //
@@ -17,13 +17,13 @@
 // little-endian bytes, a number which is not finite the same object of the shape `[]`.
 
 import { LITTLE_ENDIAN, parseJson, stringifyJson } from "./calls.mjs";
-import { analysisValue, ensembleValue, sampleValue } from "./petab.mjs";
+import { analysisValue, ensembleValue, sampleValue, selectValue } from "./petab.mjs";
 
 /** The contract of a store. */
 export const RESULTS_CONTRACT = "results/1";
 
 /** The kinds of the answers a store reads into the values of `petab.mjs`. */
-export const RESULT_KINDS = Object.freeze(["fit", "profile", "sample", "ensemble"]);
+export const RESULT_KINDS = Object.freeze(["fit", "profile", "sample", "ensemble", "select"]);
 
 /** The contract of the answer of a sampling, which a stored sampling carries. */
 const SAMPLE_CONTRACT = "sample/1";
@@ -291,6 +291,50 @@ function storedSample(sample) {
   };
 }
 
+/** The answer of `select/1` of an answer of `select`, as Rust and python hold it. */
+function storedSelect(answer) {
+  return {
+    method: snake(answer.method),
+    criterion: answer.criterion,
+    threshold: answer.threshold,
+    candidates: answer.candidates.map((candidate) => ({
+      id: candidate.id,
+      subspace: candidate.subspace,
+      step: candidate.step,
+      predecessor: candidate.predecessor,
+      parameters: candidate.parameters,
+      estimated: [...candidate.estimated],
+      x: doubles(candidate.x),
+      objective: candidate.objective,
+      n_estimated: candidate.nEstimated,
+      n_measurements: candidate.nMeasurements,
+      n_priors: candidate.nPriors,
+      criteria: { ...candidate.criteria },
+      runs: candidate.runs.map((run) => ({
+        start: run.start,
+        objective: run.objective,
+        status: run.status,
+        iterations: run.iterations,
+        evaluations: run.evaluations,
+        x: doubles(run.x),
+        error: run.error,
+      })),
+      error: candidate.error,
+    })),
+    steps: answer.steps,
+    ranking: answer.ranking.map(({ id, criterion, delta, weight }) => ({ id, criterion, delta, weight })),
+    selected: answer.selected,
+    stop: snake(answer.stop),
+    fit: {
+      starts: answer.fit.starts,
+      seed: answer.fit.seed,
+      sampling: answer.fit.sampling,
+      optimizer: snakeValue(answer.fit.optimizer, new Set(["algorithm"])),
+    },
+    seconds: answer.seconds,
+  };
+}
+
 /** The value of an answer of a kind as a store holds it. */
 function storedValue(kind, value) {
   switch (kind) {
@@ -307,6 +351,8 @@ function storedValue(kind, value) {
     case "ensemble":
       // the failures as the pairs of Rust and python
       return { ...value, failures: value.failures.map(({ member, message }) => [member, message]) };
+    case "select":
+      return storedSelect(value);
     default:
       return value;
   }
@@ -333,6 +379,10 @@ function answerOf(kind, stored) {
       const value = decode(stored, true);
       return ensembleValue(value, value.seconds ?? null);
     }
+    case "select": {
+      const value = decode(stored, true);
+      return selectValue(value, value.seconds);
+    }
     default:
       return decode(stored, false);
   }
@@ -355,8 +405,8 @@ function identityOf(problem) {
 
 /**
  * The JSON of a store of results (`results/1`): the identity of the problem and its entries,
- * every answer of `fit`, `profile`, `sample` and `predictEnsemble` (`ensemble`) as python and
- * Rust read it, and every other
+ * every answer of `fit`, `profile`, `sample`, `predictEnsemble` (`ensemble`) and `select` as
+ * python and Rust read it, and every other
  * kind as it is, its typed arrays and numbers to the bit.
  *
  * @param {object} store
@@ -380,8 +430,8 @@ export function saveResults({ problem, entries = [] } = {}) {
 }
 
 /**
- * Reads a store of results (`results/1`): every answer of `fit`, `profile`, `sample` and
- * `ensemble` as that
+ * Reads a store of results (`results/1`): every answer of `fit`, `profile`, `sample`,
+ * `ensemble` and `select` as that
  * method gives it, every other kind with its arrays of doubles as `Float64Array`s.
  *
  * With a `problem`, a store of another problem (another digest of its files or other estimated

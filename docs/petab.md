@@ -4,12 +4,13 @@ sbmlsim-core reads a [PEtab](https://petab.readthedocs.io) v2 problem, simulates
 
 ## Running a problem
 
-The command line evaluates a problem at the nominal values of its parameter table, writes its simulation table, fits it, and samples its posterior from the best fit (a request of [`sample/1`](mcmc.md)):
+The command line evaluates a problem at the nominal values of its parameter table, writes its simulation table, fits it, samples its posterior from the best fit (a request of [`sample/1`](mcmc.md)) and selects a model among candidates (a request of [`select/1`](selection.md)):
 
 ```bash
 sbmlsim-core petab problem.yaml --simulations simulations.tsv
 sbmlsim-core petab problem.yaml --fit --threads 8
 sbmlsim-core petab problem.yaml --fit --sample request.json -o samples.json
+sbmlsim-core petab problem.yaml --select request.json -o selection.json
 ```
 
 ```
@@ -302,9 +303,19 @@ answer = problem.sample(fit["x"], method="ensemble", samples=2000, seed=1)
 answer["values"].shape  # (walkers, 2001, parameters)
 ```
 
+## Selecting a model
+
+`problem.select(space)` (python), `problem.select({ space })` (JavaScript) and `Executor::select` (Rust) select a model among candidates which estimate different parameters, as petab-select does: every candidate is the problem with some parameters estimated and the others fixed at a value, fitted by a multistart, and the candidates are compared by the AIC, AICc or BIC of their best fits, searched forward, backward or exhaustively over a model space of petab-select (`model_space.tsv`). The command line selects with `sbmlsim-core petab problem.yaml --select request.json`. See [Model selection](selection.md).
+
+```python
+answer = problem.select("model_space.tsv", method="forward", criterion="AIC", starts=10)
+answer["selected"]  # the id of the model selected, "M1_3-000"
+answer["ranking"]  # the candidates by their criterion, with their Akaike weights
+```
+
 ## Storing the results
 
-A store of results (`results/1`) is one JSON document of the answers of the analyses of a problem, which python, JavaScript and Rust read and write: the identity of the problem and a list of entries, each a `kind`, an optional `name` and a `value`. The entries of `fit`, `profile`, `sample` and `ensemble` read back as the answers of `fit`, `profile`, `sample` and the [prediction bands of an ensemble](#prediction-bands) of the language that reads them, every run, trace, profile, chain and band; an entry of any other kind is a value of its own (lists, numbers, texts and arrays), stored as it is.
+A store of results (`results/1`) is one JSON document of the answers of the analyses of a problem, which python, JavaScript and Rust read and write: the identity of the problem and a list of entries, each a `kind`, an optional `name` and a `value`. The entries of `fit`, `profile`, `sample`, `ensemble` and `select` read back as the answers of `fit`, `profile`, `sample`, the [prediction bands of an ensemble](#prediction-bands) and the [selection of a model](selection.md) of the language that reads them, every run, trace, profile, chain, band and candidate; an entry of any other kind is a value of its own (lists, numbers, texts and arrays), stored as it is.
 
 ```python
 from sbmlsim_core import results
@@ -325,7 +336,7 @@ const text = saveResults({ problem, entries: [{ kind: "fit", value: fit }] });
 const { entries, warnings } = loadResults(text, { problem });
 ```
 
-In Rust `sbmlsim_petab::results::Results` pushes and reads any serde value by its kind; the command line writes the runs of `--fit` and the chains of `--sample` with `--results session.json`.
+In Rust `sbmlsim_petab::results::Results` pushes and reads any serde value by its kind; the command line writes the runs of `--fit`, the chains of `--sample`, the bands of `--ensemble` and the selection of `--select` with `--results session.json`.
 
 **Every double to the bit.** An array of doubles (a numpy array, a `Float64Array`, a vector of Rust, a list of floats) is the object `{"f64": "<base64>", "shape": [...]}` of its little-endian bytes, without `shape` for a list; a single number which is not finite is such an object of the shape `[]`. A store holds every double as it was, infinities, `NaN` and `-0` included, and is about a third larger than the doubles themselves; a value of a store reads back to the bit in every language (numpy arrays as numpy arrays of `float64`, typed arrays of JavaScript as `Float64Array`s). The key `f64` is reserved for these arrays.
 
@@ -418,4 +429,5 @@ const { llh, chi2, logPrior, simulationTable } = await problem.evaluate();
 - the fit of a posterior without a maximum, see [the fit](#the-fit);
 - sensitivities in a page, so a page fit uses finite differences;
 - inner parameters of a hierarchical fit other than offsets, scalings and sigmas of a normal noise (pyPESTO's ordinal, semiquantitative and censored data);
-- PEtab SciML.
+- PEtab SciML;
+- the FAMoS search of petab-select and start models outside a model space, see [Model selection](selection.md#the-tests-and-what-is-not-supported).

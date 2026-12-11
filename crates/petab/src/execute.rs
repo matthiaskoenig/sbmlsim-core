@@ -135,6 +135,11 @@ impl Executor {
         })
     }
 
+    /// The loaded models, in the order of the plan, which a pool of the batch shares.
+    pub(crate) fn model_arcs(&self) -> Vec<Arc<LoadedModel>> {
+        self.models.clone()
+    }
+
     /// The model artifacts actually used for each model of the plan, in plan order.
     pub fn loaded_models(&self) -> impl Iterator<Item = &LoadedModel> {
         self.models.iter().map(Arc::as_ref)

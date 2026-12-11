@@ -3,9 +3,9 @@
 A store is one JSON document of the contract `results/1`: the identity of the problem (the
 digest of its files, the version of the engine and its estimated parameters) and a list of
 entries, each a `kind`, an optional `name` and a `value`. The entries of the kinds `fit`,
-`profile`, `sample` and `ensemble` are the answers of `PetabProblem.fit`,
-`PetabProblem.profile`, `PetabProblem.sample` and `PetabProblem.predict_ensemble` and read
-back as the very dicts and arrays these methods give; an entry
+`profile`, `sample`, `ensemble` and `select` are the answers of `PetabProblem.fit`,
+`PetabProblem.profile`, `PetabProblem.sample`, `PetabProblem.predict_ensemble` and
+`PetabProblem.select` and read back as the very dicts and arrays these methods give; an entry
 of any other kind is an opaque value (a dict of lists, numbers and numpy arrays) which reads
 back with its arrays of doubles as numpy arrays. JavaScript (`saveResults` and `loadResults`
 of `sbmlsim-core/results`) and Rust (`sbmlsim_petab::results`) read and write the same stores.
@@ -47,7 +47,7 @@ __all__ = ["CONTRACT", "KINDS", "Results", "ResultsWarning", "load", "loads"]
 CONTRACT = "results/1"
 """The contract of a store."""
 
-KINDS: tuple[str, ...] = ("fit", "profile", "sample", "ensemble")
+KINDS: tuple[str, ...] = ("fit", "profile", "sample", "ensemble", "select")
 """The kinds whose entries read back as the answers of the methods of a problem."""
 
 _F64 = "f64"
@@ -351,6 +351,34 @@ def _ensemble_value(stored: Any) -> dict[str, Any]:
     return value
 
 
+def _choice(value: Any) -> Any:
+    """Get a value of a parameter of a model space: `"estimate"` or the value it is fixed at."""
+    return value if isinstance(value, str) else float(value)
+
+
+def _select_value(stored: Any) -> dict[str, Any]:
+    """Get the answer of `PetabProblem.select` of a store, its numbers as `select` gives them."""
+    value = _decode(stored, arrays=False)
+    value["threshold"] = float(value["threshold"])
+    for candidate in value["candidates"]:
+        candidate["parameters"] = {
+            key: _choice(item) for key, item in candidate["parameters"].items()
+        }
+        candidate["x"] = _floats(candidate["x"])
+        candidate["objective"] = float(candidate["objective"])
+        candidate["criteria"] = {
+            key: float(item) for key, item in candidate["criteria"].items()
+        }
+        for run in candidate["runs"]:
+            run["objective"] = float(run["objective"])
+            run["x"] = _floats(run["x"])
+    for row in value["ranking"]:
+        for key in ("criterion", "delta", "weight"):
+            row[key] = float(row[key])
+    value["seconds"] = float(value["seconds"])
+    return value
+
+
 def _stored_value(kind: str, value: Any) -> Any:
     if kind == "fit":
         runs = value.get("runs", [value])
@@ -375,6 +403,8 @@ def _answer(kind: str, stored: Any) -> Any:
         return _sample_value(stored)
     if kind == "ensemble":
         return _ensemble_value(stored)
+    if kind == "select":
+        return _select_value(stored)
     return _decode(stored, arrays=True)
 
 
@@ -412,7 +442,7 @@ class Results:
         self.entries: list[dict[str, Any]] = []
 
     def add(self, kind: str, value: Any, *, name: str | None = None) -> None:
-        """Add an answer of a kind, of `fit`, `profile`, `sample` and `ensemble` that of its method.
+        """Add an answer of a kind, of a kind of `KINDS` the answer of its method.
 
         An answer of another kind is a dict of lists, numbers, texts and numpy arrays.
         """
@@ -456,9 +486,8 @@ class Results:
 def loads(text: str, *, problem: Any = None, check: bool = True) -> Results:
     """Read a store from its JSON.
 
-    Every entry of `fit`, `profile`, `sample` and `ensemble` is the answer of that method, every
-    other one
-    its value with its arrays of doubles as numpy arrays.
+    Every entry of a kind of `KINDS` is the answer of that method, every other one its value
+    with its arrays of doubles as numpy arrays.
 
     Args:
         text: the JSON of the store.

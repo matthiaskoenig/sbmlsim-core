@@ -703,6 +703,7 @@ problem.close();
 | `profile(x, options)`, `fisher(x, options)`, `sensitivity(options)`, `predict(x, { points })` | [the analyses at a point](petab.md#analyses-at-a-point), the inputs of `createFitPlots` |
 | `sample(x, options)` | [the sampling of the posterior](#the-sampling-of-the-posterior) |
 | `predictEnsemble(members, options)` | [the prediction bands of an ensemble](#the-prediction-bands-of-an-ensemble) |
+| `select(options)` | [the selection of a model](#selecting-a-model) among candidates |
 | `drawStarts(count, { seed, sampling })` | points drawn uniformly in the search space or from the priors (`sampling: "prior"`), the [starts](petab.md#starts) of python and the command line to the bit |
 | `identity` | the `digest` of the files, the `engine` and the `parameters`, which a [store of results](#a-store-of-results) names |
 | `close()` | drops the problem |
@@ -811,6 +812,36 @@ plot.render(predictionBands({ ...bands, measurements }));
 
 The options are `levels`, `quantiles`, `weights` (one per member), `noise`, `points` (200 times a curve), `batch` (1024 simulations at a time), `onProgress` and `signal`; an aborted `signal` rejects with its reason. The answer has the `parameters`, the number of `members`, the `failures` (`[{ member, message }]`), `weighted`, `levels`, `quantiles`, `seconds` and the `curves`, each with `observable`, `experiment`, `simulation`, `distribution`, `time` and the summaries `prediction` and `observation` (`null` without `noise`), each with `median`, `mean`, `std`, `bands` (`[{ level, lower, upper }]`) and `quantiles`, every series a `Float64Array`. A page gives the bands of `sbmlsim-core petab --ensemble request.json --browser` to the bit.
 
+### Selecting a model
+
+`select` selects a model among candidates which estimate different parameters, as petab-select does ([Model selection](selection.md)): the search of `sbmlsim-petab` in `compiler.wasm` fits every candidate of a step by a multistart and compares them by an information criterion; the simulations of every start of every candidate of a step are asked for at once and run on a pool next to each other:
+
+```js
+const answer = await problem.select({
+  space: modelSpaceTsv,               // the text of model_space.tsv, or [{ id, parameters: { k3: [0, "estimate"] } }]
+  method: "forward",                  // SELECT_METHODS: forward, backward, bruteForce
+  criterion: "AIC",                   // SELECT_CRITERIA: AIC, AICc, BIC
+  starts: 10, seed: 1,                // the fit of every candidate
+  maxIterations: 200,                 // and the settings of its optimizer, as the ones of fit
+  onProgress: ({ step, candidates, fitted, simulations, seconds }) => {},
+  signal: controller.signal,          // rejects at the next ask
+});
+answer.selected;                      // the id of the model selected, "M1_3-000"
+answer.ranking;                       // the candidates by the criterion: id, criterion, delta, weight
+```
+
+| option | what it is |
+| --- | --- |
+| `space` | the model space: the text of a table `model_space.tsv` of petab-select, or subspaces `{ id, parameters }`, each parameter with its values, numbers or `"estimate"` |
+| `method`, `criterion` | the search (`"forward"`) and the criterion (`"AIC"`) |
+| `start`, `threshold`, `maxSteps`, `maxModels` | the id of the model a stepwise search starts at, how much a step must lower the criterion (0), the most steps, the most models of the space (1024) |
+| `starts`, `seed`, `sampling` | the starts of the fit of a candidate (5): its nominal values and points drawn with the seed (0), uniformly in the space of the fit (`"uniform"`) or from the priors (`"prior"`), as the [starts](petab.md#starts) of `fit` |
+| `algorithm`, `maxIterations`, `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | the optimizer of a fit, as the options of [`fit`](#the-fit-of-a-problem) |
+| `onProgress` | called after the simulations of every ask with the `step`, its `candidates`, the candidates `fitted` before it, the `simulations` so far and `seconds` |
+| `signal` | rejects with its reason at the next ask |
+
+The answer is the one of `select/1` in camel case: the `candidates` in the order of the search (each with `id`, `parameters`, `estimated`, `x`, `objective`, `nEstimated`, `nMeasurements`, `nPriors`, `criteria` with `AIC`, `AICc` and `BIC`, and its `runs`), the `steps`, the `ranking` with the Akaike `weight` of every candidate, `selected`, `stop` (`"noImprovement"`, `"noCandidates"`, `"exhausted"`, `"maxSteps"`, `"failed"`), the `fit` and `seconds`; a [store of results](#a-store-of-results) keeps it as the kind `select`. A page selects the model of `sbmlsim-core petab --select request.json --browser`, which simulates on `engine.wasm` as well, with its fits to the tolerance of the optimizer ([Model selection](selection.md#in-a-page)).
+
 ### A store of results
 
 `sbmlsim-core/results` (the global `sbmlsimCore` of the inline build as well) writes and reads a [store of results](petab.md#storing-the-results) (`results/1`), the one python and Rust read and write:
@@ -830,7 +861,7 @@ const store = loadResults(text, { problem });      // `{ contract, problem, entr
 store.entries[0].value;                            // the fit again, every double to the bit
 ```
 
-An entry of `fit`, `profile`, `sample` or `ensemble` (of `predictEnsemble`) reads back as the answer of that method (camelCase keys, `Float64Array`s); one of any other kind as it was written, its typed arrays and arrays of them as `Float64Array`s. With a `problem`, a store of another problem is refused with a `ResultsError` unless `check` is `false`; a store of another version of the engine is read with a text in `warnings`.
+An entry of `fit`, `profile`, `sample`, `ensemble` (of `predictEnsemble`) or `select` reads back as the answer of that method (camelCase keys, `Float64Array`s); one of any other kind as it was written, its typed arrays and arrays of them as `Float64Array`s. With a `problem`, a store of another problem is refused with a `ResultsError` unless `check` is `false`; a store of another version of the engine is read with a text in `warnings`.
 
 ### A problem evaluated in this page
 

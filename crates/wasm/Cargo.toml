@@ -22,8 +22,8 @@ default = ["petab", "fit", "stats", "units", "scan", "sampling", "sensitivity", 
 petab = ["dep:sbmlsim-petab"]
 # the fit of a PEtab problem in a page (`petab_fit_open`, `petab_fit_ask`, `petab_fit_tell`,
 # `petab_fit_stop` and `petab_fit_close`): the optimizers of `sbmlsim-fit` driven ask/tell by
-# `js/petab.mjs`, and its analyses (`petab_analysis_*`, `petab_sensitivity_*`, `petab_predict*`),
-# on by default (409 kB on top of the 3.42 MB of the compiler with PEtab,
+# `js/petab.mjs`, its analyses (`petab_analysis_*`, `petab_sensitivity_*`, `petab_predict*`)
+# and the selection of its model (`petab_select_*`), on by default (409 kB on top of the 3.42 MB of the compiler with PEtab,
 # 143 kB gzipped); `--no-default-features --features petab` evaluates a problem and fits none
 fit = ["petab", "dep:sbmlsim-fit"]
 # the statistics of the analyses of `sbmlsim-stats` (`stats_call`), every function of

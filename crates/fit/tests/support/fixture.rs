@@ -152,7 +152,10 @@ pub fn one_point(scale: Scale) -> Definition {
 }
 
 /// The runs of a piece of work [`next_to_each_other`] measures at most before it fails.
-const ATTEMPTS: usize = 3;
+const ATTEMPTS: usize = 6;
+
+/// The pause after the failed run `k` (from 1) of [`next_to_each_other`] is `k` times this.
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Asserts that a run of the chains of a piece of work took less than the chains themselves,
 /// which is what it takes when they run one after the other.
@@ -165,7 +168,9 @@ const ATTEMPTS: usize = 3;
 /// much as it stretches the whole run, but a machine busy with other work (the other tests of
 /// the binary) can hold a thread of the pool back for a whole run: `measure` runs the work and
 /// answers the seconds it took and the ones of its chains, and the assertion holds for one of
-/// [`ATTEMPTS`] runs of it.
+/// [`ATTEMPTS`] runs of it. A run of a few milliseconds is over before the other tests are,
+/// so a failed run pauses longer every time (a [`PAUSE`] more), for the later runs to find
+/// the machine quieter.
 pub fn next_to_each_other(what: &str, mut measure: impl FnMut() -> (f64, Vec<f64>)) {
     let mut failed = Vec::new();
     for _ in 0..ATTEMPTS {
@@ -180,6 +185,9 @@ pub fn next_to_each_other(what: &str, mut measure: impl FnMut() -> (f64, Vec<f64
              {longest:.4} s",
             chains.len()
         ));
+        if failed.len() < ATTEMPTS {
+            std::thread::sleep(PAUSE * u32::try_from(failed.len()).unwrap_or(u32::MAX));
+        }
     }
     panic!("{what}, in every run: {}", failed.join("; "));
 }

@@ -1,0 +1,5 @@
+parameterId	lowerBound	upperBound	nominalValue	estimate
+k1	0	1	0.2	true
+k2	0	1	0.1	true
+k3	0	1	0	true
+sigma_x2	1e-05	1000	0.15	true
