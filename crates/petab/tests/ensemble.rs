@@ -658,11 +658,34 @@ fn the_members_of_runs_and_samples() {
     let points = vec![vec![1.0], vec![2.0], vec![3.0], vec![4.0]];
     let objectives = [10.5, 10.0, f64::NAN, 13.0];
     assert_eq!(
-        run_members(&objectives, &points, 1.0),
+        run_members(&objectives, &points, 1.0, None),
         vec![vec![2.0], vec![1.0]]
     );
-    assert_eq!(run_members(&objectives, &points, f64::INFINITY).len(), 3);
-    assert_eq!(run_members(&objectives, &points, 0.0), vec![vec![2.0]]);
+    assert_eq!(
+        run_members(&objectives, &points, f64::INFINITY, None).len(),
+        3
+    );
+    assert_eq!(
+        run_members(&objectives, &points, 0.0, None),
+        vec![vec![2.0]]
+    );
+    // the runs whose optimizer converged alone, the best of them the best one
+    let statuses: Vec<String> = [
+        "RelativeCostTolerance",
+        "MaxIterations",
+        "PopulationConverged",
+        "Failed",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert_eq!(
+        run_members(&objectives, &points, 1.0, Some(&statuses)),
+        vec![vec![1.0]]
+    );
+    assert_eq!(
+        run_members(&objectives, &points, f64::INFINITY, Some(&statuses)),
+        vec![vec![1.0]]
+    );
 
     let plan = conversion("normal", "0.04");
     let executor = Executor::new(plan).unwrap();
@@ -685,4 +708,33 @@ fn the_members_of_runs_and_samples() {
         41 - burn_in
     );
     assert!(sample_members(&answer, None, 0).is_err());
+}
+
+#[test]
+fn a_weighted_ensemble_whose_members_of_weight_fail_is_refused() {
+    let plan = conversion("normal", "0.04");
+    let members = members_around(&[0.6, 0.25], 9);
+    // the member 3 alone weighs something, and every simulation fails
+    let weights: Vec<f64> = (0..9).map(|k| if k == 3 { 5.0 } else { 0.0 }).collect();
+    let settings = BandSettings {
+        points: 30,
+        batch: 4,
+        weights: Some(weights),
+        ..BandSettings::default()
+    };
+    let mut asking = EnsembleAsking::new(&plan, &members, &settings).unwrap();
+    let EnsembleAsk::Simulate(simulations) = asking.ask() else {
+        panic!("the members are simulated first")
+    };
+    let results: Vec<Result<SimulationResult, String>> = simulations
+        .iter()
+        .map(|_| Err("the integration failed".to_string()))
+        .collect();
+    let message = asking.tell(&results).unwrap_err().to_string();
+    assert!(
+        message.contains("every member of a positive weight failed")
+            && message.contains("member 3, ")
+            && message.contains("the integration failed"),
+        "{message}"
+    );
 }

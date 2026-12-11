@@ -325,6 +325,10 @@ fn fit_open(input: &[u8]) -> Result<String, String> {
     }
     let definition = sbmlsim_fit::definition(request).map_err(fit_failure)?;
     let opening = Opening::new(definition, &input.models).map_err(fit_failure)?;
+    // the settings the optimizer would ignore or refuses are refused before any simulation
+    opening
+        .check(&input.request.optimizer)
+        .map_err(fit_failure)?;
     let asking = Asking::open(
         opening,
         input.request.optimizer.clone(),

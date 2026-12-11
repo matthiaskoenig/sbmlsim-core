@@ -38,7 +38,7 @@
 
 import { bytesOf, camel, encodeResults, parseJson, seedDigits, stringifyJson, withSeed } from "./calls.mjs";
 import { withBuffers } from "./compile.mjs";
-import { FIT_METHODS } from "./fitproblem.mjs";
+import { FIT_CONVERGED, FIT_METHODS } from "./fitproblem.mjs";
 import { EngineError } from "./loader.mjs";
 import { simulationSlots } from "./pool.mjs";
 
@@ -382,8 +382,9 @@ class PetabProblem {
    *   and sigmas the problem marks (the column `parameterType` of its parameter table) are
    *   solved in closed form at every evaluation and the optimizer searches the other estimated
    *   parameters, the fit of `sbmlsim-core petab --fit --hierarchical`; `x` holds every
-   *   estimated parameter still, the inner ones at their optimum, which the fit simulates once
-   *   more in a last step. The inner parameters of a start are ignored
+   *   estimated parameter still, the inner ones at their optimum, the ones of the evaluation
+   *   the fit ended at. A start which ends where a condition of an inner measurement fails to
+   *   integrate is a failed run of that error. The inner parameters of a start are ignored
    * @param {(step: {start: number, step: number, simulations: number, seconds: number,
    *   iteration: number|null, cost: number|null, objective: number|null, done: boolean}) => void} [options.onStep]
    *   called after the simulations of every step of every fit, with the iteration its optimizer
@@ -1263,18 +1264,25 @@ export function ensembleFromProfiles(profiles, { threshold, ...rest } = {}) {
  * The members of an ensemble from the runs of a multistart (`runs` of `PetabProblem.fit`): the
  * final points `x` of the runs whose `objective` is finite and at most `delta` above the best
  * one, from the best one up. `delta` is, as pyPESTO's `rel_cutoff`, an objective: half the
- * chi-squared quantile of a level, 1.92 for a pointwise 95 % region.
+ * chi-squared quantile of a level, 1.92 for a pointwise 95 % region. With `converged`, only the
+ * runs whose optimizer converged (a `status` of `FIT_CONVERGED` of `fitproblem.mjs`) are
+ * members, and the best one is the best of them.
  *
- * @param {{x: ArrayLike<number>, objective: number}[]} runs the runs
+ * @param {{x: ArrayLike<number>, objective: number, status?: string}[]} runs the runs
  * @param {object} [options]
  * @param {number} [options.delta] how far above the best objective a member may be (every run
  *   of a finite objective without)
+ * @param {boolean} [options.converged] whether only the runs whose optimizer converged are
+ *   members (false)
  * @returns {Float64Array[]} the members
  */
-export function ensembleFromRuns(runs, { delta = Infinity, ...rest } = {}) {
+export function ensembleFromRuns(runs, { delta = Infinity, converged = false, ...rest } = {}) {
   const unknown = Object.keys(rest);
   if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
-  const finite = runs.filter((run) => run.x && Number.isFinite(run.objective));
+  if (typeof converged !== "boolean") throw new TypeError("converged is a boolean");
+  const finite = runs.filter(
+    (run) => run.x && Number.isFinite(run.objective) && (!converged || FIT_CONVERGED.includes(run.status)),
+  );
   if (finite.length === 0) return [];
   const best = Math.min(...finite.map((run) => run.objective));
   return finite
