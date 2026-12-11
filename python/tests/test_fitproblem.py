@@ -209,7 +209,7 @@ def test_a_document_of_another_contract_is_refused() -> None:
         fitproblem.build(document, _models(record))
     assert raised.value.kind == "document"
     assert raised.value.gaps == []
-    assert fitproblem.FITPROBLEM_CONTRACT == "fitproblem/1.1"
+    assert fitproblem.FITPROBLEM_CONTRACT == "fitproblem/1.2"
 
 
 def test_a_model_the_document_names_is_given() -> None:

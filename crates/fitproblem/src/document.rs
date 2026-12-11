@@ -14,8 +14,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The contract of the document, `fitproblem/1.<minor>`; a reader reads every minor version up
 /// to its own ([`readable_contract`]). The minor version 1 (sbmlsim-core 0.80.0) estimates the
-/// noise parameters of `estimate: true`.
-pub const FITPROBLEM_CONTRACT: &str = "fitproblem/1.1";
+/// noise parameters of `estimate: true`, the minor version 2 (sbmlsim-core 0.82.0) gives the
+/// start of the curve of a mapping (`start` of [`Data`]).
+pub const FITPROBLEM_CONTRACT: &str = "fitproblem/1.2";
 
 /// Whether a document of a contract is read: `fitproblem/1` (the minor version 0) and every
 /// `fitproblem/1.<minor>` up to the one of [`FITPROBLEM_CONTRACT`], which a document read is a
@@ -393,6 +394,13 @@ pub struct Data {
     pub count: Option<Vec<f64>>,
     /// Whether the data has the error of a measurement.
     pub measured: Option<Vec<bool>>,
+    /// The start of the curve of a timecourse over the time, in the time of `x`: the time of
+    /// the dose or of the collection the curve starts at, whose measurements take the state
+    /// after a change at it ([`DataAtChange::Before`]). Absent, the smallest time of `x`;
+    /// written only before it, e.g. for urine collected from the dose whose first row is the
+    /// end of the first collection. Since `fitproblem/1.2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
 }
 
 /// The weights of a mapping: the weight of a measurement is `curve * points[i]`.
@@ -720,7 +728,34 @@ impl FitProblem {
                     mapping.id
                 )));
             }
+            if let Some(start) = mapping.data.start {
+                let smallest = mapping
+                    .data
+                    .x
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .filter(|t| t.is_finite())
+                    .fold(f64::INFINITY, f64::min);
+                if !start.is_finite() || !over_time(mapping) || start > smallest {
+                    return Err(E::document(format!(
+                        "the mapping '{}' has the start {start} of its curve, which is no time \
+                         at or before the smallest time {smallest} of the data of a timecourse \
+                         over the time",
+                        mapping.id
+                    )));
+                }
+            }
         }
         Ok(())
     }
+}
+
+/// Whether a mapping is a timecourse over the time, whose curve has a start.
+fn over_time(mapping: &Mapping) -> bool {
+    mapping.observation == Observation::Timecourse
+        && mapping
+            .x
+            .as_ref()
+            .is_some_and(|x| x.id == crate::linear::TIME)
 }

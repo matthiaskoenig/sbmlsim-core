@@ -376,12 +376,12 @@ fn an_estimated_noise_parameter_which_is_an_entity_of_the_model_is_a_gap() {
 #[test]
 fn a_document_of_the_contract_before_the_estimated_noise_is_read() {
     let (document, _) = document();
-    for contract in ["fitproblem/1", "fitproblem/1.1"] {
+    for contract in ["fitproblem/1", "fitproblem/1.1", "fitproblem/1.2"] {
         let mut value = serde_json::to_value(&document).unwrap();
         value["contract"] = json!(contract);
         FitProblem::from_json(&value.to_string()).unwrap();
     }
-    for contract in ["fitproblem/1.2", "fitproblem/2", "fitproblem/1.x"] {
+    for contract in ["fitproblem/1.3", "fitproblem/2", "fitproblem/1.x"] {
         let mut value = serde_json::to_value(&document).unwrap();
         value["contract"] = json!(contract);
         assert!(
@@ -389,7 +389,7 @@ fn a_document_of_the_contract_before_the_estimated_noise_is_read() {
             "{contract}"
         );
     }
-    assert_eq!(sbmlsim_fitproblem::FITPROBLEM_CONTRACT, "fitproblem/1.1");
+    assert_eq!(sbmlsim_fitproblem::FITPROBLEM_CONTRACT, "fitproblem/1.2");
 }
 
 /// The message of the refusal of a document edited by `edit`.
@@ -443,7 +443,7 @@ fn a_document_of_the_minor_version_0_is_read_with_its_noise_parameters_joined() 
         Case::read("toy_decay").problem()["problem"]["contract"],
         "fitproblem/1"
     );
-    assert_eq!(document.contract, "fitproblem/1.1");
+    assert_eq!(document.contract, "fitproblem/1.2");
 }
 
 #[test]
