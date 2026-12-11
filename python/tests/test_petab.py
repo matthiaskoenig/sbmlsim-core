@@ -146,6 +146,7 @@ def test_the_sensitivities_of_the_simulated_values() -> None:
     # dA/dk of A = exp(-k t)
     expected = [-t * math.exp(-0.4 * t) for t in TIMES]
     assert sensitivities[:, 0] == pytest.approx(expected, rel=1e-8)
+    assert evaluation["fallbacks"] == 0
     assert "simulation_table" not in evaluation
 
 
@@ -537,6 +538,8 @@ def test_the_sensitivities_and_the_starts_of_a_problem_draw_from_its_seed() -> N
     assert len(evaluation["failures"]) == 1
     assert "d__0" in str(evaluation["failures"])
     assert all(math.isnan(s) for s in evaluation["simulated_sensitivities"][:, 0])
+    # a simulation which fails without its sensitivities as well has none to fall back to
+    assert evaluation["fallbacks"] == 0
     # the problem of a fit, whose batches and starts are its conditions, before them
     with pytest.raises(SbmlsimCoreError, match=r"d__0.*seed"):
         unseeded.fit_problem(threads=2)

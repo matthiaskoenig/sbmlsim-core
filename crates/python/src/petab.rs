@@ -340,7 +340,9 @@ impl PetabProblemPy {
     /// (an array of one row per measurement and one column per estimated parameter, on their
     /// linear scale, as `x`), exact to the tolerances of the integration: `NaN` in a row whose
     /// simulation failed or refused the sensitivities (a model of algebraic rules or delays),
-    /// which `failures` then names.
+    /// which `failures` then names. A simulation whose sensitivities fail to integrate, or are
+    /// not finite, where its simulation succeeds takes the central differences of its simulated
+    /// values instead, as the jacobian of a fit does; `fallbacks` counts those simulations.
     #[pyo3(signature = (x=None, *, simulation_table=true, sensitivities=false))]
     fn evaluate<'py>(
         &self,
@@ -354,12 +356,13 @@ impl PetabProblemPy {
             let evaluation = py.detach(|| self.executor.evaluate(&x));
             return evaluation_dict(py, self.plan(), evaluation, simulation_table);
         }
-        let (evaluation, derivatives) = py
+        let evaluated = py
             .detach(|| self.executor.evaluate_sensitivities(&x))
             .map_err(petab_error)?;
-        let out = evaluation_dict(py, self.plan(), evaluation, simulation_table)?;
+        let out = evaluation_dict(py, self.plan(), evaluated.evaluation, simulation_table)?;
+        out.set_item("fallbacks", evaluated.fallbacks.len())?;
         let rows = self.plan().measurements.len();
-        let array = numpy::ndarray::Array2::from_shape_vec((rows, x.len()), derivatives)
+        let array = numpy::ndarray::Array2::from_shape_vec((rows, x.len()), evaluated.derivatives)
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
         out.set_item(
             "simulated_sensitivities",

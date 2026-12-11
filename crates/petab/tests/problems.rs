@@ -828,18 +828,29 @@ fn the_sensitivities_and_the_starts_of_a_plan_draw_from_its_seeds() {
         assert_eq!(request.seed, Some(child_seed(7, simulation as u64)));
         assert!(!request.sensitivities.is_empty());
     }
-    let (evaluation, derivatives) = executor.evaluate_sensitivities(&x).unwrap();
+    let sbmlsim_petab::SensitivityEvaluation {
+        evaluation,
+        derivatives,
+        fallbacks,
+    } = executor.evaluate_sensitivities(&x).unwrap();
+    assert!(fallbacks.is_empty());
     assert!(evaluation.failures.is_empty(), "{:?}", evaluation.failures);
     assert!(derivatives.iter().all(|d| d.is_finite()));
     assert_eq!(evaluation.simulated, executor.evaluate(&x).simulated);
-    assert_eq!(executor.evaluate_sensitivities(&x).unwrap().1, derivatives);
+    assert_eq!(
+        executor.evaluate_sensitivities(&x).unwrap().derivatives,
+        derivatives
+    );
     // another seed, other draws
     let other = Options {
         seed: Some(8),
         ..Options::default()
     };
     let moved = Executor::new(Plan::new(&problem, &other).unwrap()).unwrap();
-    assert_ne!(moved.evaluate_sensitivities(&x).unwrap().1, derivatives);
+    assert_ne!(
+        moved.evaluate_sensitivities(&x).unwrap().derivatives,
+        derivatives
+    );
 
     let fit = executor.problem(2).unwrap();
     let starts = vec![fit.start().to_vec(); 2];
@@ -858,7 +869,12 @@ fn the_sensitivities_of_a_plan_without_a_seed_refuse_its_draws() {
         PetabProblem::read("problem.yaml", &drawing_files(PARAMETERS, &[1.0; 12])).unwrap();
     let executor = Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap();
     let x = [0.8, 0.6, 0.05, 2.0];
-    let (evaluation, derivatives) = executor.evaluate_sensitivities(&x).unwrap();
+    let sbmlsim_petab::SensitivityEvaluation {
+        evaluation,
+        derivatives,
+        fallbacks,
+    } = executor.evaluate_sensitivities(&x).unwrap();
+    assert!(fallbacks.is_empty());
     assert_eq!(evaluation.failures.len(), 2, "{:?}", evaluation.failures);
     assert!(
         evaluation
@@ -905,7 +921,12 @@ fn the_sensitivities_of_the_simulated_values_are_their_derivatives() {
     let executor = Executor::new(Plan::new(&problem, &options).unwrap()).unwrap();
     let x = [0.8, 0.6, 0.05, 2.0, 2.0];
     assert_eq!(executor.plan().estimated().len(), x.len());
-    let (evaluation, derivatives) = executor.evaluate_sensitivities(&x).unwrap();
+    let sbmlsim_petab::SensitivityEvaluation {
+        evaluation,
+        derivatives,
+        fallbacks,
+    } = executor.evaluate_sensitivities(&x).unwrap();
+    assert!(fallbacks.is_empty());
     assert!(evaluation.failures.is_empty(), "{:?}", evaluation.failures);
     let plain = executor.evaluate(&x);
     for (a, b) in evaluation.simulated.iter().zip(&plain.simulated) {

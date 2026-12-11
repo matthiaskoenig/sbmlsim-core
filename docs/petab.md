@@ -41,7 +41,7 @@ Evaluations use the native integrator, with at most one worker per experiment an
 | `n_measurements`, `n_simulations` | the measurements and the simulations of an evaluation (one per experiment of a model) |
 | `requests(x=None)` | the [`simulation/1`](simulating.md#the-request-simulation1) requests at a point |
 | `simulation_metadata` | a fresh dict of tuples in measurement order: `observableId`, `experimentId` and `time`, with `modelId` first for several models |
-| `evaluate(x=None, *, simulation_table=True, sensitivities=False)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated`, `sigma` and `log_likelihoods` (per measurement), `simulation_table` (TSV) and `failures`; with `sensitivities`, also `simulated_sensitivities` |
+| `evaluate(x=None, *, simulation_table=True, sensitivities=False)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated`, `sigma` and `log_likelihoods` (per measurement), `simulation_table` (TSV) and `failures`; with `sensitivities`, also `simulated_sensitivities` and `fallbacks` |
 | `llh(x=None)` | the log-likelihood alone |
 | `fit(settings=None, starts=None, seed=0, sampling="uniform", threads=None, hierarchical=False)` | a fit from the nominal values or from several [starts](#starts); `settings` is the `optimizer` of [`fit/1`](fitting.md#the-optimizer). Gives the best run, its `x`, the PEtab `objective`, the `status`, the counts, its `start` and `trace`, the `inner_parameters` of a [hierarchical fit](#hierarchical-optimization), and every run as `runs` |
 | `draw_starts(count, seed=0, sampling="uniform")` | points drawn uniformly in the search space or from the priors, see [starts](#starts) |
@@ -66,6 +66,7 @@ The options of `from_yaml` and `from_files`:
 - They are exact to the integrator tolerances; for an observable that is not a state, a difference of the order of the square root of the rounding.
 - They include the first-period values that read the parameters.
 - They are `NaN` for an experiment that failed or refused sensitivities (algebraic rules, delays), which `failures` names.
+- An experiment whose sensitivities fail to integrate, or are not finite, where its simulation succeeds takes the central differences of its simulated values instead, as the jacobian of a fit does ([the jacobian of a step](fitting.md#the-jacobian-of-a-step)): over a step of `1e-3` of the search scale of each parameter, one-sided at a bound. Its `simulated` values are those of its simulation, and `fallbacks` counts such experiments (`SensitivityEvaluation::fallbacks` in Rust names them).
 - For a parameter on another scale apply the chain rule, e.g. multiply by `value * ln(10)` for `log10`.
 - pyPESTO's `SbmlsimPredictor` reads its outputs off one such evaluation. `engine.wasm` has no sensitivities.
 
