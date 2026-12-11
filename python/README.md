@@ -35,6 +35,23 @@ Pass `cache_dir` to `Runtime` to reuse compiled native libraries across processe
 
 `sbmlsim_core.chart` builds the figures in python, pure python on numpy: a `Chart` of plots (`ChartPlot`, `ChartAxis`) whose curves, bands, bars, heat maps, contours, texts and colour bars take sequences, numpy arrays, quantities of pint and data arrays of xarray (both optional, read by duck typing), drawn with `chart.svg()`, `chart.png()` or `chart.save("figure.svg")`, see [Charts](https://matthiaskoenig.github.io/sbmlsim-core/chart/).
 
+## Dependencies
+
+The one runtime dependency of the wheel is [NumPy](https://numpy.org) (>=1.16.0, BSD-3-Clause). The wheel is built with [maturin](https://github.com/PyO3/maturin) and [PyO3](https://github.com/PyO3/pyo3) 0.30.1 with [rust-numpy](https://github.com/PyO3/rust-numpy) 0.30.0 and links, among others:
+
+| Dependency | Used for | Version | License |
+| --- | --- | --- | --- |
+| [SUNDIALS](https://github.com/LLNL/sundials) (CVODES, IDA) | the integrators | 7.9.0 | BSD-3-Clause |
+| [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (KLU, BTF, AMD, COLAMD) | the sparse linear solver of the integrators | 7.14.1 | KLU, BTF: LGPL-2.1-or-later; AMD, COLAMD: BSD-3-Clause |
+| [Wasmtime](https://github.com/bytecodealliance/wasmtime) | runs `engine.wasm` and the models | 50.0.1 | Apache-2.0 WITH LLVM-exception |
+| [basin](https://github.com/jolars/basin) | the optimizers of a fit besides the trust region and the differential evolution | 4.1.0 | MIT OR Apache-2.0 |
+| [rayon](https://github.com/rayon-rs/rayon) | the threads of a batch | 1.12.0 | MIT OR Apache-2.0 |
+| [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) | the portable math, the same bits on every platform | 0.2.16 | MIT |
+| [charton](https://github.com/wangjiawen2013/charton), [resvg](https://github.com/linebender/resvg) | the figures, SVG and PNG | 0.9.1, 0.50.0 | Apache-2.0, Apache-2.0 OR MIT |
+| [mimalloc](https://github.com/microsoft/mimalloc) | the allocator of the extension (not on macOS) | 2.3.2 | MIT |
+
+The full list, with the license texts, is `THIRD_PARTY.md`, which the wheel carries; see also the [dependencies of the repository](https://github.com/matthiaskoenig/sbmlsim-core#dependencies).
+
 ## License
 
 MIT for the code of sbmlsim-core. The extension embeds `engine.wasm`, which links SUNDIALS (BSD-3-Clause) and KLU and BTF of SuiteSparse (LGPL-2.1-or-later), so the wheel is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later` and carries `LICENSE` and `THIRD_PARTY.md`.
