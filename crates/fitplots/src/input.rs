@@ -317,6 +317,16 @@ pub struct Evaluation {
     /// The title of the figure, a default one without; an empty one for none.
     #[serde(default)]
     pub title: Option<String>,
+    /// The label of the axis of the groups of `residual_boxplot` and `cost_bar`, `Observable`
+    /// or `Experiment` (of `by`) without: the name of what the groups are where the
+    /// observables of the measurements stand for groups of another kind, e.g. `Error group`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_label: Option<String>,
+    /// The width of the figure in pixels where it is drawn at another width than its own:
+    /// `cost_bar` places the share of every bar inside or right of it, and `residual_boxplot`
+    /// rotates the labels of its groups, for that width. The builder's own width without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
 }
 
 /// The prediction bands of an ensemble over the measurements: the answer of the prediction of
@@ -468,6 +478,11 @@ pub struct Parameters {
     /// The title of the figure, a default one without; an empty one for none.
     #[serde(default)]
     pub title: Option<String>,
+    /// The width of the figure in pixels where it is drawn at another width than its own: the
+    /// value of every parameter right of its bounds ends inside the panel, and the label of
+    /// the axis inside the figure, at that width. The builder's own width without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
 }
 
 /// The profile likelihoods of parameters at the best fit.

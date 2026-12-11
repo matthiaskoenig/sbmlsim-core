@@ -1,12 +1,12 @@
 //! The estimated parameters against their bounds and their nominal values.
 
-use sbmlsim_plot::{Anchor, ElementKind, FigureLegendPosition, MarkerType, Style};
+use sbmlsim_plot::{Anchor, ElementKind, Figure, FigureLegendPosition, MarkerType, Style};
 
 use crate::Built;
 use crate::build::{
     BLACK, BLUE, GREY, LIGHT_GREY, ORANGE, axis, category_axis, curve, edged_marker_style, element,
     figure, format_g, labelled, marker_style, plot, right_legend, text, title_of, used_groups,
-    widest,
+    widest, width_of,
 };
 use crate::input::{Outcome, Parameters, Scale};
 
@@ -135,11 +135,9 @@ pub fn parameters(p: &Parameters) -> Built {
             Scale::Log10 => format!("{} (log10)", p.parameters[k]),
         });
     }
-    let mut x = axis(Some(
-        "Position within the bounds, on the scale of the parameter",
-    ));
+    let mut x = axis(Some(LABELS[0]));
     x.min = Some(-0.04);
-    x.max = Some(1.55);
+    x.max = Some(LEAST_END);
     x.ticks = Some(vec![0.0, 0.25, 0.5, 0.75, 1.0]);
     x.tick_labels = Some(["lower", "", "", "", "upper"].map(str::to_owned).to_vec());
     x.grid = true;
@@ -236,7 +234,7 @@ pub fn parameters(p: &Parameters) -> Built {
         crate::runs::empty(&mut pl, "note", "no estimated parameters");
     }
     let title = title_of(&p.title, "Parameters");
-    let width = 520.0 + widest(&labels);
+    let width = width_of(p.width, 520.0 + widest(&labels))?;
     let height = (100.0 + 30.0 * n as f64).max(260.0) + if title.is_some() { 30.0 } else { 0.0 };
     let mut f = figure(width, height, 1, 1);
     f.title = title;
@@ -245,5 +243,93 @@ pub fn parameters(p: &Parameters) -> Built {
     legend.position = FigureLegendPosition::Bottom;
     f.legends = Some(vec![legend]);
     f.plots.push(pl);
+    fit_values(&mut f);
     Ok(f)
+}
+
+/// The label of the axis of the positions, and shorter ones for a narrow figure.
+const LABELS: [&str; 3] = [
+    "Position within the bounds, on the scale of the parameter",
+    "Position within the bounds,\non the scale of the parameter",
+    "Position within the bounds",
+];
+
+/// The upper end of the axis of the positions at least, which leaves the values room at the
+/// width of the builder.
+const LEAST_END: f64 = 1.55;
+
+/// The gap in pixels between the end of a value and the right of its panel.
+const VALUE_GAP: f64 = 6.0;
+
+/// The largest share of its panel the values with their bounds take; beyond, the values are
+/// given alone.
+const MOST_SHARE: f64 = 0.45;
+
+/// The share of the width of the panel a value takes, with its gap.
+fn share_of(text: &str, size: Option<f64>, panel: f64) -> f64 {
+    (sbmlsim_plot::text_width(text, size.unwrap_or(10.0)) + VALUE_GAP) / panel
+}
+
+/// The position, the text and the size of the value of every parameter.
+fn values(plot: &mut sbmlsim_plot::Plot) -> Vec<(f64, &mut String, Option<f64>)> {
+    plot.elements
+        .iter_mut()
+        .filter(|e| e.id.starts_with("value_"))
+        .filter_map(|e| match &mut e.kind {
+            ElementKind::Text {
+                x: Some(x),
+                text,
+                size,
+                ..
+            } => Some((*x, text, *size)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Fits the texts into the figure at its width: gives the values without their bounds where
+/// they would take most of the panel the renderer gives it, raises the upper end of the axis so
+/// that the value of every parameter right of its bounds ends inside the panel, and gives the
+/// axis a shorter label where its label would reach out of the figure.
+fn fit_values(f: &mut Figure) {
+    let panel = sbmlsim_plot::geometry(f).plots[0].rect.width;
+    let mut texts = values(&mut f.plots[0]);
+    if texts
+        .iter()
+        .any(|(_, text, size)| share_of(text, *size, panel) > MOST_SHARE)
+    {
+        for (_, text, _) in &mut texts {
+            if let Some((value, _)) = text.split_once("  [") {
+                **text = value.to_owned();
+            }
+        }
+    }
+    // the end of the axis hardly changes the panel: a second step takes up what is left
+    for _ in 0..2 {
+        let panel = sbmlsim_plot::geometry(f).plots[0].rect.width;
+        let plot = &mut f.plots[0];
+        let Some(min) = plot.x.min else {
+            return;
+        };
+        let mut end = LEAST_END;
+        for (x, text, size) in values(plot) {
+            let share = share_of(text, size, panel);
+            if share < 0.9 {
+                end = end.max(min + (x - min) / (1.0 - share));
+            }
+        }
+        plot.x.max = Some(end);
+    }
+    // the label of the axis is centred on the panel: the first which fits into the figure
+    for label in LABELS {
+        f.plots[0].x.label = Some(label.to_owned());
+        let geometry = sbmlsim_plot::geometry(f);
+        let rect = geometry.plots[0].rect;
+        let size = f.plots[0].x.label_size.unwrap_or(f.fonts.label);
+        let half = sbmlsim_plot::text_width(label, size) / 2.0;
+        let centre = rect.x + rect.width / 2.0;
+        if centre - half >= 0.0 && centre + half <= geometry.width {
+            return;
+        }
+    }
 }

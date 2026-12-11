@@ -9,7 +9,7 @@ use crate::Built;
 use crate::build::{
     BLACK, BLUE, GREY, NOTE_COLOR, WHITE, axis, below, category_axis, curve, edged_marker_style,
     element, extent, figure, format_g, label_rotation, line_style, padded, plot, quantile, rule,
-    text, title_of,
+    text, title_of, width_of,
 };
 use crate::input::{Evaluation, Group};
 use crate::points::Points;
@@ -68,12 +68,12 @@ fn jitter(i: usize) -> f64 {
     (i as f64 * golden).fract() - 0.5
 }
 
-/// The label of a group axis.
-fn group_label(by: Group) -> &'static str {
-    match by {
+/// The label of a group axis: the given one, else what the groups are of.
+fn group_label(e: &Evaluation, by: Group) -> &str {
+    e.group_label.as_deref().unwrap_or(match by {
         Group::Observable => "Observable",
         Group::Experiment => "Experiment",
-    }
+    })
 }
 
 /// The residuals per observable (or experiment) as box plots with their points.
@@ -87,16 +87,16 @@ pub fn residual_boxplot(e: &Evaluation) -> Built {
     let groups = &points.groups;
     let n = groups.len();
     let by_group = residuals(&points);
-    let width = (120.0 + 70.0 * n as f64).max(420.0);
+    let width = width_of(e.width, (120.0 + 70.0 * n as f64).max(420.0))?;
     let room = (width - 100.0) / n.max(1) as f64;
     let rotation = label_rotation(groups, room, 60.0 + room / 2.0);
     let title = title_of(&e.title, "Residuals");
     let height = 330.0 + below(groups, rotation) + if title.is_some() { 30.0 } else { 0.0 };
     let label = points.residual_label(false);
-    let mut x = category_axis(Some(group_label(points.by)), groups.clone());
+    let mut x = category_axis(Some(group_label(e, points.by)), groups.clone());
     x.tick_rotation = rotation;
     if n == 0 {
-        x = axis(Some(group_label(points.by)));
+        x = axis(Some(group_label(e, points.by)));
     }
     let mut y = axis(Some(label));
     y.grid = true;
@@ -215,7 +215,7 @@ pub fn cost_bar(e: &Evaluation) -> Built {
         },
     );
     let longest = crate::build::widest(groups);
-    let width = (600.0 + longest).max(640.0);
+    let width = width_of(e.width, (600.0 + longest).max(640.0))?;
     let height = (110.0 + 30.0 * n as f64).max(280.0) + if title.is_some() { 30.0 } else { 0.0 };
     let mut f = figure(width, height, 1, 3);
     f.title = title;
@@ -247,7 +247,7 @@ pub fn cost_bar(e: &Evaluation) -> Built {
             0,
             0,
             axis(Some(label)),
-            axis(Some(group_label(points.by))),
+            axis(Some(group_label(e, points.by))),
         );
         p.column_span = 3;
         empty(&mut p, "note", "no measurements");

@@ -13,25 +13,24 @@ export const REPORT_GROUPS = [
 ];
 
 /** The plots of the report: their slot, the builder of `createFitPlots` and their group; an
- * `optional` one is left out where it has nothing to add. */
+ * `optional` one is left out where it has nothing to add. The builder of a plot `atWidth` places
+ * texts by their size in pixels (the shares of the costs, the values of the parameters, the
+ * rotation of the labels of the groups), so the plot is built again for the width it is drawn at
+ * (the `width` of its input, see docs/fitplots.md). */
 export const REPORT_PLOTS = [
   { key: "waterfall", builder: "waterfall", group: "optimization", title: "Waterfall" },
   { key: "traces", builder: "traces", group: "optimization", title: "Optimizer traces" },
   { key: "goodness", builder: "goodnessOfFit", group: "quality", title: "Goodness of fit" },
   { key: "bland-altman", builder: "blandAltman", group: "quality", title: "Bland-Altman" },
-  { key: "residuals", builder: "residualBoxplot", group: "quality", title: "Residuals" },
-  { key: "noise-residuals", builder: "residualBoxplot", group: "quality", title: "Residuals by error group", optional: true },
-  { key: "cost", builder: "costBar", group: "quality", title: "Cost per observable" },
-  { key: "parameters", builder: "parameters", group: "parameters", title: "Parameters" },
+  { key: "residuals", builder: "residualBoxplot", group: "quality", title: "Residuals", atWidth: true },
+  { key: "noise-residuals", builder: "residualBoxplot", group: "quality", title: "Residuals by error group", optional: true, atWidth: true },
+  { key: "cost", builder: "costBar", group: "quality", title: "Cost per observable", atWidth: true },
+  { key: "parameters", builder: "parameters", group: "parameters", title: "Parameters", atWidth: true },
   { key: "observables", builder: "observables", group: "parameters", title: "Observables" },
 ];
 
 /** The plots of the evaluation of the best point. */
 const EVALUATED = ["goodness", "bland-altman", "residuals", "cost", "observables"];
-
-/** The label of the axis of the groups of the residuals by error group, which the builder names
- * after the observables its rows give. */
-const GROUP_AXIS = "Error group";
 
 /**
  * The input of the residuals by error group (`core/noise.js`): the measurements whose noise
@@ -57,6 +56,7 @@ function groupedResiduals({ tables, simulated, sigma, noise }) {
     sigma: kept.map((k) => sigma[k]),
     observables: [],
     title: "Residuals by error group",
+    group_label: "Error group",
   };
 }
 
@@ -120,25 +120,25 @@ export function reportInputs({ summary, result, evaluation, curves = null, noise
 /**
  * The figures of the fit report of a result, in the order of `REPORT_PLOTS`: each its `key`,
  * `title` and `group`, and its `spec`, or the `note` of a plot with nothing to show, or the
- * `error` of a plot which could not be built.
+ * `error` of a plot which could not be built. A plot `atWidth` has the `build` of its spec for
+ * the width it is drawn at as well.
  *
  * @param {object} options the options of `reportInputs` and
  * @param {Record<string, (input: object) => object>} options.fitPlots the builders of
  *   `createFitPlots({ plot })`
  * @returns {{key: string, title: string, group: string, spec: object|null, note: string|null,
- *   error: string|null}[]}
+ *   error: string|null, build?: (width: number) => object}[]}
  */
 export function reportFigures({ summary, result, evaluation, curves = null, noise = null, fitPlots }) {
   const inputs = reportInputs({ summary, result, evaluation, curves, noise });
-  return REPORT_PLOTS.filter(({ key }) => inputs[key]).map(({ key, builder, group, title }) => {
+  return REPORT_PLOTS.filter(({ key }) => inputs[key]).map(({ key, builder, group, title, atWidth }) => {
     const figure = { key, title, group, spec: null, note: null, error: null };
     const { input, note } = inputs[key];
     if (note) return { ...figure, note };
     try {
       const spec = fitPlots[builder](input);
-      // the builder names the groups of its rows observables: here they are error groups
-      if (key === "noise-residuals") spec.plots[0].x.label = GROUP_AXIS;
-      return { ...figure, spec };
+      if (!atWidth) return { ...figure, spec };
+      return { ...figure, spec, build: (width) => fitPlots[builder]({ ...input, width }) };
     } catch (error) {
       return { ...figure, error: error.message };
     }

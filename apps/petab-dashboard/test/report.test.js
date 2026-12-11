@@ -256,6 +256,21 @@ describe.skipIf(runtime === null)("reportFigures through plot.wasm", () => {
     expect(Math.max(...points.map(Math.abs))).toBeLessThanOrEqual(1 + 1e-9);
   });
 
+  it("builds the plots which place texts by their size in pixels again for a width", () => {
+    const figures = rendered(reportFigures({ summary, result, evaluation, fitPlots }));
+    const atWidth = REPORT_PLOTS.filter((slot) => slot.atWidth && !slot.optional).map(({ key }) => key);
+    expect(atWidth).toEqual(["residuals", "cost", "parameters"]);
+    for (const figure of Object.values(figures)) expect(typeof figure.build, figure.key).toBe(atWidth.includes(figure.key) ? "function" : "undefined");
+    for (const key of atWidth) {
+      for (const width of [360, 1200]) {
+        const spec = figures[key].build(width);
+        expect(spec.width).toBe(width);
+        expect(spec.title).toBe(figures[key].spec.title);
+        expect(plot.render(spec)).toMatch(/^<svg/);
+      }
+    }
+  });
+
   it("shows every decade of the traces, which a fit from a far start spans more than six of", () => {
     const far = resultOf([run(0, 12, { trace: [1e14, 1e9, 1e4, 12] }), run(1, 14)]);
     const figures = rendered(reportFigures({ summary, result: far, evaluation, fitPlots }));

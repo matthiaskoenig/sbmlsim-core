@@ -534,18 +534,33 @@ fn pixel(value: f64, scale: &sbmlsim_plot::Scale, rect: &sbmlsim_plot::PixelRect
     rect.x + (t(value) - t(scale.low)) / (t(scale.high) - t(scale.low)) * rect.width
 }
 
+/// The shares fit into their panel at the width of the builder and at the width the figure is
+/// drawn at, much narrower than the builder's (a card of a phone) or wider.
 #[test]
 fn the_shares_of_the_cost_bars_fit_into_their_panel() {
     let mut wide = evaluation();
     wide["simulated"][3] = json!(10.001);
     wide["simulated"][4] = json!(20.001);
     wide["simulated"][5] = json!(40.001);
+    let mut inputs = Vec::new();
     for e in [evaluation(), wide] {
+        for width in [None, Some(1200.0), Some(360.0), Some(280.0)] {
+            let mut e = e.clone();
+            if let Some(width) = width {
+                e["width"] = json!(width);
+            }
+            inputs.push((e, width));
+        }
+    }
+    for (e, width) in inputs {
         let text = sbmlsim_fitplots::build("cost_bar", &e.to_string()).unwrap();
         let figure = sbmlsim_plot::parse(&text).unwrap();
         let geometry = sbmlsim_plot::geometry(&figure);
         let plot = &geometry.plots[0];
         let s: Value = serde_json::from_str(&text).unwrap();
+        if let Some(width) = width {
+            assert_eq!(s["width"], json!(width));
+        }
         for t in elements(&s, 0).iter().filter(|e| e["kind"] == "text") {
             let at = pixel(t["x"].as_f64().unwrap(), &plot.x, &plot.rect);
             let width = sbmlsim_plot::text_width(t["text"].as_str().unwrap(), 10.0);
@@ -1003,6 +1018,93 @@ fn the_share_of_a_long_bar_is_inside_it() {
     let short = share(1);
     assert_eq!(short["anchor"], "start");
     assert!(short["x"].as_f64().unwrap() > 1.0);
+}
+
+/// The values of the parameters end inside their panel and the label of the axis inside the
+/// figure, at the width of the builder and at narrower ones, which have a shorter label.
+#[test]
+fn the_values_of_the_parameters_fit_into_the_figure_at_its_width() {
+    const LABEL: &str = "Position within the bounds, on the scale of the parameter";
+    let input = json!({"parameters": ["sigma_s__Cveplasma_mid1oh", "LI__MID1OH2GLU_k", "k"],
+                       "lower": [1e-3, 0.03, 1e-12], "upper": [10.0, 30.0, 1e12],
+                       "x": [0.2373, 1.414, 123_456.7]});
+    for width in [None, Some(420.0), Some(360.0)] {
+        let mut input = input.clone();
+        if let Some(width) = width {
+            input["width"] = json!(width);
+        }
+        let text = sbmlsim_fitplots::build("parameters", &input.to_string()).unwrap();
+        let figure = sbmlsim_plot::parse(&text).unwrap();
+        let geometry = sbmlsim_plot::geometry(&figure);
+        let plot = &geometry.plots[0];
+        let s: Value = serde_json::from_str(&text).unwrap();
+        for k in 0..3 {
+            let t = &of_group(&s, 0, &format!("value_{k}"))[0];
+            let at = pixel(t["x"].as_f64().unwrap(), &plot.x, &plot.rect);
+            let end = at + sbmlsim_plot::text_width(t["text"].as_str().unwrap(), 10.0);
+            assert!(
+                end <= plot.rect.x + plot.rect.width,
+                "{width:?}: {} ends at {end} beyond the panel at {}",
+                t["text"],
+                plot.rect.x + plot.rect.width
+            );
+        }
+        let label = s["plots"][0]["x"]["label"].as_str().unwrap();
+        assert_eq!(label == LABEL, width.is_none(), "{width:?}: {label}");
+        let half = sbmlsim_plot::text_width(label, 13.0) / 2.0;
+        let centre = plot.rect.x + plot.rect.width / 2.0;
+        assert!(
+            centre - half >= 0.0 && centre + half <= geometry.width,
+            "{width:?}: {label}"
+        );
+    }
+}
+
+/// The groups of the residuals are named by the label given, e.g. error groups for which the
+/// observables of the measurements stand.
+#[test]
+fn the_axis_of_the_groups_has_the_label_given() {
+    let mut e = evaluation();
+    assert_eq!(
+        spec("residual_boxplot", e.clone())["plots"][0]["x"]["label"],
+        "Observable"
+    );
+    e["group_label"] = json!("Error group");
+    assert_eq!(
+        spec("residual_boxplot", e)["plots"][0]["x"]["label"],
+        "Error group"
+    );
+    let empty = json!({"measurements": [], "simulated": [], "group_label": "Error group"});
+    assert_eq!(
+        spec("cost_bar", empty.clone())["plots"][0]["y"]["label"],
+        "Error group"
+    );
+    assert_eq!(
+        spec("residual_boxplot", empty)["plots"][0]["x"]["label"],
+        "Error group"
+    );
+}
+
+/// A width which is not a positive number is refused.
+#[test]
+fn a_width_is_a_positive_number() {
+    for (plot, mut input) in [
+        ("cost_bar", evaluation()),
+        ("residual_boxplot", evaluation()),
+        (
+            "parameters",
+            json!({"parameters": ["k"], "lower": [0.1], "upper": [10.0], "x": [1.0]}),
+        ),
+    ] {
+        for width in [json!(0.0), json!(-360.0), json!("NaN")] {
+            input["width"] = width.clone();
+            let error = sbmlsim_fitplots::build(plot, &input.to_string()).unwrap_err();
+            assert!(
+                error.to_string().contains("width"),
+                "{plot} {width}: {error}"
+            );
+        }
+    }
 }
 
 /// A sampling of two parameters, the first on log10, in the form of Rust: two chains of the
