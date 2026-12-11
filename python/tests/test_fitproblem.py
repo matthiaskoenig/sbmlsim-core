@@ -408,6 +408,26 @@ def test_a_mapping_which_is_no_curve_keeps_the_evaluation_out_of_the_cost() -> N
     assert "peak" in built["evaluation_error"]["message"]
 
 
+def test_the_log_noise_of_a_formula_observable_reads_its_simulated_values() -> None:
+    """The log-normal noise of a mapping of a `Formula` observable of its experiment, no
+    symbol of the model, is the one of its simulated values (#410)."""
+    record = _record("observables_pointwise")
+    document = record["problem"]["problem"]
+    document["settings"]["objective"] = "likelihood"
+    for mapping in document["mappings"]:
+        mapping["noise"]["formula"] = "0.1"
+        mapping["noise"]["distribution"] = "log-normal"
+    problem = fitproblem.document_problem(document, _models(record))
+    # `ke` away from the value the data was simulated at
+    evaluated = problem.evaluate([0.35])
+    assert len(evaluated) == 3
+    for evaluation in evaluated:
+        y = document["mappings"][evaluation["mapping"]]["data"]["y"]
+        want = (np.log(evaluation["simulated"]) - np.log(y)) / 0.1
+        assert np.all(np.abs(want) > 1e-3)
+        np.testing.assert_allclose(evaluation["weighted"], want, rtol=1e-9)
+
+
 def test_a_constant_of_the_simulation_at_a_change_is_folded() -> None:
     record = _record("change_fold_constant")
     built = fitproblem.build(record["problem"]["problem"], _models(record))
