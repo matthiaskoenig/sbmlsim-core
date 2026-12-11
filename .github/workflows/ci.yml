@@ -13,16 +13,48 @@ on:
   push:
     branches: [develop]
   pull_request:
+  # a run by hand of a branch builds and tests every wheel, as a push to develop does
+  workflow_dispatch:
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
+env:
+  # The debug builds of the tests are optimized: the crates of the workspace at opt-level 1 here,
+  # the dependencies at 2 by `[profile.dev.package."*"]` of Cargo.toml (wasmtime and cranelift,
+  # which compile every model a test runs). The tests keep the debug assertions and the checks of
+  # overflows, and run several times faster than unoptimized; line tables instead of the full
+  # debug information keep the backtraces of a panic and halve the size of a test binary, which
+  # is most of the time of linking the 200 test binaries of the workspace.
+  CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
   lint:
-    # the format, the lint of every target and feature, and the crates of the engine, its solvers,
-    # the sensitivity analysis and the statistics in wasm32-wasip1, which give the bits of their
-    # native tests
+    # the format and the lint of every target and feature
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      # the build script of sbmlsim-host builds engine.wasm for clippy as well
+      - uses: ./.github/actions/wasi-sdk
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - run: cargo fmt --check
+      # the README lists every third-party crate of the wheel and the npm package with its license
+      - run: python3 scripts/third_party.py --check
+      - run: cargo check -p sbmlsim-host -p sbmlsim-cli --no-default-features
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+  wasm32-wasip1:
+    # the crates of the engine, its solvers, the sensitivity analysis, the statistics, the
+    # sampling, the chaos fit, the samplers of the posterior and the requests of a fit in
+    # wasm32-wasip1, which give the bits of their native tests (a job of its own next to lint)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -38,11 +70,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
-      - run: cargo fmt --check
-      # the README lists every third-party crate of the wheel and the npm package with its license
-      - run: python3 scripts/third_party.py --check
-      - run: cargo check -p sbmlsim-host -p sbmlsim-cli --no-default-features
-      - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo clippy -p sbmlsim-csolvers --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo clippy -p sbmlsim-engine --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo clippy -p sbmlsim-engine --lib --features exports --target wasm32-wasip1 -- -D warnings
@@ -215,8 +242,7 @@ jobs:
       - uses: ./.github/actions/wasi-sdk
       - uses: Swatinem/rust-cache@v2
         with:
-          # the cache of the release build of the command line, which testsuite-parity and
-          # testsuite-c-target restore
+          # the cache of the release build of the command line, which testsuite-parity restores
           shared-key: release-cli
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       - uses: astral-sh/setup-uv@v10.4.0
@@ -267,8 +293,12 @@ jobs:
           npm run check:browser
   testsuite-parity:
     # the whole SBML Test Suite against the baseline (testdata/testsuite_baseline.json), with the
-    # repeat checks, in the three modes of the Jacobian and the optimizer: a case which passes or
-    # fails otherwise than the baseline says fails the job
+    # repeat checks: a case which passes or fails otherwise than the baseline says fails the job.
+    # The model code is the one of the C target on the native engine (the default of the command
+    # testsuite), whose refusals (the delays) must be the ones pinned in
+    # testdata/testsuite_refused_c.json; then the difference Jacobian, the models compiled without
+    # the optimizer, and the composed models of comp. The model code of model.wasm on engine.wasm
+    # runs the whole suite in same_bits_as_wasmtime.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -297,54 +327,16 @@ jobs:
       - name: The prepared cases are present
         run: test -f testdata/cases/00001/case.json
       - run: cargo build --release -p sbmlsim-cli
-      - name: testsuite parity (analytic Jacobian)
-        run: target/release/sbmlsim-core testsuite testdata/cases
+      - name: The cache of the libraries of the C target, compiled once per model source
+        run: echo "SBMLSIM_C_CACHE=$RUNNER_TEMP/sbmlsim-c" >> "$GITHUB_ENV"
+      - name: testsuite parity (the model code of the C target, analytic Jacobian)
+        run: target/release/sbmlsim-core testsuite testdata/cases --model-code c
       - name: testsuite parity (difference Jacobian)
         run: target/release/sbmlsim-core testsuite testdata/cases --jacobian difference
       - name: testsuite parity (without the optimizer)
         run: target/release/sbmlsim-core testsuite testdata/cases --no-optimize
       - name: testsuite parity (the composed models of comp, flattened by the reader of the core)
-        run: target/release/sbmlsim-core testsuite testdata/cases --comp
-  testsuite-c-target:
-    # the whole SBML Test Suite on the native engine with the model code of the C target, against
-    # the baseline of model.wasm: every case of it passes but those the C target refuses (the
-    # delays), which must be the refusals pinned in testdata/testsuite_refused_c.json
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      SBMLSIM_CORE_REQUIRE_CASES: "1"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-      - name: Install the toolchain of rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: ./.github/actions/wasi-sdk
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: release-cli
-          save-if: false
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          save-cache: ${{ github.ref == 'refs/heads/develop' }}
-      - name: Cache the prepared cases
-        uses: actions/cache@v6
-        with:
-          path: testdata/cases
-          key: testsuite-cases-${{ hashFiles('scripts/prepare_testsuite.py', 'testdata/testsuite_baseline.json') }}
-      - name: Prepare the cases
-        run: test -f testdata/cases/SUITE_COMMIT || uv run scripts/prepare_testsuite.py --out testdata/cases
-      - name: The prepared cases are present
-        run: test -f testdata/cases/00001/case.json
-      - run: cargo build --release -p sbmlsim-cli --features native
-      - name: testsuite with the model code of the C target
-        run: target/release/sbmlsim-core testsuite testdata/cases --model-code c
-        env:
-          SBMLSIM_C_CACHE: ${{ runner.temp }}/sbmlsim-c
-      - name: testsuite with the model code of the C target (the composed models of comp)
         run: target/release/sbmlsim-core testsuite testdata/cases --model-code c --comp
-        env:
-          SBMLSIM_C_CACHE: ${{ runner.temp }}/sbmlsim-c
   testsuite-cases:
     # the prepared cases of the SBML Test Suite and the tests of the runner which read them, but
     # the test optimized_bits_equal (the job testsuite-cases-optimizer)
@@ -487,13 +479,13 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'push' }}
     needs:
       - lint
+      - wasm32-wasip1
       - test
       - test-host
       - compiler_builds_for_wasm32_unknown_unknown
       - plot_wasm_same_bytes
       - same_bits_as_wasmtime
       - testsuite-parity
-      - testsuite-c-target
       - testsuite-cases
       - testsuite-cases-optimizer
       - python-bindings

@@ -51,9 +51,13 @@ serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 thiserror = "2"
 roxmltree = "0.21"
 
-# `compiler.wasm` of `crates/wasm`, the compiler in a browser, and `plot.wasm` of
-# `crates/plot-wasm`, the renderer of the figures: as small as the page which fetches them
-# needs, since a module is downloaded before the first model is compiled or figure drawn
+# The dependencies of a debug build (the tests) optimized: wasmtime and cranelift compile every
+# model a test of the hosts runs, and unoptimized they take most of the time of those tests. The
+# crates of the workspace stay unoptimized for a debugger; CI builds them at opt-level 1 as well
+# (`.github/workflows/ci.yml`).
+[profile.dev.package."*"]
+opt-level = 2
+
 # `engine.wasm` (`crates/host/build.rs`): the release build with link time optimization over its
 # crates in one unit, which gives the same bits at the same speed (Boehm and Fujita in Node) and a
 # module 9 % smaller (1575 to 1430 kB) for a page to fetch
@@ -62,6 +66,9 @@ inherits = "release"
 lto = true
 codegen-units = 1
 
+# `compiler.wasm` of `crates/wasm`, the compiler in a browser, and `plot.wasm` of
+# `crates/plot-wasm`, the renderer of the figures: as small as the page which fetches them
+# needs, since a module is downloaded before the first model is compiled or figure drawn
 [profile.wasm]
 inherits = "release"
 opt-level = "z"
