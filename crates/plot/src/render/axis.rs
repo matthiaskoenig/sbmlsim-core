@@ -963,6 +963,63 @@ fn order_of_magnitude(ticks: &[f64]) -> Option<i64> {
     (oom >= 6 || oom <= -5).then_some(oom)
 }
 
+/// The fewest digits an offset saves the labels of the ticks of a linear axis, matplotlib's
+/// `axes.formatter.offset_threshold`.
+const OFFSET_THRESHOLD: i32 = 4;
+
+/// `floor(value / 10^n)`, of a value which is a multiple of `10^n` up to rounding the
+/// multiple itself.
+fn floor_div(value: f64, n: i32) -> f64 {
+    let q = value / pow10(f64::from(n));
+    (q + q.abs() * 8.0 * f64::EPSILON).floor()
+}
+
+/// The offset of the ticks of a linear axis and the power of ten of its last digit, matplotlib's
+/// `ScalarFormatter._compute_offset` (since 0.81.0): of ticks of one sign whose span is so
+/// short against their values that an offset saves `OFFSET_THRESHOLD` digits of every label,
+/// the leading digits they share, e.g. `1` of 1 to 1.00000002, whose labels are the ticks above
+/// it; none else.
+fn tick_offset(ticks: &[f64]) -> Option<(f64, i32)> {
+    let finite: Vec<f64> = ticks.iter().copied().filter(|v| v.is_finite()).collect();
+    let lmin = finite.iter().copied().fold(f64::INFINITY, f64::min);
+    let lmax = finite.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if finite.len() < 2 || lmin == lmax || (lmin <= 0.0 && lmax >= 0.0) {
+        return None;
+    }
+    let (abs_min, abs_max) = if lmin.abs() < lmax.abs() {
+        (lmin.abs(), lmax.abs())
+    } else {
+        (lmax.abs(), lmin.abs())
+    };
+    let sign = lmin.signum();
+    let oom_max = log10(abs_max).ceil() as i32;
+    // the highest power of ten whose multiples of the ends differ, and the next one up
+    let differ = |gap: f64| {
+        (oom_max - 40..=oom_max)
+            .rev()
+            .find(|&n| floor_div(abs_max, n) - floor_div(abs_min, n) >= gap)
+            .map(|n| n + 1)
+    };
+    let mut oom = differ(1.0)?;
+    if (abs_max - abs_min) / pow10(f64::from(oom)) <= 1e-2 {
+        oom = differ(2.0)?;
+    }
+    let leading = floor_div(abs_max, oom);
+    (leading >= pow10(f64::from(OFFSET_THRESHOLD - 1)))
+        .then(|| (sign * leading * pow10(f64::from(oom)), oom))
+}
+
+/// The label of the magnitude of an offset whose last digit is at `10^oom`: plain from 1e-4 to
+/// below 1e6, else `m×10^{n}`, with every digit down to its last one.
+fn offset_label(offset: f64, oom: i32) -> String {
+    let n = log10(offset).floor() as i32;
+    if (1e-4..1e6).contains(&offset) {
+        format_number(offset, (-oom).max(0), false)
+    } else {
+        format_number(offset, (n - oom).max(0), true)
+    }
+}
+
 /// The labels of the ticks of an axis and their multiplier (since 0.31.0).
 ///
 /// - A log axis whose ticks reach 1e5 or lie below 1e-3 writes them `m×10^{n}` and its decades
@@ -972,6 +1029,10 @@ fn order_of_magnitude(ticks: &[f64]) -> Option<i64> {
 ///   `×10^{n}` of the axis, else every label with it (`m×10^{n}`), as matplotlib's
 ///   `ScalarFormatter`; ticks which need more than 6 decimals are written `m×10^{n}`; the
 ///   others plain.
+/// - With `multiplier`, the ticks of a linear axis whose span is short against their values
+///   are written above their offset (`tick_offset`), the offset at the end of the axis with
+///   the multiplier of what remains, `×10^{−8} + 1` (since 0.81.0), as matplotlib's
+///   `ScalarFormatter`, instead of labels of every digit (`1.00000002×10^{0}`).
 ///
 /// The labels grow digit by digit until neighbours differ.
 pub(crate) fn axis_labels(
@@ -985,6 +1046,28 @@ pub(crate) fn axis_labels(
             return (grown(ticks, 0, true), None);
         }
         return (grown(ticks, decimals, false), None);
+    }
+    if multiplier && let Some((offset, oom)) = tick_offset(ticks) {
+        // the ticks above their offset, with the multiplier of what remains
+        let above: Vec<f64> = ticks.iter().map(|v| v - offset).collect();
+        let (labels, scale) = match order_of_magnitude(&above) {
+            Some(n) => {
+                let scale = pow10(n as f64);
+                let scaled: Vec<f64> = above.iter().map(|v| v / scale).collect();
+                (
+                    grown(&scaled, tick_decimals(&scaled), false),
+                    Some(format!("\u{d7}{}", power(n))),
+                )
+            }
+            None => (grown(&above, tick_decimals(&above), false), None),
+        };
+        let sign = if offset < 0.0 { "\u{2212}" } else { "+" };
+        let term = format!("{sign} {}", offset_label(offset.abs(), oom));
+        let text = match scale {
+            Some(scale) => format!("{scale} {term}"),
+            None => term,
+        };
+        return (labels, Some(text));
     }
     if let Some(oom) = order_of_magnitude(ticks) {
         let scale = pow10(oom as f64);
@@ -1085,6 +1168,44 @@ mod tests {
         let (l, m) = axis_labels(&[0.0, 2e-5, 4e-5], false, true);
         assert_eq!(l, ["0", "2", "4"]);
         assert_eq!(m.as_deref(), Some("\u{d7}10^{\u{2212}5}"));
+    }
+
+    #[test]
+    fn ticks_of_a_tiny_relative_span_have_an_offset() {
+        // the waterfall of runs which end within 2e-8 of each other: the ticks are
+        // the distinct values above an offset, as matplotlib's `ScalarFormatter`
+        let ticks = [1.0, 1.000000005, 1.00000001, 1.000000015, 1.00000002];
+        let (l, m) = axis_labels(&ticks, false, true);
+        assert_eq!(l, ["0", "0.5", "1", "1.5", "2"]);
+        assert_eq!(m.as_deref(), Some("\u{d7}10^{\u{2212}8} + 1"));
+        // an offset of its own without a multiplier
+        let (l, m) = axis_labels(&[1000.1, 1000.2, 1000.3], false, true);
+        assert_eq!(l, ["0.1", "0.2", "0.3"]);
+        assert_eq!(m.as_deref(), Some("+ 1000"));
+        // a negative offset, and the digits of an offset which are not round
+        let (l, m) = axis_labels(&[-5.00002, -5.00001, -5.0], false, true);
+        assert_eq!(l, ["-2", "-1", "0"]);
+        assert_eq!(m.as_deref(), Some("\u{d7}10^{\u{2212}5} \u{2212} 5"));
+        let (l, m) = axis_labels(&[123456.1, 123456.2, 123456.3], false, true);
+        assert_eq!(l, ["0.1", "0.2", "0.3"]);
+        assert_eq!(m.as_deref(), Some("+ 123456"));
+        // a span of a few significant digits keeps its plain labels
+        let (l, m) = axis_labels(&[9.5, 10.0, 10.5], false, true);
+        assert_eq!(l, ["9.5", "10", "10.5"]);
+        assert_eq!(m, None);
+        let (l, m) = axis_labels(&[100.0, 100.5, 101.0], false, true);
+        assert_eq!(l, ["100", "100.5", "101"]);
+        assert_eq!(m, None);
+        // a log axis of such a span takes its linear ticks with the offset
+        let t = log_locator(1.0, 1.00000002, 4, 6);
+        let labels: Vec<&str> = t.labelled.iter().map(|(_, l)| l.as_str()).collect();
+        let distinct: std::collections::HashSet<&&str> = labels.iter().collect();
+        assert!(
+            labels.len() >= 3 && distinct.len() == labels.len(),
+            "{labels:?}"
+        );
+        assert!(labels.iter().all(|l| !l.contains("10^")), "{labels:?}");
+        assert_eq!(t.multiplier.as_deref(), Some("\u{d7}10^{\u{2212}8} + 1"));
     }
 
     #[test]
