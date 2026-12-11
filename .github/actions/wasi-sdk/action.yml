@@ -18,8 +18,8 @@ runs:
         {
           echo "WASI_SDK_VERSION=34.0"
           echo "WASI_SDK_SHA256=b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4"
-          echo "WASMTIME_VERSION=50.0.1"
-          echo "WASMTIME_SHA256=685466455dd42a14774a86c36c8f2e45cbb9bd6d92a850139315df60a75498a5"
+          echo "WASMTIME_VERSION=51.0.1"
+          echo "WASMTIME_SHA256=8c811009ab8a6eb455848db88de26b4f907fda6369327eb8f836e2c1c05f48f8"
         } >> "$GITHUB_ENV"
     - name: Restore wasi-sdk
       id: wasi-sdk

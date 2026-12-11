@@ -39,7 +39,7 @@ sha2 = "0.10"
 tempfile = "3"
 # the call hook counts the calls of the engine into the host (its WASI imports), wasmparser
 # checks the sections of a model
-wasmtime = { optional = true, version = "50.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "cache", "call-hook", "demangle", "reexport-wasmparser"] }
+wasmtime = { optional = true, version = "51.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "cache", "call-hook", "demangle", "reexport-wasmparser"] }
 
 [build-dependencies]
 # the name of the custom section of `engine.wasm` and the version of its output
