@@ -471,14 +471,11 @@ test("a fit lets the tasks of its host through, so one in a worker can be stoppe
   try {
     // a task of the host queued before the fit, as the message which stops a fit in a worker
     // is: it runs while the fit runs, or the host is starved. The fit is long enough to pass
-    // the window in which a yield of this thread stays a continuation. The task is an
-    // immediate, which runs before the first macrotask the fit yields to; a timeout of 0 did not
-    // run within the fit in half of the runs of the whole suite, though the fit yielded to four
-    // macrotasks
+    // the window in which a yield of this thread stays a continuation.
     let ran = false;
-    setImmediate(() => {
+    setTimeout(() => {
       ran = true;
-    });
+    }, 0);
     const fit = await problem.fit({ starts: 40, seed: 3 });
     assert.equal(fit.runs.length, 40);
     assert.ok(ran, "no task of the host ran while the fit was running");
