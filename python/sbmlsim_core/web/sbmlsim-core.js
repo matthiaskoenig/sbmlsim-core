@@ -1,5 +1,5 @@
 // sbmlsim-core 0.82.0, the inline build of its JavaScript host (js/inline.mjs, js/build.mjs).
-// Generated, do not edit. MIT AND BSD-3-Clause AND LGPL-2.1-or-later, see LICENSE and THIRD_PARTY.md.
+// Generated, do not edit. MIT, see LICENSE; the WebAssembly modules it runs carry third-party code, see THIRD_PARTY.md.
 var sbmlsimCore = (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropDesc = Object.getOwnPropertyDescriptor;

@@ -31,7 +31,7 @@ pub(crate) fn native_model(
         "the model vectors do not fit into the runtime memory limit"
     );
     let pages = layout.end.div_ceil(PAGE) as u64;
-    let memory = Memory::new(&mut store, MemoryType::new(pages as u32, None))?;
+    let memory = Memory::new(&mut store, MemoryType::new(pages as u32, None)?)?;
     let mut linker = linker_without_wasi(wasmtime_engine);
     linker.define(&store, "env", "memory", memory)?;
     let math = linker.instantiate(&mut store, mathlib_module)?;

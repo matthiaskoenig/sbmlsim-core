@@ -4,8 +4,9 @@ version.workspace = true
 edition.workspace = true
 # not on crates.io yet, as the rest of the workspace
 publish = false
-# the license of sbmlsim-host, whose engine it runs
-license = "MIT AND BSD-3-Clause AND LGPL-2.1-or-later"
+# the MIT license of the code of sbmlsim-core; the third-party code its builds contain
+# keeps its own licenses, see THIRD_PARTY.md
+license.workspace = true
 authors.workspace = true
 description = "The batch of simulations of sbmlsim-core: a pool of threads, an engine instance per thread"
 

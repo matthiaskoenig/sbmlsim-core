@@ -1,6 +1,6 @@
 # Licenses
 
-The code of sbmlsim-core is MIT licensed (`LICENSE`, Copyright (c) 2026 Matthias König). Below is the third-party code each artifact contains.
+The code of sbmlsim-core is MIT licensed (`LICENSE`, Copyright (c) 2026 Matthias König), and every package declares that license: `MIT` in `Cargo.toml` of the crates, in `pyproject.toml` of the python package and in `package.json` of the npm package. Below is the third-party code each artifact contains, which keeps its own license. The wheel (`license-files`) and the npm package (`runtime/THIRD_PARTY.md`) ship `THIRD_PARTY.md` with the notices and license texts of that code, as its licenses ask of a binary distribution: BSD-3-Clause (SUNDIALS, AMD, COLAMD, tiny-skia, the Sobol' direction numbers) to reproduce the copyright notice, the conditions and the disclaimer in the materials of the distribution; LGPL-2.1 (KLU and BTF, linked statically) a copy of the license, a prominent notice of the use of the library and the means to relink it (below); Apache-2.0 (charton, MiniJinja and the crates used under it) a copy of the license; MIT, BSD-2-Clause, Unicode-3.0 and OFL-1.1 (the fonts) their notices with every copy.
 
 ## The engine
 
@@ -15,13 +15,13 @@ The code of sbmlsim-core is MIT licensed (`LICENSE`, Copyright (c) 2026 Matthias
 | COLAMD (SuiteSparse 7.14.1) | 3.3.5 | BSD-3-Clause |
 | SuiteSparse_config | 7.14.1 | BSD-3-Clause |
 
-`engine.wasm` is therefore under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later`, and so is every package which builds or contains it: the crates `sbmlsim-csolvers`, `sbmlsim-host` and `sbmlsim-cli`, the JavaScript package and the python package (its wheel carries `LICENSE` and `THIRD_PARTY.md`). A page which serves `engine.wasm` distributes it under these licenses.
+So `engine.wasm`, and every package which builds or contains it (the crates `sbmlsim-csolvers`, `sbmlsim-host` and `sbmlsim-cli`, the JavaScript package and the python wheel), contains code under BSD-3-Clause and LGPL-2.1-or-later next to the MIT code of sbmlsim-core. A page which serves `engine.wasm` distributes that code and serves `THIRD_PARTY.md` with it (`sbmlsim-core runtime -o DIR` writes both).
 
 ## The renderer
 
-`plot.wasm` (the crate `sbmlsim-plot-wasm`) contains charton 0.9.2 (Apache-2.0) and permissive crates used under their Apache-2.0 or MIT option. `sbmlsim-host`, `sbmlsim-cli` and the JavaScript package, which carry it, are under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`.
+`plot.wasm` (the crate `sbmlsim-plot-wasm`) contains charton 0.9.2 (Apache-2.0) and permissive crates used under their Apache-2.0 or MIT option. `sbmlsim-host`, `sbmlsim-cli`, the JavaScript package and the wheel carry it.
 
-The python package also links the renderer natively with PNG output (resvg and its crates, among them arrayref under BSD-2-Clause, slotmap and zlib-rs under Zlib, yoke and zerofrom under Unicode-3.0) and embeds the fonts Inter, Noto Sans Mono and Noto Sans Math (OFL-1.1). Its wheel is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND BSD-2-Clause AND Zlib AND Unicode-3.0 AND OFL-1.1`.
+The python package also links the renderer natively with PNG output (resvg 0.51 and its crates, among them tiny-skia under BSD-3-Clause, arrayref under BSD-2-Clause, slotmap, foldhash and zlib-rs under Zlib, yoke, zerofrom and the Unicode data of harfrust under Unicode-3.0) and embeds the fonts Inter, Noto Sans Mono and Noto Sans Math (OFL-1.1). The README lists every third-party crate of the wheel and of the npm package with its license.
 
 ## LGPL components
 
@@ -39,8 +39,8 @@ Also compiled in, under permissive licenses (texts in their sources):
 | `compiler.wasm` (for PEtab fits) | basin, rand, rand_core, rand_chacha, rand_distr, ppv-lite86, num-traits, bitflags (MIT OR Apache-2.0); zerocopy (BSD-2-Clause OR Apache-2.0 OR MIT); pkpdutils-core (MIT) |
 | `model.wasm` | no third-party code |
 | python extension (all targets but macOS) | mimalloc 2.3.2 (MIT, through `libmimalloc-sys`), its allocator |
-| native Wasmtime hosts | Zstandard 1.6.0 and its Rust wrappers `zstd`, `zstd-safe`, `zstd-sys` (BSD-3-Clause), for the compilation cache; not in the JavaScript package |
+| native Wasmtime hosts (`sbmlsim-host` with `wasm-runtime`, the command line; built from source) | Zstandard 1.6.0 and its Rust wrappers `zstd`, `zstd-safe`, `zstd-sys` (BSD-3-Clause), for the compilation cache; `directories`, `dirs-sys` (MIT OR Apache-2.0) and `option-ext` (MPL-2.0), which locate it; in no wheel, no wasm module and no npm package |
 
 ## Third-party notices
 
-`THIRD_PARTY.md` in the repository root has the versions, the submodule commits, the complete license texts (mimalloc and Zstandard included, in every wheel) and how to rebuild `engine.wasm` with a modified KLU or BTF. `sbmlsim-core runtime -o DIR` writes it next to `engine.wasm` and `mathlib.wasm`; `sbmlsim_host::THIRD_PARTY_NOTICES` holds it too.
+`THIRD_PARTY.md` in the repository root has the versions, the submodule commits, the complete license texts (mimalloc included, in every wheel) and how to rebuild `engine.wasm` with a modified KLU or BTF. `sbmlsim-core runtime -o DIR` writes it next to `engine.wasm` and `mathlib.wasm`; `sbmlsim_host::THIRD_PARTY_NOTICES` holds it too.

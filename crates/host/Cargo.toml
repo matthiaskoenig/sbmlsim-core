@@ -5,10 +5,9 @@ edition.workspace = true
 # not on crates.io yet: the workspace builds from files outside the crate directories
 # (THIRD_PARTY.md, third_party)
 publish = false
-# MIT code; it embeds engine.wasm, which statically links SUNDIALS (BSD-3-Clause) and KLU, BTF
-# (LGPL-2.1-or-later), AMD, COLAMD and SuiteSparse_config (BSD-3-Clause), and plot.wasm, which
-# contains charton (Apache-2.0), see THIRD_PARTY.md
-license = "MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0"
+# the MIT license of the code of sbmlsim-core; the third-party code its builds contain
+# keeps its own licenses, see THIRD_PARTY.md
+license.workspace = true
 authors.workspace = true
 description = "The wasmtime host of sbmlsim-core: links mathlib, a compiled model and the engine"
 
@@ -39,7 +38,7 @@ sha2 = "0.10"
 tempfile = "3"
 # the call hook counts the calls of the engine into the host (its WASI imports), wasmparser
 # checks the sections of a model
-wasmtime = { optional = true, version = "50.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "cache", "call-hook", "demangle", "reexport-wasmparser"] }
+wasmtime = { optional = true, version = "51.0.1", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "cache", "call-hook", "demangle", "reexport-wasmparser"] }
 
 [build-dependencies]
 # the name of the custom section of `engine.wasm` and the version of its output

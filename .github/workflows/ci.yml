@@ -39,6 +39,8 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo fmt --check
+      # the README lists every third-party crate of the wheel and the npm package with its license
+      - run: python3 scripts/third_party.py --check
       - run: cargo check -p sbmlsim-host -p sbmlsim-cli --no-default-features
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo clippy -p sbmlsim-csolvers --all-targets --target wasm32-wasip1 -- -D warnings

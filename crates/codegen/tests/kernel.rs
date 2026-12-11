@@ -132,7 +132,7 @@ impl Kernel {
         let engine = Engine::default();
         let module = Module::new(&engine, &wasm).unwrap();
         let mut store = Store::new(&engine, ());
-        let memory = Memory::new(&mut store, MemoryType::new(1, None)).unwrap();
+        let memory = Memory::new(&mut store, MemoryType::new(1, None).unwrap()).unwrap();
         let mut linker = Linker::new(&engine);
         linker.define(&store, "env", "memory", memory).unwrap();
         for import in module.imports() {

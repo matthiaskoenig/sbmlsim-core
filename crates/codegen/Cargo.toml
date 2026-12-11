@@ -24,4 +24,4 @@ sbmlsim-sbml = { path = "../sbml" }
 serde_json.workspace = true
 wasmparser = "0.263"
 # runs the batched kernel in the tests, with the functions of mathlib natively
-wasmtime = { version = "50.0.1", default-features = false, features = ["std", "runtime", "cranelift"] }
+wasmtime = { version = "51.0.1", default-features = false, features = ["std", "runtime", "cranelift"] }

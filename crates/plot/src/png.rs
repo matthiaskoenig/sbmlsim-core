@@ -20,7 +20,7 @@ use resvg::{tiny_skia, usvg};
 
 mod encode;
 mod raster;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 const REGULAR: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
 const BOLD: &[u8] = include_bytes!("../fonts/Inter-Bold.ttf");
@@ -33,27 +33,29 @@ const MATH: &[u8] = include_bytes!("../fonts/NotoSansMath-Regular.ttf");
 /// gigabytes. The size is the drawn size of the figure times `dpi / 72` on each side.
 pub const MAX_PIXELS: f64 = 64.0 * 1024.0 * 1024.0;
 
-/// The database of the bundled fonts, built once.
-fn fonts() -> Arc<usvg::fontdb::Database> {
-    static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    DB.get_or_init(|| {
-        let mut db = usvg::fontdb::Database::new();
-        db.load_font_data(REGULAR.to_vec());
-        db.load_font_data(BOLD.to_vec());
-        // the fallback of a character Inter has not is the first face which has it, in this
-        // order: the operators of Noto Sans Math before Noto Sans Mono
-        db.load_font_data(MATH.to_vec());
-        db.load_font_data(MONO.to_vec());
-        db.load_font_data(MONO_BOLD.to_vec());
-        let family = "Inter";
-        db.set_sans_serif_family(family);
-        db.set_serif_family(family);
-        db.set_cursive_family(family);
-        db.set_fantasy_family(family);
-        db.set_monospace_family("Noto Sans Mono");
-        Arc::new(db)
-    })
-    .clone()
+/// The database of the bundled fonts.
+fn database() -> usvg::fontdb::Database {
+    let mut db = usvg::fontdb::Database::new();
+    db.load_font_data(REGULAR.to_vec());
+    db.load_font_data(BOLD.to_vec());
+    // the fallback of a character Inter has not is the first face which has it, in this
+    // order: the operators of Noto Sans Math before Noto Sans Mono
+    db.load_font_data(MATH.to_vec());
+    db.load_font_data(MONO.to_vec());
+    db.load_font_data(MONO_BOLD.to_vec());
+    let family = "Inter";
+    db.set_sans_serif_family(family);
+    db.set_serif_family(family);
+    db.set_cursive_family(family);
+    db.set_fantasy_family(family);
+    db.set_monospace_family("Noto Sans Mono");
+    db
+}
+
+/// The resolver of the fonts of usvg over the bundled fonts, built once.
+fn fonts() -> &'static usvg::FontdbResolver {
+    static FONTS: OnceLock<usvg::FontdbResolver> = OnceLock::new();
+    FONTS.get_or_init(|| usvg::FontdbResolver::new(database))
 }
 
 fn error(message: impl Into<String>) -> RenderError {
@@ -104,20 +106,26 @@ pub struct PngTimings {
     pub encode: std::time::Duration,
 }
 
-/// The options of usvg: the bundled fonts, and the PNG of a data URI as the only image.
-fn options() -> usvg::Options<'static> {
+/// The options of usvg: Inter as the default family.
+fn options() -> usvg::Options {
     usvg::Options {
-        fontdb: fonts(),
         font_family: "Inter".to_string(),
+        ..usvg::Options::default()
+    }
+}
+
+/// The resolvers of usvg: the bundled fonts, and the PNG of a data URI as the only image.
+fn resolvers() -> usvg::Resolvers<'static> {
+    usvg::Resolvers {
         // the images of image elements (since 0.34.0): a PNG of a data URI, nothing else, and
         // never a file
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|mime, data, _| {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|mime, data, _, _| {
                 (mime == "image/png").then(|| usvg::ImageKind::PNG(data))
             }),
-            resolve_string: Box::new(|_, _| None),
+            resolve_string: Box::new(|_, _, _| None),
         },
-        ..usvg::Options::default()
+        font: fonts(),
     }
 }
 
@@ -162,7 +170,7 @@ fn parse_svg(svg: &str, dpi: f64) -> Result<usvg::Tree, RenderError> {
     } else {
         svg
     };
-    usvg::Tree::from_str(svg, &options()).map_err(|e| error(e.to_string()))
+    usvg::Tree::from_str(svg, &options(), &resolvers()).map_err(|e| error(e.to_string()))
 }
 
 /// Rasterizes the SVG of a figure at `dpi` (72 is one pixel per unit of the figure) on at most
@@ -328,8 +336,11 @@ mod tests {
 
     #[test]
     fn the_database_holds_the_bundled_fonts_only() {
-        assert_eq!(fonts().len(), 5);
-        let families: Vec<String> = fonts().faces().map(|f| f.families[0].0.clone()).collect();
+        assert_eq!(database().len(), 5);
+        let families: Vec<String> = database()
+            .faces()
+            .map(|f| f.families[0].0.clone())
+            .collect();
         assert_eq!(
             families,
             [
