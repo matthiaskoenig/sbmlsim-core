@@ -148,7 +148,9 @@ def test_famos_switches_its_method_from_a_start_model_of_petab_select(
     methods = [step["method"] for step in answer["steps"]]
     assert methods[:3] == ["forward", "backward", "backward"]
     best = next(c for c in answer["candidates"] if c["id"] == answer["selected"])
-    assert best["criteria"]["AIC"] == min(c["criteria"]["AIC"] for c in answer["candidates"])
+    assert best["criteria"]["AIC"] == min(
+        c["criteria"]["AIC"] for c in answer["candidates"]
+    )
     # a start model of petab-select, as a dict and as its YAML file
     model = {
         "model_subspace_id": "M1_0",

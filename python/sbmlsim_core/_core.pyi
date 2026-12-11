@@ -988,7 +988,9 @@ class PetabProblem:
         self,
         space: str | PathLike[str] | Sequence[Mapping[str, Any]],
         *,
-        method: Literal["forward", "backward", "lateral", "brute_force", "famos"] = "forward",
+        method: Literal[
+            "forward", "backward", "lateral", "brute_force", "famos"
+        ] = "forward",
         criterion: Literal["AIC", "AICc", "BIC"] = "AIC",
         start: str | PathLike[str] | Mapping[str, Any] | None = None,
         threshold: float = 0.0,

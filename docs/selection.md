@@ -22,7 +22,10 @@ answer["ranking"]  # every candidate by its AIC, with its Akaike weight
 
 # FAMoS from a model of petab-select, its lateral steps within one set of parameters
 answer = problem.select(
-    "model_space.tsv", method="famos", criterion="AICc", start=Path("predecessor_model.yaml"),
+    "model_space.tsv",
+    method="famos",
+    criterion="AICc",
+    start=Path("predecessor_model.yaml"),
     famos={"swap_parameter_sets": [["k1", "k2", "k3"]], "consecutive_laterals": True},
 )
 ```
@@ -203,3 +206,12 @@ Native is `sbmlsim-core petab problem.yaml --select request.json` on 20 threads 
 | `backward` | 6 | 60 | 2632 | 0.87 s | 0.76 s | 12.2 s | 7.1 s | 6.5 s | 8.6 s |
 
 Every search selects `M-011`: `k_exp_hetero` fixed at `1e-5`, the other two rates estimated, an objective of 138.222 and an AIC of 292.444, with an Akaike weight of 0.73; `M-111`, which estimates `k_exp_hetero` as well, fits as well (its optimum runs to the bound -5) and pays 2 for the parameter, a weight of 0.27, and every model which fixes `k_exp_homo` or `k_imp_hetero` has a weight below `1e-8`. The forward search fits `M-000`, then `M-001`, `M-010` and `M-100` and moves to `M-001`, then `M-011` and `M-101` and moves to `M-011`, and stops since `M-111` does not lower its AIC; the backward search fits `M-111`, then `M-011`, `M-101` and `M-110` and moves to `M-011`, and stops since neither `M-001` nor `M-010` lowers its AIC. The native fits and those of `--browser` agree to `5e-12` in the objective of the selected model and to `0.005` at most in the objectives of the others, where a start stopped at another point of a flat optimum. The fits of a page are those of `--browser` to the tolerances of [the page](#in-a-page), and a pool of four workers selects in 0.55 to 0.7 of the time of the loader; the steps of a stepwise search of two or three candidates give a pool of eight little more to run next to each other.
+
+FAMoS on the same space (`method` `famos`, the swap set of the three rates, the defaults of petab-select otherwise) fits the same 80 starts of the 8 models in 5 steps, forward from `M-000` to `M-001` and `M-011`, a forward step to `M-111` which does not improve, a backward step without candidates and a lateral one to `M-110` which does not improve, and ends without candidates; it selects `M-011` with the objective and the AIC of the brute force search. Measured next to the brute force search on the machine of 20 cores at a load of 60 to 120 (so slower than the table above):
+
+| | native | python | page, loader | page, pool of 4 | page, pool of 8 | `--browser` |
+|---|---|---|---|---|---|---|
+| `brute_force` | 1.8 to 3.4 s | 2.4 to 2.7 s | 42.6 s | 26.8 s | 20.3 s | 39.7 s |
+| `famos` | 4.2 to 8.0 s | 5.4 to 6.3 s | 31.8 s | 22.1 s | 18.1 s | 44.0 s |
+
+Natively FAMoS takes about twice the time of the brute force search for the same fits: its steps of one to three candidates fill a few of the threads each, where the brute force search runs its 80 starts side by side. A page runs the simulations of an ask on its workers either way, and the time of both is in the noise of the load. The test case 0009 (`request.json` of `testdata/petab_select/famos`, 339 candidates of 2 starts) takes 22 s natively on 20 threads.

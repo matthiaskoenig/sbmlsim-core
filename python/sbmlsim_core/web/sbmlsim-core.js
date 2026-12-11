@@ -5428,7 +5428,8 @@ var sbmlsimCore = (() => {
   var START_SAMPLINGS = Object.freeze(["uniform", "prior"]);
   var ENSEMBLE_EXPORTS = ["petab_ensemble_open", "petab_ensemble_ask", "petab_ensemble_tell", "petab_ensemble_close"];
   var SELECT_EXPORTS = ["petab_select_open", "petab_select_ask", "petab_select_tell", "petab_select_close"];
-  var SELECT_METHODS = ["forward", "backward", "bruteForce"];
+  var SELECT_METHODS = ["forward", "backward", "lateral", "bruteForce", "famos"];
+  var FAMOS_METHODS = ["forward", "backward", "lateral", "mostDistant"];
   var SELECT_CRITERIA = ["AIC", "AICc", "BIC"];
   var SAMPLE_METHODS = ["adaptiveMetropolis", "parallelTempering", "adaptiveParallelTempering", "ensemble"];
   var SENSITIVITY_BATCH = 1024;
@@ -5511,7 +5512,7 @@ var sbmlsimCore = (() => {
     return error instanceof EngineError || error?.name === "EngineError";
   }
   var nextPoolKey = 0;
-  var PetabProblem = class {
+  var PetabProblem = class _PetabProblem {
     constructor(api, summary, engine) {
       this.api = api;
       this.handle = summary.handle;
@@ -6303,18 +6304,30 @@ var sbmlsimCore = (() => {
      * --select request.json --browser`), with its fits to the tolerance of the optimizer.
      *
      * @param {object} options
-     * @param {string|{id: string, parameters: Object<string, number|"estimate"|(number|"estimate")[]>}[]} options.space
+     * @param {string|{id: string, petab_yaml?: string, parameters: Object<string, number|"estimate"|(number|"estimate")[]>}[]} options.space
      *   the candidates: the text of a table `model_space.tsv` of petab-select, or subspaces, each
      *   with the values of its parameters, numbers they are fixed at or `"estimate"`; every
      *   combination of the values of a subspace is a model, whose id is the id of the subspace
      *   and the index of the value of every parameter (`"M1-010"`)
-     * @param {"forward"|"backward"|"bruteForce"} [options.method] the search (`forward`),
-     *   `SELECT_METHODS`
+     * @param {Object<string, PetabProblem>} [options.problems] the problems the subspaces name
+     *   (`model_subspace_petab_yaml`, `petab_yaml`) by those names, opened by the same compiler
+     *   (since 0.83.0); a subspace of a name which is none of them selects in this problem
+     * @param {"forward"|"backward"|"lateral"|"bruteForce"|"famos"} [options.method] the search
+     *   (`forward`), `SELECT_METHODS`
      * @param {"AIC"|"AICc"|"BIC"} [options.criterion] the criterion of the comparison (`AIC`)
-     * @param {string} [options.start] the id of the model a stepwise search starts at; without,
-     *   the models of the fewest (forward) or most (backward) estimated parameters
+     * @param {string|object} [options.start] the model a stepwise search starts at: the id of a
+     *   model of the space, or a model of petab-select (`{model_subspace_id, parameters,
+     *   criteria, ...}`, its YAML as an object, since 0.83.0); without, the models of the fewest
+     *   (forward, FAMoS) or most (backward) estimated parameters
+     * @param {{criticalParameterSets?: string[][], swapParameterSets?: string[][],
+     *   methodScheme?: {previousMethods: string[]|null, nextMethod: string|null}[],
+     *   nReattempts?: number, consecutiveLaterals?: boolean}} [options.famos] the settings of
+     *   FAMoS (since 0.83.0), the methods of its scheme of `FAMOS_METHODS`
+     * @param {boolean} [options.hierarchical] fits every candidate hierarchically (false, since
+     *   0.83.0): the offsets, scalings and sigmas the problem marks are solved in closed form, as
+     *   `fit` with `hierarchical`
      * @param {number} [options.threshold] how much a step must lower the criterion (0)
-     * @param {number} [options.maxModels] the most models the space may have (1024)
+     * @param {number} [options.maxModels] the most models a step may fit (1024)
      * @param {number} [options.maxSteps] the most steps of a stepwise search
      * @param {number} [options.starts] the starts of the fit of a candidate (5): its nominal values
      *   and points drawn with `seed` and `sampling`, as the starts of `fit`
@@ -6324,18 +6337,20 @@ var sbmlsimCore = (() => {
      * @param {string|object} [options.algorithm] the optimizer and `maxIterations`,
      *   `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance`, as the ones of
      *   `fit`
-     * @param {(progress: {step: number, candidates: string[], fitted: number, simulations: number,
-     *   seconds: number}) => void} [options.onProgress] called after the simulations of every ask,
-     *   with the step in progress, its candidates, the candidates fitted before it and the
-     *   simulations run so far
+     * @param {(progress: {step: number, method: string, candidates: string[], fitted: number,
+     *   simulations: number, seconds: number}) => void} [options.onProgress] called after the
+     *   simulations of every ask, with the step in progress, its method, its candidates, the
+     *   candidates fitted before it and the simulations run so far
      * @param {AbortSignal} [options.signal] rejects with its reason at the next ask
      * @returns {Promise<object>} the answer of `select/1` in camel case: every candidate fitted in
-     *   the order of the search (`id`, `subspace`, `step`, `predecessor`, `parameters`,
-     *   `estimated`, `x`, `objective`, `nEstimated`, `nMeasurements`, `nPriors`, `criteria`
-     *   (`AIC`, `AICc`, `BIC`), `runs`, `error`), the `steps` of the search, the `ranking` of the
-     *   candidates by the criterion with their Akaike `weight`, the id of the model `selected`,
-     *   why the search ended (`stop`: `exhausted`, `noImprovement`, `noCandidates`, `maxSteps`,
-     *   `failed`), the `fit` of the candidates with the tolerances of the problem and `seconds`
+     *   the order of the search (`id`, `subspace`, `problem`, `step`, `predecessor`, `parameters`,
+     *   `estimated`, `innerParameters`, `x`, `objective`, `nEstimated`, `nMeasurements`,
+     *   `nPriors`, `criteria` (`AIC`, `AICc`, `BIC`), `runs`, `error`), the `steps` of the search
+     *   with their `method`, the `ranking` of the candidates by the criterion with their Akaike
+     *   `weight`, the id of the model `selected`, why the search ended (`stop`: `exhausted`,
+     *   `noImprovement`, `noCandidates`, `maxSteps`, `maxModels`, `failed`), whether it was
+     *   `hierarchical`, the `fit` of the candidates with the tolerances of the problem and
+     *   `seconds`
      */
     async select(options = {}) {
       const {
@@ -6349,6 +6364,9 @@ var sbmlsimCore = (() => {
         starts,
         seed,
         sampling,
+        famos,
+        hierarchical,
+        problems = {},
         onProgress,
         signal,
         ...rest
@@ -6368,7 +6386,25 @@ var sbmlsimCore = (() => {
         if (!SELECT_CRITERIA.includes(criterion)) throw new TypeError(`criterion is one of ${SELECT_CRITERIA.join(", ")}`);
         request.criterion = criterion;
       }
-      if (start !== void 0) request.start = start;
+      if (start !== void 0) {
+        if (typeof start !== "string" && (start === null || typeof start !== "object")) {
+          throw new TypeError("start is the id of a model of the space or a model of petab-select");
+        }
+        request.start = start;
+      }
+      if (famos !== void 0) request.famos = famosRequest(famos);
+      if (hierarchical !== void 0) {
+        if (typeof hierarchical !== "boolean") throw new TypeError("hierarchical is a boolean");
+        request.hierarchical = hierarchical;
+      }
+      if (problems === null || typeof problems !== "object") throw new TypeError("problems is an object of problems by their names");
+      const others = Object.entries(problems);
+      for (const [name, other] of others) {
+        if (!(other instanceof _PetabProblem) || other.api.exports !== this.api.exports) {
+          throw new TypeError(`problems.${name} is no problem of the compiler of this one`);
+        }
+        other.checkOpen();
+      }
       if (threshold !== void 0) request.threshold = threshold;
       if (maxModels !== void 0) request.max_models = maxModels;
       if (maxSteps !== void 0) request.max_steps = maxSteps;
@@ -6379,8 +6415,10 @@ var sbmlsimCore = (() => {
         request.fit.sampling = sampling;
       }
       signal?.throwIfAborted();
-      const input = new TextEncoder().encode(stringifyJson({ request }));
+      const named = others.map(([name, other]) => ({ name, handle: other.handle }));
+      const input = new TextEncoder().encode(stringifyJson({ request, problems: named }));
       const { select: id } = this.api.json("petab_select_open", [this.handle], [input]);
+      const engines = [this.engine, ...others.map(([, other]) => other.engine)];
       const began = performance.now();
       let simulations = 0;
       try {
@@ -6391,7 +6429,7 @@ var sbmlsimCore = (() => {
           if (answer.done !== void 0) return selectValue(answer.done, (performance.now() - began) / 1e3);
           let results;
           try {
-            results = await this.engine.simulate(answer.simulate, signal);
+            results = await simulateOn(engines, answer.simulate, signal);
           } catch (error) {
             signal?.throwIfAborted();
             throw error;
@@ -6401,8 +6439,15 @@ var sbmlsimCore = (() => {
           const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
           const { status, answers } = this.api.call("petab_select_tell", [id], [told, encoded.bytes], 2);
           if (status !== 1) throw new PetabError(new TextDecoder().decode(answers[0]) || "petab_select_tell failed");
-          const { step, candidates, fitted } = answer.progress;
-          onProgress?.({ step, candidates, fitted, simulations, seconds: (performance.now() - began) / 1e3 });
+          const { step, method: moved, candidates, fitted } = answer.progress;
+          onProgress?.({
+            step,
+            method: moved === null ? null : camel(moved),
+            candidates,
+            fitted,
+            simulations,
+            seconds: (performance.now() - began) / 1e3
+          });
           await yieldToHost();
         }
       } finally {
@@ -6417,6 +6462,46 @@ var sbmlsimCore = (() => {
       this.engine.close();
     }
   };
+  async function simulateOn(engines, simulate, signal) {
+    if (engines.length === 1) return engines[0].simulate(simulate, signal);
+    const groups = engines.map(() => []);
+    simulate.forEach((simulation, k) => groups[simulation.problem ?? 0].push(k));
+    const parts = await Promise.all(
+      groups.map(
+        (indices, p) => indices.length === 0 ? [] : engines[p].simulate(
+          indices.map((k) => ({ model: simulate[k].model, request: simulate[k].request })),
+          signal
+        )
+      )
+    );
+    const results = new Array(simulate.length);
+    groups.forEach((indices, p) => indices.forEach((k, j) => results[k] = parts[p][j]));
+    return results;
+  }
+  function famosRequest(famos) {
+    if (famos === null || typeof famos !== "object" || Array.isArray(famos)) throw new TypeError("famos is an object");
+    const { criticalParameterSets, swapParameterSets, methodScheme, nReattempts, consecutiveLaterals, ...unknown } = famos;
+    const extra = Object.keys(unknown);
+    if (extra.length > 0) throw new TypeError(`famos has no option ${extra.join(", ")}`);
+    const method = (name) => {
+      if (name === null) return null;
+      if (!FAMOS_METHODS.includes(name)) throw new TypeError(`a method of famos.methodScheme is one of ${FAMOS_METHODS.join(", ")} or null`);
+      return snakeCase(name);
+    };
+    const out = {};
+    if (criticalParameterSets !== void 0) out.critical_parameter_sets = criticalParameterSets;
+    if (swapParameterSets !== void 0) out.swap_parameter_sets = swapParameterSets;
+    if (methodScheme !== void 0) {
+      if (!Array.isArray(methodScheme)) throw new TypeError("famos.methodScheme is a list of rules");
+      out.method_scheme = methodScheme.map(({ previousMethods, nextMethod }) => ({
+        previous_methods: previousMethods === null ? null : previousMethods.map(method),
+        next_method: method(nextMethod)
+      }));
+    }
+    if (nReattempts !== void 0) out.n_reattempts = nReattempts;
+    if (consecutiveLaterals !== void 0) out.consecutive_laterals = consecutiveLaterals;
+    return out;
+  }
   function snakeCase(name) {
     return name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
   }
@@ -6551,13 +6636,16 @@ var sbmlsimCore = (() => {
       method: camel(done.method),
       criterion: done.criterion,
       threshold: number(done.threshold),
+      hierarchical: done.hierarchical ?? false,
       candidates: done.candidates.map((candidate) => ({
         id: candidate.id,
         subspace: candidate.subspace,
+        problem: candidate.problem ?? null,
         step: candidate.step,
         predecessor: candidate.predecessor,
         parameters: candidate.parameters,
         estimated: candidate.estimated,
+        innerParameters: candidate.inner_parameters ?? [],
         x: numbers(candidate.x),
         objective: number(candidate.objective),
         nEstimated: candidate.n_estimated,
@@ -6575,7 +6663,7 @@ var sbmlsimCore = (() => {
         })),
         error: candidate.error
       })),
-      steps: done.steps,
+      steps: done.steps.map((step) => ({ ...step, method: step.method == null ? null : camel(step.method) })),
       ranking: done.ranking.map(({ id, criterion, delta, weight }) => ({
         id,
         criterion: number(criterion),
@@ -7027,13 +7115,16 @@ var sbmlsimCore = (() => {
       method: snake2(answer.method),
       criterion: answer.criterion,
       threshold: answer.threshold,
+      hierarchical: answer.hierarchical ?? false,
       candidates: answer.candidates.map((candidate) => ({
         id: candidate.id,
         subspace: candidate.subspace,
+        problem: candidate.problem ?? null,
         step: candidate.step,
         predecessor: candidate.predecessor,
         parameters: candidate.parameters,
         estimated: [...candidate.estimated],
+        inner_parameters: [...candidate.innerParameters ?? []],
         x: doubles(candidate.x),
         objective: candidate.objective,
         n_estimated: candidate.nEstimated,
@@ -7051,7 +7142,7 @@ var sbmlsimCore = (() => {
         })),
         error: candidate.error
       })),
-      steps: answer.steps,
+      steps: answer.steps.map((step) => ({ ...step, method: step.method == null ? null : snake2(step.method) })),
       ranking: answer.ranking.map(({ id, criterion, delta, weight }) => ({ id, criterion, delta, weight })),
       selected: answer.selected,
       stop: snake2(answer.stop),
