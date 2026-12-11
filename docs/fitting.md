@@ -607,7 +607,7 @@ let information = fisher(&problem, &fit.x)?;
 - `Problem::fixing` holds a parameter fixed for a profile.
 - The fit runs on the threads of [`sbmlsim-batch`](rust.md).
 - `sbmlsim_fit::minimize` runs the same optimizers over any `Objective`: residuals and, optionally, its own Jacobian.
-- `Problem::with_inner` (`Opening::with_inner` ask/tell) adds an inner problem (`sbmlsim_fit::Inner`): offsets, scalings and standard deviations of measurements solved in closed form at every evaluation, which the PEtab fit uses for [hierarchical optimization](petab.md#hierarchical-optimization). Their curves are plain least squares of the simulated values, which the inner problem turns into the rows of a normal likelihood at the inner optimum, with the total derivatives in the Jacobian. `Problem::inner_at` gives their values at a point.
+- `Problem::with_inner` (`Opening::with_inner` ask/tell) adds an inner problem (`sbmlsim_fit::Inner`): offsets, scalings and standard deviations of measurements solved in closed form at every evaluation, which the PEtab fit uses for [hierarchical optimization](petab.md#hierarchical-optimization). Their curves are plain least squares of the simulated values, which the inner problem turns into the rows of a normal likelihood at the inner optimum, with the total derivatives in the Jacobian. `Problem::inner_at` gives their values at a point out of one more batch, `Problem::inner_remembered` the ones of an evaluation the problem made (the one of the lowest cost and the latest ones), which is how a fit takes them at its optimum without simulating it again (`Problem::inner_optimum`).
 
 ### A fit whose host simulates
 

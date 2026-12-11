@@ -1528,7 +1528,7 @@ impl Asking {
                 if let Some((question, answer)) = answered {
                     problem.write_host(&mut residuals, e, outputs, question, answer);
                 }
-                problem.finish(&mut residuals, outputs);
+                problem.finish(values, &mut residuals, outputs);
                 residuals
             });
         let mut told = lock(&self.evaluations);

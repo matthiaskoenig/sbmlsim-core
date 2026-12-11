@@ -233,13 +233,15 @@ impl Executor {
             .collect()
     }
 
+    /// The workers of a batch of `points` points: a pool of as many threads as the points
+    /// fill, up to the threads available to the caller. The pool is kept across batches and
+    /// grows, with the instances its threads made, when a larger batch arrives, so a small
+    /// first batch (one evaluation) does not limit the batches after it.
+    ///
     /// Keeps only successfully created workers, so a temporary failure to start threads can
-    /// recover at the next evaluation. No lock is held while a simulation runs.
+    /// recover at the next evaluation; a pool which does not grow runs the batch on the
+    /// threads it has. No lock is held while a simulation runs.
     fn workers(&self, points: usize) -> Result<Arc<Workers>, String> {
-        let mut cached = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(workers) = cached.as_ref() {
-            return Ok(Arc::clone(workers));
-        }
         let available = sbmlsim_batch::thread_count(None).map_err(|err| err.to_string())?;
         // Respect a caller's Rayon pool or environment without starting the global pool
         // just to evaluate a problem with one or two experiments.
@@ -252,9 +254,26 @@ impl Executor {
                 .filter(|&threads| threads > 0)
                 .unwrap_or(available)
         };
+        let threads = points.min(available).min(limit).max(1);
+        let mut cached = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(workers) = cached.as_mut() {
+            if workers.threads() < threads {
+                match Arc::get_mut(workers) {
+                    // a failure to start the larger pool keeps the one which runs
+                    Some(unique) => unique.grow(threads).unwrap_or(()),
+                    // a batch of another caller runs on the pool: the larger pool is a new
+                    // one, and the old one is dropped with the last batch on it
+                    None => {
+                        if let Ok(larger) = Workers::of_models(self.models.clone(), threads) {
+                            *workers = Arc::new(larger);
+                        }
+                    }
+                }
+            }
+            return Ok(Arc::clone(workers));
+        }
         let workers = Arc::new(
-            Workers::of_models(self.models.clone(), points.min(available).min(limit))
-                .map_err(|err| err.to_string())?,
+            Workers::of_models(self.models.clone(), threads).map_err(|err| err.to_string())?,
         );
         *cached = Some(Arc::clone(&workers));
         Ok(workers)
@@ -1053,11 +1072,14 @@ impl Executor {
     /// scalings and sigmas it marks are solved in closed form at every evaluation, and the
     /// optimizer searches the other estimated parameters, see [`crate::hierarchical`]. The
     /// answer is the one of [`Executor::fit`]: `x` every estimated parameter, the inner ones at
-    /// their optimum at the outer ones of the fit, and `objective` PEtab's objective there.
+    /// their optimum at the outer ones of the fit (the ones of the evaluation whose cost the
+    /// fit ended at, [`Problem::inner_optimum`]), and `objective` PEtab's objective there.
     ///
     /// # Errors
     ///
-    /// As [`Executor::hierarchical_problem`], and a failure of the optimizer.
+    /// As [`Executor::hierarchical_problem`], a failure of the optimizer, and an optimum where
+    /// a condition of an inner measurement fails to integrate, whose inner parameters have no
+    /// optimum.
     pub fn fit_hierarchical(
         &self,
         settings: &Settings,
@@ -1069,15 +1091,18 @@ impl Executor {
         let fit = problem
             .optimize(&self.plan.fit_settings(settings))
             .map_err(|err| PetabError::Engine(err.to_string()))?;
-        // a run which failed, and a point whose simulation fails, has no optimum of the inner
-        // parameters: they keep their start
-        let inner = match fit.status == sbmlsim_fit::FAILED_RUN {
-            true => None,
-            false => problem.inner_at(&fit.x).ok(),
-        };
-        let inner = match inner {
-            Some(values) => values,
-            None => self.plan.inner_start(&start)?,
+        // the inner parameters of the evaluation of the optimum, which its cost is of; a run
+        // which failed keeps them at their start, and an optimum where a condition of an inner
+        // measurement fails has none
+        let inner = if fit.status == sbmlsim_fit::FAILED_RUN {
+            self.plan.inner_start(&start)?
+        } else {
+            problem.inner_optimum(&fit.x).map_err(|err| {
+                PetabError::Engine(format!(
+                    "the hierarchical fit ended at {:?}, where {err}",
+                    fit.values
+                ))
+            })?
         };
         Ok(FitAnswer {
             x: self.plan.hierarchical_point(&fit.values, &inner)?,
@@ -1366,6 +1391,27 @@ mod execution_tests {
             .build()
             .unwrap();
         assert_eq!(caller.install(|| executor.workers(8).unwrap().threads()), 1);
+    }
+
+    #[test]
+    fn a_small_first_batch_does_not_limit_the_batches_after_it() {
+        let executor = executor(2);
+        let evaluation = executor.evaluate(&[1.0]);
+        assert!(evaluation.failures.is_empty(), "{:?}", evaluation.failures);
+        assert_eq!(executor.workers(1).unwrap().threads(), 2);
+        let points: Vec<Vec<f64>> = (0..64).map(|k| vec![f64::from(k) / 8.0]).collect();
+        for evaluation in executor.evaluate_many(&points) {
+            assert!(evaluation.failures.is_empty(), "{:?}", evaluation.failures);
+        }
+        let limit = std::env::var("RAYON_NUM_THREADS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(usize::MAX);
+        let full = sbmlsim_batch::thread_count(None)
+            .unwrap()
+            .min(limit)
+            .min(128);
+        assert_eq!(executor.workers(1).unwrap().threads(), full);
     }
 
     #[test]

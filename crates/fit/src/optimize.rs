@@ -1179,6 +1179,24 @@ pub(crate) fn check(
     settings: &Settings,
     problem: &crate::problem::Problem,
 ) -> Result<(), FitError> {
+    let (lower, upper) = problem.bounds();
+    let names: Vec<String> = problem.parameters().iter().map(|p| p.id.clone()).collect();
+    check_space(settings, &names, &problem.start(), &lower, &upper)
+}
+
+/// [`check`] of the parameters of a fit by their names, their start and their bounds, in the
+/// space the optimizer searches.
+///
+/// # Errors
+///
+/// What [`Driver::new`] refuses.
+pub(crate) fn check_space(
+    settings: &Settings,
+    names: &[String],
+    start: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+) -> Result<(), FitError> {
     refuse_ignored(settings)?;
     if let Some(seconds) = settings.max_seconds
         && (seconds.is_nan() || seconds < 0.0)
@@ -1187,17 +1205,15 @@ pub(crate) fn check(
             "has the max_seconds {seconds}, and a time is not negative"
         )));
     }
-    let (lower, upper) = problem.bounds();
-    let names: Vec<String> = problem.parameters().iter().map(|p| p.id.clone()).collect();
     if settings.algorithm.method().finite_bounds {
-        finite_box(settings.algorithm.name(), &names, &lower, &upper)?;
+        finite_box(settings.algorithm.name(), names, lower, upper)?;
     }
     if matches!(settings.algorithm, Algorithm::LevenbergMarquardt(_))
         || settings.algorithm.of_solvers()
     {
         return Ok(());
     }
-    Driver::new(settings, &problem.start(), &lower, &upper, &names, 0).map(|_| ())
+    Driver::new(settings, start, lower, upper, names, 0).map(|_| ())
 }
 
 /// Runs the optimizer of the settings over the problem, from a point of the search space.

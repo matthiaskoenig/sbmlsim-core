@@ -180,33 +180,34 @@ impl Workers {
         if models.is_empty() {
             return Err(BatchError::Models);
         }
-        Ok(Workers::of(models, pool_of(threads)?, threads))
-    }
-
-    /// A pool with fresh slots for its threads.
-    fn of(models: Vec<Arc<LoadedModel>>, pool: rayon::ThreadPool, threads: usize) -> Workers {
+        let pool = pool_of(threads)?;
         let instances = Instances::of(threads, models.len());
-        Workers {
+        Ok(Workers {
             models,
             pool,
             instances,
-        }
+        })
     }
 
-    /// This pool on another pool of threads, which keeps the instances the threads of this one
-    /// made; `threads` is at least the threads of this pool, so no instance is dropped.
+    /// Grows the pool to `threads` threads and keeps the instances its threads made; a pool
+    /// of as many threads or more already is left as it is. A pool which does not start
+    /// leaves this one as it was.
     ///
     /// The slots are thread major, so the slots of the threads which are new are the ones
     /// after the slots of the threads which are not, and every instance keeps its slot.
-    fn with_pool(mut self, pool: rayon::ThreadPool, threads: usize) -> Workers {
+    ///
+    /// # Errors
+    ///
+    /// If `threads` is no number of threads of a pool or the pool does not start.
+    pub fn grow(&mut self, threads: usize) -> Result<(), BatchError> {
+        if threads <= self.threads() {
+            return Ok(());
+        }
+        self.pool = pool_of(threads)?;
         self.instances
             .slots
             .resize_with(threads * self.instances.models, || Mutex::new(None));
-        Workers {
-            models: self.models,
-            pool,
-            instances: self.instances,
-        }
+        Ok(())
     }
 
     /// The model the points of a batch simulate, the first of the models of a pool of
@@ -563,13 +564,10 @@ impl WorkerPool {
             .as_ref()
             .is_none_or(|workers| workers.threads() < threads)
         {
-            // the pool of the threads before the instances of the pool are moved into it, so
-            // that a pool which does not start leaves the workers of the batches before it
-            let pool = pool_of(threads)?;
-            self.workers = Some(match self.workers.take() {
-                Some(workers) => workers.with_pool(pool, threads),
-                None => Workers::of(vec![self.model.clone()], pool, threads),
-            });
+            match self.workers.as_mut() {
+                Some(workers) => workers.grow(threads)?,
+                None => self.workers = Some(Workers::new(self.model.clone(), threads)?),
+            }
         }
         Ok(())
     }
