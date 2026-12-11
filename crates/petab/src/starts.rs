@@ -80,6 +80,10 @@ impl Plan {
         seed: u64,
         sampling: StartSampling,
     ) -> Result<Vec<Vec<f64>>, PetabError> {
+        if count == 0 {
+            // no draw, so no bound to draw within: the fit of the nominal values alone
+            return Ok(Vec::new());
+        }
         let space = self.search_space();
         let estimated = self.estimated();
         let scaled_lower = space.to_search(&space.lower);
@@ -278,9 +282,25 @@ impl Executor {
             )
         };
         let offset = plan.cost_offset()?;
-        let points = problem
-            .start_points(&outer)
-            .map_err(|err| PetabError::Invalid(format!("the fit {err}")))?;
+        // the first start is the one of the definition, which the optimizer takes as it is (a
+        // nominal value outside its bounds as `Executor::fit` does), every other one is checked
+        let points = outer
+            .iter()
+            .enumerate()
+            .map(|(k, start)| match start == &outer[0] {
+                true => Ok(problem.start()),
+                false => problem
+                    .start_points(std::slice::from_ref(start))
+                    .map(|mut points| points.remove(0))
+                    .map_err(|err| {
+                        let message = err.to_string();
+                        PetabError::Invalid(format!(
+                            "the fit {}",
+                            message.replacen("the start 0", &format!("the start {k}"), 1)
+                        ))
+                    }),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let settings = plan.fit_settings(settings);
         let answers = problem.optimize_starts(&settings, &points);
         // every estimated parameter at the end of a run: a hierarchical one with the inner

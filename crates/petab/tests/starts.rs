@@ -268,10 +268,35 @@ fn a_fit_of_several_starts_runs_every_start_the_same_on_any_number_of_threads() 
     assert_eq!(one.runs[0].evaluations, fit.fit.evaluations);
     // a start outside of the bounds is refused
     let error = executor
-        .fit_runs(&[vec![100.0, 0.5]], &settings, 1, false)
+        .fit_runs(&[starts[0].clone(), vec![100.0, 0.5]], &settings, 1, false)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("outside its bounds"), "{error}");
+    assert!(
+        error.contains("the start 1") && error.contains("outside its bounds"),
+        "{error}"
+    );
+}
+
+/// A fit of the nominal values alone is the fit of `Executor::fit`, of a parameter of an
+/// infinite bound and of a nominal value outside the bounds as well (cases 0025 and 0026 of the
+/// PEtab test suite).
+#[test]
+fn a_fit_of_the_nominal_values_needs_no_draw_and_takes_them_as_they_are() {
+    let plan = conversion_with(
+        "parameterId\tlowerBound\tupperBound\tnominalValue\testimate
+k1\t-inf\tinf\t0.6\ttrue
+k2\t0.3\t10\t0.25\ttrue
+",
+    );
+    let starts = plan.fit_starts(1, 0, StartSampling::Uniform).unwrap();
+    assert_eq!(starts, vec![plan.nominal()]);
+    let executor = Executor::new(plan).unwrap();
+    let settings = Settings::default();
+    let runs = executor.fit_runs(&starts, &settings, 1, false).unwrap();
+    let fit = executor.fit(&settings, 1).unwrap();
+    let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&runs.runs[0].x), bits(&fit.x));
+    assert_eq!(runs.runs[0].objective.to_bits(), fit.objective.to_bits());
 }
 
 #[test]

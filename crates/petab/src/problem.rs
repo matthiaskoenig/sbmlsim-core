@@ -290,7 +290,8 @@ impl Files for Recording<'_> {
 /// read, sorted by its name relative to the YAML file, the YAML file itself by the empty name:
 /// per file the length of its name and of its content (8 bytes, little endian) followed by
 /// them. Neither the name of the YAML file nor the directory of the files enter it, so the
-/// same files give the same digest on disk and in a page.
+/// same files give the same digest on disk and in a page, and every `\r\n` of a file is read
+/// as `\n`, so a checkout of Windows, whose text files end their lines so, gives it as well.
 fn digest(yaml: &str, read: &BTreeMap<String, Vec<u8>>) -> String {
     use sha2::{Digest, Sha256};
     let base = match yaml.rfind('/') {
@@ -310,10 +311,11 @@ fn digest(yaml: &str, read: &BTreeMap<String, Vec<u8>>) -> String {
         .collect();
     let mut hasher = Sha256::new();
     for (name, bytes) in named {
+        let lines = unix_lines(bytes);
         hasher.update((name.len() as u64).to_le_bytes());
         hasher.update(name.as_bytes());
-        hasher.update((bytes.len() as u64).to_le_bytes());
-        hasher.update(bytes);
+        hasher.update((lines.len() as u64).to_le_bytes());
+        hasher.update(&lines);
     }
     let hash = hasher.finalize();
     let mut text = String::from("sha256:");
@@ -747,4 +749,16 @@ fn mappings(table: &Table) -> Result<Vec<Mapping>, PetabError> {
             model: (!row[model].is_empty()).then(|| row[model].clone()),
         })
         .collect())
+}
+
+/// The bytes of a file with every `\r\n` a `\n`.
+fn unix_lines(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for (k, &byte) in bytes.iter().enumerate() {
+        if byte == b'\r' && bytes.get(k + 1) == Some(&b'\n') {
+            continue;
+        }
+        out.push(byte);
+    }
+    out
 }

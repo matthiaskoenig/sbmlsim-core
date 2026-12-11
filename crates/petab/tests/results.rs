@@ -197,6 +197,17 @@ fn the_digest_of_a_problem_is_the_one_of_its_files() {
         moved.insert(name, bytes.clone());
     }
     assert_eq!(plan_of("dir/renamed.yaml", &moved).digest, plan.digest);
+    // the files of a checkout of Windows, whose lines end in `\r\n`
+    let windows: InMemory = files
+        .iter()
+        .map(|(name, bytes)| {
+            let text = String::from_utf8(bytes.clone())
+                .unwrap()
+                .replace('\n', "\r\n");
+            (name.clone(), text.into_bytes())
+        })
+        .collect();
+    assert_eq!(plan_of("problem.yaml", &windows).digest, plan.digest);
     // a changed measurement is another problem, which a store of it refuses
     let mut changed = files.clone();
     let measurements = changed.get_mut("measurements.tsv").unwrap();

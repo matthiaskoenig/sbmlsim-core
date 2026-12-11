@@ -10,3 +10,6 @@ testdata/fit/** -text
 # The native scan provenance records the exact source and fixture bytes.
 testdata/scan/models/*.xml text eol=lf
 testdata/scan/native/*.json text eol=lf
+
+# the problem of the stores of results, whose bytes are hashed, and the stores
+testdata/results/** -text
