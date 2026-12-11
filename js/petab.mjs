@@ -1659,12 +1659,21 @@ function yieldToHost() {
   // is told to stop by a `message`, which is one of those other tasks, so a fit which only ever
   // yielded that way would starve the very message that stops it. Every MACROTASK_MS the yield
   // is a macrotask instead, which lets the queue through, at most one such yield per 50 ms.
+  //
+  // The fits of several starts run side by side on this thread, each yielding between its
+  // steps. Every one of them waits for the same macrotask until it has run: a fit which went on
+  // by continuations while another waited for a macrotask would keep the queue of continuations
+  // from ever running empty, and the host would get its turn only once the other fits ended.
+  if (pendingMacrotask !== null) return pendingMacrotask;
   const now = performance.now();
   if (typeof globalThis.scheduler?.yield === "function" && now - lastMacrotask < MACROTASK_MS) {
     return globalThis.scheduler.yield();
   }
   lastMacrotask = now;
-  return macrotask();
+  pendingMacrotask = macrotask().finally(() => {
+    pendingMacrotask = null;
+  });
+  return pendingMacrotask;
 }
 
 /**
@@ -1696,6 +1705,9 @@ const MACROTASK_MS = 50;
 
 /** When a yield of this thread last let the task queue of its host through. */
 let lastMacrotask = 0;
+
+/** The macrotask every yield of this thread waits for until it has run, `null` without one. */
+let pendingMacrotask = null;
 
 /** The engine of a problem on the thread of the caller: an instance of the loader per model. */
 class RuntimeEngine {

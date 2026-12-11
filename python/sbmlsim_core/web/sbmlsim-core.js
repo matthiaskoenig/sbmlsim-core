@@ -6760,12 +6760,16 @@ var sbmlsimCore = (() => {
     );
   }
   function yieldToHost() {
+    if (pendingMacrotask !== null) return pendingMacrotask;
     const now = performance.now();
     if (typeof globalThis.scheduler?.yield === "function" && now - lastMacrotask < MACROTASK_MS) {
       return globalThis.scheduler.yield();
     }
     lastMacrotask = now;
-    return macrotask();
+    pendingMacrotask = macrotask().finally(() => {
+      pendingMacrotask = null;
+    });
+    return pendingMacrotask;
   }
   function macrotask() {
     if (typeof globalThis.setImmediate === "function") {
@@ -6785,6 +6789,7 @@ var sbmlsimCore = (() => {
   }
   var MACROTASK_MS = 50;
   var lastMacrotask = 0;
+  var pendingMacrotask = null;
   var RuntimeEngine = class {
     constructor(runtime, compiled) {
       this.runtime = runtime;
