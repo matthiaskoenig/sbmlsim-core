@@ -11,7 +11,8 @@
 //!
 //! Every source is the one of the submodules but `cvodes.c` and `ida.c` of SUNDIALS, which are
 //! compiled from a copy in `OUT_DIR` with the secant of their root finding patched
-//! ([`ROOTFIND_PATCH`]).
+//! ([`ROOTFIND_PATCH`]), and `cvodes.c` with the weights of the forward sensitivities patched as
+//! well ([`SENSITIVITY_WEIGHTS_PATCH`]).
 //!
 //! The flags of the environment are not used: `cc` appends `CFLAGS` (and `CFLAGS_<target>`,
 //! `TARGET_CFLAGS`, `HOST_CFLAGS`) after the flags of the crate, so a stray `-ffast-math` there
@@ -191,6 +192,76 @@ const ROOTFIND_PATCH: (&str, &str) = (
 ",
 );
 
+/// The error weights of the forward sensitivities of CVODES (`cvSensEwtSetEE` of SUNDIALS
+/// 7.9.0, the tolerances of the states for the sensitivities, `CVodeSensEEtolerances`) and
+/// their replacement, which takes the absolute tolerance of a component of a sensitivity at
+/// least as a thousand roundings of its largest component.
+///
+/// The error control of a step leaves the sensitivities out (`CVodeSetSensErrCon(0)`), but
+/// their corrector converges in these weights all the same. A component the absolute tolerance
+/// of the states holds near 0, `1e-12`, in a sensitivity whose largest component is `1e6`
+/// takes the rounding of the largest one through the jacobian, `1e-10`: the corrections of its
+/// Newton iteration stall there, far above its tolerance, the iteration never converges, and
+/// the step size collapses until the run stops at its maximum number of steps, where the
+/// simulation without sensitivities succeeds (one of 40 points of `Fujita_SciSignal2010` in
+/// the bounds of its parameters, seven of ten at the tolerances `1e-12` and `1e-20`; none and
+/// one with the floor). A thousand roundings are `2.2e-13` of the largest component, below the
+/// relative tolerance of any run, so the components which matter keep their tolerance: the
+/// gradients of the points which integrated without the floor are the same to `1e-9` of
+/// themselves (the median), and the sensitivities take half the time or less, as the steps
+/// the stalled corrections rejected are gone.
+const SENSITIVITY_WEIGHTS_PATCH: (&str, &str) = (
+    "static int cvSensEwtSetEE(CVodeMem cv_mem, N_Vector* yScur, N_Vector* weightS)
+{
+  int is;
+  N_Vector pyS;
+  int flag;
+
+  /* Use tempvS[0] as temporary storage for the scaled sensitivity */
+  pyS = cv_mem->cv_tempvS[0];
+
+  for (is = 0; is < cv_mem->cv_Ns; is++)
+  {
+    N_VScale(cv_mem->cv_pbar[is], yScur[is], pyS);
+    flag = cv_mem->cv_efun(pyS, weightS[is], cv_mem->cv_e_data);
+    if (flag != 0) { return (-1); }
+    N_VScale(cv_mem->cv_pbar[is], weightS[is], weightS[is]);
+  }
+  return (0);
+}
+",
+    "static int cvSensEwtSetEE(CVodeMem cv_mem, N_Vector* yScur, N_Vector* weightS)
+{
+  int is;
+  N_Vector pyS;
+  int flag;
+  sunrealtype largest;
+
+  /* Use tempvS[0] as temporary storage for the scaled sensitivity */
+  pyS = cv_mem->cv_tempvS[0];
+
+  for (is = 0; is < cv_mem->cv_Ns; is++)
+  {
+    N_VScale(cv_mem->cv_pbar[is], yScur[is], pyS);
+    flag = cv_mem->cv_efun(pyS, weightS[is], cv_mem->cv_e_data);
+    if (flag != 0) { return (-1); }
+    N_VScale(cv_mem->cv_pbar[is], weightS[is], weightS[is]);
+    /* sbmlsim-core: the absolute tolerance of every component at least a thousand roundings
+       of the largest component of the sensitivity */
+    largest = N_VMaxNorm(yScur[is]);
+    if (largest > ZERO)
+    {
+      N_VInv(weightS[is], weightS[is]);
+      N_VAddConst(weightS[is], SUN_RCONST(1000.0) * cv_mem->cv_uround * largest,
+                  weightS[is]);
+      N_VInv(weightS[is], weightS[is]);
+    }
+  }
+  return (0);
+}
+",
+);
+
 /// The include directories of SuiteSparse, relative to `third_party/SuiteSparse`.
 const SUITESPARSE_INCLUDES: &[&str] = &[
     "SuiteSparse_config",
@@ -344,25 +415,37 @@ fn main() {
     }
 }
 
-/// Writes `source` with [`ROOTFIND_PATCH`] for the members of `prefix` into `dir` and gives the
-/// path of the copy; panics when the source has the secant not exactly once (another release of
+/// Writes `source` with [`ROOTFIND_PATCH`] for the members of `prefix`, and the one of CVODES
+/// with [`SENSITIVITY_WEIGHTS_PATCH`] as well, into `dir` and gives the path of the copy;
+/// panics when the source has the secant or the weights not exactly once (another release of
 /// SUNDIALS, which needs the patch checked).
 fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
     // a checkout of windows may have the line ends of windows, the patch has the ones of unix
-    let text = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
-    let (old, new) = (
+    let mut text = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
+    let mut patches = vec![(
         ROOTFIND_PATCH.0.replace('@', prefix),
         ROOTFIND_PATCH.1.replace('@', prefix),
-    );
-    assert_eq!(
-        text.matches(&old).count(),
-        1,
-        "{} has the secant of its root finding not exactly once: check ROOTFIND_PATCH",
-        source.display()
-    );
+        "the secant of its root finding: check ROOTFIND_PATCH",
+    )];
+    if source.ends_with("cvodes/cvodes.c") {
+        patches.push((
+            SENSITIVITY_WEIGHTS_PATCH.0.to_string(),
+            SENSITIVITY_WEIGHTS_PATCH.1.to_string(),
+            "the weights of its sensitivities: check SENSITIVITY_WEIGHTS_PATCH",
+        ));
+    }
+    for (old, new, what) in patches {
+        assert_eq!(
+            text.matches(&old).count(),
+            1,
+            "{} has {what} not exactly once",
+            source.display()
+        );
+        text = text.replace(&old, &new);
+    }
     fs::create_dir_all(dir).unwrap();
     let path = dir.join(source.file_name().unwrap());
-    fs::write(&path, text.replace(&old, &new)).unwrap();
+    fs::write(&path, text).unwrap();
     path
 }
 
