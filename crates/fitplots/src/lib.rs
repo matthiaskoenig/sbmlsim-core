@@ -4,7 +4,8 @@
 //! ([`waterfall`], [`traces`]), the evaluation at the best fit ([`goodness_of_fit`],
 //! [`bland_altman`], [`residual_boxplot`], [`cost_bar`], [`observables`]), the parameters
 //! ([`parameters`]), their profile likelihoods ([`profiles`]), their correlations
-//! ([`correlation`]) and the global sensitivity of outputs to them ([`sensitivity`]). The look
+//! ([`correlation`]), the global sensitivity of outputs to them ([`sensitivity`]) and the
+//! prediction bands of an ensemble of them ([`prediction_bands`]). The look
 //! is the one of the fit report of sbmlsim (`sbmlsim.fit.report`, `sbmlsim.fit.identifiability`):
 //! its colours, axes, labels and thresholds.
 //!
@@ -23,6 +24,7 @@
 //! ```
 
 mod agreement;
+mod bands;
 mod build;
 mod correlation;
 pub mod input;
@@ -35,6 +37,7 @@ mod runs;
 mod sensitivity;
 
 pub use agreement::{bland_altman, goodness_of_fit};
+pub use bands::prediction_bands;
 pub use correlation::correlation;
 pub use observables::observables;
 pub use parameters::parameters;
@@ -47,7 +50,7 @@ pub use sensitivity::sensitivity;
 use serde::de::DeserializeOwned;
 
 /// The names of the builders, which [`build`] takes.
-pub const PLOTS: [&str; 11] = [
+pub const PLOTS: [&str; 12] = [
     "waterfall",
     "traces",
     "goodness_of_fit",
@@ -56,6 +59,7 @@ pub const PLOTS: [&str; 11] = [
     "cost_bar",
     "parameters",
     "observables",
+    "prediction_bands",
     "profiles",
     "correlation",
     "sensitivity",
@@ -125,6 +129,7 @@ pub fn figure(plot: &str, input: &str) -> Result<Figure, FitPlotError> {
         "cost_bar" => cost_bar(&read(plot, input)?),
         "parameters" => parameters(&read(plot, input)?),
         "observables" => observables(&read(plot, input)?),
+        "prediction_bands" => prediction_bands(&read(plot, input)?),
         "profiles" => profiles(&read(plot, input)?),
         "correlation" => correlation(&read(plot, input)?),
         "sensitivity" => sensitivity(&read(plot, input)?),

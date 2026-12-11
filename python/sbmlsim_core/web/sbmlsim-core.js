@@ -4042,6 +4042,7 @@ var sbmlsimCore = (() => {
     cost_bar: "costBar",
     parameters: "parameters",
     observables: "observables",
+    prediction_bands: "predictionBands",
     profiles: "profiles",
     correlation: "correlation",
     sensitivity: "sensitivity"
@@ -5187,6 +5188,7 @@ var sbmlsimCore = (() => {
     "petab_sample_stop",
     "petab_sample_close"
   ];
+  var ENSEMBLE_EXPORTS = ["petab_ensemble_open", "petab_ensemble_ask", "petab_ensemble_tell", "petab_ensemble_close"];
   var SAMPLE_METHODS = ["adaptiveMetropolis", "parallelTempering", "adaptiveParallelTempering", "ensemble"];
   var SENSITIVITY_BATCH = 1024;
   var POOL_WINDOW = 256;
@@ -5802,8 +5804,8 @@ var sbmlsimCore = (() => {
     }
     /**
      * The prediction at a point (the nominal values without one): every experiment simulated on
-     * `points` times from its start to its last measured time, the measured times among them,
-     * and every observable of its measurements read off it, the `curves` of `observables` of
+     * `points` times from its start to its last measured time, the measured times and the times
+     * of its changes among them, and every observable of its measurements read off it, the `curves` of `observables` of
      * `createFitPlots`.
      *
      * @param {ArrayLike<number>} [x] the point
@@ -5938,6 +5940,92 @@ var sbmlsimCore = (() => {
         this.api.exports.petab_sample_close(id);
       }
     }
+    /**
+     * The prediction bands of an ensemble of points of the estimated parameters: every member
+     * predicted as `predict` predicts a point, the members simulated in batches of at most `batch`
+     * simulations on the engine of the problem (on the workers of a pool next to each other), and
+     * every curve summarized at every time by the Rust of `sbmlsim-petab` in `compiler.wasm`: the
+     * `median`, the `mean`, the standard deviation `std` (without a correction of the degrees of
+     * freedom), the central `bands` of the `levels` and the `quantiles`. Without `weights` the
+     * quantiles are the linear ones of numpy, with them its weighted `inverted_cdf`, and the mean
+     * and the standard deviation are weighted. With `noise` every curve carries the same summary of
+     * the `observation`, the mixture of the noise models of the members around their values. A
+     * member whose simulations fail is left out and reported in `failures`. A page which simulates
+     * as the batch does gives the answer of `Executor::predict_ensemble` to the bit. The answer is
+     * the input of `predictionBands` of `createFitPlots` as it is.
+     *
+     * @param {ArrayLike<ArrayLike<number>>} members the members, each the values of the estimated
+     *   parameters in the units of the model (the `x` of a fit, a point of a profile, the `values`
+     *   of a sample), see `ensembleFromSample`, `ensembleFromProfiles` and `ensembleFromRuns`
+     * @param {object} [options]
+     * @param {number[]} [options.levels] the levels of the central bands, each in (0, 1)
+     *   ([0.68, 0.95])
+     * @param {number[]} [options.quantiles] further quantiles, each in [0, 1] (none)
+     * @param {ArrayLike<number>} [options.weights] the weight of every member, not negative
+     *   (equal weights)
+     * @param {boolean} [options.noise] whether every curve carries the bands of the observation
+     *   (false)
+     * @param {number} [options.points] the times of the grid of an experiment (200)
+     * @param {number} [options.batch] the most simulations of one batch (1024)
+     * @param {(progress: {done: number, total: number, seconds: number}) => void} [options.onProgress]
+     *   called after every batch with the members done
+     * @param {AbortSignal} [options.signal] rejects with its reason at the next batch
+     * @returns {Promise<{parameters: string[], members: number, failures: {member: number,
+     *   message: string}[], weighted: boolean, levels: Float64Array, quantiles: Float64Array,
+     *   curves: object[], seconds: number}>} a curve per observable of the measurements of every
+     *   simulation with its `observable`, `experiment`, `simulation`, `distribution`, `time` and
+     *   the summaries `prediction` and `observation` (`null` without `noise`), each with its
+     *   `median`, `mean`, `std`, `bands` (`{level, lower, upper}`) and `quantiles` (a row per
+     *   quantile)
+     */
+    async predictEnsemble(members, options = {}) {
+      const { levels, quantiles, weights, noise, points, batch, onProgress, signal, ...rest } = options;
+      const unknown = Object.keys(rest);
+      if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+      this.checkOpen();
+      const missing = ENSEMBLE_EXPORTS.filter((name) => this.api.exports[name] === void 0);
+      if (missing.length > 0) {
+        throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature petab`);
+      }
+      if (!members || typeof members.length !== "number") throw new TypeError("the members are a list of points");
+      signal?.throwIfAborted();
+      const settings = {};
+      if (levels !== void 0) settings.levels = Array.from(levels);
+      if (quantiles !== void 0) settings.quantiles = Array.from(quantiles);
+      if (weights !== void 0 && weights !== null) settings.weights = Array.from(weights);
+      if (noise !== void 0) settings.noise = Boolean(noise);
+      if (points !== void 0) settings.points = points;
+      if (batch !== void 0) settings.batch = batch;
+      const request = { members: Array.from(members, (member) => this.point(member)), settings };
+      const input = new TextEncoder().encode(JSON.stringify(request));
+      const { ensemble: id, members: total } = this.api.json("petab_ensemble_open", [this.handle], [input]);
+      const began = performance.now();
+      try {
+        for (; ; ) {
+          this.checkOpen();
+          signal?.throwIfAborted();
+          const answer = this.api.json("petab_ensemble_ask", [id], []);
+          if (answer.done !== void 0) return ensembleValue(answer.done, (performance.now() - began) / 1e3);
+          let results;
+          try {
+            results = await this.engine.simulate(answer.simulate, signal);
+          } catch (error) {
+            signal?.throwIfAborted();
+            throw error;
+          }
+          const encoded = encodeResults(results);
+          const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
+          const { status, answers } = this.api.call("petab_ensemble_tell", [id], [told, encoded.bytes], 2);
+          if (status !== 1) {
+            throw new PetabError(new TextDecoder().decode(answers[0]) || "petab_ensemble_tell failed");
+          }
+          onProgress?.({ done: answer.members[1], total, seconds: (performance.now() - began) / 1e3 });
+          await yieldToHost();
+        }
+      } finally {
+        this.api.exports.petab_ensemble_close(id);
+      }
+    }
     /** Drops the problem, its plan in `compiler.wasm` and its models in the engine. */
     close() {
       if (this.closed) return;
@@ -6032,6 +6120,40 @@ var sbmlsimCore = (() => {
         ess: numbers(diagnostics.ess)
       },
       settings: sampleSettingsValue(done.settings),
+      seconds
+    };
+  }
+  function summaryValue(summary) {
+    if (summary === null || summary === void 0) return null;
+    return {
+      median: numbers(summary.median),
+      mean: numbers(summary.mean),
+      std: numbers(summary.std),
+      bands: summary.bands.map((band) => ({
+        level: number(band.level),
+        lower: numbers(band.lower),
+        upper: numbers(band.upper)
+      })),
+      quantiles: summary.quantiles.map(numbers)
+    };
+  }
+  function ensembleValue(done, seconds) {
+    return {
+      parameters: done.parameters,
+      members: done.members,
+      failures: done.failures.map(([member, message]) => ({ member, message })),
+      weighted: done.weighted,
+      levels: numbers(done.levels),
+      quantiles: numbers(done.quantiles),
+      curves: done.curves.map((curve) => ({
+        observable: curve.observable,
+        experiment: curve.experiment,
+        simulation: curve.simulation,
+        distribution: curve.distribution,
+        time: numbers(curve.time),
+        prediction: summaryValue(curve.prediction),
+        observation: summaryValue(curve.observation)
+      })),
       seconds
     };
   }

@@ -614,8 +614,8 @@ impl PetabProblemPy {
     }
 
     /// The prediction at a point (the nominal values without): every experiment simulated on
-    /// `points` times from its start to its last measured time, the measured times among them,
-    /// and every observable of its measurements read off it. Gives a list of curves, each
+    /// `points` times from its start to its last measured time, the measured times and the times
+    /// of its changes among them, and every observable of its measurements read off it. Gives a list of curves, each
     /// with its `observable`, `experiment`, `simulation`, `time` and `values`, the `curves` of
     /// `fitplots.observables`.
     #[pyo3(signature = (x=None, *, points=200))]
@@ -707,6 +707,53 @@ impl PetabProblemPy {
             .detach(|| self.executor.sample(&starts, &settings))
             .map_err(petab_error)?;
         sample_dict(py, answer)
+    }
+
+    /// The prediction bands of an ensemble: every member (the values of the estimated
+    /// parameters in the units of the model, as `predict` takes a point: the `x` of a fit, a
+    /// point of a profile, the `values` of a sample, not its `x`) predicted as `predict` does
+    /// on `points` times, the members simulated in batches of at most `batch` simulations on
+    /// all threads, and summarized per experiment, observable and time: the `median`, the
+    /// `mean`, the standard deviation `std` (without a correction of the degrees of freedom),
+    /// the central `bands` of the `levels` and the `quantiles`. Without `weights` the
+    /// quantiles are numpy's linear ones (`np.quantile`), with them (one per member, not
+    /// negative) numpy's weighted `inverted_cdf`, and the mean and the standard deviation are
+    /// weighted. With `noise` every curve carries the same summary of the `observation`, the
+    /// mixture of the noise models of the members around their values. A member whose
+    /// simulations fail is left out and reported in `failures`.
+    ///
+    /// Gives a dict of the `parameters`, the number of the `members`, the `failures` (the index
+    /// of every failed member and its message), `weighted`, the `levels` and `quantiles`, and the
+    /// `curves`, each with its `observable`, `experiment`, `simulation`, `distribution` and
+    /// `time`, and the `prediction` (and `observation`, `None` without `noise`), each a dict of
+    /// the arrays `median`, `mean` and `std` of the shape `(times,)`, the `bands` (a dict per
+    /// level of its `level` and its `lower` and `upper` arrays) and `quantiles` of the shape
+    /// `(quantiles, times)`, the input of `fitplots.prediction_bands`.
+    #[pyo3(signature = (members, *, levels=vec![0.68, 0.95], quantiles=vec![], weights=None, noise=false, points=200, batch=1024))]
+    #[allow(clippy::too_many_arguments)]
+    fn predict_ensemble<'py>(
+        &self,
+        py: Python<'py>,
+        members: Vec<Vec<f64>>,
+        levels: Vec<f64>,
+        quantiles: Vec<f64>,
+        weights: Option<Vec<f64>>,
+        noise: bool,
+        points: usize,
+        batch: usize,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let settings = sbmlsim_petab::ensemble::BandSettings {
+            points,
+            levels,
+            quantiles,
+            weights,
+            noise,
+            batch,
+        };
+        let answer = py
+            .detach(|| self.executor.predict_ensemble(&members, &settings))
+            .map_err(petab_error)?;
+        ensemble_dict(py, answer)
     }
 
     fn __repr__(&self) -> String {
@@ -816,6 +863,73 @@ fn sample_dict(
     out.set_item("diagnostics", diagnostics)?;
     out.set_item("settings", to_python(py, &answer.settings)?)?;
     out.set_item("seconds", answer.seconds)?;
+    Ok(out)
+}
+
+/// A summary of an ensemble as a dict of arrays of numpy, see `PetabProblem.predict_ensemble`.
+fn summary_dict(
+    py: Python<'_>,
+    summary: sbmlsim_petab::ensemble::Summary,
+) -> PyResult<Bound<'_, PyDict>> {
+    let times = summary.median.len();
+    let out = PyDict::new(py);
+    out.set_item("median", PyArray1::from_vec(py, summary.median))?;
+    out.set_item("mean", PyArray1::from_vec(py, summary.mean))?;
+    out.set_item("std", PyArray1::from_vec(py, summary.std))?;
+    let bands = summary
+        .bands
+        .into_iter()
+        .map(|band| {
+            let entry = PyDict::new(py);
+            entry.set_item("level", band.level)?;
+            entry.set_item("lower", PyArray1::from_vec(py, band.lower))?;
+            entry.set_item("upper", PyArray1::from_vec(py, band.upper))?;
+            Ok(entry)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    out.set_item("bands", bands)?;
+    let rows = summary.quantiles.len();
+    let flat: Vec<f64> = summary.quantiles.into_iter().flatten().collect();
+    out.set_item(
+        "quantiles",
+        crate::sampling::shaped(py, flat, &[rows, times])?,
+    )?;
+    Ok(out)
+}
+
+/// The bands of an ensemble as a dict of arrays of numpy, see `PetabProblem.predict_ensemble`.
+fn ensemble_dict(
+    py: Python<'_>,
+    answer: sbmlsim_petab::ensemble::EnsemblePrediction,
+) -> PyResult<Bound<'_, PyDict>> {
+    let out = PyDict::new(py);
+    out.set_item("parameters", answer.parameters)?;
+    out.set_item("members", answer.members)?;
+    out.set_item("failures", answer.failures)?;
+    out.set_item("weighted", answer.weighted)?;
+    out.set_item("levels", PyArray1::from_vec(py, answer.levels))?;
+    out.set_item("quantiles", PyArray1::from_vec(py, answer.quantiles))?;
+    let curves = answer
+        .curves
+        .into_iter()
+        .map(|curve| {
+            let entry = PyDict::new(py);
+            entry.set_item("observable", curve.observable)?;
+            entry.set_item("experiment", curve.experiment)?;
+            entry.set_item("simulation", curve.simulation)?;
+            entry.set_item("distribution", curve.distribution)?;
+            entry.set_item("time", PyArray1::from_vec(py, curve.time))?;
+            entry.set_item("prediction", summary_dict(py, curve.prediction)?)?;
+            match curve.observation {
+                Some(observation) => {
+                    entry.set_item("observation", summary_dict(py, observation)?)?;
+                }
+                None => entry.set_item("observation", py.None())?,
+            }
+            Ok(entry)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    out.set_item("curves", curves)?;
     Ok(out)
 }
 
