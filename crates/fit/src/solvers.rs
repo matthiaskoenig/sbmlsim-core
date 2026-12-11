@@ -8,8 +8,10 @@
 //! ([`Algorithm`](crate::Algorithm)) and the fields of [`Settings`](crate::Settings) its entry of [`METHODS`]
 //! names; a field it would ignore is refused. A gradient is `Jᵀ r` of the jacobian of the
 //! engine at the point (its sensitivities, or the difference quotients of the problem), with
-//! the residuals and the jacobian out of one batch. The members of a population (CMA-ES, the
-//! particle swarm) are evaluated next to each other on the threads of the problem.
+//! the residuals and the jacobian out of one batch. On the batch the members of a generation of
+//! the particle swarm and the probes of a step of DIRECT are evaluated next to each other on the
+//! threads of the problem; CMA-ES evaluates its members one after the other, as basin's bounded
+//! CMA-ES does.
 //!
 //! They run a fit on the batch of the engine (python, rust, the command line) and the fit of a
 //! host which simulates itself ([`crate::Asking`]), the same optimizer of `basin_solver!` on
