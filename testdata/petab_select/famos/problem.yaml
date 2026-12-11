@@ -1,0 +1,9 @@
+# The problem of the test case 0009 of petab-select (BSD-3-Clause), the acetylation motifs of
+# Blasi et al. 2016, in PEtab v2: the steady state of one experiment, the noise of the
+# log-normal measurements 1.
+format_version: 2.0.0
+parameter_files: [parameters.tsv]
+model_files:
+  model: {location: model.xml, language: sbml}
+observable_files: [observables.tsv]
+measurement_files: [measurements.tsv]

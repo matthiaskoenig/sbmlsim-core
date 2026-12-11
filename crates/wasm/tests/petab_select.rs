@@ -47,6 +47,14 @@ fn a_of(k1: f64, k2: f64, t: f64) -> f64 {
 /// The problem of the data of `k1 = 0.5` without the backward reaction (`k2 = 0`) and a noise
 /// of a small sine, opened; `k2` is a parameter of the space.
 fn open() -> usize {
+    open_with(
+        "observableId\tobservableFormula\tnoiseFormula\nobs_a\tA\t0.02\nobs_b\tB\t0.02\n",
+        "parameterId\tlowerBound\tupperBound\tnominalValue\testimate\nk1\t0.01\t10\t0.8\ttrue\nk2\t0\t10\t0.6\ttrue\n",
+    )
+}
+
+/// The problem of [`open`] of other observables and parameters, opened.
+fn open_with(observables: &str, parameters: &str) -> usize {
     let mut measurements = String::from("observableId\ttime\tmeasurement\n");
     for (k, t) in TIMES.into_iter().enumerate() {
         let a = a_of(0.5, 0.0, t);
@@ -60,9 +68,9 @@ fn open() -> usize {
     let files = json!({
         "problem.yaml": "format_version: 2.0.0\nparameter_files: [parameters.tsv]\nmodel_files:\n  m: {location: model.xml, language: sbml}\nobservable_files: [observables.tsv]\nmeasurement_files: [measurements.tsv]\n",
         "model.xml": MODEL,
-        "observables.tsv": "observableId\tobservableFormula\tnoiseFormula\nobs_a\tA\t0.02\nobs_b\tB\t0.02\n",
+        "observables.tsv": observables,
         "measurements.tsv": measurements,
-        "parameters.tsv": "parameterId\tlowerBound\tupperBound\tnominalValue\testimate\nk1\t0.01\t10\t0.8\ttrue\nk2\t0\t10\t0.6\ttrue\n",
+        "parameters.tsv": parameters,
     });
     let request = json!({ "yaml": "problem.yaml", "files": files });
     let summary: Value =
@@ -93,14 +101,27 @@ fn simulate(requests: &[Value]) -> (Value, Vec<u8>) {
         let Output::Times(times) = &request.output else {
             panic!("the output is the times")
         };
+        // the columns of the observables in their order, of A and of B
+        let observables: Vec<&String> = request
+            .selections
+            .iter()
+            .filter(|column| column.starts_with("__petab_observable_"))
+            .collect();
         for &t in times {
             let a = a_of(k1, k2, t);
             for column in &request.selections {
-                values.push(match column.as_str() {
-                    "time" => t,
-                    "__petab_observable_0" | "A" | "[A]" => a,
-                    "__petab_observable_1" | "B" | "[B]" => 1.0 - a,
-                    other => panic!("no column {other}"),
+                let observable = observables.iter().position(|known| *known == column);
+                values.push(match (observable, column.as_str()) {
+                    (_, "time") => t,
+                    (Some(0), _) | (_, "A" | "[A]") => a,
+                    (Some(1), _) | (_, "B" | "[B]") => 1.0 - a,
+                    // the noise of an estimated sigma
+                    (_, noise) if noise.starts_with("__petab_noise_") => request
+                        .preinit
+                        .iter()
+                        .find(|(name, _)| name == "sigma")
+                        .map_or(0.02, |(_, value)| *value),
+                    (_, other) => panic!("no column {other} of {:?}", request.selections),
                 });
             }
         }
@@ -112,13 +133,19 @@ fn simulate(requests: &[Value]) -> (Value, Vec<u8>) {
 
 /// Runs a selection to its answer; the progress of every ask.
 fn run(handle: usize, request: &Value) -> (Value, Vec<Value>) {
-    let input = json!({ "request": request });
+    run_with(handle, request, &json!([])).0
+}
+
+/// [`run`] of a selection of other problems; the problems of the simulations of every ask.
+fn run_with(handle: usize, request: &Value, problems: &Value) -> ((Value, Vec<Value>), Vec<u64>) {
+    let input = json!({ "request": request, "problems": problems });
     let opened: Value = serde_json::from_str(
         &sbmlsim_wasm::petab_select::select_open(handle, input.to_string().as_bytes()).unwrap(),
     )
     .unwrap();
     let id = opened["select"].as_u64().unwrap() as usize;
     let mut progress = Vec::new();
+    let mut problems = Vec::new();
     for _ in 0..100_000 {
         let ask: Value =
             serde_json::from_str(&sbmlsim_wasm::petab_select::select_ask(id).unwrap()).unwrap();
@@ -126,9 +153,16 @@ fn run(handle: usize, request: &Value) -> (Value, Vec<Value>) {
             sbmlsim_wasm::petab_select::select_close(id);
             assert!(sbmlsim_wasm::petab_select::select_ask(id).is_err());
             assert_eq!(done["fit"], opened["fit"]);
-            return (done.clone(), progress);
+            return ((done.clone(), progress), problems);
         }
         progress.push(ask["progress"].clone());
+        problems.extend(
+            ask["simulate"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|simulation| simulation["problem"].as_u64().unwrap()),
+        );
         let (results, bytes) = simulate(ask["simulate"].as_array().unwrap());
         sbmlsim_wasm::petab_select::select_tell(id, results.to_string().as_bytes(), &bytes)
             .unwrap();
@@ -189,5 +223,80 @@ fn a_page_refuses_a_request_of_another_contract_and_unknown_settings() {
     let refused = open(json!({ "request": { "space": "model_subspace_id\tk7\nM\t0\n" } }));
     assert!(refused.contains("k7"), "{refused}");
     assert!(sbmlsim_wasm::petab_select::select_tell(99, b"{\"results\": []}", &[]).is_err());
+    sbmlsim_wasm::petab::close(handle);
+}
+
+/// FAMoS from a start model of petab-select, over two problems of the same data: the noise
+/// 0.02 and the noise 0.2 of a subspace of the other problem, whose fits explain the data
+/// worse.
+#[test]
+fn a_page_runs_famos_over_two_problems() {
+    let handle = open();
+    let other = open_with(
+        "observableId\tobservableFormula\tnoiseFormula\nobs_a\tA\t0.2\nobs_b\tB\t0.2\n",
+        "parameterId\tlowerBound\tupperBound\tnominalValue\testimate\nk1\t0.01\t10\t0.8\ttrue\nk2\t0\t10\t0.6\ttrue\n",
+    );
+    let request = json!({
+        "space": "model_subspace_id\tmodel_subspace_petab_yaml\tk1\tk2\nM\tproblem.yaml\testimate\t0;estimate\nN\tother.yaml\t0.5;estimate\t0;estimate\n",
+        "method": "famos",
+        "start": {"model_id": "M-01", "model_subspace_id": "M", "parameters": {"k1": "estimate", "k2": "estimate"}},
+        "famos": {"swap_parameter_sets": [["k1", "k2"]], "consecutive_laterals": true},
+        "fit": { "starts": 2, "seed": 1 },
+    });
+    let problems = json!([{ "name": "other.yaml", "handle": other }]);
+    let ((done, progress), asked) = run_with(handle, &request, &problems);
+    assert_eq!(done["method"], "famos");
+    assert_eq!(done["selected"], "M-00");
+    let candidates = done["candidates"].as_array().unwrap();
+    assert_eq!(candidates[0]["id"], "M-01");
+    assert!(candidates[0]["problem"].is_null());
+    // the step from the start backward fits the models of one parameter less of both problems
+    assert_eq!(done["steps"][1]["method"], "backward");
+    let of_other: Vec<&Value> = candidates
+        .iter()
+        .filter(|candidate| candidate["problem"] == "other.yaml")
+        .collect();
+    assert!(!of_other.is_empty());
+    assert!(asked.contains(&0) && asked.contains(&1));
+    assert_eq!(progress[0]["method"], "forward");
+    sbmlsim_wasm::petab::close(other);
+    sbmlsim_wasm::petab::close(handle);
+}
+
+/// The noise a sigma of a hierarchical fit (`parameterType`), solved in closed form.
+#[test]
+fn a_page_fits_the_candidates_hierarchically() {
+    let handle = open_with(
+        "observableId\tobservableFormula\tnoiseFormula\nobs_a\tA\tsigma\nobs_b\tB\tsigma\n",
+        "parameterId\tlowerBound\tupperBound\tnominalValue\testimate\tparameterType\nk1\t0.01\t10\t0.8\ttrue\t\nk2\t0\t10\t0.6\ttrue\t\nsigma\t0.001\t1\t0.1\ttrue\tsigma\n",
+    );
+    let request = json!({
+        "space": "model_subspace_id\tk1\tk2\nM\testimate\t0;estimate\n",
+        "method": "brute_force",
+        "hierarchical": true,
+        "fit": { "starts": 2 },
+    });
+    let (done, _) = run(handle, &request);
+    assert_eq!(done["hierarchical"], true);
+    let best = done["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|candidate| candidate["id"] == done["selected"])
+        .unwrap();
+    assert_eq!(best["inner_parameters"], json!(["sigma"]));
+    assert_eq!(
+        best["n_estimated"],
+        best["estimated"].as_array().unwrap().len()
+    );
+    // the closed form of the noise of a small sine of amplitude 0.01
+    let sigma = best["x"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .as_f64()
+        .unwrap();
+    assert!(sigma > 0.001 && sigma < 0.02, "{sigma}");
     sbmlsim_wasm::petab::close(handle);
 }

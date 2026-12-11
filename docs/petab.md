@@ -306,7 +306,7 @@ answer["values"].shape  # (walkers, 2001, parameters)
 
 ## Selecting a model
 
-`problem.select(space)` (python), `problem.select({ space })` (JavaScript) and `Executor::select` (Rust) select a model among candidates which estimate different parameters, as petab-select does: every candidate is the problem with some parameters estimated and the others fixed at a value, fitted by a multistart, and the candidates are compared by the AIC, AICc or BIC of their best fits, searched forward, backward or exhaustively over a model space of petab-select (`model_space.tsv`). The command line selects with `sbmlsim-core petab problem.yaml --select request.json`. See [Model selection](selection.md).
+`problem.select(space)` (python), `problem.select({ space })` (JavaScript) and `Executor::select` (Rust) select a model among candidates which estimate different parameters, as petab-select does: every candidate is the problem with some parameters estimated and the others fixed at a value, fitted by a multistart (or hierarchically), and the candidates are compared by the AIC, AICc or BIC of their best fits, searched forward, backward, laterally, exhaustively or by FAMoS over a model space of petab-select (`model_space.tsv`), whose subspaces may name problems of their own. The command line selects with `sbmlsim-core petab problem.yaml --select request.json`, the problems of the subspaces read relative to `problem.yaml`. See [Model selection](selection.md).
 
 ```python
 answer = problem.select("model_space.tsv", method="forward", criterion="AIC", starts=10)

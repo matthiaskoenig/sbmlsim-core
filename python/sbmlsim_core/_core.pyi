@@ -988,9 +988,11 @@ class PetabProblem:
         self,
         space: str | PathLike[str] | Sequence[Mapping[str, Any]],
         *,
-        method: Literal["forward", "backward", "brute_force"] = "forward",
+        method: Literal[
+            "forward", "backward", "lateral", "brute_force", "famos"
+        ] = "forward",
         criterion: Literal["AIC", "AICc", "BIC"] = "AIC",
-        start: str | None = None,
+        start: str | PathLike[str] | Mapping[str, Any] | None = None,
         threshold: float = 0.0,
         starts: int = 5,
         seed: int = 0,
@@ -998,17 +1000,26 @@ class PetabProblem:
         optimizer: Mapping[str, Any] | None = None,
         max_models: int | None = None,
         max_steps: int | None = None,
+        famos: Mapping[str, Any] | None = None,
+        hierarchical: bool = False,
+        problems: Mapping[str, PetabProblem] | None = None,
         threads: int | None = None,
     ) -> dict[str, Any]:
         """Selects a model among candidates which estimate different parameters (since 0.81.0).
 
         `space` is the path of a table `model_space.tsv` of petab-select, its text (a str
-        with a line break or a tab) or a list of subspaces; every candidate is fitted from
-        `starts` starts (drawn with `seed` and `sampling`, as the starts of `fit`) and compared
-        by the `criterion` of its best fit. The answer holds every candidate fitted (its
-        `parameters`, `estimated`, `x`, `objective`, `criteria` and `runs`), the `steps` of the
-        search, the `ranking` with the Akaike weights, the id of the model `selected` and why
-        the search `stop`ped.
+        with a line break or a tab) or a list of subspaces; a subspace whose problem
+        (`model_subspace_petab_yaml`) is a key of `problems` selects in that problem (since
+        0.83.0). Every candidate is fitted from `starts` starts (drawn with `seed` and
+        `sampling`, as the starts of `fit`), hierarchically with `hierarchical`, and compared
+        by the `criterion` of its best fit. A stepwise search starts at `start`: the id of a
+        model of the space, a model of petab-select (a mapping, or the path of its YAML file).
+        `famos` are the settings of FAMoS (`critical_parameter_sets`, `swap_parameter_sets`,
+        `method_scheme`, `n_reattempts`, `consecutive_laterals`). The answer holds every
+        candidate fitted (its `problem`, `parameters`, `estimated`, `inner_parameters`, `x`,
+        `objective`, `criteria` and `runs`), the `steps` of the search with their `method`, the
+        `ranking` with the Akaike weights, the id of the model `selected` and why the search
+        `stop`ped.
         """
 
 class BatchExecutor:

@@ -17,7 +17,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { createCompiler } from "../compile.mjs";
-import { SELECT_METHODS, openPetab } from "../petab.mjs";
+import { FAMOS_METHODS, SELECT_METHODS, openPetab } from "../petab.mjs";
 import { RESULT_KINDS, loadResults, saveResults } from "../results.mjs";
 import { createPool } from "../pool.mjs";
 import { ROOT, cli, compilerWasm, loaderRuntime, nodeWorker, tempDir } from "./helpers.mjs";
@@ -97,14 +97,21 @@ function apart(a, b, scale = Math.max(Math.abs(b), 1)) {
  */
 function assertSameSelection(page, native, label, record) {
   assert.equal(page.selected, native.selected, label);
-  assert.equal(page.stop, native.stop.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), label);
-  assert.deepEqual(page.steps, native.steps, label);
+  const camel = (name) => name.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
+  assert.equal(page.stop, camel(native.stop), label);
+  assert.deepEqual(
+    page.steps,
+    native.steps.map((step) => ({ ...step, method: step.method === null ? null : camel(step.method) })),
+    label,
+  );
   assert.equal(page.candidates.length, native.candidates.length, label);
   for (const [k, candidate] of page.candidates.entries()) {
     const expected = native.candidates[k];
     const at = `${label}: ${candidate.id}`;
     assert.equal(candidate.id, expected.id, at);
+    assert.equal(candidate.problem, expected.problem, at);
     assert.deepEqual(candidate.estimated, expected.estimated, at);
+    assert.deepEqual(candidate.innerParameters, expected.inner_parameters, at);
     const objective = Math.max(
       apart(candidate.objective, expected.objective, 1),
       ...["AIC", "AICc", "BIC"].map((name) => apart(candidate.criteria[name], expected.criteria[name], 2)),
@@ -223,12 +230,23 @@ test("a selection refuses what it does not know and stops at an aborted signal",
   });
   try {
     const tsv = space("model_space.tsv");
-    assert.deepEqual(SELECT_METHODS, ["forward", "backward", "bruteForce"]);
+    assert.deepEqual(SELECT_METHODS, ["forward", "backward", "lateral", "bruteForce", "famos"]);
+    assert.deepEqual(FAMOS_METHODS, ["forward", "backward", "lateral", "mostDistant"]);
     await assert.rejects(problem.select({}), /space is the model space/);
-    await assert.rejects(problem.select({ space: tsv, method: "famos" }), /method is one of/);
+    await assert.rejects(problem.select({ space: tsv, method: "bidirectional" }), /method is one of/);
+    await assert.rejects(problem.select({ space: tsv, method: "famos" }), /swap_parameter_sets/);
+    await assert.rejects(problem.select({ space: tsv, method: "famos", famos: { swapSets: [] } }), /famos has no option swapSets/);
+    await assert.rejects(
+      problem.select({ space: tsv, method: "famos", famos: { methodScheme: [{ previousMethods: null, nextMethod: "bruteForce" }] } }),
+      /a method of famos.methodScheme is one of/,
+    );
+    await assert.rejects(problem.select({ space: tsv, hierarchical: "yes" }), /hierarchical is a boolean/);
+    await assert.rejects(problem.select({ space: tsv, hierarchical: true }), /marks no estimated parameter/);
+    await assert.rejects(problem.select({ space: tsv, problems: { "other.yaml": {} } }), /problems.other.yaml is no problem/);
+    await assert.rejects(problem.select({ space: tsv, start: 3 }), /start is the id of a model/);
     await assert.rejects(problem.select({ space: tsv, criterion: "DIC" }), /criterion is one of/);
     await assert.rejects(problem.select({ space: tsv, walkers: 4 }), /unknown options walkers/);
-    await assert.rejects(problem.select({ space: tsv, maxModels: 4 }), /max_models/);
+    await assert.rejects(problem.select({ space: tsv, method: "bruteForce", maxModels: 4 }), /max_models/);
     await assert.rejects(problem.select({ space: tsv, sampling: "sobol" }), /sampling is one of/);
     await assert.rejects(problem.select({ space: "model_subspace_id\tk9\nM\t0;estimate\n" }), /k9/);
     await assert.rejects(problem.select({ space: tsv, signal: AbortSignal.abort() }));
@@ -280,5 +298,95 @@ test("a selection reads back from a store of results, the one of the command lin
     assert.deepEqual(loadResults(rewritten, { problem }).entries[0].value, stored);
   } finally {
     problem.close();
+  }
+});
+
+test("a page runs FAMoS, hierarchical fits and two problems as the command line does", async (t) => {
+  const runtime = await loaderRuntime();
+  const pool = await createPool({ ...runtime.modules, workers: 3, createWorker: nodeWorker });
+  const files = filesOf(SELECT);
+  const here = await openPetab({ compiler: await compiler(), runtime, files, yaml: "problem.yaml" });
+  const there = await openPetab({ compiler: await compiler(), pool, files, yaml: "problem.yaml" });
+  const unit = await openPetab({ compiler: await compiler(), runtime, files, yaml: "problem_unit_noise.yaml" });
+  const unitOnPool = await openPetab({ compiler: await compiler(), pool, files, yaml: "problem_unit_noise.yaml" });
+  const hierarchical = await openPetab({ compiler: await compiler(), runtime, files, yaml: "problem_hierarchical.yaml" });
+  const record = {};
+  try {
+    // FAMoS from the model of every parameter of the subspace: backward, then forward and lateral
+    const swap = [["k1", "k2", "k3"]];
+    const famos = cliSelect("problem.yaml", {
+      space: space("model_space_subspace.tsv"),
+      method: "famos",
+      start: "M1-221",
+      famos: { swap_parameter_sets: swap, consecutive_laterals: true },
+      fit: { starts: 2, seed: 5 },
+    });
+    const options = {
+      space: space("model_space_subspace.tsv"),
+      method: "famos",
+      start: "M1-221",
+      famos: { swapParameterSets: swap, consecutiveLaterals: true },
+      starts: 2,
+      seed: 5,
+    };
+    const progress = [];
+    const loader = await here.select({ ...options, onProgress: (step) => progress.push(step) });
+    assertSameSelection(loader, famos, "famos on the loader", record);
+    assert.deepEqual(
+      loader.steps.slice(0, 3).map(({ method }) => method),
+      ["forward", "backward", "backward"],
+    );
+    assert.ok(progress.some(({ method }) => method === "backward"));
+    const workers = await there.select(options);
+    assert.deepEqual(workers.candidates, loader.candidates, "famos on a pool");
+
+    // a start model of petab-select, of the criterion `NLLH: inf`
+    const start = { model_subspace_id: "M1_0", parameters: { k1: 0, k2: 0, k3: 0 }, criteria: { NLLH: "inf" } };
+    const started = await here.select({ space: space("model_space.tsv"), start, starts: 2 });
+    assert.equal(started.steps[0].predecessor, "M1_0-000");
+    assert.deepEqual(started.steps[0].candidates, ["M1_1-000", "M1_2-000", "M1_3-000"]);
+    assert.equal(started.selected, "M1_3-000");
+
+    // the subspaces of the noise 1 select in the problem of it
+    const text = space("model_space.tsv") + space("model_space_unit_noise.tsv").replaceAll("M1_", "U1_").split("\n").slice(1).join("\n");
+    const two = cliSelect("problem.yaml", { space: text, method: "brute_force", criterion: "BIC", fit: { starts: 2, seed: 1 } });
+    const twoOptions = { space: text, method: "bruteForce", criterion: "BIC", starts: 2, seed: 1 };
+    const both = await here.select({ ...twoOptions, problems: { "problem_unit_noise.yaml": unit } });
+    assertSameSelection(both, two, "two problems on the loader", record);
+    assert.equal(both.candidates.find(({ id }) => id === "U1_0-000").problem, "problem_unit_noise.yaml");
+    assert.equal(both.candidates.find(({ id }) => id === "M1_0-000").problem, null);
+    const bothOnPool = await there.select({ ...twoOptions, problems: { "problem_unit_noise.yaml": unitOnPool } });
+    assert.deepEqual(bothOnPool.candidates, both.candidates, "two problems on a pool");
+
+    // hierarchical fits: the noise sigma_x2 solved in closed form; the subspaces name the
+    // problem, which the command line reads relative to it
+    const ofHierarchical = space("model_space.tsv").replaceAll("problem.yaml", "problem_hierarchical.yaml");
+    const inner = cliSelect("problem_hierarchical.yaml", {
+      space: ofHierarchical,
+      hierarchical: true,
+      fit: { starts: 2, seed: 3 },
+    });
+    const solved = await hierarchical.select({ space: ofHierarchical, hierarchical: true, starts: 2, seed: 3 });
+    assertSameSelection(solved, inner, "hierarchical on the loader", record);
+    assert.equal(solved.hierarchical, true);
+    assert.equal(solved.selected, "M1_3-000");
+    assert.deepEqual(solved.candidates.find(({ id }) => id === "M1_3-000").innerParameters, ["sigma_x2"]);
+
+    // the new fields read back from a store
+    for (const [problem, answer] of [
+      [here, loader],
+      [hierarchical, solved],
+      [here, both],
+    ]) {
+      const stored = saveResults({ problem, entries: [{ kind: "select", value: answer }] });
+      assert.deepEqual(loadResults(stored, { problem }).entries[0].value, answer);
+    }
+    t.diagnostic(
+      `${record.exact} of ${record.candidates} candidates the same to the bit; the largest difference ` +
+        `of an objective or half a criterion ${record.objective}, relative of an optimum ${record.x}`,
+    );
+  } finally {
+    for (const problem of [here, there, unit, unitOnPool, hierarchical]) problem.close();
+    pool.close();
   }
 });

@@ -2,10 +2,11 @@
 //! `sbmlsim_petab::select::SelectAsking`, whose fits of the candidates of a step ask for their
 //! simulations together and the engine of the page runs them.
 //!
-//! [`select_open`] starts a selection of an open problem from a request of `select/1`,
-//! [`select_ask`] answers the requests of the simulations of every fit of the step in progress,
-//! each with the index of its model, and the progress of the search, or the answer once the
-//! search ended, [`select_tell`] takes their results, as `petab_fit_tell` takes them, and
+//! [`select_open`] starts a selection of an open problem from a request of `select/1` (and of
+//! other open problems the subspaces of its space name), [`select_ask`] answers the requests of
+//! the simulations of every fit of the step in progress, each with the index of its problem
+//! and of its model in it, and the progress of the search, or the answer once the search
+//! ended, [`select_tell`] takes their results, as `petab_fit_tell` takes them, and
 //! [`select_close`] drops it. A page which simulates as the batch does selects the model of
 //! `Executor::select` with the same fits to the bit.
 //!
@@ -61,24 +62,46 @@ fn answer_json(answer: &SelectAnswer) -> Value {
     value
 }
 
-/// What [`select_open`] reads: the request of `select/1`.
+/// An open problem the subspaces of a space name, by that name.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamedProblem {
+    name: String,
+    handle: usize,
+}
+
+/// What [`select_open`] reads: the request of `select/1` and the other problems.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OpenSelect {
     request: SelectRequest,
+    #[serde(default)]
+    problems: Vec<NamedProblem>,
 }
 
-/// Starts a selection of an open problem from the JSON `{"request": {...}}`, a request of
-/// `select/1`, and gives `{"select": handle, "fit": {...}}`, the handle the other calls take and
-/// the fit of the candidates with the tolerances of the problem.
+/// Starts a selection of an open problem from the JSON `{"request": {...}, "problems":
+/// [{"name": "other.yaml", "handle": h}, ...]}`, a request of `select/1` and the open problems
+/// the subspaces of its space name (`model_subspace_petab_yaml`), the problem `k` of the asks
+/// the `k`-th of them (0 the problem of `handle`), and gives `{"select": handle, "fit":
+/// {...}}`, the handle the other calls take and the fit of the candidates with the tolerances
+/// of the problem.
 ///
 /// # Errors
 ///
 /// A handle of no open problem, an input which is no such JSON, and what the selection refuses.
 pub fn select_open(handle: usize, input: &[u8]) -> Result<String, String> {
     let input: OpenSelect = serde_json::from_slice(input).map_err(|err| err.to_string())?;
+    let others = input
+        .problems
+        .iter()
+        .map(|problem| {
+            with_plan(problem.handle, |plan| {
+                Ok((problem.name.clone(), plan.clone()))
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let asking = with_plan(handle, |plan| {
-        SelectAsking::new(plan, &input.request).map_err(|err| err.to_string())
+        SelectAsking::with_problems(plan, &others, &input.request).map_err(|err| err.to_string())
     })?;
     let fit = asking.selection().request().fit.clone();
     let id = SELECTIONS.with(|selections| {
@@ -103,11 +126,13 @@ fn with_selection<T>(
     })
 }
 
-/// What a selection needs next, as JSON: `{"simulate": [{"model": k, "request": {...}}, ...],
-/// "progress": {"step": n, "candidates": [...], "fitted": m}}`, the requests of the simulations
-/// of the fits of the step in progress, which [`select_tell`] answers in their order, with the
-/// number of the step, the ids of its candidates and the number of the candidates fitted
-/// before it, or `{"done": {...}}`, the answer, whose `seconds` are the page's to set.
+/// What a selection needs next, as JSON: `{"simulate": [{"problem": p, "model": k, "request":
+/// {...}}, ...], "progress": {"step": n, "method": "forward", "candidates": [...], "fitted":
+/// m}}`, the requests of the simulations of the fits of the step in progress, each of the model
+/// `k` of the problem `p` (0 the problem of the selection, see [`select_open`]), which
+/// [`select_tell`] answers in their order, with the number and the method of the step, the
+/// ids of its candidates and the number of the candidates fitted before it, or `{"done":
+/// {...}}`, the answer, whose `seconds` are the page's to set.
 ///
 /// # Errors
 ///
@@ -116,11 +141,17 @@ pub fn select_ask(id: usize) -> Result<String, String> {
     with_selection(id, |asking| {
         Ok(match asking.ask().map_err(|err| err.to_string())? {
             SelectAsk::Simulate(simulations) => {
-                let requests: Vec<PlannedRequest> = simulations
+                let requests: Vec<Value> = simulations
                     .into_iter()
-                    .map(|simulation| PlannedRequest {
-                        model: simulation.model,
-                        request: simulation.request,
+                    .map(|simulation| {
+                        let (problem, model) = asking.model_of(simulation.model);
+                        let mut value = serde_json::to_value(PlannedRequest {
+                            model,
+                            request: simulation.request,
+                        })
+                        .unwrap_or(Value::Null);
+                        value["problem"] = json!(problem);
+                        value
                     })
                     .collect();
                 let selection = asking.selection();
@@ -129,6 +160,7 @@ pub fn select_ask(id: usize) -> Result<String, String> {
                     "simulate": requests,
                     "progress": {
                         "step": step.map_or(0, |step| step.step),
+                        "method": step.and_then(|step| step.method),
                         "candidates": step.map(|step| step.candidates.clone()).unwrap_or_default(),
                         "fitted": selection.candidates().len(),
                     },
