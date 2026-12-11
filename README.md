@@ -85,18 +85,18 @@ The main third-party code sbmlsim-core runs on, with the versions of `Cargo.lock
 | [SUNDIALS](https://github.com/LLNL/sundials) (CVODES, IDA) | the integrators of `engine.wasm` and the native engine; submodule `third_party/sundials`, built from source | 7.9.0 | BSD-3-Clause |
 | [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (KLU, BTF, AMD, COLAMD) | the sparse direct linear solver of the integrators; submodule `third_party/SuiteSparse`, built from source | 7.14.1 (KLU 2.3.6) | KLU, BTF: LGPL-2.1-or-later; AMD, COLAMD: BSD-3-Clause |
 | [basin](https://github.com/jolars/basin) | the optimizers of a fit besides the trust region and the differential evolution (`sbmlsim-fit`), natively and in `compiler.wasm` | 4.1.0 | MIT OR Apache-2.0 |
-| [Wasmtime](https://github.com/bytecodealliance/wasmtime) | runs `engine.wasm` and the models in the native hosts (Rust, the command line, python) | 50.0.1 | Apache-2.0 WITH LLVM-exception |
+| [Wasmtime](https://github.com/bytecodealliance/wasmtime) | runs `engine.wasm` and the models in the native hosts (Rust, the command line, python) | 50.0.4 | Apache-2.0 WITH LLVM-exception |
 | [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) | the C toolchain and wasi-libc which build `engine.wasm` and `mathlib.wasm` (build time only); the Rust targets `wasm32-wasip1` and `wasm32-unknown-unknown` build the other modules, without wasm-bindgen | 34.0 | Apache-2.0 WITH LLVM-exception |
 | [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) | the portable math of `mathlib.wasm`, the statistics, the sensitivity analysis and the fit, the same bits on every target | 0.2.16 | MIT |
 | [rayon](https://github.com/rayon-rs/rayon) | the threads of a batch of simulations, of the starts of a fit and of the analyses | 1.12.0 | MIT OR Apache-2.0 |
-| [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json) | the JSON contracts (`model/2`, `simulation/1`, `fit/1`, ...) on every host | 1.0.229, 1.0.154 | MIT OR Apache-2.0 |
+| [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json) | the JSON contracts (`model/2`, `simulation/1`, `fit/1`, ...) on every host | 1.0.230, 1.0.157 | MIT OR Apache-2.0 |
 | [PyO3](https://github.com/PyO3/pyo3), [rust-numpy](https://github.com/PyO3/rust-numpy), [pythonize](https://github.com/davidhewitt/pythonize) | the python extension `sbmlsim_core._core` and its arrays | 0.30.1, 0.30.0, 0.30.0 | MIT OR Apache-2.0, BSD-2-Clause, MIT |
 | [maturin](https://github.com/PyO3/maturin) | builds the python wheel (build time only) | >=1.16, <2 | MIT OR Apache-2.0 |
 | [NumPy](https://numpy.org) | the arrays of the results in python, the one runtime dependency of the wheel | >=1.16.0 | BSD-3-Clause |
-| [charton](https://github.com/wangjiawen2013/charton), [resvg](https://github.com/linebender/resvg) | the figures: `plot.wasm` renders SVG with charton, the python package also PNG with resvg | 0.9.1, 0.50.0 | Apache-2.0, Apache-2.0 OR MIT |
-| [MiniJinja](https://github.com/mitsuhiko/minijinja), [roxmltree](https://github.com/RazrFalcon/roxmltree) | the templates of the ODE exports and the XML of SBML | 3.1.0, 0.20.0 and 0.21.2 | Apache-2.0, MIT OR Apache-2.0 |
+| [charton](https://github.com/wangjiawen2013/charton), [resvg](https://github.com/linebender/resvg) | the figures: `plot.wasm` renders SVG with charton, the python package also PNG with resvg | 0.9.2, 0.50.0 | Apache-2.0, Apache-2.0 OR MIT |
+| [MiniJinja](https://github.com/mitsuhiko/minijinja), [roxmltree](https://github.com/RazrFalcon/roxmltree) | the templates of the ODE exports and the XML of SBML | 3.1.0, 0.21.3 | Apache-2.0, MIT OR Apache-2.0 |
 | [pkpdutils-core](https://github.com/matthiaskoenig/pkpdutils-core) | the non-compartmental (PK) analysis of the scans and the fit | 0.7.1 | MIT |
-| [mimalloc](https://github.com/microsoft/mimalloc), [zstd](https://github.com/gyscos/zstd-rs) | the allocator of the python extension (not on macOS), the compression of the compilation cache of the native hosts | 2.3.2 (crate 0.1.52), 1.5.7 (crate 0.13.5) | MIT, BSD-3-Clause |
+| [mimalloc](https://github.com/microsoft/mimalloc), [zstd](https://github.com/gyscos/zstd-rs) | the allocator of the python extension (not on macOS), the compression of the compilation cache of the native hosts | 2.3.2 (crate 0.1.52), 1.6.0 (crate 0.13.6) | MIT, BSD-3-Clause |
 
 The JavaScript package has no runtime dependencies of npm: it is the modules of `runtime/` and plain ES modules. Its development uses esbuild 0.28.2 (MIT), the inline build, and linkedom 0.18.15 (ISC), the DOM of the tests.
 
