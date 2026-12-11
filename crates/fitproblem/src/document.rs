@@ -14,8 +14,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The contract of the document, `fitproblem/1.<minor>`; a reader reads every minor version up
 /// to its own ([`readable_contract`]). The minor version 1 (sbmlsim-core 0.80.0) estimates the
-/// noise parameters of `estimate: true`.
-pub const FITPROBLEM_CONTRACT: &str = "fitproblem/1.1";
+/// noise parameters of `estimate: true`, the minor version 2 (sbmlsim-core 0.82.0) gives the
+/// start of the curve of a mapping (`start` of [`Data`]).
+pub const FITPROBLEM_CONTRACT: &str = "fitproblem/1.2";
 
 /// Whether a document of a contract is read: `fitproblem/1` (the minor version 0) and every
 /// `fitproblem/1.<minor>` up to the one of [`FITPROBLEM_CONTRACT`], which a document read is a
@@ -23,20 +24,26 @@ pub const FITPROBLEM_CONTRACT: &str = "fitproblem/1.1";
 /// one meant by an estimated noise parameter of a likelihood, which was fixed at its value.
 #[must_use]
 pub fn readable_contract(contract: &str) -> bool {
-    let minor = |text: &str| -> Option<u32> {
-        let rest = text.strip_prefix("fitproblem/1")?;
-        if rest.is_empty() {
-            return Some(0);
-        }
-        let digits = rest.strip_prefix('.')?;
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        digits.parse().ok()
-    };
-    let own = minor(FITPROBLEM_CONTRACT).expect("the contract of the document");
-    minor(contract).is_some_and(|m| m <= own)
+    let own = contract_minor(FITPROBLEM_CONTRACT).expect("the contract of the document");
+    contract_minor(contract).is_some_and(|m| m <= own)
 }
+
+/// The minor version of a contract `fitproblem/1.<minor>`, 0 for `fitproblem/1`; `None` for
+/// another contract.
+fn contract_minor(contract: &str) -> Option<u32> {
+    let rest = contract.strip_prefix("fitproblem/1")?;
+    if rest.is_empty() {
+        return Some(0);
+    }
+    let digits = rest.strip_prefix('.')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// The minor version which adds the start of a curve (`start` of [`Data`]).
+const START_MINOR: u32 = 2;
 
 /// A document `fitproblem/1`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -393,6 +400,16 @@ pub struct Data {
     pub count: Option<Vec<f64>>,
     /// Whether the data has the error of a measurement.
     pub measured: Option<Vec<bool>>,
+    /// The start of the curve of a timecourse over the time, in the time of `x`: the time of
+    /// the dose or of the collection the curve starts at, whose measurements take the state
+    /// after a change at it. Read only with `data_at_change` [`DataAtChange::Before`], under
+    /// which the first points of a curve, the ones at its start, take the state after a change.
+    /// Absent (or `null`), the smallest time of `x`; written only before it, e.g. for urine
+    /// collected from the dose whose first row is the end of the first collection. A finite
+    /// JSON number. Since `fitproblem/1.2`; a document of an earlier minor version with it is
+    /// refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
 }
 
 /// The weights of a mapping: the weight of a measurement is `curve * points[i]`.
@@ -493,6 +510,14 @@ pub struct Mapping {
     pub metadata: Ordered<String>,
 }
 
+impl Mapping {
+    /// Whether the mapping reads the time as its x.
+    #[must_use]
+    pub fn reads_time(&self) -> bool {
+        self.x.as_ref().is_some_and(|x| x.id == crate::linear::TIME)
+    }
+}
+
 impl Serialize for FitProblem {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         FitProblem::serialize(self, serializer)
@@ -507,6 +532,18 @@ impl<'de> Deserialize<'de> for FitProblem {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<FitProblem, D::Error> {
         let mut document = FitProblem::deserialize(deserializer)?;
         if readable_contract(&document.contract) {
+            // only the latest contract is read with what it adds: an earlier one with a field
+            // of a later minor version is refused
+            let minor = contract_minor(&document.contract).unwrap_or_default();
+            if minor < START_MINOR
+                && let Some(mapping) = document.mappings.iter().find(|m| m.data.start.is_some())
+            {
+                return Err(serde::de::Error::custom(format!(
+                    "the document of the contract '{}' gives the mapping '{}' the start of its \
+                     curve, which is a field of 'fitproblem/1.{START_MINOR}'",
+                    document.contract, mapping.id
+                )));
+            }
             document
                 .join_noise_parameters()
                 .map_err(|err| serde::de::Error::custom(err.message))?;
@@ -719,6 +756,30 @@ impl FitProblem {
                     "the data of the mapping '{}' has not one entry per measurement",
                     mapping.id
                 )));
+            }
+            if let Some(start) = mapping.data.start {
+                if mapping.observation != Observation::Timecourse || !mapping.reads_time() {
+                    return Err(E::document(format!(
+                        "the mapping '{}' has the start {start} of its curve, but it is no \
+                         timecourse over the time",
+                        mapping.id
+                    )));
+                }
+                let smallest = mapping
+                    .data
+                    .x
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .filter(|t| t.is_finite())
+                    .fold(f64::INFINITY, f64::min);
+                if start > smallest {
+                    return Err(E::document(format!(
+                        "the mapping '{}' has the start {start} of its curve, which is after \
+                         the smallest time {smallest} of its data",
+                        mapping.id
+                    )));
+                }
             }
         }
         Ok(())

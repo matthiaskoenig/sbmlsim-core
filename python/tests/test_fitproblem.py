@@ -209,7 +209,40 @@ def test_a_document_of_another_contract_is_refused() -> None:
         fitproblem.build(document, _models(record))
     assert raised.value.kind == "document"
     assert raised.value.gaps == []
-    assert fitproblem.FITPROBLEM_CONTRACT == "fitproblem/1.1"
+    assert fitproblem.FITPROBLEM_CONTRACT == "fitproblem/1.2"
+
+
+def _from_the_reset(start: float | None) -> dict[str, Any]:
+    """The shifted urine of the fixtures from the reset at 24 h, with the start of its curve."""
+    record = _record("urine_shifted")
+    document = json.loads(json.dumps(record["problem"]["problem"]))
+    mapping = document["mappings"][0]
+    for values in (
+        mapping["data"]["x"],
+        mapping["data"]["y"],
+        mapping["weights"]["points"],
+    ):
+        del values[0]
+    if start is not None:
+        mapping["data"]["start"] = start
+    return document
+
+
+def test_the_start_of_a_curve_is_read_through_the_bindings() -> None:
+    """A curve from the dose compares the amount at the reset with the state before it (#931)."""
+    models = _models(_record("urine_shifted"))
+    from_reset = fitproblem.build(_from_the_reset(None), models)
+    assert from_reset["cost"]["request"]["curves"][0]["after_change"] == [
+        True,
+        False,
+        False,
+    ]
+    from_dose = fitproblem.build(_from_the_reset(0.0), models)
+    assert from_dose["cost"]["request"]["curves"][0].get("after_change") is None
+    with pytest.raises(
+        fitproblem.FitProblemError, match="which is after the smallest time"
+    ):
+        fitproblem.build(_from_the_reset(30.0), models)
 
 
 def test_a_model_the_document_names_is_given() -> None:

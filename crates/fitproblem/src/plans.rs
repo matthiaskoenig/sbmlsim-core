@@ -130,15 +130,21 @@ pub(crate) fn until(plan: &Plan, time: f64) -> Plan {
 
 /// The change whose state before it every measurement of a mapping takes, sbmlsim's
 /// `_first_after`: the first points of a curve, those within the resolution of the time of its
-/// smallest time, take the state after a change when the mapping has a later time too.
-fn first_after(x: &[f64], plan: &Plan, at_change: &[i64]) -> Vec<i64> {
+/// start, take the state after a change when the mapping has a later time too. The start is the
+/// one of the data (`start` of [`Data`](crate::document::Data), since `fitproblem/1.2`), else
+/// the smallest time of `x`; a curve with no measurement at its start, e.g. urine collected from
+/// the dose whose first row is the end of the first collection, has no first points.
+fn first_after(x: &[f64], start: Option<f64>, plan: &Plan, at_change: &[i64]) -> Vec<i64> {
     if x.is_empty() {
         return at_change.to_vec();
     }
     let times: Vec<f64> = x.iter().map(|t| t - plan.time_shift).collect();
-    let smallest = times.iter().copied().fold(f64::INFINITY, f64::min);
+    let start = start.map_or_else(
+        || times.iter().copied().fold(f64::INFINITY, f64::min),
+        |s| s - plan.time_shift,
+    );
     let tolerance = time_tolerance(plan.start, plan.end);
-    let first: Vec<bool> = times.iter().map(|&t| t <= smallest + tolerance).collect();
+    let first: Vec<bool> = times.iter().map(|&t| t <= start + tolerance).collect();
     if first.iter().all(|f| *f) {
         return at_change.to_vec();
     }
@@ -147,14 +153,6 @@ fn first_after(x: &[f64], plan: &Plan, at_change: &[i64]) -> Vec<i64> {
         .zip(at_change)
         .map(|(f, c)| if *f { -1 } else { *c })
         .collect()
-}
-
-/// Whether a mapping reads the time as its x.
-fn over_time(document: &FitProblem, k: usize) -> bool {
-    document.mappings[k]
-        .x
-        .as_ref()
-        .is_some_and(|x| x.id == TIME)
 }
 
 /// The plan of a group and of its mappings, see the module.
@@ -182,14 +180,14 @@ pub(crate) fn group_plan(
         Some(points) => points.plan(&plan, 0, model)?,
     };
     let changes = first.change_times();
-    let at_data_selections = group
-        .mappings
-        .iter()
-        .all(|&k| document.mappings[k].source != Source::Observable && over_time(document, k));
+    let at_data_selections = group.mappings.iter().all(|&k| {
+        document.mappings[k].source != Source::Observable && document.mappings[k].reads_time()
+    });
     let pointwise = if at_data_selections
         || points.as_ref().is_some_and(|p| p.flat.len() != 1)
         || !group.mappings.iter().all(|&k| {
-            over_time(document, k) && document.mappings[k].observation == Observation::Timecourse
+            document.mappings[k].reads_time()
+                && document.mappings[k].observation == Observation::Timecourse
         }) {
         None
     } else {
@@ -232,7 +230,7 @@ pub(crate) fn group_plan(
     if !at_data {
         for &k in &group.mappings {
             let mapping = &document.mappings[k];
-            if mapping.observation != Observation::Timecourse || !over_time(document, k) {
+            if mapping.observation != Observation::Timecourse || !mapping.reads_time() {
                 continue;
             }
             let times = mapping.data.x.clone().unwrap_or_default();
@@ -240,7 +238,8 @@ pub(crate) fn group_plan(
             if before {
                 let shifted: Vec<f64> = times.iter().map(|t| t - plan.time_shift).collect();
                 let at = at_change(&first, &shifted);
-                mappings[k].before_change = Some(first_after(&times, &plan, &at));
+                mappings[k].before_change =
+                    Some(first_after(&times, mapping.data.start, &plan, &at));
                 for (x, &c) in x_at_data.iter_mut().zip(&at) {
                     if c >= 0 {
                         *x = changes[c as usize] + plan.time_shift;
@@ -315,7 +314,8 @@ pub(crate) fn group_plan(
             let own = x_plan[position..position + x.len()].to_vec();
             if before {
                 let at = at_change(&first, &own);
-                mappings[k].before_change = Some(first_after(&x, &plan, &at));
+                mappings[k].before_change =
+                    Some(first_after(&x, document.mappings[k].data.start, &plan, &at));
             }
             mappings[k].x_plan = Some(own);
             position += x.len();

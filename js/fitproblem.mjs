@@ -37,7 +37,7 @@ import {
 } from "./calls.mjs";
 
 /** The contract of the document of a fit of sbmlsim. */
-export const FITPROBLEM_CONTRACT = "fitproblem/1.1";
+export const FITPROBLEM_CONTRACT = "fitproblem/1.2";
 
 /**
  * The statuses of a run of a fit which converged, scipy's `success` (`sbmlsim_core.FIT_CONVERGED`
