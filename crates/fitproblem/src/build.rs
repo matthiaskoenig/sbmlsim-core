@@ -17,7 +17,7 @@ use sbmlsim_sbml::Document;
 use sbmlsim_scan::ModelInfo;
 
 use crate::conditions::{Constants, derived_of, evaluated_plan, held_changes, hold, request_of};
-use crate::curves::{column_of, curve_of, dimension_curve, observable_column, reduced_curve};
+use crate::curves::{column_of, curve_of, dimension_curve, reduced_curve, simulated_column};
 use crate::document::{FitProblem, Kind};
 use crate::entities::{Entities, Symbols, add_formula, add_observable, add_scaled_formula};
 use crate::kept::{KeptGroup, kept_group};
@@ -789,7 +789,8 @@ fn entities_of(
         let mapping = &document.mappings[k];
         if is_log(document, k) {
             for part in &parts[k] {
-                let column = part.column.clone().unwrap_or_else(|| mapping.y.id.clone());
+                // the logarithm `column_of` reads, of the column of the simulated values
+                let column = simulated_column(resolved, k, part);
                 add_formula(
                     &log_observable(&column),
                     &format!("log({column})"),
@@ -820,9 +821,7 @@ fn entities_of(
                 let suffix = column.strip_prefix(&base).unwrap_or("").to_string();
                 let mut names: Vec<(String, String)> = Vec::new();
                 if let Some(observable) = &noise.observable {
-                    let read = part.column.clone().unwrap_or_else(|| {
-                        observable_column(resolved, mapping.group, &mapping.y.id)
-                    });
+                    let read = simulated_column(resolved, k, part);
                     let helper = noise_helper(&mapping.mapping, &suffix);
                     add_formula(&helper, &read, &symbols, &mut entities, &[])?;
                     names.push((observable.clone(), helper));

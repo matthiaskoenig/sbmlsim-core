@@ -27,13 +27,20 @@ pub(crate) fn observable_column(resolved: &Resolved<'_>, g: usize, column: &str)
     }
 }
 
-/// The column a part of a mapping reads, its logarithm for a log kind of a likelihood.
-pub(crate) fn column_of(resolved: &Resolved<'_>, k: usize, part: &Part) -> String {
+/// The column of the simulated values of a part of a mapping: the column of its observable
+/// model, or the column of the observable of its group a `Formula` of its experiment is (no
+/// symbol of the model), or else the symbol of the model its y names.
+pub(crate) fn simulated_column(resolved: &Resolved<'_>, k: usize, part: &Part) -> String {
     let mapping = &resolved.document.mappings[k];
-    let column = part
-        .column
+    part.column
         .clone()
-        .unwrap_or_else(|| observable_column(resolved, mapping.group, &mapping.y.id));
+        .unwrap_or_else(|| observable_column(resolved, mapping.group, &mapping.y.id))
+}
+
+/// The column a part of a mapping reads, the logarithm of its simulated values for a log kind
+/// of a likelihood.
+pub(crate) fn column_of(resolved: &Resolved<'_>, k: usize, part: &Part) -> String {
+    let column = simulated_column(resolved, k, part);
     if is_log(resolved.document, k) {
         log_observable(&column)
     } else {

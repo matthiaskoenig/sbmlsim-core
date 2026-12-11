@@ -194,6 +194,54 @@ for (const name of ["toy_decay", "observables_pointwise"]) {
   });
 }
 
+test("the log observable of a Formula observable is the logarithm of its simulated values", async () => {
+  // the log-normal noise of the mappings of `Formula` observables of their experiment, which
+  // are no symbols of the model (#410), against the normal noise of the same document
+  const fixture = record("observables_pointwise");
+  const given = models(fixture);
+  const options = { compiler: await compiler() };
+  const runtime = await loaderRuntime();
+  const columns = async (distribution) => {
+    const document = structuredClone(fixture.problem.problem);
+    document.settings.objective = "likelihood";
+    for (const mapping of document.mappings) {
+      mapping.noise.formula = "0.1";
+      mapping.noise.distribution = distribution;
+    }
+    const built = build(document, given, options);
+    const fitModel = compileFitModel(document, given, options);
+    const instance = await runtime.instantiate(fitModel.wasm, fitModel.description);
+    const conditions = new Map(built.cost.request.conditions.map((c) => [c.id, c.request]));
+    return built.cost.request.curves.map((curve) => {
+      const { columns: names, nRows, values } = instance.simulate(conditions.get(curve.condition));
+      const width = names.length;
+      const time = names.indexOf("time");
+      const column = names.indexOf(curve.column);
+      assert.notEqual(column, -1, `${curve.id}: ${curve.column}`);
+      const simulated = curve.times.map((t) => {
+        const at = [...Array(nRows).keys()].find((r) => values[r * width + time] === t);
+        return values[at * width + column];
+      });
+      return { curve, simulated };
+    });
+  };
+  const normal = await columns("normal");
+  const log = await columns("log-normal");
+  assert.equal(log.length, 3);
+  log.forEach(({ curve, simulated }, c) => {
+    assert.equal(curve.id, normal[c].curve.id);
+    curve.times.forEach((_, k) => {
+      const want = Math.log(normal[c].simulated[k]);
+      assert.ok(
+        Math.abs(simulated[k] - want) <= 1e-9 * Math.abs(want),
+        `${curve.id}[${k}]: ${simulated[k]} != ${want}`,
+      );
+      const data = Math.log(normal[c].curve.values[k]);
+      assert.ok(Math.abs(curve.values[k] - data) <= 1e-15 * Math.abs(data), `${curve.id}[${k}]`);
+    });
+  });
+});
+
 test("the plans are the ones of sbmlsim", async () => {
   const fixture = record("urine_shifted");
   const got = plans(fixture.problem.problem, models(fixture), { compiler: await compiler() });
