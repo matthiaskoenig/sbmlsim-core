@@ -174,7 +174,9 @@ struct PetabArgs {
     #[arg(long, value_name = "REQUEST", conflicts_with = "sample")]
     ensemble: Option<PathBuf>,
     /// Selects a model among candidates which estimate different parameters with a request of
-    /// the contract `select/1`, a JSON file, and writes the answer as JSON.
+    /// the contract `select/1`, a JSON file, and writes the answer as JSON; the problems the
+    /// subspaces of its space name (`model_subspace_petab_yaml`) are read relative to the
+    /// problem.
     #[arg(long, value_name = "REQUEST", conflicts_with_all = ["sample", "ensemble"])]
     select: Option<PathBuf>,
     /// The JSON file to write the answer of a sampling, an ensemble or a selection into
@@ -685,14 +687,19 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
         let threads = args.threads.unwrap_or_else(|| {
             std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
         });
+        let others = select_problems(&args.problem, &request, &options)?;
+        let problems: Vec<(String, &sbmlsim_petab::Executor)> = others
+            .iter()
+            .map(|(name, other)| (name.clone(), other))
+            .collect();
         #[cfg(feature = "browser")]
         let answer = if args.browser {
-            select_on_engine_wasm(executor.plan(), &request)?
+            select_on_engine_wasm(executor.plan(), &others, &request)?
         } else {
-            executor.select(&request, threads)?
+            executor.select_with(&request, &problems, threads)?
         };
         #[cfg(not(feature = "browser"))]
-        let answer = executor.select(&request, threads)?;
+        let answer = executor.select_with(&request, &problems, threads)?;
         let fits: usize = answer.candidates.iter().map(|c| c.runs.len().max(1)).sum();
         eprintln!(
             "{} candidates in {} steps ({fits} fits) in {:.3} s, selected {} ({:?})",
@@ -710,6 +717,44 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
     Ok(())
+}
+
+/// The problems of the subspaces of a selection (`model_subspace_petab_yaml`) and of its
+/// start model, by their names: a name is a path relative to the directory of the problem of
+/// the selection, which is its problem when it is that file, and every other problem is read
+/// and compiled once with the options of the command line.
+fn select_problems(
+    problem: &Path,
+    request: &sbmlsim_petab::select::SelectRequest,
+    options: &sbmlsim_petab::Options,
+) -> anyhow::Result<Vec<(String, sbmlsim_petab::Executor)>> {
+    let mut names = request.space.problems();
+    if let Some(sbmlsim_petab::select::Start::Model(model)) = &request.start
+        && let Some(name) = &model.petab_yaml
+        && !names.contains(name)
+    {
+        names.push(name.clone());
+    }
+    let directory = problem.parent().unwrap_or_else(|| Path::new("."));
+    let own =
+        fs::canonicalize(problem).with_context(|| format!("cannot read {}", problem.display()))?;
+    let mut problems = Vec::new();
+    for name in names {
+        let path = directory.join(&name);
+        let canonical = fs::canonicalize(&path).with_context(|| {
+            format!(
+                "the model space names the problem {name}, and there is no {}",
+                path.display()
+            )
+        })?;
+        if canonical == own {
+            continue;
+        }
+        let read = sbmlsim_petab::PetabProblem::from_path(&path)?;
+        let plan = sbmlsim_petab::Plan::new(&read, options)?;
+        problems.push((name, sbmlsim_petab::Executor::new(plan)?));
+    }
+    Ok(problems)
 }
 
 /// Writes the JSON of an answer into a file, or to stdout without one.
@@ -819,18 +864,25 @@ fn sample_on_engine_wasm(
 #[cfg(feature = "browser")]
 fn select_on_engine_wasm(
     plan: &sbmlsim_petab::Plan,
+    others: &[(String, sbmlsim_petab::Executor)],
     request: &sbmlsim_petab::select::SelectRequest,
 ) -> anyhow::Result<sbmlsim_petab::select::SelectAnswer> {
     use sbmlsim_petab::select::{SelectAsk, SelectAsking};
     let began = std::time::Instant::now();
     let runtime = sbmlsim_host::Runtime::embedded()?;
-    let mut instances = (0..plan.models.len())
-        .map(|k| {
-            let compiled = plan.compile(k)?;
-            runtime.instantiate(&compiled.wasm, &compiled.description)
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    let mut asking = SelectAsking::new(plan, request)?;
+    let plans: Vec<(String, sbmlsim_petab::Plan)> = others
+        .iter()
+        .map(|(name, other)| (name.clone(), other.plan().clone()))
+        .collect();
+    // the models of every problem, numbered as the selection numbers them
+    let mut instances = Vec::new();
+    for planned in std::iter::once(plan).chain(plans.iter().map(|(_, plan)| plan)) {
+        for k in 0..planned.models.len() {
+            let compiled = planned.compile(k)?;
+            instances.push(runtime.instantiate(&compiled.wasm, &compiled.description)?);
+        }
+    }
+    let mut asking = SelectAsking::with_problems(plan, &plans, request)?;
     loop {
         match asking.ask()? {
             SelectAsk::Simulate(simulations) => {

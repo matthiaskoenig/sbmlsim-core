@@ -819,7 +819,7 @@ The options are `levels`, `quantiles`, `weights` (one per member), `noise`, `poi
 ```js
 const answer = await problem.select({
   space: modelSpaceTsv,               // the text of model_space.tsv, or [{ id, parameters: { k3: [0, "estimate"] } }]
-  method: "forward",                  // SELECT_METHODS: forward, backward, bruteForce
+  method: "forward",                  // SELECT_METHODS: forward, backward, lateral, bruteForce, famos
   criterion: "AIC",                   // SELECT_CRITERIA: AIC, AICc, BIC
   starts: 10, seed: 1,                // the fit of every candidate
   maxIterations: 200,                 // and the settings of its optimizer, as the ones of fit
@@ -834,13 +834,16 @@ answer.ranking;                       // the candidates by the criterion: id, cr
 | --- | --- |
 | `space` | the model space: the text of a table `model_space.tsv` of petab-select, or subspaces `{ id, parameters }`, each parameter with its values, numbers or `"estimate"` |
 | `method`, `criterion` | the search (`"forward"`) and the criterion (`"AIC"`) |
-| `start`, `threshold`, `maxSteps`, `maxModels` | the id of the model a stepwise search starts at, how much a step must lower the criterion (0), the most steps, the most models of the space (1024) |
+| `start`, `threshold`, `maxSteps`, `maxModels` | the model a stepwise search starts at, the id of a model of the space or a model of petab-select as an object (`{ model_subspace_id, parameters, criteria }`, its YAML), how much a step must lower the criterion (0), the most steps, the most models of a step (1024) |
+| `famos` | the settings of FAMoS: `swapParameterSets`, `criticalParameterSets`, `methodScheme` (`[{ previousMethods, nextMethod }]` of `FAMOS_METHODS`), `nReattempts`, `consecutiveLaterals` |
+| `hierarchical` | fits every candidate hierarchically (`false`): the offsets, scalings and sigmas the problem marks solved in closed form, as [`fit`](#the-fit-of-a-problem) with `hierarchical` |
+| `problems` | the problems the subspaces name (`model_subspace_petab_yaml`) by those names, `{ "other.yaml": otherProblem }`, opened by the same compiler; their simulations run on their own pools next to each other |
 | `starts`, `seed`, `sampling` | the starts of the fit of a candidate (5): its nominal values and points drawn with the seed (0), uniformly in the space of the fit (`"uniform"`) or from the priors (`"prior"`), as the [starts](petab.md#starts) of `fit` |
 | `algorithm`, `maxIterations`, `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | the optimizer of a fit, as the options of [`fit`](#the-fit-of-a-problem) |
-| `onProgress` | called after the simulations of every ask with the `step`, its `candidates`, the candidates `fitted` before it, the `simulations` so far and `seconds` |
+| `onProgress` | called after the simulations of every ask with the `step`, its `method`, its `candidates`, the candidates `fitted` before it, the `simulations` so far and `seconds` |
 | `signal` | rejects with its reason at the next ask |
 
-The answer is the one of `select/1` in camel case: the `candidates` in the order of the search (each with `id`, `parameters`, `estimated`, `x`, `objective`, `nEstimated`, `nMeasurements`, `nPriors`, `criteria` with `AIC`, `AICc` and `BIC`, and its `runs`), the `steps`, the `ranking` with the Akaike `weight` of every candidate, `selected`, `stop` (`"noImprovement"`, `"noCandidates"`, `"exhausted"`, `"maxSteps"`, `"failed"`), the `fit` and `seconds`; a [store of results](#a-store-of-results) keeps it as the kind `select`. A page selects the model of `sbmlsim-core petab --select request.json --browser`, which simulates on `engine.wasm` as well, with its fits to the tolerance of the optimizer ([Model selection](selection.md#in-a-page)).
+The answer is the one of `select/1` in camel case: the `candidates` in the order of the search (each with `id`, `problem`, `parameters`, `estimated`, `innerParameters`, `x`, `objective`, `nEstimated`, `nMeasurements`, `nPriors`, `criteria` with `AIC`, `AICc` and `BIC`, and its `runs`), the `steps` with their `method`, the `ranking` with the Akaike `weight` of every candidate, `selected`, `stop` (`"noImprovement"`, `"noCandidates"`, `"exhausted"`, `"maxSteps"`, `"maxModels"`, `"failed"`), `hierarchical`, the `fit` and `seconds`; a [store of results](#a-store-of-results) keeps it as the kind `select`. A page selects the model of `sbmlsim-core petab --select request.json --browser`, which simulates on `engine.wasm` as well, with its fits to the tolerance of the optimizer ([Model selection](selection.md#in-a-page)).
 
 ### A store of results
 

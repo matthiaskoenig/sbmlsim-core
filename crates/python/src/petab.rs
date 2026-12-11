@@ -814,25 +814,33 @@ impl PetabProblemPy {
     /// estimated or fixed at a value, fitted from `starts` starts (its nominal values and
     /// points drawn with `seed`, by `sampling` uniformly in the space of the fit or from the
     /// priors, as the starts of `fit`) with the optimizer of `optimizer` (the settings of
-    /// `fit`), and compared by the information `criterion` (`"AIC"`, `"AICc"` or `"BIC"`) of
-    /// its best fit.
+    /// `fit`), hierarchically with `hierarchical` (the offsets, scalings and sigmas the problem
+    /// marks solved in closed form, as `fit_hierarchical`), and compared by the information
+    /// `criterion` (`"AIC"`, `"AICc"` or `"BIC"`) of its best fit.
     ///
     /// `space` is the path of a table `model_space.tsv` of petab-select (a `str` or an
     /// `os.PathLike`), its text (a `str` with a line break or a tab), or a list of subspaces
-    /// `{"id": "M1", "parameters": {"k1": [0, "estimate"], ...}}`. `method` is `"forward"`, `"backward"` or
-    /// `"brute_force"`; a stepwise search starts at the model `start` (an id such as
-    /// `"M1-000"`) or at the models of the fewest (forward) or most (backward) estimated
-    /// parameters, takes a step while it lowers the criterion by more than `threshold` and at
-    /// most `max_steps` steps. A space of more than `max_models` models (1024 by default) is
-    /// refused. The candidates of a step are fitted side by side on `threads` threads, and the
-    /// answer is the same on any number of them.
+    /// `{"id": "M1", "parameters": {"k1": [0, "estimate"], ...}}`. A subspace whose problem
+    /// (`model_subspace_petab_yaml`, `"petab_yaml"`) is a key of `problems`, a dict of
+    /// `Problem`s by those names, selects in that problem, every other one in this problem.
+    /// `method` is `"forward"`, `"backward"`, `"lateral"`, `"brute_force"` or `"famos"`; a
+    /// stepwise search starts at `start`, the id of a model of the space (`"M1-000"`), a model
+    /// of petab-select (a dict, or the path of its YAML file as an `os.PathLike`), or at the
+    /// models of the fewest (forward, FAMoS) or most (backward) estimated parameters, takes a
+    /// step while it lowers the criterion by more than `threshold` and at most `max_steps`
+    /// steps. `famos` are the settings of FAMoS (`critical_parameter_sets`,
+    /// `swap_parameter_sets`, `method_scheme`, `n_reattempts`, `consecutive_laterals`). A
+    /// step of more than `max_models` models (1024 by default) ends a stepwise search and is
+    /// refused of a brute force search. The candidates of a step are fitted side by side on
+    /// `threads` threads, and the answer is the same on any number of them.
     ///
-    /// Gives the answer of `select/1` as a dict: every candidate fitted (`id`, `parameters`,
-    /// `estimated`, `x`, `objective`, `n_estimated`, `n_measurements`, `n_priors`,
-    /// `criteria`, `runs`, `error`), the `steps` of the search, the `ranking` of the
-    /// candidates by the criterion with their Akaike weights, the id of the model `selected`,
-    /// why the search `stop`ped, the settings of the `fit` and the `seconds`.
-    #[pyo3(signature = (space, *, method="forward", criterion="AIC", start=None, threshold=0.0, starts=5, seed=0, sampling="uniform", optimizer=None, max_models=None, max_steps=None, threads=None))]
+    /// Gives the answer of `select/1` as a dict: every candidate fitted (`id`, `problem`,
+    /// `parameters`, `estimated`, `inner_parameters`, `x`, `objective`, `n_estimated`,
+    /// `n_measurements`, `n_priors`, `criteria`, `runs`, `error`), the `steps` of the search
+    /// with their `method`, the `ranking` of the candidates by the criterion with their Akaike
+    /// weights, the id of the model `selected`, why the search `stop`ped, the settings of the
+    /// `fit` and the `seconds`.
+    #[pyo3(signature = (space, *, method="forward", criterion="AIC", start=None, threshold=0.0, starts=5, seed=0, sampling="uniform", optimizer=None, max_models=None, max_steps=None, famos=None, hierarchical=false, problems=None, threads=None))]
     #[allow(clippy::too_many_arguments)]
     fn select<'py>(
         &self,
@@ -840,7 +848,7 @@ impl PetabProblemPy {
         space: &Bound<'_, PyAny>,
         method: &str,
         criterion: &str,
-        start: Option<String>,
+        start: Option<&Bound<'_, PyAny>>,
         threshold: f64,
         starts: usize,
         seed: u64,
@@ -848,9 +856,12 @@ impl PetabProblemPy {
         optimizer: Option<&Bound<'_, PyAny>>,
         max_models: Option<usize>,
         max_steps: Option<usize>,
+        famos: Option<&Bound<'_, PyAny>>,
+        hierarchical: bool,
+        problems: Option<HashMap<String, Py<PetabProblemPy>>>,
         threads: Option<usize>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        use sbmlsim_petab::select::{ModelSpace, SelectFit, SelectRequest};
+        use sbmlsim_petab::select::{ModelSpace, SelectFit, SelectRequest, Start, StartModel};
         // a str of a line break or a tab is the text of a table, any other str or a path-like
         // the path of its file
         let text = space
@@ -866,6 +877,30 @@ impl PetabProblemPy {
             None if space.hasattr("__fspath__")? => model_space_file(space)?,
             None => from_python(Some(space), "space")?,
         };
+        // a str is the id of a model of the space, a path-like the YAML file of a model of
+        // petab-select, a dict that model
+        let start = match start {
+            None => None,
+            Some(value) if value.is_instance_of::<pyo3::types::PyString>() => {
+                Some(Start::Id(value.extract()?))
+            }
+            Some(value) if value.hasattr("__fspath__")? => {
+                let path: std::path::PathBuf = value.extract()?;
+                let text = std::fs::read_to_string(&path).map_err(|error| {
+                    pyo3::exceptions::PyOSError::new_err(format!(
+                        "cannot read {}: {error}",
+                        path.display()
+                    ))
+                })?;
+                Some(Start::Model(
+                    StartModel::from_yaml(&text).map_err(petab_error)?,
+                ))
+            }
+            Some(value) => Some(Start::Model(
+                from_python::<Option<StartModel>>(Some(value), "start")?
+                    .ok_or_else(|| PyValueError::new_err("start: a model of petab-select"))?,
+            )),
+        };
         fn named<T: serde::de::DeserializeOwned>(name: &str, value: &str) -> PyResult<T> {
             serde_json::from_value(serde_json::Value::String(value.to_string())).map_err(|_| {
                 PyValueError::new_err(format!("{name}: {value:?} is no {name} of select/1"))
@@ -880,6 +915,10 @@ impl PetabProblemPy {
             threshold,
             max_models,
             max_steps,
+            famos: famos
+                .map(|famos| from_python(Some(famos), "famos"))
+                .transpose()?,
+            hierarchical,
             fit: SelectFit {
                 starts,
                 seed,
@@ -888,8 +927,14 @@ impl PetabProblemPy {
             },
         };
         let threads = threads.unwrap_or_else(default_threads);
+        let mut others: Vec<(String, &Executor)> = problems
+            .iter()
+            .flatten()
+            .map(|(name, problem)| (name.clone(), &problem.get().executor))
+            .collect();
+        others.sort_by(|a, b| a.0.cmp(&b.0));
         let answer = py
-            .detach(|| self.executor.select(&request, threads))
+            .detach(|| self.executor.select_with(&request, &others, threads))
             .map_err(petab_error)?;
         to_python(py, &answer)
     }

@@ -6,7 +6,8 @@
 //! The problem is the one of the test cases 0001 to 0008 of petab-select in PEtab v2
 //! (`testdata/petab_select`): x1 produced at the rate k1 and converted into x2 at the rate
 //! k2 x1, and a reaction R3 of the rate k3 x1 x2 which the data were generated without. The
-//! selected models and their criteria are the expected ones of those test cases.
+//! selected models and their criteria are the expected ones of those test cases. The test case
+//! 0009, FAMoS on the acetylation motifs of Blasi et al. 2016, is in `petab_select/famos`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,8 @@ use std::sync::Arc;
 use sbmlsim_abi::{EngineError, SimulationResult};
 use sbmlsim_host::{LoadedModel, ModuleCache, NativeCRuntime};
 use sbmlsim_petab::select::{
-    Choice, Criterion, Method, ModelSpace, SelectAnswer, SelectAsk, SelectAsking, SelectRequest,
-    Selection, Stop,
+    Choice, Criterion, Famos, Method, ModelSpace, Move, SelectAnswer, SelectAsk, SelectAsking,
+    SelectRequest, Selection, Start, StartModel, Stop,
 };
 use sbmlsim_petab::starts::StartSampling;
 use sbmlsim_petab::{Executor, InMemory, Options, PetabProblem, Plan};
@@ -25,14 +26,21 @@ fn directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/petab_select")
 }
 
-/// The files of the problems, by their names.
+/// The files of the problems, by their paths relative to the directory.
 fn files() -> InMemory {
-    let mut files: InMemory = HashMap::new();
-    for entry in std::fs::read_dir(directory()).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        files.insert(name, std::fs::read(&path).unwrap());
+    fn read(files: &mut InMemory, directory: &Path, prefix: &str) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            let name = format!("{prefix}{}", path.file_name().unwrap().to_string_lossy());
+            if path.is_dir() {
+                read(files, &path, &format!("{name}/"));
+            } else {
+                files.insert(name, std::fs::read(&path).unwrap());
+            }
+        }
     }
+    let mut files: InMemory = HashMap::new();
+    read(&mut files, &directory(), "");
     files
 }
 
@@ -141,6 +149,7 @@ fn a_request_out_of_bounds_is_refused_before_anything_is_fitted() {
     other.contract = Some("select/2".into());
     assert!(refused(&other).contains("select/1"));
     let mut large = base.clone();
+    large.method = Method::BruteForce;
     large.max_models = Some(7);
     assert!(refused(&large).contains("more than the 7 of max_models"));
     let mut start = base.clone();
@@ -485,12 +494,17 @@ fn models(plan: &Plan) -> Vec<Arc<LoadedModel>> {
 /// A selection driven ask/tell, its simulations run on the native engine one after the other,
 /// as a page drives it.
 fn asked(plan: &Plan, request: &SelectRequest) -> SelectAnswer {
-    let models = models(plan);
-    let mut instances: Vec<_> = models
-        .iter()
+    asked_with(plan, &[], request)
+}
+
+/// [`asked`] of a selection of several problems, their models numbered one after the other.
+fn asked_with(plan: &Plan, others: &[(String, Plan)], request: &SelectRequest) -> SelectAnswer {
+    let mut instances: Vec<_> = std::iter::once(plan)
+        .chain(others.iter().map(|(_, plan)| plan))
+        .flat_map(models)
         .map(|model| model.instantiate_native().unwrap())
         .collect();
-    let mut asking = SelectAsking::new(plan, request).unwrap();
+    let mut asking = SelectAsking::with_problems(plan, others, request).unwrap();
     loop {
         match asking.ask().unwrap() {
             SelectAsk::Simulate(simulations) => {
@@ -560,4 +574,510 @@ fn the_selection_asks_and_is_told_in_turn() {
             .to_string()
             .contains("was told 0")
     );
+}
+
+fn space_of_text(text: &str) -> ModelSpace {
+    ModelSpace::from_tsv(text).unwrap()
+}
+
+fn read(name: &str) -> String {
+    std::fs::read_to_string(directory().join(name)).unwrap()
+}
+
+#[test]
+fn a_model_of_the_space_is_found_by_its_id() {
+    let space = space("model_space_subspace.tsv");
+    assert_eq!(
+        space.subspaces[0].petab_yaml.as_deref(),
+        Some("problem.yaml")
+    );
+    assert_eq!(space.problems(), ["problem.yaml"]);
+    assert_eq!(space.parameters(), ["k1", "k2", "k3"]);
+    let model = space.model("M1-221").unwrap();
+    assert_eq!(model, space.models()[17]);
+    assert!(space.model("M1-231").is_none());
+    assert!(space.model("M1-22").is_none());
+    assert!(space.model("M2-000").is_none());
+    // the indices of a parameter of more than 10 values are separated by dots
+    let values: Vec<String> = (0..12).map(|k| k.to_string()).collect();
+    let wide = space_of_text(&format!(
+        "model_subspace_id\tk1\tk2\nW\t{}\t0;estimate\n",
+        values.join(";")
+    ));
+    assert_eq!(wide.models()[23].id, "W-11.1");
+    assert_eq!(
+        wide.model("W-11.1").unwrap().parameters[0].1,
+        Choice::Fixed(11.0)
+    );
+    // a subspace names its problem in JSON as well
+    let request: SelectRequest = serde_json::from_value(serde_json::json!({
+        "space": [{"id": "M", "petab_yaml": "other.yaml", "parameters": {"k1": [0, "estimate"]}}],
+    }))
+    .unwrap();
+    assert_eq!(request.space.problems(), ["other.yaml"]);
+}
+
+#[test]
+fn a_stepwise_search_ends_at_a_step_of_more_models_than_max_models() {
+    let executor = Executor::new(sigma()).unwrap();
+    let mut request = request(space_of_rows(), Method::Forward, Criterion::Aic);
+    request.max_models = Some(2);
+    let answer = executor.select(&request, 2).unwrap();
+    // the first step fits M1_0, the second would fit three
+    assert_eq!(answer.steps.len(), 1);
+    assert_eq!(answer.stop, Stop::MaxModels);
+    assert_eq!(answer.selected.as_deref(), Some("M1_0-000"));
+}
+
+/// The test case 0005 of petab-select: forward by the AIC over a space whose subspaces name the
+/// problem of the test case 0001. petab-select 0.4 does not read the `initial_models.tsv` of
+/// the case, so its expected model is the one of a forward search from the virtual initial
+/// model; its initial model `I1_6` given as a start model is fitted first.
+#[test]
+fn the_test_case_0005_and_a_start_model_outside_the_space() {
+    let executor = Executor::new(sigma()).unwrap();
+    let text = read("model_space.tsv").replace("problem.yaml", "../0001/petab/petab_problem.yaml");
+    let space = space_of_text(&text);
+    // a name of no problem the host maps is the problem of the selection
+    let answer = executor
+        .select(&request(space.clone(), Method::Forward, Criterion::Aic), 4)
+        .unwrap();
+    let best = selected(&answer);
+    assert_eq!(best.id, "M1_3-000");
+    assert_eq!(best.step, 2);
+    assert_eq!(best.predecessor.as_deref(), Some("M1_0-000"));
+    assert_eq!(best.problem, None);
+    close(best.objective, -4.352_662_995_589_992, "NLLH");
+    close(best.criteria.aic, -4.705_325_991_179_984_5, "AIC");
+    // the initial model of the case, of a subspace which is not in the space, as YAML
+    let start = StartModel::from_yaml(
+        "model_id: I1_6-000\nmodel_subspace_id: I1_6\nparameters: {k1: estimate, k2: estimate, \
+         k3: 0}\n",
+    )
+    .unwrap();
+    let mut request = request(space, Method::Forward, Criterion::Aic);
+    request.start = Some(Start::Model(start));
+    let answer = executor.select(&request, 4).unwrap();
+    let steps: Vec<Vec<&str>> = answer
+        .steps
+        .iter()
+        .map(|step| step.candidates.iter().map(String::as_str).collect())
+        .collect();
+    // fitted first, then the model of the space which estimates k1, k2 and k3
+    assert_eq!(steps, [vec!["I1_6-000"], vec!["M1_7-000"]]);
+    assert_eq!(answer.candidates[0].subspace, "I1_6");
+    assert_eq!(answer.candidates[0].estimated, ["k1", "k2", "sigma_x2"]);
+    assert_eq!(answer.steps[1].predecessor.as_deref(), Some("I1_6-000"));
+    assert_eq!(answer.stop, Stop::NoImprovement);
+    assert_eq!(answer.selected.as_deref(), Some("I1_6-000"));
+}
+
+#[test]
+fn a_start_model_of_a_criterion_is_not_fitted() {
+    let executor = Executor::new(sigma()).unwrap();
+    // the model M1_3 of the space with its criterion: the forward search steps from it
+    let start: StartModel = serde_json::from_value(serde_json::json!({
+        "model_subspace_id": "M1_3",
+        "parameters": {"k1": "estimate", "k2": 0.1, "k3": 0},
+        "criteria": {"AIC": -4.705_325_991_163_438},
+        "estimated_parameters": {"k1": 0.2},
+    }))
+    .unwrap();
+    let mut request = request(space_of_rows(), Method::Forward, Criterion::Aic);
+    request.start = Some(start.into());
+    let answer = executor.select(&request, 4).unwrap();
+    assert_eq!(answer.steps.len(), 1);
+    assert_eq!(answer.steps[0].predecessor.as_deref(), Some("M1_3-000"));
+    assert_eq!(answer.steps[0].candidates, ["M1_5-000", "M1_6-000"]);
+    assert_eq!(answer.selected.as_deref(), Some("M1_3-000"));
+    assert!(answer.selected_candidate().is_none());
+    // NLLH: inf, as petab-select writes the predecessor of the case 0009: every step improves
+    let start = StartModel::from_yaml(
+        "model_subspace_id: M1_0\nparameters: {k1: 0, k2: 0, k3: 0}\ncriteria: {NLLH: inf}\n",
+    )
+    .unwrap();
+    assert_eq!(start.criteria, [("NLLH".to_string(), f64::INFINITY)]);
+    request.start = Some(start.into());
+    let answer = executor.select(&request, 4).unwrap();
+    assert_eq!(answer.steps[0].predecessor.as_deref(), Some("M1_0-000"));
+    assert_eq!(
+        answer.steps[0].candidates,
+        ["M1_1-000", "M1_2-000", "M1_3-000"]
+    );
+    assert_eq!(selected(&answer).id, "M1_3-000");
+    // a start model of a parameter the table has not is refused
+    request.start = Some(Start::Model(StartModel {
+        parameters: vec![("k9".to_string(), Choice::Estimate)],
+        ..start_of(&request)
+    }));
+    let error = Selection::new(&sigma(), &request).unwrap_err().to_string();
+    assert!(error.contains("k9, which is no parameter"), "{error}");
+}
+
+fn start_of(request: &SelectRequest) -> StartModel {
+    match &request.start {
+        Some(Start::Model(model)) => model.clone(),
+        _ => panic!("a start model"),
+    }
+}
+
+#[test]
+fn a_lateral_search_swaps_estimated_parameters() {
+    let executor = Executor::new(sigma()).unwrap();
+    let mut request = request(space_of_rows(), Method::Lateral, Criterion::Aic);
+    assert!(
+        Selection::new(&sigma(), &request)
+            .unwrap_err()
+            .to_string()
+            .contains("lateral search steps from a start model")
+    );
+    request.start = Some("M1_3-000".into());
+    let answer = executor.select(&request, 4).unwrap();
+    // from k1 to k2 or k3, one swap; M1_3 is best
+    assert_eq!(answer.steps[1].method, Some(Move::Lateral));
+    assert_eq!(answer.steps[1].candidates, ["M1_1-000", "M1_2-000"]);
+    assert_eq!(answer.stop, Stop::NoImprovement);
+    assert_eq!(answer.selected.as_deref(), Some("M1_3-000"));
+}
+
+/// FAMoS on the problem of the test cases 0001 to 0008: from the model which estimates every
+/// parameter of the subspace, forward steps have no candidate and the method switches to
+/// backward by the scheme of Gabel et al., which steps down while it improves, then forward and
+/// lateral again, and the end.
+#[test]
+fn famos_switches_its_method_by_the_scheme() {
+    let executor = Executor::new(sigma()).unwrap();
+    let mut request = request(
+        space("model_space_subspace.tsv"),
+        Method::Famos,
+        Criterion::Aic,
+    );
+    request.start = Some("M1-221".into());
+    request.famos = Some(Famos {
+        swap_parameter_sets: vec![vec!["k1".into(), "k2".into(), "k3".into()]],
+        consecutive_laterals: true,
+        ..Famos::default()
+    });
+    let answer = executor.select(&request, 4).unwrap();
+    let methods: Vec<Move> = answer.steps.iter().filter_map(|step| step.method).collect();
+    assert_eq!(
+        methods[..3],
+        [Move::Forward, Move::Backward, Move::Backward]
+    );
+    assert_eq!(answer.steps[1].predecessor.as_deref(), Some("M1-221"));
+    assert!(answer.steps[1].accepted);
+    // the best model of all is selected
+    let best = selected(&answer);
+    let lowest = answer
+        .candidates
+        .iter()
+        .map(|candidate| candidate.criteria.aic)
+        .fold(f64::INFINITY, f64::min);
+    assert_eq!(best.criteria.aic, lowest);
+    assert!(matches!(
+        answer.stop,
+        Stop::NoImprovement | Stop::NoCandidates
+    ));
+    // no model is fitted twice
+    let mut ids: Vec<&str> = answer.candidates.iter().map(|c| c.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), answer.candidates.len());
+    // the same on any number of threads, and ask/tell to the bit
+    let mut one = executor.select(&request, 1).unwrap();
+    let mut again = answer.clone();
+    one.seconds = 0.0;
+    again.seconds = 0.0;
+    let json = serde_json::to_string(&again).unwrap();
+    assert_eq!(serde_json::to_string(&one).unwrap(), json);
+    assert_eq!(
+        serde_json::to_string(&asked(&sigma(), &request)).unwrap(),
+        json
+    );
+    // without consecutive laterals, from the virtual initial model: a successful lateral step
+    // switches to forward, and a search whose every method has no candidate ends
+    let mut request = crate::request(space_of_rows(), Method::Famos, Criterion::Aic);
+    request.famos = Some(Famos {
+        swap_parameter_sets: vec![vec!["k1".into(), "k2".into(), "k3".into()]],
+        ..Famos::default()
+    });
+    let answer = executor.select(&request, 4).unwrap();
+    assert_eq!(answer.steps[0].candidates, ["M1_0-000"]);
+    assert_eq!(selected(&answer).id, "M1_3-000");
+    assert_eq!(answer.stop, Stop::NoCandidates);
+}
+
+#[test]
+fn the_settings_of_famos_are_checked() {
+    let plan = sigma();
+    let refused = |request: &SelectRequest| Selection::new(&plan, request).unwrap_err().to_string();
+    let mut famos = request(space_of_rows(), Method::Famos, Criterion::Aic);
+    assert!(refused(&famos).contains("swap_parameter_sets"));
+    let mut forward = request(space_of_rows(), Method::Forward, Criterion::Aic);
+    forward.famos = Some(Famos::default());
+    assert!(refused(&forward).contains("method famos alone"));
+    famos.famos = Some(Famos {
+        swap_parameter_sets: vec![vec!["k1".into(), "k2".into()]],
+        critical_parameter_sets: vec![vec!["k1".into()]],
+        ..Famos::default()
+    });
+    assert!(refused(&famos).contains("critical parameter sets starts at a start model"));
+    famos.start = Some("M1_2-000".into());
+    assert!(refused(&famos).contains("estimates none of the critical parameters k1"));
+    famos.start = Some("M1_3-000".into());
+    assert!(Selection::new(&plan, &famos).is_ok());
+    let scheme: serde_json::Value = serde_json::json!({
+        "space": read("model_space.tsv"), "method": "famos",
+        "famos": {"swap_parameter_sets": [["k1", "k2"]], "consecutive_laterals": true,
+                  "method_scheme": [{"previous_methods": null, "next_method": "brute_force"}]},
+    });
+    let request: SelectRequest = serde_json::from_value(scheme).unwrap();
+    assert!(refused(&request).contains("not brute_force"));
+}
+
+/// The test case 0009 of petab-select: FAMoS from its predecessor model (`NLLH: inf`) by the
+/// AICc, lateral steps within one swap set of the 32 parameters, consecutive laterals. The
+/// steps are the ones of the `expected_summary.tsv` of the case: one forward step which
+/// improves and one which does not, ten backward steps, nine of which improve, a forward and a
+/// lateral step which do not, and the end; the model selected is the expected one.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "fits 339 candidates: run it with --release, as the tests of python do"
+)]
+fn famos_selects_the_model_of_the_test_case_0009() {
+    let executor = Executor::new(plan_of("famos/problem.yaml")).unwrap();
+    let space = space_of_text(&read("famos/model_space.tsv"));
+    let swap = space.parameters();
+    let mut request = request(space, Method::Famos, Criterion::Aicc);
+    request.start = Some(
+        StartModel::from_yaml(&read("famos/predecessor_model.yaml"))
+            .unwrap()
+            .into(),
+    );
+    request.famos = Some(Famos {
+        swap_parameter_sets: vec![swap],
+        consecutive_laterals: true,
+        ..Famos::default()
+    });
+    request.fit.starts = 2;
+    request.fit.optimizer.max_iterations = 1000;
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get);
+    let answer = executor.select(&request, threads).unwrap();
+    let steps: Vec<(Move, usize)> = answer
+        .steps
+        .iter()
+        .map(|step| (step.method.unwrap(), step.candidates.len()))
+        .collect();
+    let mut expected = vec![(Move::Forward, 17), (Move::Forward, 16)];
+    expected.extend((7..=16).rev().map(|n| (Move::Backward, n)));
+    expected.extend([(Move::Forward, 23), (Move::Lateral, 168)]);
+    assert_eq!(steps, expected);
+    // the criterion of the current model after every step which improved, as the summary
+    let current = [
+        -1_688.480_660_464_024_6,
+        -1_690.781_203_003_466_3,
+        -1_693.062_189_745_012_3,
+        -1_695.323_741_885_311,
+        -1_697.562_386_908_681_4,
+        -1_699.774_480_186_559_7,
+        -1_701.947_756_814_406_1,
+        -1_704.098_938_109_405_7,
+        -1_706.240_107_896_267,
+        -1_708.110_992_470_788,
+    ];
+    let improved: Vec<f64> = answer
+        .steps
+        .iter()
+        .filter(|step| step.accepted)
+        .map(|step| {
+            let best = step.best.as_ref().unwrap();
+            answer
+                .candidates
+                .iter()
+                .find(|c| c.id == *best)
+                .unwrap()
+                .criteria
+                .aicc
+        })
+        .collect();
+    assert_eq!(improved.len(), current.len());
+    // to the noise of the fits: the step to -1697.56 finds a slightly better optimum here
+    for (value, expected) in improved.iter().zip(current) {
+        assert!((value - expected).abs() < 1e-2, "{value} and {expected}");
+    }
+    assert_eq!(answer.stop, Stop::NoImprovement);
+    // the expected model of the case: its criteria and its parameters
+    let best = selected(&answer);
+    assert_eq!(best.id, "M-01000100001000010010000000010001");
+    assert_eq!(best.n_estimated, 8);
+    assert_eq!(best.n_measurements, 252);
+    close(best.objective, -862.351_792_531_398_1, "NLLH");
+    close(best.criteria.aicc, -1_708.110_992_470_203_7, "AICc");
+    let expected = [
+        ("a_0ac_k08", 0.408_503_552_732_912_67),
+        ("a_k05_k05k12", 30.888_150_959_586_138),
+        ("a_k12_k05k12", 8.267_845_459_216_893),
+        ("a_k16_k12k16", 10.424_629_099_941_777),
+        ("a_k05k12_k05k08k12", 4.872_747_603_868_694),
+        ("a_k12k16_k08k12k16", 33.037_691_743_876_33),
+        ("a_k08k12k16_4ac", 53.801_064_715_934_21),
+        ("a_b", 0.066_758_195_712_871_03),
+    ];
+    for (id, value) in expected {
+        let at = best.estimated.iter().position(|known| known == id).unwrap();
+        assert!(
+            (best.x[at] / value - 1.0).abs() < 1e-3,
+            "{id}: {} and {value}",
+            best.x[at]
+        );
+    }
+}
+
+/// A model space whose subspaces select in two problems: the candidates of each are plans of
+/// their problem, compared by their criteria of their own `k` and `n`.
+#[test]
+fn the_subspaces_of_a_space_select_in_their_problems() {
+    let main = Executor::new(sigma()).unwrap();
+    let other = Executor::new(unit_noise()).unwrap();
+    let unit = read("model_space_unit_noise.tsv").replace("M1_", "U1_");
+    let text = format!(
+        "{}{}",
+        read("model_space.tsv"),
+        unit.lines().skip(1).collect::<Vec<_>>().join("\n")
+    );
+    let request = request(space_of_text(&text), Method::BruteForce, Criterion::Bic);
+    let others = [("problem_unit_noise.yaml".to_string(), &other)];
+    let answer = main.select_with(&request, &others, 4).unwrap();
+    assert_eq!(answer.candidates.len(), 16);
+    let of = |id: &str| answer.candidates.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(of("M1_3-000").problem, None);
+    assert_eq!(
+        of("U1_0-000").problem.as_deref(),
+        Some("problem_unit_noise.yaml")
+    );
+    // the noise is estimated in one problem and 1 in the other
+    assert_eq!(of("M1_0-000").estimated, ["sigma_x2"]);
+    assert_eq!(of("U1_0-000").n_estimated, 0);
+    // a candidate of the other problem has the criteria of a selection in it alone
+    let alone = other
+        .select(
+            &crate::request(
+                space("model_space_unit_noise.tsv"),
+                Method::BruteForce,
+                Criterion::Bic,
+            ),
+            4,
+        )
+        .unwrap();
+    for candidate in &alone.candidates {
+        let id = candidate.id.replace("M1_", "U1_");
+        close(of(&id).criteria.bic, candidate.criteria.bic, &id);
+    }
+    // the sigma of the one problem fits the data better than the noise 1 of the other
+    assert_eq!(answer.selected.as_deref(), Some("M1_3-000"));
+    assert!(
+        answer
+            .ranking
+            .iter()
+            .position(|row| row.id.starts_with("U1_"))
+            .unwrap()
+            > 0
+    );
+    // the same on any number of threads and ask/tell to the bit
+    let mut one = main.select_with(&request, &others, 1).unwrap();
+    let mut again = answer.clone();
+    one.seconds = 0.0;
+    again.seconds = 0.0;
+    let json = serde_json::to_string(&again).unwrap();
+    assert_eq!(serde_json::to_string(&one).unwrap(), json);
+    let plans = [("problem_unit_noise.yaml".to_string(), unit_noise())];
+    assert_eq!(
+        serde_json::to_string(&asked_with(&sigma(), &plans, &request)).unwrap(),
+        json
+    );
+}
+
+/// The problem of the noise sigma_x2 an inner parameter (`parameterType` sigma).
+fn hierarchical() -> Plan {
+    plan_of("problem_hierarchical.yaml")
+}
+
+/// Hierarchical fits of the candidates of the test case 0002: the noise solved in closed form,
+/// counted in `k`, the model and the criteria of the fits of every parameter.
+#[test]
+fn hierarchical_fits_select_the_model_of_the_fits_of_every_parameter() {
+    let executor = Executor::new(hierarchical()).unwrap();
+    let mut request = request(space_of_rows(), Method::Forward, Criterion::Aic);
+    request.hierarchical = true;
+    let answer = executor.select(&request, 4).unwrap();
+    assert!(answer.hierarchical);
+    let best = selected(&answer);
+    assert_eq!(best.id, "M1_3-000");
+    assert_eq!(best.estimated, ["k1", "sigma_x2"]);
+    assert_eq!(best.inner_parameters, ["sigma_x2"]);
+    assert_eq!(best.n_estimated, 2);
+    close(best.objective, -4.352_662_995_581_719, "NLLH");
+    close(best.criteria.aic, -4.705_325_991_163_438, "AIC");
+    // a candidate whose only estimated parameter is the noise: the inner problem alone
+    let first = &answer.candidates[0];
+    assert_eq!(first.id, "M1_0-000");
+    assert_eq!(first.estimated, ["sigma_x2"]);
+    assert!(first.error.is_none(), "{:?}", first.error);
+    // the same on any number of threads and ask/tell to the bit
+    let mut one = executor.select(&request, 1).unwrap();
+    let mut again = answer.clone();
+    one.seconds = 0.0;
+    again.seconds = 0.0;
+    let json = serde_json::to_string(&again).unwrap();
+    assert_eq!(serde_json::to_string(&one).unwrap(), json);
+    assert_eq!(
+        serde_json::to_string(&asked(&hierarchical(), &request)).unwrap(),
+        json
+    );
+    // a space which names the inner parameter, and a problem which marks none, are refused
+    let mut named = request.clone();
+    named.space = space_of_text("model_subspace_id\tk1\tsigma_x2\nM\testimate\t0.1;estimate\n");
+    let error = Selection::new(&hierarchical(), &named)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("names the sigma sigma_x2"), "{error}");
+    let error = Selection::new(&sigma(), &request).unwrap_err().to_string();
+    assert!(error.contains("marks no estimated parameter"), "{error}");
+}
+
+#[test]
+fn the_new_fields_read_back_from_a_store_of_results_to_the_bit() {
+    use sbmlsim_petab::results::{Identity, Results, SELECT};
+    let plan = hierarchical();
+    let executor = Executor::new(plan.clone()).unwrap();
+    let mut request = request(space_of_rows(), Method::Famos, Criterion::Aic);
+    request.hierarchical = true;
+    request.famos = Some(Famos {
+        swap_parameter_sets: vec![vec!["k1".into(), "k2".into(), "k3".into()]],
+        consecutive_laterals: true,
+        ..Famos::default()
+    });
+    let answer = executor.select(&request, 2).unwrap();
+    assert!(answer.steps.iter().all(|step| step.method.is_some()));
+    let mut store = Results::new(Identity::of(&plan));
+    store.push(SELECT, None, &answer).unwrap();
+    let read = Results::from_json(&store.to_json()).unwrap();
+    let again: SelectAnswer = read.get(SELECT, None).unwrap().unwrap();
+    assert_eq!(format!("{again:?}"), format!("{answer:?}"));
+    // an answer of 0.82 without them reads with their defaults
+    let old: SelectAnswer = serde_json::from_value(serde_json::json!({
+        "contract": "select/1", "method": "forward", "criterion": "AIC", "threshold": 0.0,
+        "candidates": [{"id": "M-0", "subspace": "M", "step": 1, "predecessor": null,
+            "parameters": {"k1": "estimate"}, "estimated": ["k1"], "x": [0.2],
+            "objective": 1.0, "n_estimated": 1, "n_measurements": 6, "n_priors": 0,
+            "criteria": {"AIC": 4.0, "AICc": 4.0, "BIC": 4.0}, "runs": [], "error": null}],
+        "steps": [{"step": 1, "predecessor": null, "candidates": ["M-0"], "best": "M-0",
+            "accepted": true}],
+        "ranking": [], "selected": "M-0", "stop": "no_candidates",
+        "fit": {"starts": 1, "seed": 0, "sampling": "uniform", "optimizer": {}}, "seconds": 0.0,
+    }))
+    .unwrap();
+    assert!(!old.hierarchical && old.steps[0].method.is_none());
+    assert!(old.candidates[0].problem.is_none() && old.candidates[0].inner_parameters.is_empty());
 }

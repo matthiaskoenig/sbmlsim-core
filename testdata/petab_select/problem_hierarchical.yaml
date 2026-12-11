@@ -1,0 +1,8 @@
+# The problem of the test cases 0001 to 0006 of petab-select (BSD-3-Clause) in PEtab v2 with
+# the noise sigma_x2 an inner parameter of a hierarchical fit (parameterType sigma).
+format_version: 2.0.0
+parameter_files: [parameters_hierarchical.tsv]
+model_files:
+  model: {location: model.xml, language: sbml}
+observable_files: [observables.tsv]
+measurement_files: [measurements.tsv]
