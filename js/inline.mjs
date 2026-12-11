@@ -6,9 +6,9 @@
 // - the workers of the pool run the worker of this package from a `blob:` URL of its source,
 //   which the build embeds (`WORKER_SOURCE`, `worker.mjs` with `loader.mjs` as one classic
 //   script), as classic workers, which a page of an opaque origin starts as well;
-// - `createInlineEndpoint` serves the files of a bundle from memory: the bundle as an object and
-//   its compiled models as bytes keyed by their path in the bundle, `models/<key>/model.wasm`
-//   and `models/<key>/model.json`, and takes the runtime as bytes.
+// - `createInlineEndpoint` serves the files of a bundle from memory: the bundle as its JSON text
+//   or an object and its compiled models as bytes keyed by their path in the bundle,
+//   `models/<key>/model.wasm` and `models/<key>/model.json`, and takes the runtime as bytes.
 //
 // The python package `sbmlsim-core` ships the build as `sbmlsim_core.web.script()` together with
 // the runtime (`sbmlsim_core.runtime_wasm()`), so a page and the models compiled in python are of
@@ -89,6 +89,21 @@ export function blobWorkers(source = WORKER_SOURCE) {
   };
 }
 
+/**
+ * The replacer of the JSON of a bundle given as an object, which refuses a seed held as a number
+ * which is no safe integer: `JSON.parse` rounded it to a double, which is another seed, and a run
+ * of it would draw other values than the service without a word.
+ */
+function exactSeed(key, value) {
+  if (key === "seed" && typeof value === "number" && !Number.isSafeInteger(value)) {
+    throw new RangeError(
+      `the bundle holds the seed ${value}, which is no integer below 2^53 and lost its digits to ` +
+        "JSON.parse: give createInlineEndpoint the bundle as its JSON text",
+    );
+  }
+  return value;
+}
+
 /** A response of bytes or of a text. */
 function respond(body, status = 200) {
   return new Response(body, { status });
@@ -100,7 +115,8 @@ function respond(body, status = 200) {
  *
  * - `bundle`: the content of `bundle.json`, its JSON text or an object (since 0.81.0 the text,
  *   which the endpoint parses with `parseJson`, so a seed of a run past 2^53 keeps its digits,
- *   which `JSON.parse` of a page rounds to a double; an object holds such a seed as a `BigInt`);
+ *   which `JSON.parse` of a page rounds to a double; an object holds such a seed as a `BigInt`,
+ *   and one whose seed is a number past 2^53 is refused, since its digits are lost);
  * - `files`: the files of the bundle by their path in it (`models/<key>/model.wasm` as bytes,
  *   `models/<key>/model.json` as bytes or text);
  * - `engine`, `mathlib`: the bytes (or `WebAssembly.Module`s) of the runtime;
@@ -112,7 +128,7 @@ export function createInlineEndpoint({ bundle, files = {}, engine, mathlib, work
     throw new Error("createInlineEndpoint needs the bundle as its JSON text or an object");
   }
   if (!engine || !mathlib) throw new Error("createInlineEndpoint needs the engine and the math library");
-  const text = typeof bundle === "string" ? bundle : stringifyJson(bundle);
+  const text = typeof bundle === "string" ? bundle : stringifyJson(bundle, exactSeed);
   const base = new URL(BUNDLE_URL);
   const load = async (url) => {
     const target = new URL(String(url), base);

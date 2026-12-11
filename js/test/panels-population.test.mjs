@@ -1,4 +1,4 @@
-// The population panels of the panel endpoint (`panels.mjs`, since 0.65.0, `panelbundle/6`) on the
+// The population panels of the panel endpoint (`panels.mjs`, since 0.65.0, `panelbundle/7`) on the
 // bundle of sbmlsim's population toy (`fixtures/population-bundle`): the demo `risk` (16 patients
 // whose liver volume and blood flow are drawn by their age, the liver volume measured when a reader
 // gives it, over a scan of the resection) and `redose` (8 patients and a second bolus at 5 min of
@@ -190,7 +190,7 @@ function slopeFloor(tree, run, result) {
 }
 
 test("the contracts and the limit of the population panels", () => {
-  assert.equal(BUNDLE_CONTRACT, "panelbundle/6");
+  assert.equal(BUNDLE_CONTRACT, "panelbundle/7");
   assert.equal(POPULATION_CONTRACT, "populationpanel/1");
   assert.equal(POPULATION_RESULT_CONTRACT, "populationresult/1");
   assert.equal(MAX_POPULATION_SIMULATIONS, 4096);
@@ -483,5 +483,5 @@ test("a bundle of panelbundle/4 is refused", async () => {
   );
   const { status, body } = await simulate("risk", { scan: 0.5 }, { on: old });
   assert.equal(status, 500);
-  assert.match(body.detail, /of the contract panelbundle\/4, not panelbundle\/6/);
+  assert.match(body.detail, /of the contract panelbundle\/4, not panelbundle\/7/);
 });

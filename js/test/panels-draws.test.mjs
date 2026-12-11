@@ -71,13 +71,19 @@ function bits(values) {
   return Array.from(new BigUint64Array(Float64Array.from(values, (value) => value ?? Number.NaN).buffer));
 }
 
-/** A pool whose `simulate` records the seed of every request, as the digits of its JSON. */
+/**
+ * A pool whose `simulate` records every request: the values of its pre-initialization by their id
+ * and its seed, as the digits of its JSON.
+ */
 async function recordingPool() {
   const pool = await createPool({ ...runtimeBytes(), workers: 2, createWorker: nodeWorker });
   const seeds = [];
   const simulate = pool.simulate.bind(pool);
   pool.simulate = (key, request, options) => {
-    seeds.push(request.seed === undefined ? null : String(request.seed));
+    seeds.push({
+      preinit: Object.fromEntries(request.preinit ?? []),
+      seed: request.seed === undefined ? null : String(request.seed),
+    });
     return simulate(key, request, options);
   };
   closing.push(pool);
@@ -166,24 +172,40 @@ test("a request carries the child seed of its point, the largest seed by its dig
   const { pool, seeds } = await recordingPool();
   const recording = create({ pool });
   const seven = (i) => childSeed(7, i).toString();
+  /** The seeds of the recorded requests by the value of `x0` of each, taken from the record. */
+  const byStart = () => Object.fromEntries(seeds.splice(0).map((one) => [one.preinit.x0, one.seed]));
 
   assert.equal((await post("panels/decay/simulate", { grid: { x0: 3 } }, recording)).status, 200);
-  assert.deepEqual(seeds.splice(0), [0, 1, 2].map(seven));
+  assert.deepEqual(byStart(), { 0.5: seven(0), 1.25: seven(1), 2: seven(2) });
 
   // a state alone is the point 0, the seed itself
   assert.equal((await post("panels/decay/simulate", { values: { x0: 2 } }, recording)).status, 200);
-  assert.deepEqual(seeds.splice(0), ["7"]);
+  assert.deepEqual(byStart(), { 2: "7" });
 
-  // the curves of two points, then the draws of the band of each, the grid by the draws
+  // the curves of two points, then the draws of the band of each, the draw `d` of the point `g`
+  // the index `g * draws + d`, its draw of `mu` the row `d` of the sample of the bundle
+  const sample = bundle.answers[bundle.variant].panels.decay.run.uncertainty.draws.map((row) => row[0]);
   assert.equal((await post("panels/decay/simulate", { grid: { x0: [0.5, 1.25] }, draws: 3 }, recording)).status, 200);
-  assert.deepEqual(seeds.splice(0, 2), [seven(0), seven(1)]);
-  assert.deepEqual(seeds.splice(0).sort(), [0, 1, 2, 3, 4, 5].map(seven).sort());
+  const curves = seeds.filter((one) => one.preinit.mu === undefined);
+  assert.deepEqual(Object.fromEntries(curves.map((one) => [one.preinit.x0, one.seed])), { 0.5: seven(0), 1.25: seven(1) });
+  const band = seeds.splice(0).filter((one) => one.preinit.mu !== undefined);
+  assert.equal(band.length, 6);
+  for (const one of band) {
+    const g = [0.5, 1.25].indexOf(one.preinit.x0);
+    const d = sample.indexOf(one.preinit.mu);
+    assert.ok(g >= 0 && d >= 0 && d < 3, JSON.stringify(one));
+    assert.equal(one.seed, seven(g * 3 + d), JSON.stringify(one));
+  }
 
   assert.equal((await post("panels/decay_big/simulate", { grid: { x0: 2 } }, recording)).status, 200);
-  assert.deepEqual(seeds.splice(0), [LARGEST.toString(), childSeed(LARGEST, 1).toString()]);
+  assert.deepEqual(byStart(), { 0.5: LARGEST.toString(), 2: childSeed(LARGEST, 1).toString() });
 
+  // every patient its own seed (which patient draws which is compared by its bits above)
   assert.equal((await post("populations/patients/simulate", { values: {}, scan: 0.5 }, recording)).status, 200);
-  assert.deepEqual(seeds.splice(0), Array.from({ length: 8 }, (_, i) => childSeed(13, i).toString()));
+  assert.deepEqual(
+    seeds.splice(0).map((one) => one.seed).sort(),
+    Array.from({ length: 8 }, (_, i) => childSeed(13, i).toString()).sort(),
+  );
 });
 
 test("the seed of a run is in its run key: two seeds of one state are two runs", async () => {
@@ -194,7 +216,10 @@ test("the seed of a run is in its run key: two seeds of one state are two runs",
   const again = await post("panels/decay/simulate", { values: {} }, other);
   assert.equal(first.status, 200);
   assert.deepEqual(again.body.curves, first.body.curves);
-  assert.deepEqual(seeds, ["8"]);
+  assert.deepEqual(
+    seeds.map((one) => one.seed),
+    ["8"],
+  );
   const seven = await post("panels/decay/simulate", { values: {} });
   assert.notDeepEqual(bits(seven.body.curves.x[0]), bits(first.body.curves.x[0]));
 });
@@ -225,9 +250,10 @@ test("a run of a model which draws without a seed is the 422 of the service", as
   const population = await post("populations/patients/simulate", { values: {}, scan: 0.5 }, unseeded);
   assert.equal(population.status, 422);
   assert.match(population.body.detail, /^The panel 'patients' runs a model which draws k__0/);
+  // the panel of a simulation of a live figure is `<figure>/<simulation>` in the service
   const figure = await post("figures/timecourse/simulate", { values: {} }, unseeded);
   assert.equal(figure.status, 422);
-  assert.match(figure.body.detail, /k__0 of distrib/);
+  assert.match(figure.body.detail, /^The panel 'timecourse\/task_decay' runs a model which draws k__0 of distrib/);
 });
 
 test("a seed which is no integer of [0, 2^64) is a bundle sbmlsim does not write, a 500", async () => {

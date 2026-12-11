@@ -19,7 +19,7 @@ Simulate SBML models in browsers and in Node. [sbmlsim-core](https://matthiaskoe
 | `fit.mjs` | `sbmlsim-core/fit` | the fit of a document and its analyses (`fit`, `analyses`, `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck`) |
 | `kernel.mjs` | `sbmlsim-core/kernel` | the batched kernel of a model, which advances many instances per call |
 | `pool.mjs` (with `worker.mjs`) | `sbmlsim-core/pool` | a pool of Web Workers (worker threads in Node) which run the loader off the main thread |
-| `panels.mjs` | `sbmlsim-core/panels` | the routes of the panel service of sbmlsim, answered inside a page from an exported bundle (`panelbundle/6`): panels, map panels, live figures and population panels |
+| `panels.mjs` | `sbmlsim-core/panels` | the routes of the panel service of sbmlsim, answered inside a page from an exported bundle (`panelbundle/7`): panels, map panels, live figures and population panels |
 | `summary.mjs` | `sbmlsim-core/summary` | `boxStats(values, whis = 1.5)` and `histogram(values, bins = 20)` of a sample of a population panel |
 | `simulate.mjs` | the command `sbmlsim-core-simulate` | the CSV of a simulation in Node |
 

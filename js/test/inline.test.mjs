@@ -85,7 +85,7 @@ test("the committed inline build is the one of the sources", () => {
 test("the inline build is one classic script of the version of the package", () => {
   const { version } = JSON.parse(readFileSync(path.join(ROOT, "js", "package.json"), "utf8"));
   assert.equal(core.CORE_VERSION, version);
-  assert.equal(core.BUNDLE_CONTRACT, "panelbundle/6");
+  assert.equal(core.BUNDLE_CONTRACT, "panelbundle/7");
   const text = readFileSync(SCRIPT, "utf8");
   for (const syntax of ["import.meta", "\nexport ", "\nimport "]) assert.ok(!text.includes(syntax), syntax);
   assert.equal(typeof core.WORKER_SOURCE, "string");
@@ -234,9 +234,28 @@ test("the bundle as its JSON text keeps a seed past 2^53, which an object of JSO
   } finally {
     endpoint.close();
   }
-  // the object of JSON.parse holds the double nearest the seed, 2^64, which is no seed
+  // an object of JSON.parse holds the double nearest a seed past 2^53, which is another seed: the
+  // largest seed rounds to 2^64 and the child seed 12044954469832556778 of a point of a scan to a
+  // seed below 2^64, either refused instead of drawn from
+  assert.throws(
+    () => core.createInlineEndpoint({ bundle: content, files: models, ...runtimeBytes(), workers: 1 }),
+    /the seed 18446744073709552000, which is no integer below 2\^53 .* as its JSON text/,
+  );
+  const scan = JSON.parse(text.replaceAll("18446744073709551615", "7"));
+  assert.equal(scan.answers[scan.variant].figures.scan.runs["task_scan[1]"].seed, 12044954469832557000);
+  assert.throws(
+    () => core.createInlineEndpoint({ bundle: scan, files: models, ...runtimeBytes(), workers: 1 }),
+    /the seed (12044954469832557000|16081263674058681000), which is no integer below 2\^53/,
+  );
+  // a seed below 2^53 of an object is the seed itself
+  const small = JSON.parse(
+    text
+      .replaceAll("18446744073709551615", "7")
+      .replaceAll("12044954469832556778", "1")
+      .replaceAll("16081263674058681095", "2"),
+  );
   const rounded = core.createInlineEndpoint({
-    bundle: content,
+    bundle: small,
     files: models,
     ...runtimeBytes(),
     workers: 1,
@@ -247,7 +266,7 @@ test("the bundle as its JSON text keeps a seed past 2^53, which an object of JSO
       method: "POST",
       body: JSON.stringify(served.request),
     });
-    assert.equal(response.status, 500);
+    assert.equal(response.status, 200);
   } finally {
     rounded.close();
   }

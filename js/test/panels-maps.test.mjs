@@ -252,7 +252,8 @@ test("the point of a grid of a map panel of a seed draws from its child seed (si
   const seeds = [];
   const simulate = pool.simulate.bind(pool);
   pool.simulate = (key, request, options) => {
-    seeds.push(String(request.seed));
+    // the flow of a point is the parameter `Q` its knob sets, in proportion to it
+    seeds.push([Object.fromEntries(request.preinit).Q, String(request.seed)]);
     return simulate(key, request, options);
   };
   const map = createPanelEndpoint({ bundle: pathToFileURL(other), pool, fetch: fileFetch });
@@ -262,7 +263,11 @@ test("the point of a grid of a map panel of a seed draws from its child seed (si
       body: JSON.stringify({ grid: { flow: [0.5, 1, 2] } }),
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(seeds.sort(), [0, 1, 2].map((g) => childSeed(7, g).toString()).sort());
+    assert.equal(seeds.length, 3);
+    assert.deepEqual(
+      seeds.sort(([a], [b]) => a - b).map(([, seed]) => seed),
+      [0, 1, 2].map((g) => childSeed(7, g).toString()),
+    );
   } finally {
     map.close();
     pool.close();

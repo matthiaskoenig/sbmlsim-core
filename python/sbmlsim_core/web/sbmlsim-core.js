@@ -2078,7 +2078,7 @@ var sbmlsimCore = (() => {
   // panels.mjs
   var CORE_VERSION = "0.80.0";
   var ENGINE = `sbmlsim-core ${CORE_VERSION}`;
-  var BUNDLE_CONTRACT = "panelbundle/6";
+  var BUNDLE_CONTRACT = "panelbundle/7";
   var PANEL_CONTRACT = "panel/2";
   var POPULATION_CONTRACT = "populationpanel/1";
   var POPULATION_RESULT_CONTRACT = "populationresult/1";
@@ -2099,8 +2099,16 @@ var sbmlsimCore = (() => {
       this.headers = headers;
     }
   };
+  function bodyJson(body) {
+    try {
+      return JSON.stringify(body);
+    } catch (error) {
+      if (error instanceof TypeError) return stringifyJson(body);
+      throw error;
+    }
+  }
   function json(status, body, headers = {}) {
-    return new Response(stringifyJson(body), {
+    return new Response(bodyJson(body), {
       status,
       headers: { "content-type": "application/json", ...headers }
     });
@@ -3489,7 +3497,7 @@ var sbmlsimCore = (() => {
       const keys = Object.keys(answer.runs ?? {});
       const bindings = declaration.bindings ?? [];
       const results = await Promise.all(
-        keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal, jobs))
+        keys.map((key) => runState(bundleData, pool, `${id}/${key}`, answer.runs[key], knobs, values, signal, jobs))
       );
       const read = {};
       keys.forEach((key, k) => {
@@ -7649,6 +7657,14 @@ var sbmlsimCore = (() => {
       return new globalThis.Worker(url);
     };
   }
+  function exactSeed(key, value) {
+    if (key === "seed" && typeof value === "number" && !Number.isSafeInteger(value)) {
+      throw new RangeError(
+        `the bundle holds the seed ${value}, which is no integer below 2^53 and lost its digits to JSON.parse: give createInlineEndpoint the bundle as its JSON text`
+      );
+    }
+    return value;
+  }
   function respond(body, status = 200) {
     return new Response(body, { status });
   }
@@ -7657,7 +7673,7 @@ var sbmlsimCore = (() => {
       throw new Error("createInlineEndpoint needs the bundle as its JSON text or an object");
     }
     if (!engine || !mathlib) throw new Error("createInlineEndpoint needs the engine and the math library");
-    const text2 = typeof bundle === "string" ? bundle : stringifyJson(bundle);
+    const text2 = typeof bundle === "string" ? bundle : stringifyJson(bundle, exactSeed);
     const base = new URL(BUNDLE_URL);
     const load2 = async (url) => {
       const target = new URL(String(url), base);

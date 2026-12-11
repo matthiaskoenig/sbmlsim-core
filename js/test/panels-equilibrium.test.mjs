@@ -1,5 +1,5 @@
 // The steady state and the time shift of a run of the panel endpoint (`panels.mjs`, since 0.59.0,
-// `panelbundle/6`) on the bundle of the equilibrated toy of sbmlsim (`fixtures/equilibrium-bundle`):
+// `panelbundle/7`) on the bundle of the equilibrated toy of sbmlsim (`fixtures/equilibrium-bundle`):
 // a drug with a gut depot which lowers the elimination of a marker, the marker equilibrated at the
 // renal function a knob sets before the start, a dose `A_gut + 10` at 120 min and the time shifted
 // by -120 min, so the dose is at 0 of the delivered x. The answers are compared with the answers of
@@ -191,7 +191,7 @@ test("a bundle of panelbundle/3 is refused", async () => {
   });
   const { status, body } = await run("panels/equilibrium/simulate", { values: {} }, old);
   assert.equal(status, 500);
-  assert.match(body.detail, /of the contract panelbundle\/3, not panelbundle\/6/);
+  assert.match(body.detail, /of the contract panelbundle\/3, not panelbundle\/7/);
 });
 
 test("a curve of points answers what the service answers", async () => {

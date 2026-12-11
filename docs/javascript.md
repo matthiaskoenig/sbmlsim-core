@@ -1356,7 +1356,7 @@ An error is `{"detail": "..."}`:
 | 422 | a refused request |
 | 500 | a bundle or model which does not load, a run which fails other than by integration |
 
-### The bundle, `panelbundle/6`
+### The bundle, `panelbundle/7`
 
 `python -m sbmlsim.serve --model id=module:attribute --export DIR` writes the bundle of every model into `DIR/<model id>/`:
 
@@ -1369,7 +1369,7 @@ DIR/<model id>/models/<model key>/model.json    sbmlsim-core compile
 
 | key of `bundle.json` | what it holds |
 |---|---|
-| `contract` | `"panelbundle/6"`; other contracts are refused |
+| `contract` | `"panelbundle/7"` (since 0.81.0, whose runs carry the `seed` of their panel); other contracts are refused |
 | `model`, `variant`, `title`, `sbmlsim`, `created` | the model id, the default variant, the title, the exporting sbmlsim version, the export time |
 | `answers` | per variant: `app`; per panel `declaration`, `data`, `run`; per map panel (`maps`) and population panel (`populations`) `declaration`, `run`; per live figure (`figures`) `declaration`, `runs` |
 | `models` | per model key: `sbml` and `compiled` directories, `variant`, `selections`, `settings`, `absolute_tolerances` per state; keys sharing a `compiled` directory share one compiled model |
@@ -1416,7 +1416,7 @@ A `run` holds `variant`, `model`, `model_sha256`, `start`, `end`, `points`, `cha
 
 ### A panel app of one file
 
-`createInlineEndpoint({ bundle, files, engine, mathlib, workers })` of [the inline build](#the-inline-build) answers from a bundle held in memory (the bundle as its JSON text or an object, its compiled models as bytes by path, the runtime as bytes). The text keeps a seed past 2^53, which `JSON.parse` of a page rounds to a double (since 0.81.0). Its workers start from a `blob:` URL, so the page opens from `file://` ([Python](python.md#a-page-of-one-file)).
+`createInlineEndpoint({ bundle, files, engine, mathlib, workers })` of [the inline build](#the-inline-build) answers from a bundle held in memory (the bundle as its JSON text or an object, its compiled models as bytes by path, the runtime as bytes). The text keeps a seed past 2^53, which `JSON.parse` of a page rounds to a double (since 0.81.0); an object whose seed is such a double is refused, since it is another seed. Its workers start from a `blob:` URL, so the page opens from `file://` ([Python](python.md#a-page-of-one-file)).
 
 ## The inline build
 

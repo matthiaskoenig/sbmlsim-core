@@ -1,6 +1,6 @@
 // The routes of the panel service of sbmlsim (`python -m sbmlsim.serve`) answered inside a page:
 // `createPanelEndpoint` gives a function with the signature of `fetch` which answers the
-// requests of the panels of one model from a bundle (`panelbundle/6`, written by
+// requests of the panels of one model from a bundle (`panelbundle/7`, written by
 // `python -m sbmlsim.serve --export`) and runs their simulations on a pool of workers
 // (`pool.mjs`), so a panel app is a static page without a server.
 //
@@ -132,7 +132,11 @@
 // runs at most `MAX_DRAWS` simulations, which wait for the slots of the pool as the points of a
 // panel do and are dropped when the request aborts.
 //
-// The bundle is of the contract `panelbundle/6` since 0.78.0: its `variant` names the default
+// The bundle is of the contract `panelbundle/7` since 0.81.0: a run of a panel which declares a seed
+// carries it, `seed`, which the endpoint draws the seed of every point from (above); an endpoint of
+// before would run such a run without its seeds, so it refuses a `/7` bundle as one of another
+// contract, and this endpoint refuses a bundle of `/6`.
+// `panelbundle/6` (0.78.0): its `variant` names the default
 // variant, whose answers a request without a variant gets, and `answers` carries them once, under
 // that variant, without the key "". A bundle of `panelbundle/5` carried them twice, under "" and
 // under the variant, since its reader looked the answers up by the query alone. An endpoint of
@@ -218,7 +222,7 @@ export const CORE_VERSION = "0.80.0";
 export const ENGINE = `sbmlsim-core ${CORE_VERSION}`;
 
 /** The contract of a bundle this endpoint reads. */
-export const BUNDLE_CONTRACT = "panelbundle/6";
+export const BUNDLE_CONTRACT = "panelbundle/7";
 
 /** The contract of the declaration and of the simulation of a panel. */
 export const PANEL_CONTRACT = "panel/2";
@@ -283,9 +287,23 @@ class HttpError extends Error {
   }
 }
 
+/**
+ * The JSON of a body: `JSON.stringify`, and a seed past 2^53 (a `BigInt`, see `parseJson`) by its
+ * digits, which `JSON.stringify` refuses, written by `stringifyJson`, whose replacer the large
+ * answers without one do not pay for.
+ */
+function bodyJson(body) {
+  try {
+    return JSON.stringify(body);
+  } catch (error) {
+    if (error instanceof TypeError) return stringifyJson(body);
+    throw error;
+  }
+}
+
 /** A JSON `Response`, a seed past 2^53 (a `BigInt`, see `parseJson`) by its digits. */
 function json(status, body, headers = {}) {
-  return new Response(stringifyJson(body), {
+  return new Response(bodyJson(body), {
     status,
     headers: { "content-type": "application/json", ...headers },
   });
@@ -2097,7 +2115,7 @@ export function createPanelEndpoint(options) {
     const keys = Object.keys(answer.runs ?? {});
     const bindings = declaration.bindings ?? [];
     const results = await Promise.all(
-      keys.map((key) => runState(bundleData, pool, `${id}[${key}]`, answer.runs[key], knobs, values, signal, jobs)),
+      keys.map((key) => runState(bundleData, pool, `${id}/${key}`, answer.runs[key], knobs, values, signal, jobs)),
     );
     const read = {};
     keys.forEach((key, k) => {
