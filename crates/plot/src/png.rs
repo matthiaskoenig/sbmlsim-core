@@ -337,7 +337,10 @@ mod tests {
     #[test]
     fn the_database_holds_the_bundled_fonts_only() {
         assert_eq!(database().len(), 5);
-        let families: Vec<String> = database().faces().map(|f| f.families[0].0.clone()).collect();
+        let families: Vec<String> = database()
+            .faces()
+            .map(|f| f.families[0].0.clone())
+            .collect();
         assert_eq!(
             families,
             [
