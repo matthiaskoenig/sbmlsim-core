@@ -148,7 +148,7 @@ An **inset plot** has its own axes, ticks and legend (always inside) over a whit
 ### Ticks
 
 - **Lines and scripts**: a tick label may hold `\n` (`"0\nfasted"`) and `^{...}` superscripts.
-- **Computed labels** follow matplotlib. A log axis writes plain labels (`0.01`, `1`, `100`) unless a labelled tick reaches 1e5 or lies below 1e-3; then `m×10^{n}` and `10^{n}`. A linear axis whose largest tick is at least 1e6 or below 1e-4 divides its labels by that power and shows `×10^{n}` at the axis end (class `sbmlsim-axis-multiplier`); at the end of the bottom axis it has a line of its own, above the axis title. Color bar labels always carry their power.
+- **Computed labels** follow matplotlib. A log axis writes plain labels (`0.01`, `1`, `100`) unless a labelled tick reaches 1e5 or lies below 1e-3; then `m×10^{n}` and `10^{n}`. A linear axis whose largest tick is at least 1e6 or below 1e-4 divides its labels by that power and shows `×10^{n}` at the axis end (class `sbmlsim-axis-multiplier`); at the end of the bottom axis it has a line of its own, above the axis title. Ticks whose span is short against their values, so that an offset saves at least 4 digits of every label (matplotlib's `ScalarFormatter`), are written above that offset, with the offset at the axis end: ticks from 1 to 1.00000002 are `0` to `2` with `×10^{−8} + 1`, not `1.00000002×10^{0}`. This also applies to a log axis whose span is too short for a ladder. Color bar labels always carry their power.
 - **Log tick positions**: with three decades or more, at the decades (every few decades when they do not fit), with minor ticks at 2 to 9; with fewer, a ladder of 1-2-5, 1-3 or 1-2-3-5 per decade with the other integers as minor ticks; a span under about a factor of 2.5 takes linear ticks.
 - **Minor ticks** are shorter and thinner, in a group `sbmlsim-ticks`. Grid lines are at the major ticks; given `ticks` are the major ticks.
 
@@ -392,7 +392,7 @@ The SVG carries plain light-theme presentation attributes and no `var()`, so ren
 | `sbmlsim-unclipped` | `<g>` | the unclipped part of an element, with its `data-element` |
 | `sbmlsim-frame`, `sbmlsim-inset-panel` | `<rect>` | panel frame and white inset panel |
 | `sbmlsim-row-title` | `<g>` | row title |
-| `sbmlsim-axis-multiplier` | `<g>` | the `×10^n` multiplier of an axis, inside its axis group |
+| `sbmlsim-axis-multiplier` | `<g>` | the `×10^n` multiplier of an axis and its offset (`×10^n + c`), inside its axis group |
 | `sbmlsim-legend-title` | `<text>` | legend title; the legend below the grid is a `sbmlsim-legend` with `data-figure="legend"` |
 | `sbmlsim-error` | `<text>` | message of a plot the renderer could not draw, in place of its marks |
 

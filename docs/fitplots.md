@@ -1,6 +1,6 @@
 # Fit plots
 
-`sbmlsim-fitplots` builds the figures of a fit as [figure/1](plot.md#the-contract-figure1) specs: the starts of a fit, the agreement of the best fit with the data, the parameters, the profile likelihoods, the correlations and the sensitivity indices.
+`sbmlsim-fitplots` builds the figures of a fit as [figure/1](plot.md#the-contract-figure1) specs: the starts of a fit, the agreement of the best fit with the data, the parameters, the profile likelihoods, the correlations, the sensitivity indices and the samples of a sampling of the posterior.
 
 The input of every plot is plain JSON (the result of a fit, of an evaluation, the rows of the measurement table), so the same results give the same spec in Rust, in python and in a web page.
 
@@ -34,6 +34,15 @@ const svg = plot.render(goodnessOfFit({ measurements, simulated: best.simulated,
 
 `plot.fitPlot(name, input)` is the same call by the name of the plot; typed arrays and non-finite numbers are read as such. In Rust `sbmlsim_fitplots::build(plot, input)` gives the JSON of the spec and `sbmlsim_fitplots::figure(plot, input)` the `Figure`.
 
+The plots of a sampling take the answer of `sample` as it is, in python, in a page and of the command line:
+
+```python
+sample = problem.sample(starts=problem.draw_starts(4, sampling="prior"), samples=2000)
+fitplots.chains(sample).save("chains.svg")
+fitplots.marginals({**sample, "best": fit["x"]}).save("marginals.svg")
+fitplots.pairs({**sample, "kind": "histogram"}).save("pairs.svg")
+```
+
 A refused input raises `ValueError` in python and `PlotError` in JavaScript, with the path of the field and what is wrong.
 
 ## The plots
@@ -52,6 +61,9 @@ A refused input raises `ValueError` in python and `PlotError` in JavaScript, wit
 | `profiles` | `profiles` | `profiles` | profiles | the profile likelihood of every parameter with the threshold, the interval and the identifiability |
 | `correlation` | `correlation` | `correlation` | correlation | the correlation matrix as a heat map |
 | `sensitivity` | `sensitivity` | `sensitivity` | sensitivity | the first order and total indices of Sobol or FAST, or `mu_star` and `sigma` of Morris, with their intervals, a panel per output |
+| `chains` | `chains` | `chains` | samples | the trace of the log posterior and of every parameter per chain over the iterations, the burn-in marked, the best and the true values as lines |
+| `marginals` | `marginals` | `marginals` | samples | the density of every parameter after the burn-in as a histogram, the best and the true values as lines |
+| `pairs` | `pairs` | `pairs` | samples | a corner of panels: the densities on the diagonal, every pair of parameters below it as points or a histogram of two dimensions, the best and the true values marked |
 
 A panel without data says so (`no measurements`, `no trace of the iterations`) instead of showing empty axes, and so does a sensitivity panel whose indices are all zero, of an output which does not vary over the samples. Every title is a default one which `title` replaces, an empty `title` for none; `sensitivity` has no default title.
 
@@ -162,9 +174,27 @@ The bands of the prediction are nested areas, the narrower ones darker, beneath 
 | `method` | string | `sobol`, `fast` or `morris`, for the indices and the axis label |
 | `title` | string | the title |
 
+### Samples
+
+The answer of `sample` (`sample/1`) as it is: the form of Rust and of the command line (`chains`, each with `x` and `log_posterior`, and `diagnostics`), the form of JavaScript (the same in camelCase) and the form of python (`x` of the shape `(chains, samples + 1, parameters)`, `log_posterior` and `betas`). The samples are drawn in the space of the sampling, the logarithm of a parameter on a logarithmic scale (`log10(k1)`). A chain of a temperature above one (a `beta` below one of a parallel tempering) samples no posterior and is left out.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `parameters` | list of strings | the ids of the parameters, the columns of a sample |
+| `scales` | list of strings | `lin`, `log` or `log10` per parameter, the space of the samples; linear without |
+| `chains` or `x` | chains, or an array of chains | the samples of every chain, the start first |
+| `diagnostics.burn_in` | int | the samples of every chain before it are left out of `marginals` and `pairs` and marked in `chains`; also read as `burn_in` of the input, which wins |
+| `show` | list of strings | the parameters to draw, in their order; every parameter without |
+| `best`, `true` | lists of numbers | the best (e.g. the `x` of a fit) and the true values in the units of the model, taken to the space of the samples; `truth` is read as well |
+| `bins` | int | the bins of a histogram, 30 by default |
+| `max_points` | int | the most samples a chain of `chains` (1000 by default) and a panel of `pairs` (2000 by default) draws, by a stride |
+| `kind` | `scatter` or `histogram` | what the panels of `pairs` below the diagonal draw |
+| `columns` | int | the panels per row of `marginals`, 3 by default |
+| `title` | string | the title |
+
 ## Gallery
 
-The figures of the test inputs of the crate: a fit of the PEtab benchmark problem of Boehm et al. 2014 with eight starts, with synthetic traces, profiles, correlations and indices of its parameters, and the bands of an ensemble of 101 samples of its posterior.
+The figures of the test inputs of the crate: a fit of the PEtab benchmark problem of Boehm et al. 2014 with eight starts, with synthetic traces, profiles, correlations and indices of its parameters, three chains of 500 samples of its posterior by the adaptive Metropolis algorithm, started near the best fit, and the bands of an ensemble of 101 samples of its posterior.
 
 ![Waterfall](images/fitplots/waterfall.svg)
 
@@ -189,3 +219,9 @@ The figures of the test inputs of the crate: a fit of the PEtab benchmark proble
 ![Correlations](images/fitplots/correlation.svg)
 
 ![Sensitivity indices](images/fitplots/sensitivity.svg)
+
+![MCMC chains](images/fitplots/chains.svg)
+
+![Marginal posteriors](images/fitplots/marginals.svg)
+
+![Pairs of the posterior](images/fitplots/pairs.svg)

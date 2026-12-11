@@ -350,8 +350,11 @@ async function main() {
       clearTimeout(forced);
     }
     server.close();
-    rmSync(profile, { recursive: true, force: true });
-    rmSync(downloads, { recursive: true, force: true });
+    // the helpers of Chrome may still write the profile for a moment after Chrome exited,
+    // which a single removal meets as ENOTEMPTY
+    const removal = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
+    rmSync(profile, removal);
+    rmSync(downloads, removal);
   }
 }
 

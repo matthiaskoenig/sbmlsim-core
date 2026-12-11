@@ -28,9 +28,9 @@
 //! 4. [`fit_stop`] stops it at its next step, and [`fit_close`] drops it.
 //!
 //! The C ABI of the module carries the same calls as `petab_open`, `petab_model`,
-//! `petab_requests`, `petab_evaluate`, `petab_close`, `petab_fit_open`, `petab_fit_ask`,
-//! `petab_fit_tell`, `petab_fit_stop` and `petab_fit_close`, every text as UTF-8 JSON in the
-//! buffers of [`crate::allocate`].
+//! `petab_requests`, `petab_draw_starts`, `petab_evaluate`, `petab_close`, `petab_fit_open`,
+//! `petab_fit_ask`, `petab_fit_tell`, `petab_fit_stop` and `petab_fit_close`, every text as
+//! UTF-8 JSON in the buffers of [`crate::allocate`].
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -290,6 +290,7 @@ pub fn open(request: &[u8]) -> Result<String, String> {
         "upper": numbers(estimated.iter().map(|k| plan.parameters[*k].upper).collect()),
         "simulations": plan.simulations.len(),
         "measurements": plan.measurements.len(),
+        "identity": sbmlsim_petab::results::Identity::of(&plan),
         "defaults": defaults,
         "tables": {
             "yaml": read.yaml,
@@ -351,6 +352,38 @@ pub fn requests(handle: usize, x: &[u8]) -> Result<String, String> {
             })
             .collect();
         serde_json::to_string(&requests).map_err(|err| err.to_string())
+    })
+}
+
+/// The starts of a fit of an open problem drawn with a seed (`Plan::draw_starts`), as JSON
+/// `{"starts": [[...], ...]}`: the JSON `{"count": n, "seed": s, "sampling": "uniform" |
+/// "prior"}`, the seed an integer of `[0, 2^64)`, so a page draws the starts of python and of
+/// the command line to the bit.
+///
+/// # Errors
+///
+/// A handle of no open problem, an input which is no such JSON and a parameter drawn
+/// uniformly whose bounds are not finite.
+pub fn draw_starts(handle: usize, input: &[u8]) -> Result<String, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request {
+        count: usize,
+        #[serde(default)]
+        seed: u64,
+        #[serde(default)]
+        sampling: sbmlsim_petab::starts::StartSampling,
+    }
+    let request: Request = serde_json::from_slice(input).map_err(|err| err.to_string())?;
+    with_plan(handle, |plan| {
+        let starts = plan
+            .draw_starts(request.count, request.seed, request.sampling)
+            .map_err(|err| err.to_string())?;
+        let starts: Vec<Vec<Value>> = starts
+            .into_iter()
+            .map(|start| start.into_iter().map(number).collect())
+            .collect();
+        Ok(json!({ "starts": starts }).to_string())
     })
 }
 
@@ -809,6 +842,22 @@ pub unsafe extern "C" fn petab_requests(
 ) -> u32 {
     // SAFETY: the buffers are the caller's, as documented
     unsafe { answer(requests(handle, bytes(pointer, len)), out) }
+}
+
+/// [`draw_starts`] of the C ABI, with the two words of [`petab_open`] at `out`.
+///
+/// # Safety
+///
+/// As [`petab_open`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petab_draw_starts(
+    handle: usize,
+    pointer: *const u8,
+    len: usize,
+    out: *mut usize,
+) -> u32 {
+    // SAFETY: the buffers are the caller's, as documented
+    unsafe { answer(draw_starts(handle, bytes(pointer, len)), out) }
 }
 
 /// [`evaluate`] of the C ABI: the JSON at `pointer`, the bytes of the values at `values`,
