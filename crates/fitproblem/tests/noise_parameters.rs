@@ -436,14 +436,13 @@ fn a_noise_parameter_of_evaluated_mappings_alone_is_no_parameter_of_the_fit() {
 
 #[test]
 fn a_document_of_the_minor_version_0_is_read_with_its_noise_parameters_joined() {
-    let (document, _) = document();
-    // the toy decay of the fixtures is a document of `fitproblem/1`, which the reader writes
-    // as one of the contract of its noise parameters
-    assert_eq!(
-        Case::read("toy_decay").problem()["problem"]["contract"],
-        "fitproblem/1"
-    );
+    // a document of `fitproblem/1`, which the reader writes as one of its own contract with
+    // the noise parameters joined
+    let (document, _) = document_with(|document| {
+        document["contract"] = json!("fitproblem/1");
+    });
     assert_eq!(document.contract, "fitproblem/1.2");
+    assert!(document.parameters.iter().any(|p| p.noise));
 }
 
 #[test]

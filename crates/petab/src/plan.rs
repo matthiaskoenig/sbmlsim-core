@@ -348,6 +348,10 @@ struct SbmlsimExtension {
     absolute_tolerance: Option<f64>,
     /// The observables which are no data of the likelihood.
     excluded: HashSet<String>,
+    /// The start of the curve of a fit mapping which starts before its data, by its key
+    /// ([`mapping_key`]): `observables.<key>.start` (extension 0.10.0 of sbmlsim), in the time
+    /// of the measurements; a measurement of the curve is a first point only at its start.
+    starts: HashMap<String, f64>,
     /// The scale of every parameter, `settings.parameter_scale`.
     parameter_scale: Option<ParameterScale>,
     /// The scales of the parameters which have one of their own, `parameters.<id>.scale`.
@@ -414,6 +418,15 @@ fn read_extension(content: &serde_json::Value) -> Result<SbmlsimExtension, Petab
             let data = |kind: &str| kind == "training" || (validation && kind == "validation");
             if kind.is_some_and(|kind| !data(kind)) {
                 extension.excluded.insert(id.clone());
+            }
+            if let Some(start) = observable.get("start") {
+                let start = start.as_f64().filter(|start| start.is_finite()).ok_or_else(|| {
+                    PetabError::Unsupported(format!(
+                        "the extension 'sbmlsim' gives the fit mapping '{id}' the start {start} \
+                         of its curve, which is no finite number"
+                    ))
+                })?;
+                extension.starts.insert(id.clone(), start);
             }
         }
     }
@@ -728,6 +741,17 @@ impl Plan {
 
         // the measurements, whose observables and noise become rules of their model
         let mut measurements = Vec::with_capacity(problem.measurements.len());
+        // the start of the curve of the fit mapping of every measurement, see `before_changes`
+        let mut starts = Vec::with_capacity(problem.measurements.len());
+        // the observables measured in several experiments, whose fit mappings are keyed by
+        // their experiment too, see `mapping_key`
+        let mut experiments_of: HashMap<&str, HashSet<Option<&str>>> = HashMap::new();
+        for measurement in &problem.measurements {
+            experiments_of
+                .entry(measurement.observable.as_str())
+                .or_default()
+                .insert(measurement.experiment.as_deref());
+        }
         for (row, measurement) in problem.measurements.iter().enumerate() {
             let simulation = measurement_simulation[row];
             let model = keys[simulation].0;
@@ -842,6 +866,12 @@ impl Plan {
                     },
                 )
             });
+            let key = mapping_key(
+                &observable.id,
+                measurement.experiment.as_deref(),
+                experiments_of[measurement.observable.as_str()].len() > 1,
+            );
+            starts.push(extension.starts.get(&key).copied());
             measurements.push(PlannedMeasurement {
                 simulation,
                 observable: observable.id.clone(),
@@ -857,7 +887,7 @@ impl Plan {
             });
         }
         if data_at_change == DataAtChange::Before {
-            before_changes(&mut measurements);
+            before_changes(&mut measurements, &starts);
         }
 
         // the requests
@@ -1654,7 +1684,7 @@ fn inner_measurement(
 /// The measurements of `before`: a measurement at a change after the start reads the state
 /// before it, except one at the first time of the measurements of its observable in its
 /// simulation which are measured at a later time as well, the start of a collection.
-fn before_changes(measurements: &mut [PlannedMeasurement]) {
+fn before_changes(measurements: &mut [PlannedMeasurement], starts: &[Option<f64>]) {
     let mut first: HashMap<(usize, String), (f64, bool)> = HashMap::new();
     for m in measurements.iter() {
         let entry = first
@@ -1666,9 +1696,28 @@ fn before_changes(measurements: &mut [PlannedMeasurement]) {
             entry.1 = true;
         }
     }
-    for m in measurements.iter_mut() {
+    for (m, start) in measurements.iter_mut().zip(starts) {
         let (time, later) = first[&(m.simulation, m.observable.clone())];
-        m.after = later && m.time == time;
+        // a curve which starts before its data (`start` of its fit mapping) has a first point
+        // only at its start, within the resolution of the time of `row_of`
+        let at_start = start.map_or(m.time == time, |start| {
+            m.time <= start + 1e-9 * start.abs().max(1.0)
+        });
+        m.after = later && at_start;
+    }
+}
+
+/// The key of the fit mapping of a measurement in the extension `sbmlsim`, sbmlsim's
+/// `PetabReader`: the observable, and `<observable>_<experiment>` for an observable which is
+/// measured in several experiments (`default_experiment` for a measurement of none).
+fn mapping_key(observable: &str, experiment: Option<&str>, several: bool) -> String {
+    if several {
+        format!(
+            "{observable}_{}",
+            experiment.unwrap_or("default_experiment")
+        )
+    } else {
+        observable.to_string()
     }
 }
 

@@ -349,11 +349,12 @@ sbmlsim writes problems with the extension `sbmlsim` (`sbmlsim.fit.petab_v2`). I
 
 | field | effect |
 | --- | --- |
-| `settings.data_at_change` | `before` reads a measurement at a change after the start before the change, except the first time of an observable of an experiment that is also measured later |
+| `settings.data_at_change` | `before` reads a measurement at a change after the start before the change, except the first time of an observable of an experiment that is also measured later (with `observables.<id>.start` only the times at that start, so a curve which starts before its data has no such time) |
 | `settings.relative_tolerance`, `settings.absolute_tolerance` | the integrator tolerances (the smallest of their kinds) |
 | `parameters.<id>.scale`, else `settings.parameter_scale` | the search scale of [the fit](#the-fit): `LINEAR`, `LOG` or `LOG10`; any other name is refused |
 | `parameters.<id>.parameter_type` | `offset`, `scaling` or `sigma`, the inner parameters of a [hierarchical fit](#hierarchical-optimization), as the column `parameterType` |
 | `observables.<id>.kind` | only training data enter the likelihood; validation data and outliers are simulated and reported. A validation problem (`role: validation`) uses its validation data |
+| `observables.<id>.start` | the start of the curve of the fit mapping (extension 0.10.0), in the time of the measurements, before its first measurement, e.g. the dose of urine collected from it whose first row is the end of the first collection; read only with `data_at_change` `before`. The key is the observable, or `<observable>_<experiment>` for an observable measured in several experiments |
 
 `ExtensionPolicy::Ignore` (`extension="ignore"`) reads a problem as a tool without the extension. Any other required extension is refused.
 

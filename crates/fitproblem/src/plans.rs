@@ -155,14 +155,6 @@ fn first_after(x: &[f64], start: Option<f64>, plan: &Plan, at_change: &[i64]) ->
         .collect()
 }
 
-/// Whether a mapping reads the time as its x.
-fn over_time(document: &FitProblem, k: usize) -> bool {
-    document.mappings[k]
-        .x
-        .as_ref()
-        .is_some_and(|x| x.id == TIME)
-}
-
 /// The plan of a group and of its mappings, see the module.
 ///
 /// # Errors
@@ -188,14 +180,14 @@ pub(crate) fn group_plan(
         Some(points) => points.plan(&plan, 0, model)?,
     };
     let changes = first.change_times();
-    let at_data_selections = group
-        .mappings
-        .iter()
-        .all(|&k| document.mappings[k].source != Source::Observable && over_time(document, k));
+    let at_data_selections = group.mappings.iter().all(|&k| {
+        document.mappings[k].source != Source::Observable && document.mappings[k].reads_time()
+    });
     let pointwise = if at_data_selections
         || points.as_ref().is_some_and(|p| p.flat.len() != 1)
         || !group.mappings.iter().all(|&k| {
-            over_time(document, k) && document.mappings[k].observation == Observation::Timecourse
+            document.mappings[k].reads_time()
+                && document.mappings[k].observation == Observation::Timecourse
         }) {
         None
     } else {
@@ -238,7 +230,7 @@ pub(crate) fn group_plan(
     if !at_data {
         for &k in &group.mappings {
             let mapping = &document.mappings[k];
-            if mapping.observation != Observation::Timecourse || !over_time(document, k) {
+            if mapping.observation != Observation::Timecourse || !mapping.reads_time() {
                 continue;
             }
             let times = mapping.data.x.clone().unwrap_or_default();
