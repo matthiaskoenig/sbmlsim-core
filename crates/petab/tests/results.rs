@@ -69,7 +69,9 @@ fn the_answers_of_the_analyses_read_back_to_the_bit() {
         .unwrap();
     let mut results = Results::new(Identity::of(executor.plan()));
     results.push(FIT, None, &fit).unwrap();
-    results.push(PROFILE, Some("at the best fit"), &profiles).unwrap();
+    results
+        .push(PROFILE, Some("at the best fit"), &profiles)
+        .unwrap();
     results.push(SAMPLE, None, &sample).unwrap();
     let text = results.to_json();
     let read = Results::from_json(&text).unwrap();
@@ -148,7 +150,10 @@ fn every_double_reads_back_as_it_was() {
 #[test]
 fn a_store_of_another_contract_or_wrong_columns_is_refused() {
     for (text, expected) in [
-        (r#"{"contract": "results/2", "problem": {}, "entries": []}"#, "results/2"),
+        (
+            r#"{"contract": "results/2", "problem": {}, "entries": []}"#,
+            "results/2",
+        ),
         (r#"{"problem": {}, "entries": []}"#, "no contract"),
         (
             r#"{"contract": "results/1", "problem": {"digest": "", "engine": "", "parameters": []},
@@ -177,7 +182,8 @@ fn the_digest_of_a_problem_is_the_one_of_its_files() {
     let plan = plan_of("problem.yaml", &files);
     assert!(plan.digest.starts_with("sha256:") && plan.digest.len() == 7 + 64);
     // the same files in a directory and under another name of the YAML file
-    let on_disk = PetabProblem::from_path(root().join("docs/demo/conversion/problem.yaml")).unwrap();
+    let on_disk =
+        PetabProblem::from_path(root().join("docs/demo/conversion/problem.yaml")).unwrap();
     assert_eq!(on_disk.digest, plan.digest);
     let mut moved: InMemory = HashMap::new();
     for (name, bytes) in &files {
@@ -193,7 +199,11 @@ fn the_digest_of_a_problem_is_the_one_of_its_files() {
     let mut changed = files.clone();
     let measurements = changed.get_mut("measurements.tsv").unwrap();
     let last = measurements.len() - 2;
-    measurements[last] = if measurements[last] == b'1' { b'2' } else { b'1' };
+    measurements[last] = if measurements[last] == b'1' {
+        b'2'
+    } else {
+        b'1'
+    };
     let other = plan_of("problem.yaml", &changed);
     assert_ne!(other.digest, plan.digest);
     let store = Results::new(Identity::of(&plan));
@@ -204,4 +214,57 @@ fn the_digest_of_a_problem_is_the_one_of_its_files() {
     older.problem.engine = "0.1.0".to_string();
     let mismatch = older.check(&plan).unwrap().unwrap();
     assert_eq!(mismatch.stored, "0.1.0");
+}
+
+/// The stores python and a page wrote (`testdata/results`, see `python/tests/test_results.py`
+/// and `js/test/results.test.mjs`) are stores of the problem there, whose answers Rust reads as
+/// its own types and whose starts are the ones Rust draws.
+#[test]
+fn the_stores_of_python_and_of_a_page_are_read_as_answers_of_rust() {
+    let directory = root().join("testdata/results");
+    let read = PetabProblem::from_path(directory.join("problem/problem.yaml")).unwrap();
+    let plan = Plan::new(&read, &Options::default()).unwrap();
+    let starts = plan.fit_starts(3, 1, StartSampling::Prior).unwrap();
+    for name in ["python.json", "javascript.json"] {
+        let text = std::fs::read_to_string(directory.join(name)).unwrap();
+        let store = Results::from_json(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // a fixture of an earlier engine is of this problem still
+        store.check(&plan).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let fit: FitRuns = store.get(FIT, None).unwrap().unwrap();
+        let drawn: Vec<Vec<f64>> = fit.runs.iter().map(|run| run.start.clone()).collect();
+        assert_eq!(bits(&drawn), bits(&starts), "{name}");
+        let profiles: Profiles = store.get(PROFILE, None).unwrap().unwrap();
+        assert_eq!(profiles.parameters, ["k1", "k2"], "{name}");
+        let sample: SampleAnswer = store.get(SAMPLE, None).unwrap().unwrap();
+        assert_eq!(sample.chains.chains[0].x.len(), 31, "{name}");
+        let opaque = &store
+            .entries
+            .iter()
+            .find(|entry| entry.kind == "opaque")
+            .unwrap()
+            .value;
+        let specials: Vec<f64> = match opaque {
+            Tree::Map(fields) => fields
+                .iter()
+                .find(|(key, _)| key == "specials")
+                .unwrap()
+                .1
+                .read()
+                .unwrap(),
+            other => panic!("{name}: {other:?}"),
+        };
+        let expected = [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -0.0,
+            5e-324,
+            f64::MAX,
+            0.1,
+        ];
+        assert_eq!(bits(&specials), bits(&expected.to_vec()), "{name}");
+        // written by Rust and read again, every entry is the same
+        let again = Results::from_json(&store.to_json()).unwrap();
+        assert_eq!(bits(&again.entries), bits(&store.entries), "{name}");
+    }
 }

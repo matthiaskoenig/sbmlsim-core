@@ -455,6 +455,8 @@ impl PetabProblemPy {
     /// evaluation and the optimizer searches the other estimated parameters; `x` holds every
     /// estimated parameter still, the inner ones at their optimum, whose ids the answer gives
     /// as `inner_parameters` (empty without).
+    // the keywords of python, one argument each
+    #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (settings=None, *, starts=None, seed=0, sampling="uniform", threads=None, hierarchical=false))]
     fn fit<'py>(
         &self,
@@ -485,9 +487,7 @@ impl PetabProblemPy {
                     .map_err(petab_error)?,
                 Err(_) => {
                     let points: Vec<Vec<f64>> = starts.extract().map_err(|_| {
-                        PyValueError::new_err(
-                            "starts is a number of starts or a list of points",
-                        )
+                        PyValueError::new_err("starts is a number of starts or a list of points")
                     })?;
                     if points.is_empty() {
                         return Err(PyValueError::new_err("a fit has at least one start"));
@@ -501,7 +501,10 @@ impl PetabProblemPy {
         };
         let threads = threads.unwrap_or_else(default_threads);
         let answer = py
-            .detach(|| self.executor.fit_runs(&starts, &settings, threads, hierarchical))
+            .detach(|| {
+                self.executor
+                    .fit_runs(&starts, &settings, threads, hierarchical)
+            })
             .map_err(petab_error)?;
         fit_dict(py, &answer)
     }
@@ -687,7 +690,8 @@ impl PetabProblemPy {
     ///
     /// The chains start at `x` (the nominal values without), usually the best fit, or at
     /// `starts`: one chain per start of `"adaptive_metropolis"`, one start per chain of a
-    /// parallel tempering, the first walkers of an ensemble. `method` is
+    /// parallel tempering, the first walkers of an ensemble; `draw_starts(n, sampling="prior")`
+    /// draws them from the priors. `method` is
     /// `"adaptive_metropolis"`, `"parallel_tempering"`, `"adaptive_parallel_tempering"` or
     /// `"ensemble"`, `samples` the iterations, `proposal` the adaptive proposal of the
     /// Metropolis chains (`decay_constant`, `threshold_sample`, `reg_factor`, `cov0`,
@@ -772,7 +776,9 @@ fn start_sampling(name: &str) -> PyResult<sbmlsim_petab::starts::StartSampling> 
     StartSampling::from_name(name).ok_or_else(|| {
         PyValueError::new_err(format!(
             "sampling: {name:?} is none of {}",
-            StartSampling::NAMES.map(|name| format!("{name:?}")).join(", ")
+            StartSampling::NAMES
+                .map(|name| format!("{name:?}"))
+                .join(", ")
         ))
     })
 }

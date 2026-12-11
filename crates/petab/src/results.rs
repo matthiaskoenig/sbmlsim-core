@@ -227,10 +227,12 @@ impl Results {
                 self.problem.parameters, identity.parameters
             )));
         }
-        Ok((self.problem.engine != identity.engine).then(|| EngineMismatch {
-            stored: self.problem.engine.clone(),
-            current: identity.engine,
-        }))
+        Ok(
+            (self.problem.engine != identity.engine).then(|| EngineMismatch {
+                stored: self.problem.engine.clone(),
+                current: identity.engine,
+            }),
+        )
     }
 }
 
@@ -419,8 +421,10 @@ fn decode_column(mut map: Map<String, Value>) -> Result<Tree, String> {
         ));
     }
     let values: Vec<f64> = bytes
-        .chunks_exact(8)
-        .map(|chunk| f64::from_le_bytes(chunk.try_into().expect("8 bytes")))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|chunk| f64::from_le_bytes(*chunk))
         .collect();
     let shape = shape.unwrap_or_else(|| vec![values.len()]);
     let size = shape
@@ -782,14 +786,12 @@ impl<'de> Deserializer<'de> for Reader {
             }
             Tree::Float(x) => visitor.visit_f64(x),
             Tree::String(text) => visitor.visit_string(text),
-            Tree::Array(items) => {
-                visitor.visit_seq(de::value::SeqDeserializer::new(items.into_iter().map(Reader)))
-            }
-            Tree::Map(entries) => {
-                visitor.visit_map(de::value::MapDeserializer::new(
-                    entries.into_iter().map(|(key, value)| (key, Reader(value))),
-                ))
-            }
+            Tree::Array(items) => visitor.visit_seq(de::value::SeqDeserializer::new(
+                items.into_iter().map(Reader),
+            )),
+            Tree::Map(entries) => visitor.visit_map(de::value::MapDeserializer::new(
+                entries.into_iter().map(|(key, value)| (key, Reader(value))),
+            )),
         }
     }
 
@@ -886,7 +888,11 @@ impl<'de> de::VariantAccess<'de> for Reader {
     ) -> Result<T::Value, TreeError> {
         seed.deserialize(self)
     }
-    fn tuple_variant<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value, TreeError> {
+    fn tuple_variant<V: Visitor<'de>>(
+        self,
+        _len: usize,
+        visitor: V,
+    ) -> Result<V::Value, TreeError> {
         self.deserialize_any(visitor)
     }
     fn struct_variant<V: Visitor<'de>>(

@@ -566,9 +566,8 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
         fs::write(path, executor.plan().simulation_table(&evaluation))
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
-    let mut results = sbmlsim_petab::results::Results::new(
-        sbmlsim_petab::results::Identity::of(executor.plan()),
-    );
+    let mut results =
+        sbmlsim_petab::results::Results::new(sbmlsim_petab::results::Identity::of(executor.plan()));
     if args.fit {
         let threads = args.threads.unwrap_or_else(|| {
             std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)

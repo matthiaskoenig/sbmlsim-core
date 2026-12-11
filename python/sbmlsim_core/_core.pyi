@@ -938,8 +938,9 @@ class PetabProblem:
     ) -> dict[str, Any]:
         """Samples the posterior by Markov chain Monte Carlo (`sample/1`).
 
-        The chains start at `x` (the nominal values without) or at `starts` and sample the
-        space of the fit inside the bounds. The answer holds the samples as arrays of numpy,
+        The chains start at `x` (the nominal values without) or at `starts`, e.g. draws of
+        the priors (`starts=problem.draw_starts(4, sampling="prior")`), and sample the space
+        of the fit inside the bounds. The answer holds the samples as arrays of numpy,
         `x` and `values` of the shape `(chains, iterations + 1, parameters)`, the
         `log_posterior` and `log_prior` of every sample, the `acceptance` and `betas` of every
         chain, the `swap_rates` and the `diagnostics` (`burn_in`, `ess`, `autocorrelation`).

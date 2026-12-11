@@ -3,8 +3,9 @@
 A store is one JSON document of the contract `results/1`: the identity of the problem (the
 digest of its files, the version of the engine and its estimated parameters) and a list of
 entries, each a `kind`, an optional `name` and a `value`. The entries of the kinds `fit`,
-`profile` and `sample` are the answers of `PetabProblem.fit`, `PetabProblem.profile` and
-`PetabProblem.sample` and read back as the very dicts and arrays these methods give; an entry
+`profile`, `sample` and `ensemble` are the answers of `PetabProblem.fit`,
+`PetabProblem.profile`, `PetabProblem.sample` and `PetabProblem.predict_ensemble` and read
+back as the very dicts and arrays these methods give; an entry
 of any other kind is an opaque value (a dict of lists, numbers and numpy arrays) which reads
 back with its arrays of doubles as numpy arrays. JavaScript (`saveResults` and `loadResults`
 of `sbmlsim-core/results`) and Rust (`sbmlsim_petab::results`) read and write the same stores.
@@ -46,7 +47,7 @@ __all__ = ["CONTRACT", "KINDS", "Results", "ResultsWarning", "load", "loads"]
 CONTRACT = "results/1"
 """The contract of a store."""
 
-KINDS: tuple[str, ...] = ("fit", "profile", "sample")
+KINDS: tuple[str, ...] = ("fit", "profile", "sample", "ensemble")
 """The kinds whose entries read back as the answers of the methods of a problem."""
 
 _F64 = "f64"
@@ -304,7 +305,9 @@ def _sample_value(stored: Any) -> dict[str, Any]:
         "log_posterior": stacked("log_posterior", (n,)),
         "log_prior": stacked("log_prior", (n,)),
         "betas": np.array([float(chain["beta"]) for chain in chains], dtype=float),
-        "acceptance": np.array([float(chain["acceptance"]) for chain in chains], dtype=float),
+        "acceptance": np.array(
+            [float(chain["acceptance"]) for chain in chains], dtype=float
+        ),
         "swap_rates": _array(value["swap_rates"]),
         "iterations": int(value["iterations"]),
         "evaluations": int(value["evaluations"]),
@@ -321,10 +324,36 @@ def _sample_value(stored: Any) -> dict[str, Any]:
     }
 
 
+def _ensemble_value(stored: Any) -> dict[str, Any]:
+    value = _decode(stored, arrays=True)
+    value["failures"] = [(int(member), message) for member, message in value["failures"]]
+    for key in ("levels", "quantiles"):
+        value[key] = _array(value[key])
+    for curve in value["curves"]:
+        times = len(curve["time"]) if isinstance(curve["time"], np.ndarray | list) else 0
+        curve["time"] = _array(curve["time"])
+        for part in ("prediction", "observation"):
+            summary = curve[part]
+            if summary is None:
+                continue
+            for key in ("median", "mean", "std"):
+                summary[key] = _array(summary[key])
+            for band in summary["bands"]:
+                band["level"] = float(band["level"])
+                band["lower"] = _array(band["lower"])
+                band["upper"] = _array(band["upper"])
+            summary["quantiles"] = _array(summary["quantiles"], (0, times))
+    value.pop("seconds", None)
+    return value
+
+
 def _stored_value(kind: str, value: Any) -> Any:
     if kind == "fit":
         runs = value.get("runs", [value])
-        stored = {"runs": [_stored_run(run) for run in runs], "seconds": value["seconds"]}
+        stored = {
+            "runs": [_stored_run(run) for run in runs],
+            "seconds": value["seconds"],
+        }
         if value.get("inner_parameters"):
             stored["inner_parameters"] = list(value["inner_parameters"])
         return stored
@@ -340,6 +369,8 @@ def _answer(kind: str, stored: Any) -> Any:
         return _profile_value(stored)
     if kind == "sample":
         return _sample_value(stored)
+    if kind == "ensemble":
+        return _ensemble_value(stored)
     return _decode(stored, arrays=True)
 
 
@@ -377,7 +408,7 @@ class Results:
         self.entries: list[dict[str, Any]] = []
 
     def add(self, kind: str, value: Any, *, name: str | None = None) -> None:
-        """Add an answer of a kind: of `fit`, `profile` and `sample` the answer of that method.
+        """Add an answer of a kind, of `fit`, `profile`, `sample` and `ensemble` that of its method.
 
         An answer of another kind is a dict of lists, numbers, texts and numpy arrays.
         """
@@ -413,6 +444,7 @@ class Results:
         Path(path).write_text(self.dumps(), encoding="utf-8")
 
     def __repr__(self) -> str:
+        """Get the digest of the problem and the kinds of the entries."""
         kinds = ", ".join(entry["kind"] for entry in self.entries)
         return f"Results(problem={self.problem['digest']!r}, entries=[{kinds}])"
 
@@ -420,7 +452,8 @@ class Results:
 def loads(text: str, *, problem: Any = None, check: bool = True) -> Results:
     """Read a store from its JSON.
 
-    Every entry of `fit`, `profile` and `sample` is the answer of that method, every other one
+    Every entry of `fit`, `profile`, `sample` and `ensemble` is the answer of that method, every
+    other one
     its value with its arrays of doubles as numpy arrays.
 
     Args:
@@ -488,6 +521,8 @@ def loads(text: str, *, problem: Any = None, check: bool = True) -> Results:
     return store
 
 
-def load(path: str | PathLike[str], *, problem: Any = None, check: bool = True) -> Results:
+def load(
+    path: str | PathLike[str], *, problem: Any = None, check: bool = True
+) -> Results:
     """Read a store from a file, see `loads`."""
     return loads(Path(path).read_text(encoding="utf-8"), problem=problem, check=check)

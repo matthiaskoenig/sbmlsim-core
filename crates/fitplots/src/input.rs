@@ -546,10 +546,11 @@ fn optional_rows<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<Vec<f64>>
         .transpose()
 }
 
+/// The samples of every chain, a matrix of a sample per row each.
+type Blocks = Vec<Vec<Vec<f64>>>;
+
 /// Reads an optional array of matrices of numbers, `null` for none.
-fn optional_blocks<'de, D: Deserializer<'de>>(
-    d: D,
-) -> Result<Option<Vec<Vec<Vec<f64>>>>, D::Error> {
+fn optional_blocks<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Blocks>, D::Error> {
     Option::<Vec<Vec<Vec<Number>>>>::deserialize(d)?
         .map(|blocks| {
             blocks
@@ -598,7 +599,7 @@ struct RawSamples {
     #[serde(default)]
     chains: Option<Vec<RawChain>>,
     #[serde(default, deserialize_with = "optional_blocks")]
-    x: Option<Vec<Vec<Vec<f64>>>>,
+    x: Option<Blocks>,
     #[serde(default, alias = "logPosterior", deserialize_with = "optional_rows")]
     log_posterior: Option<Vec<Vec<f64>>>,
     #[serde(default, deserialize_with = "optional_numbers")]
@@ -611,7 +612,12 @@ struct RawSamples {
     show: Option<Vec<String>>,
     #[serde(default, deserialize_with = "optional_numbers")]
     best: Option<Vec<f64>>,
-    #[serde(rename = "true", alias = "truth", default, deserialize_with = "optional_numbers")]
+    #[serde(
+        rename = "true",
+        alias = "truth",
+        default,
+        deserialize_with = "optional_numbers"
+    )]
     truth: Option<Vec<f64>>,
     #[serde(default)]
     bins: Option<usize>,
@@ -779,7 +785,10 @@ impl Samples {
             if let Some(values) = values
                 && values.len() != d
             {
-                return Err(format!("{d} parameters and {} values of {name}", values.len()));
+                return Err(format!(
+                    "{d} parameters and {} values of {name}",
+                    values.len()
+                ));
             }
         }
         if raw.bins == Some(0) {

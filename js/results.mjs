@@ -1,6 +1,7 @@
 // The store of the results of the analyses of a PEtab problem (since 0.81.0), the contract
 // `results/1`: one JSON document of the identity of the problem and of the answers of `fit`,
-// `profile` and `sample` of a problem of `petab.mjs`, and of any other analysis as an opaque
+// `profile`, `sample` and `predictEnsemble` (the kind `ensemble`) of a problem of `petab.mjs`,
+// and of any other analysis as an opaque
 // value, which python (`sbmlsim_core.results`) and Rust (`sbmlsim_petab::results`) read and
 // write as well.
 //
@@ -16,13 +17,13 @@
 // little-endian bytes, a number which is not finite the same object of the shape `[]`.
 
 import { LITTLE_ENDIAN, parseJson, stringifyJson } from "./calls.mjs";
-import { analysisValue, sampleValue } from "./petab.mjs";
+import { analysisValue, ensembleValue, sampleValue } from "./petab.mjs";
 
 /** The contract of a store. */
 export const RESULTS_CONTRACT = "results/1";
 
 /** The kinds of the answers a store reads into the values of `petab.mjs`. */
-export const RESULT_KINDS = Object.freeze(["fit", "profile", "sample"]);
+export const RESULT_KINDS = Object.freeze(["fit", "profile", "sample", "ensemble"]);
 
 /** The contract of the answer of a sampling, which a stored sampling carries. */
 const SAMPLE_CONTRACT = "sample/1";
@@ -264,6 +265,9 @@ function storedValue(kind, value) {
       return snakeValue(value);
     case "sample":
       return storedSample(value);
+    case "ensemble":
+      // the failures as the pairs of Rust and python
+      return { ...value, failures: value.failures.map(({ member, message }) => [member, message]) };
     default:
       return value;
   }
@@ -285,6 +289,10 @@ function answerOf(kind, stored) {
     case "sample": {
       const value = decode(stored, true);
       return sampleValue(value, value.seconds);
+    }
+    case "ensemble": {
+      const value = decode(stored, true);
+      return ensembleValue(value, value.seconds ?? null);
     }
     default:
       return decode(stored, false);
@@ -308,7 +316,8 @@ function identityOf(problem) {
 
 /**
  * The JSON of a store of results (`results/1`): the identity of the problem and its entries,
- * every answer of `fit`, `profile` and `sample` as python and Rust read it, and every other
+ * every answer of `fit`, `profile`, `sample` and `predictEnsemble` (`ensemble`) as python and
+ * Rust read it, and every other
  * kind as it is, its typed arrays and numbers to the bit.
  *
  * @param {object} store
@@ -332,7 +341,8 @@ export function saveResults({ problem, entries = [] } = {}) {
 }
 
 /**
- * Reads a store of results (`results/1`): every answer of `fit`, `profile` and `sample` as that
+ * Reads a store of results (`results/1`): every answer of `fit`, `profile`, `sample` and
+ * `ensemble` as that
  * method gives it, every other kind with its arrays of doubles as `Float64Array`s.
  *
  * With a `problem`, a store of another problem (another digest of its files or other estimated

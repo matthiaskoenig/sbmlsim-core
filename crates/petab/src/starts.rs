@@ -255,11 +255,8 @@ impl Executor {
         let plan = self.plan();
         let (problem, outer) = if hierarchical {
             // the optimizer searches the outer parameters, from the outer values of every start
-            let problem = self.hierarchical_problem(
-                first,
-                sbmlsim_fit::JacobianChoice::Auto,
-                threads,
-            )?;
+            let problem =
+                self.hierarchical_problem(first, sbmlsim_fit::JacobianChoice::Auto, threads)?;
             let inner: Vec<usize> = plan.inner_plan()?.parameters.iter().map(|p| p.0).collect();
             let estimated = plan.estimated();
             let outer: Vec<Vec<f64>> = starts
@@ -305,41 +302,45 @@ impl Executor {
         let runs: Vec<FitRun> = starts
             .iter()
             .zip(answers)
-            .map(|(start, answer)| match answer.map_err(|e| e.to_string()).and_then(|(_, fit)| {
-                point(start, &fit).map(|x| (x, fit)).map_err(|e| e.to_string())
-            }) {
-                Ok((x, fit)) => FitRun {
-                    start: start.clone(),
-                    x,
-                    objective: fit.cost - offset,
-                    cost: fit.cost,
-                    status: fit.status.clone(),
-                    polish_status: fit.polish_status.clone(),
-                    iterations: fit.iterations,
-                    evaluations: fit.evaluations,
-                    jacobians: fit.jacobians,
-                    seconds: Some(fit.seconds),
-                    simulations: None,
-                    offset: None,
-                    trace: fit.trace.clone(),
-                    error: None,
-                },
-                Err(err) => FitRun {
-                    start: start.clone(),
-                    x: start.clone(),
-                    objective: f64::INFINITY,
-                    cost: f64::INFINITY,
-                    status: sbmlsim_fit::FAILED_RUN.to_string(),
-                    polish_status: None,
-                    iterations: 0,
-                    evaluations: 0,
-                    jacobians: 0,
-                    seconds: None,
-                    simulations: None,
-                    offset: None,
-                    trace: Vec::new(),
-                    error: Some(err),
-                },
+            .map(|(start, answer)| {
+                match answer.map_err(|e| e.to_string()).and_then(|(_, fit)| {
+                    point(start, &fit)
+                        .map(|x| (x, fit))
+                        .map_err(|e| e.to_string())
+                }) {
+                    Ok((x, fit)) => FitRun {
+                        start: start.clone(),
+                        x,
+                        objective: fit.cost - offset,
+                        cost: fit.cost,
+                        status: fit.status.clone(),
+                        polish_status: fit.polish_status.clone(),
+                        iterations: fit.iterations,
+                        evaluations: fit.evaluations,
+                        jacobians: fit.jacobians,
+                        seconds: Some(fit.seconds),
+                        simulations: None,
+                        offset: None,
+                        trace: fit.trace.clone(),
+                        error: None,
+                    },
+                    Err(err) => FitRun {
+                        start: start.clone(),
+                        x: start.clone(),
+                        objective: f64::INFINITY,
+                        cost: f64::INFINITY,
+                        status: sbmlsim_fit::FAILED_RUN.to_string(),
+                        polish_status: None,
+                        iterations: 0,
+                        evaluations: 0,
+                        jacobians: 0,
+                        seconds: None,
+                        simulations: None,
+                        offset: None,
+                        trace: Vec::new(),
+                        error: Some(err),
+                    },
+                }
             })
             .collect();
         if let Some(error) = runs

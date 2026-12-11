@@ -32,6 +32,8 @@ var sbmlsimCore = (() => {
     PetabError: () => PetabError,
     Plot: () => Plot,
     PlotError: () => PlotError,
+    RESULTS_CONTRACT: () => RESULTS_CONTRACT,
+    ResultsError: () => ResultsError,
     SamplingError: () => SamplingError,
     SensitivityError: () => SensitivityError,
     StatsError: () => StatsError,
@@ -55,7 +57,9 @@ var sbmlsimCore = (() => {
     histogram: () => histogram,
     hydrateFigures: () => hydrateFigures,
     loadPlot: () => loadPlot,
-    openPetab: () => openPetab
+    loadResults: () => loadResults,
+    openPetab: () => openPetab,
+    saveResults: () => saveResults
   });
 
   // compile.mjs
@@ -604,20 +608,20 @@ var sbmlsimCore = (() => {
     return (request, json2) => {
       const text2 = new TextEncoder().encode(JSON.stringify(json2));
       const bytes = request.bytes();
-      const { status, answer, doubles } = withBuffers(exports, "compiler.wasm", (buffers) => {
+      const { status, answer, doubles: doubles2 } = withBuffers(exports, "compiler.wasm", (buffers) => {
         const input = buffers.put(text2);
         const values = buffers.put(bytes);
         const out = buffers.allocate(16);
         const status2 = exports[call](...input, ...values, out);
-        const [answer2, doubles2] = buffers.results(out, 2);
-        return { status: status2, answer: answer2, doubles: doubles2 };
+        const [answer2, doubles3] = buffers.results(out, 2);
+        return { status: status2, answer: answer2, doubles: doubles3 };
       });
       const parsed = JSON.parse(new TextDecoder().decode(answer));
       if (status !== 1) {
         if (parsed.kind === "TypeError") throw new TypeError(parsed.message);
         throw new ErrorClass(parsed.kind, parsed.message);
       }
-      return decode(parsed, toDoubles(doubles), key, item);
+      return decode(parsed, toDoubles(doubles2), key, item);
     };
   }
   function isOptions(value) {
@@ -4044,7 +4048,10 @@ var sbmlsimCore = (() => {
     observables: "observables",
     profiles: "profiles",
     correlation: "correlation",
-    sensitivity: "sensitivity"
+    sensitivity: "sensitivity",
+    chains: "chains",
+    marginals: "marginals",
+    pairs: "pairs"
   });
   function createFitPlots({ plot } = {}) {
     if (!(plot instanceof Plot)) throw new TypeError("createFitPlots needs the Plot of loadPlot");
@@ -5160,6 +5167,7 @@ var sbmlsimCore = (() => {
     "petab_open",
     "petab_model",
     "petab_requests",
+    "petab_draw_starts",
     "petab_evaluate",
     "petab_close"
   ];
@@ -5187,6 +5195,7 @@ var sbmlsimCore = (() => {
     "petab_sample_stop",
     "petab_sample_close"
   ];
+  var START_SAMPLINGS = Object.freeze(["uniform", "prior"]);
   var SAMPLE_METHODS = ["adaptiveMetropolis", "parallelTempering", "adaptiveParallelTempering", "ensemble"];
   var SENSITIVITY_BATCH = 1024;
   var POOL_WINDOW = 256;
@@ -5279,6 +5288,7 @@ var sbmlsimCore = (() => {
       this.upper = numbers(summary.upper);
       this.nSimulations = summary.simulations;
       this.nMeasurements = summary.measurements;
+      this.identity = Object.freeze({ ...summary.identity, parameters: Object.freeze([...summary.identity.parameters]) });
       this.tables = tablesOf(summary.tables);
       const defaults = summary.defaults;
       this.defaults = {
@@ -5377,10 +5387,13 @@ var sbmlsimCore = (() => {
      *
      * @param {object} [options]
      * @param {number|ArrayLike<number>[]} [options.starts] the points the fits start from, the
-     *   values of the estimated parameters, or their number: the nominal values and points drawn
-     *   uniformly in the space the optimizer searches (`log10` of a parameter of positive bounds)
-     *   with `seed`; the nominal values alone without it
-     * @param {number} [options.seed] the seed of the drawn starts (0)
+     *   values of the estimated parameters, or their number: the nominal values and the points of
+     *   `drawStarts(starts - 1, { seed, sampling })`; the nominal values alone without it
+     * @param {number|bigint} [options.seed] the seed of the drawn starts (0)
+     * @param {"uniform"|"prior"} [options.sampling] how the starts are drawn (since 0.81.0):
+     *   uniformly in the space the optimizer searches (`log10` of a parameter of positive
+     *   bounds, `"uniform"`, the default), or from the priors of the parameters truncated at
+     *   their bounds (`"prior"`), uniformly for a parameter without one
      * @param {string|object} [options.algorithm] the optimizer, trust region reflective
      *   (`"trustRegion"`) by default: the name in camel case of one of `FIT_METHODS` of
      *   `fitproblem.mjs` (`"levenbergMarquardt"`, `"lbfgsb"`, `"tnc"`, `"slsqp"`, `"bobyqa"`,
@@ -5440,10 +5453,10 @@ var sbmlsimCore = (() => {
           `compiler.wasm does not export ${missing.join(", ")}: it is built without the feature fit`
         );
       }
-      const { starts, seed = 0, maxSeconds, signal, onStep, hierarchical = false, ...rest } = options;
+      const { starts, seed = 0, sampling = "uniform", maxSeconds, signal, onStep, hierarchical = false, ...rest } = options;
       if (typeof hierarchical !== "boolean") throw new TypeError("hierarchical is a boolean");
       const settings = fitSettings(rest);
-      const points = this.starts(starts, seed);
+      const points = this.starts(starts, seed, sampling);
       const began = performance.now();
       const fits = [];
       try {
@@ -5488,29 +5501,50 @@ var sbmlsimCore = (() => {
         for (const { fit } of fits) this.api.exports.petab_fit_close(fit);
       }
     }
-    /** The starts of a fit: the points given, or the nominal values and drawn points. */
-    starts(starts, seed) {
+    /**
+     * The starts of a fit: the points given, or the nominal values and `starts - 1` points of
+     * `drawStarts`.
+     *
+     * @param {number|ArrayLike<number>[]|undefined} starts the points, their number, or none for
+     *   the nominal values
+     * @param {number|bigint} [seed] the seed of the drawn points (0)
+     * @param {"uniform"|"prior"} [sampling] how they are drawn (`"uniform"`)
+     * @returns {Float64Array[]} the starts
+     */
+    starts(starts, seed = 0, sampling = "uniform") {
       if (starts === void 0) return [this.nominal];
       if (typeof starts === "number") {
         if (!Number.isInteger(starts) || starts < 1) throw new TypeError("starts is a number of starts or a list of points");
-        const random = splitmix(seed);
-        const points = [this.nominal];
-        for (let n = 1; n < starts; n += 1) {
-          points.push(
-            Float64Array.from(this.parameters, (id, k) => {
-              const [lower, upper] = [this.lower[k], this.upper[k]];
-              if (!Number.isFinite(lower) || !Number.isFinite(upper)) {
-                throw new PetabError(`the parameter ${id} has a bound which is not finite: give the starts of its fits`);
-              }
-              const u = random();
-              return lower > 0 ? 10 ** (Math.log10(lower) + u * (Math.log10(upper) - Math.log10(lower))) : lower + u * (upper - lower);
-            })
-          );
-        }
-        return points;
+        return [this.nominal, ...this.drawStarts(starts - 1, { seed, sampling })];
       }
       if (!Array.isArray(starts) || starts.length === 0) throw new TypeError("starts is a number of starts or a list of points");
       return starts.map((start) => Float64Array.from(this.point(start)));
+    }
+    /**
+     * Points drawn with a seed, the values of the estimated parameters (since 0.81.0): with
+     * `sampling` `"uniform"` every parameter uniformly in the space of the fit (`log10` of a
+     * parameter of positive bounds), with `"prior"` every parameter with a prior from its prior
+     * truncated at its bounds and every other one uniformly. `compiler.wasm` draws them
+     * (`Plan::draw_starts` of `sbmlsim-petab`), so a seed gives the points of python
+     * (`PetabProblem.draw_starts`) and of the command line to the bit, and the first `k` of
+     * `count` points are the `k` points of the seed. The starts of `fit`, and of the chains of
+     * `sample`: `problem.sample(problem.drawStarts(8, { sampling: "prior" }))`.
+     *
+     * @param {number} count the number of points
+     * @param {{seed?: number|bigint, sampling?: "uniform"|"prior"}} [options] the seed (0) and
+     *   how the points are drawn (`"uniform"`)
+     * @returns {Float64Array[]} the points
+     * @throws {PetabError} for a parameter drawn uniformly whose bounds are not finite
+     */
+    drawStarts(count, { seed = 0, sampling = "uniform", ...rest } = {}) {
+      this.checkOpen();
+      const unknown = Object.keys(rest);
+      if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+      if (!Number.isInteger(count) || count < 0) throw new TypeError("count is a number of points");
+      if (!START_SAMPLINGS.includes(sampling)) throw new TypeError(`sampling is one of ${START_SAMPLINGS.join(", ")}`);
+      const input = stringifyJson({ count, seed: BigInt(seedDigits(seed, "seed")), sampling });
+      const answer = this.api.json("petab_draw_starts", [this.handle], [new TextEncoder().encode(input)]);
+      return answer.starts.map(numbers);
     }
     /** Runs one fit to its end: asks, simulates on the engine of the problem, tells. */
     async run({ fit, offset, start }, k, { began, onStep, check }) {
@@ -6123,17 +6157,6 @@ var sbmlsimCore = (() => {
   }
   var MACROTASK_MS = 50;
   var lastMacrotask = 0;
-  function splitmix(seed) {
-    let state = BigInt.asUintN(64, BigInt(seed));
-    return () => {
-      state = BigInt.asUintN(64, state + 0x9e3779b97f4a7c15n);
-      let z = state;
-      z = BigInt.asUintN(64, (z ^ z >> 30n) * 0xbf58476d1ce4e5b9n);
-      z = BigInt.asUintN(64, (z ^ z >> 27n) * 0x94d049bb133111ebn);
-      z ^= z >> 31n;
-      return Number(z >> 11n) / 2 ** 53;
-    };
-  }
   var RuntimeEngine = class {
     constructor(runtime, compiled) {
       this.runtime = runtime;
@@ -6237,6 +6260,298 @@ var sbmlsimCore = (() => {
       api.exports.petab_close(summary.handle);
       throw error;
     }
+  }
+
+  // results.mjs
+  var RESULTS_CONTRACT = "results/1";
+  var RESULT_KINDS = Object.freeze(["fit", "profile", "sample"]);
+  var SAMPLE_CONTRACT = "sample/1";
+  var F64 = "f64";
+  var ResultsError = class extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "ResultsError";
+    }
+  };
+  function base64Of(bytes) {
+    let binary = "";
+    for (let at = 0; at < bytes.length; at += 32768) {
+      binary += String.fromCharCode(...bytes.subarray(at, at + 32768));
+    }
+    return btoa(binary);
+  }
+  function bytesOfDoubles(values) {
+    if (LITTLE_ENDIAN) return new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
+    const bytes = new Uint8Array(8 * values.length);
+    const view = new DataView(bytes.buffer);
+    for (let k = 0; k < values.length; k += 1) view.setFloat64(8 * k, values[k], true);
+    return bytes;
+  }
+  function columnOf(values, shape) {
+    const column = { [F64]: base64Of(bytesOfDoubles(values)) };
+    if (shape.length !== 1) column.shape = shape;
+    return column;
+  }
+  function doublesOf2(value) {
+    if (value instanceof Float64Array) return { parts: [value], shape: [value.length] };
+    if (!Array.isArray(value) || value.length === 0) return null;
+    const inner = value.map(doublesOf2);
+    if (inner.some((part) => part === null)) return null;
+    const shape = inner[0].shape;
+    if (inner.some((part) => part.shape.length !== shape.length || part.shape.some((n, k) => n !== shape[k]))) {
+      return null;
+    }
+    return { parts: inner.flatMap((part) => part.parts), shape: [value.length, ...shape] };
+  }
+  function encode(value) {
+    if (value === void 0 || value === null) return null;
+    if (typeof value === "number") return Number.isFinite(value) ? value : columnOf(Float64Array.of(value), []);
+    if (typeof value !== "object") return value;
+    const doubles2 = doublesOf2(value);
+    if (doubles2 !== null) {
+      const all = new Float64Array(doubles2.parts.reduce((sum, part) => sum + part.length, 0));
+      let at = 0;
+      for (const part of doubles2.parts) {
+        all.set(part, at);
+        at += part.length;
+      }
+      return columnOf(all, doubles2.shape);
+    }
+    if (ArrayBuffer.isView(value)) return Array.from(value, encode);
+    if (Array.isArray(value)) return value.map(encode);
+    return Object.fromEntries(
+      Object.entries(value).filter(([, item]) => item !== void 0).map(([key, item]) => [key, encode(item)])
+    );
+  }
+  function doublesOfBase64(text2) {
+    let binary;
+    try {
+      binary = atob(text2);
+    } catch {
+      throw new ResultsError("`f64` is no base64 of doubles");
+    }
+    if (binary.length % 8 !== 0) {
+      throw new ResultsError(`\`f64\` holds ${binary.length} bytes, which are no whole doubles of 8 bytes`);
+    }
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    if (LITTLE_ENDIAN) return new Float64Array(bytes.buffer);
+    const view = new DataView(bytes.buffer);
+    return Float64Array.from({ length: bytes.length / 8 }, (_, k) => view.getFloat64(8 * k, true));
+  }
+  function decode2(value, plain) {
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) return value.map((item) => decode2(item, plain));
+    if (!Object.hasOwn(value, F64)) {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode2(item, plain)]));
+    }
+    const { [F64]: text2, shape, ...rest } = value;
+    const unknown = Object.keys(rest);
+    if (unknown.length > 0) throw new ResultsError(`an array of doubles has no field ${unknown[0]}`);
+    if (typeof text2 !== "string") throw new ResultsError("`f64` holds no text of base64");
+    const doubles2 = doublesOfBase64(text2);
+    const sizes = shape ?? [doubles2.length];
+    if (!Array.isArray(sizes) || sizes.some((n) => !Number.isSafeInteger(n) || n < 0)) {
+      throw new ResultsError(`the shape ${JSON.stringify(shape)} is no list of sizes`);
+    }
+    const size = sizes.reduce((product2, n) => product2 * n, 1);
+    if (size !== doubles2.length) {
+      throw new ResultsError(`the shape [${sizes.join(", ")}] holds ${size} doubles, \`f64\` ${doubles2.length}`);
+    }
+    if (sizes.length === 0) return doubles2[0];
+    const nest = (from, dims) => {
+      if (dims.length === 1) {
+        const row = doubles2.subarray(from, from + dims[0]);
+        return plain ? Array.from(row) : row;
+      }
+      const stride = dims.slice(1).reduce((product2, n) => product2 * n, 1);
+      return Array.from({ length: dims[0] }, (_, k) => nest(from + k * stride, dims.slice(1)));
+    };
+    return nest(0, sizes);
+  }
+  function snake2(name) {
+    return name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+  }
+  function snakeValue(value, names = /* @__PURE__ */ new Set()) {
+    if (Array.isArray(value)) return value.map((item) => snakeValue(item, names));
+    if (value === null || typeof value !== "object" || ArrayBuffer.isView(value)) return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        snake2(key),
+        names.has(key) && typeof item === "string" ? snake2(item) : snakeValue(item, names)
+      ])
+    );
+  }
+  function doubles(values) {
+    return values instanceof Float64Array ? values : Float64Array.from(values);
+  }
+  function storedRun(run) {
+    return {
+      start: doubles(run.start),
+      x: doubles(run.x),
+      objective: run.objective,
+      cost: run.cost,
+      status: run.status,
+      polish_status: run.polishStatus ?? null,
+      iterations: run.iterations,
+      evaluations: run.evaluations,
+      jacobians: run.jacobians,
+      seconds: run.seconds,
+      simulations: run.simulations,
+      offset: run.offset,
+      trace: doubles(run.trace),
+      error: run.error ?? null
+    };
+  }
+  function runValue(run) {
+    const value = {
+      x: Float64Array.from(run.x),
+      objective: run.objective,
+      cost: run.cost,
+      iterations: run.iterations,
+      evaluations: run.evaluations,
+      jacobians: run.jacobians,
+      status: run.status,
+      polishStatus: run.polish_status ?? null,
+      start: Float64Array.from(run.start),
+      trace: Float64Array.from(run.trace),
+      error: run.error ?? null
+    };
+    for (const key of ["offset", "simulations", "seconds"]) {
+      if (run[key] !== void 0 && run[key] !== null) value[key] = run[key];
+    }
+    return value;
+  }
+  function storedSample(sample) {
+    const { diagnostics } = sample;
+    return {
+      contract: SAMPLE_CONTRACT,
+      parameters: sample.parameters,
+      scales: sample.scales,
+      lower: doubles(sample.lower),
+      upper: doubles(sample.upper),
+      method: snake2(sample.method),
+      chains: sample.chains.map((chain) => ({
+        x: chain.x.map(doubles),
+        log_posterior: doubles(chain.logPosterior),
+        log_prior: doubles(chain.logPrior),
+        beta: chain.beta,
+        acceptance: chain.acceptance
+      })),
+      swap_rates: doubles(sample.swapRates),
+      iterations: sample.iterations,
+      evaluations: sample.evaluations,
+      stopped: sample.stopped,
+      diagnostics: {
+        burn_in: diagnostics.burnIn,
+        burn_ins: diagnostics.burnIns,
+        converged: diagnostics.converged,
+        autocorrelation: doubles(diagnostics.autocorrelation),
+        ess: doubles(diagnostics.ess)
+      },
+      values: sample.chains.map((chain) => chain.values.map(doubles)),
+      settings: snakeValue(sample.settings, /* @__PURE__ */ new Set(["method", "betaInit"])),
+      seconds: sample.seconds
+    };
+  }
+  function storedValue(kind, value) {
+    switch (kind) {
+      case "fit": {
+        const stored = { runs: value.runs.map(storedRun), seconds: value.seconds };
+        const inner = value.innerParameters ?? value.runs[0]?.innerParameters ?? [];
+        if (inner.length > 0) stored.inner_parameters = [...inner];
+        return stored;
+      }
+      case "profile":
+        return snakeValue(value);
+      case "sample":
+        return storedSample(value);
+      default:
+        return value;
+    }
+  }
+  function answerOf(kind, stored) {
+    switch (kind) {
+      case "fit": {
+        const value = decode2(stored, true);
+        const inner = value.inner_parameters ?? [];
+        const runs = value.runs.map((run) => ({ ...runValue(run), innerParameters: [...inner] }));
+        const best = runs.reduce((a, b) => b.objective < a.objective || Number.isNaN(a.objective) ? b : a);
+        return { ...best, seconds: value.seconds, runs };
+      }
+      case "profile":
+        return analysisValue(decode2(stored, true));
+      case "sample": {
+        const value = decode2(stored, true);
+        return sampleValue(value, value.seconds);
+      }
+      default:
+        return decode2(stored, false);
+    }
+  }
+  function identityOf(problem) {
+    const identity = problem?.identity ?? problem;
+    if (identity === null || typeof identity !== "object" || typeof identity.digest !== "string" || typeof identity.engine !== "string" || !Array.isArray(identity.parameters)) {
+      throw new TypeError("problem is a problem of openPetab or its identity {digest, engine, parameters}");
+    }
+    return { digest: identity.digest, engine: identity.engine, parameters: [...identity.parameters] };
+  }
+  function saveResults({ problem, entries = [] } = {}) {
+    const identity = identityOf(problem);
+    if (!Array.isArray(entries)) throw new TypeError("entries is a list of {kind, name, value}");
+    const stored = entries.map(({ kind, name, value }, k) => {
+      if (typeof kind !== "string" || kind === "") throw new TypeError(`the entry ${k} has no kind`);
+      const entry = { kind };
+      if (name !== void 0 && name !== null) entry.name = String(name);
+      entry.value = encode(storedValue(kind, value));
+      return entry;
+    });
+    return stringifyJson({ contract: RESULTS_CONTRACT, problem: identity, entries: stored });
+  }
+  function loadResults(text2, { problem, check = true } = {}) {
+    let document;
+    try {
+      document = parseJson(text2);
+    } catch (error) {
+      throw new ResultsError(`${RESULTS_CONTRACT}: the store is no JSON: ${error.message}`);
+    }
+    if (document === null || typeof document !== "object" || Array.isArray(document)) {
+      throw new ResultsError(`${RESULTS_CONTRACT}: the store is no object`);
+    }
+    if (document.contract !== RESULTS_CONTRACT) {
+      throw new ResultsError(
+        document.contract === void 0 ? `${RESULTS_CONTRACT}: the store has no contract` : `${RESULTS_CONTRACT}: the contract ${JSON.stringify(document.contract)} is not ${RESULTS_CONTRACT}`
+      );
+    }
+    const stored = identityOf(document.problem);
+    const warnings = [];
+    if (problem !== void 0 && problem !== null) {
+      const identity = identityOf(problem);
+      if (check && stored.digest !== identity.digest) {
+        throw new ResultsError(
+          `${RESULTS_CONTRACT}: the store holds the results of the problem ${stored.digest}, not of this one, ${identity.digest}`
+        );
+      }
+      if (check && stored.parameters.join("\0") !== identity.parameters.join("\0")) {
+        throw new ResultsError(
+          `${RESULTS_CONTRACT}: the store estimates the parameters ${stored.parameters.join(", ")}, the problem ${identity.parameters.join(", ")}`
+        );
+      }
+      if (stored.engine !== identity.engine) {
+        warnings.push(`the results are of the engine ${stored.engine}, this one is ${identity.engine}`);
+      }
+    }
+    if (!Array.isArray(document.entries)) throw new ResultsError(`${RESULTS_CONTRACT}: the store has no entries`);
+    const entries = document.entries.map(({ kind, name, value }, k) => {
+      if (typeof kind !== "string") throw new ResultsError(`${RESULTS_CONTRACT}: the entry ${k} has no kind`);
+      try {
+        return { kind, name: name ?? null, value: answerOf(kind, value) };
+      } catch (error) {
+        if (error instanceof ResultsError) throw new ResultsError(`${RESULTS_CONTRACT}: entries[${k}]: ${error.message}`);
+        throw new ResultsError(`${RESULTS_CONTRACT}: entries[${k}] is no answer of ${kind}: ${error.message}`);
+      }
+    });
+    return { contract: RESULTS_CONTRACT, problem: stored, entries, warnings };
   }
 
   // stats.mjs
@@ -6655,9 +6970,9 @@ var sbmlsimCore = (() => {
         closing.register(this, this.#handle, this);
       }
       /** A call of the open propagation. */
-      #call(name, fields = {}, doubles = new Request(`propagation_${name}`)) {
+      #call(name, fields = {}, doubles2 = new Request(`propagation_${name}`)) {
         if (this.#handle === null) throw new Error("The propagation is closed.");
-        return call({ function: `propagation_${name}`, handle: this.#handle, ...fields }, doubles);
+        return call({ function: `propagation_${name}`, handle: this.#handle, ...fields }, doubles2);
       }
       /** The next ask: the draws of a block of a scenario, the pending blocks or done. */
       ask() {
@@ -6672,7 +6987,7 @@ var sbmlsimCore = (() => {
         if (outputs === null || typeof outputs !== "object") {
           throw new TypeError("tell(): the outputs are an object of the scenarios");
         }
-        const doubles = new Request("tell");
+        const doubles2 = new Request("tell");
         const encoded = Object.fromEntries(
           Object.entries(outputs).map(([scenario, byOutput]) => {
             if (byOutput === null || typeof byOutput !== "object") {
@@ -6683,22 +6998,22 @@ var sbmlsimCore = (() => {
               Object.fromEntries(
                 Object.entries(byOutput).map(([output, values]) => [
                   output,
-                  doubles.vector(values, `tell(): the values of the output '${output}' of the scenario '${scenario}'`)
+                  doubles2.vector(values, `tell(): the values of the output '${output}' of the scenario '${scenario}'`)
                 ])
               )
             ];
           })
         );
-        this.#call("tell", { start, stop, outputs: encoded }, doubles);
+        this.#call("tell", { start, stop, outputs: encoded }, doubles2);
       }
       /** The summaries of the outputs with their Monte Carlo errors, a row each. */
       summary({ outputs, quantiles, level } = {}) {
-        const doubles = new Request("summary");
+        const doubles2 = new Request("summary");
         const fields = {};
         if (outputs !== void 0 && outputs !== null) fields.names = Array.from(outputs, String);
-        if (quantiles !== void 0 && quantiles !== null) fields.quantiles = doubles.vector(quantiles, "summary(): the quantiles");
-        if (level !== void 0 && level !== null) fields.level = doubles.vector([level], "summary(): the level");
-        return this.#call("summary", fields, doubles);
+        if (quantiles !== void 0 && quantiles !== null) fields.quantiles = doubles2.vector(quantiles, "summary(): the quantiles");
+        if (level !== void 0 && level !== null) fields.level = doubles2.vector([level], "summary(): the level");
+        return this.#call("summary", fields, doubles2);
       }
       /** The report of the hypotheses, a row each. */
       report() {

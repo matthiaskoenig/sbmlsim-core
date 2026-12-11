@@ -123,7 +123,10 @@ fn the_draws_of_every_kind_of_prior_follow_its_truncated_distribution() {
             sorted.dedup();
             sorted.len()
         };
-        assert!(distinct > n as usize * 9 / 10, "{kind:?}: {distinct} distinct draws");
+        assert!(
+            distinct > n as usize * 9 / 10,
+            "{kind:?}: {distinct} distinct draws"
+        );
         let statistic = kolmogorov_smirnov(&mut draws, |x| truncated_cdf(&prior, x));
         assert!(
             statistic < critical,
@@ -139,8 +142,7 @@ fn the_draws_of_a_prior_have_its_moments() {
     let mean_and_variance = |prior: &Prior, stream: &mut Stream| {
         let draws: Vec<f64> = (0..n).map(|_| prior.draw(uniform(stream))).collect();
         let mean = draws.iter().sum::<f64>() / f64::from(n);
-        let variance =
-            draws.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / f64::from(n - 1);
+        let variance = draws.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / f64::from(n - 1);
         (mean, variance)
     };
     let inf = f64::INFINITY;
@@ -157,7 +159,10 @@ fn the_draws_of_a_prior_have_its_moments() {
     let (mean, variance) = mean_and_variance(&prior, &mut stream);
     let pi = std::f64::consts::PI;
     assert!((mean - (2.0 / pi).sqrt()).abs() < 0.005, "{mean}");
-    assert!((variance / (1.0 - 2.0 / pi) - 1.0).abs() < 0.02, "{variance}");
+    assert!(
+        (variance / (1.0 - 2.0 / pi) - 1.0).abs() < 0.02,
+        "{variance}"
+    );
     // exponential(4) above 1: memoryless, mean 1 + 4
     let prior = Prior::new(PriorKind::Exponential, vec![4.0], 1.0, inf).unwrap();
     let (mean, _) = mean_and_variance(&prior, &mut stream);
@@ -181,7 +186,10 @@ fn the_starts_of_a_seed_are_the_same_and_the_first_of_more() {
             bits(&plan.draw_starts(7, 5, sampling).unwrap()),
             bits(&starts[..7])
         );
-        assert_ne!(bits(&plan.draw_starts(20, 6, sampling).unwrap()), bits(&starts));
+        assert_ne!(
+            bits(&plan.draw_starts(20, 6, sampling).unwrap()),
+            bits(&starts)
+        );
         for start in &starts {
             assert!(start[0] >= 0.01 && start[0] <= 10.0 && start[1] >= 0.01 && start[1] <= 10.0);
         }
@@ -249,7 +257,11 @@ fn a_fit_of_several_starts_runs_every_start_the_same_on_any_number_of_threads() 
     // the run of the nominal values is the fit of the problem from them
     let fit = executor.fit(&settings, 2).unwrap();
     assert_eq!(
-        one.runs[0].x.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+        one.runs[0]
+            .x
+            .iter()
+            .map(|x| x.to_bits())
+            .collect::<Vec<_>>(),
         fit.x.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
     );
     assert_eq!(one.runs[0].objective.to_bits(), fit.objective.to_bits());
@@ -260,4 +272,32 @@ fn a_fit_of_several_starts_runs_every_start_the_same_on_any_number_of_threads() 
         .unwrap_err()
         .to_string();
     assert!(error.contains("outside its bounds"), "{error}");
+}
+
+#[test]
+fn a_hierarchical_fit_of_several_starts_runs_the_fit_of_the_nominal_values_first() {
+    let read = PetabProblem::from_path(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hierarchical/problem.yaml"),
+    )
+    .unwrap();
+    let plan = Plan::new(&read, &Options::default()).unwrap();
+    let starts = plan.fit_starts(3, 5, StartSampling::Uniform).unwrap();
+    let executor = Executor::new(plan).unwrap();
+    let settings = Settings::default();
+    let runs = executor.fit_runs(&starts, &settings, 2, true).unwrap();
+    let fit = executor.fit_hierarchical(&settings, 1).unwrap();
+    assert_eq!(runs.inner_parameters, fit.inner_parameters);
+    assert!(!runs.inner_parameters.is_empty());
+    let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&runs.runs[0].x), bits(&fit.x));
+    assert_eq!(runs.runs[0].objective.to_bits(), fit.objective.to_bits());
+    for run in &runs.runs {
+        assert_eq!(run.x.len(), executor.plan().estimated().len());
+        assert!(run.error.is_none() && run.objective.is_finite());
+    }
+    // a fit of every parameter names no inner parameters
+    let plain = executor
+        .fit_runs(&starts[..1], &settings, 1, false)
+        .unwrap();
+    assert!(plain.inner_parameters.is_empty());
 }

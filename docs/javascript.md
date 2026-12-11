@@ -27,6 +27,7 @@ npm install sbmlsim-core
 | `figure.mjs` | `sbmlsim-core/figure` | [makes a drawn figure interactive](#interactive-figures) |
 | `hydrate.mjs` | `sbmlsim-core/hydrate` | [makes a static report interactive](#static-reports) |
 | `petab.mjs` | `sbmlsim-core/petab` | [reads, evaluates and fits a PEtab v2 problem](#petab-problems) |
+| `results.mjs` | `sbmlsim-core/results` | [writes and reads a store of results](#a-store-of-results) (`results/1`) |
 | `fitproblem.mjs` | `sbmlsim-core/fitproblem` | [plans and fits the `fit/1` requests of a `fitproblem/1`](fitproblem.md#javascript) |
 | `fit.mjs` | `sbmlsim-core/fit` | [`fit`, `analyses`, `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck`](fitproblem.md#javascript) |
 | `scan.mjs` | `sbmlsim-core/scan` | [plans and simulates a `scan/1`](scan.md#javascript) |
@@ -701,6 +702,8 @@ problem.close();
 | `fit(options)` | [the fit of a problem](#the-fit-of-a-problem) |
 | `profile(x, options)`, `fisher(x, options)`, `sensitivity(options)`, `predict(x, { points })` | [the analyses at a point](petab.md#analyses-at-a-point), the inputs of `createFitPlots` |
 | `sample(x, options)` | [the sampling of the posterior](#the-sampling-of-the-posterior) |
+| `drawStarts(count, { seed, sampling })` | points drawn uniformly in the search space or from the priors (`sampling: "prior"`), the [starts](petab.md#starts) of python and the command line to the bit |
+| `identity` | the `digest` of the files, the `engine` and the `parameters`, which a [store of results](#a-store-of-results) names |
 | `close()` | drops the problem |
 
 A point `x` defaults to the nominal values. A failed simulation gives `NaN` measurements and `llh`; a log prior outside its support is `-Infinity`. A pool runs the simulations in parallel; use one to fit.
@@ -716,6 +719,7 @@ fit.objective;  // the negative log-likelihood there (the negative log posterior
 
 const best = await problem.fit({
   starts: 8, seed: 1,             // the nominal values and 7 points drawn in the box
+  sampling: "prior",               // drawn from the priors of the parameters instead
   maxIterations: 200,
   signal: controller.signal,       // stops every fit at its next step, with its best point
   onStep: ({ start, step, simulations, seconds }) => {},
@@ -728,7 +732,8 @@ relative.innerParameters; // their ids; `relative.x` holds them at their optimum
 
 | option | what it is |
 | --- | --- |
-| `starts` | start points, or their number: the nominal values plus points drawn uniformly with `seed` (`log10` for positive bounds); default the nominal values |
+| `starts` | start points, or their number: the nominal values plus `starts - 1` points of `drawStarts` with `seed` and `sampling`; default the nominal values |
+| `sampling` | how the starts are drawn: `"uniform"` in the search space (`log10` for positive bounds, the default) or `"prior"` from the priors of the parameters truncated at the bounds, uniform for a parameter without one; `START_SAMPLINGS` lists them. The same seed draws the starts of python and of the command line; since 0.81.0 a page draws them in `compiler.wasm`, so the uniform starts of a seed differ from those of earlier versions |
 | `algorithm` | an [optimizer](fitting.md#the-optimizer) by its camel case name, `"trustRegion"` (default), `"levenbergMarquardt"`, `"lbfgsb"`, `"nelderMead"`, `"cmaEs"`, ..., or a block of it with camel case options (`{ differentialEvolution: { seed, population, f, cr, polish } }`, `{ tnc: { maxCgIterations: 20 } }`); `FIT_METHODS` of `fitproblem.mjs` lists them. Start `k` draws from run `k` of the seed; a generation of a population is one step, simulated in parallel on the pool |
 | `maxIterations`, `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | stopping rules, refused where the optimizer ignores them; `maxIterations` 100, tolerances default to the integrator's relative tolerance, at least `1e-8` ([the fit](petab.md#the-fit)) |
 | `maxSeconds`, `signal` | stop at the next step with the best point (`status` `UserRequested`) |
@@ -780,6 +785,28 @@ sampled.diagnostics;                  // burnIn, converged, autocorrelation, ess
 | `signal` | stops the sampling at its next batch; the answer has the samples of the iterations it completed and `stopped` |
 
 The answer has the `chains` (each with `x` and `values`, a `Float64Array` per sample, `logPosterior`, `logPrior`, `beta` and `acceptance`), `swapRates`, `iterations`, `evaluations`, `stopped`, `diagnostics`, the `settings` with their defaults and `seconds`. A page samples the chains of `sbmlsim-core petab --sample request.json --browser`, which simulates on `engine.wasm` as well, to the bit.
+
+
+### A store of results
+
+`sbmlsim-core/results` (the global `sbmlsimCore` of the inline build as well) writes and reads a [store of results](petab.md#storing-the-results) (`results/1`), the one python and Rust read and write:
+
+```js
+import { loadResults, saveResults } from "sbmlsim-core/results";
+
+const text = saveResults({
+  problem,                                         // or its `identity`
+  entries: [
+    { kind: "fit", value: fit },                   // the answer of `fit` as it is
+    { kind: "sample", name: "prior starts", value: sampled },
+    { kind: "notes", value: { bands: Float64Array.of(1, 2), text: "any value of JSON" } },
+  ],
+});
+const store = loadResults(text, { problem });      // `{ contract, problem, entries, warnings }`
+store.entries[0].value;                            // the fit again, every double to the bit
+```
+
+An entry of `fit`, `profile` or `sample` reads back as the answer of that method (camelCase keys, `Float64Array`s); one of any other kind as it was written, its typed arrays and arrays of them as `Float64Array`s. With a `problem`, a store of another problem is refused with a `ResultsError` unless `check` is `false`; a store of another version of the engine is read with a text in `warnings`.
 
 ### A problem evaluated in this page
 

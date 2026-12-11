@@ -278,7 +278,8 @@ pub fn chains(s: &Samples) -> Built {
             }
         }
         if p.elements.is_empty() {
-            p.elements.push(note(&format!("note_{row}"), "no finite samples"));
+            p.elements
+                .push(note(&format!("note_{row}"), "no finite samples"));
         }
         f.plots.push(p);
     }

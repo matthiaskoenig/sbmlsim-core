@@ -1093,7 +1093,10 @@ fn pairs_draw_a_corner_of_densities_and_points() {
     assert_eq!(numbers(&points["x"]), [0.0, 0.5, 1.0, 1.0, 0.5, 0.0]);
     assert_eq!(numbers(&points["y"]), [1.0, 2.0, 3.0, 3.0, 2.0, 1.0]);
     let truth = of_group(&s, 1, "true_1_0")[0];
-    assert_eq!((numbers(&truth["x"]), numbers(&truth["y"])), (vec![1.0], vec![-7.0]));
+    assert_eq!(
+        (numbers(&truth["x"]), numbers(&truth["y"])),
+        (vec![1.0], vec![-7.0])
+    );
 }
 
 #[test]
@@ -1117,7 +1120,10 @@ fn pairs_as_a_histogram_share_one_scale_with_its_bar_in_the_corner() {
         .iter()
         .find(|p| p["id"] == "shares")
         .expect("the plot of the colour bar");
-    assert_eq!((bar["row"].as_u64(), bar["column"].as_u64()), (Some(0), Some(1)));
+    assert_eq!(
+        (bar["row"].as_u64(), bar["column"].as_u64()),
+        (Some(0), Some(1))
+    );
     assert_eq!(bar["colorbar"]["scale"]["high"], heatmap["scale"]["high"]);
 }
 
@@ -1134,11 +1140,26 @@ fn sample_plots_read_the_form_of_python_and_refuse_what_does_not_fit() {
     assert!(of_group(&s, 1, "chain_1").is_empty());
     for (input, error) in [
         (json!({"parameters": ["a"]}), "no chains"),
-        (json!({"parameters": ["a"], "chains": [{"x": [[1.0, 2.0]]}]}), "a sample of 2 values"),
-        (json!({"parameters": ["a"], "chains": [], "show": ["b"]}), "show names b"),
-        (json!({"parameters": ["a"], "chains": [], "best": [1.0, 2.0]}), "values of best"),
-        (json!({"parameters": ["a"], "chains": [], "scales": ["ln10"]}), "the scale 'ln10'"),
-        (json!({"parameters": ["a"], "chains": [], "bins": 0}), "one bin"),
+        (
+            json!({"parameters": ["a"], "chains": [{"x": [[1.0, 2.0]]}]}),
+            "a sample of 2 values",
+        ),
+        (
+            json!({"parameters": ["a"], "chains": [], "show": ["b"]}),
+            "show names b",
+        ),
+        (
+            json!({"parameters": ["a"], "chains": [], "best": [1.0, 2.0]}),
+            "values of best",
+        ),
+        (
+            json!({"parameters": ["a"], "chains": [], "scales": ["ln10"]}),
+            "the scale 'ln10'",
+        ),
+        (
+            json!({"parameters": ["a"], "chains": [], "bins": 0}),
+            "one bin",
+        ),
     ] {
         let e = sbmlsim_fitplots::build("marginals", &input.to_string()).unwrap_err();
         assert!(e.to_string().contains(error), "{e}");
