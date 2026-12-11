@@ -3,8 +3,9 @@
 use sbmlsim_abi::draws::{DRAW_U_PREFIX, DRAW_X_PREFIX};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use sbmlsim_abi::{
     EngineError, HostObservables, HostObserved, HostPoint, Output, SimulationRequest,
@@ -2462,11 +2463,73 @@ pub struct Problem {
     /// The condition and the first row in the residuals of every curve of the definition,
     /// `None` for a curve over a dimension, which the rows of an inner problem name.
     curve_rows: Arc<Vec<Option<(usize, usize)>>>,
+    /// The inner parameters of the evaluations of a hierarchical fit at their optimum, which
+    /// the fit takes for the point it ends at, see [`Problem::inner_remembered`]; of this
+    /// problem alone, not of the problems which fix a parameter of it.
+    remembered: Mutex<Remembered>,
     /// The pool of the batch, shared with those problems as well: the instance of a thread is
     /// made once, whatever is fitted on it; `None` for a problem whose tables a host hands in
     /// ([`Opening::resolve`]), which evaluates nothing itself.
     #[cfg(feature = "native")]
     workers: Option<Arc<Workers>>,
+}
+
+/// The error of a point of a hierarchical fit where its inner parameters have no optimum.
+fn no_inner_optimum() -> FitError {
+    FitError::Inner(
+        "has no optimum at the point: a condition of an inner measurement fails to integrate \
+         there"
+            .to_string(),
+    )
+}
+
+/// The inner parameters of the evaluations of a hierarchical fit, by the bits of the values of
+/// the varying targets of their point: of the evaluation of the lowest cost, which is the point
+/// a population or a search of the best point ends at, and of the latest ones, which hold the
+/// point a least squares ends at after the jacobian and the trial steps there. `None` for an
+/// evaluation where a condition of an inner measurement failed.
+#[derive(Debug, Default)]
+struct Remembered {
+    best: Option<(f64, Vec<u64>, Option<Vec<f64>>)>,
+    latest: VecDeque<(Vec<u64>, Option<Vec<f64>>)>,
+}
+
+/// The bits of the values of the varying targets of a point, the key of [`Remembered`].
+fn bits_of(values: &[f64]) -> Vec<u64> {
+    values.iter().map(|value| value.to_bits()).collect()
+}
+
+impl Remembered {
+    /// Keeps the inner parameters of an evaluation of the cost `cost`, of a fit of `k`
+    /// parameters.
+    fn keep(&mut self, values: &[f64], cost: f64, inner: Option<Vec<f64>>, k: usize) {
+        let key = bits_of(values);
+        // a cost which is no number is the lowest of none
+        if cost < self.best.as_ref().map_or(f64::INFINITY, |best| best.0) {
+            self.best = Some((cost, key.clone(), inner.clone()));
+        }
+        // the jacobian of central differences and some trial steps after it
+        let capacity = 4 * (k + 1) + 32;
+        while self.latest.len() >= capacity {
+            self.latest.pop_front();
+        }
+        self.latest.push_back((key, inner));
+    }
+
+    /// The inner parameters of an evaluation at the values of the varying targets of a point.
+    fn at(&self, values: &[f64]) -> Option<Option<Vec<f64>>> {
+        let key = bits_of(values);
+        if let Some((_, best, inner)) = &self.best
+            && *best == key
+        {
+            return Some(inner.clone());
+        }
+        self.latest
+            .iter()
+            .rev()
+            .find(|(at, _)| *at == key)
+            .map(|(_, inner)| inner.clone())
+    }
 }
 
 /// Where a varying target of the prepared requests takes its value from.
@@ -2691,6 +2754,31 @@ impl Opening {
         inner.check()?;
         self.inner = Some(inner);
         Ok(self)
+    }
+
+    /// Checks the settings of an optimizer against the parameters of the fit before any of
+    /// its simulations: what the optimizer would ignore and what it refuses of the bounds and
+    /// the start, as the problem the opening resolves to checks them at its first tell, so a
+    /// host refuses such settings before it simulates.
+    ///
+    /// # Errors
+    ///
+    /// The settings the optimizer refuses.
+    pub fn check(&self, settings: &crate::Settings) -> Result<(), FitError> {
+        let names: Vec<String> = self.parameters.iter().map(|p| p.id.clone()).collect();
+        let search = |value: fn(&Parameter) -> f64| -> Vec<f64> {
+            self.parameters
+                .iter()
+                .map(|p| p.scale.to_search(value(p)))
+                .collect()
+        };
+        crate::optimize::check_space(
+            settings,
+            &names,
+            &search(|p| p.start),
+            &search(|p| p.lower),
+            &search(|p| p.upper),
+        )
     }
 
     /// Whether a condition of the definition has targets whose values the host derives
@@ -2988,6 +3076,7 @@ impl Opening {
             loss,
             inner: None,
             curve_rows: Arc::new(curve_rows),
+            remembered: Mutex::default(),
             #[cfg(feature = "native")]
             workers,
         };
@@ -3276,6 +3365,7 @@ impl Problem {
             loss: self.loss,
             inner: self.inner.clone(),
             curve_rows: self.curve_rows.clone(),
+            remembered: Mutex::default(),
             #[cfg(feature = "native")]
             workers: self.workers.clone(),
         })
@@ -3445,13 +3535,41 @@ impl Problem {
             })
             .collect();
         let outputs = self.run(&shots)?;
-        self.inner_of_outputs(&values, &outputs).ok_or_else(|| {
-            FitError::Inner(
-                "has no optimum at the point: a condition of an inner measurement fails to \
-                 integrate there"
-                    .to_string(),
-            )
-        })
+        self.inner_of_outputs(&values, &outputs)
+            .ok_or_else(no_inner_optimum)
+    }
+
+    /// The inner parameters of a hierarchical fit at their optimum at a point of the search
+    /// space which the problem evaluated, as it profiled the residuals there: `None` for a
+    /// point it does not remember (it remembers the evaluation of the lowest cost and the
+    /// latest ones), and an error for one where a condition of an inner measurement failed.
+    ///
+    /// A fit ends at a point it evaluated, so its inner parameters are the ones of the
+    /// evaluation its cost is of, without another simulation of the point.
+    #[must_use]
+    pub fn inner_remembered(&self, x: &[f64]) -> Option<Result<Vec<f64>, FitError>> {
+        self.inner.as_ref()?;
+        let remembered = self
+            .remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .at(&self.values(x))?;
+        Some(remembered.ok_or_else(no_inner_optimum))
+    }
+
+    /// The inner parameters of a hierarchical fit at their optimum at a point of the search
+    /// space: the ones of its evaluation ([`Problem::inner_remembered`]), else out of one more
+    /// batch of its conditions ([`Problem::inner_at`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::inner_at`].
+    #[cfg(feature = "native")]
+    pub fn inner_optimum(&self, x: &[f64]) -> Result<Vec<f64>, FitError> {
+        match self.inner_remembered(x) {
+            Some(remembered) => remembered,
+            None => self.inner_at(x),
+        }
     }
 
     /// The parameters of the fit, in the order of the vector of an optimizer.
@@ -3667,6 +3785,16 @@ impl Problem {
         &self,
         evaluations: &[Evaluation<'_>],
     ) -> Result<Vec<Vec<f64>>, FitError> {
+        let mut residuals = self.unfinished(evaluations)?;
+        for (into, (values, outputs)) in residuals.iter_mut().zip(evaluations) {
+            self.finish(values, into, outputs);
+        }
+        Ok(residuals)
+    }
+
+    /// The residuals of evaluations with every row of their curves written, the ones of the
+    /// host included, before [`Problem::finish`].
+    fn unfinished(&self, evaluations: &[Evaluation<'_>]) -> Result<Vec<Vec<f64>>, FitError> {
         let mut residuals: Vec<Vec<f64>> = evaluations
             .iter()
             .map(|(values, outputs)| self.residuals_of(values, outputs))
@@ -3686,19 +3814,55 @@ impl Problem {
                 self.write_host(into, e, outputs[e], &question, &answer);
             }
         }
-        for (into, outputs) in residuals.iter_mut().zip(&outputs) {
-            self.finish(into, outputs);
-        }
         Ok(residuals)
     }
 
-    /// The residuals of an evaluation once every row of its curves is written, the ones of the
-    /// host included, from the outputs of its conditions: profiled over the inner problem of a
-    /// hierarchical fit ([`Problem::with_inner`]) and through the loss of the problem; the rows
-    /// of the priors have no loss.
-    pub(crate) fn finish(&self, residuals: &mut [f64], outputs: &[Option<Vec<f64>>]) {
+    /// The residuals of an evaluation at the values of the varying targets `values` once
+    /// every row of its curves is written, the ones of the host included, from the outputs of
+    /// its conditions: profiled over the inner problem of a hierarchical fit
+    /// ([`Problem::with_inner`]), whose optimum the problem remembers
+    /// ([`Problem::inner_remembered`]), and through the loss of the problem; the rows of the
+    /// priors have no loss.
+    pub(crate) fn finish(
+        &self,
+        values: &[f64],
+        residuals: &mut [f64],
+        outputs: &[Option<Vec<f64>>],
+    ) {
+        self.finish_solved(values, residuals, outputs, None);
+    }
+
+    /// [`Problem::finish`] with the optimum of the inner problem, where a caller solved it
+    /// already from the same rows of the inner measurements.
+    fn finish_solved(
+        &self,
+        values: &[f64],
+        residuals: &mut [f64],
+        outputs: &[Option<Vec<f64>>],
+        solved: Option<&crate::inner::Solution>,
+    ) {
         if let Some(inner) = &self.inner {
-            inner.profile(residuals, inner.failed(outputs));
+            let owned;
+            let solution = if inner.failed(outputs) {
+                None
+            } else if let Some(solved) = solved {
+                Some(solved)
+            } else {
+                owned = inner.solve(residuals);
+                Some(&owned)
+            };
+            inner.profile(residuals, solution);
+            // a fit with an inner problem has no loss: the cost of the optimizer
+            let cost = 0.5 * residuals.iter().map(|r| r * r).sum::<f64>();
+            self.remembered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .keep(
+                    values,
+                    cost,
+                    solution.map(|solution| solution.values.clone()),
+                    self.free.len(),
+                );
         }
         if let Some(loss) = self.loss {
             let at = self.priors_at();
@@ -4246,6 +4410,9 @@ impl Problem {
         for curve in self.interpolated.iter() {
             curve.write_block(&mut jacobian, &self.points, &blocks, k);
         }
+        // the optimum of the inner problem of the rows of the inner measurements, which the
+        // residuals of the point profile as well
+        let mut solution = None;
         if let Some(inner) = &self.inner {
             // a condition whose sensitivities fail to integrate is simulated without them: the
             // inner optimum reads the simulated values of every measurement of its groups, and
@@ -4270,7 +4437,8 @@ impl Problem {
             // the total derivatives of the rows of the inner measurements, from the rows
             // before the inner problem; a fit with an inner problem has no loss
             let raw = self.residuals_of(&values, &complete);
-            inner.profile_jacobian(&raw, &mut jacobian, k, inner.failed(&complete));
+            solution = (!inner.failed(&complete)).then(|| inner.solve(&raw));
+            inner.profile_jacobian(solution.as_ref(), &mut jacobian, k);
         }
         if let Some(loss) = self.loss {
             // the chain rule of the loss: a row of a curve times the derivative of the loss at
@@ -4287,9 +4455,12 @@ impl Problem {
             // the outputs of the conditions which failed are `None`, whose rows are
             // `FAILED_RESIDUAL`, as in `Problem::residuals_failed`
             let failed = outputs.iter().any(Option::is_none);
-            let residuals = self
-                .evaluated(&[(values.as_slice(), outputs.as_slice())])?
+            // the rows of the inner measurements are the ones of `raw` above where none of
+            // their conditions failed, so the optimum solved there is the one of these
+            let mut residuals = self
+                .unfinished(&[(values.as_slice(), outputs.as_slice())])?
                 .remove(0);
+            self.finish_solved(&values, &mut residuals, &outputs, solution.as_ref());
             Some((residuals, failed))
         } else {
             None

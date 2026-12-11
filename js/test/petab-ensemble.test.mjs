@@ -232,6 +232,11 @@ test("the members of a sample, of profiles and of runs, and the plot of the band
     ];
     assert.deepEqual(ensembleFromRuns(runs, { delta: 1 }), [Float64Array.from([3, 4]), Float64Array.from([1, 2])]);
     assert.equal(ensembleFromRuns(runs).length, 3);
+    // the runs whose optimizer converged alone, the best of them the best one
+    const statuses = ["RelativeCostTolerance", "MaxIterations", "PopulationConverged", "Failed"];
+    const told = runs.map((run, k) => ({ ...run, status: statuses[k] }));
+    assert.deepEqual(ensembleFromRuns(told, { delta: 1, converged: true }), [Float64Array.from([1, 2])]);
+    assert.throws(() => ensembleFromRuns(told, { converged: "yes" }), /converged is a boolean/);
     assert.equal(ensembleFromRuns(fit.runs).length, fit.runs.filter((run) => Number.isFinite(run.objective)).length);
 
     const bands = await problem.predictEnsemble(members, { noise: true, points: 30 });

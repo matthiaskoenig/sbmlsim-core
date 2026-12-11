@@ -60,14 +60,48 @@ pub struct Chains {
     pub diagnostics: Diagnostics,
 }
 
+/// How often the walkers of an ensemble drawn at points of no finite density are drawn again
+/// before the sampling is refused.
+pub const MAX_REDRAWS: usize = 100;
+
+/// A point drawn uniformly in the box of `ball` around a start, of the width of the bounds of
+/// every parameter (of 1 for a parameter without finite bounds), clipped to the bounds.
+fn ball_point(
+    start: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    ball: f64,
+    stream: &mut Stream,
+) -> Vec<f64> {
+    (0..start.len())
+        .map(|j| {
+            let width = upper[j] - lower[j];
+            let width = if width.is_finite() && width > 0.0 {
+                width
+            } else {
+                1.0
+            };
+            let low = (start[j] - ball * width).max(lower[j]);
+            let high = (start[j] + ball * width).min(upper[j]);
+            low + (high - low) * stream.uniform()
+        })
+        .collect()
+}
+
 /// The state of a sampler.
 #[derive(Clone, Debug)]
 enum Phase {
     /// The points of the starts and of the walkers of an ensemble, before their densities,
     /// and the stream of the sampler past the draws of the walkers.
+    ///
+    /// `densities` holds the density of every point told so far: a walker of an ensemble
+    /// drawn at a point of no finite density is drawn again, and only the points without one
+    /// are asked for, `redraws` times at most ([`MAX_REDRAWS`]).
     Starting {
         points: Vec<Vec<f64>>,
         stream: Stream,
+        densities: Vec<Option<LogDensity>>,
+        redraws: usize,
     },
     Tempering(Tempering),
     Ensemble(Ensemble),
@@ -170,22 +204,13 @@ impl Sampler {
                     )));
                 }
                 for k in n..walkers {
-                    let start = &starts[k % n];
-                    points.push(
-                        (0..d)
-                            .map(|j| {
-                                let width = upper[j] - lower[j];
-                                let width = if width.is_finite() && width > 0.0 {
-                                    width
-                                } else {
-                                    1.0
-                                };
-                                let low = (start[j] - ensemble.ball * width).max(lower[j]);
-                                let high = (start[j] + ensemble.ball * width).min(upper[j]);
-                                low + (high - low) * stream.uniform()
-                            })
-                            .collect(),
-                    );
+                    points.push(ball_point(
+                        &starts[k % n],
+                        lower,
+                        upper,
+                        ensemble.ball,
+                        &mut stream,
+                    ));
                 }
             }
         }
@@ -194,7 +219,12 @@ impl Sampler {
             lower: lower.to_vec(),
             upper: upper.to_vec(),
             starts: starts.to_vec(),
-            phase: Phase::Starting { points, stream },
+            phase: Phase::Starting {
+                densities: vec![None; points.len()],
+                points,
+                stream,
+                redraws: 0,
+            },
             asked: None,
             iterations: 0,
             evaluations: 0,
@@ -239,9 +269,18 @@ impl Sampler {
         if self.stopped {
             return Ask::Done;
         }
-        if let Phase::Starting { points, .. } = &self.phase {
-            self.asked = Some(points.clone());
-            return Ask::Evaluate(points.clone());
+        if let Phase::Starting {
+            points, densities, ..
+        } = &self.phase
+        {
+            let pending: Vec<Vec<f64>> = points
+                .iter()
+                .zip(densities)
+                .filter(|(_, density)| density.is_none())
+                .map(|(point, _)| point.clone())
+                .collect();
+            self.asked = Some(pending.clone());
+            return Ask::Evaluate(pending);
         }
         loop {
             if self.done() {
@@ -283,17 +322,54 @@ impl Sampler {
             .iter()
             .map(|density| LogDensity::new(density.posterior, density.prior))
             .collect();
-        if let Phase::Starting { points, stream } = &self.phase {
+        if let Phase::Starting {
+            points,
+            stream,
+            densities: told,
+            redraws,
+        } = &mut self.phase
+        {
             let n = self.starts.len();
-            if let Some(k) = densities[..n]
+            let pending: Vec<usize> = (0..told.len()).filter(|&k| told[k].is_none()).collect();
+            if let Some(k) = pending
                 .iter()
-                .position(|density| !density.is_finite())
+                .zip(&densities)
+                .find(|(k, density)| **k < n && !density.is_finite())
+                .map(|(k, _)| *k)
             {
                 return Err(McmcError::Told(format!(
                     "the start {k} has no finite log posterior"
                 )));
             }
-            self.phase = self.begin(points.clone(), &densities, stream.clone());
+            let ball = self.settings.ensemble.as_ref().map_or(0.0, |e| e.ball);
+            let mut missing = None;
+            for (&k, density) in pending.iter().zip(&densities) {
+                if density.is_finite() {
+                    told[k] = Some(*density);
+                } else {
+                    // a walker drawn where the density is none is drawn again, from the
+                    // stream of the sampler, so one seed draws the same walkers
+                    missing.get_or_insert(k);
+                    points[k] =
+                        ball_point(&self.starts[k % n], &self.lower, &self.upper, ball, stream);
+                }
+            }
+            if let Some(k) = missing {
+                *redraws += 1;
+                if *redraws > MAX_REDRAWS {
+                    return Err(McmcError::Told(format!(
+                        "the walker {k} of the ensemble, drawn in the ball around the start {}, \
+                         had no finite log posterior in {MAX_REDRAWS} draws: give starts whose \
+                         neighbourhood has a finite density or a smaller ball",
+                        k % n
+                    )));
+                }
+            } else {
+                let points = points.clone();
+                let stream = stream.clone();
+                let densities: Vec<LogDensity> = told.iter().map(|d| d.expect("told")).collect();
+                self.phase = self.begin(points, &densities, stream);
+            }
         } else {
             self.advance(&densities);
         }

@@ -184,6 +184,19 @@ def test_the_members_of_a_sample_of_profiles_and_of_runs(
         petab.ensemble_from_runs(runs, delta=1.0), [[3.0, 4.0], [1.0, 2.0]]
     )
     assert len(petab.ensemble_from_runs(runs)) == 3
+    # the runs whose optimizer converged alone, the best of them the best one
+    statuses = [
+        "RelativeCostTolerance",
+        "MaxIterations",
+        "PopulationConverged",
+        "Failed",
+    ]
+    told = [
+        {**run, "status": status} for run, status in zip(runs, statuses, strict=True)
+    ]
+    np.testing.assert_array_equal(
+        petab.ensemble_from_runs(told, delta=1.0, converged=True), [[1.0, 2.0]]
+    )
 
     bands = problem.predict_ensemble(members, noise=True, points=30)
     spec = fitplots.spec("prediction_bands", {**bands, "measurements": _measurements()})

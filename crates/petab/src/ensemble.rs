@@ -30,7 +30,18 @@
 //! quantiles of the mixture, the roots of its distribution function.
 //!
 //! A member whose simulations fail is left out of every statistic and reported in
-//! `failures`. The members are simulated in batches of at most `batch` simulations: natively
+//! `failures`. A time where the members with a value weigh nothing is `NaN`, as a time without
+//! a member, and a weighted ensemble whose every member of a positive weight fails is refused.
+//!
+//! The quantiles of a mixture are the roots of its distribution function, found by Newton's
+//! steps inside a bracket: the probabilities of a time in one ascending sweep, each bracketed
+//! by the points the ones below it evaluated, and each started from its roots at the two times
+//! before, extrapolated (in blocks of 16 times, which run next to each other natively and one
+//! after the other in a page, the same blocks); a step whose error is below the tolerance ends
+//! the iteration, so a quantile takes about three evaluations of the distribution function
+//! instead of eight.
+//!
+//! The members are simulated in batches of at most `batch` simulations: natively
 //! ([`Executor::predict_ensemble`]) a batch is one run of the engine on all threads, and a page
 //! simulates the batches [`EnsembleAsking`] asks for and tells their results. Both summarize
 //! the same tables with the same code, every transcendental of `libm`, so a page gives the
@@ -375,7 +386,9 @@ impl EnsembleAsking {
     ///
     /// # Errors
     ///
-    /// Results which are not one per simulation of the last ask.
+    /// Results which are not one per simulation of the last ask, and weighted members of
+    /// which every one of a positive weight failed: the members left weigh nothing, so the
+    /// statistics of the ensemble are none.
     pub fn tell(&mut self, results: &[Result<SimulationResult, String>]) -> Result<(), PetabError> {
         let n = self.plan.simulations.len();
         let (first, end) = self.asked;
@@ -400,6 +413,24 @@ impl EnsembleAsking {
         }
         // a later ask is the next batch, never this one again
         self.asked = (end, end);
+        if let Some(weights) = &self.settings.weights {
+            let mut failed = vec![false; weights.len()];
+            for (member, _) in &self.failures {
+                failed[*member] = true;
+            }
+            if !weights.iter().zip(&failed).any(|(w, f)| *w > 0.0 && !f) {
+                return Err(PetabError::Invalid(format!(
+                    "the simulations of every member of a positive weight failed, so the members \
+                     left weigh nothing (the first failure: member {})",
+                    self.failures
+                        .iter()
+                        .find(|(member, _)| weights[*member] > 0.0)
+                        .map_or_else(String::new, |(member, message)| format!(
+                            "{member}, {message}"
+                        ))
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -491,7 +522,7 @@ impl EnsembleAsking {
                     .filter(|(member, _)| !failed[*member])
                     .collect();
                 let cells = |observation: bool| -> Vec<Cell> {
-                    cells_of(time.len(), |t| {
+                    cells_of(time.len(), |t, warm| {
                         let mut at = Vec::with_capacity(used.len());
                         for (member, read) in &used {
                             if observation {
@@ -505,7 +536,7 @@ impl EnsembleAsking {
                             }
                         }
                         if observation {
-                            mixture_cell(key.distribution, &at, &requested)
+                            mixture_cell(key.distribution, &at, &requested, warm)
                         } else {
                             members_cell(&at, &requested)
                         }
@@ -543,17 +574,33 @@ fn same_bits(a: &[f64], b: &[f64]) -> bool {
 /// [`Requested::probabilities`].
 type Cell = (f64, f64, Vec<f64>);
 
-/// The cells of the times of a curve, next to each other natively.
-fn cells_of(n: usize, cell: impl Fn(usize) -> Cell + Sync + Send) -> Vec<Cell> {
+/// The times of a curve are summarized in blocks of this many, each time of a block starting
+/// the roots of its mixture from the ones of the time before it ([`mixture_cell`]), the blocks
+/// next to each other natively. The blocks are the same natively and in a page, so both find
+/// the same roots.
+const BLOCK: usize = 16;
+
+/// The roots of the quantiles of the mixtures of the times before a time in its block, the
+/// latest last, at most two: where the roots of the time start from ([`mixture_cell`]).
+type Warm = Vec<Vec<f64>>;
+
+/// The cells of the times of a curve in [`BLOCK`]s, next to each other natively: `cell` of a
+/// time with the roots of the times before it in its block, none at the first time of a block.
+fn cells_of(n: usize, cell: impl Fn(usize, &mut Warm) -> Cell + Sync + Send) -> Vec<Cell> {
+    let block = |b: usize| -> Vec<Cell> {
+        let mut warm = Warm::new();
+        (b * BLOCK..((b + 1) * BLOCK).min(n))
+            .map(|t| cell(t, &mut warm))
+            .collect()
+    };
     #[cfg(feature = "native")]
-    {
+    let blocks: Vec<Vec<Cell>> = {
         use rayon::prelude::*;
-        (0..n).into_par_iter().map(cell).collect()
-    }
+        (0..n.div_ceil(BLOCK)).into_par_iter().map(block).collect()
+    };
     #[cfg(not(feature = "native"))]
-    {
-        (0..n).map(cell).collect()
-    }
+    let blocks: Vec<Vec<Cell>> = (0..n.div_ceil(BLOCK)).map(block).collect();
+    blocks.into_iter().flatten().collect()
 }
 
 /// The probabilities of the statistics of a summary: the median, the ends of the bands and the
@@ -614,6 +661,10 @@ fn members_cell(at: &[(f64, f64, f64)], requested: &Requested) -> Cell {
     }
     let (mean, std) = if requested.weighted {
         let total = sbmlsim_stats::numpy::numpy_sum(n, |i| at[i].2);
+        if total <= 0.0 {
+            // the members with a value here all weigh nothing: a time of no member
+            return (f64::NAN, f64::NAN, vec![f64::NAN; probabilities.len()]);
+        }
         let mean = sbmlsim_stats::numpy::numpy_sum(n, |i| at[i].0 * at[i].2) / total;
         let variance = sbmlsim_stats::numpy::numpy_sum(n, |i| {
             let deviation = at[i].0 - mean;
@@ -768,18 +819,27 @@ fn moments(distribution: NoiseDistribution, location: f64, scale: f64) -> (f64, 
 }
 
 /// The statistics of the mixture of the observations of the members at a time, `(location,
-/// scale, weight)` of [`location`], see the module.
+/// scale, weight)` of [`location`], see the module. `warm` is the roots of the quantiles of
+/// the times before (the logarithms of a logarithmic distribution), where the ones of this
+/// time start from, and takes the ones of this time.
 fn mixture_cell(
     distribution: NoiseDistribution,
     at: &[(f64, f64, f64)],
     requested: &Requested,
+    warm: &mut Warm,
 ) -> Cell {
     let n = at.len();
     let probabilities = &requested.probabilities;
     if n == 0 {
+        warm.clear();
         return (f64::NAN, f64::NAN, vec![f64::NAN; probabilities.len()]);
     }
     let total = sbmlsim_stats::numpy::numpy_sum(n, |i| at[i].2);
+    if total <= 0.0 {
+        // the members with a value here all weigh nothing: a time of no member
+        warm.clear();
+        return (f64::NAN, f64::NAN, vec![f64::NAN; probabilities.len()]);
+    }
     let moments: Vec<(f64, f64)> = at
         .iter()
         .map(|&(location, scale, _)| moments(distribution, location, scale))
@@ -789,11 +849,16 @@ fn mixture_cell(
         let deviation = moments[i].0 - mean;
         (moments[i].1 + deviation * deviation) * at[i].2
     }) / total;
-    let laplace = laplace(distribution);
-    let quantiles = probabilities
+    let roots = Mixture {
+        laplace: laplace(distribution),
+        at,
+        total,
+        seen: Vec::new(),
+    }
+    .quantiles(probabilities, warm);
+    let quantiles = roots
         .iter()
-        .map(|&q| {
-            let z = mixture_quantile(laplace, at, total, q);
+        .map(|&z| {
             if distribution.logarithmic() {
                 libm::exp(z)
             } else {
@@ -801,6 +866,10 @@ fn mixture_cell(
             }
         })
         .collect();
+    if warm.len() == 2 {
+        warm.remove(0);
+    }
+    warm.push(roots);
     let std = if variance.is_nan() && mean.is_infinite() {
         f64::INFINITY
     } else {
@@ -809,71 +878,138 @@ fn mixture_cell(
     (mean, std, quantiles)
 }
 
-/// The quantile `q` of the mixture of the kernels of `(location, scale, weight)`, the root of
-/// its distribution function: between the smallest and the largest quantile of its members,
-/// Newton's steps where they stay inside the bracket and else bisections.
-fn mixture_quantile(laplace: bool, at: &[(f64, f64, f64)], total: f64, q: f64) -> f64 {
-    if q <= 0.0 {
-        return f64::NEG_INFINITY;
-    }
-    if q >= 1.0 {
-        return f64::INFINITY;
-    }
-    let k = kernel_ppf(laplace, q);
-    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    let mut start = 0.0;
-    for &(location, scale, weight) in at {
-        let member = location + scale * k;
-        lo = lo.min(member);
-        hi = hi.max(member);
-        start += weight * member;
-    }
-    if lo >= hi {
-        return lo;
-    }
-    // the distribution function less q, and the density, of the mixture at z
-    let at_z = |z: f64| -> (f64, f64) {
+/// The mixture of the kernels of `(location, scale, weight)` of the members at a time, and the
+/// points its distribution function was evaluated at, `(z, F(z))`, which bracket the roots of
+/// the quantiles after them.
+struct Mixture<'a> {
+    laplace: bool,
+    at: &'a [(f64, f64, f64)],
+    total: f64,
+    seen: Vec<(f64, f64)>,
+}
+
+impl Mixture<'_> {
+    /// The distribution function, the density and the derivative of the density of the
+    /// mixture at `z`.
+    fn at_z(&mut self, z: f64) -> (f64, f64, f64) {
         let mut cdf = 0.0;
         let mut pdf = 0.0;
-        for &(location, scale, weight) in at {
+        let mut slope = 0.0;
+        for &(location, scale, weight) in self.at {
             if weight == 0.0 {
                 continue;
             }
             if scale > 0.0 {
                 let u = (z - location) / scale;
-                cdf += weight * kernel_cdf(laplace, u);
-                pdf += weight * kernel_pdf(laplace, u) / scale;
+                let density = weight * kernel_pdf(self.laplace, u) / scale;
+                cdf += weight * kernel_cdf(self.laplace, u);
+                pdf += density;
+                // the derivative of the kernel: -u of the normal one, -sign(u) of Laplace's
+                let shape = if self.laplace {
+                    if u > 0.0 {
+                        -1.0
+                    } else if u < 0.0 {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                } else {
+                    -u
+                };
+                slope += density * shape / scale;
             } else if z >= location {
                 cdf += weight;
             }
         }
-        (cdf / total - q, pdf / total)
-    };
-    let scale = lo.abs().max(hi.abs());
-    let mut z = (start / total).clamp(lo, hi);
-    for _ in 0..200 {
-        let (g, p) = at_z(z);
-        if g == 0.0 {
-            return z;
-        }
-        if g < 0.0 {
-            lo = z;
-        } else {
-            hi = z;
-        }
-        let newton = z - g / p;
-        let next = if p > 0.0 && newton > lo && newton < hi {
-            newton
-        } else {
-            lo + 0.5 * (hi - lo)
-        };
-        let tolerance = 4.0 * f64::EPSILON * next.abs().max(scale);
-        if (next - z).abs() <= tolerance || hi - lo <= tolerance {
-            return next;
-        }
-        z = next;
+        let cdf = cdf / self.total;
+        self.seen.push((z, cdf));
+        (cdf, pdf / self.total, slope / self.total)
     }
-    z
+
+    /// The roots of the quantiles of `probabilities`, in their order: solved in one ascending
+    /// sweep, each bracketed by the points evaluated for the ones before it and started from
+    /// its roots at the times before (`warm`): extrapolated from the two before, or the one
+    /// before, where that is inside its bracket.
+    fn quantiles(mut self, probabilities: &[f64], warm: &Warm) -> Vec<f64> {
+        let mut order: Vec<usize> = (0..probabilities.len()).collect();
+        order.sort_by(|a, b| probabilities[*a].total_cmp(&probabilities[*b]));
+        let mut roots = vec![f64::NAN; probabilities.len()];
+        for k in order {
+            let last = warm.last().and_then(|roots| roots.get(k).copied());
+            let before = (warm.len() == 2).then(|| warm[0].get(k).copied()).flatten();
+            let extrapolated = last.zip(before).map(|(last, before)| 2.0 * last - before);
+            roots[k] = self.quantile(probabilities[k], [extrapolated, last]);
+        }
+        roots
+    }
+
+    /// The quantile `q`, the root of the distribution function: between the smallest and the
+    /// largest quantile of the members, narrowed by the points evaluated before, Newton's
+    /// steps where they stay inside the bracket and else bisections, from the first of
+    /// `starts` inside the bracket and else from the weighted mean of the quantiles of the
+    /// members. A Newton step whose error (`step^2 f'' / 2 f'`) is below the tolerance is the
+    /// root.
+    fn quantile(&mut self, q: f64, starts: [Option<f64>; 2]) -> f64 {
+        if q <= 0.0 {
+            return f64::NEG_INFINITY;
+        }
+        if q >= 1.0 {
+            return f64::INFINITY;
+        }
+        let k = kernel_ppf(self.laplace, q);
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut mean = 0.0;
+        for &(location, scale, weight) in self.at {
+            let member = location + scale * k;
+            lo = lo.min(member);
+            hi = hi.max(member);
+            mean += weight * member;
+        }
+        if lo >= hi {
+            return lo;
+        }
+        let scale = lo.abs().max(hi.abs());
+        for &(z, cdf) in &self.seen {
+            if cdf < q && z > lo {
+                lo = z;
+            } else if cdf > q && z < hi {
+                hi = z;
+            } else if cdf == q && z > lo && z < hi {
+                return z;
+            }
+        }
+        let mut z = starts
+            .into_iter()
+            .flatten()
+            .chain([mean / self.total])
+            .find(|z| *z > lo && *z < hi)
+            .unwrap_or(lo + 0.5 * (hi - lo));
+        for _ in 0..200 {
+            let (cdf, p, slope) = self.at_z(z);
+            let g = cdf - q;
+            if g == 0.0 {
+                return z;
+            }
+            if g < 0.0 {
+                lo = z;
+            } else {
+                hi = z;
+            }
+            let step = g / p;
+            let newton = z - step;
+            let inside = p > 0.0 && newton > lo && newton < hi;
+            let next = if inside { newton } else { lo + 0.5 * (hi - lo) };
+            let tolerance = 4.0 * f64::EPSILON * next.abs().max(scale);
+            if inside && (step * step * slope / (2.0 * p)).abs() <= tolerance {
+                return next;
+            }
+            if (next - z).abs() <= tolerance || hi - lo <= tolerance {
+                return next;
+            }
+            z = next;
+        }
+        z
+    }
 }
 
 #[cfg(feature = "native")]
@@ -971,20 +1107,95 @@ pub fn profile_members(profiles: &Profiles, threshold: Option<f64>) -> Vec<Vec<f
 
 /// The members of a multistart: the final points of the runs whose objective is finite and at
 /// most `delta` above the best one, from the best one up (runs of the same objective in their
-/// order).
+/// order). With the `statuses` of the runs (one per run), only the runs whose optimizer
+/// converged, of a status of [`sbmlsim_fit::CONVERGED`], are members, and the best one is the
+/// best of them.
 #[must_use]
-pub fn run_members(objectives: &[f64], points: &[Vec<f64>], delta: f64) -> Vec<Vec<f64>> {
-    let best = objectives
-        .iter()
-        .copied()
-        .filter(|o| o.is_finite())
-        .fold(f64::INFINITY, f64::min);
-    let mut runs: Vec<(f64, &Vec<f64>)> = objectives
+pub fn run_members(
+    objectives: &[f64],
+    points: &[Vec<f64>],
+    delta: f64,
+    statuses: Option<&[String]>,
+) -> Vec<Vec<f64>> {
+    let converged = |k: usize| {
+        statuses.is_none_or(|statuses| {
+            statuses
+                .get(k)
+                .is_some_and(|status| sbmlsim_fit::CONVERGED.contains(&status.as_str()))
+        })
+    };
+    let candidates: Vec<(f64, &Vec<f64>)> = objectives
         .iter()
         .copied()
         .zip(points)
-        .filter(|(objective, _)| objective.is_finite() && *objective - best <= delta)
+        .enumerate()
+        .filter(|(k, (objective, _))| objective.is_finite() && converged(*k))
+        .map(|(_, run)| run)
+        .collect();
+    let best = candidates
+        .iter()
+        .map(|(objective, _)| *objective)
+        .fold(f64::INFINITY, f64::min);
+    let mut runs: Vec<(f64, &Vec<f64>)> = candidates
+        .into_iter()
+        .filter(|(objective, _)| *objective - best <= delta)
         .collect();
     runs.sort_by(|a, b| a.0.total_cmp(&b.0));
     runs.into_iter().map(|(_, point)| point.clone()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn requested(weighted: bool) -> Requested {
+        Requested::of(
+            &BandSettings {
+                quantiles: vec![0.1],
+                ..BandSettings::default()
+            },
+            weighted,
+        )
+    }
+
+    #[test]
+    fn a_time_whose_members_weigh_nothing_is_no_number() {
+        let at = [(1.0, 0.1, 0.0), (2.0, 0.1, 0.0)];
+        let (mean, std, quantiles) = members_cell(&at, &requested(true));
+        assert!(mean.is_nan() && std.is_nan() && quantiles.iter().all(|q| q.is_nan()));
+        let mut warm = vec![vec![1.0; 6]];
+        let (mean, std, quantiles) =
+            mixture_cell(NoiseDistribution::Normal, &at, &requested(true), &mut warm);
+        assert!(mean.is_nan() && std.is_nan() && quantiles.iter().all(|q| q.is_nan()));
+        assert!(warm.is_empty());
+    }
+
+    #[test]
+    fn the_quantiles_of_a_mixture_do_not_depend_on_where_they_start() {
+        let at: Vec<(f64, f64, f64)> = (0..40)
+            .map(|k| (f64::from(k).sin(), 0.1 + 0.01 * f64::from(k % 7), 1.0))
+            .collect();
+        let requested = requested(false);
+        let cdf = |z: f64| {
+            at.iter()
+                .map(|(m, s, _)| kernel_cdf(false, (z - m) / s))
+                .sum::<f64>()
+                / 40.0
+        };
+        let mut cold = Warm::new();
+        let (_, _, quantiles) = mixture_cell(NoiseDistribution::Normal, &at, &requested, &mut cold);
+        // started from far off and from the roots themselves
+        for start in [
+            vec![vec![5.0; 6]],
+            vec![vec![-5.0; 6], vec![5.0; 6]],
+            cold.clone(),
+        ] {
+            let mut warm = start;
+            let (_, _, again) = mixture_cell(NoiseDistribution::Normal, &at, &requested, &mut warm);
+            for ((q, a), b) in requested.probabilities.iter().zip(&quantiles).zip(&again) {
+                assert!((cdf(*a) - q).abs() < 1e-12, "{q}: {a}");
+                assert!((cdf(*b) - q).abs() < 1e-12, "{q}: {b}");
+            }
+        }
+    }
 }
