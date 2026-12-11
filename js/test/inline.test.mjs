@@ -245,15 +245,10 @@ test("the bundle as its JSON text keeps a seed past 2^53, which an object of JSO
   assert.equal(scan.answers[scan.variant].figures.scan.runs["task_scan[1]"].seed, 12044954469832557000);
   assert.throws(
     () => core.createInlineEndpoint({ bundle: scan, files: models, ...runtimeBytes(), workers: 1 }),
-    /the seed (12044954469832557000|16081263674058681000), which is no integer below 2\^53/,
+    /the seed \d+, which is no integer below 2\^53/,
   );
   // a seed below 2^53 of an object is the seed itself
-  const small = JSON.parse(
-    text
-      .replaceAll("18446744073709551615", "7")
-      .replaceAll("12044954469832556778", "1")
-      .replaceAll("16081263674058681095", "2"),
-  );
+  const small = JSON.parse(text.replaceAll(/"seed": \d{17,}/g, '"seed": 7'));
   const rounded = core.createInlineEndpoint({
     bundle: small,
     files: models,

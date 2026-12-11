@@ -2,7 +2,8 @@
 // bundle of sbmlsim's draws toy (`fixtures/draws-bundle`): a decay whose rate an initial
 // assignment draws, `k = normal(mu, 0.1)`, on a panel of the seed 7 with a band of the
 // uncertainty of `mu`, a panel of the largest seed, 2^64 - 1, a population of the seed 13 and the
-// live figures of a simulation of the seed 7 and of a scan of the seed 11 over the start value.
+// live figures of a simulation of the seed 7, of a scan of the seed 11 over the start value and of
+// a scan of two dimensions of the seed 17, whose point `(i, j)` is the flat index `i * 3 + j`.
 //
 // The service runs a panel as a scan of its seed, whose point of the flat index `i` draws from
 // `child_seed(seed, i)`, so the endpoint sends that seed with the request of every point: the point
@@ -120,7 +121,7 @@ test("childSeed is child_seed of the engine: the seed itself for 0, SplitMix64 o
 
 test("the draws of every part answer what the service answers, by their bits", async () => {
   const recorded = JSON.parse(readFileSync(path.join(path.dirname(file), "service-answers.json"), "utf8"));
-  assert.equal(Object.keys(recorded).length, 10);
+  assert.equal(Object.keys(recorded).length, 11);
   for (const [key, served] of Object.entries(recorded)) {
     const { status, body } = await post(served.route, served.request);
     assert.equal(status, 200, `${key}: ${JSON.stringify(body)}`);
