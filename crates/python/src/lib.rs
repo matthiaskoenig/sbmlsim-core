@@ -193,6 +193,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(plot::text_width, m)?)?;
     m.add_function(wrap_pyfunction!(plot::pick, m)?)?;
     m.add_function(wrap_pyfunction!(plot::color_scale, m)?)?;
+    m.add_function(wrap_pyfunction!(plot::series_color, m)?)?;
     m.add_function(wrap_pyfunction!(plot::image_png, m)?)?;
     m.add_function(wrap_pyfunction!(fitplots::fitplot, m)?)?;
     m.add_function(wrap_pyfunction!(thin::thin_kept_points, m)?)?;

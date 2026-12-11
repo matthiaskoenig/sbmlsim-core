@@ -1,6 +1,6 @@
 // The routes of the panel service of sbmlsim (`python -m sbmlsim.serve`) answered inside a page:
 // `createPanelEndpoint` gives a function with the signature of `fetch` which answers the
-// requests of the panels of one model from a bundle (`panelbundle/7`, written by
+// requests of the panels of one model from a bundle (`panelbundle/8`, written by
 // `python -m sbmlsim.serve --export`) and runs their simulations on a pool of workers
 // (`pool.mjs`), so a panel app is a static page without a server.
 //
@@ -132,7 +132,13 @@
 // runs at most `MAX_DRAWS` simulations, which wait for the slots of the pool as the points of a
 // panel do and are dropped when the request aborts.
 //
-// The bundle is of the contract `panelbundle/7` since 0.81.0: a run of a panel which declares a seed
+// The bundle is of the contract `panelbundle/8` since 0.82.0: the uncertainty of a run carries the
+// noise of the observations of every curve whose observable has a fitted error model, `noise`
+// (`{curve: {kind, a, b, s, group, fit}}`, `a` in the unit of the curve), of which the endpoint
+// answers the prediction band next to the band of the draws (above); an endpoint of before would
+// drop that band without a word, so it refuses a `/8` bundle as one of another contract, and this
+// endpoint refuses a bundle of `/7`.
+// `panelbundle/7` (0.81.0): a run of a panel which declares a seed
 // carries it, `seed`, which the endpoint draws the seed of every point from (above); an endpoint of
 // before would run such a run without its seeds, so it refuses a `/7` bundle as one of another
 // contract, and this endpoint refuses a bundle of `/6`.
@@ -175,7 +181,13 @@
 // initialization, and `uncertainty.band[curve][point]` is the percentiles of that sample, time
 // by time, of the level the recipe states (`low`, `high`; the linear interpolation of the order
 // statistics, as numpy and the service compute it). A draw which does not integrate is left out
-// of the percentiles and its index is in `uncertainty.failed`. A run of one point alone carries
+// of the percentiles and its index is in `uncertainty.failed`. A curve whose observable has a
+// fitted error model (`uncertainty.noise[curve]` of the recipe, which the answer repeats) also
+// carries the prediction band of its observations, `uncertainty.prediction[curve][point]`
+// (`low`, `high`): the quantiles of the same levels of the mixture of the noise of the error
+// model over the draws, exact roots of its distribution function (`js/noise.mjs`, the kernel
+// `prediction_band` of the service with its bits, on the functions of `mathlib.wasm`); every
+// other curve has none, and a recipe without a noise answers empty ones. A run of one point alone carries
 // the curves of the draws themselves as `uncertainty.curves[curve]`, where their size is
 // bounded; over a grid only the band travels. The draws are the first ones of the sample, which
 // is why the sample of a recipe is written in the order of a latin hypercube: a prefix of it is
@@ -213,6 +225,7 @@
 
 import { childSeed, parseJson, stringifyJson } from "./calls.mjs";
 import { EngineError } from "./loader.mjs";
+import { checkNoise, createNoiseMath, predictionBand } from "./noise.mjs";
 import { DeadlineError, Slots, createPool, defaultWorkers, simulationSlots } from "./pool.mjs";
 
 /** The version of sbmlsim-core (`js/package.json`), which the provenance of a run names. */
@@ -222,7 +235,7 @@ export const CORE_VERSION = "0.81.0";
 export const ENGINE = `sbmlsim-core ${CORE_VERSION}`;
 
 /** The contract of a bundle this endpoint reads. */
-export const BUNDLE_CONTRACT = "panelbundle/7";
+export const BUNDLE_CONTRACT = "panelbundle/8";
 
 /** The contract of the declaration and of the simulation of a panel. */
 export const PANEL_CONTRACT = "panel/2";
@@ -1459,6 +1472,34 @@ function percentile(sample, share) {
 }
 
 /**
+ * Checks the noise of the uncertainty of every panel of a bundle (since `panelbundle/8`, 0.82.0):
+ * an object of curves of the panel which are not converted (the noise is of an observable, not
+ * of its conversion), each a noise of `checkNoise`. Throws for a bundle sbmlsim does not write,
+ * a 500 of every request.
+ */
+function checkNoises(bundleData) {
+  for (const [variant, answers] of Object.entries(bundleData.answers)) {
+    for (const [id, entry] of Object.entries(answers?.panels ?? {})) {
+      const noise = entry?.run?.uncertainty?.noise;
+      if (noise === undefined) continue;
+      if (noise === null || typeof noise !== "object" || Array.isArray(noise)) {
+        throw new Error(`the noise of the uncertainty of the panel ${id} of the variant '${variant}' is no object`);
+      }
+      const curveIds = (entry.declaration?.curves ?? []).map((curve) => curve.id);
+      for (const [curve, one] of Object.entries(noise)) {
+        if (!curveIds.includes(curve)) {
+          throw new Error(`the noise of the uncertainty of the panel ${id} names the curve ${curve}, which the panel has not`);
+        }
+        if ((entry.run.curves?.[curve]?.conversion ?? null) !== null) {
+          throw new Error(`the noise of the uncertainty of the panel ${id} is of the curve ${curve}, which converts its values`);
+        }
+        checkNoise(one);
+      }
+    }
+  }
+}
+
+/**
  * Checks the variant of a bundle (since `panelbundle/6`, 0.78.0): the variant whose answers a
  * request without a variant gets, a key of `answers`, which has no key "" of its own. Throws for
  * a bundle sbmlsim does not write, a 500 of every request.
@@ -1489,7 +1530,8 @@ function checkVariant(bundleData) {
  * - `workers`: the most workers of the pool (`defaultWorkers()` of `pool.mjs` without).
  * - `createWorker`: creates a worker of the pool (`createPool` of `pool.mjs`).
  * - `pool`: a pool of `createPool` to run on instead of one of its own (e.g. shared by the
- *   endpoints of several bundles), which `close()` leaves open.
+ *   endpoints of several bundles), which `close()` leaves open; the endpoint still loads
+ *   `runtime.mathlib` for the prediction bands of a run with fitted noise (`noise.mjs`).
  * - `fetch`: loads the files of the bundle and the runtime (`globalThis.fetch` without).
  * - `maxRunBytes`: numeric buffers plus estimated metadata (`MAX_RUN_BYTES` without).
  * - `maxRunEntries`: maximum cached successful runs (128); failed runs are not stored.
@@ -1556,6 +1598,21 @@ export function createPanelEndpoint(options) {
       ? source
       : bytesOf(new URL(String(source), globalThis.location?.href));
 
+  /**
+   * The functions of `mathlib.wasm` the prediction band of an error model computes with, loaded
+   * once (again after a failure) on the thread of the endpoint, when a band first needs them.
+   */
+  let noiseMath = null;
+  const noiseMathOf = () => {
+    if (!noiseMath) {
+      noiseMath = runtimeModule(runtime.mathlib).then(createNoiseMath);
+      noiseMath.catch(() => {
+        noiseMath = null;
+      });
+    }
+    return noiseMath;
+  };
+
   /** The bundle and the pool, loaded once (again after a failure). */
   const loaded = () => {
     if (!loading) {
@@ -1568,6 +1625,7 @@ export function createPanelEndpoint(options) {
           throw new Error(`the bundle is of the contract ${data?.contract}, not ${BUNDLE_CONTRACT}`);
         }
         checkVariant(data);
+        checkNoises(data);
         let pool = givenPool;
         if (!pool) {
           const [engine, mathlib] = await Promise.all([runtimeModule(runtime.engine), runtimeModule(runtime.mathlib)]);
@@ -1822,6 +1880,10 @@ export function createPanelEndpoint(options) {
       const low = (1 - level) / 2;
       const high = (1 + level) / 2;
       const curveIds = (declaration.curves ?? []).map((curve) => curve.id);
+      // the noise of the observations of the curves with a fitted error model, see `js/noise.mjs`,
+      // checked when the bundle is read (`checkNoises`)
+      const noise = run.uncertainty.noise ?? {};
+      const math = Object.keys(noise).length > 0 ? await noiseMathOf() : null;
       const ofPoint = async (point, g) => {
         // the draws of a band are a run of their own, the grid by the draws in C order: the draw
         // `d` of the point `g` draws from the child seed `g * draws + d` of the seed
@@ -1847,16 +1909,28 @@ export function createPanelEndpoint(options) {
           }
           band[id] = ends;
         }
-        return { band, failed: drawn.failed, curves: points.length === 1 ? drawn.curves : null };
+        const prediction = {};
+        for (const id of Object.keys(noise)) {
+          // the roots of a prediction band take a while on the thread of the page (about 0.1 s
+          // for 256 draws of 500 times): yield to it before every curve of every point
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          const [lower, upper] = predictionBand(noise[id], drawn.curves[id], [low, high], math);
+          prediction[id] = { low: lower, high: upper };
+        }
+        return { band, prediction, failed: drawn.failed, curves: points.length === 1 ? drawn.curves : null };
       };
       const perPoint = await Promise.all(points.map(ofPoint));
       const band = {};
       for (const id of curveIds) band[id] = perPoint.map((one) => one.band[id]);
+      const prediction = {};
+      for (const id of Object.keys(noise)) prediction[id] = perPoint.map((one) => one.prediction[id]);
       return {
         draws: asked,
         fit: run.uncertainty.fit ?? "",
         level,
         band,
+        noise,
+        prediction,
         ...(points.length === 1 ? { curves: perPoint[0].curves } : {}),
         // the index of a failed draw in the draws of every point one after another
         failed: perPoint.flatMap((one, p) => one.failed.map((d) => p * asked + d)),

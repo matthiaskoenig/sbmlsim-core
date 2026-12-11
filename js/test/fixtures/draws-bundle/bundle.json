@@ -1,5 +1,5 @@
 {
- "contract": "panelbundle/7",
+ "contract": "panelbundle/8",
  "model": "draws",
  "title": "A decay at a drawn rate",
  "sbmlsim": "0.73.0",
@@ -159,7 +159,17 @@
         [
          0.8753767315195491
         ]
-       ]
+       ],
+       "noise": {
+        "x": {
+         "kind": "log",
+         "a": 0.0,
+         "b": 0.0,
+         "s": 0.3,
+         "group": "x",
+         "fit": "fit draws"
+        }
+       }
       },
       "seed": 7
      }

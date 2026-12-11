@@ -704,6 +704,29 @@ pub(crate) fn stats_quantiles<'py>(
     Ok(PyArray1::from_vec(py, found))
 }
 
+/// The prediction band of the observations of draws `(draws, times)` under an error model,
+/// the quantiles of the mixture of their noise `(probabilities, times)`.
+#[pyfunction]
+#[pyo3(signature = (values, kind, probabilities, a = 0.0, b = 0.0, s = 0.0))]
+pub(crate) fn stats_prediction_band<'py>(
+    py: Python<'py>,
+    values: Values<'py>,
+    kind: &str,
+    probabilities: Values<'py>,
+    a: f64,
+    b: f64,
+    s: f64,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let shape = values.shape().to_vec();
+    let (values, probabilities) = (self::values(&values), self::values(&probabilities));
+    let (band, times) = py
+        .detach(|| binding::prediction_band(&values, &shape, kind, &probabilities, (a, b, s)))
+        .map_err(stats_error)?;
+    let band = Array2::from_shape_vec((probabilities.len(), times), band)
+        .expect("the quantiles of every probability at every time");
+    Ok(PyArray2::from_owned_array(py, band))
+}
+
 /// A quantile, the ends of its distribution-free interval and the number of draws which are
 /// not `NaN`.
 #[pyfunction]
@@ -1166,6 +1189,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stats_sd_se, m)?)?;
     m.add_function(wrap_pyfunction!(stats_quantile, m)?)?;
     m.add_function(wrap_pyfunction!(stats_quantiles, m)?)?;
+    m.add_function(wrap_pyfunction!(stats_prediction_band, m)?)?;
     m.add_function(wrap_pyfunction!(stats_quantile_ci, m)?)?;
     m.add_function(wrap_pyfunction!(stats_first_order_given_data, m)?)?;
     m.add_function(wrap_pyfunction!(stats_precise, m)?)?;

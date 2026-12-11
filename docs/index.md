@@ -129,7 +129,7 @@ The JSON documents between the parts and the hosts are versioned contracts:
 | `select/1` | the selection of a model of a PEtab problem among candidates | [Model selection](selection.md) |
 | `results/1` | the store of the results of the analyses of a PEtab problem | [PEtab](petab.md#storing-the-results) |
 | `figure/1` | the spec of a figure | [Figures](plot.md) |
-| `panelbundle/7` | the bundle of the panel endpoint | [JavaScript](javascript.md#the-panel-endpoint) |
+| `panelbundle/8` | the bundle of the panel endpoint | [JavaScript](javascript.md#the-panel-endpoint) |
 
 ## What it is measured against
 

@@ -51,6 +51,7 @@ from sbmlsim_core._core import (
     render_png,
     render_svg,
     runtime_wasm,
+    series_color,
     text_width,
     with_parameters,
 )
@@ -112,6 +113,7 @@ __all__ = [
     "render_png",
     "render_svg",
     "runtime_wasm",
+    "series_color",
     "simulate_stream",
     "text_width",
     "with_parameters",

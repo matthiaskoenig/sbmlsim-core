@@ -460,6 +460,46 @@ def testing() -> None:
     call("group_means/no_points", "group_means", np.zeros((4, 0)), 2, 3, seed=1)
 
 
+def prediction_bands() -> None:
+    """The prediction bands of every kind of error model, with members which are none."""
+    rng = np.random.default_rng(3)
+    values = rng.lognormal(mean=1.0, sigma=0.3, size=(9, 5))
+    values[2, 1] = np.nan
+    values[4, 3] = 0.0
+    values[5, 3] = -0.5
+    values[:, 4] = np.nan
+    parameters = {"a": 0.4, "b": 0.15, "s": 0.25}
+    for kind in ("additive", "proportional", "combined", "log"):
+        call(
+            f"prediction_band/{kind}",
+            "prediction_band",
+            values,
+            kind,
+            [0.05, 0.5, 0.95],
+            **parameters,
+        )
+    call(
+        "prediction_band/one_draw",
+        "prediction_band",
+        [[3.0]],
+        "log",
+        [0.025, 0.975],
+        s=0.3,
+    )
+    call(
+        "prediction_band/no_times",
+        "prediction_band",
+        np.zeros((3, 0)),
+        "log",
+        [0.5],
+        s=0.3,
+    )
+    call("prediction_band/kind", "prediction_band", [[1.0]], "poisson", [0.5])
+    call("prediction_band/negative", "prediction_band", [[1.0]], "log", [0.5], s=-0.1)
+    call("prediction_band/probability", "prediction_band", [[1.0]], "log", [1.0], s=0.1)
+    call("prediction_band/vector", "prediction_band", [1.0, 2.0], "log", [0.5], s=0.1)
+
+
 def defaults() -> None:
     """Calls without their optional arguments, which take the defaults of python."""
     y, f = [1.0, 2.0, 4.0, 8.0], [1.5, 1.9, 9.0, 8.5]
@@ -524,6 +564,7 @@ GENERATORS: list[Callable[[], None]] = [
     uncertainty,
     draws,
     testing,
+    prediction_bands,
     defaults,
     errors,
 ]

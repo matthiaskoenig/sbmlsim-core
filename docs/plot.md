@@ -271,6 +271,8 @@ Each map is the 256 colors of matplotlib's lookup table, so a value gets the col
 
 `color_scale(name, low, high, values, center=None, log=False, start=0.0, end=1.0, gamma=None)` in python gives the `#rrggbb` of values on a scale; `name` is a name of `COLOR_SCALES` or stops, a list of `(position, "#rrggbb")`. It raises `ValueError` for an unknown name, invalid stops, a part outside `0 <= start < end <= 1` and a `gamma` which is not positive.
 
+`series_color(index, count)` gives the `#rrggbb` the renderer gives the element `index` of the `count` cycled elements of a plot without a colour of their own (curves, bars, bands and areas), the ramp of sbmlsim-web by their position among them, so another element can take the colour of one of them, e.g. the prediction band of a band of the cycle in sbmlsim (since 0.82.0).
+
 `text_width(text, size, bold=False, family="sans")` in python gives the width in pixels of a text at `size` px (Inter Regular or Bold, or `monospace`), exactly as the layout measures it; a multi-line text is as wide as its widest line.
 
 ### Color bars

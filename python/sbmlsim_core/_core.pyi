@@ -1249,6 +1249,16 @@ def text_width(
     whose every character is 0.6 of the size wide; another raises `ValueError`.
     """
 
+def series_color(index: int, count: int) -> str:
+    """The colour (`#rrggbb`) of the element `index` of the `count` cycled elements of a plot.
+
+    The colour the renderer gives an element without a colour of its own (since 0.82.0). The
+    elements of the cycle (curves, bars, bands and areas without a `color`) take the colours
+    of the ramp of sbmlsim-web by their position among them, so a caller gives another element
+    the colour of one of them, e.g. the prediction band of a band of the cycle. Raises
+    `ValueError` for an `index` which is not below `count`.
+    """
+
 def color_scale(
     name: str | Sequence[tuple[float, str]],
     low: float,
@@ -1874,6 +1884,26 @@ def stats_quantiles(
     A one-dimensional array of a quantile per value of `qs` in the order numpy ravels it,
     whatever the shape of `qs` (`np.nanquantile` keeps it). Raises `ValueError` as
     `stats_quantile`.
+    """
+
+def stats_prediction_band(
+    values: numpy.typing.ArrayLike,
+    kind: str,
+    probabilities: numpy.typing.ArrayLike,
+    a: float = 0.0,
+    b: float = 0.0,
+    s: float = 0.0,
+) -> numpy.typing.NDArray[numpy.float64]:
+    """The prediction band of the observations of draws under an error model (since 0.82.0).
+
+    `values` are the values of an observable of the shape `(draws, times)`; the result is the
+    quantiles of `probabilities` (each in (0, 1)) of the mixture over the draws of the noise
+    of the kind (`additive` `N(f, a^2)`, `proportional` `N(f, (b f)^2)`, `combined`
+    `N(f, a^2 + (b f)^2)`, `log` `ln y ~ N(ln f, s^2)`), of the shape
+    `(probabilities, times)`. A draw which is not finite, and for `log` one which is not
+    positive, is no member; a time without a member is `nan`. Raises `ValueError` for values
+    which are no matrix, an unknown kind, a parameter of the kind which is negative or not
+    finite and a probability outside (0, 1).
     """
 
 def stats_quantile_ci(
