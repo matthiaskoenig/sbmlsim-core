@@ -35,10 +35,15 @@
 // indices off them (`petab_sensitivity_indices`), `predict` simulates the requests of a fine
 // grid of times (`petab_predict_requests`, `petab_predict`). Their answers are the inputs of
 // `profiles`, `correlation`, `sensitivity` and `observables` of `createFitPlots` as they are.
+//
+// The selection of a model among candidates which estimate different parameters (`select`) is
+// the search of `sbmlsim-petab` in `compiler.wasm` (`petab_select_*`), ask/tell: it asks for the
+// simulations of the fits of every start of every candidate of a step at once, which the
+// workers of a pool run next to each other.
 
 import { bytesOf, camel, encodeResults, parseJson, seedDigits, stringifyJson, withSeed } from "./calls.mjs";
 import { withBuffers } from "./compile.mjs";
-import { FIT_METHODS } from "./fitproblem.mjs";
+import { FIT_CONVERGED, FIT_METHODS } from "./fitproblem.mjs";
 import { EngineError } from "./loader.mjs";
 import { simulationSlots } from "./pool.mjs";
 
@@ -50,6 +55,7 @@ const PETAB_EXPORTS = [
   "petab_open",
   "petab_model",
   "petab_requests",
+  "petab_draw_starts",
   "petab_evaluate",
   "petab_close",
 ];
@@ -89,6 +95,25 @@ const SAMPLE_EXPORTS = [
   "petab_sample_stop",
   "petab_sample_close",
 ];
+
+/** How the starts of a fit are drawn, the `sampling` of `fit` and of `drawStarts`. */
+export const START_SAMPLINGS = Object.freeze(["uniform", "prior"]);
+
+/**
+ * The exports of `compiler.wasm` the prediction bands of an ensemble need, the feature `petab`.
+ */
+const ENSEMBLE_EXPORTS = ["petab_ensemble_open", "petab_ensemble_ask", "petab_ensemble_tell", "petab_ensemble_close"];
+
+/**
+ * The exports of `compiler.wasm` the selection of a model of a problem needs, the feature `fit`.
+ */
+const SELECT_EXPORTS = ["petab_select_open", "petab_select_ask", "petab_select_tell", "petab_select_close"];
+
+/** The methods of the search of `select`, in camel case. */
+export const SELECT_METHODS = ["forward", "backward", "bruteForce"];
+
+/** The information criteria of `select`. */
+export const SELECT_CRITERIA = ["AIC", "AICc", "BIC"];
 
 /** The samplers of `sample`, in camel case. */
 export const SAMPLE_METHODS = ["adaptiveMetropolis", "parallelTempering", "adaptiveParallelTempering", "ensemble"];
@@ -215,6 +240,13 @@ class PetabProblem {
     /** The number of the measurements. */
     this.nMeasurements = summary.measurements;
     /**
+     * The identity of the problem a store of results names (since 0.81.0, see `results.mjs`):
+     * the `digest` of its files (`sha256:` and the hex of their SHA-256, the same for the same
+     * files in python and on the command line), the version of the `engine` and the ids of the
+     * estimated `parameters`.
+     */
+    this.identity = Object.freeze({ ...summary.identity, parameters: Object.freeze([...summary.identity.parameters]) });
+    /**
      * The YAML file and the tables as the files give them: `yaml`, the YAML as an object, and
      * `conditions`, `experiments`, `observables`, `measurements`, `parameters` and `mappings`,
      * each `{ columns, rows }`, every row an object of its cells (text) by its columns; a kind
@@ -331,10 +363,13 @@ class PetabProblem {
    *
    * @param {object} [options]
    * @param {number|ArrayLike<number>[]} [options.starts] the points the fits start from, the
-   *   values of the estimated parameters, or their number: the nominal values and points drawn
-   *   uniformly in the space the optimizer searches (`log10` of a parameter of positive bounds)
-   *   with `seed`; the nominal values alone without it
-   * @param {number} [options.seed] the seed of the drawn starts (0)
+   *   values of the estimated parameters, or their number: the nominal values and the points of
+   *   `drawStarts(starts - 1, { seed, sampling })`; the nominal values alone without it
+   * @param {number|bigint} [options.seed] the seed of the drawn starts (0)
+   * @param {"uniform"|"prior"} [options.sampling] how the starts are drawn (since 0.81.0):
+   *   uniformly in the space the optimizer searches (`log10` of a parameter of positive
+   *   bounds, `"uniform"`, the default), or from the priors of the parameters truncated at
+   *   their bounds (`"prior"`), uniformly for a parameter without one
    * @param {string|object} [options.algorithm] the optimizer, trust region reflective
    *   (`"trustRegion"`) by default: the name in camel case of one of `FIT_METHODS` of
    *   `fitproblem.mjs` (`"levenbergMarquardt"`, `"lbfgsb"`, `"tnc"`, `"slsqp"`, `"bobyqa"`,
@@ -359,16 +394,25 @@ class PetabProblem {
    *   after which they stop at the best point they reached
    * @param {AbortSignal} [options.signal] stops the fits at their next step, with the best
    *   point they reached
+   * @param {boolean} [options.hierarchical] fits hierarchically (false): the offsets, scalings
+   *   and sigmas the problem marks (the column `parameterType` of its parameter table) are
+   *   solved in closed form at every evaluation and the optimizer searches the other estimated
+   *   parameters, the fit of `sbmlsim-core petab --fit --hierarchical`; `x` holds every
+   *   estimated parameter still, the inner ones at their optimum, the ones of the evaluation
+   *   the fit ended at. A start which ends where a condition of an inner measurement fails to
+   *   integrate is a failed run of that error. The inner parameters of a start are ignored
    * @param {(step: {start: number, step: number, simulations: number, seconds: number,
    *   iteration: number|null, cost: number|null, objective: number|null, done: boolean}) => void} [options.onStep]
    *   called after the simulations of every step of every fit, with the iteration its optimizer
    *   is at once it took them, the `cost` of its point there and the `objective` of PEtab of
    *   that point (`null` before the fit evaluated its start); a step which ends no iteration
    *   reports the iteration of the one before, and the last step of a fit is `done`
-   * @returns {Promise<{x: Float64Array, objective: number, cost: number, iterations: number,
+   * @returns {Promise<{x: Float64Array, innerParameters: string[], objective: number,
+   *   cost: number, iterations: number,
    *   evaluations: number, jacobians: number, status: string, polishStatus: string|null,
    *   simulations: number, seconds: number, start: Float64Array, trace: Float64Array,
-   *   runs: object[]}>} the best fit (`status` one name of the optimizer, of an evolution the
+   *   runs: object[]}>} the best fit (`innerParameters` the ids of the inner parameters of a
+   *   hierarchical fit, empty for a fit of every parameter; `status` one name of the optimizer, of an evolution the
    *   one of its population, `polishStatus` the status of its polish), the one of the
    *   lowest `objective` (the negative log posterior, the negative log-likelihood of a problem
    *   without priors), and every fit as `runs`, in the order of the starts; the `trace` of a
@@ -386,15 +430,17 @@ class PetabProblem {
         `compiler.wasm does not export ${missing.join(", ")}: it is built without the feature fit`,
       );
     }
-    const { starts, seed = 0, maxSeconds, signal, onStep, ...rest } = options;
+    const { starts, seed = 0, sampling = "uniform", maxSeconds, signal, onStep, hierarchical = false, ...rest } =
+      options;
+    if (typeof hierarchical !== "boolean") throw new TypeError("hierarchical is a boolean");
     const settings = fitSettings(rest);
-    const points = this.starts(starts, seed);
+    const points = this.starts(starts, seed, sampling);
     const began = performance.now();
     const fits = [];
     try {
       for (const start of points) {
         // the number of the start: the start k of an evolution draws the population of run k
-        const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start), run: fits.length }));
+        const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start), run: fits.length, hierarchical }));
         fits.push({ start, ...this.api.json("petab_fit_open", [this.handle], [input]) });
       }
     } catch (error) {
@@ -440,30 +486,51 @@ class PetabProblem {
     }
   }
 
-  /** The starts of a fit: the points given, or the nominal values and drawn points. */
-  starts(starts, seed) {
+  /**
+   * The starts of a fit: the points given, or the nominal values and `starts - 1` points of
+   * `drawStarts`.
+   *
+   * @param {number|ArrayLike<number>[]|undefined} starts the points, their number, or none for
+   *   the nominal values
+   * @param {number|bigint} [seed] the seed of the drawn points (0)
+   * @param {"uniform"|"prior"} [sampling] how they are drawn (`"uniform"`)
+   * @returns {Float64Array[]} the starts
+   */
+  starts(starts, seed = 0, sampling = "uniform") {
     if (starts === undefined) return [this.nominal];
     if (typeof starts === "number") {
       if (!Number.isInteger(starts) || starts < 1) throw new TypeError("starts is a number of starts or a list of points");
-      const random = splitmix(seed);
-      const points = [this.nominal];
-      for (let n = 1; n < starts; n += 1) {
-        points.push(
-          Float64Array.from(this.parameters, (id, k) => {
-            const [lower, upper] = [this.lower[k], this.upper[k]];
-            if (!Number.isFinite(lower) || !Number.isFinite(upper)) {
-              throw new PetabError(`the parameter ${id} has a bound which is not finite: give the starts of its fits`);
-            }
-            const u = random();
-            // the scale of the optimizer: `log10` for positive bounds, as `Plan::definition`
-            return lower > 0 ? 10 ** (Math.log10(lower) + u * (Math.log10(upper) - Math.log10(lower))) : lower + u * (upper - lower);
-          }),
-        );
-      }
-      return points;
+      return [this.nominal, ...this.drawStarts(starts - 1, { seed, sampling })];
     }
     if (!Array.isArray(starts) || starts.length === 0) throw new TypeError("starts is a number of starts or a list of points");
     return starts.map((start) => Float64Array.from(this.point(start)));
+  }
+
+  /**
+   * Points drawn with a seed, the values of the estimated parameters (since 0.81.0): with
+   * `sampling` `"uniform"` every parameter uniformly in the space of the fit (`log10` of a
+   * parameter of positive bounds), with `"prior"` every parameter with a prior from its prior
+   * truncated at its bounds and every other one uniformly. `compiler.wasm` draws them
+   * (`Plan::draw_starts` of `sbmlsim-petab`), so a seed gives the points of python
+   * (`PetabProblem.draw_starts`) and of the command line to the bit, and the first `k` of
+   * `count` points are the `k` points of the seed. The starts of `fit`, and of the chains of
+   * `sample`: `problem.sample(problem.drawStarts(8, { sampling: "prior" }))`.
+   *
+   * @param {number} count the number of points
+   * @param {{seed?: number|bigint, sampling?: "uniform"|"prior"}} [options] the seed (0) and
+   *   how the points are drawn (`"uniform"`)
+   * @returns {Float64Array[]} the points
+   * @throws {PetabError} for a parameter drawn uniformly whose bounds are not finite
+   */
+  drawStarts(count, { seed = 0, sampling = "uniform", ...rest } = {}) {
+    this.checkOpen();
+    const unknown = Object.keys(rest);
+    if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+    if (!Number.isInteger(count) || count < 0) throw new TypeError("count is a number of points");
+    if (!START_SAMPLINGS.includes(sampling)) throw new TypeError(`sampling is one of ${START_SAMPLINGS.join(", ")}`);
+    const input = stringifyJson({ count, seed: BigInt(seedDigits(seed, "seed")), sampling });
+    const answer = this.api.json("petab_draw_starts", [this.handle], [new TextEncoder().encode(input)]);
+    return answer.starts.map(numbers);
   }
 
   /** Runs one fit to its end: asks, simulates on the engine of the problem, tells. */
@@ -505,6 +572,7 @@ class PetabProblem {
     const done = answer.done;
     return {
       x: numbers(done.x),
+      innerParameters: done.inner_parameters,
       objective: number(done.objective),
       cost: number(done.cost),
       offset: shift,
@@ -764,8 +832,8 @@ class PetabProblem {
 
   /**
    * The prediction at a point (the nominal values without one): every experiment simulated on
-   * `points` times from its start to its last measured time, the measured times among them,
-   * and every observable of its measurements read off it, the `curves` of `observables` of
+   * `points` times from its start to its last measured time, the measured times and the times
+   * of its changes among them, and every observable of its measurements read off it, the `curves` of `observables` of
    * `createFitPlots`.
    *
    * @param {ArrayLike<number>} [x] the point
@@ -904,6 +972,210 @@ class PetabProblem {
     }
   }
 
+  /**
+   * The prediction bands of an ensemble of points of the estimated parameters: every member
+   * predicted as `predict` predicts a point, the members simulated in batches of at most `batch`
+   * simulations on the engine of the problem (on the workers of a pool next to each other), and
+   * every curve summarized at every time by the Rust of `sbmlsim-petab` in `compiler.wasm`: the
+   * `median`, the `mean`, the standard deviation `std` (without a correction of the degrees of
+   * freedom), the central `bands` of the `levels` and the `quantiles`. Without `weights` the
+   * quantiles are the linear ones of numpy, with them its weighted `inverted_cdf`, and the mean
+   * and the standard deviation are weighted. With `noise` every curve carries the same summary of
+   * the `observation`, the mixture of the noise models of the members around their values. A
+   * member whose simulations fail is left out and reported in `failures`. A page which simulates
+   * as the batch does gives the answer of `Executor::predict_ensemble` to the bit. The answer is
+   * the input of `predictionBands` of `createFitPlots` as it is.
+   *
+   * @param {ArrayLike<ArrayLike<number>>} members the members, each the values of the estimated
+   *   parameters in the units of the model (the `x` of a fit, a point of a profile, the `values`
+   *   of a sample), see `ensembleFromSample`, `ensembleFromProfiles` and `ensembleFromRuns`
+   * @param {object} [options]
+   * @param {number[]} [options.levels] the levels of the central bands, each in (0, 1)
+   *   ([0.68, 0.95])
+   * @param {number[]} [options.quantiles] further quantiles, each in [0, 1] (none)
+   * @param {ArrayLike<number>} [options.weights] the weight of every member, not negative
+   *   (equal weights)
+   * @param {boolean} [options.noise] whether every curve carries the bands of the observation
+   *   (false)
+   * @param {number} [options.points] the times of the grid of an experiment (200)
+   * @param {number} [options.batch] the most simulations of one batch (1024)
+   * @param {(progress: {done: number, total: number, seconds: number}) => void} [options.onProgress]
+   *   called after every batch with the members done
+   * @param {AbortSignal} [options.signal] rejects with its reason at the next batch
+   * @returns {Promise<{parameters: string[], members: number, failures: {member: number,
+   *   message: string}[], weighted: boolean, levels: Float64Array, quantiles: Float64Array,
+   *   curves: object[], seconds: number}>} a curve per observable of the measurements of every
+   *   simulation with its `observable`, `experiment`, `simulation`, `distribution`, `time` and
+   *   the summaries `prediction` and `observation` (`null` without `noise`), each with its
+   *   `median`, `mean`, `std`, `bands` (`{level, lower, upper}`) and `quantiles` (a row per
+   *   quantile)
+   */
+  async predictEnsemble(members, options = {}) {
+    const { levels, quantiles, weights, noise, points, batch, onProgress, signal, ...rest } = options;
+    const unknown = Object.keys(rest);
+    if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+    this.checkOpen();
+    const missing = ENSEMBLE_EXPORTS.filter((name) => this.api.exports[name] === undefined);
+    if (missing.length > 0) {
+      throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature petab`);
+    }
+    if (!members || typeof members.length !== "number") throw new TypeError("the members are a list of points");
+    signal?.throwIfAborted();
+    const settings = {};
+    if (levels !== undefined) settings.levels = Array.from(levels);
+    if (quantiles !== undefined) settings.quantiles = Array.from(quantiles);
+    if (weights !== undefined && weights !== null) settings.weights = Array.from(weights);
+    if (noise !== undefined) settings.noise = Boolean(noise);
+    if (points !== undefined) settings.points = points;
+    if (batch !== undefined) settings.batch = batch;
+    const request = { members: Array.from(members, (member) => this.point(member)), settings };
+    const input = new TextEncoder().encode(JSON.stringify(request));
+    const { ensemble: id, members: total } = this.api.json("petab_ensemble_open", [this.handle], [input]);
+    const began = performance.now();
+    try {
+      for (;;) {
+        this.checkOpen();
+        signal?.throwIfAborted();
+        const answer = this.api.json("petab_ensemble_ask", [id], []);
+        if (answer.done !== undefined) return ensembleValue(answer.done, (performance.now() - began) / 1000);
+        let results;
+        try {
+          results = await this.engine.simulate(answer.simulate, signal);
+        } catch (error) {
+          signal?.throwIfAborted();
+          throw error;
+        }
+        const encoded = encodeResults(results);
+        const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
+        const { status, answers } = this.api.call("petab_ensemble_tell", [id], [told, encoded.bytes], 2);
+        if (status !== 1) {
+          throw new PetabError(new TextDecoder().decode(answers[0]) || "petab_ensemble_tell failed");
+        }
+        onProgress?.({ done: answer.members[1], total, seconds: (performance.now() - began) / 1000 });
+        await yieldToHost();
+      }
+    } finally {
+      this.api.exports.petab_ensemble_close(id);
+    }
+  }
+
+  /**
+   * Selects a model among candidates which estimate different parameters (`select/1`, since
+   * 0.81.0), as petab-select does: the search of `sbmlsim-petab` in `compiler.wasm`, driven
+   * ask/tell, which fits every candidate of a step by a multistart and compares them by an
+   * information criterion of their best fits. The simulations of every start of every candidate
+   * of a step are asked for at once and run on the workers of a pool next to each other. A page
+   * selects the model of the command line which simulates as a page does (`sbmlsim-core petab
+   * --select request.json --browser`), with its fits to the tolerance of the optimizer.
+   *
+   * @param {object} options
+   * @param {string|{id: string, parameters: Object<string, number|"estimate"|(number|"estimate")[]>}[]} options.space
+   *   the candidates: the text of a table `model_space.tsv` of petab-select, or subspaces, each
+   *   with the values of its parameters, numbers they are fixed at or `"estimate"`; every
+   *   combination of the values of a subspace is a model, whose id is the id of the subspace
+   *   and the index of the value of every parameter (`"M1-010"`)
+   * @param {"forward"|"backward"|"bruteForce"} [options.method] the search (`forward`),
+   *   `SELECT_METHODS`
+   * @param {"AIC"|"AICc"|"BIC"} [options.criterion] the criterion of the comparison (`AIC`)
+   * @param {string} [options.start] the id of the model a stepwise search starts at; without,
+   *   the models of the fewest (forward) or most (backward) estimated parameters
+   * @param {number} [options.threshold] how much a step must lower the criterion (0)
+   * @param {number} [options.maxModels] the most models the space may have (1024)
+   * @param {number} [options.maxSteps] the most steps of a stepwise search
+   * @param {number} [options.starts] the starts of the fit of a candidate (5): its nominal values
+   *   and points drawn with `seed` and `sampling`, as the starts of `fit`
+   * @param {number|bigint} [options.seed] the seed of the drawn starts (0)
+   * @param {"uniform"|"prior"} [options.sampling] how the starts are drawn: uniformly in the
+   *   space of the fit (`"uniform"`) or from the priors (`"prior"`)
+   * @param {string|object} [options.algorithm] the optimizer and `maxIterations`,
+   *   `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance`, as the ones of
+   *   `fit`
+   * @param {(progress: {step: number, candidates: string[], fitted: number, simulations: number,
+   *   seconds: number}) => void} [options.onProgress] called after the simulations of every ask,
+   *   with the step in progress, its candidates, the candidates fitted before it and the
+   *   simulations run so far
+   * @param {AbortSignal} [options.signal] rejects with its reason at the next ask
+   * @returns {Promise<object>} the answer of `select/1` in camel case: every candidate fitted in
+   *   the order of the search (`id`, `subspace`, `step`, `predecessor`, `parameters`,
+   *   `estimated`, `x`, `objective`, `nEstimated`, `nMeasurements`, `nPriors`, `criteria`
+   *   (`AIC`, `AICc`, `BIC`), `runs`, `error`), the `steps` of the search, the `ranking` of the
+   *   candidates by the criterion with their Akaike `weight`, the id of the model `selected`,
+   *   why the search ended (`stop`: `exhausted`, `noImprovement`, `noCandidates`, `maxSteps`,
+   *   `failed`), the `fit` of the candidates with the tolerances of the problem and `seconds`
+   */
+  async select(options = {}) {
+    const {
+      space,
+      method,
+      criterion,
+      start,
+      threshold,
+      maxModels,
+      maxSteps,
+      starts,
+      seed,
+      sampling,
+      onProgress,
+      signal,
+      ...rest
+    } = options;
+    this.checkOpen();
+    const missing = SELECT_EXPORTS.filter((name) => this.api.exports[name] === undefined);
+    if (missing.length > 0) {
+      throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature fit`);
+    }
+    if (space === undefined) throw new TypeError("space is the model space, a table or a list of subspaces");
+    const request = { space, fit: { optimizer: fitSettings(rest) } };
+    if (method !== undefined) {
+      if (!SELECT_METHODS.includes(method)) throw new TypeError(`method is one of ${SELECT_METHODS.join(", ")}`);
+      request.method = snakeCase(method);
+    }
+    if (criterion !== undefined) {
+      if (!SELECT_CRITERIA.includes(criterion)) throw new TypeError(`criterion is one of ${SELECT_CRITERIA.join(", ")}`);
+      request.criterion = criterion;
+    }
+    if (start !== undefined) request.start = start;
+    if (threshold !== undefined) request.threshold = threshold;
+    if (maxModels !== undefined) request.max_models = maxModels;
+    if (maxSteps !== undefined) request.max_steps = maxSteps;
+    if (starts !== undefined) request.fit.starts = starts;
+    if (seed !== undefined) request.fit.seed = BigInt(seedDigits(seed, "seed"));
+    if (sampling !== undefined) {
+      if (!START_SAMPLINGS.includes(sampling)) throw new TypeError(`sampling is one of ${START_SAMPLINGS.join(", ")}`);
+      request.fit.sampling = sampling;
+    }
+    signal?.throwIfAborted();
+    const input = new TextEncoder().encode(stringifyJson({ request }));
+    const { select: id } = this.api.json("petab_select_open", [this.handle], [input]);
+    const began = performance.now();
+    let simulations = 0;
+    try {
+      for (;;) {
+        this.checkOpen();
+        signal?.throwIfAborted();
+        const answer = this.api.json("petab_select_ask", [id], []);
+        if (answer.done !== undefined) return selectValue(answer.done, (performance.now() - began) / 1000);
+        let results;
+        try {
+          results = await this.engine.simulate(answer.simulate, signal);
+        } catch (error) {
+          signal?.throwIfAborted();
+          throw error;
+        }
+        simulations += results.length;
+        const encoded = encodeResults(results);
+        const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
+        const { status, answers } = this.api.call("petab_select_tell", [id], [told, encoded.bytes], 2);
+        if (status !== 1) throw new PetabError(new TextDecoder().decode(answers[0]) || "petab_select_tell failed");
+        const { step, candidates, fitted } = answer.progress;
+        onProgress?.({ step, candidates, fitted, simulations, seconds: (performance.now() - began) / 1000 });
+        await yieldToHost();
+      }
+    } finally {
+      this.api.exports.petab_select_close(id);
+    }
+  }
+
   /** Drops the problem, its plan in `compiler.wasm` and its models in the engine. */
   close() {
     if (this.closed) return;
@@ -987,7 +1259,7 @@ function sampleSettingsValue(value) {
 }
 
 /** The answer of `sample` of the samples of `petab_sample_ask`, its `seconds` the page's. */
-function sampleValue(done, seconds) {
+export function sampleValue(done, seconds) {
   const diagnostics = done.diagnostics;
   return {
     method: camel(done.method),
@@ -1015,6 +1287,199 @@ function sampleValue(done, seconds) {
       ess: numbers(diagnostics.ess),
     },
     settings: sampleSettingsValue(done.settings),
+    seconds,
+  };
+}
+
+/** A summary of an ensemble with its numbers, see `PetabProblem.predictEnsemble`. */
+function summaryValue(summary) {
+  if (summary === null || summary === undefined) return null;
+  return {
+    median: numbers(summary.median),
+    mean: numbers(summary.mean),
+    std: numbers(summary.std),
+    bands: summary.bands.map((band) => ({
+      level: number(band.level),
+      lower: numbers(band.lower),
+      upper: numbers(band.upper),
+    })),
+    quantiles: summary.quantiles.map(numbers),
+  };
+}
+
+/** The bands of an ensemble with their numbers, see `PetabProblem.predictEnsemble`. */
+export function ensembleValue(done, seconds) {
+  return {
+    parameters: done.parameters,
+    members: done.members,
+    failures: done.failures.map(([member, message]) => ({ member, message })),
+    weighted: done.weighted,
+    levels: numbers(done.levels),
+    quantiles: numbers(done.quantiles),
+    curves: done.curves.map((curve) => ({
+      observable: curve.observable,
+      experiment: curve.experiment,
+      simulation: curve.simulation,
+      distribution: curve.distribution,
+      time: numbers(curve.time),
+      prediction: summaryValue(curve.prediction),
+      observation: summaryValue(curve.observation),
+    })),
+    seconds,
+  };
+}
+
+/**
+ * The members of an ensemble from the samples of `PetabProblem.sample`: the samples in the units
+ * of the model (`values`, not `x` of the space of the sampling) of the chains of the posterior
+ * (those of `beta` 1, not the hotter chains of a tempering), without the first `burnIn` samples
+ * of every chain and then every `thin`-th sample, chain after chain.
+ *
+ * @param {{chains: {values: ArrayLike<number>[], beta: number}[], diagnostics: {burnIn: number}}} answer
+ *   the answer of `sample`
+ * @param {object} [options]
+ * @param {number} [options.burnIn] the samples of every chain to drop, the `burnIn` of the
+ *   diagnostics (the Geweke test) without
+ * @param {number} [options.thin] keep every `thin`-th sample after the burn-in (1)
+ * @returns {Float64Array[]} the members
+ */
+export function ensembleFromSample(answer, { burnIn, thin = 1, ...rest } = {}) {
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+  if (!Number.isInteger(thin) || thin < 1) throw new TypeError("a thinning keeps every n-th sample, n >= 1");
+  const skip = burnIn ?? answer.diagnostics.burnIn;
+  if (!Number.isInteger(skip) || skip < 0) throw new TypeError("the burn-in is a number of samples");
+  const members = [];
+  for (const chain of answer.chains) {
+    if (chain.beta !== 1) continue;
+    for (let k = skip; k < chain.values.length; k += thin) members.push(Float64Array.from(chain.values[k]));
+  }
+  return members;
+}
+
+/**
+ * The members of an ensemble from the profile likelihood of `PetabProblem.profile`: the point of
+ * the analysis and every point of the profiles (`paths`) whose objective is at most `threshold`,
+ * each once, the points of the confidence region of the level of the profiles.
+ *
+ * @param {{threshold: number, minimum: number, x: ArrayLike<number>, profiles: {objective: number,
+ *   objectives: ArrayLike<number>, paths: ArrayLike<number>[]}[]}} profiles the answer of `profile`
+ * @param {object} [options]
+ * @param {number} [options.threshold] the largest objective of a member, the `threshold` of the
+ *   profiles without
+ * @returns {Float64Array[]} the members
+ */
+export function ensembleFromProfiles(profiles, { threshold, ...rest } = {}) {
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+  const limit = threshold ?? profiles.threshold;
+  const members = [];
+  const seen = new Set();
+  const add = (point) => {
+    const member = Float64Array.from(point);
+    const key = Array.from(member).join(",");
+    if (seen.has(key)) return;
+    seen.add(key);
+    members.push(member);
+  };
+  const atX = profiles.profiles.length > 0 ? profiles.profiles[0].objective : profiles.minimum;
+  if (atX <= limit) add(profiles.x);
+  for (const profile of profiles.profiles) {
+    for (let k = 0; k < profile.paths.length; k += 1) {
+      const objective = profile.objectives[k];
+      if (Number.isFinite(objective) && objective <= limit) add(profile.paths[k]);
+    }
+  }
+  return members;
+}
+
+/**
+ * The members of an ensemble from the runs of a multistart (`runs` of `PetabProblem.fit`): the
+ * final points `x` of the runs whose `objective` is finite and at most `delta` above the best
+ * one, from the best one up. `delta` is, as pyPESTO's `rel_cutoff`, an objective: half the
+ * chi-squared quantile of a level, 1.92 for a pointwise 95 % region. With `converged`, only the
+ * runs whose optimizer converged (a `status` of `FIT_CONVERGED` of `fitproblem.mjs`) are
+ * members, and the best one is the best of them.
+ *
+ * @param {{x: ArrayLike<number>, objective: number, status?: string}[]} runs the runs
+ * @param {object} [options]
+ * @param {number} [options.delta] how far above the best objective a member may be (every run
+ *   of a finite objective without)
+ * @param {boolean} [options.converged] whether only the runs whose optimizer converged are
+ *   members (false)
+ * @returns {Float64Array[]} the members
+ */
+export function ensembleFromRuns(runs, { delta = Infinity, converged = false, ...rest } = {}) {
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+  if (typeof converged !== "boolean") throw new TypeError("converged is a boolean");
+  const finite = runs.filter(
+    (run) => run.x && Number.isFinite(run.objective) && (!converged || FIT_CONVERGED.includes(run.status)),
+  );
+  if (finite.length === 0) return [];
+  const best = Math.min(...finite.map((run) => run.objective));
+  return finite
+    .filter((run) => run.objective - best <= delta)
+    .sort((a, b) => a.objective - b.objective)
+    .map((run) => Float64Array.from(run.x));
+}
+
+/** The settings of an optimizer of `fit/1` in camel case, the names of an algorithm as well. */
+function fitSettingsValue(value) {
+  if (typeof value === "string") return camelCase(value);
+  if (Array.isArray(value) || value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [camelCase(key), fitSettingsValue(item)]));
+}
+
+/**
+ * The answer of `select` of the answer of `select/1` (of `petab_select_ask` and of a store of
+ * results), its `seconds` the page's.
+ */
+export function selectValue(done, seconds) {
+  const criteria = (values) => ({ AIC: number(values.AIC), AICc: number(values.AICc), BIC: number(values.BIC) });
+  return {
+    method: camel(done.method),
+    criterion: done.criterion,
+    threshold: number(done.threshold),
+    candidates: done.candidates.map((candidate) => ({
+      id: candidate.id,
+      subspace: candidate.subspace,
+      step: candidate.step,
+      predecessor: candidate.predecessor,
+      parameters: candidate.parameters,
+      estimated: candidate.estimated,
+      x: numbers(candidate.x),
+      objective: number(candidate.objective),
+      nEstimated: candidate.n_estimated,
+      nMeasurements: candidate.n_measurements,
+      nPriors: candidate.n_priors,
+      criteria: criteria(candidate.criteria),
+      runs: candidate.runs.map((run) => ({
+        start: run.start,
+        objective: number(run.objective),
+        status: run.status,
+        iterations: run.iterations,
+        evaluations: run.evaluations,
+        x: numbers(run.x),
+        error: run.error,
+      })),
+      error: candidate.error,
+    })),
+    steps: done.steps,
+    ranking: done.ranking.map(({ id, criterion, delta, weight }) => ({
+      id,
+      criterion: number(criterion),
+      delta: number(delta),
+      weight: number(weight),
+    })),
+    selected: done.selected,
+    stop: camel(done.stop),
+    fit: {
+      starts: done.fit.starts,
+      seed: done.fit.seed,
+      sampling: done.fit.sampling,
+      optimizer: fitSettingsValue(done.fit.optimizer),
+    },
     seconds,
   };
 }
@@ -1078,7 +1543,7 @@ function numeric(value) {
 }
 
 /** An answer of an analysis with its keys in camelCase (`standardErrors`, `S1Conf`) and its numbers. */
-function analysisValue(value) {
+export function analysisValue(value) {
   if (Array.isArray(value)) return value.map(analysisValue);
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
@@ -1108,19 +1573,6 @@ const MACROTASK_MS = 50;
 
 /** When a yield of this thread last let the task queue of its host through. */
 let lastMacrotask = 0;
-
-/** A generator of uniform numbers in [0, 1) from a seed: SplitMix64. */
-function splitmix(seed) {
-  let state = BigInt.asUintN(64, BigInt(seed));
-  return () => {
-    state = BigInt.asUintN(64, state + 0x9e3779b97f4a7c15n);
-    let z = state;
-    z = BigInt.asUintN(64, (z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n);
-    z = BigInt.asUintN(64, (z ^ (z >> 27n)) * 0x94d049bb133111ebn);
-    z ^= z >> 31n;
-    return Number(z >> 11n) / 2 ** 53;
-  };
-}
 
 /** The engine of a problem on the thread of the caller: an instance of the loader per model. */
 class RuntimeEngine {
