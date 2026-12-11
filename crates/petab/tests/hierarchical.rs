@@ -21,7 +21,7 @@
 
 use std::collections::HashMap;
 
-use sbmlsim_abi::{EngineError, SimulationResult};
+use sbmlsim_abi::{EngineError, IntegratorSettings, SimulationResult};
 use sbmlsim_fit::{Ask, Asking, JacobianChoice, Opening, Settings, Simulation};
 use sbmlsim_host::{ModuleCache, NativeCRuntime};
 use sbmlsim_petab::{Executor, Hierarchical, InMemory, Options, PetabProblem, Plan};
@@ -256,6 +256,71 @@ fn the_hierarchical_fit_asked_for_its_simulations_is_the_one_of_the_batch() {
     let x = plan.hierarchical_point(&fit.values, &inner).unwrap();
     let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(&x), bits(&batch.x));
+    // the asked fit remembers them from the evaluation of its optimum: a page needs no more
+    // simulations of it
+    let remembered = problem.inner_remembered(&fit.x).unwrap().unwrap();
+    assert_eq!(bits(&remembered), bits(&inner));
+}
+
+/// The inner parameters of the answer are the ones of the evaluation the fit ended at, the
+/// one its objective is of, without another simulation of the optimum: the negative
+/// log-likelihood of PEtab at `x` is the objective of the answer.
+#[test]
+fn the_inner_parameters_are_the_ones_of_the_evaluation_of_the_optimum() {
+    let executor = executor();
+    let plan = executor.plan();
+    for jacobian in [JacobianChoice::Auto, JacobianChoice::DifferenceQuotient] {
+        let problem = executor
+            .hierarchical_problem(&plan.nominal(), jacobian, 2)
+            .unwrap();
+        let fit = problem.optimize(&plan.fit_settings(&settings())).unwrap();
+        let remembered = problem.inner_remembered(&fit.x).unwrap().unwrap();
+        assert_eq!(
+            remembered,
+            problem.inner_at(&fit.x).unwrap(),
+            "{jacobian:?}"
+        );
+    }
+    let answer = executor.fit_hierarchical(&settings(), 2).unwrap();
+    // the problem has no prior of its own: the objective is the negative log-likelihood
+    let objective = -executor.evaluate(&answer.x).llh;
+    assert!(
+        (objective - answer.objective).abs() < 1e-9 * answer.objective.abs().max(1.0),
+        "{objective} != {}",
+        answer.objective
+    );
+}
+
+/// A fit which ends where a condition of an inner measurement fails to integrate has no inner
+/// parameters there, which the answer says instead of giving their start.
+#[test]
+fn a_fit_whose_optimum_does_not_integrate_has_no_inner_parameters() {
+    let problem = PetabProblem::from_path(directory().join("problem.yaml")).unwrap();
+    let options = Options {
+        integrator: Some(IntegratorSettings {
+            maximum_num_steps: 1,
+            ..IntegratorSettings::default()
+        }),
+        ..Options::default()
+    };
+    let executor = Executor::new(Plan::new(&problem, &options).unwrap()).unwrap();
+    let message = executor
+        .fit_hierarchical(&settings(), 2)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("the hierarchical fit ended at") && message.contains("has no optimum"),
+        "{message}"
+    );
+    // a point the problem did not evaluate is simulated once more, and fails as well
+    let problem = executor
+        .hierarchical_problem(&executor.plan().nominal(), JacobianChoice::Auto, 2)
+        .unwrap();
+    let x = problem.start();
+    assert!(problem.inner_remembered(&x).is_none());
+    let message = problem.inner_optimum(&x).unwrap_err().to_string();
+    assert!(message.contains("has no optimum"), "{message}");
+    assert!(problem.inner_remembered(&x).is_none());
 }
 
 /// A problem whose marks do not fit the closed forms is planned and fitted as it is, and its

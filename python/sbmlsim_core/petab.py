@@ -37,6 +37,7 @@ from typing import Any
 
 import numpy as np
 
+from sbmlsim_core._core import FIT_CONVERGED
 from sbmlsim_core._core import PetabProblem as Problem
 
 __all__ = [
@@ -128,18 +129,24 @@ def ensemble_from_profiles(
 
 
 def ensemble_from_runs(
-    runs: Sequence[Mapping[str, Any]], *, delta: float = float("inf")
+    runs: Sequence[Mapping[str, Any]],
+    *,
+    delta: float = float("inf"),
+    converged: bool = False,
 ) -> np.ndarray:
     """Get the members of an ensemble from the runs of a multistart.
 
     The members are the final points `x` of the runs whose `objective` is finite and at most
     `delta` above the best one, from the best one up. `delta` is, as pyPESTO's `rel_cutoff`,
     an objective: half the chi-squared quantile of a level, `scipy.stats.chi2.ppf(0.95, 1) / 2
-    = 1.92` for a pointwise 95 % region; every run with a finite objective without.
+    = 1.92` for a pointwise 95 % region; every run with a finite objective without. With
+    `converged`, only the runs whose optimizer converged (a `status` of
+    `sbmlsim_core.FIT_CONVERGED`) are members, and the best one is the best of them.
 
     Args:
-        runs: the answers of `Problem.fit`, each with `x` and `objective`.
+        runs: the answers of `Problem.fit`, each with `x` and `objective` (and `status`).
         delta: how far above the best objective a member may be.
+        converged: whether only the runs whose optimizer converged are members.
 
     Returns:
         The members, an array of the shape `(members, parameters)`.
@@ -147,7 +154,9 @@ def ensemble_from_runs(
     finite = [
         (float(run["objective"]), list(run["x"]))
         for run in runs
-        if run.get("objective") is not None and np.isfinite(float(run["objective"]))
+        if run.get("objective") is not None
+        and np.isfinite(float(run["objective"]))
+        and (not converged or run.get("status") in FIT_CONVERGED)
     ]
     if not finite:
         return np.empty((0, 0))

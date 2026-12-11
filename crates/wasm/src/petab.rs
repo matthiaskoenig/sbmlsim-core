@@ -65,9 +65,10 @@ struct RunningFit {
     hierarchical: Option<Hierarchy>,
 }
 
-/// What a hierarchical fit needs once its optimizer is done: the simulations of its optimum,
-/// whose inner parameters at their optimum complete the values of the estimated parameters
-/// (`Executor::fit_hierarchical`).
+/// What a hierarchical fit needs once its optimizer is done: the inner parameters at their
+/// optimum at the point it ended at, which complete the values of the estimated parameters
+/// (`Executor::fit_hierarchical`), the ones of the evaluation of that point or, where the
+/// problem does not remember it, out of the simulations of the point once more.
 #[cfg(feature = "fit")]
 struct Hierarchy {
     /// The ids of the inner parameters.
@@ -79,8 +80,8 @@ struct Hierarchy {
     /// The fit of the optimizer, once it is done, and the values of the varying targets of
     /// its optimum whose simulations were asked for.
     done: Option<(sbmlsim_fit::Fit, Vec<f64>)>,
-    /// The inner parameters at the optimum, once the host told their simulations.
-    inner: Option<Vec<f64>>,
+    /// The inner parameters at the optimum, or why it has none, once they are known.
+    inner: Option<Result<Vec<f64>, String>>,
 }
 
 #[cfg(feature = "fit")]
@@ -430,8 +431,9 @@ fn with_fit<T>(
 /// Starts a fit of an open problem from the JSON `{"settings": {...}, "start": [...], "run": k,
 /// "hierarchical": false}` (all optional; `run` the number of the start in a fit of several, 0
 /// by default; the settings of `sbmlsim_fit::Settings`, whose `max_seconds` the host measures;
-/// `hierarchical` the hierarchical fit of `Executor::fit_hierarchical`, which asks for the
-/// simulations of its optimum once more, for the values of its inner parameters there)
+/// `hierarchical` the hierarchical fit of `Executor::fit_hierarchical`, whose inner
+/// parameters at the optimum are the ones of its evaluation, and which asks for the
+/// simulations of its optimum once more only where it does not remember them)
 /// and gives the JSON `{"fit": handle, "offset": number}`: the handle the other calls of a
 /// fit take and what its cost carries on top of the objective of PEtab.
 ///
@@ -485,9 +487,12 @@ pub fn fit_open(handle: usize, input: &[u8]) -> Result<String, String> {
             let opening = Opening::new(definition, &models).map_err(|err| err.to_string())?;
             (opening, None)
         };
+        let settings = plan.fit_settings(&request.settings);
+        // the settings the optimizer would ignore or refuses are refused before any simulation,
+        // as the batch refuses them
+        opening.check(&settings).map_err(|err| err.to_string())?;
         Ok((
-            Asking::open(opening, plan.fit_settings(&request.settings), Vec::new())
-                .numbered_from(request.run),
+            Asking::open(opening, settings, Vec::new()).numbered_from(request.run),
             offset,
             hierarchical,
         ))
@@ -533,8 +538,7 @@ pub fn fit_ask(fit: usize) -> Result<String, String> {
             let inner = hierarchy.inner.as_ref().ok_or_else(|| {
                 "the simulations of the optimum of a hierarchical fit are not told".to_string()
             })?;
-            let x = hierarchy.point(&fit.values, inner);
-            return Ok(done(running, fit, x, &hierarchy.ids).to_string());
+            return Ok(hierarchical_done(running, hierarchy, fit, inner).to_string());
         }
         let ask = running.asking.ask().map_err(|err| err.to_string())?;
         let simulate = |running: &RunningFit, simulations: Vec<sbmlsim_fit::Simulation>| {
@@ -561,49 +565,93 @@ pub fn fit_ask(fit: usize) -> Result<String, String> {
             // a failure of the engine which is no failed integration ends the run as failed,
             // at its start with an infinite cost and its error, as a failed run of the batch:
             // the host decides what the failure of one start of several means
-            // the optimum of a hierarchical fit is simulated once more, for its inner
-            // parameters, as `Problem::inner_at` of the batch; a run which failed keeps them
-            // at their start
+            // the inner parameters of the optimum of a hierarchical fit are the ones of its
+            // evaluation, as `Problem::inner_optimum` of the batch, and where the problem does
+            // not remember them the optimum is simulated once more; a run which failed keeps
+            // them at their start
             Ask::Done(fit) if running.hierarchical.is_some() => {
-                let problem = running.asking.problem();
                 let failed = fit.status == sbmlsim_fit::FAILED_RUN;
-                let hierarchy = running.hierarchical.as_mut().expect("a hierarchical fit");
-                match problem.filter(|_| !failed) {
-                    Some(problem) => {
-                        let values = problem.values(&fit.x);
-                        let simulations = (0..problem.n_conditions())
-                            .map(|condition| problem.simulation(condition, &values))
-                            .collect();
-                        hierarchy.done = Some((fit, values));
-                        Ok(simulate(running, simulations))
-                    }
-                    None => {
-                        let x = hierarchy.point(&fit.values, &hierarchy.start);
-                        let ids = hierarchy.ids.clone();
-                        hierarchy.inner = Some(hierarchy.start.clone());
-                        let answer = done(running, &fit, x, &ids).to_string();
-                        running
-                            .hierarchical
-                            .as_mut()
-                            .expect("a hierarchical fit")
-                            .done = Some((fit, Vec::new()));
-                        Ok(answer)
-                    }
+                let hierarchy = running.hierarchical.as_ref().expect("a hierarchical fit");
+                let known = match running.asking.problem().filter(|_| !failed) {
+                    None => Some(Ok(hierarchy.start.clone())),
+                    Some(problem) => problem
+                        .inner_remembered(&fit.x)
+                        .map(|inner| inner.map_err(|err| err.to_string())),
+                };
+                if let Some(inner) = known {
+                    let answer = hierarchical_done(running, hierarchy, &fit, &inner).to_string();
+                    let hierarchy = running.hierarchical.as_mut().expect("a hierarchical fit");
+                    hierarchy.inner = Some(inner);
+                    hierarchy.done = Some((fit, Vec::new()));
+                    return Ok(answer);
                 }
+                let problem = running
+                    .asking
+                    .problem()
+                    .expect("the problem of a run which did not fail");
+                let values = problem.values(&fit.x);
+                let simulations = (0..problem.n_conditions())
+                    .map(|condition| problem.simulation(condition, &values))
+                    .collect();
+                running
+                    .hierarchical
+                    .as_mut()
+                    .expect("a hierarchical fit")
+                    .done = Some((fit, values));
+                Ok(simulate(running, simulations))
             }
             Ask::Done(fit) => {
                 let x = fit.values.clone();
-                Ok(done(running, &fit, x, &[]).to_string())
+                Ok(done(running, &fit, x, &[], None).to_string())
             }
             _ => Err("the fit asked for what this host does not answer".to_string()),
         }
     })
 }
 
-/// The answer `{"done": {...}}` of [`fit_ask`] of a fit at the values `x` of the estimated
-/// parameters, of the inner parameters `inner` of a hierarchical fit.
+/// The answer `{"done": {...}}` of [`fit_ask`] of a hierarchical fit with the inner parameters
+/// at its optimum, or why they have none: then a failed run at the outer values of the fit and
+/// the start of its inner parameters, of an infinite cost, an empty trace and that error.
 #[cfg(feature = "fit")]
-fn done(running: &RunningFit, fit: &sbmlsim_fit::Fit, x: Vec<f64>, inner: &[String]) -> Value {
+fn hierarchical_done(
+    running: &RunningFit,
+    hierarchy: &Hierarchy,
+    fit: &sbmlsim_fit::Fit,
+    inner: &Result<Vec<f64>, String>,
+) -> Value {
+    match inner {
+        Ok(inner) => {
+            let x = hierarchy.point(&fit.values, inner);
+            done(running, fit, x, &hierarchy.ids, None)
+        }
+        Err(message) => {
+            let failed = sbmlsim_fit::Fit {
+                cost: f64::INFINITY,
+                status: sbmlsim_fit::FAILED_RUN.to_string(),
+                trace: Vec::new(),
+                ..fit.clone()
+            };
+            let x = hierarchy.point(&fit.values, &hierarchy.start);
+            let error = format!(
+                "the hierarchical fit ended at {:?}, where {message}",
+                fit.values
+            );
+            done(running, &failed, x, &hierarchy.ids, Some(error))
+        }
+    }
+}
+
+/// The answer `{"done": {...}}` of [`fit_ask`] of a fit at the values `x` of the estimated
+/// parameters, of the inner parameters `inner` of a hierarchical fit; `error` the error of a
+/// failed run, the first message of the fit without.
+#[cfg(feature = "fit")]
+fn done(
+    running: &RunningFit,
+    fit: &sbmlsim_fit::Fit,
+    x: Vec<f64>,
+    inner: &[String],
+    error: Option<String>,
+) -> Value {
     json!({
         "done": {
             "x": x.into_iter().map(number).collect::<Vec<_>>(),
@@ -617,13 +665,15 @@ fn done(running: &RunningFit, fit: &sbmlsim_fit::Fit, x: Vec<f64>, inner: &[Stri
             "polish_status": fit.polish_status,
             "trace": fit.trace.iter().copied().map(number).collect::<Vec<_>>(),
             "error": (fit.status == sbmlsim_fit::FAILED_RUN).then(|| {
-                running
-                    .asking
-                    .messages()
-                    .first()
-                    .cloned()
-                    .flatten()
-                    .unwrap_or_else(|| sbmlsim_fit::FAILED_RUN.to_string())
+                error.unwrap_or_else(|| {
+                    running
+                        .asking
+                        .messages()
+                        .first()
+                        .cloned()
+                        .flatten()
+                        .unwrap_or_else(|| sbmlsim_fit::FAILED_RUN.to_string())
+                })
             }),
         }
     })
@@ -647,8 +697,8 @@ pub fn fit_tell(fit: usize, input: &[u8], values: &[u8]) -> Result<String, Strin
         if let Some(hierarchy) = &mut running.hierarchical
             && let Some((_, values)) = &hierarchy.done
         {
-            // the simulations of the optimum of a hierarchical fit: its inner parameters, at
-            // their start where a simulation failed
+            // the simulations of the optimum of a hierarchical fit: its inner parameters, or
+            // why it has none
             let problem = running
                 .asking
                 .problem()
@@ -662,11 +712,11 @@ pub fn fit_tell(fit: usize, input: &[u8], values: &[u8]) -> Result<String, Strin
             }
             let tables: Vec<Option<SimulationResult>> =
                 results.into_iter().map(Result::ok).collect();
-            hierarchy.inner = Some(
-                problem
-                    .inner_values(values, &tables)
-                    .unwrap_or_else(|| hierarchy.start.clone()),
-            );
+            hierarchy.inner = Some(problem.inner_values(values, &tables).ok_or_else(|| {
+                "the inner problem of the fit has no optimum at the point: a condition of an \
+                 inner measurement fails to integrate there"
+                    .to_string()
+            }));
             return Ok(String::new());
         }
         running

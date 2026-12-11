@@ -328,6 +328,20 @@ test("every optimizer of fit/1 fits a problem of a page", async () => {
     await assert.rejects(problem.fit({ algorithm: { lbfgsb: {}, tnc: {} } }), /algorithm is one of/);
     // a setting an optimizer would ignore is refused by its name
     await assert.rejects(problem.fit({ algorithm: "bobyqa", stepTolerance: 1e-6 }), /step_tolerance, which the optimizer bobyqa would ignore/);
+    // and refused when the fit opens, before any simulation, as the command line refuses it
+    const simulate = problem.engine.simulate.bind(problem.engine);
+    let simulated = 0;
+    problem.engine.simulate = (requests) => {
+      simulated += requests.length;
+      return simulate(requests);
+    };
+    await assert.rejects(problem.fit({ algorithm: "cmaEs", gradientTolerance: 1e-6 }), (error) => {
+      assert.match(error.message, /gradient_tolerance, which the optimizer cma_es would ignore/);
+      assert.doesNotMatch(error.message, /petab_fit_tell/);
+      return true;
+    });
+    assert.equal(simulated, 0);
+    problem.engine.simulate = simulate;
   } finally {
     problem.close();
   }
