@@ -108,7 +108,7 @@ chart
 
 - **Custom colour maps**: a scale is a name or `[(0.0, color), ..., (1.0, color)]` (`LinearSegmentedColormap.from_list`).
 - **Colour bar marks and placement**: `marks` draw lines across a bar. `placement` is `"right"` (default), `"top"` (above its row; `length` as share of width, `thickness` in pixels) or `"inset"` (at a legend `loc`).
-- **Ticks**: an axis takes `ticks` and `tick_labels`. Log axes tick at decades with minor ticks, or at 1, 2 and 5 below three decades; very large or small linear ticks get a multiplier, as in matplotlib.
+- **Ticks**: an axis takes `ticks` and `tick_labels`. Log axes tick at decades with minor ticks, or at 1, 2 and 5 below three decades; very large or small linear ticks get a multiplier, and ticks of a span short against their values an offset (`×10^{−8} + 1`), as in matplotlib.
 - **Markers**: matplotlib's markers (`MARKERS`), half filled via `marker_fill_style` and `marker_fill_alt`; `error_width`, `box_width`.
 - **Legends**: a plot takes `legend_title` and `legend_columns`; `Chart(legend_position="bottom", ...)` draws one legend of all plots below the grid.
 - **Monospace and unit signs**: `family="monospace"` keeps padded columns aligned; unit signs (`mg⋅l⁻¹`, `±`) draw in every format.
