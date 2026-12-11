@@ -5,7 +5,7 @@
 [![PyPI](https://img.shields.io/pypi/v/sbmlsim-core.svg?logo=pypi&logoColor=white&label=PyPI)](https://pypi.org/project/sbmlsim-core/)
 [![npm](https://img.shields.io/npm/v/sbmlsim-core.svg?logo=npm&logoColor=white&label=npm)](https://www.npmjs.com/package/sbmlsim-core)
 [![python](https://img.shields.io/pypi/pyversions/sbmlsim-core.svg?logo=python&logoColor=white&label=python)](https://pypi.org/project/sbmlsim-core/)
-[![license](https://img.shields.io/badge/license-MIT%20AND%20BSD--3--Clause%20AND%20LGPL--2.1--or--later%20AND%20Apache--2.0%20AND%20BSD--2--Clause%20AND%20Zlib%20AND%20Unicode--3.0%20AND%20OFL--1.1-blue.svg)](THIRD_PARTY.md)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 An SBML to WebAssembly compiler and a CVODE/IDA simulation engine with KLU, written in Rust. It compiles an SBML core model of any level and version into a WebAssembly module and simulates it with the same `engine.wasm` in wasmtime, Node and browsers, with bitwise identical results on every host. The python wheel and Rust also run models as native code. It is the simulation core of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/): the semantics are those of sbmlsim (PEtab v2), the integrator and solvers those of libroadrunner.
 
@@ -76,30 +76,79 @@ node --test js/test
 
 The full set of checks and the python package tests are in [Installation](docs/installation.md#checks) and [CONTRIBUTING.md](CONTRIBUTING.md#continuous-integration).
 
-## Dependencies
+## Libraries and technology
 
-The main third-party code sbmlsim-core runs on, with the versions of `Cargo.lock`, the submodules and the package files of this revision. [THIRD_PARTY.md](THIRD_PARTY.md) lists everything that is compiled into the distributed modules, with the license texts.
+- **Rust workspace.** Every part is a crate of one [Rust](https://www.rust-lang.org) workspace (`crates/`, the toolchain pinned in `rust-toolchain.toml`), so the python package, the JavaScript package, the command line and the pages run the same implementation.
+- **From SBML to code.** The reader parses SBML with [roxmltree](https://github.com/RazrFalcon/roxmltree) into one model representation, which the compiler emits as a WebAssembly module (`model.wasm`, with [wasm-encoder](https://github.com/bytecodealliance/wasm-tools)) or as C, which the python package and Rust build with the C compiler of the machine and load as native code ([libloading](https://github.com/nagisa/rust_libloading)). [MiniJinja](https://github.com/mitsuhiko/minijinja) renders the ODE exports.
+- **Integration.** [SUNDIALS](https://github.com/LLNL/sundials) CVODES (ODEs with forward sensitivities) and IDA (DAEs), with the sparse direct solver KLU of [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse), built from the submodules into `engine.wasm` with [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) and natively with the C compiler. The math of the models is `mathlib.wasm` ([libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) and ports of ARM optimized-routines), so every host computes the same bits.
+- **Hosts.** Natively [Wasmtime](https://github.com/bytecodealliance/wasmtime) runs the modules (`sbmlsim-host`, the command line) and batches run on [rayon](https://github.com/rayon-rs/rayon) threads. In Node and browsers the JavaScript host (plain ES modules, no npm dependencies) runs the same modules on a pool of workers (`js/pool.mjs`); `compiler.wasm` compiles SBML and fits PEtab problems in a page, `plot.wasm` draws the figures. The python package is a [PyO3](https://github.com/PyO3/pyo3) extension with [rust-numpy](https://github.com/PyO3/rust-numpy), built with [maturin](https://github.com/PyO3/maturin), which runs the models as native code.
+- **Analyses.** [PEtab](https://petab.readthedocs.io) v2 problems, fits (the trust region reflective and the differential evolution of scipy, reimplemented, and the optimizers of [basin](https://github.com/jolars/basin)), profile likelihoods and identifiability, Markov chain Monte Carlo (adaptive Metropolis, parallel tempering, the affine-invariant ensemble), global sensitivity analysis (Saltelli, extended FAST, Morris), scans and sampling, polynomial chaos and the statistics of a fit; the non-compartmental analysis of [pkpdutils-core](https://github.com/matthiaskoenig/pkpdutils-core). JSON contracts ([serde](https://serde.rs)) connect every host.
+- **Figures.** [charton](https://github.com/wangjiawen2013/charton) lays out SVG; the python package rasterizes PNG with [resvg](https://github.com/linebender/resvg) and the bundled fonts Inter, Noto Sans Mono and Noto Sans Math.
 
-| Dependency | Used for | Version | License |
-| --- | --- | --- | --- |
-| [SUNDIALS](https://github.com/LLNL/sundials) (CVODES, IDA) | the integrators of `engine.wasm` and the native engine; submodule `third_party/sundials`, built from source | 7.9.0 | BSD-3-Clause |
-| [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (KLU, BTF, AMD, COLAMD) | the sparse direct linear solver of the integrators; submodule `third_party/SuiteSparse`, built from source | 7.14.1 (KLU 2.3.6) | KLU, BTF: LGPL-2.1-or-later; AMD, COLAMD: BSD-3-Clause |
-| [basin](https://github.com/jolars/basin) | the optimizers of a fit besides the trust region and the differential evolution (`sbmlsim-fit`), natively and in `compiler.wasm` | 4.1.0 | MIT OR Apache-2.0 |
-| [Wasmtime](https://github.com/bytecodealliance/wasmtime) | runs `engine.wasm` and the models in the native hosts (Rust, the command line, python) | 50.0.4 | Apache-2.0 WITH LLVM-exception |
-| [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) | the C toolchain and wasi-libc which build `engine.wasm` and `mathlib.wasm` (build time only); the Rust targets `wasm32-wasip1` and `wasm32-unknown-unknown` build the other modules, without wasm-bindgen | 34.0 | Apache-2.0 WITH LLVM-exception |
-| [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) | the portable math of `mathlib.wasm`, the statistics, the sensitivity analysis and the fit, the same bits on every target | 0.2.16 | MIT |
-| [rayon](https://github.com/rayon-rs/rayon) | the threads of a batch of simulations, of the starts of a fit and of the analyses | 1.12.0 | MIT OR Apache-2.0 |
-| [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json) | the JSON contracts (`model/2`, `simulation/1`, `fit/1`, ...) on every host | 1.0.230, 1.0.157 | MIT OR Apache-2.0 |
-| [PyO3](https://github.com/PyO3/pyo3), [rust-numpy](https://github.com/PyO3/rust-numpy), [pythonize](https://github.com/davidhewitt/pythonize) | the python extension `sbmlsim_core._core` and its arrays | 0.30.1, 0.30.0, 0.30.0 | MIT OR Apache-2.0, BSD-2-Clause, MIT |
-| [maturin](https://github.com/PyO3/maturin) | builds the python wheel (build time only) | >=1.16, <2 | MIT OR Apache-2.0 |
-| [NumPy](https://numpy.org) | the arrays of the results in python, the one runtime dependency of the wheel | >=1.16.0 | BSD-3-Clause |
-| [charton](https://github.com/wangjiawen2013/charton), [resvg](https://github.com/linebender/resvg) | the figures: `plot.wasm` renders SVG with charton, the python package also PNG with resvg | 0.9.2, 0.50.0 | Apache-2.0, Apache-2.0 OR MIT |
-| [MiniJinja](https://github.com/mitsuhiko/minijinja), [roxmltree](https://github.com/RazrFalcon/roxmltree) | the templates of the ODE exports and the XML of SBML | 3.1.0, 0.21.3 | Apache-2.0, MIT OR Apache-2.0 |
-| [pkpdutils-core](https://github.com/matthiaskoenig/pkpdutils-core) | the non-compartmental (PK) analysis of the scans and the fit | 0.7.1 | MIT |
-| [mimalloc](https://github.com/microsoft/mimalloc), [zstd](https://github.com/gyscos/zstd-rs) | the allocator of the python extension (not on macOS), the compression of the compilation cache of the native hosts | 2.3.2 (crate 0.1.52), 1.6.0 (crate 0.13.6) | MIT, BSD-3-Clause |
+### Dependencies
 
-The JavaScript package has no runtime dependencies of npm: it is the modules of `runtime/` and plain ES modules. Its development uses esbuild 0.28.2 (MIT), the inline build, and linkedom 0.18.15 (ISC), the DOM of the tests.
+The main third-party code, with the versions of `Cargo.lock`, the submodules and the package files of this revision, and where it ships: in the python wheel, in the npm package (the WebAssembly modules, which the wheel embeds as well) or only in builds from source. [THIRD_PARTY.md](THIRD_PARTY.md) has the notices and license texts.
+
+| Dependency | Used for | Ships in | Version | License |
+| --- | --- | --- | --- | --- |
+| [SUNDIALS](https://github.com/LLNL/sundials) (CVODES, IDA) | the integrators; submodule `third_party/sundials` | wheel, npm | 7.9.0 | BSD-3-Clause |
+| [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (KLU, BTF, AMD, COLAMD, SuiteSparse_config) | the sparse direct linear solver of the integrators; submodule `third_party/SuiteSparse` | wheel, npm | 7.14.1 (KLU 2.3.6) | KLU, BTF: LGPL-2.1-or-later; AMD, COLAMD, SuiteSparse_config: BSD-3-Clause |
+| [wasi-libc](https://github.com/WebAssembly/wasi-libc) of [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) | the C library of `engine.wasm` and `plot.wasm`; wasi-sdk is the C toolchain of the modules | wheel, npm | wasi-sdk 34.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT, parts of musl MIT |
+| [Rust standard library](https://github.com/rust-lang/rust) | every crate | wheel, npm | `rust-toolchain.toml` | MIT OR Apache-2.0 |
+| [ARM optimized-routines](https://github.com/ARM-software/optimized-routines) | `exp`, `log`, `pow` of `mathlib.wasm`, ported to Rust | wheel, npm | commit 20859d3 | MIT OR Apache-2.0 WITH LLVM-exception, used under MIT |
+| [basin](https://github.com/jolars/basin) | the optimizers of a fit besides the trust region and the differential evolution | wheel, npm | 4.1.0 | MIT OR Apache-2.0 |
+| [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) | the portable math of `mathlib.wasm`, the statistics, the sensitivity analysis and the fit | wheel, npm | 0.2.16 | MIT |
+| [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json) | the JSON contracts (`model/2`, `simulation/1`, `fit/1`, ...) | wheel, npm | 1.0.230, 1.0.157 | MIT OR Apache-2.0 |
+| [charton](https://github.com/wangjiawen2013/charton) | the SVG of the figures | wheel, npm | 0.9.2 | Apache-2.0 |
+| [MiniJinja](https://github.com/mitsuhiko/minijinja), [roxmltree](https://github.com/RazrFalcon/roxmltree) | the templates of the ODE exports, the XML of SBML | wheel, npm | 3.1.0, 0.21.3 | Apache-2.0, MIT OR Apache-2.0 |
+| [pkpdutils-core](https://github.com/matthiaskoenig/pkpdutils-core) | the non-compartmental (PK) analysis of the scans and the fit | wheel, npm | 0.7.1 | MIT |
+| [rayon](https://github.com/rayon-rs/rayon) | the threads of a batch, of the starts of a fit and of the analyses | wheel | 1.12.0 | MIT OR Apache-2.0 |
+| [PyO3](https://github.com/PyO3/pyo3), [rust-numpy](https://github.com/PyO3/rust-numpy), [pythonize](https://github.com/davidhewitt/pythonize) | the python extension `sbmlsim_core._core` and its arrays | wheel | 0.30.1, 0.30.0, 0.30.0 | MIT OR Apache-2.0, BSD-2-Clause, MIT |
+| [resvg](https://github.com/linebender/resvg), [tiny-skia](https://github.com/linebender/tiny-skia) and their crates | the PNG of the figures | wheel | 0.51.0, 0.12.0 | Apache-2.0 OR MIT, BSD-3-Clause; the others below |
+| Inter, Noto Sans Mono, Noto Sans Math | the fonts of the PNG | wheel | 4.001, 2.006, 2.001 | OFL-1.1 |
+| [mimalloc](https://github.com/microsoft/mimalloc) | the allocator of the python extension (not on macOS) | wheel | 2.3.2 (crate 0.1.52) | MIT |
+| Sobol' direction numbers of [Joe and Kuo](https://web.maths.unsw.edu.au/~fkuo/sobol/) | the designs of the sensitivity analysis | wheel | new-joe-kuo-6.21201 | BSD-3-Clause |
+| [NumPy](https://numpy.org) | the arrays of the results, the one runtime dependency of the wheel (installed, not shipped) | | >=1.16.0 | BSD-3-Clause |
+| [Wasmtime](https://github.com/bytecodealliance/wasmtime) | runs the modules in the native hosts (`sbmlsim-host` with `wasm-runtime`, the command line) | source builds | 51.0.1 | Apache-2.0 WITH LLVM-exception |
+| [Zstandard](https://github.com/facebook/zstd) ([zstd](https://github.com/gyscos/zstd-rs)) | the compression of the compilation cache of Wasmtime | source builds | 1.6.0 (crate 0.14.5) | BSD-3-Clause |
+| [option-ext](https://github.com/soc/option-ext), [directories](https://github.com/soc/directories-rs) | the directory of the compilation cache of Wasmtime | source builds | 0.2.0, 6.0.0 | MPL-2.0, MIT OR Apache-2.0 |
+| [maturin](https://github.com/PyO3/maturin), esbuild, linkedom | build the wheel, the inline build of the JavaScript host, the DOM of its tests (build and test time only) | | >=1.16, 0.28.2, 0.18.15 | MIT OR Apache-2.0, MIT, ISC |
+
+
+### Licenses of every third-party crate
+
+Every crate compiled into the wheel (the extension, for every platform, and the modules it embeds) and into the npm package (`engine.wasm`, `mathlib.wasm`, `compiler.wasm`, `plot.wasm`), from `Cargo.lock` without build dependencies and procedural macros. `python3 scripts/third_party.py --write` writes the table and CI checks it.
+
+<!-- third-party crates: written by scripts/third_party.py, do not edit -->
+| License | Ships in | Crates |
+| --- | --- | --- |
+| MIT OR Apache-2.0 | wheel, npm | ahash 0.8.17, base64 0.22.1, basin 4.1.0, bitflags 2.13.2, block-buffer 0.10.4, block-buffer 0.12.2, cfg-if 1.0.5, cobs 0.3.0, crypto-common 0.1.7, crypto-common 0.2.2, csscolorparser 0.8.4, deranged 0.5.9, digest 0.10.7, digest 0.11.3, futures-core 0.3.34, futures-task 0.3.34, futures-util 0.3.34, getrandom 0.4.4, hashbrown 0.17.2, hybrid-array 0.4.16, itoa 1.0.19, js-sys 0.3.107, leb128fmt 0.1.0, num-conv 0.2.2, num-traits 0.2.19, once_cell 1.21.4, postcard 1.2.0, powerfmt 0.2.1, ppv-lite86 0.2.21, rand 0.10.5, rand_chacha 0.10.0, rand_core 0.10.1, rand_distr 0.6.0, rand_pcg 0.10.3, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, roxmltree 0.21.3, serde 1.0.230, serde_core 1.0.230, serde_json 1.0.157, serde_norway 0.9.42, serde_path_to_error 0.1.20, sha1 0.11.0, sha2 0.10.9, thiserror 2.0.21, time 0.3.55, time-core 0.1.9, typenum 1.20.1, wasm-bindgen 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107 |
+| MIT OR Apache-2.0 | wheel | anyhow 1.0.105, arrayvec 0.7.9, base64 0.23.1, cpufeatures 0.2.17, cpufeatures 0.3.2, crc32fast 1.5.6, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, either 1.19.0, errno 0.3.15, fdeflate 0.3.7, flate2 1.1.11, font-types 0.12.7, gif 0.14.2, image-webp 0.2.5, libc 0.2.191, log 0.4.35, ndarray 0.17.2, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-rational 0.4.2, png 0.18.1, polycool 0.4.0, pyo3 0.30.1, pyo3-ffi 0.30.1, rayon 1.12.0, rayon-core 1.13.0, read-fonts 0.47.0, siphasher 1.0.5, skrifa 0.50.0, smallvec 1.16.6, stable_deref_trait 1.2.1, tempfile 3.27.0, unicode-bidi 0.3.18, unicode-script 0.5.9, weezl 0.1.12, windows-link 0.2.1, windows-sys 0.61.2 |
+| MIT | wheel, npm | generic-array 0.14.7, libm 0.2.16, pkpdutils-abi (git) 0.7.1, pkpdutils-core (git) 0.7.1, pkpdutils-units (git) 0.7.1, slab 0.4.12, unsafe-libyaml-norway 0.2.15, zmij 1.0.23 |
+| MIT | wheel | color_quant 1.1.0, float-cmp 0.9.0, fontdb 0.24.0, harfrust 0.16.2, imagesize 0.15.0, libmimalloc-sys 0.1.49, mimalloc 0.1.52, pico-args 0.5.0, pythonize 0.30.0, rgb 0.8.53, simd-adler32 0.3.10, strict-num 0.1.1, xmlwriter 0.1.0 |
+| Apache-2.0 OR MIT | wheel, npm | const-oid 0.10.3, equivalent 1.0.3, indexmap 2.14.2, pin-project-lite 0.2.19 |
+| Apache-2.0 OR MIT | wheel | fastrand 2.5.0, fearless_simd 1.3.0, filtra 0.1.1, filtra_core 0.1.1, filtra_kernels 0.1.1, filtra_types 0.1.1, kurbo 0.13.1, portable-atomic 1.15.0, portable-atomic-util 0.2.8, resvg 0.51.0, rustc-hash 2.1.4, simplecss 0.2.2, svgtypes 0.16.2, usvg 0.51.0 |
+| MIT/Apache-2.0 | wheel | matrixmultiply 0.3.11, quick-error 2.0.1, rawpointer 0.2.1, unicode-vo 0.1.0 |
+| Apache-2.0 | wheel, npm | charton 0.9.2, minijinja 3.1.0, minijinja-contrib 3.1.0 |
+| Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | wheel, npm | wasm-encoder 0.263.0 |
+| Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | wheel | linux-raw-sys 0.12.1, rustix 1.1.6 |
+| Unlicense OR MIT | wheel, npm | aho-corasick 1.1.5, memchr 2.8.4 |
+| Unlicense OR MIT | wheel | byteorder-lite 0.1.0 |
+| Zlib | wheel | foldhash 0.2.0, slotmap 1.1.1, zlib-rs 0.6.9 |
+| BSD-2-Clause | wheel | arrayref 0.3.9, numpy 0.30.0 |
+| BSD-3-Clause | wheel | tiny-skia 0.12.0, tiny-skia-path 0.12.0 |
+| MIT OR Apache-2.0 OR Zlib | wheel | zune-core 0.5.4, zune-jpeg 0.5.15 |
+| MIT OR Zlib OR Apache-2.0 | wheel | miniz_oxide 0.8.9, miniz_oxide 0.9.1 |
+| Unicode-3.0 | wheel | yoke 0.8.4, zerofrom 0.1.8 |
+| Zlib OR Apache-2.0 OR MIT | wheel | bytemuck 1.25.2, tinyvec 1.13.3 |
+| (MIT OR Apache-2.0) AND Unicode-3.0 | wheel, npm | unicode-ident 1.0.27 |
+| 0BSD OR MIT OR Apache-2.0 | wheel | adler2 2.0.1 |
+| Apache-2.0 OR BSL-1.0 | wheel, npm | ryu 1.0.23 |
+| BSD-2-Clause OR Apache-2.0 OR MIT | wheel, npm | zerocopy 0.8.66 |
+| ISC | wheel | libloading 0.9.1 |
+| MIT OR Apache-2.0 OR LGPL-2.1-or-later | wheel | r-efi 7.2.0 |
+<!-- end of the third-party crates -->
 
 ## License
 
-The code of sbmlsim-core is MIT licensed, see `LICENSE`. `engine.wasm` statically links SUNDIALS 7.9.0 (BSD-3-Clause) and, from SuiteSparse 7.14.1, KLU and BTF (LGPL-2.1-or-later) and AMD, COLAMD and SuiteSparse_config (BSD-3-Clause), built from the submodules in `third_party` (the root finding of SUNDIALS with one modification, `ROOTFIND_PATCH` in `crates/csolvers/build.rs`). So `engine.wasm` and the packages which build or embed it (`sbmlsim-csolvers`, `sbmlsim-host`, `sbmlsim-cli`, the python package and the JavaScript package with its runtime) are under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later`. `plot.wasm`, the renderer of the figures, contains charton (Apache-2.0), so `sbmlsim-host`, `sbmlsim-cli` and the JavaScript package, which carry it, are under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`; the python package also links the renderer natively with its PNG (resvg and its crates, the font Inter) and is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND BSD-2-Clause AND Zlib AND Unicode-3.0 AND OFL-1.1`. `THIRD_PARTY.md` has the versions, the commits of the submodules, the license texts and how to rebuild `engine.wasm` with a modified KLU or BTF; `sbmlsim-core runtime -o DIR` writes it next to `engine.wasm` and `mathlib.wasm`, and `sbmlsim_host::THIRD_PARTY_NOTICES` is its text.
+The code of sbmlsim-core is MIT licensed (`LICENSE`), and its packages declare `MIT`: the crates (`Cargo.toml`), the python package (`pyproject.toml`) and the npm package (`package.json`). The wheel and the npm package also contain the third-party code of the tables above, which keeps its own licenses. Both ship `THIRD_PARTY.md` with its notices and license texts (the wheel as a license file, the npm package as `runtime/THIRD_PARTY.md`), as those licenses ask of a binary distribution: BSD-3-Clause (SUNDIALS, AMD, COLAMD, tiny-skia) to reproduce its notice, LGPL-2.1 (KLU and BTF, statically linked into `engine.wasm`) a copy of the license and the means to relink a modified library, which `THIRD_PARTY.md` describes (the source of both is in `third_party`), Apache-2.0 a copy of the license, and MIT, BSD-2-Clause, Unicode-3.0 and OFL-1.1 their notices. `sbmlsim-core runtime -o DIR` writes `THIRD_PARTY.md` next to the modules, and `sbmlsim_host::THIRD_PARTY_NOTICES` is its text. SUNDIALS is compiled with one modification of its root finding (`ROOTFIND_PATCH` in `crates/csolvers/build.rs`).
