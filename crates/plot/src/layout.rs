@@ -1952,7 +1952,7 @@ mod tests {
 
     /// The guard of the two-pass placement: the panel Charton draws is the panel of the layout.
     /// It rests on Charton laying a panel out as its canvas less its margins less the bands of
-    /// its axes and title (`resolve_scene` of Charton 0.9.1), which the probe measures; a Charton
+    /// its axes and title (`resolve_scene` of Charton 0.9.1 and 0.9.2), which the probe measures; a Charton
     /// upgrade which changes that fails here first. Keep it.
     #[test]
     fn panels_land_on_the_layout() {

@@ -16,4 +16,4 @@ crate-type = ["cdylib", "rlib"]
 libm = "0.2"
 
 [dev-dependencies]
-wasmparser = "0.230"
+wasmparser = "0.263"

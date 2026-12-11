@@ -22,7 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1.20"
 # the marks, scales and axes of a plot; pinned exactly, its API changes between releases
-charton = { version = "=0.9.1", default-features = false }
+charton = { version = "=0.9.2", default-features = false }
 # every transcendental function of a coordinate or a tick, the same bits natively and in wasm
 libm = "0.2"
 # the columns given as the base64 of their doubles, `{"f64": "<base64>"}` (since 0.78.0)
