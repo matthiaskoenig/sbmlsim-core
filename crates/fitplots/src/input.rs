@@ -602,3 +602,282 @@ pub struct SensitivityOutput {
     #[serde(alias = "muStarConf", default, deserialize_with = "optional_numbers")]
     pub mu_star_conf: Option<Vec<f64>>,
 }
+
+/// Reads an optional matrix of numbers, `null` for none.
+fn optional_rows<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<Vec<f64>>>, D::Error> {
+    Option::<Vec<Vec<Number>>>::deserialize(d)?
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| row.into_iter().map(Number::value).collect())
+                .collect()
+        })
+        .transpose()
+}
+
+/// The samples of every chain, a matrix of a sample per row each.
+type Blocks = Vec<Vec<Vec<f64>>>;
+
+/// Reads an optional array of matrices of numbers, `null` for none.
+fn optional_blocks<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Blocks>, D::Error> {
+    Option::<Vec<Vec<Vec<Number>>>>::deserialize(d)?
+        .map(|blocks| {
+            blocks
+                .into_iter()
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|row| row.into_iter().map(Number::value).collect())
+                        .collect()
+                })
+                .collect()
+        })
+        .transpose()
+}
+
+/// Reads an optional number, `null` for none.
+fn optional_number<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Option::<Number>::deserialize(d)?
+        .map(Number::value)
+        .transpose()
+}
+
+/// A chain of a sampling as Rust and JavaScript give it.
+#[derive(Debug, Clone, Deserialize)]
+struct RawChain {
+    #[serde(deserialize_with = "rows")]
+    x: Vec<Vec<f64>>,
+    #[serde(default, alias = "logPosterior", deserialize_with = "optional_numbers")]
+    log_posterior: Option<Vec<f64>>,
+    #[serde(default, deserialize_with = "optional_number")]
+    beta: Option<f64>,
+}
+
+/// The diagnostics of a sampling, of which the plots read the burn-in.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct RawDiagnostics {
+    #[serde(default, alias = "burnIn")]
+    burn_in: Option<usize>,
+}
+
+/// The answer of a sampling in any of its forms, see [`Samples`].
+#[derive(Debug, Clone, Deserialize)]
+struct RawSamples {
+    parameters: Vec<String>,
+    #[serde(default)]
+    scales: Option<Vec<String>>,
+    #[serde(default)]
+    chains: Option<Vec<RawChain>>,
+    #[serde(default, deserialize_with = "optional_blocks")]
+    x: Option<Blocks>,
+    #[serde(default, alias = "logPosterior", deserialize_with = "optional_rows")]
+    log_posterior: Option<Vec<Vec<f64>>>,
+    #[serde(default, deserialize_with = "optional_numbers")]
+    betas: Option<Vec<f64>>,
+    #[serde(default)]
+    diagnostics: Option<RawDiagnostics>,
+    #[serde(default, alias = "burnIn")]
+    burn_in: Option<usize>,
+    #[serde(default)]
+    show: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "optional_numbers")]
+    best: Option<Vec<f64>>,
+    #[serde(
+        rename = "true",
+        alias = "truth",
+        default,
+        deserialize_with = "optional_numbers"
+    )]
+    truth: Option<Vec<f64>>,
+    #[serde(default)]
+    bins: Option<usize>,
+    #[serde(default, alias = "maxPoints")]
+    max_points: Option<usize>,
+    #[serde(default)]
+    kind: Option<PairsKind>,
+    #[serde(default)]
+    columns: Option<u32>,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+/// A chain of the posterior: its samples in the space of the sampling and their log posterior.
+#[derive(Debug, Clone)]
+pub struct SampleChain {
+    /// The samples, a row of the parameters per sample, the start first.
+    pub x: Vec<Vec<f64>>,
+    /// The unnormalized log posterior of every sample, empty where the input has none.
+    pub log_posterior: Vec<f64>,
+}
+
+/// What the panels of `pairs` below the diagonal draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairsKind {
+    /// The samples as points.
+    #[default]
+    Scatter,
+    /// The samples as a histogram of two dimensions, a heat map of their counts.
+    Histogram,
+}
+
+/// The samples of the posterior of a sampling (`sample/1`), the input of `chains`, `marginals`
+/// and `pairs`: the answer of `sample` as it is, in each of its forms, the one of Rust and of
+/// the command line (`chains`, each with `x` and `log_posterior`, and `diagnostics`), of
+/// JavaScript (the same in camel case) and of python (`x` of the shape `(chains, samples,
+/// parameters)`, `log_posterior` and `betas`). The chains of a temperature above one (a
+/// `beta` below one, of a parallel tempering) are no samples of the posterior and left out.
+#[derive(Debug, Clone)]
+pub struct Samples {
+    /// The ids of the parameters, the columns of a sample.
+    pub parameters: Vec<String>,
+    /// The scale of every parameter in the space of the sampling, the space of the samples.
+    pub scales: Vec<Scale>,
+    /// The chains of the posterior.
+    pub chains: Vec<SampleChain>,
+    /// The samples of every chain before it are left out of the marginals and the pairs: the
+    /// `burn_in` of the input, else the one of its `diagnostics`, else 0.
+    pub burn_in: usize,
+    /// The indices of the parameters to draw, in their order: the ids of `show`, every
+    /// parameter without.
+    pub shown: Vec<usize>,
+    /// The best values of the parameters (e.g. the `x` of a fit), in the units of the model.
+    pub best: Option<Vec<f64>>,
+    /// The true values of the parameters (of synthetic data), in the units of the model, the
+    /// field `true` (or `truth`).
+    pub truth: Option<Vec<f64>>,
+    /// The bins of a histogram, 30 by default.
+    pub bins: Option<usize>,
+    /// The most samples a chain of `chains` and a panel of `pairs` draws, by a stride.
+    pub max_points: Option<usize>,
+    /// What the panels below the diagonal of `pairs` draw.
+    pub kind: PairsKind,
+    /// The panels per row of `marginals`, 3 by default.
+    pub columns: Option<u32>,
+    /// The title of the figure, a default one without; an empty one for none.
+    pub title: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for Samples {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Samples, D::Error> {
+        Samples::of(RawSamples::deserialize(d)?).map_err(de::Error::custom)
+    }
+}
+
+impl Samples {
+    fn of(raw: RawSamples) -> Result<Samples, String> {
+        let d = raw.parameters.len();
+        let scales = match &raw.scales {
+            Some(names) => {
+                if names.len() != d {
+                    return Err(format!("{d} parameters and {} scales", names.len()));
+                }
+                names
+                    .iter()
+                    .map(|name| {
+                        Scale::from_name(name).ok_or_else(|| {
+                            format!("the scale '{name}' is none of lin, log and log10")
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            }
+            None => vec![Scale::Lin; d],
+        };
+        // every chain with its inverse temperature, of either form
+        let all: Vec<(SampleChain, f64)> = match (raw.chains, raw.x) {
+            (Some(chains), _) => chains
+                .into_iter()
+                .map(|chain| {
+                    (
+                        SampleChain {
+                            x: chain.x,
+                            log_posterior: chain.log_posterior.unwrap_or_default(),
+                        },
+                        chain.beta.unwrap_or(1.0),
+                    )
+                })
+                .collect(),
+            (None, Some(x)) => {
+                let posteriors = raw.log_posterior.unwrap_or_default();
+                let betas = raw.betas.unwrap_or_default();
+                x.into_iter()
+                    .enumerate()
+                    .map(|(k, x)| {
+                        (
+                            SampleChain {
+                                x,
+                                log_posterior: posteriors.get(k).cloned().unwrap_or_default(),
+                            },
+                            betas.get(k).copied().unwrap_or(1.0),
+                        )
+                    })
+                    .collect()
+            }
+            (None, None) => return Err("the samples have no chains and no x".to_owned()),
+        };
+        let chains: Vec<SampleChain> = all
+            .into_iter()
+            .filter(|(_, beta)| *beta == 1.0 || beta.is_nan())
+            .map(|(chain, _)| chain)
+            .collect();
+        for (k, chain) in chains.iter().enumerate() {
+            if let Some(row) = chain.x.iter().find(|row| row.len() != d) {
+                return Err(format!(
+                    "{d} parameters and a sample of {} values in the chain {k}",
+                    row.len()
+                ));
+            }
+            if !chain.log_posterior.is_empty() && chain.log_posterior.len() != chain.x.len() {
+                return Err(format!(
+                    "the chain {k} has {} samples and {} log posteriors",
+                    chain.x.len(),
+                    chain.log_posterior.len()
+                ));
+            }
+        }
+        let burn_in = raw
+            .burn_in
+            .or(raw.diagnostics.and_then(|diagnostics| diagnostics.burn_in))
+            .unwrap_or(0);
+        let shown = match raw.show {
+            Some(ids) => ids
+                .iter()
+                .map(|id| {
+                    raw.parameters
+                        .iter()
+                        .position(|p| p == id)
+                        .ok_or_else(|| format!("show names {id}, which is no parameter"))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            None => (0..d).collect(),
+        };
+        for (name, values) in [("best", &raw.best), ("true", &raw.truth)] {
+            if let Some(values) = values
+                && values.len() != d
+            {
+                return Err(format!(
+                    "{d} parameters and {} values of {name}",
+                    values.len()
+                ));
+            }
+        }
+        if raw.bins == Some(0) {
+            return Err("a histogram has at least one bin".to_owned());
+        }
+        if raw.max_points == Some(0) {
+            return Err("max_points is at least one".to_owned());
+        }
+        Ok(Samples {
+            parameters: raw.parameters,
+            scales,
+            chains,
+            burn_in,
+            shown,
+            best: raw.best,
+            truth: raw.truth,
+            bins: raw.bins,
+            max_points: raw.max_points,
+            kind: raw.kind.unwrap_or_default(),
+            columns: raw.columns,
+            title: raw.title,
+        })
+    }
+}

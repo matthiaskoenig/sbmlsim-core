@@ -144,6 +144,21 @@ struct PetabArgs {
     /// Fits the estimated parameters from their nominal values (trust region reflective).
     #[arg(long)]
     fit: bool,
+    /// The starts of the fit: the nominal values, then the ones drawn by `--sampling` from
+    /// `--seed`; the best run is the fit.
+    #[arg(long, default_value_t = 1, value_name = "N")]
+    starts: usize,
+    /// The seed of the drawn starts of the fit.
+    #[arg(long, default_value_t = 0)]
+    seed: u64,
+    /// How the starts of the fit after the first one are drawn: `uniform` in the space of the
+    /// fit, or `prior` from the priors of the parameters (uniform for a parameter without one).
+    #[arg(long, default_value = "uniform", value_parser = sbmlsim_petab::starts::StartSampling::NAMES)]
+    sampling: String,
+    /// The JSON file of a store of results (`results/1`) to write the runs of the fit and the
+    /// sampling into, which python and JavaScript read.
+    #[arg(long, value_name = "FILE")]
+    results: Option<PathBuf>,
     /// Fits hierarchically: the offsets, scalings and sigmas the problem marks are solved in
     /// closed form, and the optimizer searches the other parameters.
     #[arg(long, requires = "fit")]
@@ -557,21 +572,29 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
         fs::write(path, executor.plan().simulation_table(&evaluation))
             .with_context(|| format!("cannot write {}", path.display()))?;
     }
+    let mut results =
+        sbmlsim_petab::results::Results::new(sbmlsim_petab::results::Identity::of(executor.plan()));
     if args.fit {
         let threads = args.threads.unwrap_or_else(|| {
             std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
         });
-        let settings = sbmlsim_fit::Settings::default();
-        let answer = if args.hierarchical {
-            executor.fit_hierarchical(&settings, threads)?
-        } else {
-            executor.fit(&settings, threads)?
-        };
+        let sampling = sbmlsim_petab::starts::StartSampling::from_name(&args.sampling)
+            .context("the sampling of the starts is uniform or prior")?;
+        let starts = executor
+            .plan()
+            .fit_starts(args.starts, args.seed, sampling)?;
+        let runs = executor.fit_runs(
+            &starts,
+            &sbmlsim_fit::Settings::default(),
+            threads,
+            args.hierarchical,
+        )?;
+        let best = runs.best().context("a fit has a run")?.clone();
         let names: Vec<String> = executor
             .plan()
             .estimated()
             .into_iter()
-            .zip(&answer.x)
+            .zip(&best.x)
             .map(|(k, value)| format!("{} = {value:e}", executor.plan().parameters[k].id))
             .collect();
         // every number at full precision (the shortest text which reads back as its double),
@@ -579,12 +602,22 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
         println!(
             "{} after {} evaluations in {:.3} s, objective {:e} ({})",
             names.join(", "),
-            answer.fit.evaluations,
-            answer.fit.seconds,
-            answer.objective,
-            answer.fit.status
+            best.evaluations,
+            best.seconds.unwrap_or(runs.seconds),
+            best.objective,
+            best.status
         );
-        x = answer.x;
+        if runs.runs.len() > 1 {
+            let failed = runs.runs.iter().filter(|r| r.error.is_some()).count();
+            println!(
+                "the best of {} starts ({} failed) in {:.3} s",
+                runs.runs.len(),
+                failed,
+                runs.seconds
+            );
+        }
+        results.push(sbmlsim_petab::results::FIT, None, &runs)?;
+        x = best.x;
     }
     if let Some(path) = &args.sample {
         let request: sbmlsim_petab::sample::SampleRequest = read_json(path)?;
@@ -612,6 +645,7 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
             chains.diagnostics.burn_in,
             chains.diagnostics.ess
         );
+        results.push(sbmlsim_petab::results::SAMPLE, None, &answer)?;
         write_answer(args.output.as_deref(), &serde_json::to_string(&answer)?)?;
     }
     if let Some(path) = &args.ensemble {
@@ -635,7 +669,12 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
             answer.curves.len(),
             began.elapsed().as_secs_f64()
         );
+        results.push(sbmlsim_petab::results::ENSEMBLE, None, &answer)?;
         write_answer(args.output.as_deref(), &serde_json::to_string(&answer)?)?;
+    }
+    if let Some(path) = &args.results {
+        fs::write(path, results.to_json())
+            .with_context(|| format!("cannot write {}", path.display()))?;
     }
     Ok(())
 }

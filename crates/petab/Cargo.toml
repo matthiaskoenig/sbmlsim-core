@@ -31,6 +31,10 @@ serde.workspace = true
 serde_json.workspace = true
 # the YAML file of a problem
 serde_norway = "0.9"
+# the digest of the files of a problem, the identity a store of results names
+sha2 = "0.10"
+# the columns of doubles of a store of results, `{"f64": "<base64>"}`
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 thiserror.workspace = true
 sbmlsim-batch = { path = "../batch", optional = true }
 rayon = { version = "1.10", optional = true }

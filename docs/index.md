@@ -126,6 +126,7 @@ The JSON documents between the parts and the hosts are versioned contracts:
 | `fitproblem/1` | the declarative fit problem of sbmlsim | [Fit problems](fitproblem.md) |
 | `propagation/1` | the propagation of uncertainty | [Uncertainty](uncertainty.md) |
 | `sample/1` | the sampling of the posterior of a PEtab problem | [Posterior sampling](mcmc.md) |
+| `results/1` | the store of the results of the analyses of a PEtab problem | [PEtab](petab.md#storing-the-results) |
 | `figure/1` | the spec of a figure | [Figures](plot.md) |
 | `panelbundle/6` | the bundle of the panel endpoint | [JavaScript](javascript.md#the-panel-endpoint) |
 

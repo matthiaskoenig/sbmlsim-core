@@ -605,6 +605,39 @@ fn the_chi_squared_quantile_inverts_the_distribution_function() {
 }
 
 #[test]
+fn the_upper_quantile_of_the_gamma_function_inverts_its_upper_tail() {
+    for a in [0.1, 0.5, 1.0, 2.5, 40.0, 1e4] {
+        // the tails below the rounding of 1 - q keep their digits
+        for q in [1e-300, 1e-60, 1e-20, 1e-9, 0.01, 0.3, 0.5, 0.7, 0.99] {
+            let x = special::gamma_q_inv(a, q);
+            let back = special::gamma_q(a, x);
+            let condition = (x - a).abs().max(a.sqrt()).max(1.0);
+            let error = if q <= 0.5 {
+                (back - q).abs() / q
+            } else {
+                (special::gamma_p(a, x) - (1.0 - q)).abs() / (1.0 - q)
+            };
+            assert!(
+                error <= 1e-13 * condition,
+                "{a}, {q:e}: {x:e} gives {back:e}: {error:e}"
+            );
+        }
+        // the lower quantile of the complement where it is exact, the same bits
+        for p in [0.5, 0.75, 0.9] {
+            assert_eq!(
+                special::gamma_q_inv(a, 1.0 - p).to_bits(),
+                special::gamma_p_inv(a, p).to_bits(),
+                "{a}, {p}"
+            );
+        }
+    }
+    assert_eq!(special::gamma_q_inv(2.0, 0.0), f64::INFINITY);
+    assert_eq!(special::gamma_q_inv(2.0, 1.0), 0.0);
+    assert!(special::gamma_q_inv(2.0, 1.5).is_nan());
+    assert!(special::gamma_q_inv(-1.0, 0.5).is_nan());
+}
+
+#[test]
 fn the_new_special_functions_give_the_same_bits_on_every_target() {
     // the values of the cases of 0.44.0, natively and in wasm
     let fixture = Fixture::load("special");
