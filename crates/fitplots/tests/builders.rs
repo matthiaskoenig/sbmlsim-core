@@ -1004,3 +1004,143 @@ fn the_share_of_a_long_bar_is_inside_it() {
     assert_eq!(short["anchor"], "start");
     assert!(short["x"].as_f64().unwrap() > 1.0);
 }
+
+/// A sampling of two parameters, the first on log10, in the form of Rust: two chains of the
+/// posterior and a tempered one, a burn-in of 2.
+fn sampling() -> Value {
+    json!({
+        "contract": "sample/1",
+        "parameters": ["k1", "k2"],
+        "scales": ["log10", "lin"],
+        "chains": [
+            {"x": [[9.0, 9.0], [9.0, 9.0], [0.0, 1.0], [0.5, 2.0], [1.0, 3.0]],
+             "log_posterior": [-50.0, -40.0, -2.0, -1.0, "NaN"], "beta": 1.0},
+            {"x": [[9.0, 9.0], [9.0, 9.0], [1.0, 3.0], [0.5, 2.0], [0.0, 1.0]],
+             "log_posterior": [-50.0, -40.0, -3.0, -1.5, -2.0], "beta": 1.0},
+            {"x": [[7.0, 7.0], [7.0, 7.0], [7.0, 7.0], [7.0, 7.0], [7.0, 7.0]],
+             "log_posterior": [-9.0, -9.0, -9.0, -9.0, -9.0], "beta": 0.25}
+        ],
+        "diagnostics": {"burn_in": 2, "converged": true},
+        "best": [3.0, 2.0],
+        "true": [10.0, -7.0]
+    })
+}
+
+#[test]
+fn chains_trace_the_log_posterior_and_every_parameter_of_the_chains_of_the_posterior() {
+    let s = spec("chains", sampling());
+    let plots = s["plots"].as_array().unwrap();
+    assert_eq!(plots.len(), 3, "the log posterior and two parameters");
+    let titles: Vec<&str> = plots.iter().map(|p| p["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["log posterior", "log10(k1)", "k2"]);
+    // the tempered chain is no chain of the posterior
+    let chains = of_group(&s, 1, "chain_0").len() + of_group(&s, 1, "chain_1").len();
+    assert_eq!(chains, 2);
+    assert!(of_group(&s, 1, "chain_2").is_empty());
+    // a NaN log posterior is left out of its trace
+    let trace = of_group(&s, 0, "chain_0")[0];
+    assert_eq!(numbers(&trace["x"]), [0.0, 1.0, 2.0, 3.0]);
+    assert_eq!(of_group(&s, 1, "burn_in")[0]["value"], 2.0);
+    // the best and the true value in the space of the sampling
+    let best = of_group(&s, 1, "best")[0]["value"].as_f64().unwrap();
+    assert!((best - 3f64.log10()).abs() < 1e-15);
+    assert_eq!(of_group(&s, 1, "true")[0]["value"], 1.0);
+    assert_eq!(of_group(&s, 2, "true")[0]["value"], -7.0);
+}
+
+#[test]
+fn chains_thin_a_long_chain_to_max_points() {
+    let x: Vec<Value> = (0..1000).map(|i| json!([f64::from(i)])).collect();
+    let s = spec(
+        "chains",
+        json!({"parameters": ["p"], "chains": [{"x": x}], "max_points": 100}),
+    );
+    // without log posteriors the panel of the parameter is the only one
+    assert_eq!(s["plots"].as_array().unwrap().len(), 1);
+    let trace = numbers(&of_group(&s, 0, "chain_0")[0]["x"]);
+    assert_eq!(trace.len(), 100);
+    assert_eq!(trace[1], 10.0);
+}
+
+#[test]
+fn marginals_are_densities_of_the_samples_after_the_burn_in() {
+    let mut input = sampling();
+    input["bins"] = json!(4);
+    let s = spec("marginals", input);
+    let histogram = of_group(&s, 0, "marginal_0")[0];
+    let edges = numbers(&histogram["edges"]);
+    let counts = numbers(&histogram["counts"]);
+    assert_eq!((edges.len(), counts.len()), (5, 4));
+    // the six samples after the burn-in, 9 and 7 of the burn-in and the tempered chain left out
+    assert!(edges[4] < 7.0);
+    let integral: f64 = counts.iter().map(|c| c * (edges[1] - edges[0])).sum();
+    assert!((integral - 1.0).abs() < 1e-12, "{integral}");
+    // the true value of k2, -7, widens the axis to hold it
+    assert!(numbers(&of_group(&s, 1, "marginal_1")[0]["edges"])[0] < -7.0);
+}
+
+#[test]
+fn pairs_draw_a_corner_of_densities_and_points() {
+    let s = spec("pairs", sampling());
+    let ids: Vec<&str> = s["plots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["pair_0_0", "pair_1_0", "pair_1_1"]);
+    let points = of_group(&s, 1, "pair_1_0")[0];
+    assert_eq!(numbers(&points["x"]), [0.0, 0.5, 1.0, 1.0, 0.5, 0.0]);
+    assert_eq!(numbers(&points["y"]), [1.0, 2.0, 3.0, 3.0, 2.0, 1.0]);
+    let truth = of_group(&s, 1, "true_1_0")[0];
+    assert_eq!((numbers(&truth["x"]), numbers(&truth["y"])), (vec![1.0], vec![-7.0]));
+}
+
+#[test]
+fn pairs_as_a_histogram_share_one_scale_with_its_bar_in_the_corner() {
+    let mut input = sampling();
+    input["kind"] = json!("histogram");
+    input["bins"] = json!(2);
+    let s = spec("pairs", input);
+    let heatmap = of_group(&s, 1, "pair_1_0")[0];
+    let values: Vec<Vec<f64>> = heatmap["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(numbers)
+        .collect();
+    let total: f64 = values.iter().flatten().sum();
+    assert!((total - 1.0).abs() < 1e-12);
+    let bar = s["plots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "shares")
+        .expect("the plot of the colour bar");
+    assert_eq!((bar["row"].as_u64(), bar["column"].as_u64()), (Some(0), Some(1)));
+    assert_eq!(bar["colorbar"]["scale"]["high"], heatmap["scale"]["high"]);
+}
+
+#[test]
+fn sample_plots_read_the_form_of_python_and_refuse_what_does_not_fit() {
+    let python = json!({
+        "parameters": ["a"],
+        "x": [[[1.0], [2.0]], [[3.0], [4.0]]],
+        "log_posterior": [[-1.0, -2.0], [-3.0, -4.0]],
+        "betas": [1.0, 0.5],
+    });
+    let s = spec("chains", python);
+    assert_eq!(numbers(&of_group(&s, 1, "chain_0")[0]["y"]), [1.0, 2.0]);
+    assert!(of_group(&s, 1, "chain_1").is_empty());
+    for (input, error) in [
+        (json!({"parameters": ["a"]}), "no chains"),
+        (json!({"parameters": ["a"], "chains": [{"x": [[1.0, 2.0]]}]}), "a sample of 2 values"),
+        (json!({"parameters": ["a"], "chains": [], "show": ["b"]}), "show names b"),
+        (json!({"parameters": ["a"], "chains": [], "best": [1.0, 2.0]}), "values of best"),
+        (json!({"parameters": ["a"], "chains": [], "scales": ["ln10"]}), "the scale 'ln10'"),
+        (json!({"parameters": ["a"], "chains": [], "bins": 0}), "one bin"),
+    ] {
+        let e = sbmlsim_fitplots::build("marginals", &input.to_string()).unwrap_err();
+        assert!(e.to_string().contains(error), "{e}");
+    }
+}

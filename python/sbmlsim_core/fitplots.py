@@ -1,5 +1,7 @@
 """The figures of a fit: waterfall, traces, agreement, residuals, parameters, profiles, indices.
 
+And of a sampling of the posterior: its chains, the marginals and the pairs of its samples.
+
 The crate `sbmlsim-fitplots` builds them from plain results, the same specs as
 `createFitPlots` of the JavaScript package, and every function gives a `Chart`, which draws
 and saves them:
@@ -34,11 +36,14 @@ PLOTS: tuple[str, ...] = tuple(FIT_PLOTS)
 __all__ = [
     "PLOTS",
     "bland_altman",
+    "chains",
     "chart",
     "correlation",
     "cost_bar",
     "goodness_of_fit",
+    "marginals",
     "observables",
+    "pairs",
     "parameters",
     "profiles",
     "residual_boxplot",
@@ -188,3 +193,33 @@ def sensitivity(input: Mapping[str, Any]) -> Chart:
     `ST_conf`).
     """
     return chart("sensitivity", input)
+
+
+def chains(input: Mapping[str, Any]) -> Chart:
+    """The traces of the chains of a sampling: the log posterior and every parameter.
+
+    The input is the answer of `PetabProblem.sample` as it is, optionally with `show` (the
+    parameters to draw), `best` and `true` (values in the units of the model) and
+    `max_points` (the most samples a chain draws, 1000 by default); the burn-in of its
+    `diagnostics` is marked.
+    """
+    return chart("chains", input)
+
+
+def marginals(input: Mapping[str, Any]) -> Chart:
+    """The marginal densities of the parameters of a sampling after the burn-in.
+
+    The input is the answer of `PetabProblem.sample`, optionally with `show`, `best`, `true`,
+    `bins` (30 by default) and `columns`.
+    """
+    return chart("marginals", input)
+
+
+def pairs(input: Mapping[str, Any]) -> Chart:
+    """The pairs of the parameters of a sampling after the burn-in, a corner of panels.
+
+    The input is the answer of `PetabProblem.sample`, optionally with `show`, `best`, `true`,
+    `kind` (`scatter`, the default, or `histogram`), `bins` and `max_points` (the most points
+    of a panel, 2000 by default).
+    """
+    return chart("pairs", input)

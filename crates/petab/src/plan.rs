@@ -291,6 +291,8 @@ pub struct Plan {
     /// Whether the models are compiled with the analytic parameter Jacobian,
     /// [`Options::parameter_jacobian`].
     pub parameter_jacobian: bool,
+    /// The digest of the files of the problem, [`PetabProblem::digest`].
+    pub digest: String,
 }
 
 /// What an id of a model is.
@@ -1045,6 +1047,7 @@ impl Plan {
             simulations,
             measurements,
             parameter_jacobian: options.parameter_jacobian,
+            digest: problem.digest.clone(),
         })
     }
 

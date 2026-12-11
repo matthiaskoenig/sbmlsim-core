@@ -6,6 +6,7 @@
 //! are read and checked here, the math of their formulas is read by the [`crate::plan`], which
 //! translates the problem into simulations of the engine.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
@@ -190,6 +191,10 @@ pub struct PetabProblem {
     pub extensions: BTreeMap<String, Extension>,
     /// The YAML file and the tables as the files give them, e.g. for a page which shows them.
     pub tables: Tables,
+    /// The digest of the files of the problem, the identity of the problem a store of results
+    /// (`results/1`) names: `sha256:` and the hex of the SHA-256 of every file the problem was
+    /// read from, by its name relative to the YAML file, the same on disk and in a page.
+    pub digest: String,
 }
 
 /// The YAML file of a problem and its tables as its files give them: every cell as its text,
@@ -261,6 +266,59 @@ fn tables(files: &dyn Files, names: &[String]) -> Result<Table, PetabError> {
     Ok(table)
 }
 
+/// The files of a problem which note every file read, by its name, with its bytes.
+struct Recording<'a> {
+    files: &'a dyn Files,
+    read: RefCell<BTreeMap<String, Vec<u8>>>,
+}
+
+impl Files for Recording<'_> {
+    fn read(&self, name: &str) -> Result<Vec<u8>, String> {
+        let bytes = self.files.read(name)?;
+        self.read
+            .borrow_mut()
+            .insert(name.to_string(), bytes.clone());
+        Ok(bytes)
+    }
+}
+
+/// The digest of the files of a problem, `sha256:` and the hex of the SHA-256 of every file it
+/// read, sorted by its name relative to the YAML file, the YAML file itself by the empty name:
+/// per file the length of its name and of its content (8 bytes, little endian) followed by
+/// them. Neither the name of the YAML file nor the directory of the files enter it, so the
+/// same files give the same digest on disk and in a page.
+fn digest(yaml: &str, read: &BTreeMap<String, Vec<u8>>) -> String {
+    use sha2::{Digest, Sha256};
+    let base = match yaml.rfind('/') {
+        Some(k) => &yaml[..=k],
+        None => "",
+    };
+    let named: BTreeMap<&str, &Vec<u8>> = read
+        .iter()
+        .map(|(name, bytes)| {
+            let key = if name == yaml {
+                ""
+            } else {
+                name.strip_prefix(base).unwrap_or(name)
+            };
+            (key, bytes)
+        })
+        .collect();
+    let mut hasher = Sha256::new();
+    for (name, bytes) in named {
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    let hash = hasher.finalize();
+    let mut text = String::from("sha256:");
+    for byte in hash {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text
+}
+
 /// A list of ids of a cell, separated by semicolons, empty for an empty cell.
 fn list(cell: &str) -> Vec<String> {
     if cell.trim().is_empty() {
@@ -282,6 +340,17 @@ impl PetabProblem {
     /// A file which is missing or no file of PEtab v2, a model of a language other than SBML
     /// and a table which lacks a required column or holds a cell which is no value of it.
     pub fn read(yaml: &str, files: &dyn Files) -> Result<PetabProblem, PetabError> {
+        let recording = Recording {
+            files,
+            read: RefCell::new(BTreeMap::new()),
+        };
+        let mut problem = PetabProblem::read_recorded(yaml, &recording)?;
+        problem.digest = digest(yaml, &recording.read.into_inner());
+        Ok(problem)
+    }
+
+    /// [`PetabProblem::read`] of the files which record what is read.
+    fn read_recorded(yaml: &str, files: &dyn Files) -> Result<PetabProblem, PetabError> {
         let not_v2 = |err: &dyn std::fmt::Display| {
             PetabError::File(format!("'{yaml}' is no problem of PEtab v2: {err}"))
         };
@@ -386,6 +455,7 @@ impl PetabProblem {
             mappings: mappings(&read.mappings)?,
             extensions,
             tables: read,
+            digest: String::new(),
         })
     }
 

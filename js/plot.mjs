@@ -487,6 +487,9 @@ export const FIT_PLOTS = Object.freeze({
   profiles: "profiles",
   correlation: "correlation",
   sensitivity: "sensitivity",
+  chains: "chains",
+  marginals: "marginals",
+  pairs: "pairs",
 });
 
 /**
@@ -494,7 +497,8 @@ export const FIT_PLOTS = Object.freeze({
  * its input (`plot.fitPlot(name, input)`): `waterfall({ runs })` and `traces({ runs })` of the
  * runs of `PetabProblem.fit`, `goodnessOfFit`, `blandAltman`, `residualBoxplot`, `costBar` and
  * `observables` of the measurements with the result of `PetabProblem.evaluate`, `parameters`,
- * `profiles`, `correlation` and `sensitivity` (see `docs/fitplots.md`).
+ * `profiles`, `correlation` and `sensitivity`, and `chains`, `marginals` and `pairs` of the
+ * answer of `PetabProblem.sample` (see `docs/fitplots.md`).
  *
  * @param {{plot: Plot}} options the renderer of `loadPlot`, whose module builds the specs
  * @returns {Record<string, (input: object) => object>} the functions by name

@@ -36,7 +36,9 @@ pub mod likelihood;
 pub mod math;
 mod plan;
 pub mod problem;
+pub mod results;
 pub mod sample;
+pub mod starts;
 mod tables;
 
 mod execute;

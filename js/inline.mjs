@@ -43,6 +43,11 @@ export { createRuntime } from "./loader.mjs";
 export { PetabError, openPetab } from "./petab.mjs";
 export { createPool } from "./pool.mjs";
 
+// the store of the results of a problem (since 0.81.0): `sbmlsimCore.saveResults({ problem,
+// entries })` and `sbmlsimCore.loadResults(text, { problem })`, the contract `results/1` which
+// python and Rust read and write as well
+export { RESULTS_CONTRACT, ResultsError, loadResults, saveResults } from "./results.mjs";
+
 // the statistics of the analyses (since 0.43.0): `sbmlsimCore.createStats({ compiler })` with the
 // compiler of `sbmlsimCore.createCompiler`
 export { StatsError, createStats } from "./stats.mjs";
