@@ -50,6 +50,7 @@ const PETAB_EXPORTS = [
   "petab_open",
   "petab_model",
   "petab_requests",
+  "petab_draw_starts",
   "petab_evaluate",
   "petab_close",
 ];
@@ -89,6 +90,9 @@ const SAMPLE_EXPORTS = [
   "petab_sample_stop",
   "petab_sample_close",
 ];
+
+/** How the starts of a fit are drawn, the `sampling` of `fit` and of `drawStarts`. */
+export const START_SAMPLINGS = Object.freeze(["uniform", "prior"]);
 
 /**
  * The exports of `compiler.wasm` the prediction bands of an ensemble need, the feature `petab`.
@@ -220,6 +224,13 @@ class PetabProblem {
     /** The number of the measurements. */
     this.nMeasurements = summary.measurements;
     /**
+     * The identity of the problem a store of results names (since 0.81.0, see `results.mjs`):
+     * the `digest` of its files (`sha256:` and the hex of their SHA-256, the same for the same
+     * files in python and on the command line), the version of the `engine` and the ids of the
+     * estimated `parameters`.
+     */
+    this.identity = Object.freeze({ ...summary.identity, parameters: Object.freeze([...summary.identity.parameters]) });
+    /**
      * The YAML file and the tables as the files give them: `yaml`, the YAML as an object, and
      * `conditions`, `experiments`, `observables`, `measurements`, `parameters` and `mappings`,
      * each `{ columns, rows }`, every row an object of its cells (text) by its columns; a kind
@@ -336,10 +347,13 @@ class PetabProblem {
    *
    * @param {object} [options]
    * @param {number|ArrayLike<number>[]} [options.starts] the points the fits start from, the
-   *   values of the estimated parameters, or their number: the nominal values and points drawn
-   *   uniformly in the space the optimizer searches (`log10` of a parameter of positive bounds)
-   *   with `seed`; the nominal values alone without it
-   * @param {number} [options.seed] the seed of the drawn starts (0)
+   *   values of the estimated parameters, or their number: the nominal values and the points of
+   *   `drawStarts(starts - 1, { seed, sampling })`; the nominal values alone without it
+   * @param {number|bigint} [options.seed] the seed of the drawn starts (0)
+   * @param {"uniform"|"prior"} [options.sampling] how the starts are drawn (since 0.81.0):
+   *   uniformly in the space the optimizer searches (`log10` of a parameter of positive
+   *   bounds, `"uniform"`, the default), or from the priors of the parameters truncated at
+   *   their bounds (`"prior"`), uniformly for a parameter without one
    * @param {string|object} [options.algorithm] the optimizer, trust region reflective
    *   (`"trustRegion"`) by default: the name in camel case of one of `FIT_METHODS` of
    *   `fitproblem.mjs` (`"levenbergMarquardt"`, `"lbfgsb"`, `"tnc"`, `"slsqp"`, `"bobyqa"`,
@@ -399,10 +413,11 @@ class PetabProblem {
         `compiler.wasm does not export ${missing.join(", ")}: it is built without the feature fit`,
       );
     }
-    const { starts, seed = 0, maxSeconds, signal, onStep, hierarchical = false, ...rest } = options;
+    const { starts, seed = 0, sampling = "uniform", maxSeconds, signal, onStep, hierarchical = false, ...rest } =
+      options;
     if (typeof hierarchical !== "boolean") throw new TypeError("hierarchical is a boolean");
     const settings = fitSettings(rest);
-    const points = this.starts(starts, seed);
+    const points = this.starts(starts, seed, sampling);
     const began = performance.now();
     const fits = [];
     try {
@@ -454,30 +469,51 @@ class PetabProblem {
     }
   }
 
-  /** The starts of a fit: the points given, or the nominal values and drawn points. */
-  starts(starts, seed) {
+  /**
+   * The starts of a fit: the points given, or the nominal values and `starts - 1` points of
+   * `drawStarts`.
+   *
+   * @param {number|ArrayLike<number>[]|undefined} starts the points, their number, or none for
+   *   the nominal values
+   * @param {number|bigint} [seed] the seed of the drawn points (0)
+   * @param {"uniform"|"prior"} [sampling] how they are drawn (`"uniform"`)
+   * @returns {Float64Array[]} the starts
+   */
+  starts(starts, seed = 0, sampling = "uniform") {
     if (starts === undefined) return [this.nominal];
     if (typeof starts === "number") {
       if (!Number.isInteger(starts) || starts < 1) throw new TypeError("starts is a number of starts or a list of points");
-      const random = splitmix(seed);
-      const points = [this.nominal];
-      for (let n = 1; n < starts; n += 1) {
-        points.push(
-          Float64Array.from(this.parameters, (id, k) => {
-            const [lower, upper] = [this.lower[k], this.upper[k]];
-            if (!Number.isFinite(lower) || !Number.isFinite(upper)) {
-              throw new PetabError(`the parameter ${id} has a bound which is not finite: give the starts of its fits`);
-            }
-            const u = random();
-            // the scale of the optimizer: `log10` for positive bounds, as `Plan::definition`
-            return lower > 0 ? 10 ** (Math.log10(lower) + u * (Math.log10(upper) - Math.log10(lower))) : lower + u * (upper - lower);
-          }),
-        );
-      }
-      return points;
+      return [this.nominal, ...this.drawStarts(starts - 1, { seed, sampling })];
     }
     if (!Array.isArray(starts) || starts.length === 0) throw new TypeError("starts is a number of starts or a list of points");
     return starts.map((start) => Float64Array.from(this.point(start)));
+  }
+
+  /**
+   * Points drawn with a seed, the values of the estimated parameters (since 0.81.0): with
+   * `sampling` `"uniform"` every parameter uniformly in the space of the fit (`log10` of a
+   * parameter of positive bounds), with `"prior"` every parameter with a prior from its prior
+   * truncated at its bounds and every other one uniformly. `compiler.wasm` draws them
+   * (`Plan::draw_starts` of `sbmlsim-petab`), so a seed gives the points of python
+   * (`PetabProblem.draw_starts`) and of the command line to the bit, and the first `k` of
+   * `count` points are the `k` points of the seed. The starts of `fit`, and of the chains of
+   * `sample`: `problem.sample(problem.drawStarts(8, { sampling: "prior" }))`.
+   *
+   * @param {number} count the number of points
+   * @param {{seed?: number|bigint, sampling?: "uniform"|"prior"}} [options] the seed (0) and
+   *   how the points are drawn (`"uniform"`)
+   * @returns {Float64Array[]} the points
+   * @throws {PetabError} for a parameter drawn uniformly whose bounds are not finite
+   */
+  drawStarts(count, { seed = 0, sampling = "uniform", ...rest } = {}) {
+    this.checkOpen();
+    const unknown = Object.keys(rest);
+    if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+    if (!Number.isInteger(count) || count < 0) throw new TypeError("count is a number of points");
+    if (!START_SAMPLINGS.includes(sampling)) throw new TypeError(`sampling is one of ${START_SAMPLINGS.join(", ")}`);
+    const input = stringifyJson({ count, seed: BigInt(seedDigits(seed, "seed")), sampling });
+    const answer = this.api.json("petab_draw_starts", [this.handle], [new TextEncoder().encode(input)]);
+    return answer.starts.map(numbers);
   }
 
   /** Runs one fit to its end: asks, simulates on the engine of the problem, tells. */
@@ -1089,7 +1125,7 @@ function sampleSettingsValue(value) {
 }
 
 /** The answer of `sample` of the samples of `petab_sample_ask`, its `seconds` the page's. */
-function sampleValue(done, seconds) {
+export function sampleValue(done, seconds) {
   const diagnostics = done.diagnostics;
   return {
     method: camel(done.method),
@@ -1138,7 +1174,7 @@ function summaryValue(summary) {
 }
 
 /** The bands of an ensemble with their numbers, see `PetabProblem.predictEnsemble`. */
-function ensembleValue(done, seconds) {
+export function ensembleValue(done, seconds) {
   return {
     parameters: done.parameters,
     members: done.members,
@@ -1306,7 +1342,7 @@ function numeric(value) {
 }
 
 /** An answer of an analysis with its keys in camelCase (`standardErrors`, `S1Conf`) and its numbers. */
-function analysisValue(value) {
+export function analysisValue(value) {
   if (Array.isArray(value)) return value.map(analysisValue);
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
@@ -1336,19 +1372,6 @@ const MACROTASK_MS = 50;
 
 /** When a yield of this thread last let the task queue of its host through. */
 let lastMacrotask = 0;
-
-/** A generator of uniform numbers in [0, 1) from a seed: SplitMix64. */
-function splitmix(seed) {
-  let state = BigInt.asUintN(64, BigInt(seed));
-  return () => {
-    state = BigInt.asUintN(64, state + 0x9e3779b97f4a7c15n);
-    let z = state;
-    z = BigInt.asUintN(64, (z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n);
-    z = BigInt.asUintN(64, (z ^ (z >> 27n)) * 0x94d049bb133111ebn);
-    z ^= z >> 31n;
-    return Number(z >> 11n) / 2 ** 53;
-  };
-}
 
 /** The engine of a problem on the thread of the caller: an instance of the loader per model. */
 class RuntimeEngine {

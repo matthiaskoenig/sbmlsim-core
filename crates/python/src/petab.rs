@@ -428,25 +428,43 @@ impl PetabProblemPy {
         self.executor.cost_offset().map_err(petab_error)
     }
 
-    /// Fits the estimated parameters from their nominal values with an optimizer of the
-    /// engine; `settings` is the `optimizer` of a request of `fit/1` (`{"algorithm":
-    /// "trust_region", "max_iterations": 100}` by default), whose `gradient_tolerance`,
-    /// `step_tolerance` and `cost_tolerance` are the relative tolerance of the integrator, at
-    /// least `1e-8`, where it gives none. Gives a dict of the values `x`,
-    /// PEtab's `objective` (the negative log posterior, the negative log-likelihood of a
-    /// problem without priors), the `status` of the optimizer, the `polish_status` of the polish of
-    /// an evolution (`None` without one), its counts and its `trace`, the `cost` at the start
-    /// and after every iteration, and the ids of the `inner_parameters` of a hierarchical fit.
+    /// Fits the estimated parameters with an optimizer of the engine, from their nominal
+    /// values or from several starts; `settings` is the `optimizer` of a request of `fit/1`
+    /// (`{"algorithm": "trust_region", "max_iterations": 100}` by default), whose
+    /// `gradient_tolerance`, `step_tolerance` and `cost_tolerance` are the relative tolerance
+    /// of the integrator, at least `1e-8`, where it gives none.
+    ///
+    /// `starts` is the points the fits start from (the values of the estimated parameters) or
+    /// their number: the nominal values and `starts - 1` points of `draw_starts` with `seed` and
+    /// `sampling` (`"uniform"` in the space of the fit, or `"prior"` from the priors of the
+    /// parameters); the nominal values alone without. The runs run next to each other on
+    /// `threads` threads, the run `k` the run `k` of an evolution, as the start `k` of a fit of
+    /// a page.
+    ///
+    /// Gives a dict of the best run, the one of the lowest objective: the values `x`, PEtab's
+    /// `objective` (the negative log posterior, the negative log-likelihood of a problem
+    /// without priors), the `cost` of the engine, the `status` of the optimizer, the
+    /// `polish_status` of the polish of an evolution (`None` without one), its counts, its
+    /// `start`, its `trace` (the cost at the start and after every iteration) and its `error`
+    /// (`None`), with the `seconds` of the whole fit and every run as `runs`, in the order of
+    /// the starts. A run which failed stays at its start, of an infinite objective, the status
+    /// `Failed`, an empty trace and its `error`; a fit whose every run failed raises.
     ///
     /// `hierarchical` fits hierarchically: the offsets, scalings and sigmas the problem marks
     /// (the column `parameterType` of its parameter table) are solved in closed form at every
     /// evaluation and the optimizer searches the other estimated parameters; `x` holds every
-    /// estimated parameter still, the inner ones at their optimum.
-    #[pyo3(signature = (settings=None, *, threads=None, hierarchical=false))]
+    /// estimated parameter still, the inner ones at their optimum, whose ids the answer gives
+    /// as `inner_parameters` (empty without).
+    // the keywords of python, one argument each
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (settings=None, *, starts=None, seed=0, sampling="uniform", threads=None, hierarchical=false))]
     fn fit<'py>(
         &self,
         py: Python<'py>,
         settings: Option<&Bound<'_, PyAny>>,
+        starts: Option<&Bound<'_, PyAny>>,
+        seed: u64,
+        sampling: &str,
         threads: Option<usize>,
         hierarchical: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
@@ -459,28 +477,59 @@ impl PetabProblemPy {
                 PyValueError::new_err(format!("settings: {}: {}", error.path(), error.inner()))
             })?,
         };
+        let sampling = start_sampling(sampling)?;
+        let starts = match starts {
+            None => vec![self.plan().nominal()],
+            Some(starts) => match starts.extract::<usize>() {
+                Ok(count) => self
+                    .plan()
+                    .fit_starts(count, seed, sampling)
+                    .map_err(petab_error)?,
+                Err(_) => {
+                    let points: Vec<Vec<f64>> = starts.extract().map_err(|_| {
+                        PyValueError::new_err("starts is a number of starts or a list of points")
+                    })?;
+                    if points.is_empty() {
+                        return Err(PyValueError::new_err("a fit has at least one start"));
+                    }
+                    points
+                        .into_iter()
+                        .map(|point| self.point(Some(point)))
+                        .collect::<PyResult<_>>()?
+                }
+            },
+        };
         let threads = threads.unwrap_or_else(default_threads);
         let answer = py
             .detach(|| {
-                if hierarchical {
-                    self.executor.fit_hierarchical(&settings, threads)
-                } else {
-                    self.executor.fit(&settings, threads)
-                }
+                self.executor
+                    .fit_runs(&starts, &settings, threads, hierarchical)
             })
             .map_err(petab_error)?;
-        let out = PyDict::new(py);
-        out.set_item("x", answer.x)?;
-        out.set_item("inner_parameters", answer.inner_parameters)?;
-        out.set_item("objective", answer.objective)?;
-        out.set_item("cost", answer.fit.cost)?;
-        out.set_item("status", answer.fit.status)?;
-        out.set_item("polish_status", answer.fit.polish_status)?;
-        out.set_item("iterations", answer.fit.iterations)?;
-        out.set_item("evaluations", answer.fit.evaluations)?;
-        out.set_item("seconds", answer.fit.seconds)?;
-        out.set_item("trace", answer.fit.trace)?;
-        Ok(out)
+        fit_dict(py, &answer)
+    }
+
+    /// `count` points drawn with `seed`, the values of the estimated parameters: with
+    /// `sampling` `"uniform"` every parameter uniformly in the space of the fit (`log10` of a
+    /// parameter of positive bounds), with `"prior"` every parameter with a prior from its
+    /// prior truncated at its bounds and every other one uniformly. The same seed gives the
+    /// same points to the bit, in python, on the command line and in a page, and the first `k`
+    /// of `count` points are the `k` points of the seed. The starts of `fit`, and of the chains
+    /// of `sample`: `problem.sample(starts=problem.draw_starts(8, sampling="prior"))`.
+    #[pyo3(signature = (count, *, seed=0, sampling="uniform"))]
+    fn draw_starts(&self, count: usize, seed: u64, sampling: &str) -> PyResult<Vec<Vec<f64>>> {
+        self.plan()
+            .draw_starts(count, seed, start_sampling(sampling)?)
+            .map_err(petab_error)
+    }
+
+    /// The identity of the problem a store of results (`sbmlsim_core.results`) names: the
+    /// `digest` of its files (`sha256:` and the hex of their SHA-256, the same for the same
+    /// files on disk and in a page), the version of the `engine` and the ids of the estimated
+    /// `parameters`.
+    #[getter]
+    fn identity<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_python(py, &sbmlsim_petab::results::Identity::of(self.plan()))
     }
 
     /// The profile likelihood of estimated parameters around a point (the nominal values
@@ -641,7 +690,8 @@ impl PetabProblemPy {
     ///
     /// The chains start at `x` (the nominal values without), usually the best fit, or at
     /// `starts`: one chain per start of `"adaptive_metropolis"`, one start per chain of a
-    /// parallel tempering, the first walkers of an ensemble. `method` is
+    /// parallel tempering, the first walkers of an ensemble; `draw_starts(n, sampling="prior")`
+    /// draws them from the priors. `method` is
     /// `"adaptive_metropolis"`, `"parallel_tempering"`, `"adaptive_parallel_tempering"` or
     /// `"ensemble"`, `samples` the iterations, `proposal` the adaptive proposal of the
     /// Metropolis chains (`decay_constant`, `threshold_sample`, `reg_factor`, `cov0`,
@@ -765,6 +815,60 @@ impl PetabProblemPy {
             self.plan().models.len()
         )
     }
+}
+
+/// The sampling of the starts of a name.
+fn start_sampling(name: &str) -> PyResult<sbmlsim_petab::starts::StartSampling> {
+    use sbmlsim_petab::starts::StartSampling;
+    StartSampling::from_name(name).ok_or_else(|| {
+        PyValueError::new_err(format!(
+            "sampling: {name:?} is none of {}",
+            StartSampling::NAMES
+                .map(|name| format!("{name:?}"))
+                .join(", ")
+        ))
+    })
+}
+
+/// A run of a fit as a dict, see `PetabProblem.fit`.
+fn run_dict<'py>(
+    py: Python<'py>,
+    run: &sbmlsim_petab::starts::FitRun,
+) -> PyResult<Bound<'py, PyDict>> {
+    let out = PyDict::new(py);
+    out.set_item("x", &run.x)?;
+    out.set_item("objective", run.objective)?;
+    out.set_item("cost", run.cost)?;
+    out.set_item("status", &run.status)?;
+    out.set_item("polish_status", &run.polish_status)?;
+    out.set_item("iterations", run.iterations)?;
+    out.set_item("evaluations", run.evaluations)?;
+    out.set_item("jacobians", run.jacobians)?;
+    out.set_item("seconds", run.seconds)?;
+    out.set_item("start", &run.start)?;
+    out.set_item("trace", &run.trace)?;
+    out.set_item("error", &run.error)?;
+    Ok(out)
+}
+
+/// A fit of several starts as a dict: the best run, the `seconds` of the fit and its `runs`.
+fn fit_dict<'py>(
+    py: Python<'py>,
+    answer: &sbmlsim_petab::starts::FitRuns,
+) -> PyResult<Bound<'py, PyDict>> {
+    let best = answer
+        .best()
+        .ok_or_else(|| PyValueError::new_err("a fit has at least one start"))?;
+    let out = run_dict(py, best)?;
+    out.set_item("inner_parameters", &answer.inner_parameters)?;
+    out.set_item("seconds", answer.seconds)?;
+    let runs = answer
+        .runs
+        .iter()
+        .map(|run| run_dict(py, run))
+        .collect::<PyResult<Vec<_>>>()?;
+    out.set_item("runs", runs)?;
+    Ok(out)
 }
 
 /// A value of a request read from python, its default without one.

@@ -3165,6 +3165,7 @@ dependencies = [
 name = "sbmlsim-petab"
 version = "0.80.0"
 dependencies = [
+ "base64 0.22.1",
  "libm",
  "rayon",
  "sbmlsim-abi",
@@ -3182,6 +3183,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_norway",
+ "sha2",
  "thiserror 2.0.21",
 ]
 

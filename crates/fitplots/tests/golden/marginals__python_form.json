@@ -1,0 +1,281 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 2,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.3
+  },
+  "height": 270.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "legends": [
+    {
+      "frame": false,
+      "groups": [
+        "best",
+        "true"
+      ],
+      "position": "right"
+    }
+  ],
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "counts": [
+            0.13367891809195626,
+            0.6238349510957959,
+            1.2922295415555771,
+            1.5595873777394895,
+            1.8269452139234021,
+            1.5150277383755042,
+            0.9357524266436937,
+            0.4901560330038396,
+            0.17823855745594167,
+            0.31191747554789795,
+            0.0,
+            0.044559639363985416
+          ],
+          "edge_color": "#1f77b4",
+          "edge_width": 0.8,
+          "edges": [
+            0.46049500000000004,
+            0.5727041666666667,
+            0.6849133333333334,
+            0.7971225,
+            0.9093316666666666,
+            1.0215408333333333,
+            1.13375,
+            1.2459591666666665,
+            1.3581683333333332,
+            1.4703775,
+            1.5825866666666666,
+            1.6947958333333333,
+            1.807005
+          ],
+          "id": "marginal_0",
+          "kind": "histogram",
+          "style": {
+            "color": "#1f77b4",
+            "fill": {
+              "color": "#1f77b4",
+              "opacity": 0.35
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          }
+        },
+        {
+          "axis": "y",
+          "id": "best_0",
+          "kind": "rule",
+          "label": "best value",
+          "legend": "best",
+          "orientation": "vertical",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 0.9542425094393249
+        },
+        {
+          "axis": "y",
+          "id": "true_0",
+          "kind": "rule",
+          "label": "true value",
+          "legend": "true",
+          "orientation": "vertical",
+          "style": {
+            "color": "#d62728",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": 1.0
+        }
+      ],
+      "id": "marginal_0",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "grid": true,
+        "label": "log10(k1)",
+        "label_visible": true,
+        "max": 1.807005,
+        "min": 0.46049500000000004,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Density",
+        "label_visible": true,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "column": 1,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "counts": [
+            0.0,
+            0.0,
+            0.15560704035409248,
+            0.36308309415954915,
+            1.0373802690272833,
+            2.0747605380545666,
+            1.4523323766381966,
+            2.178498564957295,
+            2.1266295515059306,
+            0.6742971748677341,
+            0.2593450672568208,
+            0.05186901345136417
+          ],
+          "edge_color": "#1f77b4",
+          "edge_width": 0.8,
+          "edges": [
+            -0.55258,
+            -0.45618333333333333,
+            -0.3597866666666667,
+            -0.26339,
+            -0.16699333333333338,
+            -0.07059666666666675,
+            0.025799999999999934,
+            0.12219666666666651,
+            0.2185933333333332,
+            0.3149899999999999,
+            0.41138666666666646,
+            0.5077833333333331,
+            0.6041799999999999
+          ],
+          "id": "marginal_1",
+          "kind": "histogram",
+          "style": {
+            "color": "#1f77b4",
+            "fill": {
+              "color": "#1f77b4",
+              "opacity": 0.35
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          }
+        },
+        {
+          "axis": "y",
+          "id": "best_1",
+          "kind": "rule",
+          "label": "best value",
+          "legend": "best",
+          "orientation": "vertical",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "dashed",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -0.45
+        },
+        {
+          "axis": "y",
+          "id": "true_1",
+          "kind": "rule",
+          "label": "true value",
+          "legend": "true",
+          "orientation": "vertical",
+          "style": {
+            "color": "#d62728",
+            "line": {
+              "type": "solid",
+              "width": 1.5
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "value": -0.5
+        }
+      ],
+      "id": "marginal_1",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "x": {
+        "grid": true,
+        "label": "k2",
+        "label_visible": true,
+        "max": 0.6041799999999999,
+        "min": -0.55258,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Density",
+        "label_visible": false,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    }
+  ],
+  "title": "Marginal posterior distributions",
+  "width": 600.0
+}

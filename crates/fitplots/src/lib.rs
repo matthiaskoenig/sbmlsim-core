@@ -5,6 +5,7 @@
 //! [`bland_altman`], [`residual_boxplot`], [`cost_bar`], [`observables`]), the parameters
 //! ([`parameters`]), their profile likelihoods ([`profiles`]), their correlations
 //! ([`correlation`]), the global sensitivity of outputs to them ([`sensitivity`]) and the
+//! samples of their posterior of a sampling ([`chains`], [`marginals`], [`pairs`]) and the
 //! prediction bands of an ensemble of them ([`prediction_bands`]). The look
 //! is the one of the fit report of sbmlsim (`sbmlsim.fit.report`, `sbmlsim.fit.identifiability`):
 //! its colours, axes, labels and thresholds.
@@ -34,6 +35,7 @@ mod points;
 mod profiles;
 mod residuals;
 mod runs;
+mod samples;
 mod sensitivity;
 
 pub use agreement::{bland_altman, goodness_of_fit};
@@ -44,13 +46,14 @@ pub use parameters::parameters;
 pub use profiles::profiles;
 pub use residuals::{cost_bar, residual_boxplot};
 pub use runs::{traces, waterfall};
+pub use samples::{chains, marginals, pairs};
 pub use sbmlsim_plot::Figure;
 pub use sensitivity::sensitivity;
 
 use serde::de::DeserializeOwned;
 
 /// The names of the builders, which [`build`] takes.
-pub const PLOTS: [&str; 12] = [
+pub const PLOTS: [&str; 15] = [
     "waterfall",
     "traces",
     "goodness_of_fit",
@@ -63,6 +66,9 @@ pub const PLOTS: [&str; 12] = [
     "profiles",
     "correlation",
     "sensitivity",
+    "chains",
+    "marginals",
+    "pairs",
 ];
 
 /// Why a plot is not built.
@@ -133,6 +139,9 @@ pub fn figure(plot: &str, input: &str) -> Result<Figure, FitPlotError> {
         "profiles" => profiles(&read(plot, input)?),
         "correlation" => correlation(&read(plot, input)?),
         "sensitivity" => sensitivity(&read(plot, input)?),
+        "chains" => chains(&read(plot, input)?),
+        "marginals" => marginals(&read(plot, input)?),
+        "pairs" => pairs(&read(plot, input)?),
         other => return Err(FitPlotError::UnknownPlot(other.to_owned())),
     };
     built.map_err(|message| FitPlotError::Inconsistent {

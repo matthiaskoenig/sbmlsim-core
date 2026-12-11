@@ -17,7 +17,10 @@
 //! A prior is one of the eleven distributions of the specification (`Prior distributions`),
 //! truncated at the bounds of its parameter where its support reaches beyond them: its density
 //! is divided by its mass between the bounds, which [`Prior::log_density`] subtracts as the
-//! logarithm of that mass.
+//! logarithm of that mass. [`Prior::draw`] draws from it, by the inverse of its distribution
+//! function between the bounds, the start of a fit drawn from the priors.
+
+use sbmlsim_stats::special::{gamma_p_inv, gamma_q_inv, normal_ppf};
 
 use crate::PetabError;
 
@@ -280,8 +283,9 @@ impl Prior {
         }
     }
 
-    /// The distribution function of the kind.
-    fn cdf(&self, x: f64) -> f64 {
+    /// The distribution function of the kind, not truncated.
+    #[must_use]
+    pub fn cdf(&self, x: f64) -> f64 {
         let p = &self.parameters;
         match self.kind {
             PriorKind::Normal => normal_cdf((x - p[0]) / p[1]),
@@ -300,8 +304,9 @@ impl Prior {
         }
     }
 
-    /// The survival function of the kind, `1 - cdf`, exact in the upper tail.
-    fn sf(&self, x: f64) -> f64 {
+    /// The survival function of the kind, `1 - cdf`, not truncated, exact in the upper tail.
+    #[must_use]
+    pub fn sf(&self, x: f64) -> f64 {
         let p = &self.parameters;
         match self.kind {
             PriorKind::Normal => normal_cdf(-(x - p[0]) / p[1]),
@@ -315,6 +320,72 @@ impl Prior {
             PriorKind::ChiSquare => gamma_q(p[0] / 2.0, x / 2.0),
             PriorKind::Uniform | PriorKind::LogUniform => 1.0 - self.cdf(x),
         }
+    }
+
+    /// The quantile of the kind, not truncated: the `x` of `cdf(x) = p`, of a `p` of `(0, 1)`.
+    #[must_use]
+    pub fn quantile(&self, p: f64) -> f64 {
+        let a = &self.parameters;
+        match self.kind {
+            PriorKind::Normal => a[0] + a[1] * normal_ppf(p),
+            PriorKind::LogNormal => libm::exp(a[0] + a[1] * normal_ppf(p)),
+            PriorKind::Laplace => a[0] + a[1] * laplace_ppf(p),
+            PriorKind::LogLaplace => libm::exp(a[0] + a[1] * laplace_ppf(p)),
+            PriorKind::Cauchy => a[0] + a[1] * libm::tan(std::f64::consts::PI * (p - 0.5)),
+            PriorKind::Uniform => a[0] + p * (a[1] - a[0]),
+            PriorKind::LogUniform => {
+                let (low, high) = (libm::log(a[0]), libm::log(a[1]));
+                libm::exp(low + p * (high - low))
+            }
+            PriorKind::Exponential => -a[0] * libm::log1p(-p),
+            PriorKind::Rayleigh => a[0] * libm::sqrt(-2.0 * libm::log1p(-p)),
+            PriorKind::Gamma => a[1] * gamma_p_inv(a[0], p),
+            PriorKind::ChiSquare => 2.0 * gamma_p_inv(a[0] / 2.0, p),
+        }
+    }
+
+    /// The upper quantile of the kind, not truncated: the `x` of `sf(x) = q`, of a `q` of
+    /// `(0, 1)`, exact where `1 - q` rounds.
+    #[must_use]
+    pub fn upper_quantile(&self, q: f64) -> f64 {
+        let a = &self.parameters;
+        match self.kind {
+            PriorKind::Normal => a[0] - a[1] * normal_ppf(q),
+            PriorKind::LogNormal => libm::exp(a[0] - a[1] * normal_ppf(q)),
+            PriorKind::Laplace => a[0] - a[1] * laplace_ppf(q),
+            PriorKind::LogLaplace => libm::exp(a[0] - a[1] * laplace_ppf(q)),
+            PriorKind::Cauchy => a[0] + a[1] * libm::tan(std::f64::consts::PI * (0.5 - q)),
+            PriorKind::Uniform => a[1] - q * (a[1] - a[0]),
+            PriorKind::LogUniform => {
+                let (low, high) = (libm::log(a[0]), libm::log(a[1]));
+                libm::exp(high - q * (high - low))
+            }
+            PriorKind::Exponential => -a[0] * libm::log(q),
+            PriorKind::Rayleigh => a[0] * libm::sqrt(-2.0 * libm::log(q)),
+            PriorKind::Gamma => a[1] * gamma_q_inv(a[0], q),
+            PriorKind::ChiSquare => 2.0 * gamma_q_inv(a[0] / 2.0, q),
+        }
+    }
+
+    /// A draw of the prior truncated at its bounds, of a uniform number `u` of `(0, 1)`: the
+    /// inverse of its distribution function between the bounds (within the support of the
+    /// kind), from the upper tail where the bounds lie above the median, so a truncation far
+    /// in a tail keeps the digits of its draws. The draw lies between the bounds, and the same
+    /// `u` gives the same bits on every target (the functions of libm).
+    #[must_use]
+    pub fn draw(&self, u: f64) -> f64 {
+        let (low, high) = self.support();
+        let lower = self.lower.max(low);
+        let upper = self.upper.min(high);
+        let below = self.cdf(lower);
+        let x = if below >= 0.5 {
+            let (from, to) = (self.sf(lower), self.sf(upper));
+            self.upper_quantile(from - u * (from - to))
+        } else {
+            self.quantile(below + u * (self.cdf(upper) - below))
+        };
+        // a rounding of the quantile beyond a bound stays at it
+        x.clamp(lower, upper)
     }
 
     /// The log density of the kind, not truncated; `-inf` outside its support.
@@ -384,6 +455,15 @@ fn power_term(a: f64, x: f64) -> f64 {
 /// The distribution function of the standard normal distribution, exact in the lower tail.
 fn normal_cdf(z: f64) -> f64 {
     0.5 * libm::erfc(-z / std::f64::consts::SQRT_2)
+}
+
+/// The quantile of the standard Laplace distribution, of a `p` of `(0, 1)`.
+fn laplace_ppf(p: f64) -> f64 {
+    if p < 0.5 {
+        libm::log(2.0 * p)
+    } else {
+        -libm::log(2.0 - 2.0 * p)
+    }
 }
 
 /// The distribution function of the standard Laplace distribution.
