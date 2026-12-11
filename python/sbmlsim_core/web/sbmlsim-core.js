@@ -6395,12 +6395,28 @@ var sbmlsimCore = (() => {
       this.name = "ResultsError";
     }
   };
+  var ALPHABET = new TextEncoder().encode("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
   function base64Of(bytes) {
-    let binary = "";
-    for (let at = 0; at < bytes.length; at += 32768) {
-      binary += String.fromCharCode(...bytes.subarray(at, at + 32768));
+    if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+    const out = new Uint8Array(4 * Math.ceil(bytes.length / 3));
+    let at = 0;
+    let i = 0;
+    for (; i + 2 < bytes.length; i += 3) {
+      const word = bytes[i] << 16 | bytes[i + 1] << 8 | bytes[i + 2];
+      out[at++] = ALPHABET[word >>> 18];
+      out[at++] = ALPHABET[word >>> 12 & 63];
+      out[at++] = ALPHABET[word >>> 6 & 63];
+      out[at++] = ALPHABET[word & 63];
     }
-    return btoa(binary);
+    if (i < bytes.length) {
+      const two = i + 1 < bytes.length;
+      const word = bytes[i] << 16 | (two ? bytes[i + 1] << 8 : 0);
+      out[at++] = ALPHABET[word >>> 18];
+      out[at++] = ALPHABET[word >>> 12 & 63];
+      out[at++] = two ? ALPHABET[word >>> 6 & 63] : 61;
+      out[at++] = 61;
+    }
+    return new TextDecoder().decode(out);
   }
   function bytesOfDoubles(values) {
     if (LITTLE_ENDIAN) return new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
@@ -6414,16 +6430,28 @@ var sbmlsimCore = (() => {
     if (shape.length !== 1) column.shape = shape;
     return column;
   }
-  function doublesOf2(value) {
-    if (value instanceof Float64Array) return { parts: [value], shape: [value.length] };
-    if (!Array.isArray(value) || value.length === 0) return null;
-    const inner = value.map(doublesOf2);
-    if (inner.some((part) => part === null)) return null;
-    const shape = inner[0].shape;
-    if (inner.some((part) => part.shape.length !== shape.length || part.shape.some((n, k) => n !== shape[k]))) {
-      return null;
+  function shapeOf(value, parts) {
+    if (value instanceof Float64Array) {
+      parts.push(value);
+      return [value.length];
     }
-    return { parts: inner.flatMap((part) => part.parts), shape: [value.length, ...shape] };
+    if (!Array.isArray(value) || value.length === 0) return null;
+    const mark = parts.length;
+    let shape = null;
+    for (const item of value) {
+      const inner = shapeOf(item, parts);
+      if (inner === null || shape !== null && (inner.length !== shape.length || inner.some((n, k) => n !== shape[k]))) {
+        parts.length = mark;
+        return null;
+      }
+      shape = inner;
+    }
+    return [value.length, ...shape];
+  }
+  function doublesOf2(value) {
+    const parts = [];
+    const shape = shapeOf(value, parts);
+    return shape === null ? null : { parts, shape };
   }
   function encode(value) {
     if (value === void 0 || value === null) return null;

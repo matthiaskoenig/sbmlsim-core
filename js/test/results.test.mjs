@@ -120,6 +120,8 @@ async function answers(problem) {
   const fit = await problem.fit({ starts: 3, seed: 1, sampling: "prior" });
   const profile = await problem.profile(fit.x, { maxPoints: 6 });
   const sample = await problem.sample(fit.x, { samples: 30, seed: 2 });
+  const members = fit.runs.map((run) => run.x);
+  const ensemble = await problem.predictEnsemble(members, { quantiles: [0.1], noise: true, points: 12 });
   const opaque = {
     specials: SPECIALS,
     matrix: [Float64Array.of(0, 1), Float64Array.of(2, 3), Float64Array.of(4, 5)],
@@ -127,7 +129,7 @@ async function answers(problem) {
     count: 3,
     nan: NaN,
   };
-  return { fit, profile, sample, opaque };
+  return { fit, profile, sample, ensemble, opaque };
 }
 
 /** Checks a store of the fixtures against what the page computes itself. */
@@ -148,6 +150,14 @@ async function checkFixture(store, problem) {
   assert.equal(sample.chains.length, 1);
   assert.equal(sample.chains[0].x.length, 31);
   assert.ok(sample.chains[0].logPosterior instanceof Float64Array);
+  const ensemble = value("ensemble");
+  assert.equal(ensemble.members, 3);
+  assert.deepEqual(ensemble.failures, []);
+  const curve = ensemble.curves[0];
+  assert.ok(curve.time instanceof Float64Array && curve.time.length >= 12);
+  assert.equal(curve.prediction.quantiles.length, 1);
+  assert.equal(curve.prediction.quantiles[0].length, curve.time.length);
+  assert.equal(curve.observation.bands[1].level, 0.95);
   const opaque = value("opaque");
   assert.deepEqual(bits(opaque.specials), bits(SPECIALS));
   assert.deepEqual(opaque.matrix.map((row) => Array.from(row)), [[0, 1], [2, 3], [4, 5]]);

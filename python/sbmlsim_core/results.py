@@ -326,11 +326,15 @@ def _sample_value(stored: Any) -> dict[str, Any]:
 
 def _ensemble_value(stored: Any) -> dict[str, Any]:
     value = _decode(stored, arrays=True)
-    value["failures"] = [(int(member), message) for member, message in value["failures"]]
+    value["failures"] = [
+        (int(member), message) for member, message in value["failures"]
+    ]
     for key in ("levels", "quantiles"):
         value[key] = _array(value[key])
     for curve in value["curves"]:
-        times = len(curve["time"]) if isinstance(curve["time"], np.ndarray | list) else 0
+        times = (
+            len(curve["time"]) if isinstance(curve["time"], np.ndarray | list) else 0
+        )
         curve["time"] = _array(curve["time"])
         for part in ("prediction", "observation"):
             summary = curve[part]

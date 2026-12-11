@@ -124,6 +124,8 @@ def answers(problem: petab.Problem) -> dict[str, Any]:
     fit = problem.fit(starts=3, seed=1, sampling="prior", threads=1)
     profile = problem.profile(fit["x"], settings={"max_points": 6}, threads=1)
     sample = problem.sample(fit["x"], samples=30, seed=2)
+    members = [run["x"] for run in fit["runs"]]
+    ensemble = problem.predict_ensemble(members, quantiles=[0.1], noise=True, points=12)
     opaque = {
         "specials": np.array(SPECIALS),
         "matrix": np.arange(6.0).reshape(3, 2),
@@ -131,7 +133,13 @@ def answers(problem: petab.Problem) -> dict[str, Any]:
         "count": 3,
         "nan": math.nan,
     }
-    return {"fit": fit, "profile": profile, "sample": sample, "opaque": opaque}
+    return {
+        "fit": fit,
+        "profile": profile,
+        "sample": sample,
+        "ensemble": ensemble,
+        "opaque": opaque,
+    }
 
 
 def test_a_store_reads_back_every_answer_to_the_bit(problem: petab.Problem) -> None:
@@ -210,6 +218,13 @@ def check_fixture(store: results.Results, problem: petab.Problem) -> None:
     assert [p["parameter"] for p in profile["profiles"]] == ["k1", "k2"]
     sample = store.get("sample")
     assert sample["x"].shape == (1, 31, 2) and sample["x"].dtype == np.float64
+    ensemble = store.get("ensemble")
+    assert ensemble["members"] == 3 and ensemble["failures"] == []
+    curve = ensemble["curves"][0]
+    # the 12 points and the measured times
+    times = curve["time"].shape[0]
+    assert times >= 12 and curve["prediction"]["quantiles"].shape == (1, times)
+    assert curve["observation"]["bands"][1]["level"] == 0.95
     opaque = store.get("opaque")
     assert [bits(v) for v in opaque["specials"]] == [bits(v) for v in SPECIALS]
     np.testing.assert_array_equal(opaque["matrix"], np.arange(6.0).reshape(3, 2))

@@ -39,13 +39,35 @@ export class ResultsError extends Error {
   }
 }
 
-/** The base64 of bytes, of `btoa` in pieces, so a long array passes no limit of arguments. */
+/** The alphabet of base64 (RFC 4648), as the codes of its characters. */
+const ALPHABET = new TextEncoder().encode("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+
+/**
+ * The base64 of bytes, with `=` padding: `Uint8Array.prototype.toBase64` where the host has
+ * it, else written into the bytes of its text at once, which `btoa` of a string of the bytes
+ * is many times slower than for the megabytes of a sampling.
+ */
 function base64Of(bytes) {
-  let binary = "";
-  for (let at = 0; at < bytes.length; at += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+  const out = new Uint8Array(4 * Math.ceil(bytes.length / 3));
+  let at = 0;
+  let i = 0;
+  for (; i + 2 < bytes.length; i += 3) {
+    const word = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    out[at++] = ALPHABET[word >>> 18];
+    out[at++] = ALPHABET[(word >>> 12) & 63];
+    out[at++] = ALPHABET[(word >>> 6) & 63];
+    out[at++] = ALPHABET[word & 63];
   }
-  return btoa(binary);
+  if (i < bytes.length) {
+    const two = i + 1 < bytes.length;
+    const word = (bytes[i] << 16) | (two ? bytes[i + 1] << 8 : 0);
+    out[at++] = ALPHABET[word >>> 18];
+    out[at++] = ALPHABET[(word >>> 12) & 63];
+    out[at++] = two ? ALPHABET[(word >>> 6) & 63] : 61;
+    out[at++] = 61;
+  }
+  return new TextDecoder().decode(out);
 }
 
 /** The little-endian bytes of doubles, their bits as they are. */
@@ -64,17 +86,34 @@ function columnOf(values, shape) {
   return column;
 }
 
+/**
+ * The shape of a `Float64Array` or of nested arrays of them of equal lengths, its rows appended
+ * to `parts` in row-major order; `null` (and `parts` as it was) for any other value.
+ */
+function shapeOf(value, parts) {
+  if (value instanceof Float64Array) {
+    parts.push(value);
+    return [value.length];
+  }
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const mark = parts.length;
+  let shape = null;
+  for (const item of value) {
+    const inner = shapeOf(item, parts);
+    if (inner === null || (shape !== null && (inner.length !== shape.length || inner.some((n, k) => n !== shape[k])))) {
+      parts.length = mark;
+      return null;
+    }
+    shape = inner;
+  }
+  return [value.length, ...shape];
+}
+
 /** The doubles and the shape of a `Float64Array` or of nested arrays of them, else `null`. */
 function doublesOf(value) {
-  if (value instanceof Float64Array) return { parts: [value], shape: [value.length] };
-  if (!Array.isArray(value) || value.length === 0) return null;
-  const inner = value.map(doublesOf);
-  if (inner.some((part) => part === null)) return null;
-  const shape = inner[0].shape;
-  if (inner.some((part) => part.shape.length !== shape.length || part.shape.some((n, k) => n !== shape[k]))) {
-    return null;
-  }
-  return { parts: inner.flatMap((part) => part.parts), shape: [value.length, ...shape] };
+  const parts = [];
+  const shape = shapeOf(value, parts);
+  return shape === null ? null : { parts, shape };
 }
 
 /** The JSON of a value of a store, see the module. */

@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use sbmlsim_fit::Settings;
 use sbmlsim_petab::analyses::{ProfileRequest, Profiles};
-use sbmlsim_petab::results::{FIT, Identity, PROFILE, Results, SAMPLE, Tree};
+use sbmlsim_petab::results::{
+    ENSEMBLE, EnsemblePrediction, FIT, Identity, PROFILE, Results, SAMPLE, Tree,
+};
 use sbmlsim_petab::sample::{Method, SampleAnswer, SampleSettings};
 use sbmlsim_petab::starts::{FitRuns, StartSampling};
 use sbmlsim_petab::{Executor, InMemory, Options, PetabProblem, Plan};
@@ -237,6 +239,12 @@ fn the_stores_of_python_and_of_a_page_are_read_as_answers_of_rust() {
         assert_eq!(profiles.parameters, ["k1", "k2"], "{name}");
         let sample: SampleAnswer = store.get(SAMPLE, None).unwrap().unwrap();
         assert_eq!(sample.chains.chains[0].x.len(), 31, "{name}");
+        let ensemble: EnsemblePrediction = store.get(ENSEMBLE, None).unwrap().unwrap();
+        assert_eq!(ensemble.members, 3, "{name}");
+        let curve = &ensemble.curves[0];
+        assert!(curve.time.len() >= 12, "{name}");
+        assert_eq!(curve.prediction.median.len(), curve.time.len(), "{name}");
+        assert!(ensemble.curves[0].observation.is_some(), "{name}");
         let opaque = &store
             .entries
             .iter()
