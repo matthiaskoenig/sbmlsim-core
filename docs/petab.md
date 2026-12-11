@@ -249,9 +249,48 @@ fitplots.profiles(profiles).svg()
 
 **Global sensitivity.** The design is uniform between the bounds on the scale the fit searches a parameter (`log10` for positive bounds). `sobol` gives the first order and total indices of Saltelli's design of `samples` base samples (512 by default, `d + 2` evaluations each); `morris` the elementary effects of `samples` trajectories (64 by default). The outputs are the objective and every observable of `observables`, an observable over all its measurements by the variance-weighted indices, and each measurement on its own in `observables`. A point whose simulations fail is `NaN` and counted in `failed`.
 
-**Prediction.** Every experiment simulated on `points` times from its start to its last measured time, the measured times among them, with every observable of its measurements read off it.
+**Prediction.** Every experiment simulated on `points` times from its start to its last measured time, the measured times and the times of its changes among them, with every observable of its measurements read off it. A change after the start has two rows of its time, before and after it, so a dose draws a step. The [prediction bands of an ensemble](#prediction-bands-of-an-ensemble) summarize the predictions of many points.
 
 In a page the profiles and the Fisher information run ask/tell as the fit does, and the points of a global sensitivity run on the workers of a pool; `onPoint` and `onProgress` report progress and an aborted `signal` rejects with its reason.
+
+## Prediction bands of an ensemble
+
+An ensemble is a set of parameter vectors which are all compatible with the data: the samples of the posterior, the points of the profiles within the threshold of their confidence level or the starts of a multistart fit within a margin of the best one. `predict_ensemble` simulates the prediction of every member (the dense curves of `predict`) and summarizes the members at every time of every curve: the median, the mean, the standard deviation, a band per confidence level and the quantiles asked for.
+
+| | Python | JavaScript | Rust |
+| --- | --- | --- | --- |
+| bands | `problem.predict_ensemble(members, levels=, quantiles=, weights=, noise=, points=, batch=)` | `problem.predictEnsemble(members, { levels, quantiles, weights, noise, points, batch, onProgress, signal })` | `Executor::predict_ensemble` |
+| from samples | `petab.ensemble_from_sample(answer, burn_in=, thin=)` | `ensembleFromSample(answer, { burnIn, thin })` | `ensemble::sample_members` |
+| from profiles | `petab.ensemble_from_profiles(profiles, threshold=)` | `ensembleFromProfiles(profiles, { threshold })` | `ensemble::profile_members` |
+| from runs | `petab.ensemble_from_runs(fit["runs"], delta=)` | `ensembleFromRuns(fit.runs, { delta })` | `ensemble::run_members` |
+
+```python
+fit = problem.fit()
+sampled = problem.sample(fit["x"], samples=10000, seed=1)
+members = petab.ensemble_from_sample(sampled, burn_in=1000, thin=10)
+bands = problem.predict_ensemble(members, levels=[0.68, 0.95], noise=True)
+fitplots.prediction_bands({**bands, "measurements": measurement_rows}).svg()
+```
+
+**Members.** A member is a vector of the values of the estimated parameters in the units of the model, as the `x` of a fit, of `predict` and of a profile point and the `values` of a sample (not the `x` of a sample, which is the `log10` space the sampler searches). `ensemble_from_sample` takes the samples of the chains at temperature 1 after the burn-in (the one of the Geweke test of the answer by default), every `thin`-th; `ensemble_from_profiles` the best fit and every point of a profile whose objective is within the threshold (the one of the profiles by default, the objective being the negative log-likelihood up to a constant); `ensemble_from_runs` the converged points of the runs whose objective is at most `delta` above the best one, the best first.
+
+**Statistics.** The quantiles are those of numpy: the `linear` method of `np.quantile` for an ensemble without weights, and for `weights` (one per member, for example of an importance sampling) the `inverted_cdf` method of `np.quantile(..., weights=)`. The mean and the standard deviation are weighted (`np.average`, `ddof=0`). The band of a level `l` lies between the quantiles `(1 - l) / 2` and `(1 + l) / 2`, the median is the quantile 0.5 of the same definition. A member whose simulation fails is left out of every statistic and listed in `failures` with its index and the error.
+
+**Observation bands.** With `noise=True`, every curve also has the summary of the observation, the prediction with the noise of the measurements of its observable: the mixture of the noise distributions of the members (normal, Laplace, log-normal or log-Laplace, with the `sigma` of each member), its exact mean and standard deviation and its quantiles found by a safeguarded Newton iteration. A curve whose observable has no noise model has `observation` `None`.
+
+**Batches.** The members are simulated `batch` simulations at a time (1024 by default), as many members in a batch as fit. Natively the summaries of the times run on every core, in a page in `compiler.wasm` with the simulations of a batch on the workers of a pool. A page gives the bands of `sbmlsim-core petab problem.yaml --ensemble request.json --browser` (the same ask/tell, its simulations on `engine.wasm` in wasmtime) to the bit; the native engine of `Executor::predict_ensemble` differs from `engine.wasm` within the tolerances of the integrator. The request is `{"members": [...], "settings": {...}}` with the settings `points`, `levels`, `quantiles`, `weights`, `noise` and `batch`.
+
+For 1000 members of the posterior of Boehm et al. 2014 (3 curves of 200 times) on a machine of 20 cores:
+
+| | prediction | with observation |
+| --- | --- | --- |
+| native (`Executor`, the command line, python) | 0.21 s | 0.27 s |
+| `engine.wasm` in wasmtime (`--browser`) | 0.51 s | 0.67 s |
+| a page in Node, the loader | 0.46 s | 1.18 s |
+| a page in Node, a pool of 4 workers | 0.19 s | 0.92 s |
+| a page in Node, a pool of 8 workers | 0.16 s | 0.93 s |
+
+The summary of the observation of a page runs on one thread in `compiler.wasm`, which is most of its time with noise.
 
 ## Sampling the posterior
 

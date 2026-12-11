@@ -3,7 +3,8 @@
 //! A store is one JSON document: the identity of the problem (the digest of its files, the
 //! version of the engine and the ids of its estimated parameters) and a list of entries, each a
 //! `kind`, an optional `name` and a `value`. The kinds `fit` ([`FitRuns`]), `profile`
-//! ([`Profiles`]) and `sample` ([`SampleAnswer`]) are the answers of the analyses of
+//! ([`Profiles`]), `sample` ([`SampleAnswer`]) and `ensemble` ([`EnsemblePrediction`]) are the
+//! answers of the analyses of
 //! [`crate::Executor`] (and of python and of a page), every other kind an opaque value which a
 //! store keeps as it is, so another analysis adds its answers without a new contract.
 //!
@@ -46,6 +47,7 @@ use crate::PetabError;
 use crate::plan::Plan;
 
 pub use crate::analyses::Profiles;
+pub use crate::ensemble::EnsemblePrediction;
 pub use crate::sample::SampleAnswer;
 pub use crate::starts::FitRuns;
 
@@ -58,6 +60,8 @@ pub const FIT: &str = "fit";
 pub const PROFILE: &str = "profile";
 /// The kind of the entry of a sampling of the posterior, a [`SampleAnswer`].
 pub const SAMPLE: &str = "sample";
+/// The kind of the entry of the prediction bands of an ensemble, an [`EnsemblePrediction`].
+pub const ENSEMBLE: &str = "ensemble";
 
 /// The version of the engine which writes a store, the version of the crates.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

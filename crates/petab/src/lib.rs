@@ -29,7 +29,9 @@
 //! 5. [`analyses`] are the profile likelihood, the Fisher information, the global sensitivity
 //!    and the prediction of a problem at a point, and [`sample`] samples its posterior by
 //!    Markov chain Monte Carlo (`sample/1`), natively and ask/tell for a host which simulates.
-//! 6. [`starts`] draws the starts of a fit, uniformly in the search space or from the priors
+//! 6. [`ensemble`] predicts an ensemble of points (samples, points of profiles, runs of a
+//!    multistart) and summarizes it as prediction bands, natively and ask/tell.
+//! 7. [`starts`] draws the starts of a fit, uniformly in the search space or from the priors
 //!    ([`Prior::draw`]), and [`Executor::fit_runs`] fits from every one of them; [`results`]
 //!    is the store of the answers of the analyses (`results/1`), which python and JavaScript
 //!    read and write as well.
@@ -38,6 +40,7 @@
 //! maps onto a request of the engine, and `docs/petab.md` what is supported.
 
 pub mod analyses;
+pub mod ensemble;
 pub mod hierarchical;
 pub mod likelihood;
 pub mod math;

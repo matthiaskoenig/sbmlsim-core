@@ -1,0 +1,102 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 1,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.3
+  },
+  "height": 360.0,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "legends": [
+    {
+      "frame": false,
+      "groups": [
+        "data"
+      ],
+      "position": "right"
+    }
+  ],
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "id": "data_0_0",
+          "kind": "curve",
+          "label": "data",
+          "legend": "data",
+          "style": {
+            "color": "#000000",
+            "line": {
+              "type": "none",
+              "width": 1.0
+            },
+            "marker": {
+              "edge": "#000000",
+              "edge_width": 1.0,
+              "size": 7.0,
+              "type": "square"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            0.5,
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            6.0
+          ],
+          "y": [
+            0.745,
+            0.587,
+            0.386,
+            0.394,
+            0.359,
+            0.91
+          ]
+        }
+      ],
+      "id": "panel_0",
+      "legend": true,
+      "row": 0,
+      "row_span": 1,
+      "title": "obs_a",
+      "x": {
+        "grid": true,
+        "label": "Time",
+        "label_visible": true,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "grid": true,
+        "label": "Value",
+        "label_visible": true,
+        "max": 0.95408,
+        "min": 0.31492,
+        "reverse": false,
+        "scale": "linear",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    }
+  ],
+  "title": "Prediction bands",
+  "width": 330.0
+}

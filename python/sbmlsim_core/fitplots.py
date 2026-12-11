@@ -1,4 +1,4 @@
-"""The figures of a fit: waterfall, traces, agreement, residuals, parameters, profiles, indices.
+"""The figures of a fit: waterfall, traces, agreement, residuals, parameters, bands, profiles.
 
 And of a sampling of the posterior: its chains, the marginals and the pairs of its samples.
 
@@ -45,6 +45,7 @@ __all__ = [
     "observables",
     "pairs",
     "parameters",
+    "prediction_bands",
     "profiles",
     "residual_boxplot",
     "sensitivity",
@@ -168,6 +169,16 @@ def observables(input: Mapping[str, Any]) -> Chart:
     The input is the one of `goodness_of_fit`, with optional `curves`.
     """
     return chart("observables", input)
+
+
+def prediction_bands(input: Mapping[str, Any]) -> Chart:
+    """The median and the bands of an ensemble over the data per observable or experiment.
+
+    The input is the answer of `petab.Problem.predict_ensemble` (its `curves`) with the
+    `measurements`, optional `observation` (whether the bands of the observation are drawn),
+    `by` and `log`.
+    """
+    return chart("prediction_bands", input)
 
 
 def profiles(input: Mapping[str, Any]) -> Chart:

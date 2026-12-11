@@ -94,6 +94,11 @@ const SAMPLE_EXPORTS = [
 /** How the starts of a fit are drawn, the `sampling` of `fit` and of `drawStarts`. */
 export const START_SAMPLINGS = Object.freeze(["uniform", "prior"]);
 
+/**
+ * The exports of `compiler.wasm` the prediction bands of an ensemble need, the feature `petab`.
+ */
+const ENSEMBLE_EXPORTS = ["petab_ensemble_open", "petab_ensemble_ask", "petab_ensemble_tell", "petab_ensemble_close"];
+
 /** The samplers of `sample`, in camel case. */
 export const SAMPLE_METHODS = ["adaptiveMetropolis", "parallelTempering", "adaptiveParallelTempering", "ensemble"];
 
@@ -810,8 +815,8 @@ class PetabProblem {
 
   /**
    * The prediction at a point (the nominal values without one): every experiment simulated on
-   * `points` times from its start to its last measured time, the measured times among them,
-   * and every observable of its measurements read off it, the `curves` of `observables` of
+   * `points` times from its start to its last measured time, the measured times and the times
+   * of its changes among them, and every observable of its measurements read off it, the `curves` of `observables` of
    * `createFitPlots`.
    *
    * @param {ArrayLike<number>} [x] the point
@@ -950,6 +955,93 @@ class PetabProblem {
     }
   }
 
+  /**
+   * The prediction bands of an ensemble of points of the estimated parameters: every member
+   * predicted as `predict` predicts a point, the members simulated in batches of at most `batch`
+   * simulations on the engine of the problem (on the workers of a pool next to each other), and
+   * every curve summarized at every time by the Rust of `sbmlsim-petab` in `compiler.wasm`: the
+   * `median`, the `mean`, the standard deviation `std` (without a correction of the degrees of
+   * freedom), the central `bands` of the `levels` and the `quantiles`. Without `weights` the
+   * quantiles are the linear ones of numpy, with them its weighted `inverted_cdf`, and the mean
+   * and the standard deviation are weighted. With `noise` every curve carries the same summary of
+   * the `observation`, the mixture of the noise models of the members around their values. A
+   * member whose simulations fail is left out and reported in `failures`. A page which simulates
+   * as the batch does gives the answer of `Executor::predict_ensemble` to the bit. The answer is
+   * the input of `predictionBands` of `createFitPlots` as it is.
+   *
+   * @param {ArrayLike<ArrayLike<number>>} members the members, each the values of the estimated
+   *   parameters in the units of the model (the `x` of a fit, a point of a profile, the `values`
+   *   of a sample), see `ensembleFromSample`, `ensembleFromProfiles` and `ensembleFromRuns`
+   * @param {object} [options]
+   * @param {number[]} [options.levels] the levels of the central bands, each in (0, 1)
+   *   ([0.68, 0.95])
+   * @param {number[]} [options.quantiles] further quantiles, each in [0, 1] (none)
+   * @param {ArrayLike<number>} [options.weights] the weight of every member, not negative
+   *   (equal weights)
+   * @param {boolean} [options.noise] whether every curve carries the bands of the observation
+   *   (false)
+   * @param {number} [options.points] the times of the grid of an experiment (200)
+   * @param {number} [options.batch] the most simulations of one batch (1024)
+   * @param {(progress: {done: number, total: number, seconds: number}) => void} [options.onProgress]
+   *   called after every batch with the members done
+   * @param {AbortSignal} [options.signal] rejects with its reason at the next batch
+   * @returns {Promise<{parameters: string[], members: number, failures: {member: number,
+   *   message: string}[], weighted: boolean, levels: Float64Array, quantiles: Float64Array,
+   *   curves: object[], seconds: number}>} a curve per observable of the measurements of every
+   *   simulation with its `observable`, `experiment`, `simulation`, `distribution`, `time` and
+   *   the summaries `prediction` and `observation` (`null` without `noise`), each with its
+   *   `median`, `mean`, `std`, `bands` (`{level, lower, upper}`) and `quantiles` (a row per
+   *   quantile)
+   */
+  async predictEnsemble(members, options = {}) {
+    const { levels, quantiles, weights, noise, points, batch, onProgress, signal, ...rest } = options;
+    const unknown = Object.keys(rest);
+    if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+    this.checkOpen();
+    const missing = ENSEMBLE_EXPORTS.filter((name) => this.api.exports[name] === undefined);
+    if (missing.length > 0) {
+      throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature petab`);
+    }
+    if (!members || typeof members.length !== "number") throw new TypeError("the members are a list of points");
+    signal?.throwIfAborted();
+    const settings = {};
+    if (levels !== undefined) settings.levels = Array.from(levels);
+    if (quantiles !== undefined) settings.quantiles = Array.from(quantiles);
+    if (weights !== undefined && weights !== null) settings.weights = Array.from(weights);
+    if (noise !== undefined) settings.noise = Boolean(noise);
+    if (points !== undefined) settings.points = points;
+    if (batch !== undefined) settings.batch = batch;
+    const request = { members: Array.from(members, (member) => this.point(member)), settings };
+    const input = new TextEncoder().encode(JSON.stringify(request));
+    const { ensemble: id, members: total } = this.api.json("petab_ensemble_open", [this.handle], [input]);
+    const began = performance.now();
+    try {
+      for (;;) {
+        this.checkOpen();
+        signal?.throwIfAborted();
+        const answer = this.api.json("petab_ensemble_ask", [id], []);
+        if (answer.done !== undefined) return ensembleValue(answer.done, (performance.now() - began) / 1000);
+        let results;
+        try {
+          results = await this.engine.simulate(answer.simulate, signal);
+        } catch (error) {
+          signal?.throwIfAborted();
+          throw error;
+        }
+        const encoded = encodeResults(results);
+        const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
+        const { status, answers } = this.api.call("petab_ensemble_tell", [id], [told, encoded.bytes], 2);
+        if (status !== 1) {
+          throw new PetabError(new TextDecoder().decode(answers[0]) || "petab_ensemble_tell failed");
+        }
+        onProgress?.({ done: answer.members[1], total, seconds: (performance.now() - began) / 1000 });
+        await yieldToHost();
+      }
+    } finally {
+      this.api.exports.petab_ensemble_close(id);
+    }
+  }
+
   /** Drops the problem, its plan in `compiler.wasm` and its models in the engine. */
   close() {
     if (this.closed) return;
@@ -1063,6 +1155,132 @@ export function sampleValue(done, seconds) {
     settings: sampleSettingsValue(done.settings),
     seconds,
   };
+}
+
+/** A summary of an ensemble with its numbers, see `PetabProblem.predictEnsemble`. */
+function summaryValue(summary) {
+  if (summary === null || summary === undefined) return null;
+  return {
+    median: numbers(summary.median),
+    mean: numbers(summary.mean),
+    std: numbers(summary.std),
+    bands: summary.bands.map((band) => ({
+      level: number(band.level),
+      lower: numbers(band.lower),
+      upper: numbers(band.upper),
+    })),
+    quantiles: summary.quantiles.map(numbers),
+  };
+}
+
+/** The bands of an ensemble with their numbers, see `PetabProblem.predictEnsemble`. */
+export function ensembleValue(done, seconds) {
+  return {
+    parameters: done.parameters,
+    members: done.members,
+    failures: done.failures.map(([member, message]) => ({ member, message })),
+    weighted: done.weighted,
+    levels: numbers(done.levels),
+    quantiles: numbers(done.quantiles),
+    curves: done.curves.map((curve) => ({
+      observable: curve.observable,
+      experiment: curve.experiment,
+      simulation: curve.simulation,
+      distribution: curve.distribution,
+      time: numbers(curve.time),
+      prediction: summaryValue(curve.prediction),
+      observation: summaryValue(curve.observation),
+    })),
+    seconds,
+  };
+}
+
+/**
+ * The members of an ensemble from the samples of `PetabProblem.sample`: the samples in the units
+ * of the model (`values`, not `x` of the space of the sampling) of the chains of the posterior
+ * (those of `beta` 1, not the hotter chains of a tempering), without the first `burnIn` samples
+ * of every chain and then every `thin`-th sample, chain after chain.
+ *
+ * @param {{chains: {values: ArrayLike<number>[], beta: number}[], diagnostics: {burnIn: number}}} answer
+ *   the answer of `sample`
+ * @param {object} [options]
+ * @param {number} [options.burnIn] the samples of every chain to drop, the `burnIn` of the
+ *   diagnostics (the Geweke test) without
+ * @param {number} [options.thin] keep every `thin`-th sample after the burn-in (1)
+ * @returns {Float64Array[]} the members
+ */
+export function ensembleFromSample(answer, { burnIn, thin = 1, ...rest } = {}) {
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+  if (!Number.isInteger(thin) || thin < 1) throw new TypeError("a thinning keeps every n-th sample, n >= 1");
+  const skip = burnIn ?? answer.diagnostics.burnIn;
+  if (!Number.isInteger(skip) || skip < 0) throw new TypeError("the burn-in is a number of samples");
+  const members = [];
+  for (const chain of answer.chains) {
+    if (chain.beta !== 1) continue;
+    for (let k = skip; k < chain.values.length; k += thin) members.push(Float64Array.from(chain.values[k]));
+  }
+  return members;
+}
+
+/**
+ * The members of an ensemble from the profile likelihood of `PetabProblem.profile`: the point of
+ * the analysis and every point of the profiles (`paths`) whose objective is at most `threshold`,
+ * each once, the points of the confidence region of the level of the profiles.
+ *
+ * @param {{threshold: number, minimum: number, x: ArrayLike<number>, profiles: {objective: number,
+ *   objectives: ArrayLike<number>, paths: ArrayLike<number>[]}[]}} profiles the answer of `profile`
+ * @param {object} [options]
+ * @param {number} [options.threshold] the largest objective of a member, the `threshold` of the
+ *   profiles without
+ * @returns {Float64Array[]} the members
+ */
+export function ensembleFromProfiles(profiles, { threshold, ...rest } = {}) {
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+  const limit = threshold ?? profiles.threshold;
+  const members = [];
+  const seen = new Set();
+  const add = (point) => {
+    const member = Float64Array.from(point);
+    const key = Array.from(member).join(",");
+    if (seen.has(key)) return;
+    seen.add(key);
+    members.push(member);
+  };
+  const atX = profiles.profiles.length > 0 ? profiles.profiles[0].objective : profiles.minimum;
+  if (atX <= limit) add(profiles.x);
+  for (const profile of profiles.profiles) {
+    for (let k = 0; k < profile.paths.length; k += 1) {
+      const objective = profile.objectives[k];
+      if (Number.isFinite(objective) && objective <= limit) add(profile.paths[k]);
+    }
+  }
+  return members;
+}
+
+/**
+ * The members of an ensemble from the runs of a multistart (`runs` of `PetabProblem.fit`): the
+ * final points `x` of the runs whose `objective` is finite and at most `delta` above the best
+ * one, from the best one up. `delta` is, as pyPESTO's `rel_cutoff`, an objective: half the
+ * chi-squared quantile of a level, 1.92 for a pointwise 95 % region.
+ *
+ * @param {{x: ArrayLike<number>, objective: number}[]} runs the runs
+ * @param {object} [options]
+ * @param {number} [options.delta] how far above the best objective a member may be (every run
+ *   of a finite objective without)
+ * @returns {Float64Array[]} the members
+ */
+export function ensembleFromRuns(runs, { delta = Infinity, ...rest } = {}) {
+  const unknown = Object.keys(rest);
+  if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
+  const finite = runs.filter((run) => run.x && Number.isFinite(run.objective));
+  if (finite.length === 0) return [];
+  const best = Math.min(...finite.map((run) => run.objective));
+  return finite
+    .filter((run) => run.objective - best <= delta)
+    .sort((a, b) => a.objective - b.objective)
+    .map((run) => Float64Array.from(run.x));
 }
 
 /** The kinds of the tables of a problem of PEtab v2, as `problem.tables` names them. */

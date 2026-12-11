@@ -269,6 +269,7 @@ Every function releases the GIL and uses `threads` threads (default: every CPU);
 | `fit_problem()` | a `FitProblem` for a python optimizer; `fit_problem(hierarchical=True)` the one of the outer parameters of a hierarchical fit |
 | `profile(x)`, `fisher(x)`, `sensitivity()`, `predict(x)` | the [analyses at a point](petab.md#analyses-at-a-point) |
 | `sample(x, method=, samples=, seed=, proposal=, tempering=, ensemble=)` | the [samples of the posterior](mcmc.md) by Markov chain Monte Carlo, as arrays of numpy of the shape `(chains, samples + 1, parameters)` |
+| `predict_ensemble(members, levels=, quantiles=, weights=, noise=, points=, batch=)` | the [prediction bands of an ensemble](petab.md#prediction-bands-of-an-ensemble), every series an array of numpy; the members of `petab.ensemble_from_sample`, `ensemble_from_profiles` and `ensemble_from_runs` |
 
 `sbmlsim_core.results` writes and reads a [store of results](petab.md#storing-the-results) (`results/1`): `results.Results(problem)` with `add(kind, value, name=None)`, `get(kind, name=None)`, `dumps()` and `save(path)`, and `results.load(path, problem=, check=True)` and `results.loads(text, ...)`. The entries of `fit`, `profile`, `sample` and `ensemble` (of `predict_ensemble`) read back as the dicts and numpy arrays of these methods, every double to the bit; a store of another problem raises `ValueError`, one of another engine warns with a `ResultsWarning`.
 
