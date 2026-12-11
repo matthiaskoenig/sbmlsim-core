@@ -16,16 +16,17 @@ default = ["native"]
 # run to their end; without it the crate builds for `wasm32-unknown-unknown`: the objective of
 # a definition computed from the tables a host hands in and the optimizers driven ask/tell
 # ([`Asking`]), which is the fit of a page
-# `basin/parallel`: the population of a generation of a differential evolution spreads over
-# rayon, which the fit runs on the pool of the batch (`Workers::install`); the same seed gives
-# the same trajectory without it
+# `basin/parallel`: the members of a generation of the particle swarm and the probes of a step
+# of DIRECT spread over rayon, which the fit runs on the pool of the batch (`Workers::install`),
+# as the batch opts in per solver (`with_parallel_evaluation`); the same seed gives the same
+# trajectory without it
 native = ["dep:sbmlsim-batch", "dep:sbmlsim-host", "dep:rayon", "basin/parallel"]
 
 [dependencies]
-# the optimizers: trust region reflective and bounded Levenberg-Marquardt for the least
-# squares of a fit, differential evolution for its global search; pure Rust on `Vec<f64>`,
-# no BLAS, see `docs/superpowers/specs` of the design
-basin = { version = "3.3", features = ["serde"] }
+# the optimizers besides the trust region and the differential evolution of the crate: the
+# bounded Levenberg-Marquardt and the ones of `src/solvers.rs`; pure Rust on `Vec<f64>`, no
+# BLAS. `serde` (not `checkpoint-postcard`): the crate encodes the checkpoints itself
+basin = { version = "4.1", features = ["serde"] }
 # the exact checkpoints of the optimizers of basin in a fit driven ask/tell, encoded as basin
 # encodes its own, since its solvers do not clone
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }

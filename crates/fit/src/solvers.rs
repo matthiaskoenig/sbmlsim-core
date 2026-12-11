@@ -655,13 +655,16 @@ pub(crate) fn gradient_of(jacobian: Vec<f64>, residuals: &[f64], n: usize) -> Ve
 /// hands it to the macro `$go` with where it starts: `$go!(solver, from start)` for one which
 /// starts at the start of the run, `$go!(solver, state state)` for one which starts from a
 /// state of its own (the particle swarm, DIRECT). The batch ([`run`]) and a host
-/// ([`crate::Asking`]) run the same optimizer.
+/// ([`crate::Asking`]) run the same optimizer; `$population` is the macro which gives the
+/// optimizer of a population (the particle swarm, DIRECT) its evaluation of the members of a
+/// generation, next to each other on the pool of the batch or one after the other for a host,
+/// which asks for them in their order. Either gives the same trajectory.
 macro_rules! basin_solver {
-    ($settings:expr, $run:expr, $sigma:expr, $from:expr, $go:ident) => {{
+    ($settings:expr, $run:expr, $sigma:expr, $from:expr, $go:ident, $population:ident) => {{
         let settings: &$crate::Settings = $settings;
         match settings.algorithm {
                 $crate::Algorithm::Lbfgsb(options) => {
-                    let mut solver = ::basin::Lbfgs::new()
+                    let mut solver = ::basin::Lbfgsb::new()
                         .with_absolute_projected_gradient_tolerance(settings.gradient_tolerance)
                         .with_relative_cost_reduction_tolerance(settings.cost_tolerance);
                     if let Some(memory) = options.memory {
@@ -769,7 +772,7 @@ macro_rules! basin_solver {
                     if let Some(social) = options.social {
                         solver = solver.with_social(social);
                     }
-                    $go!(solver, state ::basin::PopulationProgress::<Vec<f64>>::empty())
+                    $go!($population!(solver), state ::basin::PopulationProgress::<Vec<f64>>::empty())
                 }
                 $crate::Algorithm::Direct(options) => {
                     let mut solver = ::basin::Direct::new();
@@ -783,7 +786,7 @@ macro_rules! basin_solver {
                         solver = solver.with_relative_volume_tolerance(tolerance);
                     }
                     // DIRECT starts at the center of the box, whatever the start of the run
-                    $go!(solver, state ::basin::PointState::new($from.to_vec()))
+                    $go!($population!(solver), state ::basin::PointState::new($from.to_vec()))
                 }
                 $crate::Algorithm::Gbnm(options) => {
                     let mut solver = ::basin::Gbnm::new($crate::solvers::seed_of(options.seed, $run));
@@ -812,14 +815,14 @@ pub(crate) use native::run;
 mod native {
     use basin::{
         ApplicationStop, BoxBounds, ConstraintDescription, ConstraintSet, Constraints,
-        CostFunction, Executor, Gradient, State,
+        CostFunction, EvaluationKind, Executor, Gradient, State,
     };
     use std::sync::{Arc, Mutex, PoisonError};
 
     use super::{finite, gradient_of, sigma_of};
 
     use crate::Settings;
-    use crate::optimize::{Minimum, Stop, budget_of, fault, record};
+    use crate::optimize::{Minimum, Stop, best_cost, best_param, budget_of, fault, record};
     use crate::problem::{FitError, Problem};
 
     /// A [`Problem`] as a minimization of basin within its bounds: the cost of a point and its
@@ -880,7 +883,7 @@ mod native {
                 record(
                     &mut trace.lock().unwrap_or_else(PoisonError::into_inner),
                     state.iter(),
-                    state.best_cost(),
+                    best_cost(state),
                 );
                 stop.stopped()
                     .then(|| ApplicationStop::new("the fit was stopped"))
@@ -889,12 +892,12 @@ mod native {
                 executor = executor.max_time(budget);
             }
             if let Some(evaluations) = settings.max_evaluations {
-                executor = executor.max_cost_evals(evaluations);
+                executor = executor.max_evaluations(EvaluationKind::Cost, evaluations);
             }
             let result = executor.run().map_err(fault)?;
             let counts = result.counts;
             (
-                result.best_param().clone(),
+                best_param(&result.state).clone(),
                 result.iter(),
                 counts.cost_evals + counts.residual_evals,
                 counts.gradient_evals + counts.jacobian_evals,
@@ -933,7 +936,16 @@ mod native {
                     solve!(cost, $solver, state $state, settings, stop, &trace)
                 };
             }
-            Ok::<_, FitError>(super::basin_solver!(settings, run, sigma, from, go))
+            // the members of a generation are evaluated next to each other on the pool of the
+            // batch, which basin opts into per solver
+            macro_rules! parallel {
+                ($solver:expr) => {
+                    $solver.with_parallel_evaluation()
+                };
+            }
+            Ok::<_, FitError>(super::basin_solver!(
+                settings, run, sigma, from, go, parallel
+            ))
         })?;
         let residuals = finite(problem.residuals(&x)?);
         let cost = 0.5 * crate::loss::dot(&residuals, &residuals);

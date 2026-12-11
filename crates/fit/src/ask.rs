@@ -55,18 +55,20 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use basin::{
-    ApplicationStop, BoxBounds, ConstraintDescription, ConstraintSet, ConstraintSolveError,
-    Constraints, CostFunction, CountsMirror, DenseMatrix, EvalCounts, ExactCheckpoint,
-    ExecutionLimit, Executor, Gradient, InitialState, Jacobian, PointState, Problem as Wrapped,
-    Residual, Solver, State, StepOutcome, Stepper, Termination, TerminationReport,
-    TerminationStage,
+    ApplicationStop, BoxBounds, Checkpoint, ConstraintDescription, ConstraintSet,
+    ConstraintSolveError, Constraints, CostFunction, CountsMirror, DenseMatrix, EvalCounts,
+    EvaluationKind, ExecutionLimit, Executor, Gradient, InitialState, Jacobian, PointState,
+    Problem as Wrapped, Residual, Solver, SolverInit, State, StepOutcome, Stepper, Termination,
+    TerminationReport, TerminationStage,
 };
 use sbmlsim_abi::{EngineError, HostObservables, HostObserved, SimulationResult};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::objective::Objective;
-use crate::optimize::{Driver, Halt, Minimum, levenberg_marquardt, record};
+use crate::optimize::{
+    Driver, Halt, Minimum, best_cost, best_param, current_cost, levenberg_marquardt, record,
+};
 use crate::problem::{FitError, Opening, Problem, Simulation};
 use crate::{Algorithm, Fit, Settings};
 
@@ -399,6 +401,9 @@ impl Run for Driven {
 /// resume from, and an attempt repeats the arithmetic of every step before it, though none of
 /// the simulations, as every evaluation of the run is kept. It takes few steps, each of a
 /// jacobian of the differences, so its arithmetic stays small next to its simulations.
+///
+/// basin 4.1 gives `BoundedLevenbergMarquardt` neither `Clone` nor serde; once it does
+/// (jolars/basin#164) it can resume from a checkpoint as [`Stepped`] does.
 struct Marquardt {
     settings: Settings,
     start: Vec<f64>,
@@ -490,10 +495,10 @@ where
 {
     let mut wrapped = Wrapped::new(Told::new(problem, evaluations));
     // the start of the attempt, initialized as `Executor::into_stepper` initializes it
-    state.reset_best();
+    state.reset_selection();
     solver.reset_convergence();
-    let mut state = match solver.init(&mut wrapped, state) {
-        Ok(state) => state,
+    let outcome = match solver.init(&mut wrapped, &mut state) {
+        Ok(outcome) => outcome,
         Err(error) => {
             missed(error)?;
             return Ok(Progress::Missing);
@@ -503,9 +508,22 @@ where
         return Ok(Progress::Missing);
     }
     state.mirror(wrapped.counts());
-    state.update_best();
+    state.publish_selection();
+    // a stop of the initialization ends the run before the checks of the first boundary
+    if let SolverInit::Stopped {
+        termination,
+        resumable,
+    } = outcome
+    {
+        return Ok(Marquardt::ended(
+            &state,
+            termination,
+            TerminationStage::Initialization { resumable },
+            trace,
+        ));
+    }
     loop {
-        record(trace, state.iter(), state.cost());
+        record(trace, state.iter(), current_cost(&state));
         // the boundary of a step, as `step_once` of the executor of basin checks it: the
         // iteration limit, then the convergence of the solver
         if state.iter() >= max_iterations {
@@ -528,9 +546,11 @@ where
                 trace,
             ));
         }
+        // a step updates the state in place, which a step that misses an evaluation leaves
+        // half done: a fit which is stopped ends at the state before it
         let before = stop.then(|| state.clone());
         lock(evaluations).steps += 1;
-        let step = match solver.next_iter(&mut wrapped, state) {
+        let step = match solver.next_iter(&mut wrapped, &mut state) {
             Ok(step) => step,
             Err(error) => {
                 missed(error)?;
@@ -540,22 +560,21 @@ where
         if !lock(evaluations).missed.is_empty() {
             return Ok(Marquardt::missing(before, evaluations, trace));
         }
-        let (mut next, completed, termination) = (step.state, step.completed, step.termination);
-        next.mirror(wrapped.counts());
+        let (completed, termination) = (step.completed, step.termination);
+        state.mirror(wrapped.counts());
         if completed {
-            next.increment_iter();
+            state.increment_iter();
         }
-        next.update_best();
+        state.publish_selection();
         if let Some(termination) = termination {
-            record(trace, next.iter(), next.cost());
+            record(trace, state.iter(), current_cost(&state));
             return Ok(Marquardt::ended(
-                &next,
+                &state,
                 termination,
                 TerminationStage::Step { completed },
                 trace,
             ));
         }
-        state = next;
     }
 }
 
@@ -647,7 +666,7 @@ where
     S: State<Param = Vec<f64>, Float = f64>,
 {
     Progress::Ended(Ended {
-        x: state.best_param().clone(),
+        x: best_param(state).clone(),
         residuals: None,
         iterations: state.iter(),
         evaluations: counts.cost_evals + counts.residual_evals,
@@ -709,7 +728,13 @@ impl Run for Stepped {
                 course.advance(minimized, $solver, $state, limits, evaluations, stop)
             };
         }
-        crate::solvers::basin_solver!(settings, self.run, sigma, &self.start, go)
+        // a host is asked for the members of a generation in their order
+        macro_rules! serial {
+            ($solver:expr) => {
+                $solver
+            };
+        }
+        crate::solvers::basin_solver!(settings, self.run, sigma, &self.start, go, serial)
     }
 
     fn trace(&self) -> &[f64] {
@@ -759,7 +784,7 @@ impl Course {
         }
         .max_iter(limits.iterations);
         if let Some(limit) = limits.evaluations {
-            executor = executor.max_cost_evals(limit);
+            executor = executor.max_evaluations(EvaluationKind::Cost, limit);
         }
         let missed_any = || !lock(evaluations).missed.is_empty();
         let mut stepper = match executor.into_stepper() {
@@ -777,7 +802,7 @@ impl Course {
             record(
                 &mut self.trace,
                 stepper.state().iter(),
-                stepper.state().best_cost(),
+                best_cost(stepper.state()),
             );
             self.keep(&stepper, evaluations)?;
         }
@@ -789,12 +814,12 @@ impl Course {
                 }
                 Ok(StepOutcome::Continue) => {
                     let state = stepper.state();
-                    record(&mut self.trace, state.iter(), state.best_cost());
+                    record(&mut self.trace, state.iter(), best_cost(state));
                     self.keep(&stepper, evaluations)?;
                 }
                 Ok(StepOutcome::Stopped(report)) => {
                     let state = stepper.state();
-                    record(&mut self.trace, state.iter(), state.best_cost());
+                    record(&mut self.trace, state.iter(), best_cost(state));
                     return Ok(ended_at(state, *stepper.counts(), &report, &self.trace));
                 }
                 Err(_) if missed_any() => {
@@ -826,7 +851,7 @@ impl Course {
                 FitError::Optimizer(format!("could not keep the checkpoint of a step: {error}"))
             })?;
         self.checkpoint = Some(checkpoint);
-        let kept = [key(state.param()), key(state.best_param())];
+        let kept = [key(state.param()), key(best_param(state))];
         let mut told = lock(evaluations);
         told.residuals.retain(|at, _| kept.contains(at));
         told.jacobians.retain(|at, _| kept.contains(at));
@@ -852,7 +877,7 @@ impl Course {
 }
 
 /// The optimizer of a checkpoint which [`Course::keep`] encoded.
-fn restore<So, S>(checkpoint: &[u8]) -> Result<ExactCheckpoint<So, S>, FitError>
+fn restore<So, S>(checkpoint: &[u8]) -> Result<Checkpoint<So, S>, FitError>
 where
     So: DeserializeOwned,
     S: DeserializeOwned,
@@ -863,7 +888,7 @@ where
                 "could not resume from the checkpoint of a step: {error}"
             ))
         })?;
-    Ok(ExactCheckpoint::from_parts(solver, state, counts))
+    Ok(Checkpoint::from_parts(solver, state, counts))
 }
 
 /// The phase of a fit.

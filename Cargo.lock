@@ -170,9 +170,9 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "basin"
-version = "3.3.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbe07643e764180234b5050c89f16d386517ecfcbf93579ebce33f84f543328d"
+checksum = "ea574f22238bd1ff7e5fd678a47e920b6a94f5cc99d5b8a006fa2707d3cff7b8"
 dependencies = [
  "faer 0.22.6",
  "faer 0.23.2",
@@ -185,7 +185,6 @@ dependencies = [
  "ndarray 0.16.1",
  "ndarray 0.17.2",
  "num-traits",
- "postcard",
  "rand",
  "rand_chacha",
  "rand_distr",
