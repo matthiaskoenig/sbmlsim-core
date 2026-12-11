@@ -3,6 +3,8 @@
 // draw the same plots. `reportInputs` gives the input of every plot (see docs/fitplots.md), or a
 // note where it has nothing to show; `reportFigures` builds them.
 
+import { measurementGroups, noiseDistributions } from "./noise.js";
+
 /** The groups of the report, in the order of the results view. */
 export const REPORT_GROUPS = [
   { key: "optimization", title: "Optimization" },
@@ -10,13 +12,15 @@ export const REPORT_GROUPS = [
   { key: "parameters", title: "Parameters and observables" },
 ];
 
-/** The plots of the report: their slot, the builder of `createFitPlots` and their group. */
+/** The plots of the report: their slot, the builder of `createFitPlots` and their group; an
+ * `optional` one is left out where it has nothing to add. */
 export const REPORT_PLOTS = [
   { key: "waterfall", builder: "waterfall", group: "optimization", title: "Waterfall" },
   { key: "traces", builder: "traces", group: "optimization", title: "Optimizer traces" },
   { key: "goodness", builder: "goodnessOfFit", group: "quality", title: "Goodness of fit" },
   { key: "bland-altman", builder: "blandAltman", group: "quality", title: "Bland-Altman" },
   { key: "residuals", builder: "residualBoxplot", group: "quality", title: "Residuals" },
+  { key: "noise-residuals", builder: "residualBoxplot", group: "quality", title: "Residuals by error group", optional: true },
   { key: "cost", builder: "costBar", group: "quality", title: "Cost per observable" },
   { key: "parameters", builder: "parameters", group: "parameters", title: "Parameters" },
   { key: "observables", builder: "observables", group: "parameters", title: "Observables" },
@@ -25,9 +29,40 @@ export const REPORT_PLOTS = [
 /** The plots of the evaluation of the best point. */
 const EVALUATED = ["goodness", "bland-altman", "residuals", "cost", "observables"];
 
+/** The label of the axis of the groups of the residuals by error group, which the builder names
+ * after the observables its rows give. */
+const GROUP_AXIS = "Error group";
+
+/**
+ * The input of the residuals by error group (`core/noise.js`): the measurements whose noise
+ * estimates a parameter, each with its error group as its observable and the noise of its
+ * observable as its own, so the box plot of the residuals has a box per group. `null` where every
+ * group is the noise of one observable, whose box the residuals per observable have already.
+ */
+function groupedResiduals({ tables, simulated, sigma, noise }) {
+  const measurements = tables.measurements.rows;
+  const groups = measurementGroups(tables, noise);
+  const observables = new Map();
+  groups.forEach((group, k) => {
+    if (group === null) return;
+    if (!observables.has(group)) observables.set(group, new Set());
+    observables.get(group).add(measurements[k].observableId);
+  });
+  if (![...observables.values()].some((of) => of.size > 1)) return null;
+  const distributions = noiseDistributions(measurements, tables.observables?.rows ?? []);
+  const kept = groups.flatMap((group, k) => (group === null ? [] : [k]));
+  return {
+    measurements: kept.map((k) => ({ ...measurements[k], observableId: groups[k], noiseDistribution: distributions[k] })),
+    simulated: kept.map((k) => simulated[k]),
+    sigma: kept.map((k) => sigma[k]),
+    observables: [],
+    title: "Residuals by error group",
+  };
+}
+
 /**
  * The input of every plot of the report, by its key: `{ input }`, or `{ note }` with why the plot
- * has nothing to show.
+ * has nothing to show; an optional plot with nothing to add has no key.
  *
  * @param {object} options
  * @param {object} options.summary the summary of the problem (`summaryOf`): its estimated
@@ -39,9 +74,11 @@ const EVALUATED = ["goodness", "bland-altman", "residuals", "cost", "observables
  * @param {object[]|null} [options.curves] the dense prediction of the best point for the
  *   observables, `{ observable, experiment, time, values }` per curve; without, the observables
  *   show the prediction at the times of the measurements
+ * @param {Map<string, object>|null} [options.noise] the noise parameters of the problem
+ *   (`noiseParameters`), whose error groups get their residuals
  * @returns {Record<string, {input?: object, note?: string}>}
  */
-export function reportInputs({ summary, result, evaluation, curves = null }) {
+export function reportInputs({ summary, result, evaluation, curves = null, noise = null }) {
   const { runs } = result;
   const inputs = { waterfall: { input: { runs } }, traces: { input: { runs } } };
   const anyFinite = runs.some(({ objective }) => Number.isFinite(objective));
@@ -75,6 +112,8 @@ export function reportInputs({ summary, result, evaluation, curves = null }) {
   for (const key of EVALUATED) inputs[key] = { input };
   // the seam of the dense prediction: the curves replace the prediction at the measured times
   if (curves) inputs.observables = { input: { ...input, curves } };
+  const grouped = noise?.size > 0 ? groupedResiduals({ tables: summary.tables, simulated, sigma, noise }) : null;
+  if (grouped) inputs["noise-residuals"] = { input: grouped };
   return inputs;
 }
 
@@ -89,14 +128,17 @@ export function reportInputs({ summary, result, evaluation, curves = null }) {
  * @returns {{key: string, title: string, group: string, spec: object|null, note: string|null,
  *   error: string|null}[]}
  */
-export function reportFigures({ summary, result, evaluation, curves = null, fitPlots }) {
-  const inputs = reportInputs({ summary, result, evaluation, curves });
-  return REPORT_PLOTS.map(({ key, builder, group, title }) => {
+export function reportFigures({ summary, result, evaluation, curves = null, noise = null, fitPlots }) {
+  const inputs = reportInputs({ summary, result, evaluation, curves, noise });
+  return REPORT_PLOTS.filter(({ key }) => inputs[key]).map(({ key, builder, group, title }) => {
     const figure = { key, title, group, spec: null, note: null, error: null };
     const { input, note } = inputs[key];
     if (note) return { ...figure, note };
     try {
-      return { ...figure, spec: fitPlots[builder](input) };
+      const spec = fitPlots[builder](input);
+      // the builder names the groups of its rows observables: here they are error groups
+      if (key === "noise-residuals") spec.plots[0].x.label = GROUP_AXIS;
+      return { ...figure, spec };
     } catch (error) {
       return { ...figure, error: error.message };
     }

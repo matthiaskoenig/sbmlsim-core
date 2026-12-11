@@ -20,6 +20,7 @@ import {
 import { exampleFiles, EXAMPLES } from "./core/examples.js";
 import { problemFiles, readUpload } from "./core/files.js";
 import { buildIndex } from "./core/links.js";
+import { noiseParameters } from "./core/noise.js";
 import { modelEntities } from "./core/sbml.js";
 import { defaultSettings, fitRequest, openRequest, workersOf } from "./core/settings.js";
 
@@ -115,6 +116,8 @@ export function createStore({ engine, cores = 4 }) {
         summary: markRaw(summary),
         entities: markRaw(entities),
         index: markRaw(buildIndex(summary.tables, entities)),
+        // the parameters of the noise, which the views mark where they list parameters
+        noise: markRaw(noiseParameters(summary.tables, entities)),
         workers: answer.workers,
         fallback: answer.fallback,
         // the options the engine has the problem open with, `null` once it lost it, and the

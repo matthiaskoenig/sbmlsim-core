@@ -12,6 +12,8 @@ const props = defineProps({
   highlight: { type: Array, default: () => [] },
   filter: { type: String, default: "" },
   compact: { type: Boolean, default: false },
+  /** The badge of a cell after its text, `{ label, title }` or `null`, by its column and value. */
+  mark: { type: Function, default: null },
 });
 const emit = defineEmits(["follow"]);
 
@@ -66,6 +68,12 @@ function ariaSort(column) {
   return sort.value.descending ? "descending" : "ascending";
 }
 
+/** The badges of a cell: the one of `mark`, or none. */
+function marks(column, value) {
+  const badge = props.mark?.(column, value);
+  return badge ? [badge] : [];
+}
+
 function segments(column, value) {
   return cellSegments(props.index, props.table, column, value);
 }
@@ -114,6 +122,7 @@ watch(() => props.highlight, reveal, { immediate: true, flush: "post" });
                 @click.prevent="emit('follow', piece.target)">{{ piece.text }}</a>
               <template v-else>{{ piece.text }}</template>
             </template>
+            <span v-for="badge in marks(column, data.rows[k][column])" :key="badge.label" class="badge cell-mark" :title="badge.title">{{ badge.label }}</span>
           </td>
         </tr>
       </tbody>
@@ -133,6 +142,16 @@ watch(() => props.highlight, reveal, { immediate: true, flush: "post" });
   border: 1px solid var(--border);
   border-radius: var(--radius-small);
   background: var(--raised);
+}
+
+.cell-mark {
+  margin-left: 0.4rem;
+  font-family: var(--font);
+  padding: 0 0.4rem;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .data-table.compact {

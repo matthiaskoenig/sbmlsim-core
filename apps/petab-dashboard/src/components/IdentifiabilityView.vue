@@ -18,6 +18,7 @@ import { useClock } from "../clock.js";
 import { loadFitPlots } from "../fitplots.js";
 import { providePlots } from "../plots.js";
 import Icon from "./Icon.vue";
+import ParameterId from "./ParameterId.vue";
 import PlotDialog from "./PlotDialog.vue";
 import PlotGrid from "./PlotGrid.vue";
 import SettingField from "./SettingField.vue";
@@ -256,7 +257,7 @@ const levelLabel = (level) => LEVELS.find(({ value }) => value === level)?.label
                 </thead>
                 <tbody>
                   <tr v-for="row in fisherTable.rows" :key="row.id">
-                    <td class="mono id">{{ row.id }}</td>
+                    <td class="id"><ParameterId :id="row.id" /></td>
                     <td class="num mono">{{ fisherTable.values(row.value) }}</td>
                     <td class="num mono" :title="`on the ${row.scale} scale of the fit`">
                       {{ fisherTable.errors(row.error) }}<small v-if="row.scale !== 'lin'" class="scale">{{ row.scale }}</small>
@@ -295,7 +296,7 @@ const levelLabel = (level) => LEVELS.find(({ value }) => value === level)?.label
                 <label v-for="parameter in summary.parameters" :key="parameter.id" class="check" :title="parameter.id">
                   <input v-model="settings.profileParameters" type="checkbox" :value="parameter.id" name="profileParameters"
                     @change="clearError('profileParameters')" />
-                  <span class="mono">{{ parameter.id }}</span>
+                  <ParameterId :id="parameter.id" :detail="false" />
                 </label>
               </div>
               <span v-if="state.analysisErrors.profileParameters" id="profileParameters-error" class="field-error">Choose {{ state.analysisErrors.profileParameters }}.</span>
@@ -383,7 +384,7 @@ const levelLabel = (level) => LEVELS.find(({ value }) => value === level)?.label
                   </thead>
                   <tbody>
                     <tr v-for="row in intervals.rows" :key="row.id">
-                      <td class="mono id">{{ row.id }}</td>
+                      <td class="id"><ParameterId :id="row.id" /></td>
                       <td class="num mono">{{ intervals.values(row.value) }}</td>
                       <td class="num mono" :title="row.lower === null ? 'the profile does not reach the threshold below' : undefined">
                         {{ row.lower === null ? "open" : intervals.lower(row.lower) }}

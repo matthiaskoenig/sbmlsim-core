@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createFitPlots, loadPlot } from "../../../js/plot.mjs";
+import { noiseParameters } from "../src/core/noise.js";
 import { REPORT_GROUPS, REPORT_PLOTS, reportFigures, reportInputs } from "../src/core/report.js";
 import { exampleTables, runtimeDir } from "./helpers.js";
 
@@ -48,6 +49,32 @@ const evaluation = {
   failures: [],
 };
 
+/** The midazolam problem with an error model: its summary, an evaluation and its noise parameters. */
+const errorModel = (() => {
+  const problem = exampleTables("midazolam_error_model");
+  const measured = problem.measurements.rows;
+  return {
+    summary: {
+      parameters: problem.parameters.rows.map(({ parameterId, nominalValue, lowerBound, upperBound }) => ({
+        id: parameterId,
+        nominal: Number(nominalValue),
+        lower: Number(lowerBound),
+        upper: Number(upperBound),
+      })),
+      tables: problem,
+    },
+    evaluation: {
+      llh: 900,
+      chi2: 100,
+      simulated: measured.map(({ measurement }, k) => Number(measurement) * Math.exp(0.1 * Math.sin(k + 1))),
+      sigma: measured.map(() => 0.1),
+      logLikelihoods: measured.map(() => 9),
+      failures: [],
+    },
+    noise: noiseParameters(problem),
+  };
+})();
+
 function resultOf(runs, extra = {}) {
   const finite = runs.filter(({ objective }) => Number.isFinite(objective));
   const best = finite.length > 0 ? finite.reduce((a, b) => (b.objective < a.objective ? b : a)) : runs[0];
@@ -65,6 +92,7 @@ describe("the groups of the report", () => {
       ["goodness", "quality"],
       ["bland-altman", "quality"],
       ["residuals", "quality"],
+      ["noise-residuals", "quality"],
       ["cost", "quality"],
       ["parameters", "parameters"],
       ["observables", "parameters"],
@@ -114,6 +142,42 @@ describe("reportInputs", () => {
     });
   });
 
+  it("adds the residuals by error group where a group has the noise of several observables", () => {
+    const { summary: grouped, evaluation: at, noise } = errorModel;
+    const inputs = reportInputs({ summary: grouped, result: resultOf(result.runs, { evaluation: at }), evaluation: at, noise });
+    const { input } = inputs["noise-residuals"];
+    const measured = grouped.tables.measurements.rows;
+    expect(input.title).toBe("Residuals by error group");
+    expect(input.measurements).toHaveLength(measured.length);
+    expect(new Set(input.measurements.map(({ observableId }) => observableId))).toEqual(new Set(["sigma_s__Cveplasma_mid", "sigma_s__Cveplasma_mid1oh"]));
+    // the noise of the observable goes with the measurement, whose observable is its group now
+    expect(input.measurements.every(({ noiseDistribution }) => noiseDistribution === "log-normal")).toBe(true);
+    expect(input.measurements[0]).toMatchObject({ experimentId: measured[0].experimentId, time: measured[0].time, measurement: measured[0].measurement });
+    expect(input.simulated).toEqual(at.simulated);
+    expect(input.sigma).toEqual(at.sigma);
+  });
+
+  it("leaves out the residuals by error group of measurements whose noise estimates nothing", () => {
+    const { summary: grouped, evaluation: at, noise } = errorModel;
+    const tables = { ...grouped.tables, observables: { ...grouped.tables.observables, rows: grouped.tables.observables.rows.map((row, k) => (k === 0 ? { ...row, noiseFormula: "sd" } : row)) } };
+    const fixed = grouped.tables.observables.rows[0].observableId;
+    const kept = grouped.tables.measurements.rows.map(({ observableId }) => observableId !== fixed);
+    const { input } = reportInputs({ summary: { ...grouped, tables }, result, evaluation: at, noise: noiseParameters(tables) })["noise-residuals"];
+    expect(input.measurements).toHaveLength(kept.filter(Boolean).length);
+    expect(input.simulated).toEqual(at.simulated.filter((_, k) => kept[k]));
+    expect(input.sigma).toEqual(at.sigma.filter((_, k) => kept[k]));
+  });
+
+  it("has no residuals by error group where every group is of one observable, or there is no noise or no evaluation", () => {
+    const noise = noiseParameters(tables);
+    expect([...noise.keys()]).toEqual(["sd_task0_model0_perelson1_V"]);
+    expect(reportInputs({ summary, result, evaluation, noise })).not.toHaveProperty("noise-residuals");
+    expect(reportInputs({ summary, result, evaluation })).not.toHaveProperty("noise-residuals");
+    const { summary: grouped, noise: groupedNoise } = errorModel;
+    const failed = resultOf(result.runs, { evaluation: null, evaluationError: "broke" });
+    expect(reportInputs({ summary: grouped, result: failed, evaluation: null, noise: groupedNoise })).not.toHaveProperty("noise-residuals");
+  });
+
   it("notes every plot of a best fit when every start failed, and keeps the starts", () => {
     const failed = resultOf([run(0, Infinity, { status: "Failed" }), run(1, Number.NaN, { status: "Failed" })]);
     const inputs = reportInputs({ summary, result: failed, evaluation: failed.evaluation });
@@ -136,9 +200,10 @@ describe.skipIf(runtime === null)("reportFigures through plot.wasm", () => {
     fitPlots = createFitPlots({ plot });
   });
 
-  /** Every figure is a spec which renders, or a note, never both. */
-  function rendered(figures) {
-    expect(figures.map(({ key }) => key)).toEqual(REPORT_PLOTS.map(({ key }) => key));
+  /** Every figure is a spec which renders, or a note, never both; the optional plots are there
+   * with `optional`. */
+  function rendered(figures, { optional = false } = {}) {
+    expect(figures.map(({ key }) => key)).toEqual(REPORT_PLOTS.filter((slot) => optional || !slot.optional).map(({ key }) => key));
     for (const figure of figures) {
       if (figure.spec) {
         expect(figure.note).toBeNull();
@@ -169,6 +234,23 @@ describe.skipIf(runtime === null)("reportFigures through plot.wasm", () => {
     expect(points.y.length).toBe(expected.length);
     points.y.forEach((value, k) => expect(value).toBeCloseTo(expected[k], 10));
     expect(figures.cost.spec.plots[0].x.label).toBe("Cost Σ ((ln y - ln f(x)) / σ)²");
+  });
+
+  it("draws the standardized residuals by error group, of the logarithms of a log-normal noise", () => {
+    const { summary: grouped, evaluation: at, noise } = errorModel;
+    const figures = rendered(reportFigures({ summary: grouped, result: resultOf(result.runs, { evaluation: at }), evaluation: at, noise, fitPlots }), {
+      optional: true,
+    });
+    const figure = figures["noise-residuals"];
+    expect(figure).toMatchObject({ title: "Residuals by error group", group: "quality" });
+    const [panel] = figure.spec.plots;
+    expect(panel.x.label).toBe("Error group");
+    expect(panel.x.categories).toEqual(["sigma_s__Cveplasma_mid", "sigma_s__Cveplasma_mid1oh"]);
+    expect(panel.y.label).toBe("Weighted residual (ln y - ln f(x)) / σ");
+    const points = panel.elements.filter(({ id }) => id.startsWith("points_")).flatMap(({ y }) => y);
+    expect(points).toHaveLength(at.simulated.length);
+    // ln(y / f) = -0.1 sin(k + 1), over the sigma 0.1
+    expect(Math.max(...points.map(Math.abs))).toBeLessThanOrEqual(1 + 1e-9);
   });
 
   it("shows every decade of the traces, which a fit from a far start spans more than six of", () => {
