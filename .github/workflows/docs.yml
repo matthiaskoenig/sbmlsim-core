@@ -21,9 +21,14 @@ jobs:
   docs:
     name: docs
     runs-on: ubuntu-latest
-    # the PEtab dashboard is built from the runtime of this commit: a release build of the
-    # command line, from the cache of the job of ci.yml which builds it
+    # the PEtab dashboard is built from the runtime of this commit: engine.wasm, mathlib.wasm,
+    # compiler.wasm and plot.wasm of a debug build of the command line, whose build script builds
+    # them with their own profiles, the bytes of a release build
     timeout-minutes: 40
+    env:
+      # the debug build of ci.yml: optimized, with line tables only
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,8 +44,7 @@ jobs:
       - uses: ./.github/actions/wasi-sdk
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release-cli
-          save-if: false
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
@@ -49,8 +53,9 @@ jobs:
         env:
           PETAB_DASHBOARD_OUT: ${{ github.workspace }}/docs/petab_app
         run: |
+          cargo build -p sbmlsim-cli --features browser
           npm ci --no-audit --no-fund
-          node scripts/assets.mjs
+          node scripts/assets.mjs --cli "$GITHUB_WORKSPACE/target/debug/sbmlsim-core"
           npm run build
       - name: Build the documentation
         run: uvx --from zensical==0.1.0 zensical build --clean
