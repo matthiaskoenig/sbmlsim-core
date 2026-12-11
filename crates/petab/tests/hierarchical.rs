@@ -560,22 +560,45 @@ fn the_hierarchical_fit_of_a_benchmark_problem_reaches_the_optimum_of_the_full_f
     );
 }
 
-/// The hierarchical fits of `Fujita_SciSignal2010` (as in the test above) from the nominal
+/// The hierarchical fit of `Fujita_SciSignal2010` (as in the test above) from the nominal
 /// values and eleven starts up to two decades from them, with the trust region of its default
-/// BFGS model and with the Gauss-Newton one.
+/// BFGS model, reaches the optimum (objective -53.23, or a lower one) from most of them.
+#[test]
+fn the_bfgs_model_of_a_hierarchical_fit_reaches_the_optimum_from_most_starts() {
+    let Some((bfgs, _)) = fujita_hierarchical_starts(Hessian::Bfgs) else {
+        eprintln!("the PEtab benchmark collection is not downloaded: skipped");
+        return;
+    };
+    assert!(bfgs >= 10, "{bfgs} of 12 starts reach the optimum");
+}
+
+/// The starts of the test above with the Gauss-Newton model as well.
 ///
 /// The Gauss-Newton matrix of the profiled residuals is far from the Hessian of their cost on
 /// this problem (a relative error of 0.5 to 2.6 at starts, against 0.03 to 0.34 of the fit of
 /// every parameter), and a trust region of that model runs into local minima from most
 /// starts. The BFGS model of fides, which pyPESTO takes for hierarchical problems, reaches the
-/// optimum (objective -53.23, or a lower one) from most of them with a fraction of the
-/// evaluations, see `docs/petab.md`.
+/// optimum from more of them with a fraction of the evaluations, see `docs/petab.md`. The
+/// Gauss-Newton fits take about a quarter of an hour in a debug build, so this is a
+/// measurement, run with `cargo test --release -- --ignored`.
 #[test]
-fn the_bfgs_model_of_a_hierarchical_fit_reaches_the_optimum_from_most_starts() {
-    let Some(directory) = benchmark("Fujita_SciSignal2010") else {
+#[ignore = "a measurement, see docs/petab.md"]
+fn the_bfgs_model_of_a_hierarchical_fit_beats_the_gauss_newton_one() {
+    let Some((bfgs, bfgs_evaluations)) = fujita_hierarchical_starts(Hessian::Bfgs) else {
         eprintln!("the PEtab benchmark collection is not downloaded: skipped");
         return;
     };
+    let (gauss_newton, gauss_newton_evaluations) =
+        fujita_hierarchical_starts(Hessian::GaussNewton).unwrap();
+    assert!(bfgs > gauss_newton, "{bfgs} <= {gauss_newton}");
+    assert!(bfgs_evaluations < gauss_newton_evaluations);
+}
+
+/// The starts of the hierarchical fit of `Fujita_SciSignal2010` with the trust region of a
+/// model which reach the optimum, of 12, and the evaluations of all of them; `None` without
+/// the PEtab benchmark collection.
+fn fujita_hierarchical_starts(hessian: Hessian) -> Option<(usize, u64)> {
+    let directory = benchmark("Fujita_SciSignal2010")?;
     let mut files: InMemory = HashMap::new();
     for entry in std::fs::read_dir(&directory).unwrap() {
         let path = entry.unwrap().path();
@@ -622,39 +645,32 @@ fn the_bfgs_model_of_a_hierarchical_fit_reaches_the_optimum_from_most_starts() {
         );
     }
     let optimum = -53.23;
-    let reached = |hessian: Hessian| -> (usize, u64) {
-        let settings = Settings {
-            max_iterations: 1000,
-            gradient_tolerance: Some(1e-8),
-            step_tolerance: Some(1e-8),
-            cost_tolerance: Some(1e-8),
-            hessian: Some(hessian),
-            ..Settings::default()
-        };
-        let runs = hierarchical.optimize_starts(&settings, &starts);
-        let objectives: Vec<f64> = runs
-            .iter()
-            .map(|run| {
-                run.as_ref()
-                    .map_or(f64::INFINITY, |(_, fit)| fit.cost - offset)
-            })
-            .collect();
-        let evaluations = runs
-            .iter()
-            .filter_map(|run| run.as_ref().ok())
-            .map(|(_, fit)| fit.evaluations)
-            .sum();
-        eprintln!("{hessian:?}: {objectives:?}, {evaluations} evaluations");
-        (
-            objectives.iter().filter(|o| **o < optimum + 0.1).count(),
-            evaluations,
-        )
+    let settings = Settings {
+        max_iterations: 1000,
+        gradient_tolerance: Some(1e-8),
+        step_tolerance: Some(1e-8),
+        cost_tolerance: Some(1e-8),
+        hessian: Some(hessian),
+        ..Settings::default()
     };
-    let (bfgs, bfgs_evaluations) = reached(Hessian::Bfgs);
-    let (gauss_newton, gauss_newton_evaluations) = reached(Hessian::GaussNewton);
-    assert!(bfgs >= 10, "{bfgs} of 12 starts reach the optimum");
-    assert!(bfgs > gauss_newton, "{bfgs} <= {gauss_newton}");
-    assert!(bfgs_evaluations < gauss_newton_evaluations);
+    let runs = hierarchical.optimize_starts(&settings, &starts);
+    let objectives: Vec<f64> = runs
+        .iter()
+        .map(|run| {
+            run.as_ref()
+                .map_or(f64::INFINITY, |(_, fit)| fit.cost - offset)
+        })
+        .collect();
+    let evaluations = runs
+        .iter()
+        .filter_map(|run| run.as_ref().ok())
+        .map(|(_, fit)| fit.evaluations)
+        .sum();
+    eprintln!("{hessian:?}: {objectives:?}, {evaluations} evaluations");
+    Some((
+        objectives.iter().filter(|o| **o < optimum + 0.1).count(),
+        evaluations,
+    ))
 }
 
 /// A problem of the PEtab benchmark collection converted to v2, where `tests/benchmark.rs`
