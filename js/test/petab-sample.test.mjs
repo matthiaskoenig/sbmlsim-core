@@ -190,6 +190,46 @@ test("a sampling which is aborted answers the iterations it completed", async ()
   }
 });
 
+test("a sampling yields to its host between its batches without a timer", async () => {
+  // a timeout of 0 waits at least 1 ms in Node and 4 ms in a browser once timeouts nest, longer
+  // than the simulations of a batch of a small problem; without `scheduler.yield` a page yields
+  // by `setImmediate` of Node, else by a message to a channel of its own
+  const problem = await openPetab({ compiler: await compiler(), runtime: await loaderRuntime(), files: filesOf(DEMO) });
+  const { setTimeout: timeout, setImmediate: immediate, MessageChannel: Channel } = globalThis;
+  const calls = { timeout: 0, immediate: 0, channel: 0 };
+  globalThis.setTimeout = (...args) => {
+    calls.timeout += 1;
+    return timeout(...args);
+  };
+  globalThis.setImmediate = (...args) => {
+    calls.immediate += 1;
+    return immediate(...args);
+  };
+  globalThis.MessageChannel = class extends Channel {
+    constructor() {
+      super();
+      calls.channel += 1;
+    }
+  };
+  try {
+    assert.equal(globalThis.scheduler?.yield, undefined, "Node has no scheduler.yield");
+    const options = { method: "adaptiveMetropolis", samples: 50, seed: 3, proposal: { cov0: 0.001 } };
+    const expected = await problem.sample([0.5, 0.3], options);
+    assert.ok(calls.immediate > 0);
+    assert.deepEqual(calls, { timeout: 0, immediate: calls.immediate, channel: 0 });
+    globalThis.setImmediate = undefined;
+    const sampled = await problem.sample([0.5, 0.3], options);
+    assert.ok(calls.channel > 0);
+    assert.equal(calls.timeout, 0);
+    assert.deepEqual(sampled.chains, expected.chains);
+  } finally {
+    globalThis.setTimeout = timeout;
+    globalThis.setImmediate = immediate;
+    globalThis.MessageChannel = Channel;
+    problem.close();
+  }
+});
+
 test("a sampling of Boehm et al. 2014 on a pool", async (t) => {
   const runtime = await loaderRuntime();
   const pool = await createPool({ ...runtime.modules, workers: 4, createWorker: nodeWorker });
