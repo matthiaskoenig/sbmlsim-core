@@ -29,7 +29,7 @@ The parameter fit (`sbmlsim-fit`, which the command line and the Python extensio
 
 The global sensitivity analysis (`sbmlsim-sensitivity`, which the Python extension links) carries the direction numbers of the Sobol' sequence of Joe and Kuo, the first 2048 dimensions of `new-joe-kuo-6.21201` (https://web.maths.unsw.edu.au/~fkuo/sobol/, `crates/sensitivity/data/new-joe-kuo-6.2048`), under BSD-3-Clause (Copyright (c) 2008, Frances Y. Kuo and Stephen Joe), whose text is below, and links the crate libm (MIT); it is in no wasm module and in no package of the JavaScript host.
 
-The native Wasmtime hosts (`sbmlsim-host`, the command line and the Python extension) also link Zstandard 1.5.7 for the persistent compilation cache, through `zstd` 0.13.5, `zstd-safe` 7.4.1 and `zstd-sys` 2.1.3. Zstandard and these Rust wrappers are used under BSD-3-Clause; their license texts are below. These cache dependencies are in no Wasm module and in no package of the JavaScript host.
+The native Wasmtime hosts (`sbmlsim-host`, the command line and the Python extension) also link Zstandard 1.6.0 for the persistent compilation cache, through `zstd` 0.13.6, `zstd-safe` 7.4.2 and `zstd-sys` 2.2.0. Zstandard and these Rust wrappers are used under BSD-3-Clause; their license texts are below. These cache dependencies are in no Wasm module and in no package of the JavaScript host.
 
 SuiteSparse_config states its license in the header of `third_party/SuiteSparse/SuiteSparse_config/SuiteSparse_config.c`: "SuiteSparse_config, Copyright (c) 2012-2023, Timothy A. Davis. All Rights Reserved. SPDX-License-Identifier: BSD-3-clause", the license of the text of AMD and COLAMD below.
 
@@ -353,7 +353,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### Zstandard 1.5.7: `zstd/LICENSE` of the crate zstd-sys 2.1.3
+### Zstandard 1.6.0: `zstd/LICENSE` of the crate zstd-sys 2.2.0
 
 ```text
 BSD License
@@ -388,7 +388,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Rust wrappers zstd 0.13.5, zstd-safe 7.4.1 and zstd-sys 2.1.3: `LICENSE`
+### Rust wrappers zstd 0.13.6, zstd-safe 7.4.2 and zstd-sys 2.2.0: `LICENSE`
 
 ```text
 BSD 3-Clause License

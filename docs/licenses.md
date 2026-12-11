@@ -39,7 +39,7 @@ Also compiled in, under permissive licenses (texts in their sources):
 | `compiler.wasm` (for PEtab fits) | basin, rand, rand_core, rand_chacha, rand_distr, ppv-lite86, num-traits, bitflags (MIT OR Apache-2.0); zerocopy (BSD-2-Clause OR Apache-2.0 OR MIT); pkpdutils-core (MIT) |
 | `model.wasm` | no third-party code |
 | python extension (all targets but macOS) | mimalloc 3.3.2 (MIT, through `libmimalloc-sys`), its allocator |
-| native Wasmtime hosts | Zstandard 1.5.7 and its Rust wrappers `zstd`, `zstd-safe`, `zstd-sys` (BSD-3-Clause), for the compilation cache; not in the JavaScript package |
+| native Wasmtime hosts | Zstandard 1.6.0 and its Rust wrappers `zstd`, `zstd-safe`, `zstd-sys` (BSD-3-Clause), for the compilation cache; not in the JavaScript package |
 
 ## Third-party notices
 
