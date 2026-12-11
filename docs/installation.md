@@ -13,7 +13,7 @@ The native Rust, command-line and Python hosts cache compiled Wasmtime modules i
 
 ## Toolchain
 
-User-level installs only. `rust-toolchain.toml` pins Rust 1.100.0 with the targets `wasm32-wasip1` and `wasm32-unknown-unknown`; rustup installs it on first use.
+User-level installs only. `rust-toolchain.toml` pins Rust 1.100.1 with the targets `wasm32-wasip1` and `wasm32-unknown-unknown`; rustup installs it on first use.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
