@@ -15,7 +15,7 @@ SUNDIALS is compiled with one modification: `cvodes.c` and `ida.c` are copied at
 
 So `engine.wasm` is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later`, and so are the packages which build or contain it: the crate `sbmlsim-csolvers`, which compiles the libraries, the crates `sbmlsim-host` and `sbmlsim-cli`, which embed `engine.wasm`, and the JavaScript package, whose runtime is `engine.wasm`. A native build which links `sbmlsim-csolvers` (the native engine, its tests) contains the libraries as well.
 
-`plot.wasm` (the crate `sbmlsim-plot-wasm`, the renderer of the figures of sbmlsim) contains the crate charton 0.9.2 (Apache-2.0) and permissive crates whose Apache-2.0 or MIT option is used (section Figures below), so the packages which carry it, `sbmlsim-host`, `sbmlsim-cli` and the JavaScript package, are under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`. The python package also links the crate `sbmlsim-plot` natively with its feature `png` (resvg and the crates of the section PNG of the figures, among them arrayref under BSD-2-Clause, slotmap and zlib-rs under Zlib, yoke and zerofrom under Unicode-3.0) and embeds the fonts Inter, Noto Sans Mono and Noto Sans Math (OFL-1.1), so its wheel is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND BSD-2-Clause AND Zlib AND Unicode-3.0 AND OFL-1.1`; this file, which the wheel carries, has every one of these license texts.
+`plot.wasm` (the crate `sbmlsim-plot-wasm`, the renderer of the figures of sbmlsim) contains the crate charton 0.9.2 (Apache-2.0) and permissive crates whose Apache-2.0 or MIT option is used (section Figures below), so the packages which carry it, `sbmlsim-host`, `sbmlsim-cli` and the JavaScript package, are under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`. The python package also links the crate `sbmlsim-plot` natively with its feature `png` (resvg and the crates of the section PNG of the figures, among them tiny-skia under BSD-3-Clause, arrayref under BSD-2-Clause, slotmap, foldhash and zlib-rs under Zlib, yoke, zerofrom and the Unicode data of harfrust under Unicode-3.0) and embeds the fonts Inter, Noto Sans Mono and Noto Sans Math (OFL-1.1), so its wheel is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND BSD-2-Clause AND Zlib AND Unicode-3.0 AND OFL-1.1`; this file, which the wheel carries, has every one of these license texts.
 
 KLU and BTF are under the GNU Lesser General Public License 2.1 or later and are linked statically into `engine.wasm`. Their complete source is in the submodule at the commit above, and the complete source of `engine.wasm` and its build are in this repository (`cargo build`, see the README: the build script of `sbmlsim-host`, or `SBMLSIM_CORE_WASM_DIR` for an `engine.wasm` built otherwise), so a recipient can modify KLU or BTF, build `engine.wasm` again and use it with the hosts in place of the distributed one.
 
@@ -1155,30 +1155,30 @@ The procedural macros of the tree, thiserror-impl 2.0.21, time-macros 0.2.32, se
 
 ## PNG of the figures (`crates/plot`, feature `png`)
 
-The feature `png` of the crate `sbmlsim-plot` (native builds only, never in a wasm module and never in `engine.wasm`) rasterizes the SVG of a figure with resvg and the crates below, which it adds to the lock.
+The feature `png` of the crate `sbmlsim-plot` (native builds only, never in a wasm module and never in `engine.wasm`) rasterizes the SVG of a figure with resvg and the crates below, which the feature adds to the build of the crate (`cargo tree -p sbmlsim-plot --features png -e normal,no-proc-macro`, against the build without it; procedural macros generate code at build time and are not compiled in).
 
 | Crate | Version | License used | Notice |
 |---|---|---|---|
-| resvg, usvg, kurbo, simplecss, svgtypes | 0.50.0, 0.50.0, 0.13.1, 0.2.2, 0.16.2 | Apache-2.0 (of `Apache-2.0 OR MIT`) | |
-| adler2, arrayvec, data-url, euclid, fdeflate, flate2, font-types, miniz_oxide (0.8.9 and 0.9.1), png, polycool, read-fonts, skrifa, tinyvec, unicode-bidi, unicode-script, unicode-vo | 2.0.1, 0.7.9, 0.3.2, 0.22.14, 0.3.7, 1.1.11, 0.12.7, 0.8.9 and 0.9.1, 0.18.1, 0.4.0, 0.46.0, 0.49.0, 1.13.3, 0.3.18, 0.5.9, 0.1.0 | Apache-2.0 (of a dual or triple license) | |
+| resvg, usvg, kurbo, simplecss, svgtypes, fearless_simd, filtra, filtra_core, filtra_kernels, filtra_types | 0.51.0, 0.51.0, 0.13.1, 0.2.2, 0.16.2, 1.3.0, 0.1.1, 0.1.1, 0.1.1, 0.1.1 | Apache-2.0 (of `Apache-2.0 OR MIT`) | |
+| adler2, arrayvec, base64, bitflags, bytemuck, crc32fast, data-url, fdeflate, flate2, font-types, log, miniz_oxide (0.8.9 and 0.9.1), png, polycool, read-fonts, roxmltree, siphasher, skrifa, smallvec, stable_deref_trait, tinyvec, unicode-bidi, unicode-script, unicode-vo | 2.0.1, 0.7.9, 0.23.1, 2.13.2, 1.25.2, 1.5.6, 0.3.2, 0.3.7, 1.1.11, 0.12.7, 0.4.35, 0.8.9 and 0.9.1, 0.18.1, 0.4.0, 0.47.0, 0.21.3, 1.0.5, 0.50.0, 1.16.6, 1.2.1, 1.13.3, 0.3.18, 0.5.9, 0.1.0 | Apache-2.0 (of a dual or triple license) | |
 | gif, image-webp, quick-error, weezl, zune-core, zune-jpeg | 0.14.2, 0.2.5, 2.0.1, 0.1.12, 0.5.4, 0.5.15 | Apache-2.0 (of a dual or triple license; the raster images of resvg, which draw the PNG of an image element, since 0.34.0) | |
 | tiny-skia, tiny-skia-path | 0.12.0 | BSD-3-Clause | Copyright (c) 2011 Google Inc., (c) 2020 Yevhenii Reizner |
 | arrayref | 0.3.9 | BSD-2-Clause | Copyright (c) 2015 David Roundy |
 | byteorder-lite | 0.1.0 | MIT (of `Unlicense OR MIT`) | Copyright (c) 2015 Andrew Gallant |
 | color_quant | 1.1.0 | MIT | Copyright (c) 2016 PistonDevelopers |
 | fontdb | 0.24.0 | MIT | Copyright (c) 2020 Yevhenii Reizner |
-| harfrust | 0.15.0 | MIT | Copyright (c) HarfBuzz developers, (c) 2020 Yevhenii Reizner |
+| harfrust | 0.16.2 | MIT, its Unicode data under Unicode-3.0 (`LICENSE-UNICODE`, the text of the Unicode License v3 below) | Copyright (c) HarfBuzz developers, (c) 2020 Yevhenii Reizner; Copyright (c) 1991-2026 Unicode, Inc. |
 | float-cmp | 0.9.0 | MIT | Copyright (c) 2014-2020 Optimal Computing (NZ) Ltd |
 | imagesize | 0.15.0 | MIT | Copyright (c) 2017 Maiddog |
 | pico-args | 0.5.0 | MIT | Copyright (c) 2019 Yevhenii Reizner |
 | rgb | 0.8.53 | MIT | Copyright (c) 2019 Kornel |
 | strict-num | 0.1.1 | MIT | Copyright (c) 2022 Yevhenii Reizner |
-| synstructure | 0.14.0 | MIT | Copyright 2016 Nika Layzell |
 | simd-adler32 | 0.3.10 | MIT | Copyright (c) 2021 Marvin Countryman |
 | xmlwriter | 0.1.0 | MIT | Copyright (c) 2019 Reizner Evgeniy |
 | slotmap | 1.1.1 | Zlib | Copyright (c) 2021 Orson Peters |
+| foldhash | 0.2.0 | Zlib | Copyright (c) 2024 Orson Peters, the text of the Zlib License below |
 | zlib-rs | 0.6.9 | Zlib | (C) 2024 Trifecta Tech Foundation, the text of the Zlib License below |
-| yoke, yoke-derive, zerofrom, zerofrom-derive | 0.8.4, 0.8.4, 0.1.8, 0.1.8 | Unicode-3.0 | Copyright (c) 2020-2024 Unicode, Inc. |
+| yoke, zerofrom | 0.8.4, 0.1.8 | Unicode-3.0 | Copyright (c) 2020-2024 Unicode, Inc. |
 
 The PNG is drawn with the font Inter 4.001, which the binary embeds: `crates/plot/fonts/Inter-Regular.ttf` is the copy of Inter 4.001 which the crate charton 0.9.2 ships (`assets/fonts/Inter-Regular.ttf`) and `crates/plot/fonts/Inter-Bold.ttf` is of the release v4.1 of https://github.com/rsms/inter (font version 4.001). Inter is under the SIL Open Font License 1.1, whose text is `crates/plot/fonts/LICENSE` and is copied below.
 
@@ -1478,7 +1478,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### Zlib License (slotmap 1.1.1 and zlib-rs 0.6.9): `LICENSE` of the crate slotmap 1.1.1
+### Zlib License (slotmap 1.1.1, foldhash 0.2.0 and zlib-rs 0.6.9): `LICENSE` of the crate slotmap 1.1.1
 
 ```text
 Copyright (c) 2021 Orson Peters <orsonpeters@gmail.com>

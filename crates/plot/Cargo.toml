@@ -29,7 +29,7 @@ libm = "0.2"
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 # the rasterizer of the PNG: no system fonts; its raster images draw the PNG of an image element
 # (since 0.34.0), the only image the PNG of a figure reads, from a data URI
-resvg = { version = "0.50", default-features = false, features = ["text", "raster-images"], optional = true }
+resvg = { version = "0.51", default-features = false, features = ["fontdb", "raster-images"], optional = true }
 # the encoder of the PNG of an image element from its pixels (`encode_png`, since 0.34.0)
 png = { version = "0.18", optional = true }
 # the deflate of the PNG of a figure in pieces on the threads of the machine (since 0.50.0)
