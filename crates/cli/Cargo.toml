@@ -5,10 +5,9 @@ edition.workspace = true
 # not on crates.io yet: the workspace builds from files outside the crate directories
 # (THIRD_PARTY.md, third_party)
 publish = false
-# MIT code; it embeds engine.wasm (through sbmlsim-host), which statically links SUNDIALS
-# (BSD-3-Clause) and KLU, BTF (LGPL-2.1-or-later), AMD, COLAMD and SuiteSparse_config
-# (BSD-3-Clause), and plot.wasm, which contains charton (Apache-2.0), see THIRD_PARTY.md
-license = "MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0"
+# the MIT license of the code of sbmlsim-core; the third-party code its builds contain
+# keeps its own licenses, see THIRD_PARTY.md
+license.workspace = true
 authors.workspace = true
 description = "The command line of sbmlsim-core"
 

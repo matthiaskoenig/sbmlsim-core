@@ -4,8 +4,9 @@ version.workspace = true
 edition.workspace = true
 # not on crates.io yet, as the rest of the workspace
 publish = false
-# the direction numbers of the Sobol' sequence of Joe and Kuo (`data/LICENSE-joe-kuo`)
-license = "MIT AND BSD-3-Clause"
+# the MIT license of the code of sbmlsim-core; the direction numbers of the Sobol' sequence of
+# Joe and Kuo keep their BSD-3-Clause (`data/LICENSE-joe-kuo`, THIRD_PARTY.md)
+license.workspace = true
 authors.workspace = true
 description = "The global sensitivity analysis of sbmlsim-core: the designs of Saltelli, the extended FAST and Morris, and the estimators of their indices with bootstrap intervals"
 

@@ -48,7 +48,7 @@ const inline = await text({
 const { version } = JSON.parse(readFileSync(path.join(HERE, "package.json"), "utf8"));
 const output =
   `// sbmlsim-core ${version}, the inline build of its JavaScript host (js/inline.mjs, js/build.mjs).\n` +
-  "// Generated, do not edit. MIT AND BSD-3-Clause AND LGPL-2.1-or-later, see LICENSE and THIRD_PARTY.md.\n" +
+  "// Generated, do not edit. MIT, see LICENSE; the WebAssembly modules it runs carry third-party code, see THIRD_PARTY.md.\n" +
   inline;
 
 if (process.argv.includes("--check")) {

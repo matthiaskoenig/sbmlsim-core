@@ -37,23 +37,23 @@ Pass `cache_dir` to `Runtime` to reuse compiled native libraries across processe
 
 ## Dependencies
 
-The one runtime dependency of the wheel is [NumPy](https://numpy.org) (>=1.16.0, BSD-3-Clause). The wheel is built with [maturin](https://github.com/PyO3/maturin) and [PyO3](https://github.com/PyO3/pyo3) 0.30.1 with [rust-numpy](https://github.com/PyO3/rust-numpy) 0.30.0 and links, among others:
+The one runtime dependency of the wheel is [NumPy](https://numpy.org) (>=1.16.0, BSD-3-Clause). The wheel is built with [maturin](https://github.com/PyO3/maturin) and [PyO3](https://github.com/PyO3/pyo3) 0.30.1 with [rust-numpy](https://github.com/PyO3/rust-numpy) 0.30.0; it runs the models as native code and contains, among others:
 
 | Dependency | Used for | Version | License |
 | --- | --- | --- | --- |
 | [SUNDIALS](https://github.com/LLNL/sundials) (CVODES, IDA) | the integrators | 7.9.0 | BSD-3-Clause |
 | [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (KLU, BTF, AMD, COLAMD) | the sparse linear solver of the integrators | 7.14.1 | KLU, BTF: LGPL-2.1-or-later; AMD, COLAMD: BSD-3-Clause |
-| [Wasmtime](https://github.com/bytecodealliance/wasmtime) | runs `engine.wasm` and the models | 50.0.4 | Apache-2.0 WITH LLVM-exception |
 | [basin](https://github.com/jolars/basin) | the optimizers of a fit besides the trust region and the differential evolution | 4.1.0 | MIT OR Apache-2.0 |
 | [rayon](https://github.com/rayon-rs/rayon) | the threads of a batch | 1.12.0 | MIT OR Apache-2.0 |
 | [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) | the portable math, the same bits on every platform | 0.2.16 | MIT |
-| [charton](https://github.com/wangjiawen2013/charton), [resvg](https://github.com/linebender/resvg) | the figures, SVG and PNG | 0.9.2, 0.50.0 | Apache-2.0, Apache-2.0 OR MIT |
+| [charton](https://github.com/wangjiawen2013/charton), [resvg](https://github.com/linebender/resvg), [tiny-skia](https://github.com/linebender/tiny-skia) | the figures, SVG and PNG | 0.9.2, 0.51.0, 0.12.0 | Apache-2.0, Apache-2.0 OR MIT, BSD-3-Clause |
+| Inter, Noto Sans Mono, Noto Sans Math | the fonts of the PNG | 4.001, 2.006, 2.001 | OFL-1.1 |
 | [mimalloc](https://github.com/microsoft/mimalloc) | the allocator of the extension (not on macOS) | 2.3.2 | MIT |
 
-The full list, with the license texts, is `THIRD_PARTY.md`, which the wheel carries; see also the [dependencies of the repository](https://github.com/matthiaskoenig/sbmlsim-core#dependencies).
+The notices and license texts are in `THIRD_PARTY.md`, which the wheel carries; the README of the repository lists [every third-party crate of the wheel with its license](https://github.com/matthiaskoenig/sbmlsim-core#licenses-of-every-third-party-crate).
 
 ## License
 
-MIT for the code of sbmlsim-core. The extension embeds `engine.wasm`, which links SUNDIALS (BSD-3-Clause) and KLU and BTF of SuiteSparse (LGPL-2.1-or-later), so the wheel is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later` and carries `LICENSE` and `THIRD_PARTY.md`.
+MIT (`LICENSE`), the license of the code of sbmlsim-core, which the package declares. The third-party code of the wheel (above) keeps its own licenses; the wheel carries `THIRD_PARTY.md` with their notices and texts, as BSD-3-Clause, LGPL-2.1 (KLU and BTF, statically linked), Apache-2.0, MIT and OFL-1.1 ask of a binary distribution.
 
 Standalone ODE exports use `from sbmlsim_core import OdeSystem`. Read original SBML bytes or a path with `OdeSystem.from_sbml`, then `render("python")` or `write("model.md")`. Seven targets share the Rust generator; see [ODE source exports](https://matthiaskoenig.github.io/sbmlsim-core/odes/).
