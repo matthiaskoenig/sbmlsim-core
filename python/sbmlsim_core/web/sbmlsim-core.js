@@ -1589,6 +1589,106 @@ var sbmlsimCore = (() => {
     return mapped;
   }
 
+  // noise.mjs
+  var NOISE_KINDS = ["additive", "proportional", "combined", "log"];
+  var ROLES = { additive: ["a"], proportional: ["b"], combined: ["a", "b"], log: ["s"] };
+  var INV_SQRT_2PI = 0.3989422804014327;
+  async function createNoiseMath(mathlib) {
+    const instance = mathlib instanceof WebAssembly.Module ? await WebAssembly.instantiate(mathlib, {}) : (await WebAssembly.instantiate(mathlib, {})).instance;
+    const e = instance.exports;
+    return { exp: e.math_exp, log: e.math_log, cdf: e.math_normal_cdf, ppf: e.math_normal_ppf };
+  }
+  function checkNoise(noise) {
+    const roles = ROLES[noise?.kind];
+    if (roles === void 0) {
+      throw new Error(`The kind of an error model is one of ${JSON.stringify(NOISE_KINDS)}, not '${noise?.kind}'.`);
+    }
+    for (const role of roles) {
+      const value = noise[role];
+      if (!(typeof value === "number" && Number.isFinite(value) && value >= 0)) {
+        throw new Error(`The parameter '${role}' of an error model is finite and not negative, not ${value}.`);
+      }
+    }
+  }
+  function member(noise, f, math) {
+    if (typeof f !== "number" || !Number.isFinite(f)) return null;
+    switch (noise.kind) {
+      case "additive":
+        return [f, noise.a];
+      case "proportional":
+        return [f, noise.b * Math.abs(f)];
+      case "combined": {
+        const bf = noise.b * f;
+        return [f, Math.sqrt(noise.a * noise.a + bf * bf)];
+      }
+      default:
+        return f > 0 ? [math.log(f), noise.s] : null;
+    }
+  }
+  function mixtureAt(members, z, math) {
+    let cdf = 0;
+    let pdf = 0;
+    for (const [location, scale] of members) {
+      if (scale > 0) {
+        const u = (z - location) / scale;
+        cdf += math.cdf(u);
+        pdf += math.exp(-0.5 * u * u) * INV_SQRT_2PI / scale;
+      } else if (z >= location) {
+        cdf += 1;
+      }
+    }
+    const n = members.length;
+    return [cdf / n, pdf / n];
+  }
+  function mixtureQuantile(members, q, math) {
+    if (members.length === 0) return NaN;
+    const zq = math.ppf(q);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const [location, scale] of members) {
+      const quantile = location + scale * zq;
+      if (quantile < lo) lo = quantile;
+      if (quantile > hi) hi = quantile;
+    }
+    if (lo >= hi) return lo;
+    const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(lo), Math.abs(hi));
+    let z = lo + 0.5 * (hi - lo);
+    for (let step = 0; step < 200; step += 1) {
+      const [cdf, pdf] = mixtureAt(members, z, math);
+      const g = cdf - q;
+      if (g === 0) return z;
+      if (g < 0) lo = z;
+      else hi = z;
+      const newton = z - g / pdf;
+      const next = pdf > 0 && newton > lo && newton < hi ? newton : lo + 0.5 * (hi - lo);
+      if (Math.abs(next - z) <= tolerance || hi - lo <= tolerance) return next;
+      z = next;
+    }
+    return z;
+  }
+  function predictionBand(noise, rows, probabilities, math) {
+    checkNoise(noise);
+    for (const q of probabilities) {
+      if (!(q > 0 && q < 1)) throw new Error(`The probability of a quantile of a prediction band is in (0, 1), not ${q}.`);
+    }
+    const times = rows.length === 0 ? 0 : rows[0].length;
+    const band = probabilities.map(() => new Array(times));
+    const members = [];
+    for (let t = 0; t < times; t += 1) {
+      members.length = 0;
+      for (const row of rows) {
+        const one = member(noise, row[t], math);
+        if (one !== null) members.push(one);
+      }
+      probabilities.forEach((q, k) => {
+        const root = mixtureQuantile(members, q, math);
+        const value = noise.kind === "log" ? math.exp(root) : root;
+        band[k][t] = Number.isNaN(value) ? null : value;
+      });
+    }
+    return band;
+  }
+
   // pool.mjs
   var poolPlanStates = /* @__PURE__ */ new WeakMap();
   var preparedJob = /* @__PURE__ */ Symbol("prepared job");
@@ -2078,7 +2178,7 @@ var sbmlsimCore = (() => {
   // panels.mjs
   var CORE_VERSION = "0.81.0";
   var ENGINE = `sbmlsim-core ${CORE_VERSION}`;
-  var BUNDLE_CONTRACT = "panelbundle/7";
+  var BUNDLE_CONTRACT = "panelbundle/8";
   var PANEL_CONTRACT = "panel/2";
   var POPULATION_CONTRACT = "populationpanel/1";
   var POPULATION_RESULT_CONTRACT = "populationresult/1";
@@ -3048,6 +3148,16 @@ var sbmlsimCore = (() => {
       return new Uint8Array(await response.arrayBuffer());
     };
     const runtimeModule = async (source) => source instanceof WebAssembly.Module || ArrayBuffer.isView(source) || source instanceof ArrayBuffer ? source : bytesOf3(new URL(String(source), globalThis.location?.href));
+    let noiseMath = null;
+    const noiseMathOf = () => {
+      if (!noiseMath) {
+        noiseMath = runtimeModule(runtime.mathlib).then(createNoiseMath);
+        noiseMath.catch(() => {
+          noiseMath = null;
+        });
+      }
+      return noiseMath;
+    };
     const loaded = () => {
       if (!loading) {
         loading = (async () => {
@@ -3251,6 +3361,12 @@ var sbmlsimCore = (() => {
         const low = (1 - level) / 2;
         const high = (1 + level) / 2;
         const curveIds = (declaration.curves ?? []).map((curve) => curve.id);
+        const noise = run.uncertainty.noise ?? {};
+        for (const [id, one] of Object.entries(noise)) {
+          if (!curveIds.includes(id)) throw new Error(`the noise of the uncertainty names the curve ${id}, which the panel ${panel} has not`);
+          checkNoise(one);
+        }
+        const math = Object.keys(noise).length > 0 ? await noiseMathOf() : null;
         const ofPoint = async (point, g) => {
           const drawPoints = vectors.map((vector, d) => {
             const preinit = new Map(point.preinit);
@@ -3274,16 +3390,25 @@ var sbmlsimCore = (() => {
             }
             band2[id] = ends;
           }
-          return { band: band2, failed: drawn.failed, curves: points.length === 1 ? drawn.curves : null };
+          const prediction2 = {};
+          for (const id of Object.keys(noise)) {
+            const [lower, upper] = predictionBand(noise[id], drawn.curves[id], [low, high], math);
+            prediction2[id] = { low: lower, high: upper };
+          }
+          return { band: band2, prediction: prediction2, failed: drawn.failed, curves: points.length === 1 ? drawn.curves : null };
         };
         const perPoint = await Promise.all(points.map(ofPoint));
         const band = {};
         for (const id of curveIds) band[id] = perPoint.map((one) => one.band[id]);
+        const prediction = {};
+        for (const id of Object.keys(noise)) prediction[id] = perPoint.map((one) => one.prediction[id]);
         return {
           draws: asked,
           fit: run.uncertainty.fit ?? "",
           level,
           band,
+          noise,
+          prediction,
           ...points.length === 1 ? { curves: perPoint[0].curves } : {},
           // the index of a failed draw in the draws of every point one after another
           failed: perPoint.flatMap((one, p) => one.failed.map((d) => p * asked + d))
@@ -6100,7 +6225,7 @@ var sbmlsimCore = (() => {
       if (noise !== void 0) settings.noise = Boolean(noise);
       if (points !== void 0) settings.points = points;
       if (batch !== void 0) settings.batch = batch;
-      const request = { members: Array.from(members, (member) => this.point(member)), settings };
+      const request = { members: Array.from(members, (member2) => this.point(member2)), settings };
       const input = new TextEncoder().encode(JSON.stringify(request));
       const { ensemble: id, members: total } = this.api.json("petab_ensemble_open", [this.handle], [input]);
       const began = performance.now();
@@ -6361,7 +6486,7 @@ var sbmlsimCore = (() => {
     return {
       parameters: done.parameters,
       members: done.members,
-      failures: done.failures.map(([member, message]) => ({ member, message })),
+      failures: done.failures.map(([member2, message]) => ({ member: member2, message })),
       weighted: done.weighted,
       levels: numbers(done.levels),
       quantiles: numbers(done.quantiles),
@@ -6898,7 +7023,7 @@ var sbmlsimCore = (() => {
       case "sample":
         return storedSample(value);
       case "ensemble":
-        return { ...value, failures: value.failures.map(({ member, message }) => [member, message]) };
+        return { ...value, failures: value.failures.map(({ member: member2, message }) => [member2, message]) };
       case "select":
         return storedSelect(value);
       default:
@@ -7079,6 +7204,7 @@ var sbmlsimCore = (() => {
     quantile: [["x:array", "q:number"]],
     quantiles: [["x:array", "qs:array"]],
     quantile_ci: [["x:array", "q:number"], { level: "number" }],
+    prediction_band: [["values:array", "kind:text", "probabilities:array"], { a: "number", b: "number", s: "number" }],
     first_order_given_data: [["x:array", "y:array"], { nBins: "integer" }],
     precise: [["values:array", "rel_tol:number"]],
     interval_parameters: [["low:number", "high:number"], { level: "number", lognormal: "boolean!" }],

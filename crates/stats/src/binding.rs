@@ -13,6 +13,7 @@ use crate::correlation::{self, Marginal};
 use crate::draws::{self, Design};
 use crate::fisher::{self, FisherStatistics};
 use crate::metrics;
+use crate::noise::{self, ObservationNoise};
 use crate::python::{python_repr, python_str_repr, shape_text};
 use crate::size;
 use crate::special;
@@ -429,6 +430,33 @@ pub fn gram(jacobian: &[f64], shape: &[usize]) -> Result<(Vec<f64>, usize)> {
         "jacobian must be a matrix of the residuals by the parameters",
     )?;
     Ok((crate::linalg::gram(jacobian, n, k)?, k))
+}
+
+/// The prediction band of the observations of draws of the shape `(draws, times)` under an
+/// error model of a kind and its parameters, [`noise::prediction_band`]: the quantiles of the
+/// shape `(probabilities, times)` and the number of times.
+///
+/// # Errors
+///
+/// Values which are not a matrix, and the errors of [`ObservationNoise::new`] and
+/// [`noise::prediction_band`].
+pub fn prediction_band(
+    values: &[f64],
+    shape: &[usize],
+    kind: &str,
+    probabilities: &[f64],
+    parameters: (f64, f64, f64),
+) -> Result<(Vec<f64>, usize)> {
+    let (_, times) = matrix(
+        shape,
+        "values of a prediction band are a matrix of the draws by the times",
+    )?;
+    let (a, b, s) = parameters;
+    let noise = ObservationNoise::new(kind, a, b, s)?;
+    Ok((
+        noise::prediction_band(&noise, values, times, probabilities)?,
+        times,
+    ))
 }
 
 /// The statistics of a Fisher information of the shape `(k, k)` of `n` data points (a

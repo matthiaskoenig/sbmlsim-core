@@ -95,6 +95,27 @@ The statistics of `sbmlsim.uncertainty.statistics`, which drop `NaN` draws:
 
 `precise` (`_precise` of `sbmlsim.uncertainty.propagation`) tells whether the draws of an output are precise enough; `interval_parameters` gives the distribution parameters of a reported interval (`Uncertain.interval`).
 
+## The prediction band of an error model
+
+`prediction_band(values, kind, probabilities, a=0, b=0, s=0)` (since 0.82.0) is the band of the observations of the draws of a fit whose error model was estimated (`sbmlsim.fit.error_model`). `values` are the draws of an observable, of the shape `(draws, times)`. The observation of a draw `f` follows the noise of the kind at the fitted parameters, and the band is the quantiles of their mixture over the draws, of the shape `(probabilities, times)`:
+
+| kind | the observation given `f` |
+|---|---|
+| `"additive"` | `N(f, a^2)` |
+| `"proportional"` | `N(f, (b f)^2)` |
+| `"combined"` | `N(f, a^2 + (b f)^2)` |
+| `"log"` | `ln y ~ N(ln f, s^2)` |
+
+The quantiles are the exact roots of the distribution function of the mixture, no sample of the noise: one draw gives `f ± z a` and `f exp(±z s)`. A draw which is `NaN`, and for `"log"` one which is not positive, is no member, and a time without a member is `nan`. The kernel computes with the functions of `mathlib.wasm`, so the panel endpoint of a page (`js/noise.mjs`) answers the same bits.
+
+```python
+import numpy as np
+from sbmlsim_core import stats
+
+f = np.array([[1.0, 2.0, 4.0]])  # one draw of three times
+stats.prediction_band(f, "log", [0.05, 0.95], s=0.3)  # f * exp(-+1.645 * 0.3)
+```
+
 ## The draws and their correlations
 
 `unit_points(d, n, *, design="sobol", seed, start=0)` gives the unit cube points of `sbmlsim.uncertainty.draws.unit_points`:

@@ -1356,7 +1356,7 @@ An error is `{"detail": "..."}`:
 | 422 | a refused request |
 | 500 | a bundle or model which does not load, a run which fails other than by integration |
 
-### The bundle, `panelbundle/7`
+### The bundle, `panelbundle/8`
 
 `python -m sbmlsim.serve --model id=module:attribute --export DIR` writes the bundle of every model into `DIR/<model id>/`:
 
@@ -1369,12 +1369,12 @@ DIR/<model id>/models/<model key>/model.json    sbmlsim-core compile
 
 | key of `bundle.json` | what it holds |
 |---|---|
-| `contract` | `"panelbundle/7"` (since 0.81.0, whose runs carry the `seed` of their panel); other contracts are refused |
+| `contract` | `"panelbundle/8"` (since 0.82.0, whose uncertainty carries the `noise` of the curves of a fitted error model); other contracts are refused |
 | `model`, `variant`, `title`, `sbmlsim`, `created` | the model id, the default variant, the title, the exporting sbmlsim version, the export time |
 | `answers` | per variant: `app`; per panel `declaration`, `data`, `run`; per map panel (`maps`) and population panel (`populations`) `declaration`, `run`; per live figure (`figures`) `declaration`, `runs` |
 | `models` | per model key: `sbml` and `compiled` directories, `variant`, `selections`, `settings`, `absolute_tolerances` per state; keys sharing a `compiled` directory share one compiled model |
 
-A `run` holds `variant`, `model`, `model_sha256`, `start`, `end`, `points`, `changes`, `output`, `times`, `x`, `x_factor`, `x_shift`, `steady_state`, `units`, `curves`, `forms`, `preinit`, `knobs`, optionally `seed` (since 0.81.0, [Draws of distrib](#draws-of-distrib)) and optionally `uncertainty` (`fit`, `level`, `seed`, `default_draws`, `max_draws`, `parameters`, `draws`). A population `run` adds `known`, `scores`, `draws`, `scalars` and `scan`. The export compiles derived knob targets into the model, so no simulation semantics live in JavaScript.
+A `run` holds `variant`, `model`, `model_sha256`, `start`, `end`, `points`, `changes`, `output`, `times`, `x`, `x_factor`, `x_shift`, `steady_state`, `units`, `curves`, `forms`, `preinit`, `knobs`, optionally `seed` (since 0.81.0, [Draws of distrib](#draws-of-distrib)) and optionally `uncertainty` (`fit`, `level`, `seed`, `default_draws`, `max_draws`, `parameters`, `draws`, `noise`). `noise` (since 0.82.0) maps a curve whose observable has a fitted error model to its noise, `{kind, a, b, s, group, fit}` with `a` in the unit of the curve; the answer of a run with draws repeats it as `uncertainty.noise` and carries the prediction band of the observations of these curves, `uncertainty.prediction[curve][point]` (`low`, `high`, the quantiles of the level of the band of the mixture of the noise over the draws, [the prediction band](stats.md#the-prediction-band-of-an-error-model)), next to `uncertainty.band`. A population `run` adds `known`, `scores`, `draws`, `scalars` and `scan`. The export compiles derived knob targets into the model, so no simulation semantics live in JavaScript.
 
 ### A static panel app
 
@@ -1397,7 +1397,7 @@ A `run` holds `variant`, `model`, `model_sha256`, `start`, `end`, `points`, `cha
 
     ```bash
     mkdir -p site/sbmlsim-core
-    cp js/loader.mjs js/pool.mjs js/worker.mjs js/panels.mjs site/sbmlsim-core/
+    cp js/loader.mjs js/stepper.mjs js/calls.mjs js/compile.mjs js/pool.mjs js/worker.mjs js/panels.mjs js/noise.mjs site/sbmlsim-core/
     sbmlsim-core runtime -o site/sbmlsim-core/runtime
     ```
 

@@ -1876,6 +1876,26 @@ def stats_quantiles(
     `stats_quantile`.
     """
 
+def stats_prediction_band(
+    values: numpy.typing.ArrayLike,
+    kind: str,
+    probabilities: numpy.typing.ArrayLike,
+    a: float = 0.0,
+    b: float = 0.0,
+    s: float = 0.0,
+) -> numpy.typing.NDArray[numpy.float64]:
+    """The prediction band of the observations of draws under an error model (since 0.82.0).
+
+    `values` are the values of an observable of the shape `(draws, times)`; the result is the
+    quantiles of `probabilities` (each in (0, 1)) of the mixture over the draws of the noise
+    of the kind (`additive` `N(f, a^2)`, `proportional` `N(f, (b f)^2)`, `combined`
+    `N(f, a^2 + (b f)^2)`, `log` `ln y ~ N(ln f, s^2)`), of the shape
+    `(probabilities, times)`. A draw which is `NaN`, and for `log` one which is not
+    positive, is no member; a time without a member is `nan`. Raises `ValueError` for values
+    which are no matrix, an unknown kind, a parameter of the kind which is negative or not
+    finite and a probability outside (0, 1).
+    """
+
 def stats_quantile_ci(
     x: numpy.typing.ArrayLike, q: float, level: float = 0.95
 ) -> tuple[float, float, float, int]:

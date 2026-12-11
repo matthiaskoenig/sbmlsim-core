@@ -274,6 +274,17 @@ struct Quantile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PredictionBand {
+    values: Doubles,
+    kind: String,
+    probabilities: Doubles,
+    a: Option<Doubles>,
+    b: Option<Doubles>,
+    s: Option<Doubles>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Quantiles {
     x: Doubles,
     qs: Doubles,
@@ -695,6 +706,19 @@ fn run(
         "quantiles" => {
             let a: Quantiles = arguments(function, request)?;
             out.vector(uncertainty::quantiles(v.vector(&a.x)?, v.vector(&a.qs)?)?)
+        }
+        "prediction_band" => {
+            let a: PredictionBand = arguments(function, request)?;
+            let (values, shape) = v.array(&a.values)?;
+            let parameters = (
+                v.number_or(a.a.as_ref(), 0.0)?,
+                v.number_or(a.b.as_ref(), 0.0)?,
+                v.number_or(a.s.as_ref(), 0.0)?,
+            );
+            let probabilities = v.vector(&a.probabilities)?;
+            let (band, times) =
+                binding::prediction_band(values, shape, &a.kind, probabilities, parameters)?;
+            out.array(band, &[probabilities.len(), times])
         }
         "quantile_ci" => {
             let a: QuantileCi = arguments(function, request)?;

@@ -32,6 +32,7 @@ import {
   sha256Hex,
   sha256HexFallback,
 } from "../panels.mjs";
+import { createNoiseMath, predictionBand } from "../noise.mjs";
 import { createPool } from "../pool.mjs";
 import {
   PANEL_MODEL,
@@ -300,7 +301,7 @@ test("the errors of the routes", async () => {
   assert.equal((await call(later, "/api/models/toy/app")).status, 200);
   // a bundle of another contract
   const other = create({ fetch: async () => new Response(JSON.stringify({ contract: "panelbundle/1" })) });
-  assert.match((await call(other, "/api/models/toy/app")).body.detail, /of the contract panelbundle\/1, not panelbundle\/7/);
+  assert.match((await call(other, "/api/models/toy/app")).body.detail, /of the contract panelbundle\/1, not panelbundle\/8/);
   // a bundle of `panelbundle/5`, which carries the answers of the default variant under "" as well
   const five = structuredClone(bundle);
   delete five.variant;
@@ -308,13 +309,19 @@ test("the errors of the routes", async () => {
   five.answers = { "": five.answers.default, ...five.answers };
   const refusedFive = await call(create({ fetch: bundleFetch(five) }), "/api/models/toy/app");
   assert.equal(refusedFive.status, 500);
-  assert.match(refusedFive.body.detail, /of the contract panelbundle\/5, not panelbundle\/7/);
+  assert.match(refusedFive.body.detail, /of the contract panelbundle\/5, not panelbundle\/8/);
   // a bundle of `panelbundle/6`, whose runs carry no seed for an endpoint to draw from
   const six = structuredClone(bundle);
   six.contract = "panelbundle/6";
   const refusedSix = await call(create({ fetch: bundleFetch(six) }), "/api/models/toy/app");
   assert.equal(refusedSix.status, 500);
-  assert.match(refusedSix.body.detail, /of the contract panelbundle\/6, not panelbundle\/7/);
+  assert.match(refusedSix.body.detail, /of the contract panelbundle\/6, not panelbundle\/8/);
+  // a bundle of `panelbundle/7`, whose runs carry no noise of a fitted error model
+  const seven = structuredClone(bundle);
+  seven.contract = "panelbundle/7";
+  const refusedSeven = await call(create({ fetch: bundleFetch(seven) }), "/api/models/toy/app");
+  assert.equal(refusedSeven.status, 500);
+  assert.match(refusedSeven.body.detail, /of the contract panelbundle\/7, not panelbundle\/8/);
   // a declaration of a panel of another contract, e.g. `panel/1` without its bands
   const old = create({
     fetch: async (url) => {
@@ -785,6 +792,56 @@ test("the draws of the uncertainty of a panel are run and answered as a band", a
     assert.equal(band.low[t], percentileOf(sample, 0.05));
     assert.equal(band.high[t], percentileOf(sample, 0.95));
     assert.ok(band.low[t] <= band.high[t]);
+  }
+});
+
+test("a curve of a fitted error model carries the prediction band of its observations", async () => {
+  // the recipe of the panel carries the noise of the curve B, a log error model of its group
+  const data = JSON.parse(readFileSync(bundleFile, "utf8"));
+  const noise = { kind: "log", a: 0, b: 0, s: 0.3, group: "B", fit: "fit toy" };
+  data.answers[data.variant].panels.amount.run.uncertainty.noise = { B: noise };
+  const noisy = create({ fetch: bundleFetch(data) });
+  const math = await createNoiseMath(runtimeBytes().mathlib);
+
+  // a request without draws gets no band of either kind
+  assert.equal((await simulate(noisy, "amount")).body.uncertainty, undefined);
+
+  const { status, body } = await simulate(noisy, "amount", { draws: 2 });
+  assert.equal(status, 200);
+  assert.deepEqual(body.uncertainty.noise, { B: noise });
+  // the band of the draws stays as it was, the prediction band is the one of the kernel over
+  // the curves of the draws, by its bits
+  const plain = await simulate(endpoint, "amount", { draws: 2 });
+  assert.deepEqual(body.uncertainty.band, plain.body.uncertainty.band);
+  assert.deepEqual(plain.body.uncertainty.noise, {});
+  assert.deepEqual(plain.body.uncertainty.prediction, {});
+  const level = body.uncertainty.level;
+  const [low, high] = predictionBand(noise, body.uncertainty.curves.B, [(1 - level) / 2, (1 + level) / 2], math);
+  assert.equal(body.uncertainty.prediction.B.length, 1);
+  const prediction = body.uncertainty.prediction.B[0];
+  assert.deepEqual(prediction, { low, high });
+  // the observations spread around the curves of the draws: the prediction band holds the band
+  // of the draws where the curves are positive
+  const band = body.uncertainty.band.B[0];
+  for (let t = 0; t < band.low.length; t += 1) {
+    if (band.low[t] > 0) {
+      assert.ok(prediction.low[t] < band.low[t] && band.high[t] < prediction.high[t], `time ${t}`);
+    } else {
+      assert.equal(prediction.low[t], null);
+    }
+  }
+
+  // over a grid every point has its own
+  const grid = await simulate(noisy, "amount", { draws: 2, grid: { dose: 2 } });
+  assert.equal(grid.status, 200);
+  assert.equal(grid.body.uncertainty.prediction.B.length, 2);
+
+  // a noise of a curve the panel has not, or of no error model, is a bundle sbmlsim does not write
+  for (const wrong of [{ X: noise }, { B: { ...noise, kind: "poisson" } }, { B: { ...noise, s: -1 } }]) {
+    data.answers[data.variant].panels.amount.run.uncertainty.noise = wrong;
+    const broken = create({ fetch: bundleFetch(structuredClone(data)), onError: null });
+    const answer = await simulate(broken, "amount", { draws: 2 });
+    assert.equal(answer.status, 500, JSON.stringify(wrong));
   }
 });
 

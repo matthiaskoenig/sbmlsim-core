@@ -36,6 +36,10 @@ GIL while they compute.
   parameters of the distribution of a reported interval of `Uncertain.interval`. They drop
   the draws which are `NaN`, and raise the exception of the python where it raises one
   (an `OverflowError`, a `ZeroDivisionError` or an `IndexError` besides a `ValueError`);
+- the prediction band of a fitted error model of `sbmlsim.fit.error_model` (since 0.82.0):
+  `prediction_band`, the quantiles of the mixture of the noise of the observations of the
+  draws of a fit, exact roots of its distribution function, with the bits of the JavaScript of
+  the panel endpoint;
 - the draws and the correlations of an uncertainty analysis, `sbmlsim.uncertainty.draws`
   and `.covariance`: `unit_points` (the points of the unit cube of the designs `sobol`,
   `lhs` and `random`), `copula` (the Gaussian copula of a correlation of the normal scores,
@@ -124,6 +128,7 @@ from sbmlsim_core._core import stats_nrmse as nrmse
 from sbmlsim_core._core import stats_p_values as p_values
 from sbmlsim_core._core import stats_posterior_laplace as posterior_laplace
 from sbmlsim_core._core import stats_precise as precise
+from sbmlsim_core._core import stats_prediction_band as prediction_band
 from sbmlsim_core._core import stats_quantile as quantile
 from sbmlsim_core._core import stats_quantile_ci as quantile_ci
 from sbmlsim_core._core import stats_quantiles as quantiles
@@ -190,6 +195,7 @@ __all__ = [
     "p_values",
     "posterior_laplace",
     "precise",
+    "prediction_band",
     "quantile",
     "quantile_ci",
     "quantiles",

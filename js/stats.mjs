@@ -136,6 +136,7 @@ const FUNCTIONS = {
   quantile: [["x:array", "q:number"]],
   quantiles: [["x:array", "qs:array"]],
   quantile_ci: [["x:array", "q:number"], { level: "number" }],
+  prediction_band: [["values:array", "kind:text", "probabilities:array"], { a: "number", b: "number", s: "number" }],
   first_order_given_data: [["x:array", "y:array"], { nBins: "integer" }],
   precise: [["values:array", "rel_tol:number"]],
   interval_parameters: [["low:number", "high:number"], { level: "number", lognormal: "boolean!" }],
