@@ -171,11 +171,28 @@ pub fn run_analyses(
     request: &AnalysisRequest,
     set: Option<&ParameterSet>,
 ) -> Result<AnalysisAnswer, Miss> {
-    let set = request.parameter_set.as_ref().or(set).ok_or_else(|| {
-        Miss::Failed(FitProblemError::analysis(
-            "the analyses have no parameter set to analyse",
-        ))
-    })?;
+    // a predictive check of parameter vectors alone analyses its first vector, whose values are
+    // the ones of every parameter of the problem, its estimated noise parameters included
+    let first = match (
+        request.parameter_set.as_ref().or(set),
+        &request.predictive_check,
+    ) {
+        (None, Some(check)) if !check.parameters.is_empty() => Some(
+            ParameterSet::of_values(analyses.document(), "parameter_set", &check.parameters[0])
+                .map_err(Miss::Failed)?,
+        ),
+        _ => None,
+    };
+    let set = request
+        .parameter_set
+        .as_ref()
+        .or(set)
+        .or(first.as_ref())
+        .ok_or_else(|| {
+            Miss::Failed(FitProblemError::analysis(
+                "the analyses have no parameter set to analyse",
+            ))
+        })?;
     let mut answer = AnalysisAnswer::default();
     let posterior_reads = request
         .posterior

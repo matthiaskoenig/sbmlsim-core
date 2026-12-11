@@ -96,7 +96,7 @@ function differences(got, want, at, found) {
 }
 
 test("the contract", () => {
-  assert.equal(FITPROBLEM_CONTRACT, "fitproblem/1");
+  assert.equal(FITPROBLEM_CONTRACT, "fitproblem/1.1");
 });
 
 for (const name of CASES) {

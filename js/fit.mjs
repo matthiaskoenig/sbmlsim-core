@@ -147,15 +147,12 @@ export function profile(document, models, values, options = {}) {
 export async function predictiveCheck(document, models, parameters, variability, options = {}) {
   const { compiler, simulate, observe, seed = drawSeed(), drawSeed: draws, ...rest } = options;
   if (!Number.isInteger(rest.n_subjects)) throw new TypeError("a predictive check is given n_subjects");
-  const documentObject = typeof document === "string" ? JSON.parse(document) : document;
-  const values = Object.fromEntries(documentObject.parameters.map((p, k) => [p.id, parameters[0][k]]));
+  // the parameter set of the analyses is the first vector, of every parameter of the problem
+  // (the estimated noise parameters of the document included)
   const answer = await analyses(
     document,
     models,
-    {
-      parameter_set: parameterSet(values),
-      predictive_check: { parameters, variability, options: { ...rest, seed } },
-    },
+    { predictive_check: { parameters, variability, options: { ...rest, seed } } },
     { compiler, simulate, observe, drawSeed: draws },
   );
   return answer.predictive_check;
