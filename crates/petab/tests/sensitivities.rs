@@ -56,8 +56,8 @@ fn norm(values: &[f64]) -> f64 {
 }
 
 /// The problems of the fit of every parameter of Fujita at the tolerances of the integrator,
-/// of the sensitivities and of the central differences.
-fn fujita(tolerances: Option<(f64, f64)>) -> Option<(Problem, Problem)> {
+/// of the sensitivities and of the central differences, and its executor.
+fn fujita(tolerances: Option<(f64, f64)>) -> Option<(Problem, Problem, Executor)> {
     let directory = benchmark("Fujita_SciSignal2010")?;
     let mut files: InMemory = std::collections::HashMap::new();
     for entry in std::fs::read_dir(&directory).unwrap() {
@@ -81,15 +81,16 @@ fn fujita(tolerances: Option<(f64, f64)>) -> Option<(Problem, Problem)> {
         definition.jacobian = jacobian;
         executor.problem_of(definition, 4).unwrap()
     };
-    Some((
+    let (sensitivities, central) = (
         of(JacobianChoice::Sensitivities),
         of(JacobianChoice::CentralDifferences),
-    ))
+    );
+    Some((sensitivities, central, executor))
 }
 
 #[test]
 fn the_sensitivities_of_a_benchmark_problem_integrate_where_its_simulations_do() {
-    let Some((sensitivities, central)) = fujita(None) else {
+    let Some((sensitivities, central, _)) = fujita(None) else {
         eprintln!("the PEtab benchmark collection is not downloaded: skipped");
         return;
     };
@@ -124,14 +125,17 @@ fn the_sensitivities_of_a_benchmark_problem_integrate_where_its_simulations_do()
 }
 
 /// At tolerances near the rounding the corrector of a sensitivity can still stall: such a
-/// condition takes the central differences, and no point whose simulations succeed fails.
+/// condition takes the central differences, in a fit and in an evaluation with sensitivities,
+/// and no point whose simulations succeed fails.
 #[test]
 fn a_benchmark_problem_whose_sensitivities_fail_falls_back_to_the_differences() {
-    let Some((sensitivities, central)) = fujita(Some((1e-12, 1e-20))) else {
+    let Some((sensitivities, central, executor)) = fujita(Some((1e-12, 1e-20))) else {
         eprintln!("the PEtab benchmark collection is not downloaded: skipped");
         return;
     };
     let (lower, upper) = sensitivities.bounds();
+    let space = executor.plan().search_space();
+    let mut evaluated = 0;
     for (at, x) in points(&lower, &upper, 10).iter().enumerate() {
         let (_, failed) = sensitivities
             .residuals_failed(std::slice::from_ref(x))
@@ -140,6 +144,14 @@ fn a_benchmark_problem_whose_sensitivities_fail_falls_back_to_the_differences() 
         assert!(!failed, "the simulation of point {at} failed");
         let linearized = sensitivities.linearize(x).unwrap();
         assert!(!linearized.failed, "the jacobian of point {at} failed");
+        let evaluation = executor.evaluate_sensitivities(&space.to_model(x)).unwrap();
+        assert!(
+            evaluation.evaluation.failures.is_empty(),
+            "the evaluation of point {at}: {:?}",
+            evaluation.evaluation.failures
+        );
+        assert!(evaluation.derivatives.iter().all(|d| d.is_finite()));
+        evaluated += evaluation.fallbacks.len();
         if linearized.fallbacks > 0 {
             let differences = central.linearize(x).unwrap();
             let g = gradient(&linearized.jacobian, &linearized.residuals);
@@ -155,7 +167,8 @@ fn a_benchmark_problem_whose_sensitivities_fail_falls_back_to_the_differences() 
         }
     }
     eprintln!(
-        "{} experiments fell back to the differences",
+        "{} experiments fell back to the differences in the jacobians, {evaluated} in the \
+         evaluations",
         sensitivities.sensitivity_fallbacks()
     );
 }

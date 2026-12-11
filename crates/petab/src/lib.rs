@@ -67,7 +67,7 @@ pub use tables::Table;
 
 pub use execute::SearchSpace;
 #[cfg(feature = "native")]
-pub use execute::{Executor, FitAnswer};
+pub use execute::{Executor, FitAnswer, SensitivityEvaluation};
 
 use thiserror::Error;
 
