@@ -264,8 +264,8 @@ Every function releases the GIL and uses `threads` threads (default: every CPU);
 |---|---|
 | `Problem.from_yaml("problem.yaml")`, `Problem.from_files(files, "problem.yaml")` | the problem, from disk or from the file contents |
 | `evaluate()` | log-likelihood, `chi2`, log priors and simulations at the nominal parameter values or at a point |
-| `fit()` | a fit of its parameters with an optimizer of the engine |
-| `fit_problem()` | a `FitProblem` for a python optimizer |
+| `fit()` | a fit of its parameters with an optimizer of the engine; `fit(hierarchical=True)` solves the offsets, scalings and sigmas it marks in closed form, see [hierarchical optimization](petab.md#hierarchical-optimization) |
+| `fit_problem()` | a `FitProblem` for a python optimizer; `fit_problem(hierarchical=True)` the one of the outer parameters of a hierarchical fit |
 | `profile(x)`, `fisher(x)`, `sensitivity()`, `predict(x)` | the [analyses at a point](petab.md#analyses-at-a-point) |
 | `sample(x, method=, samples=, seed=, proposal=, tempering=, ensemble=)` | the [samples of the posterior](mcmc.md) by Markov chain Monte Carlo, as arrays of numpy of the shape `(chains, samples + 1, parameters)` |
 | `predict_ensemble(members, levels=, quantiles=, weights=, noise=, points=, batch=)` | the [prediction bands of an ensemble](petab.md#prediction-bands-of-an-ensemble), every series an array of numpy; the members of `petab.ensemble_from_sample`, `ensemble_from_profiles` and `ensemble_from_runs` |

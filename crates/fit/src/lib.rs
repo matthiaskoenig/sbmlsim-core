@@ -37,6 +37,9 @@
 //! - [`profiling`] walks the profiles of sbmlsim's adaptive walk over any source of residuals,
 //!   one which asks a host for them as well: the analyses of a document `fitproblem/1` and of a
 //!   PEtab problem.
+//! - [`Inner`] is the inner problem of a hierarchical fit ([`Problem::with_inner`]): offsets,
+//!   scaling factors and standard deviations of measurements solved in closed form at every
+//!   evaluation, the optimizer searching the other parameters.
 //!
 //! The parameters live on a scale ([`Scale`]): an optimizer searches the logarithm of a
 //! parameter whose bounds span decades, which is what a fit of a PBPK model does, and the
@@ -60,6 +63,7 @@ mod evolution;
 mod formula;
 #[cfg(feature = "native")]
 mod identifiability;
+mod inner;
 mod loss;
 pub mod numbers;
 mod objective;
@@ -90,6 +94,7 @@ pub use derive::{ASK_DERIVE, Derive};
 pub use formula::{Expression, Op};
 #[cfg(feature = "native")]
 pub use identifiability::{Fisher, Profile, ProfilePoint, fisher, profile, profiles};
+pub use inner::{Inner, InnerKind, InnerMeasurement, InnerNoise, InnerParameter};
 pub use loss::{Loss, ResidualLoss};
 pub use objective::Objective;
 pub use optimize::{Algorithm, Evolution, Fit, Minimum, Settings, Stop, minimize};
