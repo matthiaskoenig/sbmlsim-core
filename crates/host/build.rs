@@ -131,7 +131,8 @@ fn main() {
             "cdylib",
             "--target",
             "wasm32-wasip1",
-            "--release",
+            "--profile",
+            "engine",
             "--locked",
             "--features",
             "exports",
@@ -143,7 +144,7 @@ fn main() {
             "-C",
             "link-arg=--export-memory",
         ],
-        "wasm32-wasip1/release/sbmlsim_engine.wasm",
+        "wasm32-wasip1/engine/sbmlsim_engine.wasm",
     );
     let mathlib = build(
         &workspace,

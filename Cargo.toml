@@ -54,6 +54,14 @@ roxmltree = "0.21"
 # `compiler.wasm` of `crates/wasm`, the compiler in a browser, and `plot.wasm` of
 # `crates/plot-wasm`, the renderer of the figures: as small as the page which fetches them
 # needs, since a module is downloaded before the first model is compiled or figure drawn
+# `engine.wasm` (`crates/host/build.rs`): the release build with link time optimization over its
+# crates in one unit, which gives the same bits at the same speed (Boehm and Fujita in Node) and a
+# module 9 % smaller (1575 to 1430 kB) for a page to fetch
+[profile.engine]
+inherits = "release"
+lto = true
+codegen-units = 1
+
 [profile.wasm]
 inherits = "release"
 opt-level = "z"
