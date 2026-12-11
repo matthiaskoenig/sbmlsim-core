@@ -9,7 +9,7 @@ use crate::Built;
 use crate::build::{
     BLACK, BLUE, GREY, NOTE_COLOR, WHITE, axis, below, category_axis, curve, edged_marker_style,
     element, extent, figure, format_g, label_rotation, line_style, padded, plot, quantile, rule,
-    text, title_of,
+    text, title_of, width_of,
 };
 use crate::input::{Evaluation, Group};
 use crate::points::Points;
@@ -68,12 +68,12 @@ fn jitter(i: usize) -> f64 {
     (i as f64 * golden).fract() - 0.5
 }
 
-/// The label of a group axis.
-fn group_label(by: Group) -> &'static str {
-    match by {
+/// The label of a group axis: the given one, else what the groups are of.
+fn group_label(e: &Evaluation, by: Group) -> &str {
+    e.group_label.as_deref().unwrap_or(match by {
         Group::Observable => "Observable",
         Group::Experiment => "Experiment",
-    }
+    })
 }
 
 /// The residuals per observable (or experiment) as box plots with their points.
@@ -87,16 +87,16 @@ pub fn residual_boxplot(e: &Evaluation) -> Built {
     let groups = &points.groups;
     let n = groups.len();
     let by_group = residuals(&points);
-    let width = (120.0 + 70.0 * n as f64).max(420.0);
+    let width = width_of(e.width, (120.0 + 70.0 * n as f64).max(420.0))?;
     let room = (width - 100.0) / n.max(1) as f64;
     let rotation = label_rotation(groups, room, 60.0 + room / 2.0);
     let title = title_of(&e.title, "Residuals");
     let height = 330.0 + below(groups, rotation) + if title.is_some() { 30.0 } else { 0.0 };
     let label = points.residual_label(false);
-    let mut x = category_axis(Some(group_label(points.by)), groups.clone());
+    let mut x = category_axis(Some(group_label(e, points.by)), groups.clone());
     x.tick_rotation = rotation;
     if n == 0 {
-        x = axis(Some(group_label(points.by)));
+        x = axis(Some(group_label(e, points.by)));
     }
     let mut y = axis(Some(label));
     y.grid = true;
@@ -215,7 +215,7 @@ pub fn cost_bar(e: &Evaluation) -> Built {
         },
     );
     let longest = crate::build::widest(groups);
-    let width = (600.0 + longest).max(640.0);
+    let width = width_of(e.width, (600.0 + longest).max(640.0))?;
     let height = (110.0 + 30.0 * n as f64).max(280.0) + if title.is_some() { 30.0 } else { 0.0 };
     let mut f = figure(width, height, 1, 3);
     f.title = title;
@@ -247,7 +247,7 @@ pub fn cost_bar(e: &Evaluation) -> Built {
             0,
             0,
             axis(Some(label)),
-            axis(Some(group_label(points.by))),
+            axis(Some(group_label(e, points.by))),
         );
         p.column_span = 3;
         empty(&mut p, "note", "no measurements");
@@ -318,9 +318,10 @@ pub fn cost_bar(e: &Evaluation) -> Built {
     // no share ends at the end of the axis; the upper end of the axis is then where every
     // other share ends inside the panel, from the width of the panel as the renderer lays it
     // out; again, as the end changes the ticks and the lengths of the bars
-    for _ in 0..3 {
+    let least_end = f.plots[0].x.max.unwrap_or(1.0);
+    for _ in 0..4 {
         place_shares(&mut f, &shown);
-        widen_for_texts(&mut f);
+        widen_for_texts(&mut f, &shown, least_end);
     }
     place_shares(&mut f, &shown);
     Ok(f)
@@ -376,36 +377,77 @@ fn place_shares(f: &mut sbmlsim_plot::Figure, costs: &[f64]) {
     }
 }
 
-/// Raises the upper end of the x axis of the first plot so that each of its texts right of a
-/// point ends 6 pixels inside the panel, at the width of the panel the renderer gives it.
-fn widen_for_texts(f: &mut sbmlsim_plot::Figure) {
-    let geometry = sbmlsim_plot::geometry(f);
-    let width = geometry.plots[0].rect.width;
+/// The largest share of its panel a text right of its bar takes, with its gaps: the bars keep at
+/// least the rest of the panel. A text beyond is given without its percentage, and beyond that
+/// still, at a width too narrow for its text, the axis is raised no further.
+const MOST_TEXT_SHARE: f64 = 0.6;
+
+/// Raises the upper end of the x axis of the first plot from `least_end` so that each text right
+/// of its bar (or of the start of the axis, "n/a") ends `SHARE_GAP` inside the panel, at the
+/// width of the panel the renderer gives it. The end is where the bar ends at the share of the
+/// panel the text leaves it: a bar of the length `l` from the start of the axis ends at
+/// `l / (1 - share)` of it.
+fn widen_for_texts(f: &mut sbmlsim_plot::Figure, costs: &[f64], least_end: f64) {
+    let width = sbmlsim_plot::geometry(f).plots[0].rect.width;
     let plot = &mut f.plots[0];
     let log = plot.x.scale == AxisScale::Log;
     let t = |v: f64| if log { libm::log10(v) } else { v };
-    let (Some(min), Some(mut max)) = (plot.x.min, plot.x.max) else {
+    let Some(min) = plot.x.min else {
         return;
     };
-    for e in &plot.elements {
-        if let ElementKind::Text {
-            x: Some(x),
-            text,
-            size,
-            anchor: Anchor::Start,
-            ..
-        } = &e.kind
-        {
-            let share = (sbmlsim_plot::text_width(text, size.unwrap_or(10.0)) + SHARE_GAP) / width;
-            if share >= 0.9 {
+    // the start of every text right of its bar, its offset from there in pixels and its text
+    let right = |plot: &mut sbmlsim_plot::Plot| -> Vec<(f64, f64, String, f64)> {
+        plot.elements
+            .iter()
+            .filter_map(|e| {
+                let k: usize = e.id.strip_prefix("share_")?.parse().ok()?;
+                match &e.kind {
+                    ElementKind::Text {
+                        x: Some(x),
+                        text,
+                        size,
+                        anchor: Anchor::Start,
+                        ..
+                    } => {
+                        let cost = costs.get(k).copied().unwrap_or(f64::NAN);
+                        let (at, offset) = if cost.is_finite() {
+                            (cost, SHARE_GAP)
+                        } else {
+                            (*x, 0.0)
+                        };
+                        Some((at, offset, text.clone(), size.unwrap_or(10.0)))
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    };
+    let share = |offset: f64, text: &str, size: f64| {
+        (offset + sbmlsim_plot::text_width(text, size) + SHARE_GAP) / width
+    };
+    let texts = right(plot);
+    if texts
+        .iter()
+        .any(|(_, offset, text, size)| share(*offset, text, *size) > MOST_TEXT_SHARE)
+    {
+        // every share without its percentage, so that they read alike
+        for e in &mut plot.elements {
+            if !e.id.starts_with("share_") {
                 continue;
             }
-            let end = t(min) + (t(*x) - t(min)) / (1.0 - share);
-            let end = if log { libm::pow(10.0, end) } else { end };
-            max = max.max(end);
+            if let ElementKind::Text { text, .. } = &mut e.kind
+                && let Some((cost, _)) = text.split_once(" (")
+            {
+                *text = cost.to_owned();
+            }
         }
     }
-    plot.x.max = Some(max);
+    let mut end = t(least_end);
+    for (at, offset, text, size) in right(plot) {
+        let share = share(offset, &text, size).min(MOST_TEXT_SHARE);
+        end = end.max(t(min) + (t(at) - t(min)) / (1.0 - share));
+    }
+    plot.x.max = Some(if log { libm::pow(10.0, end) } else { end });
 }
 
 /// Horizontal bars of a colour at the positions of the rows.

@@ -115,12 +115,26 @@ export function layoutSpec(spec, { width, height, expanded = false, titled = fal
  * the full window as high): the legends outside the plots grow a figure beyond its size, which
  * is then less by them.
  *
+ * A builder which places texts by their size in pixels lays its figure out for its own width,
+ * which they do not fit at another: with its `build`, the figure is built again for the width it
+ * is drawn at, the one of `layoutSpec`, so it is laid out for that width (at no less than its
+ * share of the width of its builder, as any other).
+ *
  * @param {object} spec the spec of the builder
  * @param {object} box the box of `layoutSpec`
  * @param {{geometry: (spec: object) => {width: number}}} plot the renderer
+ * @param {((width: number) => object)|null} [build] the spec of the builder for a width
  * @returns {object} the spec
  */
-export function sizeFigure(spec, box, plot) {
+export function sizeFigure(spec, box, plot, build = null) {
+  if (build) {
+    // the legends stay where the box puts them, which the width drawn at would move
+    const at = (width) => sizeFigure(build(width), { narrow: box.width < NARROW, ...box, width }, plot);
+    const { width } = layoutSpec(spec, box);
+    const sized = at(width);
+    // a figure narrowed for legends outside it is built again for the width it is drawn at
+    return sized.width === width ? sized : at(sized.width);
+  }
   const first = layoutSpec(spec, box);
   const drawn = plot.geometry(first);
   const wider = drawn.width - first.width;

@@ -48,7 +48,7 @@ watch(expanded, async (figure) => {
         </div>
       </div>
       <div class="expanded-body" tabindex="-1" autofocus>
-        <FigureView :spec="expanded.spec" layout expanded :label="expanded.title" />
+        <FigureView :spec="expanded.spec" :build="expanded.build" layout expanded :label="expanded.title" />
       </div>
     </template>
   </dialog>

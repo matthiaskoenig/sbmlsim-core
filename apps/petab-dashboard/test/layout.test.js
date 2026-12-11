@@ -238,6 +238,25 @@ describe.skipIf(runtime === null)("sizeFigure through plot.wasm", () => {
     }
   });
 
+  it("builds a figure again for the width it is drawn at, no less than its share of the builder's", () => {
+    const rows = ["Mandema1992__fm_mid1oh_iv", "Smith1981__fm_mid_po_tab", "a"].map((observableId) => ({ observableId, time: 0, measurement: 1 }));
+    const input = { measurements: rows, simulated: [1.1, 1.5, 3] };
+    const spec = plot.fitPlot("cost_bar", input);
+    const asked = [];
+    const build = (width) => {
+      asked.push(width);
+      return plot.fitPlot("cost_bar", { ...input, width });
+    };
+    for (const box of [{ width: 330 }, { width: 900 }, { width: 500, height: 900, expanded: true }]) {
+      asked.length = 0;
+      const sized = sizeFigure(spec, box, plot, build);
+      const width = box.expanded ? box.width : Math.max(box.width, Math.round(0.7 * spec.width));
+      expect(asked).toEqual([width]);
+      expect(sized.width).toBe(width);
+      expect(plot.geometry(sized).width).toBeCloseTo(width, 1);
+    }
+  });
+
   it("gives a spec whose figure with its legend fills the full window and no more", () => {
     const spec = panels(4);
     spec.legends[0].position = "bottom";

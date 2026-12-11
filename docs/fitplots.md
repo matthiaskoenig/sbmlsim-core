@@ -67,6 +67,10 @@ A refused input raises `ValueError` in python and `PlotError` in JavaScript, wit
 
 A panel without data says so (`no measurements`, `no trace of the iterations`) instead of showing empty axes, and so does a sensitivity panel whose indices are all zero, of an output which does not vary over the samples. Every title is a default one which `title` replaces, an empty `title` for none; `sensitivity` has no default title.
 
+### The width of a figure
+
+A builder lays its figure out for its own width, and a page may draw it at another one, as the PEtab dashboard does at the width of its card, at the same size of its text. Most plots do not depend on it. `cost_bar`, `residual_boxplot` and `parameters` place texts by their size in pixels: the share of a bar inside the bar where it fits and right of it where not, the rotation of the labels of the groups, the room right of the bounds for the values. Their input takes the `width` the figure is drawn at, and the figure is then laid out for it: the shares and the values end inside their panel, the values are given without their bounds where those would take most of the panel, and the label of the axis of the parameters is shorter where it would reach out of the figure. The room right of the bars and the bounds is at most 0.6 of the panel, so they keep at least 0.4 of it: where a share would need more, the shares are given without their percentages, and at a width too narrow even for those (far below a phone's) a text may still reach out of its panel. The other builders of the evaluation ignore the `width`.
+
 ## Inputs
 
 Every number may be `null` (no value) or a string such as `"Infinity"`. Fields the builders do not read are ignored, so the result of `PetabProblem.fit` and of `evaluate` can be passed as they are.
@@ -104,6 +108,8 @@ The input of `goodness_of_fit`, `bland_altman`, `residual_boxplot`, `cost_bar` a
 | `curves` | list of curves | simulated curves for `observables`, each `observable`, `experiment`, `time` and `values` (the answer of `predict` of a PEtab problem as it is); the prediction at the measured times without |
 | `log` | bool | a log axis of the values in `observables` |
 | `title` | string | the title |
+| `group_label` | string | the label of the axis of the groups of `residual_boxplot` and of a `cost_bar` without measurements (whose rows name their groups), `Observable` or `Experiment` without: what the groups are where the observables of the measurements stand for groups of another kind, e.g. `Error group` |
+| `width` | number | the width in pixels `residual_boxplot` and `cost_bar` are drawn at, see [The width of a figure](#the-width-of-a-figure) |
 
 The noise of a measurement is `normal`, `laplace`, `log-normal` or `log-laplace`: its `noiseDistribution`, else the one of its observable in `observables`, else `normal`; another name is an error. As PEtab, the residual of a measurement is `(y - f(x)) / sigma`, and of the natural logarithms `(ln y - ln f(x)) / sigma` for a log-normal or log-laplace noise, whose sigma is of the logarithm; a value which is not positive has no residual. `observables` draws the error bars of such a sigma from `y e^-sigma` to `y e^sigma`. The cost of `cost_bar` is the sum of the squared (weighted) residuals. A steady state measurement (`time` `inf`) has no place on a time axis and is left out of `observables`, which notes it.
 
@@ -133,6 +139,7 @@ The bands of the prediction are nested areas, the narrower ones darker, beneath 
 | `scales` | list of strings | `lin`, `log` or `log10` per parameter; without, `log10` for a positive lower and a finite upper bound, as PEtab estimates them |
 | `runs` | list of runs | the runs of the fit, whose converged final points are drawn |
 | `title` | string | the title |
+| `width` | number | the width in pixels the figure is drawn at, see [The width of a figure](#the-width-of-a-figure) |
 
 ### Profiles
 

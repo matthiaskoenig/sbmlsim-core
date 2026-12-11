@@ -2,8 +2,9 @@
 // A `figure/1` spec drawn by plot.wasm into the page, interactive (`attachFigure`), at the width
 // of its container so its text keeps its size: a new spec updates the figure in place. A figure
 // of a fixed `height` is drawn at that height; a plot of the report (`layout`) is laid out for
-// its box (`core/layout.js`), and an `expanded` one fills the height of its container too. The
-// colours of its elements follow the theme of the page (`themed`).
+// its box (`core/layout.js`), built again for the width it is drawn at with its `build`, and an
+// `expanded` one fills the height of its container too. The colours of its elements follow the
+// theme of the page (`themed`).
 import { onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 
 import { sizeFigure, themed } from "../core/layout.js";
@@ -12,6 +13,7 @@ import { theme } from "../theme.js";
 
 const props = defineProps({
   spec: { type: Object, default: null },
+  build: { type: Function, default: null },
   height: { type: Number, default: 300 },
   layout: { type: Boolean, default: false },
   expanded: { type: Boolean, default: false },
@@ -29,7 +31,8 @@ let frame = 0;
 function sized(spec, plot) {
   // a plain object: the figure clones what it draws, which a reactive proxy is not
   const raw = themed(toRaw(spec), theme.value);
-  if (props.layout) return sizeFigure(raw, { width: box.width, height: box.height, expanded: props.expanded }, plot);
+  const build = props.build && ((width) => themed(props.build(width), theme.value));
+  if (props.layout) return sizeFigure(raw, { width: box.width, height: box.height, expanded: props.expanded }, plot, build);
   return { ...raw, width: Math.max(280, Math.round(box.width)), height: props.height };
 }
 

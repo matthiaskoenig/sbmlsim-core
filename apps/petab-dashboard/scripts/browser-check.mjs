@@ -3,7 +3,8 @@
 // from two starts, checks that the results show the eight plots of the fit report in their
 // groups and its noise parameters marked with a row per error group, expands a plot to the full
 // window and closes it with Escape, downloads a plot as SVG and as PNG, and draws the report in
-// the dark theme and on a narrow screen; there it analyses the best fit: the Fisher information
+// the dark theme and on a narrow screen, the texts of the costs and the parameters inside their
+// panels; there it analyses the best fit: the Fisher information
 // with its correlations, the profiles of two parameters, the Sobol indices of a small design and
 // the elementary effects of Morris. Then it fits the estimated error model of midazolam, whose
 // noise parameters show their kind and group and whose residuals are drawn per error group,
@@ -36,6 +37,11 @@ const TIMEOUT = 180_000;
 
 /** The plots whose SVG is drawn at another width than the one it is shown at, scaled by the page. */
 const DRAWN_SCALED = `[...document.querySelectorAll(".plot")].filter((p) => { const svg = p.querySelector("svg.sbmlsim-figure"); return !svg || Math.abs(Number(svg.getAttribute("width")) - svg.getBoundingClientRect().width) > 1; }).map((p) => p.dataset.plot)`;
+
+/** The texts of the panels of the costs and the parameters which reach out of their panel, which
+ * cuts them off (its clip, in the space of the group it clips): the builders place them for the
+ * width the plot is drawn at. */
+const TEXTS_CUT = `[...document.querySelectorAll("[data-plot=cost] svg.sbmlsim-figure, [data-plot=parameters] svg.sbmlsim-figure")].flatMap((svg) => [...svg.querySelectorAll(".sbmlsim-text text")].filter((t) => { const clipped = t.closest("[clip-path]"); const clip = clipped?.getAttribute("clip-path").match(/#([^)]+)/)?.[1]; const rect = clip && svg.getElementById(clip)?.querySelector("rect"); if (!rect) return false; const [x, width] = [Number(rect.getAttribute("x")), Number(rect.getAttribute("width"))]; const box = t.getBBox(); const m = clipped.getScreenCTM().inverse().multiply(t.getScreenCTM()); const left = m.a * box.x + m.e; return left < x - 0.5 || left + m.a * box.width > x + width + 0.5; }).map((t) => t.textContent))`;
 
 /** The plots whose SVG is drawn narrower than it is shown, its text scaled up. */
 const DRAWN_NARROWER = `[...document.querySelectorAll(".plot")].filter((p) => { const svg = p.querySelector("svg.sbmlsim-figure"); return !svg || Number(svg.getAttribute("width")) < svg.getBoundingClientRect().width - 1; }).map((p) => p.dataset.plot)`;
@@ -292,9 +298,10 @@ async function main() {
     await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     // on a narrow screen a plot is drawn at the width of its card or wider, which it scales down,
     // never narrower and scaled up, and a grid of panels flows into one column at the width of its
-    // card; the page does not scroll sideways
+    // card; the page does not scroll sideways, and the texts of the costs and the parameters are
+    // inside their panels
     await until(
-      `(${DRAWN_NARROWER}).length === 0 && (${DRAWN_SCALED}).every((key) => !["goodness", "bland-altman", "observables"].includes(key)) && document.documentElement.scrollWidth <= 390`,
+      `(${DRAWN_NARROWER}).length === 0 && (${DRAWN_SCALED}).every((key) => !["goodness", "bland-altman", "observables"].includes(key)) && document.documentElement.scrollWidth <= 390 && (${TEXTS_CUT}).length === 0`,
       "the plots at the width of a narrow screen",
     );
     step("the plots fit a narrow screen");
@@ -360,7 +367,7 @@ async function main() {
       `document.querySelector("[data-plot=noise-residuals] svg.sbmlsim-figure") && [...document.querySelectorAll(".results section.card")].find((c) => c.querySelector("h2")?.textContent === "Noise")?.querySelectorAll("tbody tr").length === 2`,
       "the noise of two error groups and their residuals",
     );
-    await until(fitsNarrow, "the error model at the width of a narrow screen in the dark theme");
+    await until(`${fitsNarrow} && (${TEXTS_CUT}).length === 0`, "the error model at the width of a narrow screen in the dark theme");
     step("the error model of midazolam shows its kind and groups, and its residuals per error group");
 
     if (problems.length > 0) throw new Error(`the console has errors:\n${problems.join("\n")}`);

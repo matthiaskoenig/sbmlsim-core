@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { createFitPlots, loadPlot } from "../../../js/plot.mjs";
 import { noiseParameters } from "../src/core/noise.js";
-import { REPORT_GROUPS, REPORT_PLOTS, reportFigures, reportInputs } from "../src/core/report.js";
+import { REPORT_GROUPS, REPORT_PLOTS, remembered, reportFigures, reportInputs } from "../src/core/report.js";
 import { exampleTables, runtimeDir } from "./helpers.js";
 
 const tables = exampleTables("Perelson_Science1996");
@@ -254,6 +254,39 @@ describe.skipIf(runtime === null)("reportFigures through plot.wasm", () => {
     expect(points).toHaveLength(at.simulated.length);
     // ln(y / f) = -0.1 sin(k + 1), over the sigma 0.1
     expect(Math.max(...points.map(Math.abs))).toBeLessThanOrEqual(1 + 1e-9);
+  });
+
+  it("builds the plots which place texts by their size in pixels again for a width", () => {
+    const figures = rendered(reportFigures({ summary, result, evaluation, fitPlots }));
+    const atWidth = REPORT_PLOTS.filter((slot) => slot.atWidth && !slot.optional).map(({ key }) => key);
+    expect(atWidth).toEqual(["residuals", "cost", "parameters"]);
+    for (const figure of Object.values(figures)) expect(typeof figure.build, figure.key).toBe(atWidth.includes(figure.key) ? "function" : "undefined");
+    for (const key of atWidth) {
+      for (const width of [360, 1200]) {
+        const spec = figures[key].build(width);
+        expect(spec.width).toBe(width);
+        expect(spec.title).toBe(figures[key].spec.title);
+        expect(plot.render(spec)).toMatch(/^<svg/);
+      }
+    }
+  });
+
+  it("builds a figure for a width once, of the eight widths used last", () => {
+    const asked = [];
+    const build = remembered((width) => {
+      asked.push(width);
+      return { width };
+    });
+    const first = build(360);
+    // a theme or a height which changes draws the figure of the same width again
+    expect(build(360)).toBe(first);
+    for (const width of [400, 410, 420, 430, 440, 450, 460]) build(width);
+    expect(build(360)).toBe(first);
+    expect(asked).toEqual([360, 400, 410, 420, 430, 440, 450, 460]);
+    // the ninth width forgets the one used longest ago, 400
+    build(470);
+    build(400);
+    expect(asked.slice(-2)).toEqual([470, 400]);
   });
 
   it("shows every decade of the traces, which a fit from a far start spans more than six of", () => {

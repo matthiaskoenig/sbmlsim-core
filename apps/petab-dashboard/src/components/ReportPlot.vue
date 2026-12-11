@@ -32,7 +32,7 @@ defineEmits(["expand", "download"]);
       </div>
     </div>
     <div v-if="figure.spec" class="plot-body">
-      <FigureView :spec="figure.spec" layout :label="figure.title" />
+      <FigureView :spec="figure.spec" :build="figure.build" layout :label="figure.title" />
     </div>
     <div v-else class="empty" :class="{ failed: figure.error }">
       <Icon :name="figure.error ? 'alert' : 'chart'" />

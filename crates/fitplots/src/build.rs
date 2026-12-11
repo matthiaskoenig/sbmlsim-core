@@ -203,6 +203,19 @@ pub fn figure(width: f64, height: f64, rows: u32, columns: u32) -> Figure {
     }
 }
 
+/// The width of a figure: the one it is drawn at, the `width` of its input, else its own.
+///
+/// # Errors
+///
+/// A given width which is not a positive number.
+pub fn width_of(given: Option<f64>, own: f64) -> Result<f64, String> {
+    match given {
+        None => Ok(own),
+        Some(width) if width.is_finite() && width > 0.0 => Ok(width),
+        Some(width) => Err(format!("the width {width} is not a positive number")),
+    }
+}
+
 /// The title of a figure: the given one, none for an empty one, else the default.
 pub fn title_of(given: &Option<String>, default: &str) -> Option<String> {
     match given {
