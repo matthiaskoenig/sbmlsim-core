@@ -43,7 +43,9 @@ Evaluations use the native integrator, with at most one worker per experiment an
 | `simulation_metadata` | a fresh dict of tuples in measurement order: `observableId`, `experimentId` and `time`, with `modelId` first for several models |
 | `evaluate(x=None, *, simulation_table=True, sensitivities=False)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated`, `sigma` and `log_likelihoods` (per measurement), `simulation_table` (TSV) and `failures`; with `sensitivities`, also `simulated_sensitivities` |
 | `llh(x=None)` | the log-likelihood alone |
-| `fit(settings=None, threads=None, hierarchical=False)` | a fit from the nominal values; `settings` is the `optimizer` of [`fit/1`](fitting.md#the-optimizer). Gives `x`, the PEtab `objective`, the `status`, the counts and the `inner_parameters` of a [hierarchical fit](#hierarchical-optimization) |
+| `fit(settings=None, starts=None, seed=0, sampling="uniform", threads=None, hierarchical=False)` | a fit from the nominal values or from several [starts](#starts); `settings` is the `optimizer` of [`fit/1`](fitting.md#the-optimizer). Gives the best run, its `x`, the PEtab `objective`, the `status`, the counts, its `start` and `trace`, the `inner_parameters` of a [hierarchical fit](#hierarchical-optimization), and every run as `runs` |
+| `draw_starts(count, seed=0, sampling="uniform")` | points drawn uniformly in the search space or from the priors, see [starts](#starts) |
+| `identity` | the `digest` of the files, the `engine` and the `parameters`, which a [store of results](#storing-the-results) names |
 | `fit_problem(threads=None, jacobian="auto", hierarchical=False)`, `cost_offset` | the [`FitProblem`](fitting.md#python), whose cost is the objective plus `cost_offset`; `jacobian` as in [the jacobian of a step](fitting.md#the-jacobian-of-a-step); `hierarchical` searches the outer parameters alone |
 
 The options of `from_yaml` and `from_files`:
@@ -143,6 +145,23 @@ Half the sum of squares of the residuals is the PEtab objective (negative log-li
 **Tolerances.** Where the settings give none, `gradient_tolerance`, `step_tolerance` and `cost_tolerance` of [the optimizer](fitting.md#the-optimizer) default to the integrator's relative tolerance, at least `1e-8` (`Plan::fit_settings`), as sbmlsim's `default_tolerance`. The command line, `Problem.fit` and `problem.fit()` in a page (`gradientTolerance`, `stepTolerance`, `costTolerance`) share these defaults. The statuses are those of [the answer](fitting.md#the-answer).
 
 **Refusals.** A prior whose density is unbounded between the parameter bounds has no maximum and is refused: a gamma of shape below one, a chi-squared of fewer than two degrees of freedom and a log-Laplace of scale above one, at a lower bound of zero (e.g. cases 0024 and 0025 of the test suite).
+
+### Starts
+
+A fit of several starts runs one optimizer from every start, next to each other, and gives the best run with every run as `runs`. The first start is the nominal values; the others are drawn from a seed, either uniformly in the search space (`log10` of a parameter of positive bounds), or from the priors of the parameters, each truncated at its bounds by the inverse of its distribution function (every kind of PEtab prior; a parameter without a prior is drawn uniformly). The draws are the same bits in python, on the command line and in a page, on any number of threads, and the first `k` draws of a seed are the same whatever their number.
+
+```python
+fit = problem.fit(starts=20, seed=1, sampling="prior")
+fit["runs"][3]["start"]  # the fourth start, a draw of the priors
+problem.draw_starts(5, seed=1, sampling="prior")  # the draws alone
+```
+
+```javascript
+const fit = await problem.fit({ starts: 20, seed: 1, sampling: "prior" });
+problem.drawStarts(5, { seed: 1, sampling: "prior" });
+```
+
+On the command line `sbmlsim-core petab problem.yaml --fit --starts 20 --seed 1 --sampling prior`. The draws start the chains of a sampling as well: `problem.sample(starts=problem.draw_starts(4, sampling="prior"))`. A uniform draw needs finite bounds; a parameter with an infinite bound is drawn from its prior or given its start. Since 0.81.0 a page draws its uniform starts in `compiler.wasm` as python does, so the uniform starts of a seed differ from those of earlier versions of the package.
 
 ## Hierarchical optimization
 
@@ -282,6 +301,35 @@ fit = problem.fit()
 answer = problem.sample(fit["x"], method="ensemble", samples=2000, seed=1)
 answer["values"].shape  # (walkers, 2001, parameters)
 ```
+
+## Storing the results
+
+A store of results (`results/1`) is one JSON document of the answers of the analyses of a problem, which python, JavaScript and Rust read and write: the identity of the problem and a list of entries, each a `kind`, an optional `name` and a `value`. The entries of `fit`, `profile`, `sample` and `ensemble` read back as the answers of `fit`, `profile`, `sample` and the [prediction bands of an ensemble](#prediction-bands) of the language that reads them, every run, trace, profile, chain and band; an entry of any other kind is a value of its own (lists, numbers, texts and arrays), stored as it is.
+
+```python
+from sbmlsim_core import results
+
+store = results.Results(problem)
+store.add("fit", problem.fit(starts=20, sampling="prior"))
+store.add("sample", problem.sample(starts=problem.draw_starts(4, sampling="prior")))
+store.save("session.json")
+
+store = results.load("session.json", problem=problem)
+store.get("fit")["runs"]  # the runs, as fit gave them
+```
+
+```javascript
+import { loadResults, saveResults } from "sbmlsim-core/results";
+
+const text = saveResults({ problem, entries: [{ kind: "fit", value: fit }] });
+const { entries, warnings } = loadResults(text, { problem });
+```
+
+In Rust `sbmlsim_petab::results::Results` pushes and reads any serde value by its kind; the command line writes the runs of `--fit` and the chains of `--sample` with `--results session.json`.
+
+**Every double to the bit.** An array of doubles (a numpy array, a `Float64Array`, a vector of Rust, a list of floats) is the object `{"f64": "<base64>", "shape": [...]}` of its little-endian bytes, without `shape` for a list; a single number which is not finite is such an object of the shape `[]`. A store holds every double as it was, infinities, `NaN` and `-0` included, and is about a third larger than the doubles themselves; a value of a store reads back to the bit in every language (numpy arrays as numpy arrays of `float64`, typed arrays of JavaScript as `Float64Array`s). The key `f64` is reserved for these arrays.
+
+**The identity of the problem.** A store names the problem it holds the results of: the `digest` of its files (`sha256:` and the SHA-256 of the YAML file and of every file it reads, by their names relative to it, every `\r\n` read as `\n`, the same for the same files on disk, in python, in a page and in a checkout of Windows), the version of the `engine` and the ids of the estimated `parameters`. `problem.identity` gives it. Read with a problem, a store of another digest or of other parameters is refused (`ValueError` in python, `ResultsError` in JavaScript, an error of `Results::check` in Rust), unless the check is turned off (`check=False`, `{ check: false }`); a store of another version of the engine is read with a warning (a `ResultsWarning` in python, `warnings` in JavaScript, `EngineMismatch` in Rust), since its numbers may differ from those of this engine in their last digits.
 
 ## The extension of sbmlsim
 

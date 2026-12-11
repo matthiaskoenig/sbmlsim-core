@@ -31,6 +31,10 @@
 //!    Markov chain Monte Carlo (`sample/1`), natively and ask/tell for a host which simulates.
 //! 6. [`ensemble`] predicts an ensemble of points (samples, points of profiles, runs of a
 //!    multistart) and summarizes it as prediction bands, natively and ask/tell.
+//! 7. [`starts`] draws the starts of a fit, uniformly in the search space or from the priors
+//!    ([`Prior::draw`]), and [`Executor::fit_runs`] fits from every one of them; [`results`]
+//!    is the store of the answers of the analyses (`results/1`), which python and JavaScript
+//!    read and write as well.
 //!
 //! The semantics are the ones of the specification of PEtab v2; [`Plan`] says how each of them
 //! maps onto a request of the engine, and `docs/petab.md` what is supported.
@@ -42,7 +46,9 @@ pub mod likelihood;
 pub mod math;
 mod plan;
 pub mod problem;
+pub mod results;
 pub mod sample;
+pub mod starts;
 mod tables;
 
 mod execute;

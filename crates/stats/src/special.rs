@@ -710,10 +710,44 @@ pub fn gamma_p_inv(a: f64, p: f64) -> f64 {
     if p == 1.0 {
         return f64::INFINITY;
     }
-    let upper = p >= 0.5;
     // 1 - p is exact for p of at least one half
-    let tail = if upper { 1.0 - p } else { p };
-    let ln_p = libm::log(p);
+    if p >= 0.5 {
+        gamma_inv(a, 1.0 - p, true, libm::log(p))
+    } else {
+        gamma_inv(a, p, false, libm::log(p))
+    }
+}
+
+/// The `x` of `Q(a, x) = q` of a positive finite `a` and a `q` in `[0, 1]`,
+/// `scipy.special.gammainccinv`: infinite at zero, zero at one.
+///
+/// The quantile of [`gamma_p_inv`] of `p = 1 - q`, from `q` itself where it is the smaller
+/// tail, so an upper tail below the rounding of `1 - q` keeps its digits (the quantile of a
+/// truncation far in the upper tail of a gamma distribution).
+#[must_use]
+pub fn gamma_q_inv(a: f64, q: f64) -> f64 {
+    if !(a > 0.0 && a.is_finite() && (0.0..=1.0).contains(&q)) {
+        return f64::NAN;
+    }
+    if q == 0.0 {
+        return f64::INFINITY;
+    }
+    if q == 1.0 {
+        return 0.0;
+    }
+    // 1 - q is exact for q of at least one half; where it is not, its logarithm only bounds
+    // the quantile from below
+    let ln_p = libm::log(1.0 - q);
+    if q <= 0.5 {
+        gamma_inv(a, q, true, ln_p)
+    } else {
+        gamma_inv(a, 1.0 - q, false, ln_p)
+    }
+}
+
+/// The quantile of [`gamma_p_inv`] and [`gamma_q_inv`] of the smaller tail `tail`, the upper
+/// one `Q` or the lower one `P`, and the logarithm `ln_p` of the lower tail.
+fn gamma_inv(a: f64, tail: f64, upper: bool, ln_p: f64) -> f64 {
     // P(a, x) <= x^a / Γ(a + 1): the quantile is at least the one of the bound, and below
     // 1e-300 it is that one, where the factor e^-x of P is one to a rounding
     let ln_power = (ln_p + ln_gamma(a + 1.0)) / a;
