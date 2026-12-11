@@ -169,7 +169,7 @@ Preparation resolves output columns, times, changes and varying targets once; ev
 | `sbmlsim-cli` | the command line `sbmlsim-core` |
 | `sbmlsim-sbml` | the SBML core reader, every level and version, on crates.io |
 
-The wasmtime `Runtime`: `Runtime::embedded()` uses the built-in `engine.wasm` and `mathlib.wasm`, `Runtime::new(engine_wasm, mathlib_wasm)` takes other builds, `Runtime::with_max_memory` and `Runtime::with_execution_timeout` bound an instance, and `Instance::wasi_calls` counts calls into the host. The exports of `engine.wasm` are documented in `crates/engine/src/exports.rs`.
+The wasmtime `Runtime`: `Runtime::embedded()` uses the built-in `engine.wasm` and `mathlib.wasm`, `Runtime::new(engine_wasm, mathlib_wasm)` takes other builds, `Runtime::with_max_memory` and `Runtime::with_execution_timeout` bound an instance, `Runtime::manual_execution_clock` takes the execution deadlines off the time of the machine for a test which drives them (`ExecutionClock::advance`), and `Instance::wasi_calls` counts calls into the host. The exports of `engine.wasm` are documented in `crates/engine/src/exports.rs`.
 
 ## Without WebAssembly
 

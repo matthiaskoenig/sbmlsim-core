@@ -1076,33 +1076,30 @@ def test_a_fit_of_a_document_is_interrupted_with_the_runs_which_finished() -> No
     assert 1 <= len(runs) < size
 
 
-def test_a_fit_of_a_document_is_interrupted_by_a_signal_while_it_runs() -> None:
+def test_a_fit_of_a_document_is_interrupted_by_a_signal_while_it_runs(
+    interrupting,
+) -> None:
     """A Ctrl-C which arrives while the fit runs, outside of any callback, stops it.
 
-    The interrupt is raised from another thread while the caller waits for the fit, so it is
-    the check of the signals of the loop which waits that sees it, and not the interpreter in a
-    callback: 100000 runs take about 30 s, the interrupted fit a fraction of a second.
+    The interrupt is raised from another thread once the fit lets go of the GIL, so it is
+    the check of the signals of the loop which waits that sees it, and not the interpreter
+    in a callback: 100000 runs are about 30 s of work, the interrupted fit a fraction of a
+    second, which the CPU time of the process tells whatever else the machine runs.
     """
-    import _thread
-    import threading
     import time
 
     record = _record("toy_decay")
-    timer = threading.Timer(0.2, _thread.interrupt_main)
-    began = time.perf_counter()
-    timer.start()
-    try:
-        with pytest.raises(KeyboardInterrupt):
-            fitproblem.fit(
-                record["problem"]["problem"],
-                _models(record),
-                seed=1234,
-                size=100000,
-                threads=1,
-            )
-    finally:
-        timer.cancel()
-    assert time.perf_counter() - began < 10.0
+    models = _models(record)
+    began = time.process_time()
+    with pytest.raises(KeyboardInterrupt), interrupting():
+        fitproblem.fit(
+            record["problem"]["problem"],
+            models,
+            seed=1234,
+            size=100000,
+            threads=1,
+        )
+    assert time.process_time() - began < 10.0
 
 
 def test_the_analyses_and_the_fit_of_a_document_problem() -> None:

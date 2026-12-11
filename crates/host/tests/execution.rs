@@ -2,12 +2,13 @@
 //! cannot abort or hang the test runner.
 
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "native")]
 use sbmlsim_abi::EngineError;
 use sbmlsim_abi::{ModelDescription, SimulationRequest};
-use sbmlsim_host::Runtime;
+use sbmlsim_host::{ExecutionClock, Runtime};
 
 fn fixtures(body: &str) -> (Vec<u8>, ModelDescription, SimulationRequest) {
     let wat = include_str!("decay.wat").replace(
@@ -40,8 +41,8 @@ fn child(name: &str, run: impl FnOnce()) {
             break;
         }
         // Each child first compiles the embedded runtime. Concurrent tests on a busy
-        // runner can spend more than 15 seconds there; the 20 ms model deadlines are
-        // checked independently after compilation.
+        // runner can spend more than 15 seconds there; the 20 ms model deadlines follow
+        // a clock of the test, which lets their time pass only while a call runs.
         if started.elapsed() > Duration::from_secs(60) {
             process.kill().unwrap();
             process.wait().unwrap();
@@ -49,6 +50,25 @@ fn child(name: &str, run: impl FnOnce()) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Runs `call` while another thread lets the time of `clock` pass, step by step, so that a
+/// call which never ends by itself runs into its deadline. The time passes only while the
+/// call runs: what the test does before and after it takes none of its deadlines, however
+/// long a busy machine holds it back.
+fn advancing<T>(clock: &ExecutionClock, call: impl FnOnce() -> T) -> T {
+    let ended = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !ended.load(Ordering::SeqCst) {
+                clock.advance(Duration::from_millis(10));
+                std::thread::yield_now();
+            }
+        });
+        let answer = call();
+        ended.store(true, Ordering::SeqCst);
+        answer
+    })
 }
 
 #[test]
@@ -80,12 +100,17 @@ fn deadline_interrupts_wasm_and_native_rhs() {
         let runtime = Runtime::embedded()
             .unwrap()
             .with_execution_timeout(Some(Duration::from_millis(20)));
+        let clock = runtime.manual_execution_clock();
         let loaded = runtime.load(&wasm, &desc).unwrap();
         let mut native = runtime.instantiate_native(&wasm, &desc).unwrap();
         drop(runtime);
         let mut instance = loaded.instantiate().unwrap();
         drop(loaded);
-        for result in [instance.simulate(&req), native.simulate(&req)] {
+        // the clock advances nothing of what is dropped: the instances keep their deadlines
+        for result in [
+            advancing(&clock, || instance.simulate(&req)),
+            advancing(&clock, || native.simulate(&req)),
+        ] {
             assert!(
                 matches!(result, Err(EngineError::Internal(ref message)) if message.contains("interrupt")),
                 "{result:?}"
@@ -109,8 +134,9 @@ fn deadline_covers_loading_and_direct_model_functions() {
         let runtime = Runtime::embedded()
             .unwrap()
             .with_execution_timeout(Some(Duration::from_millis(20)));
+        let clock = runtime.manual_execution_clock();
         let mut functions = runtime.model_functions(&wasm, &desc).unwrap();
-        let error = functions.rhs(0.0, &[1.0], &[0.5, 0.0]).unwrap_err();
+        let error = advancing(&clock, || functions.rhs(0.0, &[1.0], &[0.5, 0.0])).unwrap_err();
         assert!(format!("{error:#}").contains("interrupt"));
         assert!(
             functions
@@ -124,7 +150,9 @@ fn deadline_covers_loading_and_direct_model_functions() {
             "(loop $forever (br $forever))",
         );
         let wasm = wat::parse_str(wat).unwrap();
-        let error = runtime.instantiate(&wasm, &desc).err().unwrap();
+        let error = advancing(&clock, || runtime.instantiate(&wasm, &desc))
+            .err()
+            .unwrap();
         assert!(format!("{error:#}").contains("interrupt"));
     });
 }
@@ -147,16 +175,21 @@ fn models_cannot_allocate_private_tables() {
 
 #[test]
 fn idle_accessors_start_their_own_deadlines() {
+    // The deadlines follow a clock of the test, so no call runs past its 20 ms however long a
+    // busy machine holds it back, and the 60 ms after a call pass at once: an accessor which
+    // kept the deadline of the call before it would be interrupted.
     let (wasm, desc, req) = fixtures("(f64.store (local.get $ydot) (f64.const 0))");
     let runtime = Runtime::embedded()
         .unwrap()
         .with_execution_timeout(Some(Duration::from_millis(20)));
+    let clock = runtime.manual_execution_clock();
     let mut instance = runtime.instantiate(&wasm, &desc).unwrap();
     instance.simulate(&req).unwrap();
-    std::thread::sleep(Duration::from_millis(60));
+    clock.advance(Duration::from_millis(60));
     assert!(instance.stats().is_ok());
-    std::thread::sleep(Duration::from_millis(60));
+    clock.advance(Duration::from_millis(60));
     assert!(instance.output_address().is_ok());
+    clock.advance(Duration::from_millis(60));
     assert!(instance.simulate(&req).is_ok());
 }
 

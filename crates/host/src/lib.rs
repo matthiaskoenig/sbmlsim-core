@@ -73,9 +73,9 @@ mod wasi;
 pub use artifact_cache::ArtifactCache;
 pub use cache::ModuleCache;
 #[cfg(feature = "wasm-runtime")]
-pub use execution::DEFAULT_EXECUTION_TIMEOUT;
-#[cfg(feature = "wasm-runtime")]
 use execution::Execution;
+#[cfg(feature = "wasm-runtime")]
+pub use execution::{DEFAULT_EXECUTION_TIMEOUT, ExecutionClock};
 #[cfg(feature = "native")]
 pub use native::NativeInstance;
 #[cfg(feature = "native")]
@@ -359,6 +359,14 @@ impl Runtime {
     pub fn with_execution_timeout(mut self, timeout: Option<std::time::Duration>) -> Runtime {
         self.execution.timeout = timeout;
         self
+    }
+
+    /// Takes the execution deadlines of the runtime, of its models and of their instances and
+    /// steppers off the time of the machine, for good: their time passes only by
+    /// [`ExecutionClock::advance`] of the clock this gives. The models of a `NativeCRuntime`
+    /// keep the wall-clock deadline of their own.
+    pub fn manual_execution_clock(&self) -> ExecutionClock {
+        self.execution.manual()
     }
 
     /// The runtime of the embedded [`ENGINE_WASM`] and [`MATHLIB_WASM`].

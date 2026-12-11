@@ -215,60 +215,60 @@ def test_a_fit_whose_model_has_not_the_parameter_raises(decay, data):
 
 
 def test_a_fit_runs_without_the_gil(decay, slow):
-    # a thread of python which does nothing but count cannot run while a call holds the GIL,
-    # so the ticks it makes are the proof that the fit let go of it
-    ticks = 0
-    stop = threading.Event()
+    # A thread of python which waits for the GIL from before the fit on gets it only when a
+    # call lets go of it, as the switch interval keeps the main thread from handing it over
+    # in the eval loop: the thread running before the fit returned is the proof that the fit
+    # let go of it, whatever else the machine runs.
+    returned = False
+    seen: list[bool] = []
+    ready = threading.Event()
 
-    def tick() -> None:
-        nonlocal ticks
-        while not stop.is_set():
-            ticks += 1
+    def witness() -> None:
+        ready.wait()
+        seen.append(returned)
 
-    ticker = threading.Thread(target=tick)
-    ticker.start()
+    switch = sys.getswitchinterval()
+    sys.setswitchinterval(1000.0)
+    thread = threading.Thread(target=witness)
+    thread.start()
     try:
-        answer = decay.fit(
+        ready.set()
+        decay.fit(
             slow | {"optimizer": slow["optimizer"] | {"max_iterations": 4}}, threads=2
         )
+        returned = True
     finally:
-        stop.set()
-        ticker.join()
+        sys.setswitchinterval(switch)
+        thread.join()
 
-    assert answer["seconds"] > 0.1, "the fit was too short to tell"
-    assert ticks > 1000, f"the fit held the GIL, the ticker made {ticks} ticks"
+    assert seen == [False], "the fit held the GIL until it returned"
 
 
-def test_a_long_fit_is_interrupted(decay, slow):
+def test_a_long_fit_is_interrupted(decay, slow, interrupting):
     # the interrupt has to reach the fit while it runs, which the check of the optimizer per
     # iteration sees; the fit is 200 generations of a condition of 80 ms, so it cannot have
-    # ended before the timer either. The elapsed time is the claim of the test, so the
-    # interrupt is caught here and not with `pytest.raises` (see `test_batch.py`).
-    calibrated = time.perf_counter()
+    # ended before the interrupt, which comes once the fit lets go of the GIL. The work of
+    # the fit, the CPU time of the process, is the claim of the test, so the interrupt is
+    # caught here and not with `pytest.raises` (see `test_batch.py`).
+    calibrated = time.process_time()
     decay.fit(
         slow | {"optimizer": slow["optimizer"] | {"max_iterations": 1}}, threads=2
     )
-    generation = time.perf_counter() - calibrated
-    interrupt = threading.Timer(0.05, _thread.interrupt_main)
-    switch = sys.getswitchinterval()
-    sys.setswitchinterval(1000.0)
-    started = time.perf_counter()
+    generation = time.process_time() - calibrated
+    started = time.process_time()
     try:
-        interrupt.start()
-        decay.fit(slow, threads=2)
-        for _ in range(1000):
-            pass
+        with interrupting():
+            decay.fit(slow, threads=2)
+            for _ in range(1000):
+                pass
         interrupted = False
     except KeyboardInterrupt:
         interrupted = True
-    finally:
-        interrupt.cancel()
-        sys.setswitchinterval(switch)
-    elapsed = time.perf_counter() - started
+    work = time.process_time() - started
 
     assert interrupted, "the fit was never interrupted"
-    assert elapsed < 10 * generation + 1.0, (
-        f"the fit of {elapsed:.3f} s was not stopped at its next generation "
+    assert work < 10 * generation, (
+        f"the fit of {work:.3f} s of work was not stopped at its next generation "
         f"({generation:.3f} s)"
     )
 
