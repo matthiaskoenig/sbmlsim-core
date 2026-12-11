@@ -196,6 +196,10 @@ The [glimepiride app](https://matthiaskoenig.github.io/sbmlsim-web/examples/glim
 
 `figure.mjs` makes a rendered figure interactive (`attachFigure(container, plot, spec, { readout, select, toggle, format })`): legend toggles, selection and a read-out of the point under the pointer. `hydrate.mjs` (`hydrateFigures(document, { wasm })`) does it for every `<figure data-figure="KEY">` of a static report. See [Interactive figures](https://matthiaskoenig.github.io/sbmlsim-core/javascript/#interactive-figures).
 
+## Dependencies
+
+The package has no runtime dependencies of npm: it is plain ES modules and the WebAssembly modules of `runtime/`. `engine.wasm` contains [SUNDIALS](https://github.com/LLNL/sundials) 7.9.0 (CVODES, IDA; BSD-3-Clause) and KLU, BTF, AMD and COLAMD of [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) 7.14.1 (KLU, BTF: LGPL-2.1-or-later; AMD, COLAMD: BSD-3-Clause); `compiler.wasm` contains the optimizers of [basin](https://github.com/jolars/basin) 4.1.0 (MIT OR Apache-2.0) for the fits of a page; `plot.wasm` contains [charton](https://github.com/wangjiawen2013/charton) 0.9.2 (Apache-2.0); `mathlib.wasm`, the math of the models, contains [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) 0.2.16 (MIT). `runtime/THIRD_PARTY.md` lists every crate compiled into the modules; see also the [dependencies of the repository](https://github.com/matthiaskoenig/sbmlsim-core#dependencies).
+
 ## License
 
 The JavaScript is MIT licensed. `runtime/engine.wasm` contains SUNDIALS (BSD-3-Clause) and KLU with AMD, COLAMD and BTF of SuiteSparse (LGPL-2.1-or-later), and `runtime/plot.wasm` contains charton (Apache-2.0) and permissively licensed crates; `runtime/THIRD_PARTY.md` has the notices and license texts. The package as a whole is `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`.

@@ -11,7 +11,7 @@ description = "The C, QFunction and CUDA targets of sbmlsim-core: native model c
 
 [dependencies]
 # the loader of the compiled library (dlopen, dlsym)
-libloading = "0.8"
+libloading = "0.9"
 sbmlsim-abi = { path = "../abi" }
 # the description of a model, built as the WebAssembly target builds it
 sbmlsim-codegen = { path = "../codegen" }

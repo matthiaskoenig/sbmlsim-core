@@ -76,7 +76,7 @@ macro_rules! levenberg_marquardt {
             solver = solver.with_absolute_scaled_gradient_tolerance(tolerance);
         }
         solver
-            .with_relative_step_tolerance::<Vec<f64>, f64>(settings.step_tolerance)
+            .with_relative_iterate_change_tolerance::<Vec<f64>, f64>(settings.step_tolerance)
             .with_relative_cost_change_tolerance(settings.cost_tolerance)
     }};
 }
@@ -611,6 +611,29 @@ pub(crate) fn record(trace: &mut Vec<f64>, iteration: u64, cost: f64) {
         trace.truncate(at);
     }
     trace.push(cost);
+}
+
+/// The cost of the point of a state of basin, infinite before the optimizer evaluated it.
+pub(crate) fn current_cost<S: basin::State<Float = f64>>(state: &S) -> f64 {
+    state
+        .current_record()
+        .and_then(|record| record.cost)
+        .unwrap_or(f64::INFINITY)
+}
+
+/// The cost of the best point of a state of basin, infinite before it selected one.
+pub(crate) fn best_cost<S: basin::State<Float = f64>>(state: &S) -> f64 {
+    state
+        .selected_record()
+        .and_then(|record| record.cost)
+        .unwrap_or(f64::INFINITY)
+}
+
+/// The best point of a state of basin, its point before it selected one.
+pub(crate) fn best_param<S: basin::State<Param = Vec<f64>, Float = f64>>(state: &S) -> &Vec<f64> {
+    state
+        .selected_record()
+        .map_or_else(|| state.param(), |record| record.param)
 }
 
 /// A [`Problem`] as a least squares problem of basin, which its Levenberg-Marquardt fits.
@@ -1315,7 +1338,7 @@ fn levenberg_marquardt_run(
             let mut trace = trace
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            record(&mut trace, state.iter(), state.cost());
+            record(&mut trace, state.iter(), current_cost(state));
             drop(trace);
             stop.stopped()
                 .then(|| ApplicationStop::new("the fit was stopped"))

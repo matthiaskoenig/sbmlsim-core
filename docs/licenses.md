@@ -19,7 +19,7 @@ The code of sbmlsim-core is MIT licensed (`LICENSE`, Copyright (c) 2026 Matthias
 
 ## The renderer
 
-`plot.wasm` (the crate `sbmlsim-plot-wasm`) contains charton 0.9.1 (Apache-2.0) and permissive crates used under their Apache-2.0 or MIT option. `sbmlsim-host`, `sbmlsim-cli` and the JavaScript package, which carry it, are under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`.
+`plot.wasm` (the crate `sbmlsim-plot-wasm`) contains charton 0.9.2 (Apache-2.0) and permissive crates used under their Apache-2.0 or MIT option. `sbmlsim-host`, `sbmlsim-cli` and the JavaScript package, which carry it, are under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0`.
 
 The python package also links the renderer natively with PNG output (resvg and its crates, among them arrayref under BSD-2-Clause, slotmap and zlib-rs under Zlib, yoke and zerofrom under Unicode-3.0) and embeds the fonts Inter, Noto Sans Mono and Noto Sans Math (OFL-1.1). Its wheel is under `MIT AND BSD-3-Clause AND LGPL-2.1-or-later AND Apache-2.0 AND BSD-2-Clause AND Zlib AND Unicode-3.0 AND OFL-1.1`.
 
@@ -38,8 +38,8 @@ Also compiled in, under permissive licenses (texts in their sources):
 | `mathlib.wasm` | libm (MIT) |
 | `compiler.wasm` (for PEtab fits) | basin, rand, rand_core, rand_chacha, rand_distr, ppv-lite86, num-traits, bitflags (MIT OR Apache-2.0); zerocopy (BSD-2-Clause OR Apache-2.0 OR MIT); pkpdutils-core (MIT) |
 | `model.wasm` | no third-party code |
-| python extension (all targets but macOS) | mimalloc 3.3.2 (MIT, through `libmimalloc-sys`), its allocator |
-| native Wasmtime hosts | Zstandard 1.5.7 and its Rust wrappers `zstd`, `zstd-safe`, `zstd-sys` (BSD-3-Clause), for the compilation cache; not in the JavaScript package |
+| python extension (all targets but macOS) | mimalloc 2.3.2 (MIT, through `libmimalloc-sys`), its allocator |
+| native Wasmtime hosts | Zstandard 1.6.0 and its Rust wrappers `zstd`, `zstd-safe`, `zstd-sys` (BSD-3-Clause), for the compilation cache; not in the JavaScript package |
 
 ## Third-party notices
 
