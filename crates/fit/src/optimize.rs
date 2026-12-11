@@ -117,7 +117,8 @@ impl Stop {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Algorithm {
     /// Trust region reflective, the `trf` of `scipy.optimize.least_squares`,
-    /// which keeps its steps inside the bounds by reflecting them.
+    /// which keeps its steps inside the bounds by reflecting them; its model is the
+    /// Gauss-Newton one of scipy or a BFGS one ([`Settings::hessian`]).
     #[default]
     TrustRegion,
     /// The Levenberg-Marquardt of a box of basin, which solves a damped normal equation per
@@ -523,6 +524,13 @@ pub struct Settings {
     /// Mutually exclusive with the explicit relative `diff_step`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automatic_diff_step: Option<f64>,
+    /// The Hessian of the model of a step of the trust region (and of the polish of an
+    /// evolution): `"gauss_newton"`, the `J'J` of scipy, or `"bfgs"`, a BFGS approximation of
+    /// the Hessian of the cost from its gradients ([`crate::Hessian`]). When it is absent the
+    /// Gauss-Newton one, and the BFGS one for a hierarchical fit, whose residuals are profiled
+    /// over its inner parameters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hessian: Option<crate::Hessian>,
 }
 
 impl Default for Settings {
@@ -540,6 +548,7 @@ impl Default for Settings {
             x_scale: XScale::default(),
             diff_step: None,
             automatic_diff_step: None,
+            hessian: None,
         }
     }
 }
@@ -723,7 +732,8 @@ fn halted(halt: Halt) -> crate::trf::Status {
     }
 }
 
-/// The trust region of the settings over the problem of its bounds.
+/// The trust region of the settings over the problem of its bounds, of a fit whose problem is
+/// `profiled` over an inner problem or not, see [`Settings::hessian`].
 ///
 /// # Errors
 ///
@@ -733,6 +743,7 @@ fn trust_region(
     start: &[f64],
     lower: &[f64],
     upper: &[f64],
+    profiled: bool,
 ) -> Result<crate::trf::Trf, FitError> {
     if start.len() != lower.len() {
         return Err(FitError::Optimizer(format!(
@@ -741,7 +752,7 @@ fn trust_region(
             lower.len()
         )));
     }
-    let config = crate::trf::Config::of(settings, lower, upper)?;
+    let config = crate::trf::Config::of(settings, lower, upper, profiled)?;
     Ok(crate::trf::Trf::new(config, start))
 }
 
@@ -856,6 +867,9 @@ pub(crate) struct Driver {
     lower: Vec<f64>,
     upper: Vec<f64>,
     phase: Phase,
+    /// Whether the problem of the fit is profiled over an inner problem, which chooses the
+    /// model of the trust region of a polish, see [`Settings::hessian`].
+    profiled: bool,
     /// Whether the driver evaluated its first point, before which it does not halt.
     started: bool,
     /// The cost of its point at its start and after every completed step, see [`Fit::trace`].
@@ -899,8 +913,9 @@ impl<O: Objective> Objective for Finite<'_, O> {
 }
 
 impl Driver {
-    /// The optimizer of the settings from a point of the search space, the run `run` of a fit;
-    /// `names` are the parameters a refusal of a bound names.
+    /// The optimizer of the settings from a point of the search space, the run `run` of a fit
+    /// whose problem is `profiled` over an inner problem or not; `names` are the parameters a
+    /// refusal of a bound names.
     ///
     /// # Errors
     ///
@@ -913,10 +928,13 @@ impl Driver {
         upper: &[f64],
         names: &[String],
         run: u64,
+        profiled: bool,
     ) -> Result<Driver, FitError> {
         refuse_ignored(settings)?;
         let phase = match settings.algorithm {
-            Algorithm::TrustRegion => Phase::Trust(trust_region(settings, start, lower, upper)?),
+            Algorithm::TrustRegion => {
+                Phase::Trust(trust_region(settings, start, lower, upper, profiled)?)
+            }
             Algorithm::DifferentialEvolution(evolution) => Phase::Evolving {
                 evolution: self::evolution(&evolution, settings, names, lower, upper, run)?,
                 polish: evolution.polish,
@@ -940,6 +958,7 @@ impl Driver {
             settings: settings.clone(),
             lower: lower.to_vec(),
             upper: upper.to_vec(),
+            profiled,
             phase,
             started: false,
             trace: Vec::new(),
@@ -980,6 +999,7 @@ impl Driver {
                             &evolved.x,
                             &self.lower,
                             &self.upper,
+                            self.profiled,
                         )?;
                         Some(Phase::Polishing { evolved, trf })
                     }
@@ -1127,7 +1147,7 @@ pub fn minimize<O: Objective>(
     run: u64,
 ) -> Result<Minimum, O::Error> {
     let names: Vec<String> = (0..lower.len()).map(|k| format!("x{k}")).collect();
-    let mut driver = Driver::new(settings, start, lower, upper, &names, run)?;
+    let mut driver = Driver::new(settings, start, lower, upper, &names, run, false)?;
     driver.advance(objective, &mut || None)
 }
 
@@ -1154,6 +1174,7 @@ fn set_fields(settings: &Settings) -> Vec<&'static str> {
         !settings.x_scale.is_one(),
         settings.diff_step.is_some(),
         settings.automatic_diff_step.is_some(),
+        settings.hessian.is_some(),
     ];
     crate::solvers::FIELDS
         .iter()
@@ -1236,7 +1257,7 @@ pub(crate) fn check_space(
     {
         return Ok(());
     }
-    Driver::new(settings, start, lower, upper, names, 0).map(|_| ())
+    Driver::new(settings, start, lower, upper, names, 0, false).map(|_| ())
 }
 
 /// Runs the optimizer of the settings over the problem, from a point of the search space.
@@ -1298,7 +1319,15 @@ pub(crate) fn run(
         }
         _ => {
             let names: Vec<String> = problem.parameters().iter().map(|p| p.id.clone()).collect();
-            let mut driver = Driver::new(settings, from, &lower, &upper, &names, index)?;
+            let mut driver = Driver::new(
+                settings,
+                from,
+                &lower,
+                &upper,
+                &names,
+                index,
+                problem.profiled(),
+            )?;
             let mut objective = crate::objective::ProblemObjective { problem };
             driver.advance(&mut objective, &mut halt)?
         }

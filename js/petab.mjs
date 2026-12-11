@@ -384,6 +384,9 @@ class PetabProblem {
    *   whose simulations run next to each other on the workers; an optimizer refuses a setting
    *   it would ignore
    * @param {number} [options.maxIterations] the iterations of a fit (100)
+   * @param {"gaussNewton"|"bfgs"} [options.hessian] the Hessian of the model of the trust
+   *   region, the `hessian` of `fit/1`: the Gauss-Newton matrix, the default of
+   *   a fit of every parameter, or a BFGS approximation, the default of a hierarchical fit
    * @param {number} [options.maxEvaluations] the evaluations of the cost a fit may take, the
    *   `max_evaluations` of `fit/1` (`max_nfev` of the trust region)
    * @param {number} [options.gradientTolerance] the tolerance of the scaled gradient (`gtol`)
@@ -1608,12 +1611,19 @@ function fitSettings({
   gradientTolerance,
   stepTolerance,
   costTolerance,
+  hessian,
   ...rest
 }) {
   const unknown = Object.keys(rest);
   if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
   const settings = {};
   if (algorithm !== undefined) settings.algorithm = fitAlgorithm(algorithm);
+  if (hessian !== undefined) {
+    if (hessian !== "gaussNewton" && hessian !== "bfgs") {
+      throw new TypeError(`hessian is "gaussNewton" or "bfgs", not ${JSON.stringify(hessian)}`);
+    }
+    settings.hessian = snakeCase(hessian);
+  }
   if (maxIterations !== undefined) settings.max_iterations = maxIterations;
   if (maxEvaluations !== undefined) settings.max_evaluations = maxEvaluations;
   if (gradientTolerance !== undefined) settings.gradient_tolerance = gradientTolerance;

@@ -345,8 +345,16 @@ impl Scans {
             .map(|(l, u)| if l.is_finite() { *l } else { u.min(0.0) })
             .collect();
         let names: Vec<String> = (0..start.len()).map(|k| format!("x{k}")).collect();
-        crate::optimize::Driver::new(&self.optimizer, &start, &self.lower, &self.upper, &names, 0)
-            .map(|_| ())
+        crate::optimize::Driver::new(
+            &self.optimizer,
+            &start,
+            &self.lower,
+            &self.upper,
+            &names,
+            0,
+            false,
+        )
+        .map(|_| ())
     }
 
     /// The cost of a point, sbmlsim's `cost_least_square`: infinite where an integration of the

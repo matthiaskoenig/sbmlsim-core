@@ -578,6 +578,26 @@ def test_a_hierarchical_fit_reaches_the_optimum_of_the_full_fit() -> None:
     assert fit_problem.parameters == ["k1", "k2", "sd_c"]
 
 
+def test_a_hierarchical_fit_takes_either_model_of_its_trust_region() -> None:
+    problem = petab.Problem.from_yaml(HIERARCHICAL / "problem.yaml")
+    # a BFGS model by default, the Gauss-Newton one of a fit of every parameter on request
+    bfgs = problem.fit({"max_iterations": 500}, threads=2, hierarchical=True)
+    gauss_newton = problem.fit(
+        {"max_iterations": 500, "hessian": "gauss_newton"}, threads=2, hierarchical=True
+    )
+    explicit = problem.fit(
+        {"max_iterations": 500, "hessian": "bfgs"}, threads=2, hierarchical=True
+    )
+    assert explicit["x"] == bfgs["x"]
+    assert explicit["iterations"] == bfgs["iterations"]
+    assert gauss_newton["objective"] == pytest.approx(bfgs["objective"], rel=1e-6)
+    assert gauss_newton["x"] == pytest.approx(bfgs["x"], rel=1e-3)
+    with pytest.raises(ValueError, match="hessian"):
+        problem.fit({"hessian": "newton"}, threads=2, hierarchical=True)
+    with pytest.raises(ValueError, match="hessian"):
+        problem.fit({"algorithm": "lbfgsb", "hessian": "bfgs"}, threads=2)
+
+
 def test_a_hierarchical_fit_of_a_problem_without_inner_parameters_is_refused() -> None:
     problem = petab.Problem.from_files(files(), "problem.yaml")
     with pytest.raises(UnsupportedError, match="marks no estimated parameter"):

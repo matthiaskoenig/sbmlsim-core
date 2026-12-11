@@ -201,6 +201,13 @@ test("a page fits a problem hierarchically as the command line does", async (t) 
     assert.equal(steps.at(-1).cost, fit.cost);
     assert.equal(steps.at(-1).simulations, fit.simulations);
     await assert.rejects(problem.fit({ hierarchical: "yes" }), /hierarchical is a boolean/);
+    // its trust region takes a BFGS model; the Gauss-Newton one reaches the same optimum
+    const gaussNewton = await problem.fit({ hierarchical: true, maxIterations: 500, hessian: "gaussNewton" });
+    assert.ok(
+      Math.abs(gaussNewton.objective - fit.objective) < 1e-6 * Math.abs(fit.objective),
+      `${gaussNewton.objective} ${fit.objective}`,
+    );
+    await assert.rejects(problem.fit({ hierarchical: true, hessian: "newton" }), /hessian is "gaussNewton" or "bfgs"/);
     if (!cliHasPetab()) {
       if (process.env.SBMLSIM_CORE_REQUIRE_CASES) throw new Error("the command line has no command petab");
       t.diagnostic("the command line has no command petab (build it with --features native)");
