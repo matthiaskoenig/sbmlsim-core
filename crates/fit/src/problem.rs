@@ -2840,7 +2840,7 @@ impl Opening {
                 prepared,
                 sensitive,
             }) => (
-                Some(Arc::new(workers)),
+                Some(workers),
                 prepared.into_iter().map(Some).collect::<Vec<_>>(),
                 sensitive,
             ),
@@ -2962,7 +2962,7 @@ impl Opening {
 /// sensitivities.
 #[cfg(feature = "native")]
 struct Batch {
-    workers: Workers,
+    workers: Arc<Workers>,
     prepared: Vec<PreparedSimulation>,
     sensitive: Vec<Option<PreparedSimulation>>,
 }
@@ -3078,11 +3078,45 @@ impl Problem {
         derive: Option<Arc<Derive>>,
     ) -> Result<Problem, FitError> {
         let ids: Vec<String> = models.iter().map(|(id, _)| id.clone()).collect();
-        let opening = Opening::new(definition, &ids)?;
         let workers = Workers::of_models(
             models.into_iter().map(|(_, model)| model).collect(),
             threads,
         )?;
+        Problem::of_workers_derived(definition, &ids, Arc::new(workers), derive)
+    }
+
+    /// Resolves a definition against the models of a pool of the batch which other problems
+    /// share, each model with the id its conditions name it by, in the order of the models of
+    /// the pool: the problems of the candidates of a model selection, which differ in the
+    /// parameters they estimate, fit side by side on the one pool and its instances.
+    ///
+    /// # Errors
+    ///
+    /// As [`Problem::of_models`], and ids which are not one per model of the pool.
+    #[cfg(feature = "native")]
+    pub fn of_workers(
+        definition: Definition,
+        ids: &[String],
+        workers: Arc<Workers>,
+    ) -> Result<Problem, FitError> {
+        Problem::of_workers_derived(definition, ids, workers, None)
+    }
+
+    #[cfg(feature = "native")]
+    fn of_workers_derived(
+        definition: Definition,
+        ids: &[String],
+        workers: Arc<Workers>,
+        derive: Option<Arc<Derive>>,
+    ) -> Result<Problem, FitError> {
+        if ids.len() != workers.models().len() {
+            return Err(FitError::Request(format!(
+                "names {} models of a pool of {}",
+                ids.len(),
+                workers.models().len()
+            )));
+        }
+        let opening = Opening::new(definition, ids)?;
         // Reuse one validator per model for ordinary and sensitivity requests.
         let mut validators: Vec<Option<NativeInstance>> =
             workers.models().iter().map(|_| None).collect();

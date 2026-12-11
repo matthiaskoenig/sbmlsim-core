@@ -1,0 +1,8 @@
+# The problem of the test cases 0007 and 0008 of petab-select (BSD-3-Clause) in PEtab v2: the
+# noise of the measurements of x2 is 1.
+format_version: 2.0.0
+parameter_files: [parameters_unit_noise.tsv]
+model_files:
+  model: {location: model.xml, language: sbml}
+observable_files: [observables_unit_noise.tsv]
+measurement_files: [measurements.tsv]

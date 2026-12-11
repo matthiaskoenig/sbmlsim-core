@@ -268,6 +268,7 @@ Every function releases the GIL and uses `threads` threads (default: every CPU);
 | `fit_problem()` | a `FitProblem` for a python optimizer |
 | `profile(x)`, `fisher(x)`, `sensitivity()`, `predict(x)` | the [analyses at a point](petab.md#analyses-at-a-point) |
 | `sample(x, method=, samples=, seed=, proposal=, tempering=, ensemble=)` | the [samples of the posterior](mcmc.md) by Markov chain Monte Carlo, as arrays of numpy of the shape `(chains, samples + 1, parameters)` |
+| `select(space, method=, criterion=, starts=, seed=, optimizer=)` | the [selection of a model](selection.md) among candidates which estimate different parameters, by the AIC, AICc or BIC of their multistart fits, forward, backward or brute force over a model space of petab-select; the answer of `select/1` as a dict |
 
 ## Scans
 

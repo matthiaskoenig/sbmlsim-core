@@ -906,6 +906,30 @@ class PetabProblem:
         `log_posterior` and `log_prior` of every sample, the `acceptance` and `betas` of every
         chain, the `swap_rates` and the `diagnostics` (`burn_in`, `ess`, `autocorrelation`).
         """
+    def select(
+        self,
+        space: str | PathLike[str] | Sequence[Mapping[str, Any]],
+        *,
+        method: Literal["forward", "backward", "brute_force"] = "forward",
+        criterion: Literal["AIC", "AICc", "BIC"] = "AIC",
+        start: str | None = None,
+        threshold: float = 0.0,
+        starts: int = 5,
+        seed: int = 0,
+        optimizer: Mapping[str, Any] | None = None,
+        max_models: int | None = None,
+        max_steps: int | None = None,
+        threads: int | None = None,
+    ) -> dict[str, Any]:
+        """Selects a model among candidates which estimate different parameters (`select/1`).
+
+        `space` is the path of a table `model_space.tsv` of petab-select, its text (a str
+        with a line break or a tab) or a list of subspaces; every candidate is fitted from `starts` starts and compared
+        by the `criterion` of its best fit. The answer holds every candidate fitted (its
+        `parameters`, `estimated`, `x`, `objective`, `criteria` and `runs`), the `steps` of the
+        search, the `ranking` with the Akaike weights, the id of the model `selected` and why
+        the search `stop`ped.
+        """
 
 class BatchExecutor:
     """A reusable batch pool. Concurrent calls raise RuntimeError."""

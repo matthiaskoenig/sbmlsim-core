@@ -701,6 +701,7 @@ problem.close();
 | `fit(options)` | [the fit of a problem](#the-fit-of-a-problem) |
 | `profile(x, options)`, `fisher(x, options)`, `sensitivity(options)`, `predict(x, { points })` | [the analyses at a point](petab.md#analyses-at-a-point), the inputs of `createFitPlots` |
 | `sample(x, options)` | [the sampling of the posterior](#the-sampling-of-the-posterior) |
+| `select(options)` | [the selection of a model](#selecting-a-model) among candidates |
 | `close()` | drops the problem |
 
 A point `x` defaults to the nominal values. A failed simulation gives `NaN` measurements and `llh`; a log prior outside its support is `-Infinity`. A pool runs the simulations in parallel; use one to fit.
@@ -776,6 +777,36 @@ sampled.diagnostics;                  // burnIn, converged, autocorrelation, ess
 | `signal` | stops the sampling at its next batch; the answer has the samples of the iterations it completed and `stopped` |
 
 The answer has the `chains` (each with `x` and `values`, a `Float64Array` per sample, `logPosterior`, `logPrior`, `beta` and `acceptance`), `swapRates`, `iterations`, `evaluations`, `stopped`, `diagnostics`, the `settings` with their defaults and `seconds`. A page samples the chains of `sbmlsim-core petab --sample request.json --browser`, which simulates on `engine.wasm` as well, to the bit.
+
+### Selecting a model
+
+`select` selects a model among candidates which estimate different parameters, as petab-select does ([Model selection](selection.md)): the search of `sbmlsim-petab` in `compiler.wasm` fits every candidate of a step by a multistart and compares them by an information criterion; the simulations of every start of every candidate of a step are asked for at once and run on a pool next to each other:
+
+```js
+const answer = await problem.select({
+  space: modelSpaceTsv,               // the text of model_space.tsv, or [{ id, parameters: { k3: [0, "estimate"] } }]
+  method: "forward",                  // SELECT_METHODS: forward, backward, bruteForce
+  criterion: "AIC",                   // SELECT_CRITERIA: AIC, AICc, BIC
+  starts: 10, seed: 1,                // the fit of every candidate
+  maxIterations: 200,                 // and the settings of its optimizer, as the ones of fit
+  onProgress: ({ step, candidates, fitted, simulations, seconds }) => {},
+  signal: controller.signal,          // rejects at the next ask
+});
+answer.selected;                      // the id of the model selected, "M1_3-000"
+answer.ranking;                       // the candidates by the criterion: id, criterion, delta, weight
+```
+
+| option | what it is |
+| --- | --- |
+| `space` | the model space: the text of a table `model_space.tsv` of petab-select, or subspaces `{ id, parameters }`, each parameter with its values, numbers or `"estimate"` |
+| `method`, `criterion` | the search (`"forward"`) and the criterion (`"AIC"`) |
+| `start`, `threshold`, `maxSteps`, `maxModels` | the id of the model a stepwise search starts at, how much a step must lower the criterion (0), the most steps, the most models of the space (1024) |
+| `starts`, `seed` | the starts of the fit of a candidate (5), its nominal values and points drawn with the seed (0) |
+| `algorithm`, `maxIterations`, `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | the optimizer of a fit, as the options of [`fit`](#the-fit-of-a-problem) |
+| `onProgress` | called after the simulations of every ask with the `step`, its `candidates`, the candidates `fitted` before it, the `simulations` so far and `seconds` |
+| `signal` | rejects with its reason at the next ask |
+
+The answer is the one of `select/1` in camel case: the `candidates` in the order of the search (each with `id`, `parameters`, `estimated`, `x`, `objective`, `nEstimated`, `nMeasurements`, `nPriors`, `criteria` with `AIC`, `AICc` and `BIC`, and its `runs`), the `steps`, the `ranking` with the Akaike `weight` of every candidate, `selected`, `stop` (`"noImprovement"`, `"noCandidates"`, `"exhausted"`, `"maxSteps"`, `"failed"`), the `fit` and `seconds`. A page selects the model of `sbmlsim-core petab --select request.json --browser`, which simulates on `engine.wasm` as well, with its fits to the tolerance of the optimizer ([Model selection](selection.md#in-a-page)).
 
 ### A problem evaluated in this page
 

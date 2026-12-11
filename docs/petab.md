@@ -4,12 +4,13 @@ sbmlsim-core reads a [PEtab](https://petab.readthedocs.io) v2 problem, simulates
 
 ## Running a problem
 
-The command line evaluates a problem at the nominal values of its parameter table, writes its simulation table, fits it, and samples its posterior from the best fit (a request of [`sample/1`](mcmc.md)):
+The command line evaluates a problem at the nominal values of its parameter table, writes its simulation table, fits it, samples its posterior from the best fit (a request of [`sample/1`](mcmc.md)) and selects a model among candidates (a request of [`select/1`](selection.md)):
 
 ```bash
 sbmlsim-core petab problem.yaml --simulations simulations.tsv
 sbmlsim-core petab problem.yaml --fit --threads 8
 sbmlsim-core petab problem.yaml --fit --sample request.json -o samples.json
+sbmlsim-core petab problem.yaml --select request.json -o selection.json
 ```
 
 ```
@@ -184,6 +185,16 @@ answer = problem.sample(fit["x"], method="ensemble", samples=2000, seed=1)
 answer["values"].shape  # (walkers, 2001, parameters)
 ```
 
+## Selecting a model
+
+`problem.select(space)` (python), `problem.select({ space })` (JavaScript) and `Executor::select` (Rust) select a model among candidates which estimate different parameters, as petab-select does: every candidate is the problem with some parameters estimated and the others fixed at a value, fitted by a multistart, and the candidates are compared by the AIC, AICc or BIC of their best fits, searched forward, backward or exhaustively over a model space of petab-select (`model_space.tsv`). The command line selects with `sbmlsim-core petab problem.yaml --select request.json`. See [Model selection](selection.md).
+
+```python
+answer = problem.select("model_space.tsv", method="forward", criterion="AIC", starts=10)
+answer["selected"]  # the id of the model selected, "M1_3-000"
+answer["ranking"]  # the candidates by their criterion, with their Akaike weights
+```
+
 ## The extension of sbmlsim
 
 sbmlsim writes problems with the extension `sbmlsim` (`sbmlsim.fit.petab_v2`). Its least squares objective is ignored; the likelihood is PEtab's. What it says about simulation is read (`ExtensionPolicy::Read`, the default):
@@ -269,4 +280,5 @@ const { llh, chi2, logPrior, simulationTable } = await problem.evaluate();
 - models other than SBML (the PySB cases of the test suite), and PEtab v1 problems, which have to be converted first (`petab.v2.petab1to2`);
 - the fit of a posterior without a maximum, see [the fit](#the-fit);
 - sensitivities in a page, so a page fit uses finite differences;
-- PEtab SciML.
+- PEtab SciML;
+- the FAMoS search of petab-select and start models outside a model space, see [Model selection](selection.md#the-tests-and-what-is-not-supported).

@@ -149,7 +149,11 @@ struct PetabArgs {
     /// answer as JSON.
     #[arg(long, value_name = "REQUEST")]
     sample: Option<PathBuf>,
-    /// The JSON file to write the answer of a sampling into (stdout without).
+    /// Selects a model among candidates which estimate different parameters with a request of
+    /// the contract `select/1`, a JSON file, and writes the answer as JSON.
+    #[arg(long, value_name = "REQUEST", conflicts_with = "sample")]
+    select: Option<PathBuf>,
+    /// The JSON file to write the answer of a sampling or a selection into (stdout without).
     #[arg(short, long)]
     output: Option<PathBuf>,
     /// The relative tolerance of the integrator; the one of the problem, else `1e-8`.
@@ -158,11 +162,12 @@ struct PetabArgs {
     /// The absolute tolerance of the integrator; the one of the problem, else `1e-12`.
     #[arg(long)]
     absolute_tolerance: Option<f64>,
-    /// The threads of a fit; the CPUs of the machine without.
+    /// The threads of a fit and a selection; the CPUs of the machine without.
     #[arg(short, long)]
     threads: Option<usize>,
-    /// Samples with the simulations on `engine.wasm`, one after the other as a page does,
-    /// instead of on the native engine, so the chains are the ones of a page to the bit.
+    /// Samples or selects with the simulations on `engine.wasm`, one after the other as a page
+    /// does, instead of on the native engine, so the chains and the fits are the ones of a page
+    /// to the bit.
     #[cfg(feature = "browser")]
     #[arg(long)]
     browser: bool,
@@ -504,8 +509,8 @@ fn export_ode(
     Ok(())
 }
 
-/// The command `petab`: the evaluation of a problem at its nominal values, its fit and the
-/// sampling of its posterior.
+/// The command `petab`: the evaluation of a problem at its nominal values, its fit, the
+/// sampling of its posterior and the selection of its model.
 fn petab(args: &PetabArgs) -> anyhow::Result<()> {
     let (relative, absolute) = (args.relative_tolerance, args.absolute_tolerance);
     let started = std::time::Instant::now();
@@ -597,13 +602,44 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
             chains.diagnostics.burn_in,
             chains.diagnostics.ess
         );
-        let json = serde_json::to_string(&answer)?;
-        match &args.output {
-            Some(path) => {
-                fs::write(path, json).with_context(|| format!("cannot write {}", path.display()))?
-            }
-            None => println!("{json}"),
+        write_answer(&answer, args.output.as_deref())?;
+    }
+    if let Some(path) = &args.select {
+        let request: sbmlsim_petab::select::SelectRequest = read_json(path)?;
+        request.check()?;
+        let threads = args.threads.unwrap_or_else(|| {
+            std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+        });
+        #[cfg(feature = "browser")]
+        let answer = if args.browser {
+            select_on_engine_wasm(executor.plan(), &request)?
+        } else {
+            executor.select(&request, threads)?
+        };
+        #[cfg(not(feature = "browser"))]
+        let answer = executor.select(&request, threads)?;
+        let fits: usize = answer.candidates.iter().map(|c| c.runs.len().max(1)).sum();
+        eprintln!(
+            "{} candidates in {} steps ({fits} fits) in {:.3} s, selected {} ({:?})",
+            answer.candidates.len(),
+            answer.steps.len(),
+            answer.seconds,
+            answer.selected.as_deref().unwrap_or("none"),
+            answer.stop
+        );
+        write_answer(&answer, args.output.as_deref())?;
+    }
+    Ok(())
+}
+
+/// Writes an answer as JSON into a file, or to stdout without one.
+fn write_answer<T: serde::Serialize>(answer: &T, output: Option<&Path>) -> anyhow::Result<()> {
+    let json = serde_json::to_string(answer)?;
+    match output {
+        Some(path) => {
+            fs::write(path, json).with_context(|| format!("cannot write {}", path.display()))?;
         }
+        None => println!("{json}"),
     }
     Ok(())
 }
@@ -649,6 +685,43 @@ fn sample_on_engine_wasm(
                 }
             }
             SampleAsk::Done(mut answer) => {
+                answer.seconds = began.elapsed().as_secs_f64();
+                return Ok(*answer);
+            }
+        }
+    }
+}
+
+/// Selects a model as a page does: the selection asks for the simulations of the fits of every
+/// step (`SelectAsking`, the ask/tell of `compiler.wasm`) and they run one after the other on
+/// instances of `engine.wasm`, the engine of a page, so the fits are the ones of a page to the
+/// bit. `Executor::select` simulates on the native engine, whose doubles may differ from the
+/// ones of `engine.wasm` in their last bits, which the steps of an optimizer carry on.
+#[cfg(feature = "browser")]
+fn select_on_engine_wasm(
+    plan: &sbmlsim_petab::Plan,
+    request: &sbmlsim_petab::select::SelectRequest,
+) -> anyhow::Result<sbmlsim_petab::select::SelectAnswer> {
+    use sbmlsim_petab::select::{SelectAsk, SelectAsking};
+    let began = std::time::Instant::now();
+    let runtime = sbmlsim_host::Runtime::embedded()?;
+    let mut instances = (0..plan.models.len())
+        .map(|k| {
+            let compiled = plan.compile(k)?;
+            runtime.instantiate(&compiled.wasm, &compiled.description)
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut asking = SelectAsking::new(plan, request)?;
+    loop {
+        match asking.ask()? {
+            SelectAsk::Simulate(simulations) => {
+                let results: Vec<_> = simulations
+                    .iter()
+                    .map(|simulation| instances[simulation.model].simulate(&simulation.request))
+                    .collect();
+                asking.tell(results)?;
+            }
+            SelectAsk::Done(mut answer) => {
                 answer.seconds = began.elapsed().as_secs_f64();
                 return Ok(*answer);
             }

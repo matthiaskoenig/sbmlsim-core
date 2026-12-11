@@ -129,6 +129,8 @@ const sobol = await problem.sensitivity({ samples: 512, onProgress: ({ done, tot
 const curves = await problem.predict(fit.x, { points: 200 });
 // the samples of the posterior by Markov chain Monte Carlo, the chains of `petab --sample`
 const sampled = await problem.sample(fit.x, { method: "ensemble", samples: 2000, signal });
+// the selection of a model among candidates by the AIC of their fits, the models of `petab --select`
+const selection = await problem.select({ space: modelSpaceTsv, method: "forward", starts: 10, signal });
 problem.close();
 ```
 

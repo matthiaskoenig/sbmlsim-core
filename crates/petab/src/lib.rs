@@ -27,6 +27,8 @@
 //! 5. [`analyses`] are the profile likelihood, the Fisher information, the global sensitivity
 //!    and the prediction of a problem at a point, and [`sample`] samples its posterior by
 //!    Markov chain Monte Carlo (`sample/1`), natively and ask/tell for a host which simulates.
+//! 6. [`select`] selects a model among candidates which estimate different parameters, by an
+//!    information criterion of their multistart fits (`select/1`), as petab-select does.
 //!
 //! The semantics are the ones of the specification of PEtab v2; [`Plan`] says how each of them
 //! maps onto a request of the engine, and `docs/petab.md` what is supported.
@@ -37,6 +39,7 @@ pub mod math;
 mod plan;
 pub mod problem;
 pub mod sample;
+pub mod select;
 mod tables;
 
 mod execute;
