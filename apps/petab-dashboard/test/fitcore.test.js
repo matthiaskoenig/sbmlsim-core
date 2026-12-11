@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { FIT_CONVERGED } from "../../../js/fitproblem.mjs";
 import { CONVERGED, createSession, openProblem, runFit } from "../src/core/fitcore.js";
+import { measurementGroups, noiseGroups, noiseParameters } from "../src/core/noise.js";
 import { defaultSettings, fitRequest } from "../src/core/settings.js";
 import EXAMPLES from "../examples/index.json";
 import { ROOT, exampleFiles, runtimeDir } from "./helpers.js";
@@ -73,6 +74,33 @@ describe.skipIf(runtime === null)("the fit of the dashboard", () => {
     expect(Number.isFinite(llh)).toBe(true);
     if (reference?.kind === "nominal") expect(llh).toBeCloseTo(reference.llh, 3);
     if (reference?.kind === "optimum") expect(llh).toBeLessThanOrEqual(reference.llh + 0.05);
+  });
+
+  // the extension of sbmlsim in the YAML of the host gives the error model of the noise
+  // parameters, and the standardized residuals of the sigma of the engine give its likelihood
+  it("reads the error model of midazolam from the extension of sbmlsim", async () => {
+    const { problem, summary } = await open("midazolam_error_model");
+    const noise = noiseParameters(summary.tables);
+    expect([...noise.values()].map(({ id, group, role, kind, observables }) => [id, group, role, kind, observables.length])).toEqual([
+      ["sigma_s__Cveplasma_mid", "Cveplasma_mid", "s", "log", 5],
+      ["sigma_s__Cveplasma_mid1oh", "Cveplasma_mid1oh", "s", "log", 3],
+    ]);
+    expect(new Set(measurementGroups(summary.tables, noise))).toEqual(new Set(["Cveplasma_mid", "Cveplasma_mid1oh"]));
+    const evaluation = await problem.evaluate();
+    const values = new Map(summary.parameters.map(({ id, nominal }) => [id, nominal]));
+    const groups = noiseGroups({ tables: summary.tables, noise, evaluation, values });
+    expect(groups.map(({ group, n, kind, distribution }) => [group, n, kind, distribution])).toEqual([
+      ["Cveplasma_mid", 62, "log", "log-normal"],
+      ["Cveplasma_mid1oh", 38, "log", "log-normal"],
+    ]);
+    // the log-likelihood of the log-normal noise of the standardized residuals is the engine's
+    const rows = summary.tables.measurements.rows;
+    const llh = rows.reduce((sum, row, k) => {
+      const ln = Math.log(Number(row.measurement));
+      const r = (ln - Math.log(evaluation.simulated[k])) / evaluation.sigma[k];
+      return sum - 0.5 * Math.log(2 * Math.PI) - Math.log(evaluation.sigma[k]) - ln - 0.5 * r * r;
+    }, 0);
+    expect(llh).toBeCloseTo(evaluation.llh, 6);
   });
 
   it("fits Perelson from two starts with the cost of every step", async () => {

@@ -6,6 +6,7 @@ import { computed, inject, ref } from "vue";
 import { EXAMPLES } from "../core/examples.js";
 import { columnFormat } from "../core/format.js";
 import Icon from "./Icon.vue";
+import ParameterId from "./ParameterId.vue";
 
 const store = inject("store");
 const { state } = store;
@@ -26,9 +27,16 @@ const stats = computed(() => {
     ["Measurements", summary.measurements],
     ["Simulations", summary.simulations],
     ["Estimated parameters", summary.parameters.length],
+    ...noiseStat(summary, problem.value.noise),
     ["Workers", problem.value.workers],
   ];
 });
+
+/** The count of the estimated noise parameters, none where there are none. */
+function noiseStat(summary, noise) {
+  const n = summary.parameters.filter(({ id }) => noise?.has(id)).length;
+  return n > 0 ? [["Noise parameters", n]] : [];
+}
 
 /** The nominal values and the bounds of the estimated parameters, each column in one format. */
 const formats = computed(() => {
@@ -123,7 +131,7 @@ function leave(event) {
             </thead>
             <tbody>
               <tr v-for="parameter in problem.summary.parameters" :key="parameter.id">
-                <td class="mono id">{{ parameter.id }}</td>
+                <td class="id"><ParameterId :id="parameter.id" /></td>
                 <td class="num mono">{{ formats.nominal(parameter.nominal) }}</td>
                 <td class="num mono">{{ formats.lower(parameter.lower) }}</td>
                 <td class="num mono">{{ formats.upper(parameter.upper) }}</td>

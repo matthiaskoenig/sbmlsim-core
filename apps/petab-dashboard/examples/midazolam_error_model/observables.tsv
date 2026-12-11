@@ -1,0 +1,9 @@
+observableId	observableName	observableFormula	noiseFormula	noiseDistribution	observablePlaceholders	noisePlaceholders
+Mandema1992__fm_mid_iv	Mandema1992.fm_mid_iv	Cveplasma_mid	(sd_Mandema1992__fm_mid_iv ^ 2 + sigma_s__Cveplasma_mid ^ 2) ^ 0.5	log-normal		sd_Mandema1992__fm_mid_iv
+Mandema1992__fm_mid_po	Mandema1992.fm_mid_po	Cveplasma_mid	(sd_Mandema1992__fm_mid_po ^ 2 + sigma_s__Cveplasma_mid ^ 2) ^ 0.5	log-normal		sd_Mandema1992__fm_mid_po
+Mandema1992__fm_mid1oh_iv	Mandema1992.fm_mid1oh_iv	Cveplasma_mid1oh	(sd_Mandema1992__fm_mid1oh_iv ^ 2 + sigma_s__Cveplasma_mid1oh ^ 2) ^ 0.5	log-normal		sd_Mandema1992__fm_mid1oh_iv
+Mandema1992__fm_mid1oh	Mandema1992.fm_mid1oh	Cveplasma_mid1oh	(sd_Mandema1992__fm_mid1oh ^ 2 + sigma_s__Cveplasma_mid1oh ^ 2) ^ 0.5	log-normal		sd_Mandema1992__fm_mid1oh
+Mandema1992__fm_mid1oh_po	Mandema1992.fm_mid1oh_po	Cveplasma_mid1oh	(sd_Mandema1992__fm_mid1oh_po ^ 2 + sigma_s__Cveplasma_mid1oh ^ 2) ^ 0.5	log-normal		sd_Mandema1992__fm_mid1oh_po
+Smith1981__fm_mid_iv	Smith1981.fm_mid_iv	Cveplasma_mid	(sd_Smith1981__fm_mid_iv ^ 2 + sigma_s__Cveplasma_mid ^ 2) ^ 0.5	log-normal		sd_Smith1981__fm_mid_iv
+Smith1981__fm_mid_po_sol	Smith1981.fm_mid_po_sol	Cveplasma_mid	(sd_Smith1981__fm_mid_po_sol ^ 2 + sigma_s__Cveplasma_mid ^ 2) ^ 0.5	log-normal		sd_Smith1981__fm_mid_po_sol
+Smith1981__fm_mid_po_tab	Smith1981.fm_mid_po_tab	Cveplasma_mid	(sd_Smith1981__fm_mid_po_tab ^ 2 + sigma_s__Cveplasma_mid ^ 2) ^ 0.5	log-normal		sd_Smith1981__fm_mid_po_tab

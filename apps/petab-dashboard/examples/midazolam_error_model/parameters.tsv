@@ -1,0 +1,8 @@
+parameterId	parameterName	lowerBound	upperBound	nominalValue	estimate	priorDistribution	priorParameters
+LI__MIDOH_k		0.03	20.0	0.9561832577325591	true		
+GU__MIDOH_k		0.005	1.0	0.18136388450037028	true		
+Kp_mid		0.1	10.0	0.9774293830837086	true		
+LI__MID1OH2GLU_k		0.03	30.0	1.585764343031419	true		
+Kp_mid1oh		0.1	10.0	0.41939129135553005	true		
+sigma_s__Cveplasma_mid		0.001	10.0	0.1	true		
+sigma_s__Cveplasma_mid1oh		0.001	10.0	0.1	true		

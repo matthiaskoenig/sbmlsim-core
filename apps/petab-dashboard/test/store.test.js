@@ -83,6 +83,8 @@ describe("the store", () => {
     expect(problem.entities.get("STAT5A")).toMatchObject({ kind: "species" });
     expect(problem.index.definitions.observable.has("pSTAT5A_rel")).toBe(true);
     expect(problem.index.tables.model.rows.length).toBe(problem.entities.size);
+    // the sd of every observable is a parameter of its noise
+    expect([...problem.noise.keys()]).toEqual(["log10_sd_pSTAT5A_rel", "log10_sd_pSTAT5B_rel", "log10_sd_rSTAT5A_rel"]);
   });
 
   it("follows the steps of a fit and keeps the runs of its result", async () => {

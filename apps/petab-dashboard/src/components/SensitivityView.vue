@@ -11,6 +11,7 @@ import { useClock } from "../clock.js";
 import { loadFitPlots } from "../fitplots.js";
 import { providePlots } from "../plots.js";
 import Icon from "./Icon.vue";
+import ParameterId from "./ParameterId.vue";
 import PlotDialog from "./PlotDialog.vue";
 import PlotGrid from "./PlotGrid.vue";
 import SettingField from "./SettingField.vue";
@@ -244,7 +245,7 @@ const morris = computed(() => {
               </thead>
               <tbody>
                 <tr v-for="row in output.rows" :key="row.id">
-                  <td class="mono id">{{ row.id }}</td>
+                  <td class="id"><ParameterId :id="row.id" /></td>
                   <td class="num mono">{{ output.format.muStar(row.muStar) }}</td>
                   <td class="share"><span class="track"><span :style="{ width: `${100 * row.share}%` }"></span></span></td>
                   <td v-if="output.conf" class="num mono faint">{{ output.format.muStarConf(row.muStarConf) }}</td>

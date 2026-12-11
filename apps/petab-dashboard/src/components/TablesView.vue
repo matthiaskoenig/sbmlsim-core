@@ -4,6 +4,7 @@
 import { computed, inject, ref } from "vue";
 
 import { KIND_NAMES, resolve, TABLES } from "../core/links.js";
+import { noiseHint } from "../core/noise.js";
 import DataTable from "./DataTable.vue";
 import Icon from "./Icon.vue";
 
@@ -55,6 +56,19 @@ function move(by) {
   filter.value = "";
 }
 
+/** The badge of a noise parameter where its id is defined, in the parameter table. */
+const markNoise = computed(() => {
+  const noise = state.problem.noise;
+  if (!noise || noise.size === 0) return null;
+  return (column, value) => {
+    const info = column === "parameterId" ? noise.get(value) : null;
+    return info ? { label: "noise", title: noiseHint(info) } : null;
+  };
+});
+
+/** The badges of the cells of a table: the noise parameters of the parameter table. */
+const mark = (table) => (table === "parameters" ? markNoise.value : null);
+
 const activeTable = computed(() => (place.value.kind === "table" ? place.value.table : null));
 </script>
 
@@ -95,7 +109,8 @@ const activeTable = computed(() => (place.value.kind === "table" ? place.value.t
         <span v-else class="badge">{{ place.rows.length === 1 ? `row ${place.rows[0] + 1}` : `${place.rows.length} rows` }}</span>
         <button class="button small quiet" type="button" @click="openTable(place.table)">Clear</button>
       </div>
-      <DataTable :key="place.table" :index="index" :table="place.table" :highlight="place.rows" :filter="filter" @follow="follow" />
+      <DataTable :key="place.table" :index="index" :table="place.table" :highlight="place.rows" :filter="filter" :mark="mark(place.table)"
+        @follow="follow" />
       <p v-if="place.table === 'model'" class="card-note">The ids of the models which a table may name, read from their SBML.</p>
     </template>
 
@@ -115,7 +130,8 @@ const activeTable = computed(() => (place.value.kind === "table" ? place.value.t
           <button class="group-link" type="button" @click="openTable(group.table)">{{ LABELS[group.table] }}</button>
           <span class="count">{{ group.rows.length }}</span>
         </h3>
-        <DataTable :index="index" :table="group.table" :rows="group.rows" :filter="filter" :compact="place.groups.length > 1" @follow="follow" />
+        <DataTable :index="index" :table="group.table" :rows="group.rows" :filter="filter" :compact="place.groups.length > 1"
+          :mark="mark(group.table)" @follow="follow" />
       </div>
     </template>
   </section>

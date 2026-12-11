@@ -1,11 +1,13 @@
 // The end-to-end check of the dashboard in a real browser: the built app (`npm run build`) served
 // from a sub-path, driven in headless Chrome over the DevTools protocol. It opens Boehm, fits it
 // from two starts, checks that the results show the eight plots of the fit report in their
-// groups, expands a plot to the full window and closes it with Escape, downloads a plot as SVG
-// and as PNG, and draws the report in the dark theme and on a narrow screen; there it analyses the
-// best fit: the Fisher information with its correlations, the profiles of two parameters, the
-// Sobol indices of a small design and the elementary effects of Morris, with no error or warning
-// in the console.
+// groups and its noise parameters marked with a row per error group, expands a plot to the full
+// window and closes it with Escape, downloads a plot as SVG and as PNG, and draws the report in
+// the dark theme and on a narrow screen; there it analyses the best fit: the Fisher information
+// with its correlations, the profiles of two parameters, the Sobol indices of a small design and
+// the elementary effects of Morris. Then it fits the estimated error model of midazolam, whose
+// noise parameters show their kind and group and whose residuals are drawn per error group,
+// with no error or warning in the console.
 //
 //   npm run build && npm run check:browser
 //   node scripts/browser-check.mjs --chrome /usr/bin/chromium --dist dist
@@ -234,6 +236,15 @@ async function main() {
     if (scaled.length > 0) throw new Error(`plots scaled to their card: ${scaled.join(", ")}`);
     step("the results show the eight plots in Optimization, Fit quality and Parameters and observables");
 
+    // the sd of every observable is a noise parameter: marked, and an error group of its own
+    const noise = await evaluate(
+      `(() => ({ marked: [...document.querySelectorAll(".results .badge.noise")].map((b) => b.closest(".parameter-id").querySelector(".mono").textContent), groups: [...document.querySelectorAll(".results section.card")].find((c) => c.querySelector("h2")?.textContent === "Noise")?.querySelectorAll("tbody tr").length ?? 0 }))()`,
+    );
+    const sds = ["log10_sd_pSTAT5A_rel", "log10_sd_pSTAT5B_rel", "log10_sd_rSTAT5A_rel"];
+    if (noise.marked.join("|") !== sds.join("|")) throw new Error(`the noise parameters marked are ${noise.marked.join(", ")}`);
+    if (noise.groups !== 3) throw new Error(`the noise has ${noise.groups} error groups, not 3`);
+    step("the results mark the three noise parameters, each an error group of the noise");
+
     await click(`document.querySelector("[data-plot=goodness] button[aria-label^=Expand]")`);
     await until(`document.querySelector("dialog.expanded-plot[open] svg.sbmlsim-figure")`, "the expanded plot");
     const fills = await evaluate(
@@ -335,6 +346,22 @@ async function main() {
     );
     await until(fitsNarrow, "the elementary effects at the width of a narrow screen in the dark theme");
     step("the elementary effects of Morris draw as a plot above their table");
+
+    await click(`[...document.querySelectorAll("[role=tab]")].find((t) => t.textContent.trim() === "Problem")`);
+    await until(`[...document.querySelectorAll("h3")].find((h) => h.textContent.includes("estimated error model"))`, "the examples");
+    await click(`[...document.querySelectorAll("h3")].find((h) => h.textContent.includes("estimated error model")).closest(".example").querySelector("button")`);
+    await until(`[...document.querySelectorAll(".noise-detail")].map((d) => d.textContent).join("|") === "log · Cveplasma_mid|log · Cveplasma_mid1oh"`, "the noise parameters of the error model with their kind and group");
+    await click(`[...document.querySelectorAll("[role=tab]")].find((t) => t.textContent.trim() === "Fit")`);
+    await until(`document.querySelector("input[name=starts]")`, "the settings");
+    await evaluate(`(() => { const input = document.querySelector("input[name=starts]"); input.value = "2"; input.dispatchEvent(new Event("input")); document.querySelector("form").requestSubmit(); return true; })()`);
+    await until(`${button("See the results")}`, "the fit of the error model");
+    await click(`[...document.querySelectorAll("button")].find((b) => b.textContent.includes("See the results"))`);
+    await until(
+      `document.querySelector("[data-plot=noise-residuals] svg.sbmlsim-figure") && [...document.querySelectorAll(".results section.card")].find((c) => c.querySelector("h2")?.textContent === "Noise")?.querySelectorAll("tbody tr").length === 2`,
+      "the noise of two error groups and their residuals",
+    );
+    await until(fitsNarrow, "the error model at the width of a narrow screen in the dark theme");
+    step("the error model of midazolam shows its kind and groups, and its residuals per error group");
 
     if (problems.length > 0) throw new Error(`the console has errors:\n${problems.join("\n")}`);
     step("no error or warning in the console");

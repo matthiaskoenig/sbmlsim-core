@@ -40,6 +40,14 @@
     "reference": { "kind": "optimum", "llh": 5382.761 }
   },
   {
+    "id": "midazolam_error_model",
+    "title": "Midazolam, estimated error model",
+    "citation": "2 studies of pkdb_models, exported by sbmlsim with an error model",
+    "note": "Log-normal noise with an SD estimated per group of observables beside five parameters of the model: the noise parameters sigma_s of midazolam and 1-hydroxymidazolam in plasma, 100 measurements.",
+    "yaml": "problem.yaml",
+    "reference": { "kind": "optimum", "llh": 944.7131 }
+  },
+  {
     "id": "tirzepatide_sc",
     "title": "Tirzepatide, subcutaneous",
     "citation": "6 studies of pkdb_models, fitted in pkpdsim",

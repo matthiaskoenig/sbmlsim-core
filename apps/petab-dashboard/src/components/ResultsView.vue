@@ -6,11 +6,13 @@ import { computed, inject, ref, shallowRef, watch } from "vue";
 
 import { columnFormat, formatDuration, formatNumber } from "../core/format.js";
 import { cardSpans, spansRow } from "../core/layout.js";
+import { noiseGroups, ROLES } from "../core/noise.js";
 import { REPORT_GROUPS, reportFigures } from "../core/report.js";
 import { downloadBlob, fileName } from "../download.js";
 import { providePlots } from "../plots.js";
 import { loadHost, loadRenderer } from "../runtime.js";
 import Icon from "./Icon.vue";
+import ParameterId from "./ParameterId.vue";
 import PlotDialog from "./PlotDialog.vue";
 import PlotGrid from "./PlotGrid.vue";
 
@@ -62,6 +64,27 @@ const parameters = computed(() =>
   }),
 );
 
+/** The error groups of the best fit: the values of their noise parameters and the standardized
+ * residuals of their measurements, none without noise parameters or an evaluation. */
+const errorGroups = computed(() => {
+  const noise = state.problem.noise;
+  const evaluation = result.value.evaluation;
+  if (!noise || noise.size === 0 || !evaluation) return null;
+  // the values at the best fit, a noise parameter which is not estimated at its nominal value
+  const values = new Map(state.problem.summary.tables.parameters.rows.map(({ parameterId, nominalValue }) => [parameterId, Number(nominalValue)]));
+  summary.value.parameters.forEach(({ id }, k) => values.set(id, result.value.best.x[k]));
+  let groups;
+  try {
+    groups = noiseGroups({ tables: summary.value.tables, noise, evaluation, values });
+  } catch {
+    // an evaluation which does not match the measurements has no residuals to show
+    return null;
+  }
+  if (groups.length === 0) return null;
+  const value = columnFormat(groups.flatMap(({ parameters }) => parameters.map(({ value }) => value)), 4);
+  return { groups, value };
+});
+
 /** The runs by objective, the ones of no finite objective (failed starts) last, in their order. */
 const runs = computed(() =>
   [...result.value.runs].sort((a, b) => {
@@ -89,6 +112,7 @@ watch(
         // the dense prediction of the best fit, once the engine gives one; the prediction at the
         // times of the measurements without
         curves: current.curves ?? null,
+        noise: state.problem.noise,
         fitPlots: core.createFitPlots({ plot }),
       });
     } catch (error) {
@@ -175,7 +199,7 @@ function download() {
             </thead>
             <tbody>
               <tr v-for="parameter in parameters" :key="parameter.id">
-                <td class="mono id">{{ parameter.id }}</td>
+                <td class="id"><ParameterId :id="parameter.id" /></td>
                 <td class="num mono">{{ valueText(parameter.value) }}</td>
                 <td>
                   <div class="bounds">
@@ -221,6 +245,42 @@ function download() {
       </section>
     </div>
 
+    <section v-if="errorGroups" class="card">
+      <div class="card-head">
+        <h2>Noise</h2>
+        <span class="card-note">standardized residuals r = (y - f) / sd by error group, of ln y for a log noise</span>
+      </div>
+      <div class="scroll">
+        <table class="grid">
+          <thead>
+            <tr>
+              <th>Error group</th><th>Noise</th><th>Parameters at the best fit</th>
+              <th class="num" title="the observables whose noise the group is">Obs.</th>
+              <th class="num" title="the measurements with a residual">n</th>
+              <th class="num" title="the mean of the standardized residuals, near 0 without a bias">Mean r</th>
+              <th class="num" title="the root mean square of the standardized residuals, near 1 where the noise fits the scatter of the data">RMS r</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="group in errorGroups.groups" :key="group.group">
+              <td class="mono id">{{ group.group }}</td>
+              <td class="nowrap">{{ group.kind ? `${group.kind} (${group.distribution})` : group.distribution }}</td>
+              <td>
+                <span v-for="parameter in group.parameters" :key="parameter.id" class="noise-value"
+                  :title="parameter.role ? ROLES[parameter.role] : undefined">
+                  <span class="mono id">{{ parameter.id }}</span> = <span class="mono">{{ errorGroups.value(parameter.value) }}</span>
+                </span>
+              </td>
+              <td class="num">{{ group.observables }}</td>
+              <td class="num">{{ group.n }}</td>
+              <td class="num mono">{{ group.n > 0 ? formatNumber(group.mean, 3) : "–" }}</td>
+              <td class="num mono">{{ group.n > 0 ? formatNumber(group.rms, 3) : "–" }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <PlotDialog />
     <div v-if="reportError" class="alert">
       <Icon name="alert" />
@@ -241,6 +301,7 @@ function download() {
 <style scoped>
 .results {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
 }
 
@@ -288,6 +349,19 @@ function download() {
 
 .faint {
   color: var(--faint);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.noise-value {
+  display: block;
+  white-space: nowrap;
+}
+
+.noise-value .id {
+  white-space: normal;
 }
 
 .bounds-head {
