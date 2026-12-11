@@ -815,19 +815,46 @@ class PetabProblem:
         self,
         settings: Mapping[str, Any] | None = None,
         *,
+        starts: int | Sequence[Sequence[float]] | None = None,
+        seed: int = 0,
+        sampling: Literal["uniform", "prior"] = "uniform",
         threads: int | None = None,
         hierarchical: bool = False,
     ) -> dict[str, Any]:
-        """Fits the estimated parameters from their nominal values in the engine.
+        """Fits the estimated parameters in the engine, from the nominal values or several starts.
 
         A tolerance of the optimizer which `settings` does not give (`gradient_tolerance`,
         `step_tolerance`, `cost_tolerance`) is the relative tolerance of the integrator,
-        at least 1e-8. The `trace` of the answer is the cost at the start and after every
-        iteration. `hierarchical` solves the offsets, scalings and sigmas the problem marks
-        (the column `parameterType` of its parameter table) in closed form at every
+        at least 1e-8. `starts` (since 0.81.0) is the points the fits start from or their
+        number: the nominal values and `starts - 1` points of `draw_starts(starts - 1,
+        seed=seed, sampling=sampling)`. The answer is the best run, with the `seconds` of the
+        fit and every run as `runs`; the `trace` of a run is the cost at the start and after
+        every iteration. `hierarchical` solves the offsets, scalings and sigmas the problem
+        marks (the column `parameterType` of its parameter table) in closed form at every
         evaluation, and the optimizer searches the other estimated parameters; `x` holds
         every estimated parameter, the inner ones at their optimum, whose ids are
         `inner_parameters`.
+        """
+
+    def draw_starts(
+        self,
+        count: int,
+        *,
+        seed: int = 0,
+        sampling: Literal["uniform", "prior"] = "uniform",
+    ) -> list[list[float]]:
+        """Points drawn with a seed, uniformly in the space of the fit or from the priors.
+
+        With `sampling` `"prior"` a parameter with a prior is drawn from its prior truncated
+        at its bounds, every other one uniformly in the space of the fit (since 0.81.0). The
+        same seed gives the same points in python, on the command line and in a page.
+        """
+
+    @property
+    def identity(self) -> dict[str, Any]:
+        """The `digest` of the files, the `engine` and the `parameters` of the problem.
+
+        The identity a store of results names (`sbmlsim_core.results`, since 0.81.0).
         """
 
     def profile(
@@ -911,8 +938,9 @@ class PetabProblem:
     ) -> dict[str, Any]:
         """Samples the posterior by Markov chain Monte Carlo (`sample/1`).
 
-        The chains start at `x` (the nominal values without) or at `starts` and sample the
-        space of the fit inside the bounds. The answer holds the samples as arrays of numpy,
+        The chains start at `x` (the nominal values without) or at `starts`, e.g. draws of
+        the priors (`starts=problem.draw_starts(4, sampling="prior")`), and sample the space
+        of the fit inside the bounds. The answer holds the samples as arrays of numpy,
         `x` and `values` of the shape `(chains, iterations + 1, parameters)`, the
         `log_posterior` and `log_prior` of every sample, the `acceptance` and `betas` of every
         chain, the `swap_rates` and the `diagnostics` (`burn_in`, `ess`, `autocorrelation`).
@@ -948,15 +976,17 @@ class PetabProblem:
         threshold: float = 0.0,
         starts: int = 5,
         seed: int = 0,
+        sampling: Literal["uniform", "prior"] = "uniform",
         optimizer: Mapping[str, Any] | None = None,
         max_models: int | None = None,
         max_steps: int | None = None,
         threads: int | None = None,
     ) -> dict[str, Any]:
-        """Selects a model among candidates which estimate different parameters (`select/1`).
+        """Selects a model among candidates which estimate different parameters (since 0.81.0).
 
         `space` is the path of a table `model_space.tsv` of petab-select, its text (a str
-        with a line break or a tab) or a list of subspaces; every candidate is fitted from `starts` starts and compared
+        with a line break or a tab) or a list of subspaces; every candidate is fitted from
+        `starts` starts (drawn with `seed` and `sampling`, as the starts of `fit`) and compared
         by the `criterion` of its best fit. The answer holds every candidate fitted (its
         `parameters`, `estimated`, `x`, `objective`, `criteria` and `runs`), the `steps` of the
         search, the `ranking` with the Akaike weights, the id of the model `selected` and why

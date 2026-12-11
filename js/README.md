@@ -7,6 +7,7 @@ Simulate SBML models in browsers and in Node. [sbmlsim-core](https://matthiaskoe
 | `loader.mjs` | `sbmlsim-core` | runs `engine.wasm`, `mathlib.wasm` and a compiled `model.wasm` |
 | `compile.mjs` | `sbmlsim-core/compile` | compiles SBML text into `model.wasm` and its description with `compiler.wasm` |
 | `petab.mjs` | `sbmlsim-core/petab` | a PEtab v2 problem read, simulated, evaluated and fitted |
+| `results.mjs` | `sbmlsim-core/results` | the store of the results of a problem (`results/1`), which python and Rust read |
 | `stats.mjs` | `sbmlsim-core/stats` | the statistics of the analyses of a fit, as `sbmlsim_core.stats` |
 | `sampling.mjs` | `sbmlsim-core/sampling` | the designs and distributions of a scan, the distrib formulas and the domains of a model, as `sbmlsim_core.sampling` |
 | `sensitivity.mjs` | `sbmlsim-core/sensitivity` | global sensitivity analysis (Saltelli, FAST, Morris) and the IPCS classes, as `sbmlsim_core.sensitivity` |

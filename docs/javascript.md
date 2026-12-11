@@ -27,6 +27,7 @@ npm install sbmlsim-core
 | `figure.mjs` | `sbmlsim-core/figure` | [makes a drawn figure interactive](#interactive-figures) |
 | `hydrate.mjs` | `sbmlsim-core/hydrate` | [makes a static report interactive](#static-reports) |
 | `petab.mjs` | `sbmlsim-core/petab` | [reads, evaluates and fits a PEtab v2 problem](#petab-problems) |
+| `results.mjs` | `sbmlsim-core/results` | [writes and reads a store of results](#a-store-of-results) (`results/1`) |
 | `fitproblem.mjs` | `sbmlsim-core/fitproblem` | [plans and fits the `fit/1` requests of a `fitproblem/1`](fitproblem.md#javascript) |
 | `fit.mjs` | `sbmlsim-core/fit` | [`fit`, `analyses`, `fisher`, `posterior`, `metrics`, `profile`, `predictiveCheck`](fitproblem.md#javascript) |
 | `scan.mjs` | `sbmlsim-core/scan` | [plans and simulates a `scan/1`](scan.md#javascript) |
@@ -703,6 +704,8 @@ problem.close();
 | `sample(x, options)` | [the sampling of the posterior](#the-sampling-of-the-posterior) |
 | `predictEnsemble(members, options)` | [the prediction bands of an ensemble](#the-prediction-bands-of-an-ensemble) |
 | `select(options)` | [the selection of a model](#selecting-a-model) among candidates |
+| `drawStarts(count, { seed, sampling })` | points drawn uniformly in the search space or from the priors (`sampling: "prior"`), the [starts](petab.md#starts) of python and the command line to the bit |
+| `identity` | the `digest` of the files, the `engine` and the `parameters`, which a [store of results](#a-store-of-results) names |
 | `close()` | drops the problem |
 
 A point `x` defaults to the nominal values. A failed simulation gives `NaN` measurements and `llh`; a log prior outside its support is `-Infinity`. A pool runs the simulations in parallel; use one to fit.
@@ -718,6 +721,7 @@ fit.objective;  // the negative log-likelihood there (the negative log posterior
 
 const best = await problem.fit({
   starts: 8, seed: 1,             // the nominal values and 7 points drawn in the box
+  sampling: "prior",               // drawn from the priors of the parameters instead
   maxIterations: 200,
   signal: controller.signal,       // stops every fit at its next step, with its best point
   onStep: ({ start, step, simulations, seconds }) => {},
@@ -730,7 +734,8 @@ relative.innerParameters; // their ids; `relative.x` holds them at their optimum
 
 | option | what it is |
 | --- | --- |
-| `starts` | start points, or their number: the nominal values plus points drawn uniformly with `seed` (`log10` for positive bounds); default the nominal values |
+| `starts` | start points, or their number: the nominal values plus `starts - 1` points of `drawStarts` with `seed` and `sampling`; default the nominal values |
+| `sampling` | how the starts are drawn: `"uniform"` in the search space (`log10` for positive bounds, the default) or `"prior"` from the priors of the parameters truncated at the bounds, uniform for a parameter without one; `START_SAMPLINGS` lists them. The same seed draws the starts of python and of the command line; since 0.81.0 a page draws them in `compiler.wasm`, so the uniform starts of a seed differ from those of earlier versions |
 | `algorithm` | an [optimizer](fitting.md#the-optimizer) by its camel case name, `"trustRegion"` (default), `"levenbergMarquardt"`, `"lbfgsb"`, `"nelderMead"`, `"cmaEs"`, ..., or a block of it with camel case options (`{ differentialEvolution: { seed, population, f, cr, polish } }`, `{ tnc: { maxCgIterations: 20 } }`); `FIT_METHODS` of `fitproblem.mjs` lists them. Start `k` draws from run `k` of the seed; a generation of a population is one step, simulated in parallel on the pool |
 | `maxIterations`, `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | stopping rules, refused where the optimizer ignores them; `maxIterations` 100, tolerances default to the integrator's relative tolerance, at least `1e-8` ([the fit](petab.md#the-fit)) |
 | `maxSeconds`, `signal` | stop at the next step with the best point (`status` `UserRequested`) |
@@ -828,12 +833,33 @@ answer.ranking;                       // the candidates by the criterion: id, cr
 | `space` | the model space: the text of a table `model_space.tsv` of petab-select, or subspaces `{ id, parameters }`, each parameter with its values, numbers or `"estimate"` |
 | `method`, `criterion` | the search (`"forward"`) and the criterion (`"AIC"`) |
 | `start`, `threshold`, `maxSteps`, `maxModels` | the id of the model a stepwise search starts at, how much a step must lower the criterion (0), the most steps, the most models of the space (1024) |
-| `starts`, `seed` | the starts of the fit of a candidate (5), its nominal values and points drawn with the seed (0) |
+| `starts`, `seed`, `sampling` | the starts of the fit of a candidate (5): its nominal values and points drawn with the seed (0), uniformly in the space of the fit (`"uniform"`) or from the priors (`"prior"`), as the [starts](petab.md#starts) of `fit` |
 | `algorithm`, `maxIterations`, `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance` | the optimizer of a fit, as the options of [`fit`](#the-fit-of-a-problem) |
 | `onProgress` | called after the simulations of every ask with the `step`, its `candidates`, the candidates `fitted` before it, the `simulations` so far and `seconds` |
 | `signal` | rejects with its reason at the next ask |
 
-The answer is the one of `select/1` in camel case: the `candidates` in the order of the search (each with `id`, `parameters`, `estimated`, `x`, `objective`, `nEstimated`, `nMeasurements`, `nPriors`, `criteria` with `AIC`, `AICc` and `BIC`, and its `runs`), the `steps`, the `ranking` with the Akaike `weight` of every candidate, `selected`, `stop` (`"noImprovement"`, `"noCandidates"`, `"exhausted"`, `"maxSteps"`, `"failed"`), the `fit` and `seconds`. A page selects the model of `sbmlsim-core petab --select request.json --browser`, which simulates on `engine.wasm` as well, with its fits to the tolerance of the optimizer ([Model selection](selection.md#in-a-page)).
+The answer is the one of `select/1` in camel case: the `candidates` in the order of the search (each with `id`, `parameters`, `estimated`, `x`, `objective`, `nEstimated`, `nMeasurements`, `nPriors`, `criteria` with `AIC`, `AICc` and `BIC`, and its `runs`), the `steps`, the `ranking` with the Akaike `weight` of every candidate, `selected`, `stop` (`"noImprovement"`, `"noCandidates"`, `"exhausted"`, `"maxSteps"`, `"failed"`), the `fit` and `seconds`; a [store of results](#a-store-of-results) keeps it as the kind `select`. A page selects the model of `sbmlsim-core petab --select request.json --browser`, which simulates on `engine.wasm` as well, with its fits to the tolerance of the optimizer ([Model selection](selection.md#in-a-page)).
+
+### A store of results
+
+`sbmlsim-core/results` (the global `sbmlsimCore` of the inline build as well) writes and reads a [store of results](petab.md#storing-the-results) (`results/1`), the one python and Rust read and write:
+
+```js
+import { loadResults, saveResults } from "sbmlsim-core/results";
+
+const text = saveResults({
+  problem,                                         // or its `identity`
+  entries: [
+    { kind: "fit", value: fit },                   // the answer of `fit` as it is
+    { kind: "sample", name: "prior starts", value: sampled },
+    { kind: "notes", value: { bands: Float64Array.of(1, 2), text: "any value of JSON" } },
+  ],
+});
+const store = loadResults(text, { problem });      // `{ contract, problem, entries, warnings }`
+store.entries[0].value;                            // the fit again, every double to the bit
+```
+
+An entry of `fit`, `profile`, `sample`, `ensemble` (of `predictEnsemble`) or `select` reads back as the answer of that method (camelCase keys, `Float64Array`s); one of any other kind as it was written, its typed arrays and arrays of them as `Float64Array`s. With a `problem`, a store of another problem is refused with a `ResultsError` unless `check` is `false`; a store of another version of the engine is read with a text in `warnings`.
 
 ### A problem evaluated in this page
 

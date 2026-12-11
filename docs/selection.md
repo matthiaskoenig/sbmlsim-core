@@ -42,7 +42,7 @@ A parameter of the parameter table which no subspace names keeps its row: estima
 
 **The plan of a candidate** is the plan of the problem with the estimate flags and the nominal values of the candidate (`Plan::with_choices`). Every parameter of the table is set by the pre-initialization of a request, so the models of a candidate are the ones of the problem and nothing is compiled again; a parameter fixed at a value is a pre-initialization of that value.
 
-**The multistart.** A candidate is fitted from `starts` starts (5 by default): its nominal values, moved inside the bounds, and points drawn uniformly in the space the fit searches (`log10` of a parameter of positive finite bounds, see [the fit](petab.md#the-fit)) from the stream of `seed`. The draws of a parameter are the same in every candidate, a column of a matrix of a row per start and a column per parameter of the table, so the candidates of a step start from the same points, and a candidate's starts do not depend on the order of the search. Drawing needs finite bounds: a space which estimates a parameter of an infinite bound with more than one start is refused. The optimizer is the one of [`fit`](petab.md#the-fit) with its settings (`optimizer`, the trust region reflective by default), whose tolerances are the ones of the problem where it gives none; the best run, the first of the lowest objective, is the fit of the candidate.
+**The multistart.** A candidate is fitted from `starts` starts (5 by default): its nominal values, moved inside the bounds, and points drawn from the stream of `seed` as the [starts](petab.md#starts) of a fit are, by `sampling`: `uniform` (the default) in the space the fit searches (`log10` of a parameter of positive finite bounds), or `prior` from the priors of the parameters which have one. Unlike a fit, which draws one number of the stream per estimated parameter, a selection draws one per parameter of the table and start, so a parameter starts at the same values in every candidate which estimates it, the candidates of a step start from the same points, and a candidate's starts do not depend on the order of the search; the candidate which estimates every parameter of the table starts where a fit of its plan with the same `seed` and `sampling` starts. Drawing a parameter uniformly needs finite bounds: a space which estimates a parameter of an infinite bound and no prior to draw from with more than one start is refused. The optimizer is the one of [`fit`](petab.md#the-fit) with its settings (`optimizer`, the trust region reflective by default), whose tolerances are the ones of the problem where it gives none; the best run, the first of the lowest objective, is the fit of the candidate.
 
 A candidate which estimates no parameter is evaluated once at its nominal values. A candidate whose every start failed, or whose simulation failed, has no fit and an infinite criterion; it is listed with its `error` and never selected.
 
@@ -89,7 +89,7 @@ A request of `select/1`, the file of `sbmlsim-core petab problem.yaml --select r
 | `method`, `criterion` | the search (`forward`) and the criterion (`AIC`, `AICc`, `BIC`; `AIC`) |
 | `start`, `threshold`, `max_steps` | the start of a stepwise search, how much a step must lower the criterion (0), the most steps |
 | `max_models` | the most models the space may have (1024) |
-| `fit` | `starts` (5), `seed` (0) and `optimizer`, the settings of a fit |
+| `fit` | `starts` (5), `seed` (0), `sampling` (`uniform`) and `optimizer`, the settings of a fit |
 
 The answer:
 
@@ -100,6 +100,8 @@ The answer:
 | `ranking` | the candidates with a fit by the criterion: `id`, `criterion`, `delta`, `weight` |
 | `selected`, `stop` | the id of the model selected and why the search ended |
 | `fit`, `seconds` | the fit of the candidates with the tolerances of the problem, and the time |
+
+`--results session.json` writes the answer into a [store of results](petab.md#storing-the-results) as the kind `select`, which python (`results.load(...).get("select")`), JavaScript and Rust (`Results::get::<SelectAnswer>`) read back as the answer of their `select`, every double to the bit.
 
 ## The tests and what is not supported
 

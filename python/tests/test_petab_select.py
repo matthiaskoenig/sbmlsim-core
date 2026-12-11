@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 import pytest
-from sbmlsim_core import petab
+from sbmlsim_core import petab, results
 
 ROOT = Path(__file__).resolve().parents[2]
 SELECT = ROOT / "testdata" / "petab_select"
@@ -112,3 +112,17 @@ def test_a_selection_refuses_what_it_does_not_know(problem: petab.Problem) -> No
         problem.select(SELECT / "missing.tsv")
     with pytest.raises(OSError, match="cannot read"):
         problem.select("missing.tsv")
+    with pytest.raises(ValueError, match="sampling"):
+        problem.select(space, sampling="sobol")  # ty: ignore[invalid-argument-type]
+
+
+def test_a_selection_reads_back_from_a_store_of_results(problem: petab.Problem) -> None:
+    answer = problem.select(
+        SELECT / "model_space.tsv", method="backward", criterion="AICc", starts=3
+    )
+    store = results.Results(problem)
+    store.add("select", answer)
+    again = results.loads(store.dumps(), problem=problem).get("select")
+    # every value of the answer, its doubles to the bit, as select gave it
+    assert json.dumps(again, sort_keys=True) == json.dumps(answer, sort_keys=True)
+    assert again["fit"]["sampling"] == "uniform"

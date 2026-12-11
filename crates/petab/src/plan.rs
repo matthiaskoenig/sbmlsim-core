@@ -292,6 +292,8 @@ pub struct Plan {
     /// Whether the models are compiled with the analytic parameter Jacobian,
     /// [`Options::parameter_jacobian`].
     pub parameter_jacobian: bool,
+    /// The digest of the files of the problem, [`PetabProblem::digest`].
+    pub digest: String,
     /// The inner parameters of a hierarchical fit, see [`crate::hierarchical`].
     pub hierarchical: Hierarchical,
 }
@@ -1151,6 +1153,7 @@ impl Plan {
             simulations,
             measurements,
             parameter_jacobian: options.parameter_jacobian,
+            digest: problem.digest.clone(),
             hierarchical,
         })
     }

@@ -18,6 +18,7 @@ import { test } from "node:test";
 
 import { createCompiler } from "../compile.mjs";
 import { SELECT_METHODS, openPetab } from "../petab.mjs";
+import { RESULT_KINDS, loadResults, saveResults } from "../results.mjs";
 import { createPool } from "../pool.mjs";
 import { ROOT, cli, compilerWasm, loaderRuntime, nodeWorker, tempDir } from "./helpers.mjs";
 
@@ -44,20 +45,31 @@ function space(name) {
   return readFileSync(path.join(SELECT, name), "utf8");
 }
 
-/** The answer of the command line to a request of `select/1` on `engine.wasm`. */
-function cliSelect(yaml, request) {
+/**
+ * The answer of the command line to a request of `select/1` on `engine.wasm`, and the text of
+ * the store of results it writes.
+ */
+function cliSelectAndStore(yaml, request) {
   const scratch = tempDir("sbmlsim-core-select-");
   try {
     const input = path.join(scratch, "request.json");
     const output = path.join(scratch, "answer.json");
+    const store = path.join(scratch, "results.json");
     writeFileSync(input, JSON.stringify(request));
-    execFileSync(cli(), ["petab", path.join(SELECT, yaml), "--select", input, "--browser", "-o", output], {
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    return JSON.parse(readFileSync(output, "utf8"));
+    execFileSync(
+      cli(),
+      ["petab", path.join(SELECT, yaml), "--select", input, "--browser", "-o", output, "--results", store],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    return { answer: JSON.parse(readFileSync(output, "utf8")), store: readFileSync(store, "utf8") };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/** The answer of the command line to a request of `select/1` on `engine.wasm`. */
+function cliSelect(yaml, request) {
+  return cliSelectAndStore(yaml, request).answer;
 }
 
 /** The difference of two numbers relative to `scale`; 0 for the same number which is not finite. */
@@ -217,6 +229,7 @@ test("a selection refuses what it does not know and stops at an aborted signal",
     await assert.rejects(problem.select({ space: tsv, criterion: "DIC" }), /criterion is one of/);
     await assert.rejects(problem.select({ space: tsv, walkers: 4 }), /unknown options walkers/);
     await assert.rejects(problem.select({ space: tsv, maxModels: 4 }), /max_models/);
+    await assert.rejects(problem.select({ space: tsv, sampling: "sobol" }), /sampling is one of/);
     await assert.rejects(problem.select({ space: "model_subspace_id\tk9\nM\t0;estimate\n" }), /k9/);
     await assert.rejects(problem.select({ space: tsv, signal: AbortSignal.abort() }));
     const controller = new AbortController();
@@ -224,6 +237,47 @@ test("a selection refuses what it does not know and stops at an aborted signal",
       problem.select({ space: tsv, onProgress: () => controller.abort(), signal: controller.signal }),
       { name: "AbortError" },
     );
+  } finally {
+    problem.close();
+  }
+});
+
+test("a selection reads back from a store of results, the one of the command line as well", async () => {
+  const problem = await openPetab({
+    compiler: await compiler(),
+    runtime: await loaderRuntime(),
+    files: filesOf(SELECT),
+    yaml: "problem.yaml",
+  });
+  try {
+    const answer = await problem.select({ space: space("model_space.tsv"), method: "backward", starts: 2, seed: 4 });
+    assert.equal(answer.fit.sampling, "uniform");
+    const text = saveResults({ problem, entries: [{ kind: "select", value: answer }] });
+    const again = loadResults(text, { problem }).entries[0].value;
+    assert.deepEqual(again, answer);
+    assert.ok(RESULT_KINDS.includes("select"));
+
+    // the store of `petab --select --results`, written by Rust, reads as the answer of a page
+    const request = {
+      contract: "select/1",
+      space: space("model_space.tsv"),
+      method: "backward",
+      fit: { starts: 2, seed: 4, sampling: "prior" },
+    };
+    const cli = cliSelectAndStore("problem.yaml", request);
+    const stored = loadResults(cli.store, { problem }).entries.find(({ kind }) => kind === "select").value;
+    assert.equal(stored.selected, cli.answer.selected);
+    assert.equal(stored.fit.sampling, "prior");
+    assert.equal(stored.candidates.length, cli.answer.candidates.length);
+    for (const [k, candidate] of stored.candidates.entries()) {
+      const expected = cli.answer.candidates[k];
+      assert.equal(candidate.id, expected.id);
+      assert.equal(candidate.objective, expected.objective);
+      assert.deepEqual(candidate.x, Float64Array.from(expected.x));
+    }
+    // and written again by a page, it is the same store
+    const rewritten = saveResults({ problem, entries: [{ kind: "select", value: stored }] });
+    assert.deepEqual(loadResults(rewritten, { problem }).entries[0].value, stored);
   } finally {
     problem.close();
   }

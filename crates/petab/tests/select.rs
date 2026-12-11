@@ -18,6 +18,7 @@ use sbmlsim_petab::select::{
     Choice, Criterion, Method, ModelSpace, SelectAnswer, SelectAsk, SelectAsking, SelectRequest,
     Selection, Stop,
 };
+use sbmlsim_petab::starts::StartSampling;
 use sbmlsim_petab::{Executor, InMemory, Options, PetabProblem, Plan};
 
 fn directory() -> PathBuf {
@@ -187,10 +188,71 @@ sigma_x2\t1e-05\t1000\t0.15\ttrue
     )
     .unwrap();
     let error = Selection::new(&unbounded, &base).unwrap_err().to_string();
-    assert!(error.contains("k1, whose bounds are not finite"), "{error}");
+    assert!(
+        error.contains("the parameter k1 has a bound which is not finite"),
+        "{error}"
+    );
     let mut one = base.clone();
     one.fit.starts = 1;
     assert!(Selection::new(&unbounded, &one).is_ok());
+}
+
+#[test]
+fn the_starts_of_the_candidates_are_drawn_as_the_starts_of_a_fit() {
+    // k1 of an infinite bound and a prior: its starts are drawn from the prior
+    let mut files = files();
+    files.insert(
+        "parameters.tsv".into(),
+        b"parameterId\tlowerBound\tupperBound\tnominalValue\testimate\tpriorDistribution\tpriorParameters
+k1\t0\tinf\t0.2\ttrue\tlog-normal\t-1.6;0.5
+k2\t0\t1\t0.1\ttrue\t\t
+k3\t0\t1\t0\ttrue\t\t
+sigma_x2\t1e-05\t1000\t0.15\ttrue\t\t
+"
+        .to_vec(),
+    );
+    let plan = Plan::new(
+        &PetabProblem::read("problem.yaml", &files).unwrap(),
+        &Options::default(),
+    )
+    .unwrap();
+    let mut request = request(space_of_rows(), Method::BruteForce, Criterion::Aic);
+    request.fit.starts = 4;
+    assert!(Selection::new(&plan, &request).is_err());
+    request.fit.sampling = StartSampling::Prior;
+    let mut selection = Selection::new(&plan, &request).unwrap();
+    let tasks = selection.ask().unwrap().unwrap();
+    // the model which estimates every parameter starts at the starts of a fit of its plan, from
+    // the same seed: one number of the stream per parameter of the table and start
+    let full = tasks
+        .iter()
+        .find(|task| task.plan.estimated().len() == 4)
+        .unwrap();
+    let drawn = full
+        .plan
+        .draw_starts(3, request.fit.seed, StartSampling::Prior)
+        .unwrap();
+    assert_eq!(full.starts[1..], drawn[..]);
+    // and a parameter starts at the same values in every candidate which estimates it
+    let k2 = |task: &sbmlsim_petab::select::Task| {
+        let at = task
+            .plan
+            .estimated()
+            .iter()
+            .position(|&k| task.plan.parameters[k].id == "k2");
+        at.map(|j| {
+            task.starts[1..]
+                .iter()
+                .map(|start| start[j])
+                .collect::<Vec<_>>()
+        })
+    };
+    let columns: Vec<_> = tasks.iter().filter_map(k2).collect();
+    assert!(columns.len() > 1);
+    assert!(columns.iter().all(|column| *column == columns[0]));
+    // the draws of k1 follow its prior: positive and unbounded above
+    let j = 0;
+    assert!(full.starts[1..].iter().all(|start| start[j] > 0.0));
 }
 
 /// The test case 0001: the fit and the AIC of a single model.
@@ -381,6 +443,29 @@ fn a_selection_is_the_same_on_any_number_of_threads() {
         serde_json::to_string(&one).unwrap(),
         serde_json::to_string(&four).unwrap()
     );
+}
+
+#[test]
+fn a_selection_reads_back_from_a_store_of_results_to_the_bit() {
+    use sbmlsim_petab::results::{Identity, Results, SELECT};
+    let plan = unit_noise();
+    let executor = Executor::new(plan.clone()).unwrap();
+    let answer = executor
+        .select(
+            &request(
+                space("model_space_unit_noise.tsv"),
+                Method::Forward,
+                Criterion::Aicc,
+            ),
+            2,
+        )
+        .unwrap();
+    let mut store = Results::new(Identity::of(&plan));
+    store.push(SELECT, None, &answer).unwrap();
+    let read = Results::from_json(&store.to_json()).unwrap();
+    let again: SelectAnswer = read.get(SELECT, None).unwrap().unwrap();
+    // every double to the bit
+    assert_eq!(format!("{again:?}"), format!("{answer:?}"));
 }
 
 /// The models of a plan loaded as the executor loads them.

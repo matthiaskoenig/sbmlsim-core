@@ -11,9 +11,11 @@
 //! Every candidate is fitted by a multistart: its plan is the plan of the problem with the
 //! estimate flags and the nominal values of the candidate ([`Plan::with_choices`]), so its
 //! models are the ones of the problem and nothing is compiled again; the starts are its
-//! nominal values (inside the bounds) and points drawn uniformly in the space the fit searches
-//! (`log10` of a parameter of positive bounds) from a seed, the draws of a parameter the same
-//! in every candidate. A candidate which estimates no parameter is evaluated once.
+//! nominal values (inside the bounds) and points drawn from a seed as the starts of a fit
+//! ([`crate::starts`]), uniformly in the space the fit searches or from the priors, but from one
+//! uniform number per parameter of the table and start, so a parameter starts at the same values
+//! in every candidate which estimates it. A candidate which estimates no parameter is evaluated
+//! once.
 //!
 //! The candidates are compared by an information criterion of their best fit, as petab-select
 //! computes it ([`sbmlsim_stats::metrics`]): `AIC = 2 k + 2 nllh`, `AICc = AIC + 2 k (k + 1) /
@@ -54,6 +56,7 @@ use sbmlsim_stats::metrics;
 use crate::Executor;
 use crate::PetabError;
 use crate::plan::{Evaluation, Plan};
+use crate::starts::{StartSampling, open_uniform};
 
 /// The contract of a request and an answer of a model selection.
 pub const SELECT_CONTRACT: &str = "select/1";
@@ -492,11 +495,14 @@ pub enum Criterion {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SelectFit {
-    /// The starts of a candidate: its nominal values and `starts - 1` points drawn uniformly in
-    /// the space of the fit; at least 1, 5 by default.
+    /// The starts of a candidate: its nominal values and `starts - 1` points drawn with
+    /// `sampling`; at least 1, 5 by default.
     pub starts: usize,
     /// The seed of the drawn starts.
     pub seed: u64,
+    /// How the starts are drawn: uniformly in the space of the fit (the default) or from the
+    /// priors of the parameters, as the starts of a fit ([`crate::starts`]).
+    pub sampling: StartSampling,
     /// The optimizer, the settings of [`Executor::fit`], whose tolerances are the ones of
     /// [`Plan::fit_settings`] where they give none.
     pub optimizer: Settings,
@@ -507,6 +513,7 @@ impl Default for SelectFit {
         SelectFit {
             starts: 5,
             seed: 0,
+            sampling: StartSampling::Uniform,
             optimizer: Settings::default(),
         }
     }
@@ -1020,17 +1027,16 @@ impl Selection {
         request.check()?;
         let models = request.space.models();
         for model in &models {
-            let estimates = estimates(plan, &model.parameters)?;
+            let candidate = plan.with_choices(&model.parameters)?;
             if request.fit.starts > 1 {
-                for (parameter, _) in plan.parameters.iter().zip(estimates).filter(|(_, e)| *e) {
-                    if !(parameter.lower.is_finite() && parameter.upper.is_finite()) {
-                        return Err(PetabError::Invalid(format!(
-                            "the model {} estimates {}, whose bounds are not finite: the \
-                             starts of its fit cannot be drawn",
-                            model.id, parameter.id
-                        )));
-                    }
-                }
+                candidate
+                    .start_draw(request.fit.sampling)
+                    .map_err(|error| match error {
+                        PetabError::Invalid(message) => {
+                            PetabError::Invalid(format!("the model {}: {message}", model.id))
+                        }
+                        error => error,
+                    })?;
             }
         }
         if let Some(start) = &request.start
@@ -1042,7 +1048,12 @@ impl Selection {
         }
         let mut stream = Stream::new(request.fit.seed);
         let draws = (1..request.fit.starts)
-            .map(|_| plan.parameters.iter().map(|_| stream.uniform()).collect())
+            .map(|_| {
+                plan.parameters
+                    .iter()
+                    .map(|_| open_uniform(&mut stream))
+                    .collect()
+            })
             .collect();
         let mut request = request.clone();
         request.fit.optimizer = plan.fit_settings(&request.fit.optimizer);
@@ -1188,23 +1199,10 @@ impl Selection {
                 .enumerate()
                 .map(|(j, &value)| clamp(value, j))
                 .collect();
-            let low = space.to_search(&space.lower);
-            let high = space.to_search(&space.upper);
             let mut starts = vec![nominal];
-            for draws in &self.draws {
-                let x: Vec<f64> = estimated
-                    .iter()
-                    .enumerate()
-                    .map(|(j, &k)| low[j] + draws[k] * (high[j] - low[j]))
-                    .collect();
-                starts.push(
-                    space
-                        .to_model(&x)
-                        .into_iter()
-                        .enumerate()
-                        .map(|(j, value)| clamp(value, j))
-                        .collect(),
-                );
+            if !self.draws.is_empty() {
+                let draw = plan.start_draw(self.request.fit.sampling)?;
+                starts.extend(self.draws.iter().map(|draws| draw.point(|k| draws[k])));
             }
             starts
         };
