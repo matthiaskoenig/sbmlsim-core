@@ -597,6 +597,12 @@ class FitEvaluation(TypedDict):
     """The jacobian of the point, as `FitProblem.jacobian`; `None` unless asked for."""
     failed: bool
     """Whether the integration of a condition of the point failed."""
+    fallbacks: int
+    """The conditions whose forward sensitivities failed where their simulation did not.
+
+    Their rows of the jacobian are central differences instead; 0 without `jacobian` and for
+    a jacobian of the differences (since 0.81.0).
+    """
 
 class FitProblem:
     """The objective of a fit of the engine: the residuals and the jacobian of a point."""
@@ -643,6 +649,15 @@ class FitProblem:
     @property
     def simulations(self) -> int:
         """The simulations the problem has run since it was built."""
+
+    @property
+    def sensitivity_fallbacks(self) -> int:
+        """The conditions whose forward sensitivities fell back to central differences.
+
+        Counted over every jacobian of the sensitivities since the problem was built, once per
+        jacobian: their sensitivities failed to integrate where their simulation did not
+        (since 0.81.0).
+        """
 
     def values(self, x: Sequence[float]) -> list[float]:
         """The values of the parameters at a point, on the linear scale."""
@@ -965,6 +980,32 @@ class PetabProblem:
         with `noise`, of the `observation` with the noise of the measurement. A member whose
         simulations fail is left out and reported in `failures`. The answer is the input of
         `fitplots.prediction_bands`.
+        """
+    def select(
+        self,
+        space: str | PathLike[str] | Sequence[Mapping[str, Any]],
+        *,
+        method: Literal["forward", "backward", "brute_force"] = "forward",
+        criterion: Literal["AIC", "AICc", "BIC"] = "AIC",
+        start: str | None = None,
+        threshold: float = 0.0,
+        starts: int = 5,
+        seed: int = 0,
+        sampling: Literal["uniform", "prior"] = "uniform",
+        optimizer: Mapping[str, Any] | None = None,
+        max_models: int | None = None,
+        max_steps: int | None = None,
+        threads: int | None = None,
+    ) -> dict[str, Any]:
+        """Selects a model among candidates which estimate different parameters (since 0.81.0).
+
+        `space` is the path of a table `model_space.tsv` of petab-select, its text (a str
+        with a line break or a tab) or a list of subspaces; every candidate is fitted from
+        `starts` starts (drawn with `seed` and `sampling`, as the starts of `fit`) and compared
+        by the `criterion` of its best fit. The answer holds every candidate fitted (its
+        `parameters`, `estimated`, `x`, `objective`, `criteria` and `runs`), the `steps` of the
+        search, the `ranking` with the Akaike weights, the id of the model `selected` and why
+        the search `stop`ped.
         """
 
 class BatchExecutor:

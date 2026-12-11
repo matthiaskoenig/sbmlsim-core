@@ -5198,6 +5198,9 @@ var sbmlsimCore = (() => {
   ];
   var START_SAMPLINGS = Object.freeze(["uniform", "prior"]);
   var ENSEMBLE_EXPORTS = ["petab_ensemble_open", "petab_ensemble_ask", "petab_ensemble_tell", "petab_ensemble_close"];
+  var SELECT_EXPORTS = ["petab_select_open", "petab_select_ask", "petab_select_tell", "petab_select_close"];
+  var SELECT_METHODS = ["forward", "backward", "bruteForce"];
+  var SELECT_CRITERIA = ["AIC", "AICc", "BIC"];
   var SAMPLE_METHODS = ["adaptiveMetropolis", "parallelTempering", "adaptiveParallelTempering", "ensemble"];
   var SENSITIVITY_BATCH = 1024;
   var POOL_WINDOW = 256;
@@ -6061,6 +6064,122 @@ var sbmlsimCore = (() => {
         this.api.exports.petab_ensemble_close(id);
       }
     }
+    /**
+     * Selects a model among candidates which estimate different parameters (`select/1`, since
+     * 0.81.0), as petab-select does: the search of `sbmlsim-petab` in `compiler.wasm`, driven
+     * ask/tell, which fits every candidate of a step by a multistart and compares them by an
+     * information criterion of their best fits. The simulations of every start of every candidate
+     * of a step are asked for at once and run on the workers of a pool next to each other. A page
+     * selects the model of the command line which simulates as a page does (`sbmlsim-core petab
+     * --select request.json --browser`), with its fits to the tolerance of the optimizer.
+     *
+     * @param {object} options
+     * @param {string|{id: string, parameters: Object<string, number|"estimate"|(number|"estimate")[]>}[]} options.space
+     *   the candidates: the text of a table `model_space.tsv` of petab-select, or subspaces, each
+     *   with the values of its parameters, numbers they are fixed at or `"estimate"`; every
+     *   combination of the values of a subspace is a model, whose id is the id of the subspace
+     *   and the index of the value of every parameter (`"M1-010"`)
+     * @param {"forward"|"backward"|"bruteForce"} [options.method] the search (`forward`),
+     *   `SELECT_METHODS`
+     * @param {"AIC"|"AICc"|"BIC"} [options.criterion] the criterion of the comparison (`AIC`)
+     * @param {string} [options.start] the id of the model a stepwise search starts at; without,
+     *   the models of the fewest (forward) or most (backward) estimated parameters
+     * @param {number} [options.threshold] how much a step must lower the criterion (0)
+     * @param {number} [options.maxModels] the most models the space may have (1024)
+     * @param {number} [options.maxSteps] the most steps of a stepwise search
+     * @param {number} [options.starts] the starts of the fit of a candidate (5): its nominal values
+     *   and points drawn with `seed` and `sampling`, as the starts of `fit`
+     * @param {number|bigint} [options.seed] the seed of the drawn starts (0)
+     * @param {"uniform"|"prior"} [options.sampling] how the starts are drawn: uniformly in the
+     *   space of the fit (`"uniform"`) or from the priors (`"prior"`)
+     * @param {string|object} [options.algorithm] the optimizer and `maxIterations`,
+     *   `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance`, as the ones of
+     *   `fit`
+     * @param {(progress: {step: number, candidates: string[], fitted: number, simulations: number,
+     *   seconds: number}) => void} [options.onProgress] called after the simulations of every ask,
+     *   with the step in progress, its candidates, the candidates fitted before it and the
+     *   simulations run so far
+     * @param {AbortSignal} [options.signal] rejects with its reason at the next ask
+     * @returns {Promise<object>} the answer of `select/1` in camel case: every candidate fitted in
+     *   the order of the search (`id`, `subspace`, `step`, `predecessor`, `parameters`,
+     *   `estimated`, `x`, `objective`, `nEstimated`, `nMeasurements`, `nPriors`, `criteria`
+     *   (`AIC`, `AICc`, `BIC`), `runs`, `error`), the `steps` of the search, the `ranking` of the
+     *   candidates by the criterion with their Akaike `weight`, the id of the model `selected`,
+     *   why the search ended (`stop`: `exhausted`, `noImprovement`, `noCandidates`, `maxSteps`,
+     *   `failed`), the `fit` of the candidates with the tolerances of the problem and `seconds`
+     */
+    async select(options = {}) {
+      const {
+        space,
+        method,
+        criterion,
+        start,
+        threshold,
+        maxModels,
+        maxSteps,
+        starts,
+        seed,
+        sampling,
+        onProgress,
+        signal,
+        ...rest
+      } = options;
+      this.checkOpen();
+      const missing = SELECT_EXPORTS.filter((name) => this.api.exports[name] === void 0);
+      if (missing.length > 0) {
+        throw new Error(`compiler.wasm does not export ${missing.join(", ")}: it is built without the feature fit`);
+      }
+      if (space === void 0) throw new TypeError("space is the model space, a table or a list of subspaces");
+      const request = { space, fit: { optimizer: fitSettings(rest) } };
+      if (method !== void 0) {
+        if (!SELECT_METHODS.includes(method)) throw new TypeError(`method is one of ${SELECT_METHODS.join(", ")}`);
+        request.method = snakeCase(method);
+      }
+      if (criterion !== void 0) {
+        if (!SELECT_CRITERIA.includes(criterion)) throw new TypeError(`criterion is one of ${SELECT_CRITERIA.join(", ")}`);
+        request.criterion = criterion;
+      }
+      if (start !== void 0) request.start = start;
+      if (threshold !== void 0) request.threshold = threshold;
+      if (maxModels !== void 0) request.max_models = maxModels;
+      if (maxSteps !== void 0) request.max_steps = maxSteps;
+      if (starts !== void 0) request.fit.starts = starts;
+      if (seed !== void 0) request.fit.seed = BigInt(seedDigits(seed, "seed"));
+      if (sampling !== void 0) {
+        if (!START_SAMPLINGS.includes(sampling)) throw new TypeError(`sampling is one of ${START_SAMPLINGS.join(", ")}`);
+        request.fit.sampling = sampling;
+      }
+      signal?.throwIfAborted();
+      const input = new TextEncoder().encode(stringifyJson({ request }));
+      const { select: id } = this.api.json("petab_select_open", [this.handle], [input]);
+      const began = performance.now();
+      let simulations = 0;
+      try {
+        for (; ; ) {
+          this.checkOpen();
+          signal?.throwIfAborted();
+          const answer = this.api.json("petab_select_ask", [id], []);
+          if (answer.done !== void 0) return selectValue(answer.done, (performance.now() - began) / 1e3);
+          let results;
+          try {
+            results = await this.engine.simulate(answer.simulate, signal);
+          } catch (error) {
+            signal?.throwIfAborted();
+            throw error;
+          }
+          simulations += results.length;
+          const encoded = encodeResults(results);
+          const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
+          const { status, answers } = this.api.call("petab_select_tell", [id], [told, encoded.bytes], 2);
+          if (status !== 1) throw new PetabError(new TextDecoder().decode(answers[0]) || "petab_select_tell failed");
+          const { step, candidates, fitted } = answer.progress;
+          onProgress?.({ step, candidates, fitted, simulations, seconds: (performance.now() - began) / 1e3 });
+          await yieldToHost();
+        }
+      } finally {
+        this.api.exports.petab_select_close(id);
+      }
+    }
     /** Drops the problem, its plan in `compiler.wasm` and its models in the engine. */
     close() {
       if (this.closed) return;
@@ -6189,6 +6308,59 @@ var sbmlsimCore = (() => {
         prediction: summaryValue(curve.prediction),
         observation: summaryValue(curve.observation)
       })),
+      seconds
+    };
+  }
+  function fitSettingsValue(value) {
+    if (typeof value === "string") return camelCase(value);
+    if (Array.isArray(value) || value === null || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [camelCase(key), fitSettingsValue(item)]));
+  }
+  function selectValue(done, seconds) {
+    const criteria = (values) => ({ AIC: number(values.AIC), AICc: number(values.AICc), BIC: number(values.BIC) });
+    return {
+      method: camel(done.method),
+      criterion: done.criterion,
+      threshold: number(done.threshold),
+      candidates: done.candidates.map((candidate) => ({
+        id: candidate.id,
+        subspace: candidate.subspace,
+        step: candidate.step,
+        predecessor: candidate.predecessor,
+        parameters: candidate.parameters,
+        estimated: candidate.estimated,
+        x: numbers(candidate.x),
+        objective: number(candidate.objective),
+        nEstimated: candidate.n_estimated,
+        nMeasurements: candidate.n_measurements,
+        nPriors: candidate.n_priors,
+        criteria: criteria(candidate.criteria),
+        runs: candidate.runs.map((run) => ({
+          start: run.start,
+          objective: number(run.objective),
+          status: run.status,
+          iterations: run.iterations,
+          evaluations: run.evaluations,
+          x: numbers(run.x),
+          error: run.error
+        })),
+        error: candidate.error
+      })),
+      steps: done.steps,
+      ranking: done.ranking.map(({ id, criterion, delta, weight }) => ({
+        id,
+        criterion: number(criterion),
+        delta: number(delta),
+        weight: number(weight)
+      })),
+      selected: done.selected,
+      stop: camel(done.stop),
+      fit: {
+        starts: done.fit.starts,
+        seed: done.fit.seed,
+        sampling: done.fit.sampling,
+        optimizer: fitSettingsValue(done.fit.optimizer)
+      },
       seconds
     };
   }
@@ -6387,7 +6559,7 @@ var sbmlsimCore = (() => {
 
   // results.mjs
   var RESULTS_CONTRACT = "results/1";
-  var RESULT_KINDS = Object.freeze(["fit", "profile", "sample", "ensemble"]);
+  var RESULT_KINDS = Object.freeze(["fit", "profile", "sample", "ensemble", "select"]);
   var SAMPLE_CONTRACT = "sample/1";
   var F64 = "f64";
   var ResultsError = class extends Error {
@@ -6605,6 +6777,48 @@ var sbmlsimCore = (() => {
       seconds: sample.seconds
     };
   }
+  function storedSelect(answer) {
+    return {
+      method: snake2(answer.method),
+      criterion: answer.criterion,
+      threshold: answer.threshold,
+      candidates: answer.candidates.map((candidate) => ({
+        id: candidate.id,
+        subspace: candidate.subspace,
+        step: candidate.step,
+        predecessor: candidate.predecessor,
+        parameters: candidate.parameters,
+        estimated: [...candidate.estimated],
+        x: doubles(candidate.x),
+        objective: candidate.objective,
+        n_estimated: candidate.nEstimated,
+        n_measurements: candidate.nMeasurements,
+        n_priors: candidate.nPriors,
+        criteria: { ...candidate.criteria },
+        runs: candidate.runs.map((run) => ({
+          start: run.start,
+          objective: run.objective,
+          status: run.status,
+          iterations: run.iterations,
+          evaluations: run.evaluations,
+          x: doubles(run.x),
+          error: run.error
+        })),
+        error: candidate.error
+      })),
+      steps: answer.steps,
+      ranking: answer.ranking.map(({ id, criterion, delta, weight }) => ({ id, criterion, delta, weight })),
+      selected: answer.selected,
+      stop: snake2(answer.stop),
+      fit: {
+        starts: answer.fit.starts,
+        seed: answer.fit.seed,
+        sampling: answer.fit.sampling,
+        optimizer: snakeValue(answer.fit.optimizer, /* @__PURE__ */ new Set(["algorithm"]))
+      },
+      seconds: answer.seconds
+    };
+  }
   function storedValue(kind, value) {
     switch (kind) {
       case "fit": {
@@ -6619,6 +6833,8 @@ var sbmlsimCore = (() => {
         return storedSample(value);
       case "ensemble":
         return { ...value, failures: value.failures.map(({ member, message }) => [member, message]) };
+      case "select":
+        return storedSelect(value);
       default:
         return value;
     }
@@ -6641,6 +6857,10 @@ var sbmlsimCore = (() => {
       case "ensemble": {
         const value = decode2(stored, true);
         return ensembleValue(value, value.seconds ?? null);
+      }
+      case "select": {
+        const value = decode2(stored, true);
+        return selectValue(value, value.seconds);
       }
       default:
         return decode2(stored, false);

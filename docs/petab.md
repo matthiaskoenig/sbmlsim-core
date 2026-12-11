@@ -4,12 +4,13 @@ sbmlsim-core reads a [PEtab](https://petab.readthedocs.io) v2 problem, simulates
 
 ## Running a problem
 
-The command line evaluates a problem at the nominal values of its parameter table, writes its simulation table, fits it, and samples its posterior from the best fit (a request of [`sample/1`](mcmc.md)):
+The command line evaluates a problem at the nominal values of its parameter table, writes its simulation table, fits it, samples its posterior from the best fit (a request of [`sample/1`](mcmc.md)) and selects a model among candidates (a request of [`select/1`](selection.md)):
 
 ```bash
 sbmlsim-core petab problem.yaml --simulations simulations.tsv
 sbmlsim-core petab problem.yaml --fit --threads 8
 sbmlsim-core petab problem.yaml --fit --sample request.json -o samples.json
+sbmlsim-core petab problem.yaml --select request.json -o selection.json
 ```
 
 ```
@@ -83,7 +84,7 @@ let answer = executor.fit(&sbmlsim_fit::Settings::default(), 8)?;
 
 ### An optimizer of python
 
-An optimizer in Python, such as [pyPESTO](https://pypesto.readthedocs.io) (simulator type `sbmlsim` of its `PetabImporter`), asks the `FitProblem` for the value and gradient of a point. `FitProblem.evaluate(x, jacobian=True)` simulates every experiment once with forward sensitivities; a failed integration is the flag `failed`. The objective is half the sum of squares minus `cost_offset`, its gradient the Jacobian times the residuals, on the scales of `FitProblem.scales`:
+An optimizer in Python, such as [pyPESTO](https://pypesto.readthedocs.io) (simulator type `sbmlsim` of its `PetabImporter`), asks the `FitProblem` for the value and gradient of a point. `FitProblem.evaluate(x, jacobian=True)` simulates every experiment once with forward sensitivities; a failed integration is the flag `failed`. An experiment whose sensitivities fail where its simulation does not takes central differences instead, counted in `fallbacks` (see [the jacobian of a step](fitting.md#the-jacobian-of-a-step)). The objective is half the sum of squares minus `cost_offset`, its gradient the Jacobian times the residuals, on the scales of `FitProblem.scales`:
 
 ```python
 import numpy as np
@@ -218,7 +219,7 @@ Bounds are respected, as pyPESTO does: an optimum outside its bounds is clipped 
 On the test problem, which has offsets, scalings and sigmas, the hierarchical fit takes fewer iterations and half the time, and every start reaches the optimum. `Fujita_SciSignal2010` is a problem where it does not help with this optimizer, for three reasons which were measured at the ends of the starts that fail:
 
 - **Local minima and slow valleys.** Most failing starts end at `RelativeCostTolerance` in a valley whose Jacobian has a condition number of `1e8` to `1e10`, with a projected gradient of 0.03 to 0.4, or at local minima 24 to 960 above the optimum. Profiling the scalings changes which minimum a start runs into: the full fit, which starts its scalings at the drawn values, reaches the optimum from the same outer start. Both fits creep along the valley of `init_EGFR` and `scaling_pEGFR_tot`, of which only the product is determined.
-- **Sensitivities which fail where the simulation does not.** Some outer steps reach points where the forward sensitivities stop at `mxstep` (20000 steps) while the simulation of the same point succeeds. The rows of such a condition are failed rows with a zero Jacobian, the trust region sees a gradient of `1e2` to `1e5` which its steps cannot reduce, and it stops after about ten iterations at `RelativeParamTolerance` (3 of 30 starts). The full fit does not reach these points from the same starts.
+- **Sensitivities which failed where the simulation did not.** Some outer steps reached points where the forward sensitivities stopped at `mxstep` (20000 steps) while the simulation of the same point succeeded. The rows of such a condition were failed rows with a zero Jacobian, the trust region saw a gradient of `1e2` to `1e5` which its steps could not reduce, and it stopped after about ten iterations at `RelativeParamTolerance` (3 of 30 starts). The corrector of a sensitivity stalled there: a component near zero took the rounding of its largest component, far above the absolute tolerance. Its absolute tolerance is now at least a thousand roundings of the largest component ([forward sensitivities](simulating.md#forward-sensitivities)), and an experiment whose sensitivities still fail takes central differences for its rows ([the jacobian of a step](fitting.md#the-jacobian-of-a-step)). From the same 31 starts, the hierarchical fit reaches the optimum within 0.1 from 15 instead of 14: two starts which ended 56 and 31 above it reach it, one ends 15 above it instead of 901, and one ends in another local minimum. 6 Jacobians fell back to differences over the 31 runs. The full fit is unchanged (28 of 31). At 20 points drawn in the bounds, the sensitivities of one failed and now none do, and they take 0.4 s instead of 4 s; at the tolerances `1e-12` and `1e-20`, 7 of 10 failed and now one falls back.
 - **The error of the integrator.** At the default absolute tolerance `1e-12` the profiled cost is noisy where an observable is small, because its optimal scaling divides out the magnitude of the observable and so magnifies its absolute error: the difference quotients of the cost along the gradient change with their step. At an absolute tolerance of `1e-16` they agree with the gradient to three digits, but the starts which succeed do not change (16 and 17 of 30 at relative tolerances `1e-8` and `1e-10`), so the noise is not what decides a start.
 
 The gradient and the Jacobian are right: at the ends of the failing starts they agree with central differences once the noise of the integrator is below the step. Both fits reach the same optimum from a start which converges (`crates/petab/tests/hierarchical.rs` checks it), so the closed form is right. Whether it pays depends on the problem: it does when the relative data are many and well determined, and the bounds of the scalings are sensible.
@@ -302,9 +303,19 @@ answer = problem.sample(fit["x"], method="ensemble", samples=2000, seed=1)
 answer["values"].shape  # (walkers, 2001, parameters)
 ```
 
+## Selecting a model
+
+`problem.select(space)` (python), `problem.select({ space })` (JavaScript) and `Executor::select` (Rust) select a model among candidates which estimate different parameters, as petab-select does: every candidate is the problem with some parameters estimated and the others fixed at a value, fitted by a multistart, and the candidates are compared by the AIC, AICc or BIC of their best fits, searched forward, backward or exhaustively over a model space of petab-select (`model_space.tsv`). The command line selects with `sbmlsim-core petab problem.yaml --select request.json`. See [Model selection](selection.md).
+
+```python
+answer = problem.select("model_space.tsv", method="forward", criterion="AIC", starts=10)
+answer["selected"]  # the id of the model selected, "M1_3-000"
+answer["ranking"]  # the candidates by their criterion, with their Akaike weights
+```
+
 ## Storing the results
 
-A store of results (`results/1`) is one JSON document of the answers of the analyses of a problem, which python, JavaScript and Rust read and write: the identity of the problem and a list of entries, each a `kind`, an optional `name` and a `value`. The entries of `fit`, `profile`, `sample` and `ensemble` read back as the answers of `fit`, `profile`, `sample` and the [prediction bands of an ensemble](#prediction-bands) of the language that reads them, every run, trace, profile, chain and band; an entry of any other kind is a value of its own (lists, numbers, texts and arrays), stored as it is.
+A store of results (`results/1`) is one JSON document of the answers of the analyses of a problem, which python, JavaScript and Rust read and write: the identity of the problem and a list of entries, each a `kind`, an optional `name` and a `value`. The entries of `fit`, `profile`, `sample`, `ensemble` and `select` read back as the answers of `fit`, `profile`, `sample`, the [prediction bands of an ensemble](#prediction-bands) and the [selection of a model](selection.md) of the language that reads them, every run, trace, profile, chain, band and candidate; an entry of any other kind is a value of its own (lists, numbers, texts and arrays), stored as it is.
 
 ```python
 from sbmlsim_core import results
@@ -325,7 +336,7 @@ const text = saveResults({ problem, entries: [{ kind: "fit", value: fit }] });
 const { entries, warnings } = loadResults(text, { problem });
 ```
 
-In Rust `sbmlsim_petab::results::Results` pushes and reads any serde value by its kind; the command line writes the runs of `--fit` and the chains of `--sample` with `--results session.json`.
+In Rust `sbmlsim_petab::results::Results` pushes and reads any serde value by its kind; the command line writes the runs of `--fit`, the chains of `--sample`, the bands of `--ensemble` and the selection of `--select` with `--results session.json`.
 
 **Every double to the bit.** An array of doubles (a numpy array, a `Float64Array`, a vector of Rust, a list of floats) is the object `{"f64": "<base64>", "shape": [...]}` of its little-endian bytes, without `shape` for a list; a single number which is not finite is such an object of the shape `[]`. A store holds every double as it was, infinities, `NaN` and `-0` included, and is about a third larger than the doubles themselves; a value of a store reads back to the bit in every language (numpy arrays as numpy arrays of `float64`, typed arrays of JavaScript as `Float64Array`s). The key `f64` is reserved for these arrays.
 
@@ -418,4 +429,5 @@ const { llh, chi2, logPrior, simulationTable } = await problem.evaluate();
 - the fit of a posterior without a maximum, see [the fit](#the-fit);
 - sensitivities in a page, so a page fit uses finite differences;
 - inner parameters of a hierarchical fit other than offsets, scalings and sigmas of a normal noise (pyPESTO's ordinal, semiquantitative and censored data);
-- PEtab SciML.
+- PEtab SciML;
+- the FAMoS search of petab-select and start models outside a model space, see [Model selection](selection.md#the-tests-and-what-is-not-supported).
