@@ -1478,7 +1478,7 @@ pub enum SelectAsk {
 enum Fitting {
     /// The evaluation of a candidate which estimates nothing, once told.
     Evaluate {
-        plan: Plan,
+        plan: Box<Plan>,
         evaluation: Option<Evaluation>,
     },
     /// The multistart, a fit of every start.
@@ -1539,7 +1539,10 @@ impl SelectAsking {
         let plan = task.plan;
         if task.starts.is_empty() {
             let evaluation = plan.simulations.is_empty().then(|| plan.evaluate(&[], &[]));
-            return Fitting::Evaluate { plan, evaluation };
+            return Fitting::Evaluate {
+                plan: Box::new(plan),
+                evaluation,
+            };
         }
         let opened = (|| {
             let definition = plan.definition(&task.starts[0])?;

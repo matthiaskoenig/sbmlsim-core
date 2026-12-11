@@ -799,24 +799,35 @@ class PetabProblem:
         jacobian: Literal[
             "auto", "sensitivities", "difference_quotient", "central_differences"
         ] = "auto",
+        hierarchical: bool = False,
     ) -> FitProblem:
         """The problem of the fit of the engine, for an optimizer of python.
 
         `jacobian` is where its jacobian comes from (since 0.77.0): `auto`, what is fastest,
         `sensitivities`, the forward sensitivities, `difference_quotient`, the forward
         differences, or `central_differences`, the central differences, for a model whose
-        experiments carry no sensitivities (algebraic rules, delays).
+        experiments carry no sensitivities (algebraic rules, delays). `hierarchical` gives
+        the problem of the hierarchical fit, whose parameters are the estimated ones which
+        are no inner parameter (see `fit`).
         """
 
     def fit(
-        self, settings: Mapping[str, Any] | None = None, *, threads: int | None = None
+        self,
+        settings: Mapping[str, Any] | None = None,
+        *,
+        threads: int | None = None,
+        hierarchical: bool = False,
     ) -> dict[str, Any]:
         """Fits the estimated parameters from their nominal values in the engine.
 
         A tolerance of the optimizer which `settings` does not give (`gradient_tolerance`,
         `step_tolerance`, `cost_tolerance`) is the relative tolerance of the integrator,
         at least 1e-8. The `trace` of the answer is the cost at the start and after every
-        iteration.
+        iteration. `hierarchical` solves the offsets, scalings and sigmas the problem marks
+        (the column `parameterType` of its parameter table) in closed form at every
+        evaluation, and the optimizer searches the other estimated parameters; `x` holds
+        every estimated parameter, the inner ones at their optimum, whose ids are
+        `inner_parameters`.
         """
 
     def profile(

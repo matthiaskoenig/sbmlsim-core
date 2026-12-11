@@ -144,6 +144,10 @@ struct PetabArgs {
     /// Fits the estimated parameters from their nominal values (trust region reflective).
     #[arg(long)]
     fit: bool,
+    /// Fits hierarchically: the offsets, scalings and sigmas the problem marks are solved in
+    /// closed form, and the optimizer searches the other parameters.
+    #[arg(long, requires = "fit")]
+    hierarchical: bool,
     /// Samples the posterior with a request of the contract `sample/1`, a JSON file (its
     /// starts the best fit with `--fit`, else the nominal values without), and writes the
     /// answer as JSON.
@@ -556,7 +560,12 @@ fn petab(args: &PetabArgs) -> anyhow::Result<()> {
         let threads = args.threads.unwrap_or_else(|| {
             std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
         });
-        let answer = executor.fit(&sbmlsim_fit::Settings::default(), threads)?;
+        let settings = sbmlsim_fit::Settings::default();
+        let answer = if args.hierarchical {
+            executor.fit_hierarchical(&settings, threads)?
+        } else {
+            executor.fit(&settings, threads)?
+        };
         let names: Vec<String> = executor
             .plan()
             .estimated()

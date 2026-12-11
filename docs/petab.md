@@ -44,8 +44,8 @@ Evaluations use the native integrator, with at most one worker per experiment an
 | `simulation_metadata` | a fresh dict of tuples in measurement order: `observableId`, `experimentId` and `time`, with `modelId` first for several models |
 | `evaluate(x=None, *, simulation_table=True, sensitivities=False)` | `llh`, `chi2`, `log_prior`, `log_priors` (by parameter), `unnorm_log_posterior`, `simulated`, `sigma` and `log_likelihoods` (per measurement), `simulation_table` (TSV) and `failures`; with `sensitivities`, also `simulated_sensitivities` |
 | `llh(x=None)` | the log-likelihood alone |
-| `fit(settings=None, threads=None)` | a fit from the nominal values; `settings` is the `optimizer` of [`fit/1`](fitting.md#the-optimizer). Gives `x`, the PEtab `objective`, the `status` and the counts |
-| `fit_problem(threads=None, jacobian="auto")`, `cost_offset` | the [`FitProblem`](fitting.md#python), whose cost is the objective plus `cost_offset`; `jacobian` as in [the jacobian of a step](fitting.md#the-jacobian-of-a-step) |
+| `fit(settings=None, threads=None, hierarchical=False)` | a fit from the nominal values; `settings` is the `optimizer` of [`fit/1`](fitting.md#the-optimizer). Gives `x`, the PEtab `objective`, the `status`, the counts and the `inner_parameters` of a [hierarchical fit](#hierarchical-optimization) |
+| `fit_problem(threads=None, jacobian="auto", hierarchical=False)`, `cost_offset` | the [`FitProblem`](fitting.md#python), whose cost is the objective plus `cost_offset`; `jacobian` as in [the jacobian of a step](fitting.md#the-jacobian-of-a-step); `hierarchical` searches the outer parameters alone |
 
 The options of `from_yaml` and `from_files`:
 
@@ -145,6 +145,66 @@ Half the sum of squares of the residuals is the PEtab objective (negative log-li
 
 **Refusals.** A prior whose density is unbounded between the parameter bounds has no maximum and is refused: a gamma of shape below one, a chi-squared of fewer than two degrees of freedom and a log-Laplace of scale above one, at a lower bound of zero (e.g. cases 0024 and 0025 of the test suite).
 
+## Hierarchical optimization
+
+Offsets, scaling factors and noise parameters of relative data enter the likelihood so simply that their optimum for given simulations has a closed form. A hierarchical fit solves them analytically at every evaluation, and the optimizer searches only the other estimated parameters, the "outer" ones ([Loos et al. 2018](https://doi.org/10.1093/bioinformatics/bty514), [Schmiester et al. 2020](https://doi.org/10.1093/bioinformatics/btz581), the analytical inner solver of pyPESTO). The optimizer has fewer parameters to search, and the inner parameters are always at their optimum for the outer ones.
+
+```bash
+sbmlsim-core petab problem.yaml --fit --hierarchical
+```
+
+```python
+answer = problem.fit(hierarchical=True)
+print(dict(zip(problem.parameters, answer["x"])), answer["inner_parameters"])
+fit_problem = problem.fit_problem(jacobian="sensitivities", hierarchical=True)
+```
+
+```rust
+let answer = executor.fit_hierarchical(&sbmlsim_fit::Settings::default(), 8)?;
+let problem = executor.hierarchical_problem(&start, JacobianChoice::Sensitivities, 8)?;
+```
+
+In a page it is `problem.fit({ hierarchical: true })`, see [JavaScript](javascript.md#petab-problems). The answer is the answer of a fit of every parameter: `x` holds every estimated parameter, the inner ones at their optimum for the outer optimum, so `evaluate`, `profile`, `fisher`, `predict` and the plots take it as it is. `inner_parameters` (`innerParameters` in JavaScript) names the inner parameters, and is empty for a fit which is not hierarchical. A start of a hierarchical fit is a point of every estimated parameter, whose inner values are ignored. `objective` is PEtab's objective at `x`, the same as for a fit of every parameter.
+
+**Marking the inner parameters.** The column `parameterType` of the parameter table marks an estimated parameter as `offset`, `scaling` or `sigma`, the convention of pyPESTO. The extension `sbmlsim` may mark it too (`parameters.<id>.parameter_type`). A mark of a parameter which is not estimated is ignored; any other value, or two marks which disagree, refuse a hierarchical fit. A problem whose marks break a rule below is still planned and fitted normally. Only a hierarchical fit is refused, and its message names the parameter and the rule.
+
+**What an inner parameter may be.** With `y` the simulated observable, the prediction of a measurement must be `s * y + b + c`: `s` a scaling, `b` an offset, `c` a constant. The parameter enters either through the `observableParameters` of the measurement or directly in `observableFormula`. Each measurement has at most one scaling and one offset. `y` is the rest of the formula, compiled into the model as a column of its own. A sigma must be the whole noise of its measurement: the `noiseFormula` is its placeholder, or the parameter itself. More precisely:
+
+- the noise distribution is `normal`. pyPESTO's analytical solver has no closed form for the others, so a Laplace or logarithmic noise is refused;
+- an inner parameter has no prior, is no entity of the model, and no condition reads or changes it. Its value only matters for its measurements;
+- a scaling or offset does not appear in a noise formula, and a sigma does not appear in an observable. The noise of a measurement with a scaling or offset does not read the observable, since it would move with them;
+- an offset and a scaling which share a measurement share all their measurements, and the measurements of an offset or scaling share one sigma if any has one. These are the groups pyPESTO solves jointly, and its rules.
+
+**The closed forms.** For measurements `m_i` with weights `w_i = 1 / sigma_i^2` (a sigma of a number or of a formula without inner parameters) or `w_i = 1` (an inner sigma, which is uniform over the group):
+
+| inner parameters of a group | optimum |
+| --- | --- |
+| an offset `b` | `b = sum w_i (m_i - s y_i - c_i) / sum w_i`, the weighted mean |
+| a scaling `s` | `s = sum w_i y_i (m_i - b - c_i) / sum w_i y_i^2`, the regression through zero |
+| a scaling and an offset | the weighted linear regression of `m_i - c_i` on `y_i`; for constant simulations the offset alone, the scaling at its neutral value 1 |
+| a sigma | `sigma^2 = sum (m_i - h_i)^2 / n`, `h_i` the prediction at the optimal offset and scaling |
+
+Bounds are respected, as pyPESTO does: an optimum outside its bounds is clipped to them, and a scaling with an offset takes the best point of the edges of their box. A sigma also respects the bounds of its row in the table. pyPESTO resets these bounds to `[0, inf)` instead. Keeping them means the hierarchical fit and the fit of every parameter share an optimum. The scale of an inner parameter (`parameters.<id>.scale`) does not matter to the closed form, which works on the linear value, as in pyPESTO. The scale matters only where the parameter is searched, e.g. in a profile of the full vector. A group whose data does not determine a parameter keeps it at its neutral value (offset 0, scaling 1, sigma 1, pyPESTO's `DUMMY_INNER_VALUE`).
+
+**The residuals and their Jacobian.** The outer objective is the negative log-likelihood with the inner parameters at their optimum. Its gradient is the partial gradient of the full objective in the outer parameters, by the envelope theorem: the inner gradient is zero at the optimum. pyPESTO's gradient-based optimizers need only this gradient. The optimizers of `sbmlsim-fit` (trust region, Levenberg-Marquardt, the quasi-Newton ones, the evolutions) are least-squares solvers, which see residuals and their Jacobian. A hierarchical fit therefore keeps the residuals of a fit of every parameter, two rows per measurement (`(h - m) / sigma` and the square root of the normalization term), evaluated at the inner optimum. Their half sum of squares is the profiled objective plus `cost_offset`, the same `cost_offset` as without hierarchy. The Jacobian is the total derivative of these rows in the outer parameters, the derivatives of the inner optimum included (the variable projection of Golub and Pereyra). Its `J' r` is the gradient of the envelope theorem, and its `J' J` is the Gauss-Newton matrix of the profiled problem. The partial Jacobian alone would give the same gradient but a wrong Gauss-Newton matrix, which slows a trust region near the optimum. A clipped or undetermined inner parameter has a derivative of zero. A failed simulation fails the rows of its inner measurements, as it fails its own. The rows are computed from the simulated values of `y` and their sensitivities, so the same transform serves the forward sensitivities and the finite differences, on the batch and in a page.
+
+**What it gains, and where it does not.** Measured with the trust region and forward sensitivities (`fit_problem(jacobian="sensitivities").optimize`, tolerances `1e-8`, at most 1000 iterations, 8 threads), the hierarchical fit against the fit of every parameter from the same starts. A start succeeds when it ends within 0.01 (0.1 for `Fujita_SciSignal2010`) of the best objective of both fits.
+
+| problem | fit | parameters searched | median iterations | median time of a start | all starts, CPU | starts which succeed |
+| --- | --- | --- | --- | --- | --- | --- |
+| relative data of the tests (`crates/petab/tests/data/hierarchical`, 100 starts uniform in the bounds) | every parameter | 9 | 23 | 8.9 ms | 1.23 s | 100 of 100 |
+| | hierarchical | 3 | 15 | 5.0 ms | 0.52 s | 100 of 100 |
+| `Fujita_SciSignal2010`, scalings marked (the nominal values and 30 starts up to two decades from them) | every parameter | 19 | 302 | 8.9 s | 239 s | 27 of 30 |
+| | hierarchical | 16 | 538 | 17.3 s | 726 s | 14 of 30 |
+
+On the test problem, which has offsets, scalings and sigmas, the hierarchical fit takes fewer iterations and half the time, and every start reaches the optimum. `Fujita_SciSignal2010` is a problem where it does not help with this optimizer, for three reasons which were measured at the ends of the starts that fail:
+
+- **Local minima and slow valleys.** Most failing starts end at `RelativeCostTolerance` in a valley whose Jacobian has a condition number of `1e8` to `1e10`, with a projected gradient of 0.03 to 0.4, or at local minima 24 to 960 above the optimum. Profiling the scalings changes which minimum a start runs into: the full fit, which starts its scalings at the drawn values, reaches the optimum from the same outer start. Both fits creep along the valley of `init_EGFR` and `scaling_pEGFR_tot`, of which only the product is determined.
+- **Sensitivities which fail where the simulation does not.** Some outer steps reach points where the forward sensitivities stop at `mxstep` (20000 steps) while the simulation of the same point succeeds. The rows of such a condition are failed rows with a zero Jacobian, the trust region sees a gradient of `1e2` to `1e5` which its steps cannot reduce, and it stops after about ten iterations at `RelativeParamTolerance` (3 of 30 starts). The full fit does not reach these points from the same starts.
+- **The error of the integrator.** At the default absolute tolerance `1e-12` the profiled cost is noisy where an observable is small, because its optimal scaling divides out the magnitude of the observable and so magnifies its absolute error: the difference quotients of the cost along the gradient change with their step. At an absolute tolerance of `1e-16` they agree with the gradient to three digits, but the starts which succeed do not change (16 and 17 of 30 at relative tolerances `1e-8` and `1e-10`), so the noise is not what decides a start.
+
+The gradient and the Jacobian are right: at the ends of the failing starts they agree with central differences once the noise of the integrator is below the step. Both fits reach the same optimum from a start which converges (`crates/petab/tests/hierarchical.rs` checks it), so the closed form is right. Whether it pays depends on the problem: it does when the relative data are many and well determined, and the bounds of the scalings are sensible.
+
 ## Analyses at a point
 
 Four analyses of an opened problem read a point, usually the best fit, and give answers which are the inputs of [the plots of a fit](fitplots.md) as they are:
@@ -204,6 +264,7 @@ sbmlsim writes problems with the extension `sbmlsim` (`sbmlsim.fit.petab_v2`). I
 | `settings.data_at_change` | `before` reads a measurement at a change after the start before the change, except the first time of an observable of an experiment that is also measured later |
 | `settings.relative_tolerance`, `settings.absolute_tolerance` | the integrator tolerances (the smallest of their kinds) |
 | `parameters.<id>.scale`, else `settings.parameter_scale` | the search scale of [the fit](#the-fit): `LINEAR`, `LOG` or `LOG10`; any other name is refused |
+| `parameters.<id>.parameter_type` | `offset`, `scaling` or `sigma`, the inner parameters of a [hierarchical fit](#hierarchical-optimization), as the column `parameterType` |
 | `observables.<id>.kind` | only training data enter the likelihood; validation data and outliers are simulated and reported. A validation problem (`role: validation`) uses its validation data |
 
 `ExtensionPolicy::Ignore` (`extension="ignore"`) reads a problem as a tool without the extension. Any other required extension is refused.
@@ -273,12 +334,13 @@ const problem = await openPetab({ compiler, runtime, files }); // {name: text or
 const { llh, chi2, logPrior, simulationTable } = await problem.evaluate();
 ```
 
-`problem.fit()` fits in a page (feature `fit` of `sbmlsim-wasm`, on by default) through `petab_fit_open`, `petab_fit_ask`, `petab_fit_tell`, `petab_fit_stop` and `petab_fit_close`, see [`sbmlsim_fit::Asking`](fitting.md#a-fit-whose-host-simulates). Its Jacobian is finite differences. See [JavaScript](javascript.md#petab-problems) for the interface.
+`problem.fit()` fits in a page (feature `fit` of `sbmlsim-wasm`, on by default) through `petab_fit_open`, `petab_fit_ask`, `petab_fit_tell`, `petab_fit_stop` and `petab_fit_close`, see [`sbmlsim_fit::Asking`](fitting.md#a-fit-whose-host-simulates). Its Jacobian is finite differences. A hierarchical fit (`"hierarchical": true` of `petab_fit_open`) asks for the simulations of its optimum once more when its optimizer is done, for its inner parameters there, and its `done` names them in `inner_parameters`; driven by the native engine it is the hierarchical fit of the batch to the bit (`crates/petab/tests/hierarchical.rs`). See [JavaScript](javascript.md#petab-problems) for the interface.
 
 ## Not supported yet
 
 - models other than SBML (the PySB cases of the test suite), and PEtab v1 problems, which have to be converted first (`petab.v2.petab1to2`);
 - the fit of a posterior without a maximum, see [the fit](#the-fit);
 - sensitivities in a page, so a page fit uses finite differences;
+- inner parameters of a hierarchical fit other than offsets, scalings and sigmas of a normal noise (pyPESTO's ordinal, semiquantitative and censored data);
 - PEtab SciML;
 - the FAMoS search of petab-select and start models outside a model space, see [Model selection](selection.md#the-tests-and-what-is-not-supported).

@@ -26,6 +26,7 @@ use sbmlsim_sbml::math::{Node, Op};
 use std::sync::{Mutex, PoisonError};
 
 use crate::PetabError;
+use crate::hierarchical::{Hierarchical, InnerPlan};
 use crate::likelihood::{NoiseDistribution, PriorKind};
 use crate::math::{self, Formula};
 #[cfg(feature = "native")]
@@ -50,8 +51,13 @@ pub struct FitAnswer {
     /// The negative log posterior of the optimum, the negative log-likelihood for a problem
     /// without priors: PEtab's objective.
     pub objective: f64,
-    /// The fit of `sbmlsim-fit`, whose cost carries the offsets of its rows.
+    /// The fit of `sbmlsim-fit`, whose cost carries the offsets of its rows; the values of
+    /// a hierarchical fit are the ones of its outer parameters alone.
     pub fit: Fit,
+    /// The ids of the inner parameters of a hierarchical fit, whose values in `x` are their
+    /// optimum at the outer ones ([`Executor::fit_hierarchical`]); empty for a fit of every
+    /// parameter.
+    pub inner_parameters: Vec<String>,
 }
 
 #[cfg(feature = "native")]
@@ -387,11 +393,110 @@ impl Plan {
     /// of a shape below one, a chi-squared prior of fewer than two degrees of freedom and a
     /// log-Laplace prior of a scale above one, at a lower bound of zero, e.g. the
     /// `log-laplace(3, 5)` of the cases 0024 and 0025 of the test suite).
-    #[allow(clippy::too_many_lines)]
     pub fn definition(&self, start: &[f64]) -> Result<Definition, PetabError> {
+        Ok(self.definition_with(start, None)?.0)
+    }
+
+    /// The definition of the hierarchical fit of the problem in `sbmlsim-fit` and its inner
+    /// problem, starting at the values of the estimated parameters `start` (every estimated
+    /// parameter, the inner ones whose values the fit does not read among them), see
+    /// [`crate::hierarchical`].
+    ///
+    /// The parameters of the definition are the estimated parameters which are no inner
+    /// parameters, in their order. The measurements of an inner parameter are the curves of
+    /// least squares of their simulated value `y` and of their noise of a column (the column of
+    /// `y` again for a noise which is none), which the inner problem profiles into the two rows
+    /// of their likelihood at the optimum of the inner parameters
+    /// ([`sbmlsim_fit::Problem::with_inner`]): the residuals of the fit are the ones of
+    /// [`Plan::definition`] at that optimum, and its cost carries [`Plan::cost_offset`] on top
+    /// of the negative log posterior there, as the one of [`Plan::definition`] does.
+    ///
+    /// # Errors
+    ///
+    /// A problem which marks no inner parameter, one whose hierarchical fit is refused (see
+    /// [`crate::Hierarchical::Refused`]), an inner parameter without a measurement which is
+    /// data of the likelihood, and the refusals of [`Plan::definition`].
+    pub fn hierarchical_definition(
+        &self,
+        start: &[f64],
+    ) -> Result<(Definition, sbmlsim_fit::Inner), PetabError> {
+        let inner = self.inner_plan()?;
+        let (definition, profiled) = self.definition_with(start, Some(inner))?;
+        Ok((
+            definition,
+            profiled.expect("the inner problem of an inner plan"),
+        ))
+    }
+
+    /// The inner parameters of a hierarchical fit of the plan.
+    ///
+    /// # Errors
+    ///
+    /// A problem which marks no inner parameter, or whose hierarchical fit is refused.
+    pub fn inner_plan(&self) -> Result<&InnerPlan, PetabError> {
+        match &self.hierarchical {
+            Hierarchical::Ready(inner) => Ok(inner),
+            Hierarchical::None => Err(PetabError::Unsupported(
+                "hierarchical optimization of a problem which marks no estimated parameter as \
+                 an offset, a scaling or a sigma (the column parameterType of the parameter \
+                 table, or parameters.<id>.parameter_type of the extension sbmlsim)"
+                    .to_string(),
+            )),
+            Hierarchical::Refused(message) => Err(PetabError::Unsupported(format!(
+                "hierarchical optimization: {message}"
+            ))),
+        }
+    }
+
+    /// The values of every estimated parameter, in the order of [`Plan::estimated`], from the
+    /// values of the parameters of a hierarchical fit (the estimated parameters which are no
+    /// inner parameters, in their order) and of the inner parameters (in the order of
+    /// [`InnerPlan::parameters`]).
+    ///
+    /// # Errors
+    ///
+    /// A plan of no hierarchical fit, and values which are not one per parameter.
+    pub fn hierarchical_point(&self, outer: &[f64], inner: &[f64]) -> Result<Vec<f64>, PetabError> {
+        let plan = self.inner_plan()?;
+        let estimated = self.estimated();
+        if inner.len() != plan.parameters.len() || outer.len() + inner.len() != estimated.len() {
+            return Err(PetabError::Invalid(format!(
+                "a hierarchical fit has {} parameters and {} inner parameters, not {} and {}",
+                estimated.len() - plan.parameters.len(),
+                plan.parameters.len(),
+                outer.len(),
+                inner.len()
+            )));
+        }
+        let mut outer = outer.iter();
+        Ok(estimated
+            .iter()
+            .map(
+                |k| match plan.parameters.iter().position(|(at, _)| at == k) {
+                    Some(position) => inner[position],
+                    None => *outer.next().expect("one value per parameter"),
+                },
+            )
+            .collect())
+    }
+
+    /// The definition of [`Plan::definition`] and, with the inner parameters of a hierarchical
+    /// fit, of [`Plan::hierarchical_definition`].
+    #[allow(clippy::too_many_lines)]
+    fn definition_with(
+        &self,
+        start: &[f64],
+        inner: Option<&InnerPlan>,
+    ) -> Result<(Definition, Option<sbmlsim_fit::Inner>), PetabError> {
         let plan = self;
-        let estimated = plan.estimated();
+        let is_inner =
+            |k: usize| inner.is_some_and(|inner| inner.parameters.iter().any(|(at, _)| *at == k));
+        let full = plan.estimated();
         let values = plan.values(start);
+        // the parameters of the fit: the estimated ones, but the inner ones of a hierarchical
+        // fit, which its inner problem solves
+        let estimated: Vec<usize> = full.iter().copied().filter(|&k| !is_inner(k)).collect();
+        let start: Vec<f64> = estimated.iter().map(|&k| values[k]).collect();
         let position: HashMap<usize, usize> = estimated
             .iter()
             .enumerate()
@@ -399,7 +504,13 @@ impl Plan {
             .collect();
         let gap = |message: String| PetabError::Unsupported(format!("in a fit: {message}"));
 
-        let space = plan.search_space();
+        // the search space of the parameters of the fit, the inner ones left out
+        let mut space = plan.search_space();
+        let kept: Vec<bool> = full.iter().map(|&k| !is_inner(k)).collect();
+        retain_kept(&mut space.ids, &kept);
+        retain_kept(&mut space.scales, &kept);
+        retain_kept(&mut space.lower, &kept);
+        retain_kept(&mut space.upper, &kept);
         let boxes: Vec<(f64, f64)> = space
             .lower
             .iter()
@@ -408,7 +519,7 @@ impl Plan {
             .collect();
         let parameters = estimated
             .iter()
-            .zip(start)
+            .zip(&start)
             .enumerate()
             .map(|(position, (&k, &value))| {
                 let (lower, upper) = boxes[position];
@@ -511,7 +622,62 @@ impl Plan {
         let mut curves: Vec<Curve> = Vec::new();
         let mut curve_of: HashMap<(usize, String, Option<String>, NoiseDistribution), usize> =
             HashMap::new();
-        for m in plan.measurements.iter().filter(|m| m.enters) {
+        // the curves of least squares of the columns of the inner problem: of the simulated
+        // values, by their simulation and column, and of the noise of the inner measurements,
+        // by their simulation and column, the rows of whose scales they carry
+        let mut raw_of: HashMap<(bool, usize, String), usize> = HashMap::new();
+        let mut inner_measurements = Vec::new();
+        for (k, m) in plan
+            .measurements
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.enters)
+        {
+            if let Some(of) = inner.and_then(|inner| inner.measurements[k].as_ref()) {
+                let noise_column = match (&m.noise, of.sigma) {
+                    (Noise::Column(column), None) => Some(column.clone()),
+                    _ => None,
+                };
+                let data = raw_point(
+                    &mut curves,
+                    &mut raw_of,
+                    (false, m.simulation, of.column.clone()),
+                    m,
+                );
+                let scale = raw_point(
+                    &mut curves,
+                    &mut raw_of,
+                    (
+                        true,
+                        m.simulation,
+                        noise_column.clone().unwrap_or_else(|| of.column.clone()),
+                    ),
+                    m,
+                );
+                let selections = &mut conditions[m.simulation].request.selections;
+                for column in [Some(&of.column), noise_column.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    if !selections.contains(column) {
+                        selections.push(column.clone());
+                    }
+                }
+                inner_measurements.push(sbmlsim_fit::InnerMeasurement {
+                    data,
+                    scale,
+                    value: m.value,
+                    constant: of.constant,
+                    offset: of.offset,
+                    scaling: of.scaling,
+                    noise: match (of.sigma, &m.noise) {
+                        (Some(at), _) => sbmlsim_fit::InnerNoise::Parameter(at),
+                        (None, Noise::Number(value)) => sbmlsim_fit::InnerNoise::Number(*value),
+                        (None, Noise::Column(_)) => sbmlsim_fit::InnerNoise::Column,
+                    },
+                });
+                continue;
+            }
             let column = m.log_column.clone().unwrap_or_else(|| m.column.clone());
             let noise_column = match &m.noise {
                 Noise::Column(column) => Some(column.clone()),
@@ -559,6 +725,46 @@ impl Plan {
             }
         }
 
+        let profiled = match inner {
+            None => None,
+            Some(inner) => {
+                let parameters = inner
+                    .parameters
+                    .iter()
+                    .enumerate()
+                    .map(|(at, &(k, kind))| {
+                        let parameter = &plan.parameters[k];
+                        let measured =
+                            inner_measurements
+                                .iter()
+                                .any(|m: &sbmlsim_fit::InnerMeasurement| {
+                                    m.offset == Some(at)
+                                        || m.scaling == Some(at)
+                                        || m.noise == sbmlsim_fit::InnerNoise::Parameter(at)
+                                });
+                        if !measured {
+                            return Err(PetabError::Unsupported(format!(
+                                "hierarchical optimization: the {} '{}' has no measurement which \
+                                 is data of the likelihood",
+                                kind.name(),
+                                parameter.id
+                            )));
+                        }
+                        Ok(sbmlsim_fit::InnerParameter {
+                            id: parameter.id.clone(),
+                            kind,
+                            lower: parameter.lower,
+                            upper: parameter.upper,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, PetabError>>()?;
+                Some(sbmlsim_fit::Inner {
+                    parameters,
+                    measurements: inner_measurements,
+                })
+            }
+        };
+
         let mut priors = Vec::new();
         for (position, (&k, &(lower, upper))) in estimated.iter().zip(&boxes).enumerate() {
             let parameter = &plan.parameters[k];
@@ -599,16 +805,62 @@ impl Plan {
             });
         }
 
-        Ok(Definition {
-            parameters,
-            conditions,
-            curves,
-            jacobian: JacobianChoice::Auto,
-            priors,
-            prior_correlation: None,
-            loss: None,
-        })
+        Ok((
+            Definition {
+                parameters,
+                conditions,
+                curves,
+                jacobian: JacobianChoice::Auto,
+                priors,
+                prior_correlation: None,
+                loss: None,
+            },
+            profiled,
+        ))
     }
+}
+
+/// Keeps the values of the parameters which `kept` flags, one flag per value.
+fn retain_kept<T>(values: &mut Vec<T>, kept: &[bool]) {
+    let mut flags = kept.iter();
+    values.retain(|_| *flags.next().expect("one flag per value"));
+}
+
+/// Adds a point of a measurement to the curve of least squares of a column of the inner
+/// problem (`(scale, simulation, column)`), which reads the column itself: values of zero, a
+/// noise of one and a weight of one. Gives the curve and the point.
+fn raw_point(
+    curves: &mut Vec<Curve>,
+    raw_of: &mut HashMap<(bool, usize, String), usize>,
+    key: (bool, usize, String),
+    m: &crate::PlannedMeasurement,
+) -> (usize, usize) {
+    let column = key.2.clone();
+    let at = *raw_of.entry(key).or_insert_with(|| {
+        curves.push(Curve {
+            condition: m.simulation,
+            column,
+            times: Vec::new(),
+            values: Vec::new(),
+            noise: None,
+            weight: 1.0,
+            negated: false,
+            after_change: Some(Vec::new()),
+            likelihood: None,
+            reduction: None,
+            baseline: false,
+            skip: Vec::new(),
+            dimension: None,
+        });
+        curves.len() - 1
+    });
+    let curve = &mut curves[at];
+    curve.times.push(m.time);
+    curve.values.push(0.0);
+    if let Some(after) = curve.after_change.as_mut() {
+        after.push(m.after);
+    }
+    (at, curve.values.len() - 1)
 }
 
 #[cfg(feature = "native")]
@@ -778,7 +1030,96 @@ impl Executor {
             x: fit.values.clone(),
             objective: fit.cost - offset,
             fit,
+            inner_parameters: Vec::new(),
         })
+    }
+
+    /// The problem of `sbmlsim-fit` of the hierarchical fit of the problem, starting at the
+    /// values of the estimated parameters `start`, with the jacobian of `jacobian`: the
+    /// definition of [`Plan::hierarchical_definition`] with its inner problem.
+    ///
+    /// # Errors
+    ///
+    /// As [`Plan::hierarchical_definition`] and [`Executor::problem_of`].
+    pub fn hierarchical_problem(
+        &self,
+        start: &[f64],
+        jacobian: JacobianChoice,
+        threads: usize,
+    ) -> Result<Problem, PetabError> {
+        let (mut definition, inner) = self.plan.hierarchical_definition(start)?;
+        definition.jacobian = jacobian;
+        self.problem_of(definition, threads)?
+            .with_inner(inner)
+            .map_err(|err| PetabError::Engine(err.to_string()))
+    }
+
+    /// Fits the problem hierarchically from the nominal values of its parameters: the offsets,
+    /// scalings and sigmas it marks are solved in closed form at every evaluation, and the
+    /// optimizer searches the other estimated parameters, see [`crate::hierarchical`]. The
+    /// answer is the one of [`Executor::fit`]: `x` every estimated parameter, the inner ones at
+    /// their optimum at the outer ones of the fit, and `objective` PEtab's objective there.
+    ///
+    /// # Errors
+    ///
+    /// As [`Executor::hierarchical_problem`], and a failure of the optimizer.
+    pub fn fit_hierarchical(
+        &self,
+        settings: &Settings,
+        threads: usize,
+    ) -> Result<FitAnswer, PetabError> {
+        let start = self.plan.nominal();
+        let problem = self.hierarchical_problem(&start, JacobianChoice::Auto, threads)?;
+        let offset = self.plan.cost_offset()?;
+        let fit = problem
+            .optimize(&self.plan.fit_settings(settings))
+            .map_err(|err| PetabError::Engine(err.to_string()))?;
+        // a run which failed, and a point whose simulation fails, has no optimum of the inner
+        // parameters: they keep their start
+        let inner = match fit.status == sbmlsim_fit::FAILED_RUN {
+            true => None,
+            false => problem.inner_at(&fit.x).ok(),
+        };
+        let inner = match inner {
+            Some(values) => values,
+            None => self.plan.inner_start(&start)?,
+        };
+        Ok(FitAnswer {
+            x: self.plan.hierarchical_point(&fit.values, &inner)?,
+            objective: fit.cost - offset,
+            fit,
+            inner_parameters: problem.inner_ids(),
+        })
+    }
+}
+
+impl Plan {
+    /// The values of the inner parameters of a hierarchical fit at a point of every estimated
+    /// parameter, each in its bounds: where a run which fails leaves them.
+    ///
+    /// # Errors
+    ///
+    /// A plan of no hierarchical fit.
+    pub fn inner_start(&self, start: &[f64]) -> Result<Vec<f64>, PetabError> {
+        let values = self.values(start);
+        Ok(self
+            .inner_plan()?
+            .parameters
+            .iter()
+            .map(|&(k, kind)| {
+                let parameter = &self.parameters[k];
+                let value = if values[k].is_finite() {
+                    values[k]
+                } else {
+                    // the value which says nothing, pyPESTO's `DUMMY_INNER_VALUE`
+                    match kind {
+                        sbmlsim_fit::InnerKind::Offset => 0.0,
+                        _ => 1.0,
+                    }
+                };
+                value.max(parameter.lower).min(parameter.upper)
+            })
+            .collect())
     }
 }
 

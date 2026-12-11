@@ -5408,16 +5408,24 @@ var sbmlsimCore = (() => {
      *   after which they stop at the best point they reached
      * @param {AbortSignal} [options.signal] stops the fits at their next step, with the best
      *   point they reached
+     * @param {boolean} [options.hierarchical] fits hierarchically (false): the offsets, scalings
+     *   and sigmas the problem marks (the column `parameterType` of its parameter table) are
+     *   solved in closed form at every evaluation and the optimizer searches the other estimated
+     *   parameters, the fit of `sbmlsim-core petab --fit --hierarchical`; `x` holds every
+     *   estimated parameter still, the inner ones at their optimum, which the fit simulates once
+     *   more in a last step. The inner parameters of a start are ignored
      * @param {(step: {start: number, step: number, simulations: number, seconds: number,
      *   iteration: number|null, cost: number|null, objective: number|null, done: boolean}) => void} [options.onStep]
      *   called after the simulations of every step of every fit, with the iteration its optimizer
      *   is at once it took them, the `cost` of its point there and the `objective` of PEtab of
      *   that point (`null` before the fit evaluated its start); a step which ends no iteration
      *   reports the iteration of the one before, and the last step of a fit is `done`
-     * @returns {Promise<{x: Float64Array, objective: number, cost: number, iterations: number,
+     * @returns {Promise<{x: Float64Array, innerParameters: string[], objective: number,
+     *   cost: number, iterations: number,
      *   evaluations: number, jacobians: number, status: string, polishStatus: string|null,
      *   simulations: number, seconds: number, start: Float64Array, trace: Float64Array,
-     *   runs: object[]}>} the best fit (`status` one name of the optimizer, of an evolution the
+     *   runs: object[]}>} the best fit (`innerParameters` the ids of the inner parameters of a
+     *   hierarchical fit, empty for a fit of every parameter; `status` one name of the optimizer, of an evolution the
      *   one of its population, `polishStatus` the status of its polish), the one of the
      *   lowest `objective` (the negative log posterior, the negative log-likelihood of a problem
      *   without priors), and every fit as `runs`, in the order of the starts; the `trace` of a
@@ -5435,14 +5443,15 @@ var sbmlsimCore = (() => {
           `compiler.wasm does not export ${missing.join(", ")}: it is built without the feature fit`
         );
       }
-      const { starts, seed = 0, maxSeconds, signal, onStep, ...rest } = options;
+      const { starts, seed = 0, maxSeconds, signal, onStep, hierarchical = false, ...rest } = options;
+      if (typeof hierarchical !== "boolean") throw new TypeError("hierarchical is a boolean");
       const settings = fitSettings(rest);
       const points = this.starts(starts, seed);
       const began = performance.now();
       const fits = [];
       try {
         for (const start of points) {
-          const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start), run: fits.length }));
+          const input = new TextEncoder().encode(JSON.stringify({ settings, start: Array.from(start), run: fits.length, hierarchical }));
           fits.push({ start, ...this.api.json("petab_fit_open", [this.handle], [input]) });
         }
       } catch (error) {
@@ -5542,6 +5551,7 @@ var sbmlsimCore = (() => {
       const done = answer.done;
       return {
         x: numbers(done.x),
+        innerParameters: done.inner_parameters,
         objective: number(done.objective),
         cost: number(done.cost),
         offset: shift,
