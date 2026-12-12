@@ -1,13 +1,15 @@
 # The checks of every pull request and of every push to develop. A newer push to a pull request
 # cancels its running checks; a run of develop is never cancelled, since `publish` releases a tag
-# from the wheels and the result of the run of develop on its commit. The rust caches are saved
-# by the runs of develop only (`save-if`), which every pull request restores: the cache of the
-# repository has a limit of 10 GB, and caches of pull requests evicted those of develop. The
-# three jobs of the release build of the command line share one cache (`shared-key`), which
-# one of them saves, and testsuite-cases-optimizer restores the cache of testsuite-cases, whose
-# build it is; every other job keeps a cache of its own, since a shared cache of the dev profile
-# made python-bindings and testsuite-cases rebuild most of their crates. The job prune-caches of a
-# push to develop deletes the entries which no run restores again (scripts/prune_caches.py).
+# from the wheels and the result of the run of develop on its commit. Every job of a pull request
+# takes a few minutes: the tests are built optimized (`env` below), the tests too long for that
+# are ignored and run every night in a release build (slow.yml), and a pull request builds the
+# wheel of linux x86_64 alone (wheels.yml). The rust caches are saved by the runs of develop only
+# (`save-if`), which every pull request restores: the cache of the repository has a limit of
+# 10 GB, and caches of pull requests evicted those of develop. same_bits_as_wasmtime and
+# testsuite-parity share the cache of the release build of the command line (`shared-key`),
+# which the first saves; every other job keeps a cache of its own, since a shared cache of the
+# dev profile made the jobs rebuild most of their crates. The job prune-caches of a push to
+# develop deletes the entries which no run restores again (scripts/prune_caches.py).
 name: ci
 on:
   push:
@@ -24,9 +26,9 @@ env:
   # The debug builds of the tests are optimized: the crates of the workspace at opt-level 1 here,
   # the dependencies at 2 by `[profile.dev.package."*"]` of Cargo.toml (wasmtime and cranelift,
   # which compile every model a test runs). The tests keep the debug assertions and the checks of
-  # overflows, and run several times faster than unoptimized; line tables instead of the full
-  # debug information keep the backtraces of a panic and halve the size of a test binary, which
-  # is most of the time of linking the 200 test binaries of the workspace.
+  # overflows, and run five to twenty times faster than unoptimized (the job test: 10 minutes of
+  # tests before, under 2 after); line tables instead of the full debug information keep the
+  # backtraces of a panic and make the 200 test binaries of the workspace faster to link.
   CARGO_PROFILE_DEV_OPT_LEVEL: "1"
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
@@ -138,9 +140,9 @@ jobs:
       - name: Download the PEtab benchmark collection
         if: steps.petab-benchmark.outputs.cache-hit != 'true'
         run: uv run scripts/petab_benchmark.py download
-      # the tests of sbmlsim-cli build engine.wasm and mathlib.wasm (WASI_SDK_PATH)
       # nextest runs the test binaries side by side (cargo test runs one after the other), each
-      # test in a process of its own; it runs no doc tests, which cargo test --doc runs
+      # test in a process of its own; it runs no doc tests, which cargo test --doc runs. The
+      # tests of sbmlsim-cli build engine.wasm and mathlib.wasm (WASI_SDK_PATH)
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
@@ -152,9 +154,9 @@ jobs:
       - run: cargo build -p sbmlsim-mathlib --target wasm32-unknown-unknown --release
       - run: cargo test -p sbmlsim-mathlib wasm_has_no_imports
   test-host:
-    # the tests of sbmlsim-host with every feature, the slowest crate of the workspace (the module
-    # cache and the limit of the memory take a minute and a half each), in a job of its own so
-    # that it runs next to the job test instead of after it
+    # the tests of sbmlsim-host with every feature, in a job of its own so that it runs next to the
+    # job test instead of after it: the steps of the integrator at the limit of the output fill
+    # the 4 GiB of the memory of an instance, a minute and a half
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
