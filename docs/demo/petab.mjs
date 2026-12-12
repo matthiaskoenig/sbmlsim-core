@@ -110,7 +110,10 @@ const ENSEMBLE_EXPORTS = ["petab_ensemble_open", "petab_ensemble_ask", "petab_en
 const SELECT_EXPORTS = ["petab_select_open", "petab_select_ask", "petab_select_tell", "petab_select_close"];
 
 /** The methods of the search of `select`, in camel case. */
-export const SELECT_METHODS = ["forward", "backward", "bruteForce"];
+export const SELECT_METHODS = ["forward", "backward", "lateral", "bruteForce", "famos"];
+
+/** The methods of the method scheme of FAMoS (`famos.methodScheme` of `select`). */
+export const FAMOS_METHODS = ["forward", "backward", "lateral", "mostDistant"];
 
 /** The information criteria of `select`. */
 export const SELECT_CRITERIA = ["AIC", "AICc", "BIC"];
@@ -381,6 +384,9 @@ class PetabProblem {
    *   whose simulations run next to each other on the workers; an optimizer refuses a setting
    *   it would ignore
    * @param {number} [options.maxIterations] the iterations of a fit (100)
+   * @param {"gaussNewton"|"bfgs"} [options.hessian] the Hessian of the model of the trust
+   *   region, the `hessian` of `fit/1`: the Gauss-Newton matrix, the default of
+   *   a fit of every parameter, or a BFGS approximation, the default of a hierarchical fit
    * @param {number} [options.maxEvaluations] the evaluations of the cost a fit may take, the
    *   `max_evaluations` of `fit/1` (`max_nfev` of the trust region)
    * @param {number} [options.gradientTolerance] the tolerance of the scaled gradient (`gtol`)
@@ -1069,18 +1075,30 @@ class PetabProblem {
    * --select request.json --browser`), with its fits to the tolerance of the optimizer.
    *
    * @param {object} options
-   * @param {string|{id: string, parameters: Object<string, number|"estimate"|(number|"estimate")[]>}[]} options.space
+   * @param {string|{id: string, petab_yaml?: string, parameters: Object<string, number|"estimate"|(number|"estimate")[]>}[]} options.space
    *   the candidates: the text of a table `model_space.tsv` of petab-select, or subspaces, each
    *   with the values of its parameters, numbers they are fixed at or `"estimate"`; every
    *   combination of the values of a subspace is a model, whose id is the id of the subspace
    *   and the index of the value of every parameter (`"M1-010"`)
-   * @param {"forward"|"backward"|"bruteForce"} [options.method] the search (`forward`),
-   *   `SELECT_METHODS`
+   * @param {Object<string, PetabProblem>} [options.problems] the problems the subspaces name
+   *   (`model_subspace_petab_yaml`, `petab_yaml`) by those names, opened by the same compiler
+   *   (since 0.83.0); a subspace of a name which is none of them selects in this problem
+   * @param {"forward"|"backward"|"lateral"|"bruteForce"|"famos"} [options.method] the search
+   *   (`forward`), `SELECT_METHODS`
    * @param {"AIC"|"AICc"|"BIC"} [options.criterion] the criterion of the comparison (`AIC`)
-   * @param {string} [options.start] the id of the model a stepwise search starts at; without,
-   *   the models of the fewest (forward) or most (backward) estimated parameters
+   * @param {string|object} [options.start] the model a stepwise search starts at: the id of a
+   *   model of the space, or a model of petab-select (`{model_subspace_id, parameters,
+   *   criteria, ...}`, its YAML as an object, since 0.83.0); without, the models of the fewest
+   *   (forward, FAMoS) or most (backward) estimated parameters
+   * @param {{criticalParameterSets?: string[][], swapParameterSets?: string[][],
+   *   methodScheme?: {previousMethods: string[]|null, nextMethod: string|null}[],
+   *   nReattempts?: number, consecutiveLaterals?: boolean}} [options.famos] the settings of
+   *   FAMoS (since 0.83.0), the methods of its scheme of `FAMOS_METHODS`
+   * @param {boolean} [options.hierarchical] fits every candidate hierarchically (false, since
+   *   0.83.0): the offsets, scalings and sigmas the problem marks are solved in closed form, as
+   *   `fit` with `hierarchical`
    * @param {number} [options.threshold] how much a step must lower the criterion (0)
-   * @param {number} [options.maxModels] the most models the space may have (1024)
+   * @param {number} [options.maxModels] the most models a step may fit (1024)
    * @param {number} [options.maxSteps] the most steps of a stepwise search
    * @param {number} [options.starts] the starts of the fit of a candidate (5): its nominal values
    *   and points drawn with `seed` and `sampling`, as the starts of `fit`
@@ -1090,18 +1108,20 @@ class PetabProblem {
    * @param {string|object} [options.algorithm] the optimizer and `maxIterations`,
    *   `maxEvaluations`, `gradientTolerance`, `stepTolerance`, `costTolerance`, as the ones of
    *   `fit`
-   * @param {(progress: {step: number, candidates: string[], fitted: number, simulations: number,
-   *   seconds: number}) => void} [options.onProgress] called after the simulations of every ask,
-   *   with the step in progress, its candidates, the candidates fitted before it and the
-   *   simulations run so far
+   * @param {(progress: {step: number, method: string, candidates: string[], fitted: number,
+   *   simulations: number, seconds: number}) => void} [options.onProgress] called after the
+   *   simulations of every ask, with the step in progress, its method, its candidates, the
+   *   candidates fitted before it and the simulations run so far
    * @param {AbortSignal} [options.signal] rejects with its reason at the next ask
    * @returns {Promise<object>} the answer of `select/1` in camel case: every candidate fitted in
-   *   the order of the search (`id`, `subspace`, `step`, `predecessor`, `parameters`,
-   *   `estimated`, `x`, `objective`, `nEstimated`, `nMeasurements`, `nPriors`, `criteria`
-   *   (`AIC`, `AICc`, `BIC`), `runs`, `error`), the `steps` of the search, the `ranking` of the
-   *   candidates by the criterion with their Akaike `weight`, the id of the model `selected`,
-   *   why the search ended (`stop`: `exhausted`, `noImprovement`, `noCandidates`, `maxSteps`,
-   *   `failed`), the `fit` of the candidates with the tolerances of the problem and `seconds`
+   *   the order of the search (`id`, `subspace`, `problem`, `step`, `predecessor`, `parameters`,
+   *   `estimated`, `innerParameters`, `x`, `objective`, `nEstimated`, `nMeasurements`,
+   *   `nPriors`, `criteria` (`AIC`, `AICc`, `BIC`), `runs`, `error`), the `steps` of the search
+   *   with their `method`, the `ranking` of the candidates by the criterion with their Akaike
+   *   `weight`, the id of the model `selected`, why the search ended (`stop`: `exhausted`,
+   *   `noImprovement`, `noCandidates`, `maxSteps`, `maxModels`, `failed`), whether it was
+   *   `hierarchical`, the `fit` of the candidates with the tolerances of the problem and
+   *   `seconds`
    */
   async select(options = {}) {
     const {
@@ -1115,6 +1135,9 @@ class PetabProblem {
       starts,
       seed,
       sampling,
+      famos,
+      hierarchical,
+      problems = {},
       onProgress,
       signal,
       ...rest
@@ -1134,7 +1157,25 @@ class PetabProblem {
       if (!SELECT_CRITERIA.includes(criterion)) throw new TypeError(`criterion is one of ${SELECT_CRITERIA.join(", ")}`);
       request.criterion = criterion;
     }
-    if (start !== undefined) request.start = start;
+    if (start !== undefined) {
+      if (typeof start !== "string" && (start === null || typeof start !== "object")) {
+        throw new TypeError("start is the id of a model of the space or a model of petab-select");
+      }
+      request.start = start;
+    }
+    if (famos !== undefined) request.famos = famosRequest(famos);
+    if (hierarchical !== undefined) {
+      if (typeof hierarchical !== "boolean") throw new TypeError("hierarchical is a boolean");
+      request.hierarchical = hierarchical;
+    }
+    if (problems === null || typeof problems !== "object") throw new TypeError("problems is an object of problems by their names");
+    const others = Object.entries(problems);
+    for (const [name, other] of others) {
+      if (!(other instanceof PetabProblem) || other.api.exports !== this.api.exports) {
+        throw new TypeError(`problems.${name} is no problem of the compiler of this one`);
+      }
+      other.checkOpen();
+    }
     if (threshold !== undefined) request.threshold = threshold;
     if (maxModels !== undefined) request.max_models = maxModels;
     if (maxSteps !== undefined) request.max_steps = maxSteps;
@@ -1145,8 +1186,10 @@ class PetabProblem {
       request.fit.sampling = sampling;
     }
     signal?.throwIfAborted();
-    const input = new TextEncoder().encode(stringifyJson({ request }));
+    const named = others.map(([name, other]) => ({ name, handle: other.handle }));
+    const input = new TextEncoder().encode(stringifyJson({ request, problems: named }));
     const { select: id } = this.api.json("petab_select_open", [this.handle], [input]);
+    const engines = [this.engine, ...others.map(([, other]) => other.engine)];
     const began = performance.now();
     let simulations = 0;
     try {
@@ -1157,7 +1200,7 @@ class PetabProblem {
         if (answer.done !== undefined) return selectValue(answer.done, (performance.now() - began) / 1000);
         let results;
         try {
-          results = await this.engine.simulate(answer.simulate, signal);
+          results = await simulateOn(engines, answer.simulate, signal);
         } catch (error) {
           signal?.throwIfAborted();
           throw error;
@@ -1167,8 +1210,15 @@ class PetabProblem {
         const told = new TextEncoder().encode(JSON.stringify({ results: encoded.results }));
         const { status, answers } = this.api.call("petab_select_tell", [id], [told, encoded.bytes], 2);
         if (status !== 1) throw new PetabError(new TextDecoder().decode(answers[0]) || "petab_select_tell failed");
-        const { step, candidates, fitted } = answer.progress;
-        onProgress?.({ step, candidates, fitted, simulations, seconds: (performance.now() - began) / 1000 });
+        const { step, method: moved, candidates, fitted } = answer.progress;
+        onProgress?.({
+          step,
+          method: moved === null ? null : camel(moved),
+          candidates,
+          fitted,
+          simulations,
+          seconds: (performance.now() - began) / 1000,
+        });
         await yieldToHost();
       }
     } finally {
@@ -1183,6 +1233,56 @@ class PetabProblem {
     this.api.exports.petab_close(this.handle);
     this.engine.close();
   }
+}
+
+/**
+ * The results of the simulations of the problems of a selection in their order: every one on
+ * the engine of its problem (`problem` 0 the problem of the selection), the ones of the
+ * problems next to each other.
+ */
+async function simulateOn(engines, simulate, signal) {
+  if (engines.length === 1) return engines[0].simulate(simulate, signal);
+  const groups = engines.map(() => []);
+  simulate.forEach((simulation, k) => groups[simulation.problem ?? 0].push(k));
+  const parts = await Promise.all(
+    groups.map((indices, p) =>
+      indices.length === 0
+        ? []
+        : engines[p].simulate(
+            indices.map((k) => ({ model: simulate[k].model, request: simulate[k].request })),
+            signal,
+          ),
+    ),
+  );
+  const results = new Array(simulate.length);
+  groups.forEach((indices, p) => indices.forEach((k, j) => (results[k] = parts[p][j])));
+  return results;
+}
+
+/** The settings of FAMoS of `select/1` of the option `famos` of `select`, in camel case. */
+function famosRequest(famos) {
+  if (famos === null || typeof famos !== "object" || Array.isArray(famos)) throw new TypeError("famos is an object");
+  const { criticalParameterSets, swapParameterSets, methodScheme, nReattempts, consecutiveLaterals, ...unknown } = famos;
+  const extra = Object.keys(unknown);
+  if (extra.length > 0) throw new TypeError(`famos has no option ${extra.join(", ")}`);
+  const method = (name) => {
+    if (name === null) return null;
+    if (!FAMOS_METHODS.includes(name)) throw new TypeError(`a method of famos.methodScheme is one of ${FAMOS_METHODS.join(", ")} or null`);
+    return snakeCase(name);
+  };
+  const out = {};
+  if (criticalParameterSets !== undefined) out.critical_parameter_sets = criticalParameterSets;
+  if (swapParameterSets !== undefined) out.swap_parameter_sets = swapParameterSets;
+  if (methodScheme !== undefined) {
+    if (!Array.isArray(methodScheme)) throw new TypeError("famos.methodScheme is a list of rules");
+    out.method_scheme = methodScheme.map(({ previousMethods, nextMethod }) => ({
+      previous_methods: previousMethods === null ? null : previousMethods.map(method),
+      next_method: method(nextMethod),
+    }));
+  }
+  if (nReattempts !== undefined) out.n_reattempts = nReattempts;
+  if (consecutiveLaterals !== undefined) out.consecutive_laterals = consecutiveLaterals;
+  return out;
 }
 
 /** The name of `fit/1` of a name in camel case: `nelderMead` is `nelder_mead`. */
@@ -1441,13 +1541,16 @@ export function selectValue(done, seconds) {
     method: camel(done.method),
     criterion: done.criterion,
     threshold: number(done.threshold),
+    hierarchical: done.hierarchical ?? false,
     candidates: done.candidates.map((candidate) => ({
       id: candidate.id,
       subspace: candidate.subspace,
+      problem: candidate.problem ?? null,
       step: candidate.step,
       predecessor: candidate.predecessor,
       parameters: candidate.parameters,
       estimated: candidate.estimated,
+      innerParameters: candidate.inner_parameters ?? [],
       x: numbers(candidate.x),
       objective: number(candidate.objective),
       nEstimated: candidate.n_estimated,
@@ -1465,7 +1568,7 @@ export function selectValue(done, seconds) {
       })),
       error: candidate.error,
     })),
-    steps: done.steps,
+    steps: done.steps.map((step) => ({ ...step, method: step.method == null ? null : camel(step.method) })),
     ranking: done.ranking.map(({ id, criterion, delta, weight }) => ({
       id,
       criterion: number(criterion),
@@ -1508,12 +1611,19 @@ function fitSettings({
   gradientTolerance,
   stepTolerance,
   costTolerance,
+  hessian,
   ...rest
 }) {
   const unknown = Object.keys(rest);
   if (unknown.length > 0) throw new TypeError(`unknown options ${unknown.join(", ")}`);
   const settings = {};
   if (algorithm !== undefined) settings.algorithm = fitAlgorithm(algorithm);
+  if (hessian !== undefined) {
+    if (hessian !== "gaussNewton" && hessian !== "bfgs") {
+      throw new TypeError(`hessian is "gaussNewton" or "bfgs", not ${JSON.stringify(hessian)}`);
+    }
+    settings.hessian = snakeCase(hessian);
+  }
   if (maxIterations !== undefined) settings.max_iterations = maxIterations;
   if (maxEvaluations !== undefined) settings.max_evaluations = maxEvaluations;
   if (gradientTolerance !== undefined) settings.gradient_tolerance = gradientTolerance;
@@ -1551,20 +1661,52 @@ export function analysisValue(value) {
   );
 }
 
-/** Gives the event loop of the host a turn: `scheduler.yield` of a browser, else a timeout. */
+/** Gives the event loop of the host a turn: `scheduler.yield` of a browser, else a macrotask. */
 function yieldToHost() {
   // `scheduler.yield()` resumes its continuation before the other tasks of the queue, which is
   // what a fit on the thread of a page wants: the click which stops it is handled first and the
   // fit goes on without waiting behind everything else that queued meanwhile. A fit in a worker
   // is told to stop by a `message`, which is one of those other tasks, so a fit which only ever
   // yielded that way would starve the very message that stops it. Every MACROTASK_MS the yield
-  // is a macrotask instead, which lets the queue through: at most one such yield per 50 ms, and
-  // a clamped timer costs 4 ms of them.
+  // is a macrotask instead, which lets the queue through, at most one such yield per 50 ms.
+  //
+  // The fits of several starts run side by side on this thread, each yielding between its
+  // steps. Every one of them waits for the same macrotask until it has run: a fit which went on
+  // by continuations while another waited for a macrotask would keep the queue of continuations
+  // from ever running empty, and the host would get its turn only once the other fits ended.
+  if (pendingMacrotask !== null) return pendingMacrotask;
   const now = performance.now();
   if (typeof globalThis.scheduler?.yield === "function" && now - lastMacrotask < MACROTASK_MS) {
     return globalThis.scheduler.yield();
   }
   lastMacrotask = now;
+  pendingMacrotask = macrotask().finally(() => {
+    pendingMacrotask = null;
+  });
+  return pendingMacrotask;
+}
+
+/**
+ * A turn of the task queue which no timer clamps. A timeout of 0 waits at least 1 ms in Node and
+ * 4 ms in a browser once timeouts nest, longer than the simulations of a batch of a small problem,
+ * so an analysis which yielded by a timeout after every batch waited more than it simulated.
+ * `setImmediate` of Node runs once the events which are due have run, and a message to a channel
+ * of its own is a task of the queue of a browser behind the ones queued before it.
+ */
+function macrotask() {
+  if (typeof globalThis.setImmediate === "function") {
+    return new Promise((resolve) => globalThis.setImmediate(resolve));
+  }
+  if (typeof globalThis.MessageChannel === "function") {
+    return new Promise((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        port1.close();
+        resolve();
+      };
+      port2.postMessage(null);
+    });
+  }
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
@@ -1573,6 +1715,9 @@ const MACROTASK_MS = 50;
 
 /** When a yield of this thread last let the task queue of its host through. */
 let lastMacrotask = 0;
+
+/** The macrotask every yield of this thread waits for until it has run, `null` without one. */
+let pendingMacrotask = null;
 
 /** The engine of a problem on the thread of the caller: an instance of the loader per model. */
 class RuntimeEngine {
