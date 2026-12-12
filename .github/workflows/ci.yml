@@ -47,7 +47,7 @@ jobs:
       - uses: ./.github/actions/wasi-sdk
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo fmt --check
       - name: The Python runtime has no WebAssembly execution engine
         run: |
@@ -78,7 +78,7 @@ jobs:
           wasmtime: true
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo clippy -p sbmlsim-csolvers --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo clippy -p sbmlsim-engine --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo clippy -p sbmlsim-engine --lib --features exports --target wasm32-wasip1 -- -D warnings
@@ -107,9 +107,9 @@ jobs:
   test:
     # the tests of the workspace with every feature but those of sbmlsim-host (the job test-host)
     # and of the fit and the crates on top of it (the job test-fit), and the math library. The
-    # tests of the workspace are split over three jobs which run side by side, since building
-    # them all takes more than five minutes on the four cores of a runner; together the three
-    # run every test of the workspace once (--exclude here, -p there)
+    # tests of the workspace are split over three jobs which run side by side, since building and
+    # running them all in one took seven to eight minutes on the four cores of a runner; together
+    # the three run every test of the workspace once (--exclude here, -p there)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -125,7 +125,7 @@ jobs:
           wasmtime: true
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       # nextest runs the test binaries side by side (cargo test runs one after the other), each
       # test in a process of its own; it runs no doc tests, which cargo test --doc runs
       - uses: taiki-e/install-action@v2
@@ -151,7 +151,7 @@ jobs:
       - uses: ./.github/actions/wasi-sdk
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       # the cases of PEtab v2 and of its math of the PEtab test suite, which the test of
       # crates/petab runs against its baseline (it skips without them)
       - run: python3 scripts/petab_testsuite.py download
@@ -194,7 +194,7 @@ jobs:
       - uses: ./.github/actions/wasi-sdk
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo test --all-features -p sbmlsim-host
   compiler_builds_for_wasm32_unknown_unknown:
     # the compiler (and the crates it is made of) does no file system or OS access, so it runs
@@ -207,7 +207,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo build -p sbmlsim-abi --target wasm32-unknown-unknown
       - run: cargo build -p sbmlsim-sbml --target wasm32-unknown-unknown
       - run: cargo build -p sbmlsim-ir --target wasm32-unknown-unknown
@@ -257,7 +257,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
@@ -285,7 +285,7 @@ jobs:
         with:
           # the cache of the release build of the command line, which testsuite-parity restores
           shared-key: release-cli
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
@@ -395,7 +395,7 @@ jobs:
       - uses: ./.github/actions/wasi-sdk
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           save-cache: ${{ github.ref == 'refs/heads/develop' }}

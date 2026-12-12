@@ -44,7 +44,7 @@ jobs:
       - uses: ./.github/actions/wasi-sdk
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
