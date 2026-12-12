@@ -81,7 +81,7 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
     <header class="top">
       <div class="brand">
         <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
-          <!-- the mark of sbmlsim, docs/images/brand/sbmlsim-small.svg -->
+          <!-- the former mark of sbmlsim; the current one is docs/images/brand/mark.svg -->
           <rect width="64" height="64" rx="12" fill="#12263A" />
           <path d="M17 38C17 22 26 18 36 18" fill="none" stroke="#F2A541" stroke-width="7" stroke-linecap="round" />
           <path d="M31 10L39 18L31 26" fill="none" stroke="#F2A541" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />

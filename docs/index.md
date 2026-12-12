@@ -1,4 +1,5 @@
-![sbmlsim logo](images/brand/sbmlsim.svg){ width="96" }
+![sbmlsim-core](images/brand/logo.svg#only-light){ .brand-lockup width="438" height="96" }
+![sbmlsim-core](images/brand/logo-dark.svg#only-dark){ .brand-lockup width="438" height="96" }
 
 # sbmlsim-core
 

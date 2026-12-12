@@ -9,7 +9,7 @@ copyright = 'Copyright &copy; 2026 <a href="https://livermetabolism.com">Matthia
 repo_url = "https://github.com/matthiaskoenig/sbmlsim-core"
 repo_name = "matthiaskoenig/sbmlsim-core"
 edit_uri = "edit/develop/docs/"
-extra_css = ["stylesheets/extra.css"]
+extra_css = ["stylesheets/brand.css", "stylesheets/extra.css"]
 
 nav = [
   { "Overview" = "index.md" },
@@ -58,9 +58,12 @@ nav = [
 
 [project.theme]
 language = "en"
-# the mark of sbmlsim, rendered by scripts/brand_icons.py; its colours in docs/stylesheets/extra.css
+# the identity of sbmlsim-core: the mark and its favicons in docs/images/brand/, the palette
+# `custom` of docs/stylesheets/brand.css; the fonts are self-hosted there, so the theme
+# loads none
 favicon = "images/brand/favicon.ico"
-logo = "images/brand/sbmlsim-small.svg"
+logo = "images/brand/mark.svg"
+font = false
 custom_dir = "overrides"
 features = [
   "content.action.edit",

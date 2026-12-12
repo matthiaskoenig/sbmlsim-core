@@ -1,4 +1,7 @@
-<img src="https://github.com/matthiaskoenig/sbmlsim-core/raw/develop/docs/images/brand/icon-192.png" width="96" alt="sbmlsim logo">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/matthiaskoenig/sbmlsim-core/develop/docs/images/brand/logo-dark.svg">
+  <img src="https://raw.githubusercontent.com/matthiaskoenig/sbmlsim-core/develop/docs/images/brand/logo.svg" width="438" height="96" alt="sbmlsim-core">
+</picture>
 
 # sbmlsim-core
 

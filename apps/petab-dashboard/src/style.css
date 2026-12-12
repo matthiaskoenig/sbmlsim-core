@@ -1,5 +1,6 @@
-/* The look of the dashboard: the colours of sbmlsim (docs/stylesheets/extra.css), the navy of the mark in the
-   bar on top and its teal as the accent, light and dark by `data-theme` on the root, which
+/* The look of the dashboard: the former colours of sbmlsim (the palette of the documentation is now
+   docs/stylesheets/brand.css, the mark docs/images/brand/), the navy of the mark in the bar on top and
+   its teal as the accent, light and dark by `data-theme` on the root, which
    follows the documentation or the system. The light page writes the teal in its darker ink
    (5.2:1 on white), the dark page in the teal of the mark. */
 
