@@ -26,6 +26,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use sbmlsim_abi::{IntegratorSettings, Tolerance};
@@ -492,13 +494,27 @@ fn the_petab_benchmark_collection_passes_its_baseline() {
     names.sort();
 
     let runtime = NativeCRuntime::new(None, ModuleCache::Default).expect("the native engine");
-    let mut outcomes: BTreeMap<String, Outcome> = BTreeMap::new();
+    // the problems on up to 4 threads, each problem on one (the 34 one after the other took 47 s
+    // of a test build in CI), so the times of the table below are of problems run side by side
+    let next = AtomicUsize::new(0);
+    let done = Mutex::new(BTreeMap::new());
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some(name) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let outcome = run_problem(&path, name, references.get(name).copied(), &runtime);
+                    done.lock().unwrap().insert(name.clone(), outcome);
+                }
+            });
+        }
+    });
+    let outcomes: BTreeMap<String, Outcome> = done.into_inner().unwrap();
     eprintln!(
         "{:<34} {:>9} {:>9} {:>9}  outcome",
         "problem", "read s", "compile s", "eval s"
     );
-    for name in &names {
-        let outcome = run_problem(&path, name, references.get(name).copied(), &runtime);
+    for (name, outcome) in &outcomes {
         let llh = outcome
             .llh
             .map_or(String::new(), |llh| format!(" llh {llh:.10}"));
@@ -510,7 +526,6 @@ fn the_petab_benchmark_collection_passes_its_baseline() {
             outcome.status,
             outcome.message
         );
-        outcomes.insert(name.clone(), outcome);
     }
     let totals: Vec<f64> = (0..3)
         .map(|k| outcomes.values().map(|o| o.timings[k]).sum())
