@@ -1039,3 +1039,61 @@ fn a_problem_of_petab_1_is_refused_by_its_version() {
     assert!(message.contains("format version 1"), "{message}");
     assert!(message.contains("petab1to2"), "{message}");
 }
+
+#[test]
+fn a_slow_steady_state_is_reached_to_the_accuracy_of_the_integration() {
+    // the conversion with `k1 = k2 = 4e-4` approaches its steady state `A = 1/2` with the
+    // time constant 1250: the criterion of the engine alone, a rate of `1e-8 + 1e-6 |A|`,
+    // stops it at the end of the horizon 1e4, `1.7e-4` away; the relative tolerance of the
+    // integrator of the problem (`1e-8`) integrates on to the steady state, without and with
+    // the sensitivities
+    let mut files = files(PARAMETERS, &[1.0; 12]);
+    for (name, text) in [
+        (
+            "conditions.tsv",
+            "conditionId\ttargetId\ttargetValue\nfull\tA\t1\n",
+        ),
+        (
+            "experiments.tsv",
+            "experimentId\ttime\tconditionId\ne\t-inf\tfull\ne\t0\t\n",
+        ),
+        (
+            "measurements.tsv",
+            "observableId\texperimentId\ttime\tmeasurement\nobs_a\te\t0\t0.5\n",
+        ),
+        (
+            "parameters.tsv",
+            "parameterId\tlowerBound\tupperBound\tnominalValue\testimate\n\
+             k1\t1e-5\t1\t4e-4\ttrue\nk2\t1e-5\t1\t4e-4\ttrue\nsigma_a\t0.01\t1\t0.1\tfalse\n\
+             scale_b\t0.1\t10\t1\tfalse\n",
+        ),
+    ] {
+        files.insert(name.to_string(), text.as_bytes().to_vec());
+    }
+    let problem = PetabProblem::read("problem.yaml", &files).unwrap();
+    let executor = Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap();
+    let x = executor.plan().nominal();
+    let plain = executor.evaluate(&x);
+    assert!(plain.failures.is_empty(), "{:?}", plain.failures);
+    assert!(
+        (plain.simulated[0] - 0.5).abs() < 1e-8,
+        "{:?}",
+        plain.simulated
+    );
+    let sensitivities = executor.evaluate_sensitivities(&x).unwrap();
+    assert!(sensitivities.fallbacks.is_empty());
+    assert!(
+        (sensitivities.evaluation.simulated[0] - plain.simulated[0]).abs() < 1e-9,
+        "{:?} {:?}",
+        sensitivities.evaluation.simulated,
+        plain.simulated
+    );
+    // `dA/dk1 = -k2 / (k1 + k2)^2` and `dA/dk2 = k1 / (k1 + k2)^2`
+    for (derivative, expected) in sensitivities.derivatives.iter().zip([-625.0, 625.0]) {
+        assert!(
+            (derivative - expected).abs() < 1e-5 * 625.0,
+            "{:?}",
+            sensitivities.derivatives
+        );
+    }
+}

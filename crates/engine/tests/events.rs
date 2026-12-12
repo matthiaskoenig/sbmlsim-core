@@ -692,6 +692,7 @@ fn after_the_end() -> sbmlsim_abi::SteadyStateAfter {
         from: 0.0,
         absolute_tolerance: 1e-10,
         relative_tolerance: 1e-8,
+        sensitivity_relative_tolerance: None,
         max_time: 1e6,
     }
 }

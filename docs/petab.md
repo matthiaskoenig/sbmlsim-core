@@ -53,7 +53,7 @@ The options of `from_yaml` and `from_files`:
 
 | option | what it sets |
 | --- | --- |
-| `relative_tolerance`, `absolute_tolerance` | the tolerances of the integrator |
+| `relative_tolerance`, `absolute_tolerance` | the tolerances of the integrator, and with the relative one the [steady states](#steady-states) |
 | `data_at_change` | `"after"` or `"before"`, see [the extension of sbmlsim](#the-extension-of-sbmlsim) |
 | `extension` | `"read"` or `"ignore"`, see [the extension of sbmlsim](#the-extension-of-sbmlsim) |
 | `runtime` | the `Runtime` whose deadline and memory bound apply to every simulation. Default: a deadline of 30 s; `Runtime(timeout_ms=0)` has none |
@@ -131,6 +131,12 @@ A species in PEtab math is its amount with `hasOnlySubstanceUnits` and its conce
 | `log-laplace` | `-ln(2 sigma m) - abs(ln m - ln y) / sigma` |
 
 `chi2` is the sum of the squares of `(m - y) / sigma`, of the logarithms for a logarithmic noise. The log prior is the density of any of the eleven PEtab v2 priors, truncated at the parameter bounds; without a prior, uniform between the bounds. A failed simulation gives `NaN` for its measurements and the log-likelihood.
+
+### Steady states
+
+A steady state, before the start or after the end, is the [steady state of the engine](simulating.md#steady-state): every state has `|dx/dt| <= 1e-8 + rtol |x|` at the end of a horizon (1, 10, 100, ...). The relative tolerance `rtol` is the one of the integrator, or `1e-6`, the engine's, where that is smaller. The sensitivities of a run with them keep the engine's `1e-6`.
+
+A state which approaches its steady state with the time constant `tau` stops `tau |dx/dt|` away from it. With the engine's criterion alone, slow modes stopped far above the accuracy of the integration, and since a neighbouring point could stop one horizon later, the objective jumped. At the tolerances `1e-8` and `1e-12` the log-likelihood of `Zheng_PNAS2012` was `2.8e-5` away from AMICI and from its own value with sensitivities, and the one of `Isensee_JCB2018` `1.6e-3`; their central differences disagreed with their gradients. The sensitivities keep the engine's tolerance because their rates settle less far than the states: at the tolerances `1e-12` and `1e-14` the sensitivities of `Isensee_JCB2018` out of a difference quotient of `df/dp` never meet `1e-8`. `Options::steady_state` of Rust sets another criterion.
 
 ## The fit
 

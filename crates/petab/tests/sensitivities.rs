@@ -17,6 +17,9 @@
 //!
 //! The gradient of `Liu_IFACPapersOnLine2025` checks a parameter far below 1 (`psi` of `3e-9`),
 //! whose differences along its sensitivity take a step relative to its value.
+//!
+//! The log-likelihoods of `Zheng_PNAS2012` and `Isensee_JCB2018`, whose pre-equilibrations have
+//! slow modes, are the same without and with the sensitivities.
 
 use sbmlsim_fit::{JacobianChoice, Problem};
 use sbmlsim_petab::{Executor, InMemory, Options, PetabProblem, Plan};
@@ -353,6 +356,42 @@ fn the_gradient_in_a_parameter_far_below_one_is_right() {
         let error = norm(&apart) / norm(&expected);
         eprintln!("the gradient at {tolerances:?} is {error:.1e} of itself from the reference");
         assert!(error < 1e-3, "{tolerances:?}: {error:.2e}, {g:?}");
+    }
+}
+
+/// The log-likelihood of a problem of a pre-equilibration with a slow mode, of its simulations
+/// without and with the sensitivities, at the default tolerances: AMICI 1.2.0 gives
+/// `278.33353271` for `Zheng_PNAS2012` and `-3949.37596655` for `Isensee_JCB2018`
+/// (`amici.yaml` of the collection). With the steady state at the relative tolerance `1e-6` of
+/// the engine, the simulations without the sensitivities stopped it early, `2.8e-5` and
+/// `1.6e-3` away, while the criterion of the sensitivities integrated on.
+#[test]
+fn a_slow_preequilibration_is_the_same_without_and_with_the_sensitivities() {
+    for (name, amici) in [
+        ("Zheng_PNAS2012", 278.33353271001477),
+        ("Isensee_JCB2018", -3949.375966548649),
+    ] {
+        let Some(directory) = benchmark(name) else {
+            eprintln!("the PEtab benchmark collection is not downloaded: skipped");
+            return;
+        };
+        let problem = PetabProblem::from_path(directory.join("problem.yaml")).unwrap();
+        let executor = Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap();
+        let x = executor.plan().nominal();
+        let plain = executor.evaluate(&x);
+        let sensitivities = executor.evaluate_sensitivities(&x).unwrap();
+        assert!(sensitivities.fallbacks.is_empty(), "{name}");
+        let with = sensitivities.evaluation.llh;
+        assert!(
+            (plain.llh - with).abs() < 1e-5,
+            "{name}: {} without, {with} with the sensitivities",
+            plain.llh
+        );
+        assert!(
+            (plain.llh - amici).abs() < 1e-5,
+            "{name}: {}, AMICI {amici}",
+            plain.llh
+        );
     }
 }
 

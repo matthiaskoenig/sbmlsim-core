@@ -605,6 +605,42 @@ fn the_steady_state_waits_for_its_sensitivities() {
 }
 
 #[test]
+fn the_sensitivities_have_a_relative_tolerance_of_their_own() {
+    // the model of `the_steady_state_waits_for_its_sensitivities`: with the relative tolerance
+    // `1e-1` for the sensitivities the steady state stops while `dy/da` is still 6 % from its
+    // steady value `-k / a^2`; without one the sensitivities take the relative tolerance of the
+    // states, and reach it; a tolerance which is not a number is refused
+    let model = EventModel {
+        states: vec![("y", 2.0)],
+        parameters: vec![("k", 1.0), ("a", 0.5)],
+        rhs: |_, y, p, ydot| ydot[0] = p[0] - p[1] * y[0],
+        events: vec![],
+        discontinuities: vec![],
+    };
+    let (k, a) = (1.0_f64, 0.5_f64);
+    let steady = -k / (a * a);
+    let error = |tolerance: Option<f64>| {
+        let mut request = event_request(&["k", "a"], 1.0, 1);
+        request.steady_state = Some(sbmlsim_abi::SteadyState {
+            sensitivity_relative_tolerance: tolerance,
+            ..sbmlsim_abi::SteadyState::default()
+        });
+        simulate(&model, &model.description(), &request)
+            .map(|result| (sensitivity(&result, 0, "y", 1) - steady).abs() / steady.abs())
+    };
+    let loose = error(Some(1e-1)).unwrap();
+    assert!(loose > 1e-2, "{loose}");
+    for tolerance in [None, Some(1e-6), Some(1e-10)] {
+        let error = error(tolerance).unwrap();
+        assert!(error < 1e-9, "{tolerance:?}: {error}");
+    }
+    assert!(matches!(
+        error(Some(f64::NAN)),
+        Err(EngineError::Request(_))
+    ));
+}
+
+#[test]
 fn the_sensitivities_carry_the_events_of_the_steady_state_before_the_start() {
     // `y' = k - a y` from 0 to its steady state `k / a`, and an event where `y` rises above
     // `c`, which adds its time `τ = -ln(1 - c a / k) / a` to `z`: the steady state keeps the

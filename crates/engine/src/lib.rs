@@ -1055,6 +1055,13 @@ fn check_steady_state(
             steady.absolute_tolerance, steady.relative_tolerance
         )));
     }
+    if let Some(relative) = steady.sensitivity_relative_tolerance
+        && !valid(relative)
+    {
+        return Err(request(format!(
+            "steady state relative tolerance of the sensitivities {relative}"
+        )));
+    }
     if !(steady.max_time.is_finite() && steady.max_time > 0.0) {
         return Err(request(format!(
             "steady state maximum time {}",
@@ -1291,6 +1298,7 @@ fn prepare(
                 preinit: Vec::new(),
                 absolute_tolerance: steady.absolute_tolerance,
                 relative_tolerance: steady.relative_tolerance,
+                sensitivity_relative_tolerance: steady.sensitivity_relative_tolerance,
                 max_time: steady.max_time,
             }),
         steady_state_after: req.steady_state_after.clone(),
