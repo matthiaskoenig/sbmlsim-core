@@ -770,7 +770,7 @@ fn write_node(node: &Node, out: &mut String) {
     }
 }
 
-/// The MathML of a math, a `<math>` element of MathML which [`read_math`] reads back as the same
+/// The MathML of a math, a `<math>` element of MathML which `read_math` reads back as the same
 /// node (its numbers as the same doubles, without their units).
 #[must_use]
 pub fn to_mathml(node: &Node) -> String {

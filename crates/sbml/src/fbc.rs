@@ -9,6 +9,11 @@
 //! What the reader does not do is decide anything. A flux bound is the id of the parameter
 //! which carries the value, not the value, because what a bound must be is the decision of
 //! whoever solves the model, and the same holds for whether every reaction needs one.
+//!
+//! Version 1 of the package is the exception: it carries a bound as a `<fbc:fluxBound>` of the
+//! model with its value instead of an attribute of the reaction, so its bounds land in
+//! [`Fbc::flux_bounds`] and the reactions of such a model carry none. A consumer which takes
+//! the bounds from the reactions calls [`Fbc::check_for_solver`] before it solves.
 
 use roxmltree::Node as X;
 
@@ -80,6 +85,39 @@ pub struct Objective {
     pub flux_objectives: Vec<FluxObjective>,
 }
 
+/// The relation a flux bound of version 1 states between the flux of its reaction and its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FluxBoundOperation {
+    /// The flux is at most the value (`lessEqual`).
+    LessEqual,
+    /// The flux is at least the value (`greaterEqual`).
+    GreaterEqual,
+    /// The flux is below the value (`less`).
+    Less,
+    /// The flux is above the value (`greater`).
+    Greater,
+    /// The flux is the value (`equal`).
+    Equal,
+}
+
+/// A flux bound of version 1 of the package (`<fbc:fluxBound>` of `<fbc:listOfFluxBounds>`).
+///
+/// Version 1 states a bound as an element of the model which names its reaction, where later
+/// versions name a parameter on the reaction, so two bounds keep a flux inside an interval and
+/// one of the operation `equal` fixes it. The value is the value, an infinite one included
+/// (`INF`, `-INF`), since version 1 has no parameter to carry it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FluxBound {
+    /// The id.
+    pub id: Option<String>,
+    /// The id of the reaction whose flux the bound constrains.
+    pub reaction: String,
+    /// The relation between the flux and the value.
+    pub operation: FluxBoundOperation,
+    /// The value.
+    pub value: f64,
+}
+
 /// A gene product, the gene of a gene product association.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeneProduct {
@@ -123,6 +161,36 @@ pub struct Fbc {
     /// does not read. A consumer which solves the model must refuse one which does, because
     /// its solution would ignore a constraint of the problem.
     pub has_user_defined_constraints: bool,
+    /// The flux bounds of version 1 of the package, in the order of the document; empty for a
+    /// model of a later version, whose bounds are on the reactions
+    /// ([`Reaction::lower_flux_bound`](crate::Reaction::lower_flux_bound)).
+    pub flux_bounds: Vec<FluxBound>,
+}
+
+impl Fbc {
+    /// Refuses a model whose flux balance problem is not all on its reactions and objectives,
+    /// with a message which says why.
+    ///
+    /// A consumer which solves the flux balance problem with the bounds of
+    /// [`Reaction::lower_flux_bound`](crate::Reaction::lower_flux_bound) and
+    /// [`Reaction::upper_flux_bound`](crate::Reaction::upper_flux_bound) calls this before it
+    /// solves. The bounds of version 1 are in [`Fbc::flux_bounds`] instead, so every reaction of
+    /// such a model would be read as unbounded, and the user defined constraints of version 3
+    /// are not read at all; either way the solution would be that of another problem, with no
+    /// sign of it. A consumer which handles [`Fbc::flux_bounds`] itself does not need the check
+    /// for them.
+    pub fn check_for_solver(&self) -> Result<(), String> {
+        if !self.flux_bounds.is_empty() {
+            return Err(format!(
+                "<listOfFluxBounds> of version 1 of the package fbc is not supported by a solver which reads the bounds from the reactions: version 1 carries a bound as an element of the model instead of an attribute of the reaction, so each of the {} bounds would be dropped and every reaction left without a bound",
+                self.flux_bounds.len()
+            ));
+        }
+        if self.has_user_defined_constraints {
+            return Err("<listOfUserDefinedConstraints> of version 3 of the package fbc is not supported: the constraints are not read, so a solution would ignore them".to_string());
+        }
+        Ok(())
+    }
 }
 
 /// The URI of the version of the package the document of `root` uses, or `None` for a document
@@ -424,6 +492,35 @@ fn read_gene_products(m: X, ns: &str) -> Result<Vec<GeneProduct>, ReadError> {
     Ok(products)
 }
 
+/// Reads the flux bounds of version 1 of the package, which only that version has; the reader
+/// refuses a `<fbc:listOfFluxBounds>` of a later version as an element it does not know.
+fn read_flux_bounds(m: X, ns: &str) -> Result<Vec<FluxBound>, ReadError> {
+    fbc_items(m, ns, "listOfFluxBounds", "fluxBound")?
+        .into_iter()
+        .map(|b| {
+            let reaction = req(b, ns, "reaction")?;
+            let operation = match req(b, ns, "operation")?.as_str() {
+                "lessEqual" => FluxBoundOperation::LessEqual,
+                "greaterEqual" => FluxBoundOperation::GreaterEqual,
+                "less" => FluxBoundOperation::Less,
+                "greater" => FluxBoundOperation::Greater,
+                "equal" => FluxBoundOperation::Equal,
+                other => {
+                    return Err(err(format!(
+                        "<fluxBound> of the reaction {reaction:?} fbc:operation={other:?} is no operation"
+                    )));
+                }
+            };
+            Ok(FluxBound {
+                id: opt(b, ns, "id"),
+                reaction,
+                operation,
+                value: req_f64(b, ns, "value")?,
+            })
+        })
+        .collect()
+}
+
 /// Reads what the package says about the model.
 pub(crate) fn read_fbc(m: X, ns: &str) -> Result<Fbc, ReadError> {
     // version 1 of the package has no `strict`, every later version requires it
@@ -447,5 +544,6 @@ pub(crate) fn read_fbc(m: X, ns: &str) -> Result<Fbc, ReadError> {
             "userDefinedConstraint",
         )?
         .is_empty(),
+        flux_bounds: read_flux_bounds(m, ns)?,
     })
 }

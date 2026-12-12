@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version1/core" xmlns:fbc="http://www.sbml.org/sbml/level3/version1/fbc/version1" level="3" version="1" fbc:required="false">
+  <model id="fbc_bounds_v1" name="Flux bounds of fbc version 1" substanceUnits="mole" timeUnits="second" volumeUnits="litre" extentUnits="mole">
+    <notes>
+      <body xmlns="http://www.w3.org/1999/xhtml">
+        <p>A kinetic model with the flux bounds of version 1 of the package fbc, which carry a bound as an element of the model instead of an attribute of the reaction: a pair keeps the flux of v1 between 0 and infinity, and one bound of the operation equal fixes EX_glc. The bounds, the objectives and the formulas of the species play no part in the simulation.</p>
+      </body>
+    </notes>
+    <listOfCompartments>
+      <compartment id="cell" spatialDimensions="3" size="1" constant="true"/>
+    </listOfCompartments>
+    <listOfSpecies>
+      <species id="glc" compartment="cell" initialConcentration="5" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false" fbc:chemicalFormula="C6H12O6" fbc:charge="0"/>
+      <species id="atp" compartment="cell" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false" fbc:charge="-4"/>
+      <species id="adp" compartment="cell" initialConcentration="1" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false" fbc:charge="-3"/>
+    </listOfSpecies>
+    <listOfParameters>
+      <parameter id="k1" value="0.5" constant="true"/>
+      <parameter id="k_ex" value="0.1" constant="true"/>
+    </listOfParameters>
+    <listOfReactions>
+      <reaction id="v1" reversible="false" fast="false">
+        <listOfReactants>
+          <speciesReference species="glc" stoichiometry="1" constant="true"/>
+          <speciesReference species="adp" stoichiometry="2" constant="true"/>
+        </listOfReactants>
+        <listOfProducts>
+          <speciesReference species="atp" stoichiometry="2" constant="true"/>
+        </listOfProducts>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <apply><times/><ci>k1</ci><ci>glc</ci><ci>adp</ci></apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+      <reaction id="EX_glc" reversible="true" fast="false">
+        <listOfReactants>
+          <speciesReference species="glc" stoichiometry="1" constant="true"/>
+        </listOfReactants>
+        <kineticLaw>
+          <math xmlns="http://www.w3.org/1998/Math/MathML">
+            <apply><times/><ci>k_ex</ci><ci>glc</ci></apply>
+          </math>
+        </kineticLaw>
+      </reaction>
+    </listOfReactions>
+    <fbc:listOfFluxBounds>
+      <fbc:fluxBound fbc:id="v1_lb" fbc:reaction="v1" fbc:operation="greaterEqual" fbc:value="0"/>
+      <fbc:fluxBound fbc:id="v1_ub" fbc:reaction="v1" fbc:operation="lessEqual" fbc:value="INF"/>
+      <fbc:fluxBound fbc:id="EX_glc_fixed" fbc:reaction="EX_glc" fbc:operation="equal" fbc:value="-10"/>
+    </fbc:listOfFluxBounds>
+    <fbc:listOfObjectives fbc:activeObjective="atp_max">
+      <fbc:objective fbc:id="atp_max" fbc:type="maximize">
+        <fbc:listOfFluxObjectives>
+          <fbc:fluxObjective fbc:reaction="v1" fbc:coefficient="1"/>
+        </fbc:listOfFluxObjectives>
+      </fbc:objective>
+    </fbc:listOfObjectives>
+  </model>
+</sbml>

@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
-use sbmlsim_sbml::{Gpr, Model, ObjectiveKind, ReadError, VariableType, read};
+use sbmlsim_sbml::{
+    FluxBound, FluxBoundOperation, Gpr, Model, ObjectiveKind, ReadError, VariableType, read,
+};
 
 const FBC_V1: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version1";
 const FBC_V2: &str = "http://www.sbml.org/sbml/level3/version1/fbc/version2";
@@ -302,16 +304,131 @@ fn a_core_reaction_has_no_flux_bounds() {
     assert_eq!((&r.lower_flux_bound, &r.upper_flux_bound), (&None, &None));
 }
 
+/// The flux bounds of version 1: a pair keeps `R_PFK` between 0 and infinity, one fixes `EX_glc`.
+const V1_FLUX_BOUNDS: &str = r#"<fbc:listOfFluxBounds>
+      <fbc:fluxBound fbc:id="R_PFK_lb" fbc:reaction="R_PFK" fbc:operation="greaterEqual" fbc:value="0"/>
+      <fbc:fluxBound fbc:reaction="R_PFK" fbc:operation="lessEqual" fbc:value="INF"/>
+      <fbc:fluxBound fbc:reaction="EX_glc" fbc:operation="equal" fbc:value="-10"/>
+    </fbc:listOfFluxBounds>"#;
+
 #[test]
-fn a_version_1_flux_bound_element_is_refused() {
-    // version 1 carried a bound as an element of the model, so reading such a document the way
-    // a later version is read would leave every reaction without a bound
+fn the_flux_bounds_of_version_1_are_read_into_the_model() {
+    // a model of version 1 simulates as it did before the package was read; its bounds are
+    // elements of the model, so they land in `Fbc::flux_bounds` and not on the reactions
+    let model = read(&doc(FBC_V1, "false", "", V1_FLUX_BOUNDS))
+        .unwrap()
+        .model;
+    let bounds = model.fbc.unwrap().flux_bounds;
+    assert_eq!(
+        bounds,
+        [
+            FluxBound {
+                id: Some("R_PFK_lb".into()),
+                reaction: "R_PFK".into(),
+                operation: FluxBoundOperation::GreaterEqual,
+                value: 0.0,
+            },
+            FluxBound {
+                id: None,
+                reaction: "R_PFK".into(),
+                operation: FluxBoundOperation::LessEqual,
+                value: f64::INFINITY,
+            },
+            FluxBound {
+                id: None,
+                reaction: "EX_glc".into(),
+                operation: FluxBoundOperation::Equal,
+                value: -10.0,
+            },
+        ]
+    );
+}
+
+#[test]
+fn every_operation_of_a_version_1_flux_bound_is_read() {
+    for (text, operation) in [
+        ("lessEqual", FluxBoundOperation::LessEqual),
+        ("greaterEqual", FluxBoundOperation::GreaterEqual),
+        ("less", FluxBoundOperation::Less),
+        ("greater", FluxBoundOperation::Greater),
+        ("equal", FluxBoundOperation::Equal),
+    ] {
+        let body = format!(
+            r#"<fbc:listOfFluxBounds><fbc:fluxBound fbc:reaction="R" fbc:operation="{text}" fbc:value="-INF"/></fbc:listOfFluxBounds>"#
+        );
+        let bound = &read(&doc(FBC_V1, "false", "", &body))
+            .unwrap()
+            .model
+            .fbc
+            .unwrap()
+            .flux_bounds[0];
+        assert_eq!(
+            (bound.operation, bound.value),
+            (operation, f64::NEG_INFINITY)
+        );
+    }
+}
+
+#[test]
+fn a_version_1_flux_bound_of_an_unknown_operation_is_refused() {
+    let body = r#"<fbc:listOfFluxBounds><fbc:fluxBound fbc:reaction="R" fbc:operation="atMost" fbc:value="1"/></fbc:listOfFluxBounds>"#;
+    let error = read(&doc(FBC_V1, "false", "", body)).unwrap_err();
+    assert!(
+        matches!(&error, ReadError::Xml(m) if m.contains("atMost")),
+        "{error:?} does not name the operation"
+    );
+}
+
+#[test]
+fn a_flux_balance_solver_refuses_the_flux_bounds_of_version_1() {
+    // the reactions of a model of version 1 carry no bound: a solver which takes the bounds
+    // from them would solve the problem with every reaction unbounded
+    let model = read(&doc(FBC_V1, "false", "", V1_FLUX_BOUNDS))
+        .unwrap()
+        .model;
+    assert!(
+        model
+            .reactions
+            .iter()
+            .all(|r| r.lower_flux_bound.is_none() && r.upper_flux_bound.is_none())
+    );
+    let message = model.fbc.unwrap().check_for_solver().unwrap_err();
+    assert!(
+        message.contains("listOfFluxBounds") && message.contains("version 1"),
+        "{message} does not name the bounds of version 1"
+    );
+}
+
+#[test]
+fn a_flux_balance_solver_refuses_user_defined_constraints() {
+    let fbc = read(&fbc_v3_doc(WITH_USER_CONSTRAINT))
+        .unwrap()
+        .model
+        .fbc
+        .unwrap();
+    let message = fbc.check_for_solver().unwrap_err();
+    assert!(
+        message.contains("listOfUserDefinedConstraints"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_flux_balance_solver_takes_a_model_of_version_2() {
+    let fbc = read(&fbc_doc(STRICT, "")).unwrap().model.fbc.unwrap();
+    assert!(fbc.flux_bounds.is_empty());
+    assert_eq!(fbc.check_for_solver(), Ok(()));
+}
+
+#[test]
+fn a_list_of_flux_bounds_of_version_2_is_refused() {
+    // only version 1 has the element; in a later version it is one the reader does not know
     let body = r#"<fbc:listOfFluxBounds>
       <fbc:fluxBound fbc:reaction="R_PFK" fbc:operation="greaterEqual" fbc:value="0"/>
     </fbc:listOfFluxBounds>"#;
-    let error = read(&doc(FBC_V1, "false", "", body)).unwrap_err();
+    let error = read(&fbc_doc(STRICT, body)).unwrap_err();
     assert!(
-        matches!(&error, ReadError::Xml(m) if m.contains("listOfFluxBounds")),
+        matches!(&error, ReadError::Xml(m) if m.contains("listOfFluxBounds") && m.contains(FBC_V2)),
         "{error:?} does not name the element"
     );
 }

@@ -42,7 +42,8 @@
 //! ignored. The package `fbc`, flux balance constraints, is read into [`Model::fbc`] whatever
 //! `required` says: none of it reaches the mathematics the compiler builds, so a model
 //! simulates the same without it, and it is read for whoever solves the flux balance problem
-//! instead, see [`Fbc`]. A required
+//! instead, see [`Fbc`]; the flux bounds of version 1 land in [`Fbc::flux_bounds`], and a solver
+//! which takes the bounds from the reactions refuses them with [`Fbc::check_for_solver`]. A required
 //! package which annotates and computes nothing is read as well and its elements are ignored,
 //! so far `distrib`: a `<distrib:uncertainty>` of a parameter is the uncertainty of the fit
 //! which gave its value, and the mathematics of the model is the same without it; such a
@@ -125,7 +126,10 @@ mod uncertainty;
 pub mod formula;
 pub mod math;
 
-pub use fbc::{Fbc, FluxObjective, GeneProduct, Gpr, Objective, ObjectiveKind, VariableType};
+pub use fbc::{
+    Fbc, FluxBound, FluxBoundOperation, FluxObjective, GeneProduct, Gpr, Objective, ObjectiveKind,
+    VariableType,
+};
 pub use model::*;
 pub use parameters::with_parameters;
 pub use uncertainty::{

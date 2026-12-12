@@ -1177,16 +1177,16 @@ fn read_model(m: X, lv: Level) -> Result<Model, ReadError> {
 /// for the others, and the drafts of the package as a
 /// `<distrib:drawFromDistribution>` element, refused as an element of the namespace which is no
 /// uncertainty. The `<math>` of an uncertainty is no child of the parameter and is never read.
-const READ_REQUIRED_PACKAGES: [(&str, &[&str]); 4] = [
+const READ_REQUIRED_PACKAGES: [(&str, &[&[&str]]); 4] = [
     (
         "http://www.sbml.org/sbml/level3/version1/distrib/",
-        &[
+        &[&[
             "listOfUncertainties",
             "uncertainty",
             "listOfUncertParameters",
             "uncertParameter",
             "uncertSpan",
-        ],
+        ]],
     ),
     // `fbc` says what a flux balance problem of the model is and changes nothing the compiler
     // computes, so it is read as the data of whoever solves that problem. Each version is named
@@ -1195,24 +1195,19 @@ const READ_REQUIRED_PACKAGES: [(&str, &[&str]); 4] = [
     // looks most like.
     (
         "http://www.sbml.org/sbml/level3/version1/fbc/version1",
-        FBC_ELEMENTS,
+        &[FBC_ELEMENTS, FBC_V1_FLUX_BOUNDS],
     ),
     (
         "http://www.sbml.org/sbml/level3/version1/fbc/version2",
-        FBC_ELEMENTS,
+        &[FBC_ELEMENTS],
     ),
     (
         "http://www.sbml.org/sbml/level3/version1/fbc/version3",
-        FBC_ELEMENTS,
+        &[FBC_ELEMENTS],
     ),
 ];
 
-/// The elements of the package `fbc` which the reader takes.
-///
-/// `fluxBound` and `listOfFluxBounds` of version 1 are deliberately absent: version 1 carried a
-/// bound as an element of the model instead of an attribute of the reaction, so reading such a
-/// document the way a later version is read would leave every reaction without a bound and the
-/// flux balance problem without meaning. Refused, it says so.
+/// The elements of the package `fbc` which the reader takes from version 2 and version 3.
 const FBC_ELEMENTS: &[&str] = &[
     "listOfObjectives",
     "objective",
@@ -1232,12 +1227,18 @@ const FBC_ELEMENTS: &[&str] = &[
     "keyValuePair",
 ];
 
+/// The elements version 1 of the package `fbc` has beyond [`FBC_ELEMENTS`]: the flux bounds,
+/// which version 1 carries as elements of the model and
+/// [`Fbc::flux_bounds`](crate::Fbc::flux_bounds) holds. A `<fbc:listOfFluxBounds>` of a later
+/// version is no element of that version and is refused.
+const FBC_V1_FLUX_BOUNDS: &[&str] = &["listOfFluxBounds", "fluxBound"];
+
 /// The elements of a read package which annotate, or `None` for a namespace of no read package.
 ///
 /// A key which ends in `/` names a package whose versions are all read and matches the start of
 /// the URI; any other key is the URI of one version and must be equal to it, so a version the
 /// reader does not know is no read package.
-fn read_package_elements(ns: &str) -> Option<&'static [&'static str]> {
+fn read_package_elements(ns: &str) -> Option<Vec<&'static str>> {
     READ_REQUIRED_PACKAGES
         .iter()
         .find(|(uri, _)| {
@@ -1247,7 +1248,7 @@ fn read_package_elements(ns: &str) -> Option<&'static [&'static str]> {
                 ns == *uri
             }
         })
-        .map(|(_, elements)| *elements)
+        .map(|(_, elements)| elements.concat())
 }
 
 /// Refuses an element of a read package which is none of the elements of it which annotate.
