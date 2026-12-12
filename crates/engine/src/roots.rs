@@ -44,10 +44,22 @@
 //! of subnormal values, see the patch of `sbmlsim-csolvers`).
 
 use sbmlsim_abi::IntegratorSettings;
-use sbmlsim_csolvers::ffi::CV_TOO_MUCH_WORK;
+use sbmlsim_csolvers::ffi::{CV_ILL_INPUT, CV_TOO_MUCH_WORK};
 
 use crate::EngineError;
 use crate::solver::Integrator;
+
+/// Whether the error of a call of CVODE which goes on from its last return at a zero of a root
+/// function, without a start, is its refusal of a root function which is zero at that zero and
+/// just after it (`CLOSERT` of `cvRcheck2`, "Root found at and very near t", `CV_ILL_INPUT`):
+/// a root function which stays at zero, e.g. of a guard `x <= 0` of a state which underflowed
+/// to zero, at a zero at which the guard of the restarts ([`RootGuard::root`]) started CVODE
+/// not again. Started again there, CVODE sets a root function which is zero at its start and
+/// just after it inactive until it leaves zero (`cvRcheck1`) and goes on, as it does at a
+/// restart at a discontinuity: the caller starts CVODE again at the zero, once per return.
+pub(crate) fn stays_at_zero(error: &EngineError) -> bool {
+    matches!(error, EngineError::Integration { flag, .. } if *flag == CV_ILL_INPUT)
+}
 
 /// libroadrunner's count of roots close to the last applied one in one interval: the third
 /// such root is ignored.

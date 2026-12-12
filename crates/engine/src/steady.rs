@@ -30,7 +30,7 @@ use sbmlsim_abi::{IntegratorSettings, SteadyState, SteadyStateAfter};
 use sbmlsim_csolvers::ffi::{CV_NORMAL, CV_ROOT_RETURN, CV_TSTOP_RETURN};
 
 use crate::events::{Events, Probe};
-use crate::roots::RootGuard;
+use crate::roots::{RootGuard, stays_at_zero};
 use crate::segments::{Jump, Sensitivities, carried, start_sensitivities, too_close};
 use crate::solver::{Integrator, Problem};
 use crate::{EngineError, STEADY_STATE_FLAG};
@@ -339,6 +339,8 @@ fn with_events<const DAE: bool, H: crate::delay::Mode>(
 ) -> Result<bool, EngineError> {
     let m = problem.n_model;
     let mut started = false;
+    // whether the last call of CVODE returned at a zero of a root function
+    let mut at_root = false;
     let mut interpolates = false;
     let mut current = stop;
     // a horizon is an interval of libroadrunner's count of roots and of the budget of steps
@@ -352,6 +354,9 @@ fn with_events<const DAE: bool, H: crate::delay::Mode>(
         if too_close(t, tstop) {
             t = tstop;
         } else {
+            // CVODE goes on from its last return at a zero of a root function, which the guard
+            // did not start it again at
+            let goes_on_at_root = started && at_root;
             if !started {
                 cvode.start(t, y, tstop, settings, problem.n_roots)?;
                 start_sensitivities(cvode, problem, sensitivities.as_deref())?;
@@ -367,7 +372,16 @@ fn with_events<const DAE: bool, H: crate::delay::Mode>(
                 current = tstop;
             }
             guard.limit(cvode, t)?;
-            let (tret, flag) = cvode.integrate(problem, tstop, CV_NORMAL)?;
+            let (tret, flag) = match cvode.integrate(problem, tstop, CV_NORMAL) {
+                // a root function which stays at that zero: CVODE starts again there
+                Err(error) if goes_on_at_root && stays_at_zero(&error) => {
+                    started = false;
+                    at_root = false;
+                    continue;
+                }
+                called => called?,
+            };
+            at_root = flag == CV_ROOT_RETURN;
             t = if flag == CV_TSTOP_RETURN || (flag != CV_ROOT_RETURN && tret >= tstop) {
                 tstop
             } else {
