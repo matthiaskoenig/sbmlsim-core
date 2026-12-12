@@ -1,7 +1,8 @@
 <script setup>
-// The footer of the dashboard, as on every web app and tool of the lab: what the page is and
-// which release of sbmlsim-core it runs, where its code and documentation are, and whose lab
-// develops it, with a link to the website of the lab.
+// The footer of the dashboard, as on every web app and tool of the lab: what the page is, the
+// library it is built with (sbmlsim-core, linked to its documentation, and the release, linked
+// to its notes), where its code is, and whose lab develops it, with a link to the website of
+// the lab.
 
 const REPOSITORY_URL = "https://github.com/matthiaskoenig/sbmlsim-core";
 const DOCS_URL = "https://matthiaskoenig.github.io/sbmlsim-core/";
@@ -15,9 +16,9 @@ const releaseUrl = `${REPOSITORY_URL}/releases/tag/v${version}`;
 <template>
   <footer class="footer" data-testid="app-footer">
     <span class="footer-part">
-      PEtab dashboard of sbmlsim-core
+      PEtab dashboard · built with
+      <a :href="DOCS_URL" target="_blank" rel="noopener">sbmlsim-core</a>
       <a :href="releaseUrl" target="_blank" rel="noopener">{{ version }}</a>
-      · <a :href="DOCS_URL" target="_blank" rel="noopener">Documentation</a>
       · <span class="nowrap"><a :href="REPOSITORY_URL" target="_blank" rel="noopener">GitHub</a> (MIT)</span>
     </span>
     <span class="footer-part">
