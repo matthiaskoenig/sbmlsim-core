@@ -194,22 +194,36 @@ const ROOTFIND_PATCH: (&str, &str) = (
 
 /// The error weights of the forward sensitivities of CVODES (`cvSensEwtSetEE` of SUNDIALS
 /// 7.9.0, the tolerances of the states for the sensitivities, `CVodeSensEEtolerances`) and
-/// their replacement, which takes the absolute tolerance of a component of a sensitivity at
-/// least as a thousand roundings of its largest component.
+/// their replacement, which raises the absolute tolerance of every component of a sensitivity
+/// to what its rounding allows.
 ///
-/// The error control of a step leaves the sensitivities out (`CVodeSetSensErrCon(0)`), but
-/// their corrector converges in these weights all the same. A component the absolute tolerance
-/// of the states holds near 0, `1e-12`, in a sensitivity whose largest component is `1e6`
-/// takes the rounding of the largest one through the jacobian, `1e-10`: the corrections of its
-/// Newton iteration stall there, far above its tolerance, the iteration never converges, and
-/// the step size collapses until the run stops at its maximum number of steps, where the
-/// simulation without sensitivities succeeds (one of 40 points of `Fujita_SciSignal2010` in
-/// the bounds of its parameters, seven of ten at the tolerances `1e-12` and `1e-20`; none and
-/// one with the floor). A thousand roundings are `2.2e-13` of the largest component, below the
-/// relative tolerance of any run, so the components which matter keep their tolerance: the
-/// gradients of the points which integrated without the floor are the same to `1e-9` of
-/// themselves (the median), and the sensitivities take half the time or less, as the steps
-/// the stalled corrections rejected are gone.
+/// The sensitivities take part in the error test of a step (`CVodeSetSensErrCon(1)` where the
+/// model carries the analytic `df/dp`), and their corrector converges in these weights. Both
+/// see the rounding of a component, which does not shrink with the tolerance: below it the
+/// corrections of the Newton iteration of a component stall, or its error estimate stays above
+/// its tolerance, and the step size collapses until the run stops at its maximum number of
+/// steps where the simulation without sensitivities succeeds. The replacement adds three
+/// floors to the absolute tolerance of the component `i` of a sensitivity `s`, each of them
+/// the rounding of one source:
+///
+/// - a thousand roundings of the largest component of `s`, `1000 u max|s|`: the rounding of
+///   the linear solve, which spreads over every component (a component near 0 of a sensitivity
+///   whose largest component is `1e6`);
+/// - ten roundings of the residual of the corrector in that component,
+///   `10 u |h| sum_j |J_ij s_j|` with the jacobian of the last setup of the linear solver: a
+///   fast reaction (a rate constant of `1e8`) puts terms into the residual which are far larger
+///   than the component itself and cancel, and their rounding grows with the step;
+/// - a hundredth of the tolerance of the state, `0.01 (rtol |y_i| + atol_i)`: the rounding of
+///   `df/dp` and of the right hand side, whose terms scale with the states (`turnover * (68190
+///   - EGFR)` of `Fujita_SciSignal2010`, whose two terms cancel at the steady state of `EGFR`
+///   and leave its sensitivity `2e-5` beside a rounding of `1e-11`).
+///
+/// Each floor is far below the tolerance of a component which matters for an objective: the
+/// gradient of `Fujita_SciSignal2010` is the one of AMICI to `2e-4` of itself at the tolerances
+/// `1e-8`, `1e-10` and `1e-12` where the error test without them stalls from `1e-10` on, and at
+/// 20 points drawn in the bounds every sensitivity integrates at those tolerances (see
+/// `tests/sensitivities.rs` of `sbmlsim-petab`). The jacobian is read where the linear solver
+/// holds one (a dense or sparse matrix); the vectors are serial, the ones of the engine.
 const SENSITIVITY_WEIGHTS_PATCH: (&str, &str) = (
     "static int cvSensEwtSetEE(CVodeMem cv_mem, N_Vector* yScur, N_Vector* weightS)
 {
@@ -230,15 +244,42 @@ const SENSITIVITY_WEIGHTS_PATCH: (&str, &str) = (
   return (0);
 }
 ",
-    "static int cvSensEwtSetEE(CVodeMem cv_mem, N_Vector* yScur, N_Vector* weightS)
+    "#include \"cvodes_ls_impl.h\"
+#include <sunmatrix/sunmatrix_dense.h>
+#include <sunmatrix/sunmatrix_sparse.h>
+
+/* sbmlsim-core: the floors of the absolute tolerance of a component of a sensitivity, in
+   roundings of its largest component, in roundings of the residual of its corrector and as a
+   share of the tolerance of its state */
+#define SBMLSIM_SENS_LARGEST SUN_RCONST(1000.0)
+#define SBMLSIM_SENS_RESIDUAL SUN_RCONST(10.0)
+#define SBMLSIM_SENS_STATE SUN_RCONST(0.01)
+
+static int cvSensEwtSetEE(CVodeMem cv_mem, N_Vector* yScur, N_Vector* weightS)
 {
   int is;
   N_Vector pyS;
   int flag;
-  sunrealtype largest;
+  CVLsMem ls;
+  SUNMatrix jac;
+  sunindextype n, i, k, col;
+  sunindextype *pointers, *rows;
+  sunrealtype largest, residual, *s, *w, *r, *ewt, *data;
 
   /* Use tempvS[0] as temporary storage for the scaled sensitivity */
   pyS = cv_mem->cv_tempvS[0];
+
+  /* sbmlsim-core: the jacobian of the last setup of the linear solver, if it holds one */
+  ls  = (CVLsMem)cv_mem->cv_lmem;
+  jac = (ls != NULL && ls->savedJ != NULL && ls->nje > 0) ? ls->savedJ : NULL;
+  if (jac != NULL && SUNMatGetID(jac) != SUNMATRIX_DENSE &&
+      SUNMatGetID(jac) != SUNMATRIX_SPARSE)
+  {
+    jac = NULL;
+  }
+  residual = SBMLSIM_SENS_RESIDUAL * cv_mem->cv_uround * SUNRabs(cv_mem->cv_h);
+  ewt      = N_VGetArrayPointer(cv_mem->cv_ewt);
+  n        = N_VGetLength(cv_mem->cv_ewt);
 
   for (is = 0; is < cv_mem->cv_Ns; is++)
   {
@@ -246,15 +287,36 @@ const SENSITIVITY_WEIGHTS_PATCH: (&str, &str) = (
     flag = cv_mem->cv_efun(pyS, weightS[is], cv_mem->cv_e_data);
     if (flag != 0) { return (-1); }
     N_VScale(cv_mem->cv_pbar[is], weightS[is], weightS[is]);
-    /* sbmlsim-core: the absolute tolerance of every component at least a thousand roundings
-       of the largest component of the sensitivity */
-    largest = N_VMaxNorm(yScur[is]);
-    if (largest > ZERO)
+    /* sbmlsim-core: the floors of the absolute tolerance of every component */
+    s       = N_VGetArrayPointer(yScur[is]);
+    w       = N_VGetArrayPointer(weightS[is]);
+    r       = N_VGetArrayPointer(pyS);
+    largest = SBMLSIM_SENS_LARGEST * cv_mem->cv_uround * N_VMaxNorm(yScur[is]);
+    for (i = 0; i < n; i++) { r[i] = ZERO; }
+    if (jac != NULL && SUNMatGetID(jac) == SUNMATRIX_SPARSE)
     {
-      N_VInv(weightS[is], weightS[is]);
-      N_VAddConst(weightS[is], SUN_RCONST(1000.0) * cv_mem->cv_uround * largest,
-                  weightS[is]);
-      N_VInv(weightS[is], weightS[is]);
+      pointers = SUNSparseMatrix_IndexPointers(jac);
+      rows     = SUNSparseMatrix_IndexValues(jac);
+      data     = SUNSparseMatrix_Data(jac);
+      for (col = 0; col < n; col++)
+      {
+        for (k = pointers[col]; k < pointers[col + 1]; k++)
+        {
+          r[rows[k]] += SUNRabs(data[k] * s[col]);
+        }
+      }
+    }
+    else if (jac != NULL)
+    {
+      data = SUNDenseMatrix_Data(jac);
+      for (col = 0; col < n; col++)
+      {
+        for (i = 0; i < n; i++) { r[i] += SUNRabs(data[col * n + i] * s[col]); }
+      }
+    }
+    for (i = 0; i < n; i++)
+    {
+      w[i] = ONE / (ONE / w[i] + largest + residual * r[i] + SBMLSIM_SENS_STATE / ewt[i]);
     }
   }
   return (0);
