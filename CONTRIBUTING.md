@@ -62,8 +62,9 @@ gh workflow run publish.yml --ref develop -f sha=<commit of develop>
 | --- | --- |
 | `lint` | `cargo fmt`, `cargo check` and `cargo clippy` of every target and feature, and that the python extension has no WebAssembly engine among its dependencies |
 | `wasm32-wasip1` | clippy and the tests of every crate built for `wasm32-wasip1` (the engine, its solvers, sensitivity analysis, statistics, sampling, the chaos fit, the samplers of the posterior and the requests of a fit), which give the bits of their native tests |
-| `test` | the tests of the workspace with every feature (`cargo nextest run`, and `cargo test --doc`) except `sbmlsim-host` |
-| `test-host` | `cargo test --all-features -p sbmlsim-host`, next to `test` |
+| `test` | the tests of the workspace with every feature (`cargo nextest run`, and `cargo test --doc`) but those of the two jobs below |
+| `test-fit` | the tests of the fit, PEtab, the fit problems, the scans and the crates on top of them (the compiler of a page, the python extension, the command line) |
+| `test-host` | `cargo test --all-features -p sbmlsim-host` |
 | `compiler_builds_for_wasm32_unknown_unknown`, `plot_wasm_same_bytes` | the compiler and the figure renderer in wasm, as a page runs them |
 | `same_bits_as_wasmtime` | the JavaScript host in Node against the wasmtime host, byte for byte, over every passing case of the SBML Test Suite |
 | `testsuite-parity` | the SBML Test Suite against its baselines on the native engine with the model code of the C target: the analytic and the difference Jacobian, without the optimizer, and the composed models of comp |
@@ -71,7 +72,7 @@ gh workflow run publish.yml --ref develop -f sha=<commit of develop>
 | `wheels` | `wheels.yml`: on `develop` the runtime once (`runtime`), then one abi3 wheel per platform (the linux wheels linked with zig against glibc 2.28, `SBMLSIM_CORE_WASM_DIR` pointing at the runtime), each installed in a fresh environment and tested: every python from 3.12 to 3.15 on linux x86_64, python 3.12 and 3.15 on linux aarch64 and macOS, python 3.12 on windows. The job of linux x86_64 also runs ruff, the oracles of the exports and of the sensitivity analysis, and the type check of the stub and the tests |
 | `prune-caches` | push to `develop` only, after every other job: deletes the cache entries no run restores again (`scripts/prune_caches.py`) |
 
-Every job of a pull request takes a few minutes, and no test runs longer than about a minute and a half:
+Every job of a pull request takes a few minutes, and no test runs longer than about a minute and a half. The tests of the workspace are split over `test`, `test-fit` and `test-host`, which run side by side and together run every test once: building them all in one job took longer than the tests.
 
 - **The tests are built optimized.** `ci.yml` builds the crates of the workspace at `opt-level` 1 with line tables only (`CARGO_PROFILE_DEV_OPT_LEVEL`, `CARGO_PROFILE_DEV_DEBUG`), and `Cargo.toml` the dependencies of every debug build at `opt-level` 2 (`[profile.dev.package."*"]`): the tests keep their debug assertions and run five to twenty times faster, wasmtime and cranelift above all, which compile every model a test of the hosts runs.
 - **The long tests run every night.** A test too long for a pull request is ignored with its reason (`#[ignore = "slow, ..."]`, or `"a measurement, ..."` for one which measures), and a pull request runs a shorter test of the same property where there is one. `slow.yml` runs every ignored test in a release build every night and on demand (`gh-axi workflow run slow.yml --ref develop`), but those which need a GPU (see [Rust](docs/rust.md)).
