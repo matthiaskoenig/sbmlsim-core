@@ -204,6 +204,13 @@ impl El {
             .map(|a| a.value.as_str())
     }
 
+    /// The id of an element of the package: `comp:id` of SBML Level 3 Version 1, or `id` of
+    /// `SBase` of core, which libSBML writes without the prefix in a document of Level 3
+    /// Version 2 (`<comp:submodel id="A" comp:modelRef="m"/>`).
+    fn comp_id(&self) -> Option<&str> {
+        self.comp_attr("id").or_else(|| self.attr("id"))
+    }
+
     fn elements(&self) -> impl Iterator<Item = &El> {
         self.children.iter().filter_map(|c| match c {
             Item::El(e) => Some(e),
@@ -471,13 +478,13 @@ impl Scope {
         if is_comp(e.ns.as_deref()) {
             match e.name.as_str() {
                 "submodel" => {
-                    if let (Some(id), Some(metaid)) = (e.comp_attr("id"), e.attr("metaid")) {
+                    if let (Some(id), Some(metaid)) = (e.comp_id(), e.attr("metaid")) {
                         self.submodel_metaids
                             .insert(metaid.to_string(), id.to_string());
                     }
                 }
                 "port" => {
-                    if let (Some(id), Ok(reference)) = (e.comp_attr("id"), Ref::of(e)) {
+                    if let (Some(id), Ok(reference)) = (e.comp_id(), Ref::of(e)) {
                         self.ports.insert(id.to_string(), reference);
                     }
                 }
@@ -872,7 +879,7 @@ impl Flattener<'_> {
         }
         let Some(external) = self.docs[doc]
             .definitions("listOfExternalModelDefinitions")
-            .find(|e| e.comp_attr("id") == Some(id))
+            .find(|e| e.comp_id() == Some(id))
         else {
             return Err(err(format!(
                 "the model '{id}' of a submodel is no model definition of the document"
@@ -1067,8 +1074,8 @@ impl Flattener<'_> {
         let mut conversions: Vec<(Vec<usize>, Option<String>, Option<String>)> = Vec::new();
         for submodel in &submodels {
             let sid = submodel
-                .comp_attr("id")
-                .ok_or_else(|| err("a submodel has no comp:id"))?
+                .comp_id()
+                .ok_or_else(|| err("a submodel has no id"))?
                 .to_string();
             let model_ref = submodel
                 .comp_attr("modelRef")
@@ -1104,7 +1111,7 @@ impl Flattener<'_> {
                         }
                     });
                     instance.remove(handle);
-                    if let Some(deletion_id) = deletion.comp_attr("id") {
+                    if let Some(deletion_id) = deletion.comp_id() {
                         scope
                             .deleted
                             .insert((sid.clone(), deletion_id.to_string()), deleted);

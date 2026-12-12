@@ -347,3 +347,43 @@ fn a_model_which_contains_itself_is_refused() {
     };
     assert!(message.contains("contains itself"), "{message}");
 }
+
+#[test]
+fn the_ids_of_submodels_and_ports_of_level_3_version_2_are_the_ones_of_core() {
+    // in a document of SBML Level 3 Version 2 the `id` of every element is an attribute of
+    // `SBase` of core, which libSBML writes without the prefix of `comp`
+    // (`<comp:submodel id="A" comp:modelRef="m"/>`); the composed models of pkdb_models are
+    // written so, e.g. the machine perfusion model with its 20 zones
+    let xml = composed(
+        r#"<model id="main">
+  <listOfParameters>
+    <parameter id="k" value="5" constant="true">
+      <comp:listOfReplacedElements>
+        <comp:replacedElement comp:portRef="k_port" comp:submodelRef="A"/>
+      </comp:listOfReplacedElements>
+    </parameter>
+  </listOfParameters>
+  <comp:listOfSubmodels>
+    <comp:submodel id="A" comp:modelRef="decay"/>
+    <comp:submodel id="B" comp:modelRef="decay"/>
+  </comp:listOfSubmodels>
+</model>"#,
+        &DECAY.replace(
+            "</comp:modelDefinition>",
+            r#"<comp:listOfPorts><comp:port id="k_port" comp:idRef="k"/></comp:listOfPorts>
+</comp:modelDefinition>"#,
+        ),
+    );
+    let doc = read(&xml).unwrap();
+    let ids: Vec<&str> = parameters(&doc).iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, ["k", "A__x", "A__y", "B__k", "B__x", "B__y"]);
+    // the replaced `k` of `A` is the `k` of the model
+    assert_eq!(
+        doc.model.rules[0],
+        Rule::Rate {
+            id: None,
+            variable: "A__x".into(),
+            math: Some(apply(Op::Times, vec![symbol("k"), symbol("A__x")])),
+        }
+    );
+}
