@@ -177,6 +177,9 @@ sbmlsim-core petab problem.yaml --fit --hierarchical
 answer = problem.fit(hierarchical=True)
 print(dict(zip(problem.parameters, answer["x"])), answer["inner_parameters"])
 fit_problem = problem.fit_problem(jacobian="sensitivities", hierarchical=True)
+x = fit_problem.start
+out = fit_problem.evaluate(x, jacobian=True)
+inner = dict(zip(fit_problem.inner_parameters, fit_problem.inner_values(x)))
 ```
 
 ```rust
@@ -185,6 +188,8 @@ let problem = executor.hierarchical_problem(&start, JacobianChoice::Sensitivitie
 ```
 
 In a page it is `problem.fit({ hierarchical: true })`, see [JavaScript](javascript.md#petab-problems). The answer is the answer of a fit of every parameter: `x` holds every estimated parameter, the inner ones at their optimum for the outer optimum, so `evaluate`, `profile`, `fisher`, `predict` and the plots take it as it is. `inner_parameters` (`innerParameters` in JavaScript) names the inner parameters, and is empty for a fit which is not hierarchical. A start of a hierarchical fit is a point of every estimated parameter, whose inner values are ignored. `objective` is PEtab's objective at `x`, the same as for a fit of every parameter: the inner values of `x` are the ones of the evaluation the fit ended at, the one its objective is of. A fit which ends where a condition of an inner measurement fails to integrate has no inner values there and is refused with that error (in a page: a failed run of it).
+
+The problem of a hierarchical fit (`fit_problem(hierarchical=True)`) is the one an optimizer of python searches the outer parameters with, e.g. pyPESTO. Its `inner_parameters` (since 0.83.0) names the inner parameters, and `inner_values(x)` gives them at their optimum at a point of the outer parameters, on the linear scale: the optimum the residuals of the point are profiled over. The problem remembers the optimum of its best and its latest evaluations, so `inner_values` after `evaluate` of the same point runs no simulation, and at a point it does not remember one batch of the engine. It raises for a point where a condition of an inner measurement fails to integrate, and for the problem of a fit of every parameter, whose `inner_parameters` is empty.
 
 **Marking the inner parameters.** The column `parameterType` of the parameter table marks an estimated parameter as `offset`, `scaling` or `sigma`, the convention of pyPESTO. The extension `sbmlsim` may mark it too (`parameters.<id>.parameter_type`). A mark of a parameter which is not estimated is ignored; any other value, or two marks which disagree, refuse a hierarchical fit. A problem whose marks break a rule below is still planned and fitted normally. Only a hierarchical fit is refused, and its message names the parameter and the rule.
 

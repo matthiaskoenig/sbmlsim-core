@@ -659,8 +659,25 @@ class FitProblem:
         (since 0.81.0).
         """
 
+    @property
+    def inner_parameters(self) -> list[str]:
+        """The ids of the inner parameters of a hierarchical fit, in the order of `inner_values`.
+
+        Empty for the problem of a fit of every parameter (since 0.83.0).
+        """
+
     def values(self, x: Sequence[float]) -> list[float]:
         """The values of the parameters at a point, on the linear scale."""
+
+    def inner_values(self, x: Sequence[float]) -> list[float]:
+        """The inner parameters of a hierarchical fit at their optimum at a point (since 0.83.0).
+
+        On the linear scale, in the order of `inner_parameters`: the optimum the residuals of
+        the point are profiled over. The ones of an evaluation of the point, which the problem
+        remembers, else out of one more batch of the engine. Raises `ValueError` for the
+        problem of a fit of every parameter and at a point where a condition of an inner
+        measurement fails to integrate.
+        """
 
     def step(self, at: int, x: Sequence[float]) -> float:
         """The relative step the jacobian of that parameter takes at a point."""

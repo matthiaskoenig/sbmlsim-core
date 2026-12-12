@@ -578,6 +578,43 @@ def test_a_hierarchical_fit_reaches_the_optimum_of_the_full_fit() -> None:
     assert fit_problem.parameters == ["k1", "k2", "sd_c"]
 
 
+def test_the_problem_of_a_hierarchical_fit_gives_its_inner_parameters() -> None:
+    problem = petab.Problem.from_yaml(HIERARCHICAL / "problem.yaml")
+    answer = problem.fit({"max_iterations": 500}, threads=2, hierarchical=True)
+    fit_problem = problem.fit_problem(
+        threads=2, jacobian="sensitivities", hierarchical=True
+    )
+    assert fit_problem.inner_parameters == answer["inner_parameters"]
+    full = dict(zip(problem.parameters, answer["x"], strict=True))
+    outer = [full[parameter] for parameter in fit_problem.parameters]
+    # the point of the search space of the outer optimum, on the scales of the fit
+    x = [
+        math.log10(value) if scale == "log10" else value
+        for value, scale in zip(outer, fit_problem.scales, strict=True)
+    ]
+    out = fit_problem.evaluate(x, jacobian=True)
+    simulations = fit_problem.simulations
+    inner = fit_problem.inner_values(x)
+    # remembered from the evaluation of the point, without another simulation
+    assert fit_problem.simulations == simulations
+    assert inner == pytest.approx(
+        [full[parameter] for parameter in answer["inner_parameters"]], rel=1e-6
+    )
+    # the profiled residuals are the ones of every parameter with the inner optimum
+    assert 0.5 * float(out["residuals"] @ out["residuals"]) - problem.cost_offset == (
+        pytest.approx(-problem.llh(answer["x"]), rel=1e-9)
+    )
+    # a point the problem does not remember runs one batch
+    moved = [value * 1.01 for value in x]
+    assert len(fit_problem.inner_values(moved)) == len(inner)
+    assert fit_problem.simulations > simulations
+    # the problem of a fit of every parameter has none
+    every = problem.fit_problem(threads=2, jacobian="sensitivities")
+    assert every.inner_parameters == []
+    with pytest.raises(ValueError, match="no inner problem"):
+        every.inner_values(every.start)
+
+
 def test_a_hierarchical_fit_takes_either_model_of_its_trust_region() -> None:
     problem = petab.Problem.from_yaml(HIERARCHICAL / "problem.yaml")
     # a BFGS model by default, the Gauss-Newton one of a fit of every parameter on request

@@ -490,9 +490,12 @@ def petab_problem(directory: Path, files: Mapping[str, bytes]) -> None:
     objective: FitProblem = problem.fit_problem(threads=2)
     problem = petab.Problem.from_files(files, "problem.yaml", parameter_jacobian=True)
     objective = problem.fit_problem(jacobian="sensitivities")
+    objective = problem.fit_problem(hierarchical=True)
+    inner: list[str] = objective.inner_parameters
+    optimum: list[float] = objective.inner_values(objective.start)
     answer: dict[str, Any] = problem.fit({"max_iterations": 50}, threads=2)
     problem.evaluate(1.0)  # ty: ignore[invalid-argument-type]
-    del names, evaluation, llh, objective, answer
+    del names, evaluation, llh, objective, inner, optimum, answer
 
 
 def the_sampling(sbml: str, path: Path) -> None:

@@ -136,9 +136,29 @@ impl FitProblem {
         self.problem.sensitivity_fallbacks()
     }
 
+    /// The ids of the inner parameters of the problem of a hierarchical fit, which its
+    /// residuals are profiled over, in the order of `inner_values`; empty for the problem of
+    /// a fit of every parameter.
+    #[getter]
+    fn inner_parameters(&self) -> Vec<String> {
+        self.problem.inner_ids()
+    }
+
     /// The values of the parameters at a point of the search space, on the linear scale.
     fn values(&self, x: Vec<f64>) -> PyResult<Vec<f64>> {
         Ok(self.problem.parameter_values(&self.point(x)?))
+    }
+
+    /// The inner parameters of the problem of a hierarchical fit at their optimum at a point
+    /// of the search space, on the linear scale and in the order of `inner_parameters`: the
+    /// optimum the residuals of the point are profiled over. The ones of an evaluation of the
+    /// point (`residuals`, `evaluate`, the runs of `optimize`), which the problem remembers,
+    /// else out of one more batch of the engine. Raises for the problem of a fit of every
+    /// parameter and at a point where a condition of an inner measurement fails to integrate.
+    fn inner_values(&self, py: Python<'_>, x: Vec<f64>) -> PyResult<Vec<f64>> {
+        let x = self.point(x)?;
+        py.detach(|| self.problem.inner_optimum(&x))
+            .map_err(fit_error)
     }
 
     /// The relative step the jacobian of the parameter `at` takes at a point.
