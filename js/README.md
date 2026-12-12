@@ -1,3 +1,5 @@
+<img src="https://github.com/matthiaskoenig/sbmlsim-core/raw/develop/docs/images/brand/icon-192.png" width="96" alt="sbmlsim logo">
+
 # sbmlsim-core
 
 Simulate SBML models in browsers and in Node. [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/) compiles an SBML model into a WebAssembly module (`model.wasm` with its description `model.json`) and simulates it with its engine (`engine.wasm`: CVODE and IDA of SUNDIALS with the sparse solver KLU), with the semantics of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/) and bitwise the same results on every host. This package is its JavaScript host: plain ES modules without dependencies, the engine and its math library included.

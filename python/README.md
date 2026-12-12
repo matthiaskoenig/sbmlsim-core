@@ -1,3 +1,5 @@
+<img src="https://github.com/matthiaskoenig/sbmlsim-core/raw/develop/docs/images/brand/icon-192.png" width="96" alt="sbmlsim logo">
+
 # sbmlsim-core
 
 [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/) compiles SBML model functions into native C libraries. Its PyO3 bindings run the Rust engine and native SUNDIALS integrator directly. Explicit WebAssembly exports run in the [JavaScript host](https://www.npmjs.com/package/sbmlsim-core).

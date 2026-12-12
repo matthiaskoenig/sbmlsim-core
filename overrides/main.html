@@ -1,0 +1,10 @@
+{#- The icons of sbmlsim (docs/brand.md) beside the ICO, which the theme links as the
+    favicon: the mark as SVG for the browsers which draw one, the touch icon of iOS and the
+    manifest of Android. -#}
+{% extends "base.html" %}
+{% block extrahead %}
+  <link rel="icon" href="{{ 'images/brand/sbmlsim-small.svg' | url }}" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="{{ 'images/brand/apple-touch-icon.png' | url }}">
+  <link rel="manifest" href="{{ 'images/brand/site.webmanifest' | url }}">
+  <meta name="theme-color" content="#12263A">
+{% endblock %}

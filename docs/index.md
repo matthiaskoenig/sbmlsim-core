@@ -1,3 +1,5 @@
+![sbmlsim logo](images/brand/sbmlsim.svg){ width="96" }
+
 # sbmlsim-core
 
 [![ci](https://github.com/matthiaskoenig/sbmlsim-core/actions/workflows/ci.yml/badge.svg)](https://github.com/matthiaskoenig/sbmlsim-core/actions/workflows/ci.yml)
