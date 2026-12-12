@@ -118,8 +118,8 @@ The CSV has the column names in its first line, then one line per row. Numbers a
 | `output` | `{"times": [t, ...]}`, `{"uniform": {"steps": n}}` (`n + 1` rows from start to end) or `"integrator_steps"` |
 | `preinit` | `[id, value]` pairs set before [initialization](#initialization): `S` the amount of a species, `[S]` its concentration, any other id its entity's value |
 | `changes` | [changes](#changes) at times in `[start, end]`, non-decreasing: `{"time": t, "values": [[id, value], ...], "increments": [[id, increment], ...]}` (`increments` optional) |
-| `steady_state` | `null`, or a [steady state](#steady-state) before the start: `{"preinit", "absolute_tolerance", "relative_tolerance", "max_time"}` (defaults `[]`, `1e-8`, `1e-6`, `1e8`) |
-| `steady_state_after` | `null`, or a [steady state after the end](#steady-state-after-the-end), its row last at time `inf`: `{"from", "absolute_tolerance", "relative_tolerance", "max_time"}` (defaults `0.0`, `1e-8`, `1e-6`, `1e8`) |
+| `steady_state` | `null`, or a [steady state](#steady-state) before the start: `{"preinit", "absolute_tolerance", "relative_tolerance", "max_time"}` (defaults `[]`, `1e-8`, `1e-6`, `1e8`), and optionally `"sensitivity_relative_tolerance"` (default `relative_tolerance`) |
+| `steady_state_after` | `null`, or a [steady state after the end](#steady-state-after-the-end), its row last at time `inf`: `{"from", "absolute_tolerance", "relative_tolerance", "max_time"}` (defaults `0.0`, `1e-8`, `1e-6`, `1e8`), and optionally `"sensitivity_relative_tolerance"` (default `relative_tolerance`) |
 | `before_events` | `true` outputs the end state [before the events of the end](#the-state-before-the-events-of-the-end); default `false` |
 | `sensitivities` | ids for [forward sensitivities](#forward-sensitivities) (native engine only); empty for none |
 | `linear_sensitivities` | the ids among `sensitivities` that vary on their linear scale, whose [step](#the-step-of-the-differences) is not relative to their value; default `[]` |
@@ -179,7 +179,7 @@ All values of one change are set at once. A compartment keeps the concentrations
 
 ### Steady state
 
-The model is initialized with the `preinit` of the request and the steady state together (an id in both is refused) and integrated from time 0, events active, until every state has `|dx/dt| <= absolute_tolerance + relative_tolerance * |x|` at the end of a horizon (1, 10, 100, ...), up to `max_time`. The simulation starts from that state. A steady state not reached is an integration error.
+The model is initialized with the `preinit` of the request and the steady state together (an id in both is refused) and integrated from time 0, events active, until every state has `|dx/dt| <= absolute_tolerance + relative_tolerance * |x|` at the end of a horizon (1, 10, 100, ...), up to `max_time`. With forward sensitivities, every sensitivity `s` must also have `|ds/dt| <= absolute_tolerance + sensitivity_relative_tolerance * |s|`, both sides weighed by what a change of its target by its own value moves a state by. The simulation starts from that state. A steady state not reached is an integration error.
 
 ### Steady state after the end
 

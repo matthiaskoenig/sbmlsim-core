@@ -284,6 +284,12 @@ pub struct SteadyStateAfter {
     pub absolute_tolerance: f64,
     /// The relative tolerance of the steady state criterion.
     pub relative_tolerance: f64,
+    /// The relative tolerance of the criterion of the forward sensitivities of a run with them,
+    /// `relative_tolerance` when absent: their rates are steady where
+    /// `|ds/dt| <= absolute_tolerance + sensitivity_relative_tolerance * |s|`, both sides
+    /// weighed by what a change of the target by its own value moves a state by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity_relative_tolerance: Option<f64>,
     /// The longest time integrated to reach it.
     pub max_time: f64,
 }
@@ -294,6 +300,7 @@ impl Default for SteadyStateAfter {
             from: 0.0,
             absolute_tolerance: 1e-8,
             relative_tolerance: 1e-6,
+            sensitivity_relative_tolerance: None,
             max_time: 1e8,
         }
     }
@@ -317,6 +324,12 @@ pub struct SteadyState {
     pub absolute_tolerance: f64,
     /// The relative tolerance of the steady state criterion.
     pub relative_tolerance: f64,
+    /// The relative tolerance of the criterion of the forward sensitivities of a run with them,
+    /// `relative_tolerance` when absent: their rates are steady where
+    /// `|ds/dt| <= absolute_tolerance + sensitivity_relative_tolerance * |s|`, both sides
+    /// weighed by what a change of the target by its own value moves a state by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity_relative_tolerance: Option<f64>,
     /// The longest time integrated to reach it.
     pub max_time: f64,
 }
@@ -327,6 +340,7 @@ impl Default for SteadyState {
             preinit: Vec::new(),
             absolute_tolerance: 1e-8,
             relative_tolerance: 1e-6,
+            sensitivity_relative_tolerance: None,
             max_time: 1e8,
         }
     }

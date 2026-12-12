@@ -118,6 +118,7 @@ pub fn base_request(
             preinit: preinit_values(&steady.preinit, &plain, model)?,
             absolute_tolerance: steady.absolute_tolerance,
             relative_tolerance: steady.relative_tolerance,
+            sensitivity_relative_tolerance: None,
             max_time: steady.max_time,
         }),
     };
@@ -132,6 +133,7 @@ pub fn base_request(
             },
             absolute_tolerance: steady.absolute_tolerance,
             relative_tolerance: steady.relative_tolerance,
+            sensitivity_relative_tolerance: None,
             max_time: steady.max_time,
         });
     Ok(SimulationRequest {

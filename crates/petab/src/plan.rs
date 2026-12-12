@@ -79,13 +79,43 @@ pub enum ExtensionPolicy {
     Ignore,
 }
 
+/// The criterion of a steady state of a problem whose options give none: the one of the engine
+/// (`|dx/dt| <= 1e-8 + 1e-6 |x|`) with the relative tolerance of `integrator` for the states
+/// where it is smaller, and the one of the engine for the forward sensitivities.
+///
+/// The rate of a state bounds its distance from the steady state only together with its time
+/// constant: a state which approaches the steady state with the time constant `tau` stops
+/// `tau |dx/dt|` away from it. The relative tolerance `1e-6` of the engine (sbmlsim's) left
+/// the states of slow modes far above the accuracy of the integration, and since the criterion
+/// is checked at the end of horizons which grow tenfold, the objective jumped where a
+/// neighbouring point stopped one horizon later. The relative tolerance of the integrator ties
+/// the steady state to the accuracy of the simulation which follows it.
+///
+/// The criterion of the sensitivities keeps the tolerances of the engine: their rates settle
+/// less far than the states (at the tolerances `1e-12` and `1e-14` of the integrator, the
+/// sensitivities of `Isensee_JCB2018` out of a difference quotient of `df/dp` never meet a
+/// relative tolerance of `1e-8`), and a run whose sensitivities do not settle falls back to
+/// the central differences of its simulation.
+fn steady_state_of(integrator: &IntegratorSettings) -> SteadyState {
+    let default = SteadyState::default();
+    SteadyState {
+        relative_tolerance: integrator
+            .relative_tolerance
+            .min(default.relative_tolerance),
+        sensitivity_relative_tolerance: Some(default.relative_tolerance),
+        ..default
+    }
+}
+
 /// How a problem is planned.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     /// The settings of the integrator; the ones of the extension `sbmlsim` or the defaults of
     /// the engine with a relative tolerance of `1e-8` when absent.
     pub integrator: Option<IntegratorSettings>,
-    /// The criterion of a steady state; the defaults of the engine when absent.
+    /// The criterion of a steady state (a first period at `-inf`, a measurement at `inf`);
+    /// when absent, the one of the engine with the relative tolerance of the integrator for the
+    /// states where it is smaller.
     pub steady_state: Option<SteadyState>,
     /// Which state a measurement at a change reads, the one of the extension or of PEtab when
     /// absent.
@@ -551,7 +581,10 @@ impl Plan {
             }
             settings
         });
-        let steady = options.steady_state.clone().unwrap_or_default();
+        let steady = options
+            .steady_state
+            .clone()
+            .unwrap_or_else(|| steady_state_of(&integrator));
 
         // the aliases of the mapping table
         let mut aliases: HashMap<String, String> = HashMap::new();
@@ -1100,6 +1133,7 @@ impl Plan {
                     from: end,
                     absolute_tolerance: steady.absolute_tolerance,
                     relative_tolerance: steady.relative_tolerance,
+                    sensitivity_relative_tolerance: steady.sensitivity_relative_tolerance,
                     max_time: steady.max_time,
                 }),
                 before_events: false,

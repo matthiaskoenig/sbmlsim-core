@@ -963,6 +963,7 @@ mod tests {
                 preinit: vec![("x".to_string(), 1.0)],
                 absolute_tolerance: 1e-9,
                 relative_tolerance: 1e-7,
+                sensitivity_relative_tolerance: Some(1e-6),
                 max_time: 1e6,
             }),
             steady_state_after: None,

@@ -81,6 +81,9 @@ pub(crate) fn steady_state<'a, const DAE: bool, H: crate::delay::Mode>(
         &Criterion {
             absolute_tolerance: steady.absolute_tolerance,
             relative_tolerance: steady.relative_tolerance,
+            sensitivity_relative_tolerance: steady
+                .sensitivity_relative_tolerance
+                .unwrap_or(steady.relative_tolerance),
             max_time: steady.max_time,
         },
         events.as_deref_mut(),
@@ -112,6 +115,9 @@ fn jump_of<const DAE: bool>(
 struct Criterion {
     absolute_tolerance: f64,
     relative_tolerance: f64,
+    /// The relative tolerance of the sensitivities, `relative_tolerance` unless the request
+    /// gives its own.
+    sensitivity_relative_tolerance: f64,
     max_time: f64,
 }
 
@@ -215,7 +221,9 @@ fn equilibrate<'a, const DAE: bool, H: crate::delay::Mode>(
                             rates.iter().zip(states).all(|(r, x)| {
                                 weight * r.abs()
                                     <= criterion.absolute_tolerance
-                                        + criterion.relative_tolerance * weight * x.abs()
+                                        + criterion.sensitivity_relative_tolerance
+                                            * weight
+                                            * x.abs()
                             })
                         })
                 }
@@ -307,6 +315,9 @@ pub(crate) fn steady_state_after<'a, const DAE: bool, H: crate::delay::Mode>(
         &Criterion {
             absolute_tolerance: steady.absolute_tolerance,
             relative_tolerance: steady.relative_tolerance,
+            sensitivity_relative_tolerance: steady
+                .sensitivity_relative_tolerance
+                .unwrap_or(steady.relative_tolerance),
             max_time: steady.max_time,
         },
         events,
