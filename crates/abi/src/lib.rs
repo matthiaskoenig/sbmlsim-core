@@ -989,6 +989,7 @@ mod tests {
             },
             seed: Some(42),
             sensitivities: vec!["k".to_string(), "V".to_string()],
+            linear_sensitivities: Vec::new(),
             local_errors: true,
             root_guard: Some(RootGuardState {
                 scale: [-1.0, 10.5],

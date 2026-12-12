@@ -85,6 +85,18 @@ pub struct SimulationRequest {
     /// of delays, and the events of a model without states.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sensitivities: Vec<String>,
+    /// The ids among `sensitivities` of the targets which vary on their linear scale: a
+    /// parameter a fit searches as itself (an offset, a parameter whose bounds include 0),
+    /// whose value can be 0 or close to it without being small to the model.
+    ///
+    /// The derivatives along a sensitivity are differences of the math of the model with its
+    /// target moved by a step. The step of such a target is the square root of the rounding
+    /// times its value or 1, whichever is larger. The step of every other target is relative
+    /// to its value (the one of a value of 1 for a value below the rounding of 1), as a
+    /// target needs which varies on a logarithmic scale, a rate constant of `3e-9`: a step of
+    /// `1.5e-8` would move the run by five times what the constant does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linear_sensitivities: Vec<String>,
     /// Whether the result carries the local error estimates of the integrator at every row
     /// ([`crate::LocalErrors`]); `false` by default.
     ///

@@ -78,6 +78,7 @@ fn request(stiff: bool) -> SimulationRequest {
             "q".to_string(),
             "S".to_string(),
         ],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
     }

@@ -29,6 +29,7 @@ fn main() -> anyhow::Result<()> {
         before_events: false,
         seed: Some(0),
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
     };

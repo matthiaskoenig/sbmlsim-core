@@ -152,7 +152,7 @@ fn equilibrate<'a, const DAE: bool, H: crate::delay::Mode>(
     let mut t = from;
     let mut horizon = 1.0f64;
     // the rates of the sensitivities at the end of a horizon, and how much a sensitivity
-    // weighs: the value of its target, which its step is relative to
+    // weighs: the value of its target or 1, whichever is larger
     let mut sensitivity_rates = sensitivities
         .as_deref()
         .map_or(Vec::new(), |sensitivities| {
@@ -164,7 +164,7 @@ fn equilibrate<'a, const DAE: bool, H: crate::delay::Mode>(
             sensitivities
                 .steps
                 .iter()
-                .map(|step| step / f64::EPSILON.sqrt())
+                .map(|step| (step / f64::EPSILON.sqrt()).max(1.0))
                 .collect()
         });
     loop {

@@ -40,6 +40,7 @@ fn request(sensitivities: &[&str], stiff: bool) -> SimulationRequest {
         },
         seed: Some(0),
         sensitivities: sensitivities.iter().map(|s| (*s).to_string()).collect(),
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
     }

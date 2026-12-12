@@ -678,6 +678,7 @@ mod tests {
             },
             seed: Some(0),
             sensitivities: vec![],
+            linear_sensitivities: Vec::new(),
             local_errors: false,
             root_guard: None,
         };

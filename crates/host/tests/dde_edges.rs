@@ -22,6 +22,7 @@ fn load(parameters: &str, rules: &str) -> Models {
 fn request(start: f64, end: f64, steps: u32, selections: &[&str]) -> SimulationRequest {
     SimulationRequest {
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
         contract: SIMULATION_CONTRACT.to_owned(),
