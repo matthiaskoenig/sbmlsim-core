@@ -646,7 +646,7 @@ fn observable_gap(inputs: &Inputs<'_>, k: usize) -> Option<Gap> {
     for row in &rows {
         let values: Vec<PlaceholderValue> = row.clone();
         if let Err(err) = add_observable(
-            &crate::names::observable_id(key),
+            &crate::names::observable_id(&crate::names::column_key(inputs.document, k)),
             observable,
             &values,
             &symbols,

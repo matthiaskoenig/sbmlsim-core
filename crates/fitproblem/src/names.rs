@@ -2,6 +2,8 @@
 //! `fit_core` (`observable_id`, `_group_observable`, `_log_observable`, `_noise_observable`)
 //! and the SId of a text (`experiment.sids.to_sid`).
 
+use crate::document::FitProblem;
+
 /// The prefix of the parameter of an observable of the model of a fit.
 pub const OBSERVABLE_PREFIX: &str = "sbmlsim_observable__";
 
@@ -51,6 +53,38 @@ pub fn observable_id(key: &str) -> String {
         })
         .collect();
     format!("{OBSERVABLE_PREFIX}{safe}")
+}
+
+/// The key the columns of a mapping in the model of the fit are named by ([`observable_id`],
+/// [`noise_observable`] and their rows `__r<n>`): the key of the mapping, unless another mapping
+/// of the document has a key of the same columns, e.g. one key in two experiments, then its id
+/// (`<experiment>.<key>`), and its id with its position (`__m<k>`) where that id has the
+/// columns of another mapping too. The models of the fit of the mappings of one key would else
+/// have one column for both, the one of the mapping written last, and each mapping would read
+/// the observable or the scale of the noise of the other.
+pub(crate) fn column_key(document: &FitProblem, k: usize) -> String {
+    // both ids replace a character by one character, so texts of other lengths differ in them
+    let same = |a: &str, b: &str| {
+        a == b
+            || (a.chars().count() == b.chars().count()
+                && (to_sid(a) == to_sid(b) || observable_id(a) == observable_id(b)))
+    };
+    let others = || {
+        document
+            .mappings
+            .iter()
+            .enumerate()
+            .filter(move |(j, _)| *j != k)
+            .map(|(_, mapping)| mapping)
+    };
+    let mapping = &document.mappings[k];
+    if !others().any(|other| same(&other.mapping, &mapping.mapping)) {
+        return mapping.mapping.clone();
+    }
+    if others().any(|other| same(&other.id, &mapping.id) || same(&other.mapping, &mapping.id)) {
+        return format!("{}__m{k}", mapping.id);
+    }
+    mapping.id.clone()
 }
 
 /// The id of an observable of a simulation group, sbmlsim's `_group_observable`.

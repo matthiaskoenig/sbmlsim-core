@@ -21,7 +21,7 @@ use crate::curves::{column_of, curve_of, dimension_curve, reduced_curve, simulat
 use crate::document::{FitProblem, Kind};
 use crate::entities::{Entities, Symbols, add_formula, add_observable, add_scaled_formula};
 use crate::kept::{KeptGroup, kept_group};
-use crate::names::{group_observable, log_observable};
+use crate::names::{column_key, group_observable, log_observable};
 use crate::noise::{
     is_log, likelihood, noise_column, noise_helper, noise_model, noise_rows, part_noise_column,
 };
@@ -734,7 +734,7 @@ fn entities_of(
         let Some(rows) = placeholder_rows(observable, mapping.data.y.len()) else {
             continue;
         };
-        let names = observable_names(&mapping.mapping, rows.len());
+        let names = observable_names(&column_key(document, k), rows.len());
         for (row, name) in rows.iter().zip(&names) {
             add_observable(name, observable, row, &symbols, &mut entities, &[])?;
         }
@@ -822,7 +822,7 @@ fn entities_of(
                 let mut names: Vec<(String, String)> = Vec::new();
                 if let Some(observable) = &noise.observable {
                     let read = simulated_column(resolved, k, part);
-                    let helper = noise_helper(&mapping.mapping, &suffix);
+                    let helper = noise_helper(&column_key(document, k), &suffix);
                     add_formula(&helper, &read, &symbols, &mut entities, &[])?;
                     names.push((observable.clone(), helper));
                 }

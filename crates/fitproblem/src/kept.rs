@@ -25,7 +25,7 @@ use sbmlsim_scan::{
 
 use crate::document::{FitProblem, Observation};
 use crate::linear::TIME;
-use crate::names::group_observable;
+use crate::names::{column_key, group_observable};
 use crate::noise::{is_log, noise_column};
 use crate::plans::MappingPlan;
 
@@ -718,7 +718,7 @@ pub(crate) fn kept_group(
                     })?;
                 // the column of the first row of placeholders; a curve of every other run of
                 // measurements of one row reads the column of its row (`Part::column`)
-                Some(crate::parts::observable_names(key, rows.len()).remove(0))
+                Some(crate::parts::observable_names(&column_key(document, k), rows.len()).remove(0))
             }
         };
         let y = &mapping.y.id;
