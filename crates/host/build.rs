@@ -2,14 +2,15 @@
 //! `src/lib.rs` embeds.
 //!
 //! With `SBMLSIM_CORE_WASM_DIR` the four are copied from that directory. Otherwise they are
-//! built by a nested cargo, in a target directory of their own (`wasm-build` in the target
-//! directory of the workspace, kept between builds): the engine as a `cdylib` for
-//! `wasm32-wasip1` with an imported (and exported) memory, which needs `WASI_SDK_PATH` for the
-//! C of `sbmlsim-csolvers`, mathlib for `wasm32-unknown-unknown` with the release profile, and
-//! `compiler.wasm` (`sbmlsim-wasm`, the compiler in a browser) for `wasm32-unknown-unknown`
-//! with the profile `wasm`, which is the release profile for size, and `plot.wasm`
-//! (`sbmlsim-plot-wasm`, the renderer of the figures in a browser) for `wasm32-wasip1` with the
-//! profile `wasm` (its crate documents why not for `wasm32-unknown-unknown`).
+//! built by four nested cargos side by side, each in a target directory of its own
+//! (`wasm-build/<name>` in the target directory of the workspace, kept between builds): the
+//! engine as a `cdylib` for `wasm32-wasip1` with an imported (and exported) memory, which needs
+//! `WASI_SDK_PATH` for the C of `sbmlsim-csolvers`, mathlib for `wasm32-unknown-unknown` with the
+//! release profile, and `compiler.wasm` (`sbmlsim-wasm`, the compiler in a browser) for
+//! `wasm32-unknown-unknown` with the profile `wasm`, which is the release profile for size, and
+//! `plot.wasm` (`sbmlsim-plot-wasm`, the renderer of the figures in a browser) for
+//! `wasm32-wasip1` with the profile `wasm` (its crate documents why not for
+//! `wasm32-unknown-unknown`).
 //!
 //! `engine.wasm` gets a custom section `sbmlsim.engine` (`sbmlsim_abi::ENGINE_SECTION`, when it
 //! has none) with the JSON `{"memory_minimum_pages":n,"output_format":k}`: the minimum of the
@@ -119,83 +120,102 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| workspace.join("target"))
         .join("wasm-build");
-    let engine = build(
-        &workspace,
-        &target_dir,
-        &[
-            "rustc",
-            "-p",
-            "sbmlsim-engine",
-            "--lib",
-            "--crate-type",
-            "cdylib",
-            "--target",
-            "wasm32-wasip1",
-            "--profile",
-            "engine",
-            "--locked",
-            "--features",
-            "exports",
-        ],
-        &[
-            "--",
-            "-C",
-            "link-arg=--import-memory",
-            "-C",
-            "link-arg=--export-memory",
-        ],
-        "wasm32-wasip1/engine/sbmlsim_engine.wasm",
-    );
-    let mathlib = build(
-        &workspace,
-        &target_dir,
-        &[
-            "build",
-            "-p",
-            "sbmlsim-mathlib",
-            "--lib",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-            "--locked",
-        ],
-        &[],
-        "wasm32-unknown-unknown/release/sbmlsim_mathlib.wasm",
-    );
-    let compiler = build(
-        &workspace,
-        &target_dir,
-        &[
-            "build",
-            "-p",
-            "sbmlsim-wasm",
-            "--lib",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--profile",
-            "wasm",
-            "--locked",
-        ],
-        &[],
-        "wasm32-unknown-unknown/wasm/sbmlsim_wasm.wasm",
-    );
-    let plot = build(
-        &workspace,
-        &target_dir,
-        &[
-            "build",
-            "-p",
-            "sbmlsim-plot-wasm",
-            "--lib",
-            "--target",
-            "wasm32-wasip1",
-            "--profile",
-            "wasm",
-            "--locked",
-        ],
-        &[],
-        "wasm32-wasip1/wasm/sbmlsim_plot_wasm.wasm",
-    );
+    // the four builds run side by side, each in a target directory of its own (a cargo locks its
+    // target directory): their profiles and targets share no crate but the build dependencies,
+    // and the link time optimization of each is a single thread for most of its time
+    let [engine, mathlib, compiler, plot] = std::thread::scope(|scope| {
+        let engine = scope.spawn(|| {
+            build(
+                &workspace,
+                &target_dir.join("engine"),
+                &[
+                    "rustc",
+                    "-p",
+                    "sbmlsim-engine",
+                    "--lib",
+                    "--crate-type",
+                    "cdylib",
+                    "--target",
+                    "wasm32-wasip1",
+                    "--profile",
+                    "engine",
+                    "--locked",
+                    "--features",
+                    "exports",
+                ],
+                &[
+                    "--",
+                    "-C",
+                    "link-arg=--import-memory",
+                    "-C",
+                    "link-arg=--export-memory",
+                ],
+                "wasm32-wasip1/engine/sbmlsim_engine.wasm",
+            )
+        });
+        let mathlib = scope.spawn(|| {
+            build(
+                &workspace,
+                &target_dir.join("mathlib"),
+                &[
+                    "build",
+                    "-p",
+                    "sbmlsim-mathlib",
+                    "--lib",
+                    "--target",
+                    "wasm32-unknown-unknown",
+                    "--release",
+                    "--locked",
+                ],
+                &[],
+                "wasm32-unknown-unknown/release/sbmlsim_mathlib.wasm",
+            )
+        });
+        let compiler = scope.spawn(|| {
+            build(
+                &workspace,
+                &target_dir.join("compiler"),
+                &[
+                    "build",
+                    "-p",
+                    "sbmlsim-wasm",
+                    "--lib",
+                    "--target",
+                    "wasm32-unknown-unknown",
+                    "--profile",
+                    "wasm",
+                    "--locked",
+                ],
+                &[],
+                "wasm32-unknown-unknown/wasm/sbmlsim_wasm.wasm",
+            )
+        });
+        let plot = scope.spawn(|| {
+            build(
+                &workspace,
+                &target_dir.join("plot"),
+                &[
+                    "build",
+                    "-p",
+                    "sbmlsim-plot-wasm",
+                    "--lib",
+                    "--target",
+                    "wasm32-wasip1",
+                    "--profile",
+                    "wasm",
+                    "--locked",
+                ],
+                &[],
+                "wasm32-wasip1/wasm/sbmlsim_plot_wasm.wasm",
+            )
+        });
+        // a failed build panics in its thread, with the message of `build`
+        [engine, mathlib, compiler, plot].map(|build| {
+            build
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e))
+        })
+    });
     std::fs::copy(engine, out.join("engine.wasm")).unwrap();
     std::fs::copy(mathlib, out.join("mathlib.wasm")).unwrap();
     std::fs::copy(compiler, out.join("compiler.wasm")).unwrap();

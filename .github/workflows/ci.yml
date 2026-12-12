@@ -139,11 +139,13 @@ jobs:
         if: steps.petab-benchmark.outputs.cache-hit != 'true'
         run: uv run scripts/petab_benchmark.py download
       # the tests of sbmlsim-cli build engine.wasm and mathlib.wasm (WASI_SDK_PATH)
-      - run: cargo test --all-features --workspace --exclude sbmlsim-host --timings
-      - uses: actions/upload-artifact@v7
+      # nextest runs the test binaries side by side (cargo test runs one after the other), each
+      # test in a process of its own; it runs no doc tests, which cargo test --doc runs
+      - uses: taiki-e/install-action@v2
         with:
-          name: timings-test
-          path: target/cargo-timings/cargo-timing.html
+          tool: nextest
+      - run: cargo nextest run --all-features --workspace --exclude sbmlsim-host
+      - run: cargo test --doc --all-features --workspace --exclude sbmlsim-host
       # the command line of the build of the tests (`cargo run` of the default features would
       # build it and the crates it depends on once more)
       - run: target/debug/sbmlsim-core simulate crates/host/tests/decay.xml crates/host/tests/decay-model/request.json
@@ -381,7 +383,11 @@ jobs:
         run: test -f testdata/cases/SUITE_COMMIT || uv run scripts/prepare_testsuite.py --out testdata/cases
       - name: The prepared cases are present
         run: test -f testdata/cases/00001/case.json
-      - run: cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native,sbmlsim-cli/browser
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - run: cargo nextest run -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native,sbmlsim-cli/browser
+      - run: cargo test --doc -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native,sbmlsim-cli/browser
   wheels:
     # the wheels which `publish` publishes, built and tested on every platform; on a pull request
     # the wheel of linux x86_64 alone. The python package is tested on the installed wheel, as

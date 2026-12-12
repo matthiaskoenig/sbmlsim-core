@@ -194,4 +194,4 @@ jobs:
           uv pip install --python "$venv" --group ode-tests --group sensitivity-tests
           "$venv/bin/pytest" python/tests/test_ode_exports.py python/tests/test_sensitivity_salib.py -q
           # the tests import SALib, so the check runs after the group sensitivity-tests is installed
-          "$venv/bin/ty" check python/typecheck python/tests
+          "$venv/bin/ty" check --python "$venv" python/typecheck python/tests
