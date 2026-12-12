@@ -343,7 +343,7 @@ answer["ranking"]  # the candidates by their criterion, with their Akaike weight
 
 ## Storing the results
 
-A store of results (`results/1`) is one JSON document of the answers of the analyses of a problem, which python, JavaScript and Rust read and write: the identity of the problem and a list of entries, each a `kind`, an optional `name` and a `value`. The entries of `fit`, `profile`, `sample`, `ensemble` and `select` read back as the answers of `fit`, `profile`, `sample`, the [prediction bands of an ensemble](#prediction-bands) and the [selection of a model](selection.md) of the language that reads them, every run, trace, profile, chain, band and candidate; an entry of any other kind is a value of its own (lists, numbers, texts and arrays), stored as it is.
+A store of results (`results/1`) is one JSON document of the answers of the analyses of a problem, which python, JavaScript and Rust read and write: the identity of the problem and a list of entries, each a `kind`, an optional `name` and a `value`. The entries of `fit`, `profile`, `sample`, `ensemble` and `select` read back as the answers of `fit`, `profile`, `sample`, the [prediction bands of an ensemble](#prediction-bands-of-an-ensemble) and the [selection of a model](selection.md) of the language that reads them, every run, trace, profile, chain, band and candidate; an entry of any other kind is a value of its own (lists, numbers, texts and arrays), stored as it is.
 
 ```python
 from sbmlsim_core import results

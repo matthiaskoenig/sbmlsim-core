@@ -79,7 +79,15 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   <div class="shell" :class="{ embedded }">
     <header class="top">
       <div class="brand">
-        <span class="logo" aria-hidden="true"><Icon name="chart" /></span>
+        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+          <!-- the mark of sbmlsim, docs/images/brand/sbmlsim-small.svg -->
+          <rect width="64" height="64" rx="12" fill="#12263A" />
+          <path d="M17 38C17 22 26 18 36 18" fill="none" stroke="#F2A541" stroke-width="7" stroke-linecap="round" />
+          <path d="M31 10L39 18L31 26" fill="none" stroke="#F2A541" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="17" cy="47" r="10" fill="#3FB8AF" />
+          <circle cx="50" cy="18" r="9" fill="#3FB8AF" />
+          <circle cx="48" cy="47" r="7" fill="none" stroke="#3FB8AF" stroke-width="5" />
+        </svg>
         <div class="brand-text">
           <span class="brand-name">PEtab dashboard</span>
           <span class="brand-sub">sbmlsim-core in the browser</span>
@@ -145,8 +153,8 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   align-items: center;
   gap: 1.25rem;
   padding: 0.7rem 1.5rem;
-  background: var(--accent);
-  color: var(--accent-text);
+  background: var(--brand);
+  color: var(--brand-text);
 }
 
 :root[data-theme="dark"] .top {
@@ -163,17 +171,10 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
 }
 
 .logo {
-  display: grid;
-  place-items: center;
+  display: block;
   width: 2rem;
   height: 2rem;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.16);
-}
-
-.logo .icon {
-  width: 1.2rem;
-  height: 1.2rem;
+  flex: none;
 }
 
 .brand-text {
