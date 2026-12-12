@@ -88,8 +88,9 @@ SBML core of every level and version (L1V1-2, L2V1-5, L3V1-2) with the defaults 
 
 **Packages.**
 
-- `required="false"` (layout, render, fbc, ...): ignored.
-- `required="true"`: refused (`the required package spatial is not supported`), except `comp`, which is [flattened](#composed-models), and `distrib`.
+- `required="false"` (layout, render, ...): ignored.
+- `fbc` of every version, required or not: read for a flux balance solver and ignored by the simulation, so a model compiles to what it compiles to without it. The flux bounds of version 1, elements of the model rather than attributes of the reaction, are read as well; a solver which takes the bounds from the reactions refuses them (`Fbc::check_for_solver` of `sbmlsim-sbml`). An element of the namespace the package does not have is refused by name.
+- `required="true"`: refused (`the required package spatial is not supported`), except `comp`, which is [flattened](#composed-models), `distrib` and `fbc`.
 - `distrib` uncertainties (`listOfUncertainties` and its children) are ignored annotations. Any other element of the namespace is refused by name, including `<distrib:drawFromDistribution>` of the drafts.
 - A distribution `<csymbol>` in math: `uniform`, `normal`, `lognormal` and `exponential` in an initial assignment are draws from the seed of the request ([Draws of distrib](simulating.md#draws-of-distrib)); other distributions, and draws outside an initial assignment, are refused by name.
 
