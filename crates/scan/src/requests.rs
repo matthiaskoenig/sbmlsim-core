@@ -148,6 +148,7 @@ pub fn base_request(
         settings: settings.clone(),
         seed: None,
         sensitivities: Vec::new(),
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
     })

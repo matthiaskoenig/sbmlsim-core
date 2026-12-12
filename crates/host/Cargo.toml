@@ -77,6 +77,10 @@ name = "sensitivity_jac_p"
 required-features = ["native", "wasm-runtime"]
 
 [[test]]
+name = "sensitivity_step"
+required-features = ["native", "wasm-runtime"]
+
+[[test]]
 name = "stepper"
 required-features = ["native", "wasm-runtime"]
 

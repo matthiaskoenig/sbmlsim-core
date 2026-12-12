@@ -72,6 +72,7 @@ fn native(model: &CompiledModel) -> NativeInstance {
 fn request(selections: &[&str], seed: Option<u64>) -> SimulationRequest {
     SimulationRequest {
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),

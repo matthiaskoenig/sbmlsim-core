@@ -156,6 +156,7 @@ pub fn references_request(
         settings: request.settings.clone().unwrap_or_default(),
         seed: request.seed,
         sensitivities: Vec::new(),
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
     })

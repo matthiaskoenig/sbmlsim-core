@@ -239,8 +239,9 @@ struct Plan {
     seed: Option<u64>,
     config: Option<Config>,
     mask: Vec<u8>,
-    /// The targets of the forward sensitivities of the run, resolved, with their ids.
-    sensitivities: Vec<(String, Target)>,
+    /// The targets of the forward sensitivities of the run, resolved, with their ids and
+    /// whether they vary on their linear scale (`linear_sensitivities` of the request).
+    sensitivities: Vec<(String, Target, bool)>,
 }
 
 impl Plan {
@@ -1461,7 +1462,16 @@ fn sensitivities_of(
     desc: &ModelDescription,
     metadata: &Metadata,
     req: &SimulationRequest,
-) -> Result<Vec<(String, Target)>, EngineError> {
+) -> Result<Vec<(String, Target, bool)>, EngineError> {
+    if let Some(id) = req
+        .linear_sensitivities
+        .iter()
+        .find(|id| !req.sensitivities.contains(id))
+    {
+        return Err(request(format!(
+            "{id} is a linear sensitivity but no sensitivity of the request"
+        )));
+    }
     if req.sensitivities.is_empty() {
         return Ok(Vec::new());
     }
@@ -1502,8 +1512,8 @@ fn sensitivities_of(
     Ok(req
         .sensitivities
         .iter()
-        .cloned()
-        .zip(resolved.into_iter().map(|(target, _)| target))
+        .zip(resolved)
+        .map(|(id, (target, _))| (id.clone(), target, req.linear_sensitivities.contains(id)))
         .collect())
 }
 
@@ -1524,6 +1534,39 @@ fn target_value(target: &Target, desc: &ModelDescription, p: &[f64], y: &[f64]) 
         None => stored,
         Some(compartment) => target.read(stored, value(compartment)),
     }
+}
+
+/// The step of the differences along the sensitivity of a target whose value is `base`: the
+/// square root of the rounding times the value, so the truncation of a difference and its
+/// rounding are both about 1e-8 of the derivative, and for a target which varies on its
+/// linear scale (`linear`, of `linear_sensitivities` of the request) times the value or 1,
+/// whichever is larger.
+///
+/// The differences along a sensitivity (its initial values, the columns of the rows, the
+/// jumps at the events and the zeros of the root functions, the right hand side of a model
+/// without the analytic `df/dp`) move the state of the run by the step times the
+/// sensitivity. With a step of `1.5e-8` absolute for every target below 1, as it was, a rate
+/// constant of `3e-9` moved the state by five times what the constant itself does, and the
+/// difference of the math which is not linear in the state (the noise formula of an
+/// observable, an event assignment) was the secant over a span far from the run: the gradient
+/// of `Liu_IFACPapersOnLine2025` in such a constant was 205 times what it is. A target on its
+/// linear scale keeps that step: an offset at `1e-12` is 0 to the model, and a step relative
+/// to it would lose every digit of the difference. So does a target whose value is below the
+/// rounding of 1, which is 0 as well (a nominal value of `-1.06e-22`).
+///
+/// The step is the one between `base` and the number nearest to `base` plus it, so the target
+/// moves by exactly the step the differences are divided by.
+fn sensitivity_step(base: f64, linear: bool) -> f64 {
+    if !base.is_finite() {
+        return f64::EPSILON.sqrt();
+    }
+    let magnitude = base.abs();
+    let scale = if linear || magnitude < f64::EPSILON {
+        magnitude.max(1.0)
+    } else {
+        magnitude
+    };
+    (base + f64::EPSILON.sqrt() * scale) - base
 }
 
 /// The forward sensitivities of a run, before its integration: the initial values `dy0/dp` of
@@ -1549,11 +1592,9 @@ fn initial_sensitivities(
     let mut deltas = vec![0.0; k * n_p];
     let mut steps = Vec::with_capacity(k);
     let mut perturbed = Scratch::default();
-    for (at, (_, target)) in plan.sensitivities.iter().enumerate() {
+    for (at, (_, target, linear)) in plan.sensitivities.iter().enumerate() {
         let base = target_value(target, desc, &scratch.p, &scratch.y);
-        // the square root of the rounding, relative to the value: the truncation of the
-        // difference and its rounding are then both about 1e-8 of the derivative
-        let step = f64::EPSILON.sqrt() * base.abs().max(1.0);
+        let step = sensitivity_step(base, *linear);
         let index = target.index();
         steps.push(step);
         let mut preinit = plan.preinit.clone();
@@ -1590,7 +1631,7 @@ fn initial_sensitivities(
     let rows = segments::Sensitivities::new(
         plan.sensitivities
             .iter()
-            .map(|(id, _)| id.clone())
+            .map(|(id, _, _)| id.clone())
             .collect(),
         deltas.clone(),
         steps.clone(),
@@ -2149,6 +2190,7 @@ mod tests {
             settings: IntegratorSettings::default(),
             seed: Some(0),
             sensitivities: vec![],
+            linear_sensitivities: Vec::new(),
             local_errors: false,
             root_guard: None,
         };
@@ -2203,6 +2245,7 @@ mod tests {
             settings: IntegratorSettings::default(),
             seed: Some(0),
             sensitivities: vec![],
+            linear_sensitivities: Vec::new(),
             local_errors: false,
             root_guard: None,
         };
@@ -2278,6 +2321,7 @@ mod tests {
             settings: IntegratorSettings::default(),
             seed: Some(0),
             sensitivities: vec![],
+            linear_sensitivities: Vec::new(),
             local_errors: false,
             root_guard: None,
         };

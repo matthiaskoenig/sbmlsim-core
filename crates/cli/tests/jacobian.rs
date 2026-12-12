@@ -369,6 +369,7 @@ fn robertson(choice: JacobianChoice, solver: LinearSolver) -> SimulationResult {
         },
         seed: Some(0),
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
     };
@@ -501,6 +502,7 @@ fn falls_back(sbml: &str, selections: &[&str]) {
         },
         seed: Some(0),
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
     };

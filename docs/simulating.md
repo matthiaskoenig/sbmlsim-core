@@ -122,6 +122,7 @@ The CSV has the column names in its first line, then one line per row. Numbers a
 | `steady_state_after` | `null`, or a [steady state after the end](#steady-state-after-the-end), its row last at time `inf`: `{"from", "absolute_tolerance", "relative_tolerance", "max_time"}` (defaults `0.0`, `1e-8`, `1e-6`, `1e8`) |
 | `before_events` | `true` outputs the end state [before the events of the end](#the-state-before-the-events-of-the-end); default `false` |
 | `sensitivities` | ids for [forward sensitivities](#forward-sensitivities) (native engine only); empty for none |
+| `linear_sensitivities` | the ids among `sensitivities` that vary on their linear scale, whose [step](#the-step-of-the-differences) is not relative to their value; default `[]` |
 | `local_errors` | `true` for [local error estimates](#local-error-estimates) at every row (native engine only); default `false` |
 | `root_guard` | optional [root guard](#the-root-guard-across-requests) state to start with |
 | `selections` | column ids after `time`; a leading `"time"` is that column, a later one another copy. Empty: `time` and every selection of the model |
@@ -248,6 +249,14 @@ The result carries `sensitivities: {parameters, values}`: the ids in requested o
 - `sensitivity_jac_p_evals` and `sensitivity_model_rhs_evals` of the statistics show whether the analytic `df/dp` (`jacobian_p`) or a difference was used.
 
 Refused: events of a model without states, algebraic rules, delays, `"gmres"`, and any sensitivity run in `engine.wasm`. The native engine (Rust, Python, the command line) answers them.
+
+### The step of the differences
+
+The derivatives of the columns which are not states, the initial sensitivities, the jumps at events and the right hand side of a model without the analytic `df/dp` are differences along a sensitivity: the math of the model evaluated with the state moved by a step times the sensitivity and the target moved by the step. The step is `sqrt(eps)` times the value of the target, so a difference moves the run by what a change of `1.5e-8` of the target itself moves it, whatever the size of the target: a rate constant of `3e-9` takes a step of `4.5e-17`. A value below `eps` counts as 0 and takes the step `sqrt(eps)`.
+
+A target listed in `linear_sensitivities` takes the step `sqrt(eps) * max(|value|, 1)`: a parameter which varies on its linear scale, such as an offset, can be 0 or close to it without being small to the model, and a step relative to its value would lose the digits of the difference. A fit and a PEtab problem list the parameters they search on the linear scale.
+
+Before, every target below 1 took the step `1.5e-8`, five times a rate constant of `3e-9`: the difference of math which is not linear in the state (the noise formula of an observable, an event assignment) was then the secant over a span far from the run, and the gradient of `Liu_IFACPapersOnLine2025` in such a constant was 205 times what it is.
 
 ## Local error estimates
 

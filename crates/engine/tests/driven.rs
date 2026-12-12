@@ -240,6 +240,7 @@ fn compiled_module_matches_closed_form() {
 
     let req = SimulationRequest {
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),

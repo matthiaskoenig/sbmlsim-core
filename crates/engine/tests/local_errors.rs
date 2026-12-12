@@ -33,6 +33,7 @@ fn request(end: f64, output: Output, local_errors: bool) -> SimulationRequest {
         },
         seed: Some(0),
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors,
         root_guard: None,
     }

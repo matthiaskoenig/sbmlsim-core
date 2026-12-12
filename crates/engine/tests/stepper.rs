@@ -83,6 +83,7 @@ fn simulate(
     let states: Vec<String> = compiled.description.states.iter().map(stored).collect();
     let req = SimulationRequest {
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),
@@ -728,6 +729,7 @@ fn a_change_of_the_state_fires_and_rearms_a_trigger() {
 fn simulate_states(model: &EventModel, times: &[f64]) -> Vec<Vec<f64>> {
     let req = SimulationRequest {
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),
@@ -916,6 +918,7 @@ fn simulate_selections(
 ) -> Vec<Vec<f64>> {
     let req = SimulationRequest {
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),

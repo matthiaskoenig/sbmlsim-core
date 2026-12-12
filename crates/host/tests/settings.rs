@@ -60,6 +60,7 @@ fn dae() -> String {
 fn request(end: f64, steps: u32, selections: &[&str]) -> SimulationRequest {
     SimulationRequest {
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),

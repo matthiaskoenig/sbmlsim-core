@@ -267,6 +267,7 @@ fn edge_values_keep_their_bits() {
             settings: sbmlsim_abi::IntegratorSettings::default(),
             seed: Some(0),
             sensitivities: vec![],
+            linear_sensitivities: Vec::new(),
             local_errors: false,
             root_guard: None,
         };
@@ -505,6 +506,7 @@ fn literal_folding_gives_the_bits_of_the_code() {
         ] {
             let req = sbmlsim_abi::SimulationRequest {
                 sensitivities: vec![],
+                linear_sensitivities: Vec::new(),
                 local_errors: false,
                 root_guard: None,
                 contract: sbmlsim_abi::SIMULATION_CONTRACT.to_string(),

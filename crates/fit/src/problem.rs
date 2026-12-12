@@ -3347,6 +3347,7 @@ impl Problem {
                 &opening.conditions,
                 &opening.models,
                 &opening.varyings,
+                &opening.parameters,
             )?;
             (prepared, JacobianChoice::Sensitivities)
         } else {
@@ -4924,7 +4925,10 @@ fn models_of(models: &[String], conditions: &[Condition]) -> Result<Vec<usize>, 
 }
 
 /// Every condition of a fit prepared with the forward sensitivities of its varying targets,
-/// `varyings` per condition: the targets of the parameters and of its derived values.
+/// `varyings` per condition: the targets of the parameters and of its derived values. The
+/// step of the differences along the sensitivity of a parameter searched on its linear scale,
+/// and of a derived value which reads one, is not relative to its value, which can be 0 or
+/// close to it (`linear_sensitivities`).
 ///
 /// A condition which carries none is refused: the jacobian of a fit is the one of the
 /// sensitivities or the one of the differences, and never a mixture of the two, which would
@@ -4936,6 +4940,7 @@ fn sensitive_conditions(
     conditions: &[Condition],
     ats: &[usize],
     varyings: &[Vec<String>],
+    parameters: &[Parameter],
 ) -> Result<Vec<Option<PreparedSimulation>>, FitError> {
     let mut prepared = Vec::with_capacity(conditions.len());
     for (((at, condition), model), varying) in conditions
@@ -4949,6 +4954,29 @@ fn sensitive_conditions(
             .expect("this condition already prepared its ordinary request");
         let mut request = condition.request.clone();
         request.sensitivities = varying.to_vec();
+        // a derived value which reads a parameter on its linear scale varies on its linear
+        // scale as well
+        let linear = |k: &usize| parameters[*k].scale == Scale::Lin;
+        request.linear_sensitivities = parameters
+            .iter()
+            .filter(|parameter| parameter.scale == Scale::Lin)
+            .map(|parameter| &parameter.id)
+            .chain(
+                condition
+                    .derived
+                    .iter()
+                    .filter(|value| {
+                        value.terms.iter().any(|term| linear(&term.parameter))
+                            || value
+                                .form
+                                .as_ref()
+                                .is_some_and(|form| form.parameters().iter().any(linear))
+                    })
+                    .map(|value| &value.target),
+            )
+            .filter(|id| varying.contains(id))
+            .cloned()
+            .collect();
         match instance.prepare(&request, varying) {
             Ok(sensitive) => prepared.push(Some(sensitive)),
             Err(EngineError::Unsupported(message)) => {

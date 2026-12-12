@@ -23,6 +23,7 @@ fn decay(runtime: &Runtime) -> Instance {
 fn request(end: f64, output: Output) -> SimulationRequest {
     SimulationRequest {
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),

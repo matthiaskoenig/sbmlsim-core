@@ -56,6 +56,7 @@ fn repeated_dose() -> CompiledModel {
 fn request(end: f64, output: Output, rtol: f64, atol: f64) -> SimulationRequest {
     SimulationRequest {
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),

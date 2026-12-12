@@ -14,6 +14,9 @@
 //! where it is a small difference of large terms was 3.2 times its own size away from the one
 //! of AMICI at the default tolerances, and the gradients at the points drawn here up to
 //! `4e-3` of themselves.
+//!
+//! The gradient of `Liu_IFACPapersOnLine2025` checks a parameter far below 1 (`psi` of `3e-9`),
+//! whose differences along its sensitivity take a step relative to its value.
 
 use sbmlsim_fit::{JacobianChoice, Problem};
 use sbmlsim_petab::{Executor, InMemory, Options, PetabProblem, Plan};
@@ -67,7 +70,17 @@ fn fujita(
     tolerances: Option<(f64, f64)>,
     parameter_jacobian: bool,
 ) -> Option<(Problem, Problem, Executor)> {
-    let directory = benchmark("Fujita_SciSignal2010")?;
+    problems("Fujita_SciSignal2010", tolerances, parameter_jacobian)
+}
+
+/// The problems of the fit of every parameter of a problem of the benchmark collection, as
+/// [`fujita`].
+fn problems(
+    name: &str,
+    tolerances: Option<(f64, f64)>,
+    parameter_jacobian: bool,
+) -> Option<(Problem, Problem, Executor)> {
+    let directory = benchmark(name)?;
     let mut files: InMemory = std::collections::HashMap::new();
     for entry in std::fs::read_dir(&directory).unwrap() {
         let path = entry.unwrap().path();
@@ -282,6 +295,57 @@ fn the_gradient_of_a_benchmark_problem_is_right_where_it_is_small() {
         let x: Vec<f64> = ids.iter().map(|id| value(&FLAT_POINT, id)).collect();
         let expected: Vec<f64> = ids.iter().map(|id| value(&FLAT_GRADIENT, id)).collect();
         let linearized = sensitivities.linearize(&x).unwrap();
+        assert!(!linearized.failed);
+        assert_eq!(linearized.fallbacks, 0);
+        let g = gradient(&linearized.jacobian, &linearized.residuals);
+        let apart: Vec<f64> = g.iter().zip(&expected).map(|(a, b)| a - b).collect();
+        let error = norm(&apart) / norm(&expected);
+        eprintln!("the gradient at {tolerances:?} is {error:.1e} of itself from the reference");
+        assert!(error < 1e-3, "{tolerances:?}: {error:.2e}, {g:?}");
+    }
+}
+
+/// The gradient of the objective of `Liu_IFACPapersOnLine2025` at its nominal parameters in
+/// the `log10` of the parameters: AMICI 1.2.0 (forward sensitivities) at the tolerances `1e-12`
+/// and `1e-16`.
+const LIU_GRADIENT: [(&str, f64); 9] = [
+    ("rho", -1.5212500813e-03),
+    ("kappa", -6.6385031747e-03),
+    ("psi", -6.0318972400e-04),
+    ("phi", 6.5218955076e-04),
+    ("alpha", 4.9778448955e-05),
+    ("beta", 1.4819948279e-07),
+    ("delta", 4.0821739834e-04),
+    ("sigma_a", -1.0208679644e-04),
+    ("sigma_b", -1.9958359755e-03),
+];
+
+/// The gradient of a problem with a parameter far below 1 (`psi` of `3e-9`, which multiplies
+/// a virus of `1e9`) and a noise formula which is not linear in the observable. The step of
+/// the differences along the sensitivities was `1.5e-8` absolute for a parameter below 1, five
+/// times `psi` itself: the derivative of the noise was the secant over a span on which the
+/// observable changed sign, and the derivative in `psi` was -0.124 where it is -6.0e-4 (the
+/// central differences of the objective of sbmlsim-core itself as well).
+#[test]
+fn the_gradient_in_a_parameter_far_below_one_is_right() {
+    for tolerances in [None, Some((1e-12, 1e-16))] {
+        let Some((sensitivities, _, _)) = problems("Liu_IFACPapersOnLine2025", tolerances, true)
+        else {
+            eprintln!("the PEtab benchmark collection is not downloaded: skipped");
+            return;
+        };
+        let expected: Vec<f64> = sensitivities
+            .parameters()
+            .iter()
+            .map(|parameter| {
+                LIU_GRADIENT
+                    .iter()
+                    .find(|(id, _)| *id == parameter.id)
+                    .unwrap_or_else(|| panic!("no {}", parameter.id))
+                    .1
+            })
+            .collect();
+        let linearized = sensitivities.linearize(&sensitivities.start()).unwrap();
         assert!(!linearized.failed);
         assert_eq!(linearized.fallbacks, 0);
         let g = gradient(&linearized.jacobian, &linearized.residuals);

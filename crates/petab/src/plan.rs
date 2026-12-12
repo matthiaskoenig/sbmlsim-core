@@ -1110,6 +1110,7 @@ impl Plan {
                     .seed
                     .map(|seed| sbmlsim_abi::draws::child_seed(seed, simulations.len() as u64)),
                 sensitivities: Vec::new(),
+                linear_sensitivities: Vec::new(),
                 local_errors: false,
                 root_guard: None,
             };
@@ -1355,6 +1356,30 @@ impl Plan {
                 });
             }
         }
+        // the step of the differences of a parameter which a fit searches as itself, and of a
+        // value of the first period which reads one, is not relative to its value, which can
+        // be 0 or close to it (an offset)
+        let space = self.search_space();
+        let linear: Vec<usize> = self
+            .estimated()
+            .into_iter()
+            .zip(&space.scales)
+            .filter(|(_, scale)| **scale == sbmlsim_fit::Scale::Lin)
+            .map(|(k, _)| k)
+            .collect();
+        request.linear_sensitivities = linear
+            .iter()
+            .map(|&k| &self.parameters[k].target)
+            .chain(
+                self.simulations[simulation]
+                    .initial
+                    .iter()
+                    .filter(|value| value.parameters.iter().any(|k| linear.contains(k)))
+                    .map(|value| &value.target),
+            )
+            .filter(|target| targets.contains(target))
+            .cloned()
+            .collect();
         request.sensitivities = targets;
         Ok((request, links))
     }

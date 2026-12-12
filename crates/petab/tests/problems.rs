@@ -472,6 +472,38 @@ fn assert_the_cost_is_the_posterior(executor: &Executor) {
     }
 }
 
+/// A parameter a fit searches on its linear scale is a linear sensitivity of the requests of
+/// the sensitivities, whose step is not relative to its value: an offset of an observable at
+/// `1e-12` (bounds which include 0) has the derivative of the offset, which a step of
+/// `1.5e-20` relative to it would round away, and the rate constants beside it the steps
+/// relative to their values.
+#[test]
+fn the_sensitivity_of_an_offset_close_to_zero_is_its_derivative() {
+    let parameters = format!("{PARAMETERS}offset\t-1\t1\t1e-12\ttrue\t\t\n");
+    let mut files = files(&parameters, &[1.0; 12]);
+    files.insert(
+        "observables.tsv".to_string(),
+        OBSERVABLES
+            .replace("obs_a\tA\t", "obs_a\tA + offset\t")
+            .into_bytes(),
+    );
+    let problem = PetabProblem::read("problem.yaml", &files).unwrap();
+    let options = Options {
+        integrator: Some(IntegratorSettings {
+            relative_tolerance: 1e-12,
+            absolute_tolerance: Tolerance::Scalar(1e-12),
+            ..IntegratorSettings::default()
+        }),
+        ..Options::default()
+    };
+    let executor = Executor::new(Plan::new(&problem, &options).unwrap()).unwrap();
+    let plan = executor.plan();
+    let (request, _) = plan.sensitivity_request(0, &plan.nominal()).unwrap();
+    assert!(request.sensitivities.contains(&"offset".to_string()));
+    assert_eq!(request.linear_sensitivities, ["offset"]);
+    assert_the_cost_is_the_posterior(&executor);
+}
+
 const FITTED: &str = "parameterId\tlowerBound\tupperBound\tnominalValue\testimate\tpriorDistribution\tpriorParameters
 k1\t0.001\t10\t0.8\ttrue\tnormal\t1;0.5
 k2\t0.001\t10\t0.6\ttrue\t\t

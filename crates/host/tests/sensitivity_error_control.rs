@@ -54,6 +54,7 @@ fn request() -> SimulationRequest {
         },
         seed: Some(0),
         sensitivities: vec!["a".to_string()],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
     }

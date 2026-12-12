@@ -76,6 +76,7 @@ fn a_chain_of_advances_is_the_simulation() {
     let times: Vec<f64> = (0..=60).map(|k| 5.0 * f64::from(k)).collect();
     let request = SimulationRequest {
         sensitivities: vec![],
+        linear_sensitivities: Vec::new(),
         local_errors: false,
         root_guard: None,
         contract: SIMULATION_CONTRACT.to_string(),
