@@ -10,7 +10,7 @@ The npm package [`sbmlsim-core`](https://www.npmjs.com/package/sbmlsim-core) car
 npm install sbmlsim-core
 ```
 
-- A page imports the modules from its own files or a CDN (`https://cdn.jsdelivr.net/npm/sbmlsim-core@0.83.1/panels.mjs`).
+- A page imports the modules from its own files or a CDN (`https://cdn.jsdelivr.net/npm/sbmlsim-core@0.84.0/panels.mjs`).
 - Browsers require worker scripts of the page's origin, so a pool loaded from another origin starts its workers through a module of the page's origin.
 - A checkout serves `js/` with the runtime of a build (`sbmlsim-core runtime -o js/runtime`, see [Installation](installation.md#building)).
 
