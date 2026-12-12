@@ -416,10 +416,27 @@ fn two_models_share_a_translation_unit() {
 
 /// The CUDA source of every model of the SBML Test Suite the target accepts (refused only as
 /// `Unsupported`), without point parameters: every literal cast to `REAL`, and the syntax
-/// strictly without a warning ([`try_compile_strictly`]) in double and in float. The
-/// compilations run on up to 8 threads.
+/// strictly without a warning ([`try_compile_strictly`]) in double and in float. The 3600
+/// compilations take a minute and a half on the four cores of a runner of CI, so the checks of a
+/// pull request run every sixth model ([`every_sixth_suite_cuda_source_compiles_without_warnings`])
+/// and `.github/workflows/slow.yml` all of them.
 #[test]
+#[ignore = "slow, every model of the suite: see .github/workflows/slow.yml"]
 fn suite_cuda_sources_compile_without_warnings() {
+    suite_cuda_sources_compile_strictly(1);
+}
+
+/// Every sixth model of the SBML Test Suite of
+/// [`suite_cuda_sources_compile_without_warnings`], which covers every group of features of the
+/// suite (its cases are numbered by them) at a sixth of the time.
+#[test]
+fn every_sixth_suite_cuda_source_compiles_without_warnings() {
+    suite_cuda_sources_compile_strictly(6);
+}
+
+/// The test of the CUDA sources of every `step`th model of the SBML Test Suite, in the order of
+/// the cases. The compilations run on up to 8 threads.
+fn suite_cuda_sources_compile_strictly(step: usize) {
     let Some(cases) = cases() else { return };
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&cases)
         .unwrap()
@@ -428,7 +445,7 @@ fn suite_cuda_sources_compile_without_warnings() {
         .collect();
     dirs.sort();
     let mut sources = Vec::new();
-    for dir in dirs {
+    for dir in dirs.into_iter().step_by(step) {
         let case = dir.file_name().unwrap().to_string_lossy().into_owned();
         match generate_cuda(&Case::read(&dir).sbml, &[]) {
             Ok(source) => sources.push((case, source)),

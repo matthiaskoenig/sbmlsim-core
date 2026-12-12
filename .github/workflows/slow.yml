@@ -1,0 +1,73 @@
+# The tests too long for the checks of a pull request, every night and on demand
+# (`gh-axi workflow run slow.yml --ref develop`): every ignored test of the workspace in a
+# release build, but the ones which need a GPU (nvcc, NVRTC and libCEED, see docs/rust.md), with
+# the downloads the tests of ci.yml read. An ignored test is a measurement or a long regression
+# (`#[ignore = "a measurement, see ..."]`, `#[ignore = "slow, see ..."]`), whose reason names
+# where its numbers are written down; the checks of a pull request keep a shorter test of the
+# same property where there is one.
+name: slow
+
+on:
+  schedule:
+    # every night, after the day's merges
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ignored:
+    name: ignored tests (release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      # the tests over the prepared cases fail without them instead of skipping
+      SBMLSIM_CORE_REQUIRE_CASES: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/wasi-sdk
+        with:
+          wasmtime: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - run: python3 scripts/petab_testsuite.py download
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          save-cache: false
+      - name: Cache the PEtab benchmark collection
+        id: petab-benchmark
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/sbmlsim/petab-benchmark
+          key: petab-benchmark-${{ hashFiles('scripts/petab_benchmark.py') }}
+      - name: Download the PEtab benchmark collection
+        if: steps.petab-benchmark.outputs.cache-hit != 'true'
+        run: uv run scripts/petab_benchmark.py download
+      - name: Cache the prepared cases
+        uses: actions/cache@v6
+        with:
+          path: testdata/cases
+          key: testsuite-cases-${{ hashFiles('scripts/prepare_testsuite.py', 'testdata/testsuite_baseline.json') }}
+      - name: Prepare the cases
+        run: test -f testdata/cases/SUITE_COMMIT || uv run scripts/prepare_testsuite.py --out testdata/cases
+      # every ignored test but those of a GPU, one test per process; `--no-capture` keeps the
+      # numbers the measurements print in the log of the run
+      - name: The ignored tests in a release build
+        run: >-
+          cargo nextest run --cargo-profile release --workspace --all-features --locked
+          --run-ignored only --no-fail-fast --no-capture
+          -E 'not (binary(cuda_nvcc) | test(sources_compile_with_nvrtc_in_libceeds_jit))'
