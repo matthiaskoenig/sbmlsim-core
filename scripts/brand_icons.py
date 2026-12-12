@@ -14,7 +14,8 @@ mark is a change of the two drawings and a rerun:
     uv run scripts/brand_icons.py
 
 The files are written into `docs/images/brand/`, or into the folder given as the first
-argument (sbmlsim copies them into `docs/images/favicon/`). See `docs/brand.md`.
+argument (sbmlsim copies them into `docs/images/favicon/`). The colours of the mark are
+the `--brand-*` variables of `docs/stylesheets/extra.css`.
 """
 
 from __future__ import annotations

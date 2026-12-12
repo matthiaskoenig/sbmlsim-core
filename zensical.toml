@@ -54,12 +54,11 @@ nav = [
     { "Test suite" = "testsuite.md" },
   ] },
   { "Licenses" = "licenses.md" },
-  { "Brand" = "brand.md" },
 ]
 
 [project.theme]
 language = "en"
-# the mark and the colours of sbmlsim, see docs/brand.md
+# the mark of sbmlsim, rendered by scripts/brand_icons.py; its colours in docs/stylesheets/extra.css
 favicon = "images/brand/favicon.ico"
 logo = "images/brand/sbmlsim-small.svg"
 custom_dir = "overrides"
