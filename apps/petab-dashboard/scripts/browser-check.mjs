@@ -1,13 +1,15 @@
 // The end-to-end check of the dashboard in a real browser: the built app (`npm run build`) served
-// from a sub-path, driven in headless Chrome over the DevTools protocol. It opens Boehm, fits it
-// from two starts, checks that the results show the eight plots of the fit report in their
+// from a sub-path, driven in headless Chrome over the DevTools protocol. It opens Boehm on its
+// page of the overview and the tables, filters them by a search and clears it, fits it from two
+// starts, checks that the results show the eight plots of the fit report in their
 // groups and its noise parameters marked with a row per error group, expands a plot to the full
 // window and closes it with Escape, downloads a plot as SVG and as PNG, and draws the report in
 // the dark theme and on a narrow screen, the texts of the costs and the parameters inside their
 // panels; there it analyses the best fit: the Fisher information
 // with its correlations, the profiles of two parameters, the Sobol indices of a small design and
-// the elementary effects of Morris. Then it fits the estimated error model of midazolam, whose
-// noise parameters show their kind and group and whose residuals are drawn per error group,
+// the elementary effects of Morris. Then it opens the estimated error model of midazolam from the
+// page which opens a problem, whose noise parameters show their kind and group in its parameter
+// table, and fits it, its residuals drawn per error group,
 // with no error or warning in the console.
 //
 //   npm run build && npm run check:browser
@@ -243,6 +245,13 @@ async function main() {
 
     await click(button("Open"));
     await until(`[...document.querySelectorAll("[role=tab]")].find((t) => t.textContent.includes("Fit") && !t.disabled)`, "the problem to open");
+    // the page of the problem: its overview and its tables, and a search over both
+    await until(`document.querySelector(".facts .stats") && document.querySelectorAll(".explorer tbody tr").length === 48 && location.search === "?example=Boehm_JProteomeRes2014"`, "the overview and the tables of Boehm");
+    await evaluate(`(() => { const input = document.querySelector("input[name=search]"); input.value = "pSTAT5A_rel"; input.dispatchEvent(new Event("input")); return true; })()`);
+    await until(`document.querySelectorAll(".explorer tbody tr").length === 16 && document.querySelector(".search-summary").textContent.trim().startsWith("18 rows in 3 tables") && document.querySelector(".explorer tbody mark")`, "the rows of the search");
+    await click(`document.querySelector("button.clear")`);
+    await until(`document.querySelectorAll(".explorer tbody tr").length === 48 && !document.querySelector("mark")`, "the tables without the search");
+    step("Boehm opens on its overview and tables, which one search filters");
     await click(`[...document.querySelectorAll("[role=tab]")].find((t) => t.textContent.includes("Fit"))`);
     await until(`document.querySelector("input[name=starts]")`, "the settings");
     await evaluate(`(() => { const input = document.querySelector("input[name=starts]"); input.value = "2"; input.dispatchEvent(new Event("input")); document.querySelector("form").requestSubmit(); return true; })()`);
@@ -372,10 +381,12 @@ async function main() {
     await until(fitsNarrow, "the elementary effects at the width of a narrow screen in the dark theme");
     step("the elementary effects of Morris draw as a plot above their table");
 
-    await click(`[...document.querySelectorAll("[role=tab]")].find((t) => t.textContent.trim() === "Problem")`);
+    await click(`[...document.querySelectorAll(".top-actions button")].find((b) => b.textContent.includes("Open another"))`);
     await until(`[...document.querySelectorAll("h3")].find((h) => h.textContent.includes("estimated error model"))`, "the examples");
     await click(`[...document.querySelectorAll("h3")].find((h) => h.textContent.includes("estimated error model")).closest(".example").querySelector("button")`);
-    await until(`[...document.querySelectorAll(".noise-detail")].map((d) => d.textContent).join("|") === "log · Cveplasma_mid|log · Cveplasma_mid1oh"`, "the noise parameters of the error model with their kind and group");
+    await until(`[...document.querySelectorAll(".table-tab")].find((t) => t.textContent.startsWith("Parameters"))`, "the tables of the error model");
+    await click(`[...document.querySelectorAll(".table-tab")].find((t) => t.textContent.startsWith("Parameters"))`);
+    await until(`[...document.querySelectorAll(".cell-detail")].map((d) => d.textContent).join("|") === "log · Cveplasma_mid|log · Cveplasma_mid1oh"`, "the noise parameters of the error model with their kind and group");
     await click(`[...document.querySelectorAll("[role=tab]")].find((t) => t.textContent.trim() === "Fit")`);
     await until(`document.querySelector("input[name=starts]")`, "the settings");
     await evaluate(`(() => { const input = document.querySelector("input[name=starts]"); input.value = "2"; input.dispatchEvent(new Event("input")); document.querySelector("form").requestSubmit(); return true; })()`);

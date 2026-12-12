@@ -1,0 +1,1920 @@
+{
+ "generator": "uv run scripts/petab_benchmark.py index",
+ "repository": "PEtab-dev/petab-benchmark-problems",
+ "commit": "c44d5ede9bf979db5aa8ae4e94fc31fba9776675",
+ "license": "BSD-3-Clause",
+ "problems": [
+  {
+   "id": "Alkan_SciSignal2018",
+   "description": "Reaction network model of the DNA damage response and cell fate in cancer cells treated with chemotherapeutics, fitted to signaling and cell count data.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 6421
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 3226
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 158338
+    },
+    {
+     "name": "model.xml",
+     "bytes": 103769
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 2047
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 4496
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 12,
+    "experiments": 73,
+    "conditions": 73,
+    "measurements": 1733,
+    "estimated": 44,
+    "fixed": 27
+   },
+   "model": {
+    "species": 36,
+    "reactions": 96,
+    "compartments": 1,
+    "parameters": 52,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1126/scisignal.aat0229"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Armistead_CellDeathDis2024",
+   "description": "Small reaction network model of sphingolipid metabolism with ceramide feedback, fitted to lipidomics data of wild-type and mutant zebrafish embryos.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 243
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 96
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 4445
+    },
+    {
+     "name": "model.xml",
+     "bytes": 17902
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 668
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 713
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 4,
+    "experiments": 2,
+    "conditions": 2,
+    "measurements": 58,
+    "estimated": 14,
+    "fixed": 0
+   },
+   "model": {
+    "species": 4,
+    "reactions": 8,
+    "compartments": 1,
+    "parameters": 11,
+    "events": 0
+   },
+   "references": [
+    "https://doi.org/10.1038/s41419-024-07134-2"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Bachmann_MSB2011",
+   "description": "Reaction network model of Epo-induced JAK2/STAT5 signaling with two negative feedback regulators (SOCS3, CIS) in murine erythroid progenitor cells.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 9052
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 1596
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 62356
+    },
+    {
+     "name": "model.xml",
+     "bytes": 42993
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 4931
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 9963
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 20,
+    "experiments": 36,
+    "conditions": 36,
+    "measurements": 541,
+    "estimated": 113,
+    "fixed": 2
+   },
+   "model": {
+    "species": 25,
+    "reactions": 36,
+    "compartments": 2,
+    "parameters": 37,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1038/msb.2011.50"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": 418.4057,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Beer_MolBioSystems2014",
+   "description": "Small kinetic model of bacterial growth and production of the blue pigment indigoidine by engineered variants of a non-ribosomal peptide synthetase.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 4498
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 942
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 2481499
+    },
+    {
+     "name": "model.xml",
+     "bytes": 8245
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 283
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 5745
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 2,
+    "experiments": 19,
+    "conditions": 19,
+    "measurements": 27132,
+    "estimated": 72,
+    "fixed": 0
+   },
+   "model": {
+    "species": 4,
+    "reactions": 4,
+    "compartments": 1,
+    "parameters": 8,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1039/c3mb70594c"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": 58622.9146,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Bertozzi_PNAS2020",
+   "description": "SIR compartmental epidemiological model of the early COVID-19 outbreak in New York and California.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 169
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 82
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 1198
+    },
+    {
+     "name": "model.xml",
+     "bytes": 3974
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 190
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 402
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 2,
+    "experiments": 2,
+    "conditions": 2,
+    "measurements": 22,
+    "estimated": 8,
+    "fixed": 0
+   },
+   "model": {
+    "species": 3,
+    "reactions": 2,
+    "compartments": 1,
+    "parameters": 5,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1073/pnas.2006520117"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Blasi_CellSystems2016",
+   "description": "Reaction network model of combinatorial histone H4 acetylation states generated by motif-specific acetylation reactions.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "measurements.tsv",
+     "bytes": 10564
+    },
+    {
+     "name": "model.xml",
+     "bytes": 38868
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 1766
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 617
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 195
+    }
+   ],
+   "counts": {
+    "observables": 16,
+    "experiments": 0,
+    "conditions": 0,
+    "measurements": 252,
+    "estimated": 9,
+    "fixed": 1
+   },
+   "model": {
+    "species": 16,
+    "reactions": 32,
+    "compartments": 1,
+    "parameters": 34,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1016/j.cels.2016.01.002"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Boehm_JProteomeRes2014",
+   "description": "Reaction network model of Epo-induced STAT5A/STAT5B phosphorylation and homo- and heterodimerization, fitted to quantitative mass spectrometry data.",
+   "encoding": "collection",
+   "files": [
+    {
+     "name": "measurements.tsv",
+     "bytes": 3954
+    },
+    {
+     "name": "model.xml",
+     "bytes": 13546
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 621
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 944
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 195
+    }
+   ],
+   "counts": {
+    "observables": 3,
+    "experiments": 0,
+    "conditions": 0,
+    "measurements": 48,
+    "estimated": 9,
+    "fixed": 2
+   },
+   "model": {
+    "species": 8,
+    "reactions": 9,
+    "compartments": 2,
+    "parameters": 15,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1021/pr5006923"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": -138.222,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Borghans_BiophysChem1997",
+   "description": "Three-variable ODE model of complex calcium oscillations with Ca2+-activated IP3 degradation, fitted to measured calcium bursting in a single hepatocyte.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "measurements.tsv",
+     "bytes": 5928
+    },
+    {
+     "name": "model.xml",
+     "bytes": 13671
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 291
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 1181
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 195
+    }
+   ],
+   "counts": {
+    "observables": 1,
+    "experiments": 0,
+    "conditions": 0,
+    "measurements": 111,
+    "estimated": 23,
+    "fixed": 0
+   },
+   "model": {
+    "species": 3,
+    "reactions": 8,
+    "compartments": 3,
+    "parameters": 20,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1016/s0301-4622(97)00010-0"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": 83.3237,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Brannmark_JBC2010",
+   "description": "Reaction network model of insulin receptor and IRS1 phosphorylation with receptor endocytosis and feedback in primary human adipocytes.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 901
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 686
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 4864
+    },
+    {
+     "name": "model.xml",
+     "bytes": 15592
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 543
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 1375
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 3,
+    "experiments": 8,
+    "conditions": 8,
+    "measurements": 43,
+    "estimated": 22,
+    "fixed": 0
+   },
+   "model": {
+    "species": 9,
+    "reactions": 11,
+    "compartments": 2,
+    "parameters": 20,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1074/jbc.M110.106849"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": -141.8891,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Bruno_JExpBot2016",
+   "description": "Enzyme kinetic model of the in vitro cleavage of carotenoids and apocarotenoids by Arabidopsis carotenoid cleavage dioxygenase 4 (CCD4).",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 1932
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 282
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 5670
+    },
+    {
+     "name": "model.xml",
+     "bytes": 9583
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 494
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 733
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 6,
+    "experiments": 6,
+    "conditions": 6,
+    "measurements": 77,
+    "estimated": 13,
+    "fixed": 0
+   },
+   "model": {
+    "species": 7,
+    "reactions": 6,
+    "compartments": 1,
+    "parameters": 17,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1093/jxb/erw356"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": 46.6882,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Chen_MSB2009",
+   "description": "Large mass-action reaction network model of ErbB receptor signaling to ERK and AKT in response to EGF and heregulin.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 209
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 198
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 9458
+    },
+    {
+     "name": "model.xml",
+     "bytes": 1000788
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 2113
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 6795
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 3,
+    "experiments": 4,
+    "conditions": 4,
+    "measurements": 120,
+    "estimated": 155,
+    "fixed": 33
+   },
+   "model": {
+    "species": 500,
+    "reactions": 827,
+    "compartments": 1,
+    "parameters": 196,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1038/msb.2008.74"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": -115700.1193,
+    "by": "AMICI"
+   },
+   "status": "tolerance",
+   "reason": "the simulations agree with AMICI 1.2.0 on all 120 measurements to 4e-6 and the log-likelihood -130591.753 with the one AMICI 1.2.0 computes at tolerances from 1e-8 to 1e-16; the simulations of the collection differ by up to 0.28 % in 5 of them (Benchmark-Models-PEtab#343 regenerates them) and the reference of AMICI, -115700.119, is stale (AMICI-dev/AMICI#3503)"
+  },
+  {
+   "id": "Crauste_CellSystems2017",
+   "description": "Cell population model of CD8 T cell differentiation (naive, early/late effector, memory), fitted to cell counts in mice after vaccinia virus infection.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "measurements.tsv",
+     "bytes": 852
+    },
+    {
+     "name": "model.xml",
+     "bytes": 11008
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 574
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 706
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 195
+    }
+   ],
+   "counts": {
+    "observables": 4,
+    "experiments": 0,
+    "conditions": 0,
+    "measurements": 21,
+    "estimated": 12,
+    "fixed": 0
+   },
+   "model": {
+    "species": 5,
+    "reactions": 12,
+    "compartments": 1,
+    "parameters": 12,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1016/j.cels.2017.01.014"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": -190.9652,
+    "by": "AMICI"
+   },
+   "status": "tolerance",
+   "reason": "the simulations agree with the collection at the tolerances 1e-14 and 1e-12 of the problem (PROBLEM_SETTINGS; EarlyEffector grows towards a blow up in finite time); the log-likelihood -190.96398, which the simulations of the collection give as well, differs from the reference of AMICI (-190.96522) by 1.2e-3, just above the tolerance; AMICI 1.2.0 itself gives -190.9639775736 at the tolerances 1e-12 and 1e-14 (sbmlsim-core -190.9639775724), so the reference is one of looser tolerances (at the relative tolerance 1e-8 the log-likelihood of either simulator is off by up to 2e-3, at 1e-6 by up to 0.3)"
+  },
+  {
+   "id": "Elowitz_Nature2000",
+   "description": "Gene regulatory network model of the repressilator, a synthetic three-gene transcriptional oscillator in E. coli, fitted to a fluorescence time course.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "measurements.tsv",
+     "bytes": 3137
+    },
+    {
+     "name": "model.xml",
+     "bytes": 23405
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 357
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 1280
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 195
+    }
+   ],
+   "counts": {
+    "observables": 1,
+    "experiments": 0,
+    "conditions": 0,
+    "measurements": 58,
+    "estimated": 21,
+    "fixed": 0
+   },
+   "model": {
+    "species": 8,
+    "reactions": 16,
+    "compartments": 1,
+    "parameters": 18,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1038/35002125"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": 63.2028,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Fiedler_BMCSystBiol2016",
+   "description": "Reaction network model of RAF/MEK/ERK signaling with ERK feedback in HeLa cells, fitted to phospho-MEK/ERK data without and with RAF or MEK inhibitors.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 172
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 156
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 7792
+    },
+    {
+     "name": "model.xml",
+     "bytes": 133114
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 430
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 1520
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 2,
+    "experiments": 3,
+    "conditions": 3,
+    "measurements": 72,
+    "estimated": 22,
+    "fixed": 3
+   },
+   "model": {
+    "species": 6,
+    "reactions": 6,
+    "compartments": 1,
+    "parameters": 18,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1186/s12918-016-0319-7"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": 58.5839,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Froehlich_CellSystems2018",
+   "description": "Large-scale reaction network model of cancer signaling pathways, parameterized by cell-line-specific gene expression and fitted to drug response viability data.",
+   "encoding": null,
+   "model": {
+    "species": 1396,
+    "reactions": 2686,
+    "compartments": 4,
+    "parameters": 4702,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1016/j.cels.2018.10.013"
+   ],
+   "reference": null,
+   "status": "excluded",
+   "reason": "9169 experiments with a pre-equilibration each take longer than the 600 s a problem gets (28 s per experiment to the steady state)"
+  },
+  {
+   "id": "Fujita_SciSignal2010",
+   "description": "Reaction network model of EGF-induced EGFR, Akt and S6 phosphorylation in PC12 cells under different EGF stimulation profiles.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 1802
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 366
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 16544
+    },
+    {
+     "name": "model.xml",
+     "bytes": 13395
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 546
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 1492
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 3,
+    "experiments": 6,
+    "conditions": 16,
+    "measurements": 144,
+    "estimated": 19,
+    "fixed": 0
+   },
+   "model": {
+    "species": 9,
+    "reactions": 11,
+    "compartments": 1,
+    "parameters": 20,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1126/scisignal.2000810"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": 53.0838,
+    "by": "AMICI"
+   },
+   "status": "tolerance",
+   "reason": "the simulations of the collection differ by up to 0.5 % (0.0045) in 15 of 144 measurements of pAkt_tot and pEGFR_tot; the log-likelihood agrees with AMICI (53.08377 against 53.08378 at the tolerances 1e-14 and 1e-12), the one of the simulations of the collection is 52.84, so they are off; reported upstream"
+  },
+  {
+   "id": "Giordano_Nature2020",
+   "description": "Compartmental epidemiological model (SIDARTHE, distinguishing detected/undetected and symptom severity) of the COVID-19 epidemic in Italy.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 1380
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 58
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 23154
+    },
+    {
+     "name": "model.xml",
+     "bytes": 164027
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 1007
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 1922
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 7,
+    "experiments": 1,
+    "conditions": 5,
+    "measurements": 313,
+    "estimated": 50,
+    "fixed": 0
+   },
+   "model": {
+    "species": 13,
+    "reactions": 13,
+    "compartments": 1,
+    "parameters": 72,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/pubmed/32322102"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Isensee_JCB2018",
+   "description": "Reaction network model of cAMP-induced PKA activation and phosphorylation of its regulatory subunit in rat sensory neurons under pharmacological perturbations.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 73827
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 14958
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 157854
+    },
+    {
+     "name": "model.xml",
+     "bytes": 54621
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 1274
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 5193
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 3,
+    "experiments": 123,
+    "conditions": 123,
+    "measurements": 687,
+    "estimated": 46,
+    "fixed": 4
+   },
+   "model": {
+    "species": 25,
+    "reactions": 43,
+    "compartments": 3,
+    "parameters": 69,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1083/jcb.201708053"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": -3949.376,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Lang_PLOSComputBiol2024",
+   "description": "Reaction network model of the human cell cycle, generated from a rule-based model and fitted to compartment-resolved single-cell imaging data of RPE-1 cells.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 10385
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 52
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 676671
+    },
+    {
+     "name": "model.xml",
+     "bytes": 676244
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 7912
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 33426
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 16,
+    "experiments": 1,
+    "conditions": 1,
+    "measurements": 9600,
+    "estimated": 294,
+    "fixed": 81
+   },
+   "model": {
+    "species": 124,
+    "reactions": 669,
+    "compartments": 4,
+    "parameters": 325,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1371/journal.pcbi.1011151"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Laske_PLOSComputBiol2019",
+   "description": "Reaction network model of intracellular influenza A virus replication, fitted to viral RNA, genome import and virus release data in human A549 cells.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 198
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 182
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 3858
+    },
+    {
+     "name": "model.xml",
+     "bytes": 129667
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 2035
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 775
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 13,
+    "experiments": 3,
+    "conditions": 3,
+    "measurements": 42,
+    "estimated": 13,
+    "fixed": 0
+   },
+   "model": {
+    "species": 41,
+    "reactions": 52,
+    "compartments": 1,
+    "parameters": 90,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/biomodels.db/BIOMD0000000463",
+    "http://identifiers.org/biomodels.db/MODEL1307270000",
+    "http://identifiers.org/doi/10.1371/journal.pcbi.1006944"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Liu_IFACPapersOnLine2025",
+   "description": "Population model of oncolytic virus therapy with uninfected and infected tumor cells and virus, fitted to tumor size data in zebrafish.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 68
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 82
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 5689
+    },
+    {
+     "name": "model.xml",
+     "bytes": 11422
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 248
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 536
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 1,
+    "experiments": 2,
+    "conditions": 2,
+    "measurements": 100,
+    "estimated": 9,
+    "fixed": 0
+   },
+   "model": {
+    "species": 0,
+    "reactions": 0,
+    "compartments": 0,
+    "parameters": 15,
+    "events": 1
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1016/j.ifacol.2025.07.160"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Lucarelli_CellSystems2018",
+   "description": "Reaction network model of TGF-beta-induced SMAD complex formation and target gene expression.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 1810
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 716
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 191932
+    },
+    {
+     "name": "model.xml",
+     "bytes": 68672
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 14659
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 6498
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 65,
+    "experiments": 16,
+    "conditions": 16,
+    "measurements": 1755,
+    "estimated": 84,
+    "fixed": 33
+   },
+   "model": {
+    "species": 33,
+    "reactions": 57,
+    "compartments": 1,
+    "parameters": 106,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1016/j.cels.2017.11.010"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": -1681.606,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Okuonghae_ChaosSolitonsFractals2020",
+   "description": "Compartmental epidemiological model of COVID-19 in Lagos, Nigeria, including asymptomatic and detected infections.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 59
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 58
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 6264
+    },
+    {
+     "name": "model.xml",
+     "bytes": 39366
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 394
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 786
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 2,
+    "experiments": 1,
+    "conditions": 1,
+    "measurements": 92,
+    "estimated": 16,
+    "fixed": 0
+   },
+   "model": {
+    "species": 9,
+    "reactions": 10,
+    "compartments": 1,
+    "parameters": 17,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1016/j.chaos.2020.110032"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Oliveira_NatCommun2021",
+   "description": "Compartmental epidemiological model of COVID-19 in Bahia, Brazil (state excluding the capital Salvador), with non-detected cases, hospitalization and deaths.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 62
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 64
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 9160
+    },
+    {
+     "name": "model.xml",
+     "bytes": 60585
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 362
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 803
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 2,
+    "experiments": 1,
+    "conditions": 1,
+    "measurements": 120,
+    "estimated": 12,
+    "fixed": 12
+   },
+   "model": {
+    "species": 9,
+    "reactions": 12,
+    "compartments": 1,
+    "parameters": 33,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1038/s41467-020-19798-3"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Perelson_Science1996",
+   "description": "Within-host model of HIV-1 viral dynamics, fitted to plasma HIV-1 RNA levels after treatment with the protease inhibitor ritonavir.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "measurements.tsv",
+     "bytes": 1208
+    },
+    {
+     "name": "model.xml",
+     "bytes": 5967
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 252
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 400
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 195
+    }
+   ],
+   "counts": {
+    "observables": 1,
+    "experiments": 0,
+    "conditions": 0,
+    "measurements": 16,
+    "estimated": 3,
+    "fixed": 3
+   },
+   "model": {
+    "species": 4,
+    "reactions": 5,
+    "compartments": 1,
+    "parameters": 5,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1126/science.271.5255.1582"
+   ],
+   "reference": null,
+   "status": "tolerance",
+   "reason": "the simulations of the collection are not the ones of the model at the nominal parameters: sbmlsim, roadrunner alone and SciPy (Radau, rtol 1e-12) give V(0.169) = 1.857e6, the collection 2.036e6; AMICI has no log-likelihood of the problem; reported upstream"
+  },
+  {
+   "id": "Rahman_MBS2016",
+   "description": "Compartmental epidemiological model of HIV transmission with CD4+ T cell count-based infection stages and treatment, fitted to HIV prevalence in South Africa.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "measurements.tsv",
+     "bytes": 1406
+    },
+    {
+     "name": "model.xml",
+     "bytes": 18182
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 246
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 588
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 195
+    }
+   ],
+   "counts": {
+    "observables": 1,
+    "experiments": 0,
+    "conditions": 0,
+    "measurements": 23,
+    "estimated": 9,
+    "fixed": 0
+   },
+   "model": {
+    "species": 7,
+    "reactions": 16,
+    "compartments": 1,
+    "parameters": 24,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1016/j.mbs.2016.07.009"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Raia_CancerResearch2011",
+   "description": "Reaction network model of IL-13-induced JAK2/STAT5 signaling in the primary mediastinal B-cell lymphoma cell line MedB-1.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 139
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 198
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 27685
+    },
+    {
+     "name": "model.xml",
+     "bytes": 17866
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 2426
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 2563
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 8,
+    "experiments": 4,
+    "conditions": 4,
+    "measurements": 205,
+    "estimated": 39,
+    "fixed": 0
+   },
+   "model": {
+    "species": 14,
+    "reactions": 16,
+    "compartments": 2,
+    "parameters": 19,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1158/0008-5472.CAN-10-2987"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Raimundez_PCB2020",
+   "description": "Reaction network model of EGFR and MET signaling to ERK and AKT in two gastric cancer cell lines in response to EGF and the anti-EGFR antibody cetuximab.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 41376
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 20300
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 95214
+    },
+    {
+     "name": "model.xml",
+     "bytes": 76479
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 21168
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 14520
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 79,
+    "experiments": 170,
+    "conditions": 174,
+    "measurements": 627,
+    "estimated": 136,
+    "fixed": 13
+   },
+   "model": {
+    "species": 22,
+    "reactions": 67,
+    "compartments": 1,
+    "parameters": 101,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1371/journal.pcbi.1007147"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "SalazarCavazos_MBoC2020",
+   "description": "Reaction network model of EGFR dimerization, multisite phosphorylation and binding of the adaptor proteins GRB2 and SHC1, generated from a rule-based model.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 117
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 146
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 1550
+    },
+    {
+     "name": "model.xml",
+     "bytes": 492880
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 714
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 416
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 4,
+    "experiments": 4,
+    "conditions": 4,
+    "measurements": 18,
+    "estimated": 6,
+    "fixed": 0
+   },
+   "model": {
+    "species": 75,
+    "reactions": 618,
+    "compartments": 1,
+    "parameters": 50,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1091/mbc.E19-09-0548"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Schwen_PONE2014",
+   "description": "Reaction network model of insulin binding, internalization and degradation in two subpopulations of isolated hepatocytes with low and high insulin binding.",
+   "encoding": "collection",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 188
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 506
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 41428
+    },
+    {
+     "name": "model.xml",
+     "bytes": 20382
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 1549
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 3176
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 4,
+    "experiments": 19,
+    "conditions": 7,
+    "measurements": 286,
+    "estimated": 30,
+    "fixed": 0
+   },
+   "model": {
+    "species": 11,
+    "reactions": 14,
+    "compartments": 1,
+    "parameters": 27,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1371/journal.pone.0133653"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": -943.9993,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Smith_BMCSystBiol2013",
+   "description": "Large reaction network model of insulin signaling in rodent adipocytes and its regulation by oxidative stress.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 10975
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 2070
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 4391
+    },
+    {
+     "name": "model.xml",
+     "bytes": 350061
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 553
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 3299
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 9,
+    "experiments": 35,
+    "conditions": 35,
+    "measurements": 62,
+    "estimated": 25,
+    "fixed": 54
+   },
+   "model": {
+    "species": 133,
+    "reactions": 367,
+    "compartments": 5,
+    "parameters": 391,
+    "events": 3
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1186/1752-0509-7-41"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": -888198.4365,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Sneyd_PNAS2002",
+   "description": "Kinetic model of the type-2 IP3 receptor, fitted to time courses of calcium release from liver microsomes at varying IP3 and calcium concentrations.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 542
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 540
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 17601
+    },
+    {
+     "name": "model.xml",
+     "bytes": 16993
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 240
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 743
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 1,
+    "experiments": 9,
+    "conditions": 9,
+    "measurements": 135,
+    "estimated": 15,
+    "fixed": 0
+   },
+   "model": {
+    "species": 6,
+    "reactions": 10,
+    "compartments": 2,
+    "parameters": 19,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1073/pnas.032281999"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": 319.7918,
+    "by": "AMICI"
+   },
+   "status": "tolerance",
+   "reason": "the simulations of the collection differ in the conditions Ca_dose_response__5 and __6 by up to 0.027; the log-likelihood agrees with AMICI (319.791777 against 319.791778), the one of the simulations of the collection is 321.36, so they are off; reported upstream"
+  },
+  {
+   "id": "Weber_BMC2015",
+   "description": "Reaction network model of interactions of protein kinase D, a lipid kinase (PI4KIIIbeta) and a ceramide transfer protein (CERT) at the trans-Golgi network.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 597
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 260
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 13254
+    },
+    {
+     "name": "model.xml",
+     "bytes": 22635
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 1122
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 2081
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 8,
+    "experiments": 2,
+    "conditions": 3,
+    "measurements": 135,
+    "estimated": 36,
+    "fixed": 4
+   },
+   "model": {
+    "species": 7,
+    "reactions": 21,
+    "compartments": 1,
+    "parameters": 38,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1186/s12918-015-0147-1"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": -296.2018,
+    "by": "AMICI"
+   },
+   "status": "pass"
+  },
+  {
+   "id": "Zhao_QuantBiol2020",
+   "description": "Compartmental epidemiological model of COVID-19 in Wuhan, Hubei and the rest of China, with quarantined and unquarantined infected individuals.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 1680
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 446
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 13842
+    },
+    {
+     "name": "model.xml",
+     "bytes": 69048
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 958
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 2173
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 5,
+    "experiments": 7,
+    "conditions": 7,
+    "measurements": 82,
+    "estimated": 28,
+    "fixed": 1
+   },
+   "model": {
+    "species": 5,
+    "reactions": 3,
+    "compartments": 1,
+    "parameters": 37,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/pubmed/32219006"
+   ],
+   "reference": null,
+   "status": "pass"
+  },
+  {
+   "id": "Zheng_PNAS2012",
+   "description": "Reaction network model of the combinatorial methylation of lysines 27 and 36 on histone H3.",
+   "encoding": "converted",
+   "files": [
+    {
+     "name": "conditions.tsv",
+     "bytes": 85
+    },
+    {
+     "name": "experiments.tsv",
+     "bytes": 157
+    },
+    {
+     "name": "measurements.tsv",
+     "bytes": 5390
+    },
+    {
+     "name": "model.xml",
+     "bytes": 92169
+    },
+    {
+     "name": "observables.tsv",
+     "bytes": 5758
+    },
+    {
+     "name": "parameters.tsv",
+     "bytes": 2568
+    },
+    {
+     "name": "problem.yaml",
+     "bytes": 265
+    }
+   ],
+   "counts": {
+    "observables": 15,
+    "experiments": 1,
+    "conditions": 2,
+    "measurements": 60,
+    "estimated": 46,
+    "fixed": 0
+   },
+   "model": {
+    "species": 15,
+    "reactions": 60,
+    "compartments": 1,
+    "parameters": 47,
+    "events": 0
+   },
+   "references": [
+    "http://identifiers.org/doi/10.1073/pnas.1205707109"
+   ],
+   "reference": {
+    "kind": "nominal",
+    "llh": 278.3335,
+    "by": "AMICI"
+   },
+   "status": "tolerance",
+   "reason": "the simulations of the collection are its measurements (Benchmark-Models-PEtab#181); the log-likelihood agrees with AMICI (278.333560 against 278.333533)"
+  }
+ ]
+}

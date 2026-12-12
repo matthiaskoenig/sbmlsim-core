@@ -8,9 +8,13 @@ The PEtab dashboard opens a [PEtab](https://petab.readthedocs.io) v2 problem in 
 
 ## What it does
 
-Open one of the examples, or drop the files of your own problem: its YAML, its TSV tables and its SBML models, as files, a folder or a zip.
+Open one of the examples, a problem of the [PEtab benchmark collection](#the-petab-benchmark-collection), or drop the files of your own problem: its YAML, its TSV tables, its SBML models and its README, as files, a folder or a zip. The query of the page links to an example or a problem of the collection, e.g. [`?example=midazolam_iv_po`](petab_app/index.html?example=midazolam_iv_po){ target="_blank" } or [`?benchmark=Bachmann_MSB2011`](petab_app/index.html?benchmark=Bachmann_MSB2011){ target="_blank" }, which the page opens; the address follows the problem which is open. "Open another" in the header goes back to the choice of a problem.
 
-The tables show every id as a link: a name in a cell goes to the row which defines it, the id in its defining cell lists the rows of every table which use it, and back and forward retrace the way.
+An open problem is one page across the width of the window: its overview and its tables. The overview is its README (or the description of the collection), its reference and license, where its files come from, and its counts: the observables, experiments, conditions and measurements, the estimated and the fixed parameters, and the species, reactions, compartments, parameters and events of its models, read from their SBML.
+
+The tables (measurements, observables, parameters, experiments, conditions, mappings and the ids of the model, whichever the problem has) are tabs with their row counts below the overview, sortable by every column. They show every id as a link: a name in a cell goes to the row which defines it, the id in its defining cell lists the rows of every table which use it, and back and forward retrace the way.
+
+One search above both (`/` goes to it) filters the overview and every table at once: the passages of the README and the rows of every table which hold all its words, the count of the matching rows on the tab of every table, the words marked where they are. Clearing it gives everything back. It searches the rows as the typing pauses, and a table draws its first 300 rows with more on request, so a problem of tens of thousands of measurements stays quick.
 
 A fit runs from several starts at once, the nominal point and points drawn in the bounds, and draws the objective of every iteration of every start as it runs; a fit can be cancelled at any step.
 
@@ -36,7 +40,7 @@ An empty field of the settings is the default of the engine, which the field sho
 
 ## How it runs
 
-Everything runs in the browser and no file leaves the machine.
+Everything runs in the browser. Your own problem never leaves the machine: its files are read by the page. A problem of the benchmark collection is downloaded when it is opened, from GitHub or from this site (see below); the examples come with the page.
 
 The models are compiled by `compiler.wasm`, simulated by `engine.wasm` on a pool of workers, and every figure is a `figure/1` spec drawn by `plot.wasm`, as in the [JavaScript host](javascript.md).
 
@@ -48,13 +52,21 @@ A problem of PEtab v1 is refused; `petab.v2.petab1to2` of the Python package `pe
 
 ## The examples
 
-Boehm 2014 and Perelson 1996 are problems of the [PEtab benchmark collection](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab), under BSD-3-Clause.
+Boehm 2014 and Perelson 1996 are problems of the [PEtab benchmark collection](https://github.com/PEtab-dev/petab-benchmark-problems), under BSD-3-Clause.
 
 The hydrochlorothiazide problem is a whole-body model of sbmlsim under CC BY 4.0, its tables under MIT.
 
 The ¹³C-methacetin breath test, midazolam and tirzepatide are the pharmacokinetic fits of [pkdb_models](https://github.com/matthiaskoenig/pkdb_models), their training data exported with `run_petab --portable` of pkpdsim at the adopted fit: oral, intravenous and oral, and subcutaneous doses. Their models are under CC BY-SA 4.0, their tables under MIT; the reference of each is the best log-likelihood of 10 starts in `sbmlsim_core.petab`. The estimated error model of midazolam is two of its studies, exported by sbmlsim with `ErrorModel(kind="log")`: five parameters of the model and the noise parameters `sigma_s` of midazolam and 1-hydroxymidazolam in plasma.
 
 Their files, READMEs and licenses are in `apps/petab-dashboard/examples/`.
+
+## The PEtab benchmark collection
+
+The page lists the 35 problems of the [PEtab benchmark collection](https://github.com/PEtab-dev/petab-benchmark-problems) (BSD-3-Clause) at the commit `c44d5ede` which the tests of `crates/petab` pin, searchable by their id, journal and description and filtered by their outcome. Each shows its counts and the size of its model, and its outcome in those tests: Verified (28) where its simulations and its log-likelihood agree with the collection and AMICI, Differs (6) where they do not, with the reason of the baseline, and Not tested for `Froehlich_CellSystems2018`, which the tests leave out (9169 experiments) and which is not converted, so it cannot be opened.
+
+The dashboard reads PEtab v2 only, and the collection has two problems in PEtab v2 (`Boehm_JProteomeRes2014` and `Schwen_PONE2014`): those are downloaded from `raw.githubusercontent.com` at the commit. The other 32 are in PEtab v1 there; they are the conversions of sbmlsim which the tests run (`uv run scripts/petab_benchmark.py download`), which the build of the documentation serves beside the page.
+
+The index of the list, `apps/petab-dashboard/benchmark/index.json`, is written by `uv run scripts/petab_benchmark.py index` from the downloaded collection and the baseline of the tests, and committed.
 
 ## Building it
 
@@ -67,4 +79,6 @@ npm run assets   # builds the command line and writes its runtime to public/runt
 npm run dev
 ```
 
-`npm test` runs its tests, against the engine and `plot.wasm` when the runtime is written; `npm run build && npm run check:browser` checks the built app in headless Chrome: a fit, the plots of its report, an expanded plot, the downloads, the dark theme, a narrow screen, and the Fisher information, two profiles, the Sobol indices and the elementary effects of Morris of small designs at the best fit.
+`npm run assets` also copies the converted problems of the benchmark collection into `public/benchmark/` from the download of `uv run scripts/petab_benchmark.py download` (`npm run assets -- --benchmark-only` copies only them); without the download the page lists them and says that this build has no conversions. The build of the documentation requires them (`PETAB_DASHBOARD_REQUIRE_BENCHMARK=1`).
+
+`npm test` runs its tests, against the engine and `plot.wasm` when the runtime is written; `npm run build && npm run check:browser` checks the built app in headless Chrome: the page of a problem and its search, a fit, the plots of its report, an expanded plot, the downloads, the dark theme, a narrow screen, and the Fisher information, two profiles, the Sobol indices and the elementary effects of Morris of small designs at the best fit.

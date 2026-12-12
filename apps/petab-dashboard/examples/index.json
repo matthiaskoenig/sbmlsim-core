@@ -5,7 +5,8 @@
     "citation": "Boehm et al., J. Proteome Res. 13 (2014) 5685",
     "note": "A problem of the PEtab benchmark collection: three observables which are formulas over several species, and a published optimum a fit reaches.",
     "yaml": "problem.yaml",
-    "reference": { "kind": "optimum", "llh": -138.2 }
+    "reference": { "kind": "optimum", "llh": -138.2 },
+    "license": "BSD-3-Clause"
   },
   {
     "id": "Perelson_Science1996",
@@ -13,7 +14,8 @@
     "citation": "Perelson et al., Science 271 (1996) 1582",
     "note": "The smallest problem: the viral load of HIV-1 over the first week of a protease inhibitor, a decay of two compartments.",
     "yaml": "problem.yaml",
-    "reference": null
+    "reference": null,
+    "license": "BSD-3-Clause"
   },
   {
     "id": "hctz_iv",
@@ -21,7 +23,8 @@
     "citation": "Beermann et al. 1976, fitted in sbmlsim",
     "note": "A whole-body pharmacokinetic model of 228 kB compiled in the browser, with three parameters over decades.",
     "yaml": "problem.yaml",
-    "reference": { "kind": "nominal", "llh": -10.1238 }
+    "reference": { "kind": "nominal", "llh": -10.1238 },
+    "license": "CC BY 4.0 (model), MIT (tables)"
   },
   {
     "id": "methacetin_po",
@@ -29,7 +32,8 @@
     "citation": "8 studies of pkdb_models (limax), fitted in pkpdsim",
     "note": "A test of the liver function: methacetin demethylated by CYP1A2, its ¹³C exhaled as CO₂ and read out in the breath, with three parameters.",
     "yaml": "problem.yaml",
-    "reference": { "kind": "optimum", "llh": 960.2328 }
+    "reference": { "kind": "optimum", "llh": 960.2328 },
+    "license": "CC BY-SA 4.0 (model), MIT (tables)"
   },
   {
     "id": "midazolam_iv_po",
@@ -37,7 +41,8 @@
     "citation": "27 studies of pkdb_models, fitted in pkpdsim",
     "note": "The probe substrate of CYP3A4 and its metabolite: 769 measurements in 46 experiments, eleven parameters.",
     "yaml": "problem.yaml",
-    "reference": { "kind": "optimum", "llh": 5382.761 }
+    "reference": { "kind": "optimum", "llh": 5382.761 },
+    "license": "CC BY-SA 4.0 (model), MIT (tables)"
   },
   {
     "id": "midazolam_error_model",
@@ -45,7 +50,8 @@
     "citation": "2 studies of pkdb_models, exported by sbmlsim with an error model",
     "note": "Log-normal noise with an SD estimated per group of observables beside five parameters of the model: the noise parameters sigma_s of midazolam and 1-hydroxymidazolam in plasma, 100 measurements.",
     "yaml": "problem.yaml",
-    "reference": { "kind": "optimum", "llh": 944.7131 }
+    "reference": { "kind": "optimum", "llh": 944.7131 },
+    "license": "CC BY-SA 4.0 (model), MIT (tables)"
   },
   {
     "id": "tirzepatide_sc",
@@ -53,6 +59,7 @@
     "citation": "6 studies of pkdb_models, fitted in pkpdsim",
     "note": "A peptide given under the skin, single and repeated doses, with its metabolites in plasma, urine and feces; every measurement has its standard deviation.",
     "yaml": "problem.yaml",
-    "reference": { "kind": "optimum", "llh": 2716.0025 }
+    "reference": { "kind": "optimum", "llh": 2716.0025 },
+    "license": "CC BY-SA 4.0 (model), MIT (tables)"
   }
 ]

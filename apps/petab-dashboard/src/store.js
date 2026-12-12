@@ -1,4 +1,5 @@
-// The state of the dashboard and what changes it: opening a problem (an example or an upload),
+// The state of the dashboard and what changes it: opening a problem (an example, a problem of the
+// PEtab benchmark collection or an upload),
 // fitting it, analysing it (the Fisher information and the profiles at a point, the global
 // sensitivity over the bounds), cancelling what runs. The components read the state and call the
 // actions; the engine (the worker of the fit) comes in from outside, so a test drives the store
@@ -17,17 +18,18 @@ import {
   takeProfilePoints,
 } from "./core/analyses.js";
 
-import { exampleFiles, EXAMPLES } from "./core/examples.js";
+import { BENCHMARK, benchmarkFiles } from "./core/benchmark.js";
+import { exampleDocuments, exampleFiles, EXAMPLES } from "./core/examples.js";
 import { problemFiles, readUpload } from "./core/files.js";
 import { buildIndex } from "./core/links.js";
 import { noiseParameters } from "./core/noise.js";
 import { modelEntities } from "./core/sbml.js";
 import { defaultSettings, fitRequest, openRequest, workersOf } from "./core/settings.js";
 
-/** The views of the dashboard, in the order of its tabs. */
+/** The views of the dashboard, in the order of its tabs: the problem is its overview and its
+ * tables. The page which opens a problem, `"open"`, has no tab of its own. */
 export const VIEWS = [
   { key: "problem", label: "Problem" },
-  { key: "tables", label: "Tables" },
   { key: "fit", label: "Fit" },
   { key: "results", label: "Results" },
   { key: "identifiability", label: "Identifiability" },
@@ -36,6 +38,26 @@ export const VIEWS = [
 
 /** The analyses of a problem, none run yet. */
 const noAnalyses = () => ({ fisher: null, profile: null, sensitivity: null });
+
+/**
+ * The query of the link to a problem, `?example=<id>` or `?benchmark=<id>`; none for an upload,
+ * which only the machine of its reader has.
+ */
+export function problemLink(problem) {
+  if (problem?.source === "example") return `?example=${encodeURIComponent(problem.example.id)}`;
+  if (problem?.source === "benchmark") return `?benchmark=${encodeURIComponent(problem.benchmark.id)}`;
+  return "";
+}
+
+/** The problem a query links to: `{ kind: "example"|"benchmark", id }`, `null` for none. */
+export function linkedProblem(search) {
+  const query = new URLSearchParams(search);
+  for (const kind of ["example", "benchmark"]) {
+    const id = query.get(kind);
+    if (id) return { kind, id };
+  }
+  return null;
+}
 
 /** Whether an error of the engine is the abort of a cancel. */
 const aborted = (error) => error?.name === "AbortError";
@@ -67,9 +89,11 @@ function sameOpen(a, b) {
 /**
  * The store of a dashboard.
  *
- * @param {{engine: object, cores?: number}} options the engine of `engine.js` (or a test's)
+ * @param {{engine: object, cores?: number, fetch?: typeof fetch, base?: string}} options the engine of
+ *   `engine.js` (or a test's), the cores of the machine, the fetch the problems of the benchmark
+ *   collection are downloaded with and the URL the page is served from
  */
-export function createStore({ engine, cores = 4 }) {
+export function createStore({ engine, cores = 4, fetch: download = (...args) => globalThis.fetch(...args), base = "./" }) {
   const state = reactive({
     view: "problem",
     busy: null,
@@ -94,7 +118,10 @@ export function createStore({ engine, cores = 4 }) {
    * and its analyses stay, but the analyses of other tolerances of the integrator. `hold` keeps
    * the engine busy after a problem opened, for the action which opened it.
    */
-  async function open({ files, yaml, title, source, example = null }, { again = false, as = null, hold = false } = {}) {
+  async function open(
+    { files, yaml, title, source, example = null, benchmark = null, readme = null, license = null, reference = null },
+    { again = false, as = null, hold = false } = {},
+  ) {
     if (state.busy) return false;
     const options = as ? { relativeTolerance: as.relativeTolerance, absoluteTolerance: as.absoluteTolerance } : openRequest(state.settings).options;
     const workers = as ? as.workers : workersOf(state.settings);
@@ -111,6 +138,12 @@ export function createStore({ engine, cores = 4 }) {
         title,
         source,
         example,
+        benchmark,
+        // what the page tells about the problem beside its tables: its README and its license as
+        // texts, and the log-likelihood the results compare a fit with
+        readme,
+        license,
+        reference,
         yaml,
         yamlText: files[yaml],
         summary: markRaw(summary),
@@ -127,6 +160,7 @@ export function createStore({ engine, cores = 4 }) {
         files: markRaw(files),
       };
       if (!again) {
+        state.view = "problem";
         state.fit = null;
         state.result = null;
         state.analysisSettings = defaultAnalysisSettings(summary);
@@ -154,14 +188,51 @@ export function createStore({ engine, cores = 4 }) {
     if (state.busy) return false;
     const example = EXAMPLES.find((entry) => entry.id === id);
     state.error = null;
+    if (!example) {
+      state.error = { title: "The example could not be loaded", message: `there is no example ${id}` };
+      return false;
+    }
     let files;
+    let documents;
     try {
-      files = await exampleFiles(id);
+      [files, documents] = await Promise.all([exampleFiles(id), exampleDocuments(id)]);
     } catch (error) {
       state.error = { title: "The example could not be loaded", message: error.message };
       return false;
     }
-    return open({ files, yaml: example.yaml, title: example.title, source: "example", example });
+    return open({ files, yaml: example.yaml, title: example.title, source: "example", example, ...documents, reference: example.reference });
+  }
+
+  /**
+   * Opens a problem of the PEtab benchmark collection, its files downloaded (from GitHub, or from
+   * the conversions beside the page) while the page says how far.
+   */
+  async function openBenchmark(id) {
+    if (state.busy) return false;
+    const benchmark = BENCHMARK.find((entry) => entry.id === id);
+    state.error = null;
+    if (!benchmark) {
+      state.error = { title: "The benchmark problem could not be loaded", message: `the collection has no problem ${id}` };
+      return false;
+    }
+    const where = benchmark.encoding === "collection" ? "GitHub" : "this site";
+    state.busy = "opening";
+    state.stage = `Downloading ${id} from ${where}`;
+    let files;
+    try {
+      files = await benchmarkFiles(benchmark, {
+        fetch: download,
+        base,
+        onProgress: (done, total) => (state.stage = `Downloading ${id} from ${where}: ${done} of ${total} files`),
+      });
+    } catch (error) {
+      state.error = { title: "The benchmark problem could not be loaded", message: error.message };
+      return false;
+    } finally {
+      state.busy = null;
+      state.stage = "";
+    }
+    return open({ files, yaml: "problem.yaml", title: id, source: "benchmark", benchmark, reference: benchmark.reference });
   }
 
   /** Opens the files a reader chose or dropped: files, a folder or a zip. */
@@ -177,6 +248,13 @@ export function createStore({ engine, cores = 4 }) {
     }
     const name = problem.yaml.replace(/\.ya?ml$/i, "");
     return open({ ...problem, title: name === "problem" ? "Uploaded problem" : name, source: "upload" });
+  }
+
+  /** Opens the problem of a link (`linkedProblem`). */
+  async function openLinked(link) {
+    if (link?.kind === "example") return openExample(link.id);
+    if (link?.kind === "benchmark") return openBenchmark(link.id);
+    return false;
   }
 
   /** The steps of a running fit: the cost of every start by iteration and the counters. */
@@ -371,5 +449,5 @@ export function createStore({ engine, cores = 4 }) {
     state.error = null;
   }
 
-  return { state, point, openExample, openUpload, fit, fisher, profile, sensitivity, cancel, dismissError, takeSteps };
+  return { state, point, openExample, openBenchmark, openUpload, openLinked, fit, fisher, profile, sensitivity, cancel, dismissError, takeSteps };
 }
