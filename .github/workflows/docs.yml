@@ -48,10 +48,23 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
+      # the problems of the PEtab benchmark collection which the collection has in PEtab v1 only,
+      # converted to PEtab v2 by sbmlsim (the download of ci.yml), which the dashboard serves
+      - name: Cache the PEtab benchmark collection
+        id: petab-benchmark
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/sbmlsim/petab-benchmark
+          key: petab-benchmark-${{ hashFiles('scripts/petab_benchmark.py') }}
+      - name: Download the PEtab benchmark collection
+        if: steps.petab-benchmark.outputs.cache-hit != 'true'
+        run: uv run scripts/petab_benchmark.py download
       - name: Build the PEtab dashboard into docs/petab_app
         working-directory: apps/petab-dashboard
         env:
           PETAB_DASHBOARD_OUT: ${{ github.workspace }}/docs/petab_app
+          # the build fails without the conversions of the benchmark collection
+          PETAB_DASHBOARD_REQUIRE_BENCHMARK: "1"
         run: |
           cargo build -p sbmlsim-cli --features browser
           npm ci --no-audit --no-fund

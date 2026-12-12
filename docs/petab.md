@@ -419,6 +419,8 @@ cargo test --release -p sbmlsim-petab --test benchmark -- --nocapture
 
 `SBMLSIM_BENCHMARK_PATH` names another directory of the collection; `SBMLSIM_PETAB_BENCHMARK_BASELINE=write` rewrites the baseline.
 
+`uv run scripts/petab_benchmark.py index` writes the downloaded collection into the index of the [PEtab dashboard](petab_dashboard.md#the-petab-benchmark-collection), `apps/petab-dashboard/benchmark/index.json`, with the outcome of every problem in this test. Run it again after the baseline or the commit changed.
+
 ## A fit of sbmlsim as PEtab
 
 The hydrochlorothiazide fit of pkdb_models (6 parameters, 59 experiments, 777 measurements, a steady state before every experiment, repeated doses as changes), written by sbmlsim (`python -m sbmlsim.run run petab`), evaluates as in Python:
