@@ -28,6 +28,10 @@ uv run scripts/brand_icons.py                                  # into docs/image
 uv run scripts/brand_icons.py ../sbmlsim/docs/images/favicon   # the copy of sbmlsim
 ```
 
+sbmlsim keeps a copy of the two drawings and of these files in `docs/images/favicon/`, with
+`sbmlsim-100x100-300dpi.png`, the mark at 100 px, which the release notes of its old releases
+link.
+
 ## Colours
 
 | Colour | Hex | Use |
