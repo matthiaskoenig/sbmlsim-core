@@ -20,16 +20,16 @@ The release builds and tests nothing again. It publishes the wheels and the runt
     | `js/package.json` and the two entries of `js/package-lock.json` | job `check` of `publish.yml`, against the tag |
     | `CORE_VERSION` of `js/panels.mjs` | `js/prepack.mjs` at `npm pack`, which runs only while the tag publishes |
     | `compiler` of `testdata/golden/model.json` | `cargo test --all-features -p sbmlsim-host`, job `test-host` of `ci.yml` |
-    | header and `CORE_VERSION` of `python/sbmlsim_core/web/sbmlsim-core.js`, the inline build of the JavaScript host | `python/tests/test_web.py`, job `python-bindings` of `ci.yml` |
+    | header and `CORE_VERSION` of `python/sbmlsim_core/web/sbmlsim-core.js`, the inline build of the JavaScript host | `python/tests/test_web.py`, job `wheel (linux-x86_64)` of `ci.yml` |
     | the examples: the CDN URLs of `js/README.md` and `docs/javascript.md`, the compiler of `docs/simulating.md`, the four `tag = "vX.Y.Z"` git dependencies and the `sbmlsim-sbml = "x.y"` requirement of `docs/rust.md` | nothing |
 
-    A version left behind in the golden model fails `test-host` and with it every job which builds a wheel: half of the checks go red while `testsuite-parity` and `testsuite-cases` stay green.
+    A version left behind in the golden model fails `test-host` and with it every job which builds a wheel, while `testsuite-parity` and `testsuite-cases` stay green.
 
     `CORE_VERSION` of `js/panels.mjs` is the one version no check of a pull request compares, so a release which gets it wrong fails after the tag exists.
 
 4. Regenerate the inline build, which is never edited by hand: `cd js && npm ci && node build.mjs`, then `node build.mjs --check` compares the committed build with its sources.
 5. Make sure everything passes: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --all-features` (builds `engine.wasm` and needs `WASI_SDK_PATH`, see [Installation](docs/installation.md#building)).
-6. Push the branch, open the pull request against `develop` and merge it once the checks are green. The merge starts the run of `ci.yml` on `develop`, which builds and tests all five wheels, including macOS x86_64, which no pull request builds.
+6. Push the branch, open the pull request against `develop` and merge it once the checks are green. The merge starts the run of `ci.yml` on `develop`, which builds and tests all five wheels; a pull request builds the one of linux x86_64 alone.
 7. Tag the merged commit on `develop` and push the tag (right after the merge is fine). Check the version first:
 
     ```bash
@@ -56,28 +56,32 @@ gh workflow run publish.yml --ref develop -f sha=<commit of develop>
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request and every push to `develop`; `docs.yml` builds the documentation next to it.
+`.github/workflows/ci.yml` runs on every pull request and every push to `develop`; `docs.yml` builds the documentation next to it, and `slow.yml` runs the long tests every night.
 
 | Job | What it runs |
 | --- | --- |
-| `lint` | `cargo fmt`, `cargo check` and `cargo clippy` of every target and feature; clippy and the tests of every crate built for `wasm32-wasip1` (the engine, its solvers, sensitivity analysis, statistics, sampling, the chaos fit and the samplers of the posterior) |
-| `test` | `cargo test --all-features` of the workspace except `sbmlsim-host`, the command line and the math library |
-| `test-host` | `cargo test --all-features -p sbmlsim-host`, the slowest crate, next to `test` |
+| `lint` | `cargo fmt`, `cargo check` and `cargo clippy` of every target and feature, and that the python extension has no WebAssembly engine among its dependencies |
+| `wasm32-wasip1` | clippy and the tests of every crate built for `wasm32-wasip1` (the engine, its solvers, sensitivity analysis, statistics, sampling, the chaos fit, the samplers of the posterior and the requests of a fit), which give the bits of their native tests |
+| `test` | the tests of the workspace with every feature (`cargo nextest run`, and `cargo test --doc`) except `sbmlsim-host` |
+| `test-host` | `cargo test --all-features -p sbmlsim-host`, next to `test` |
 | `compiler_builds_for_wasm32_unknown_unknown`, `plot_wasm_same_bytes` | the compiler and the figure renderer in wasm, as a page runs them |
-| `same_bits_as_wasmtime` | the JavaScript host in Node against the wasmtime host, byte for byte |
-| `testsuite-parity`, `testsuite-c-target`, `testsuite-cases`, `testsuite-cases-optimizer` | the SBML Test Suite against its baselines; `testsuite-cases-optimizer` runs the test `optimized_bits_equal`, which `testsuite-cases` skips with the same filter |
-| `python-bindings` | the python package on an editable install: ruff, the tests and the type check |
-| `wheels` | `wheels.yml`: the runtime once (`runtime`), then one abi3 wheel per platform (the linux wheels linked with zig against glibc 2.28, `SBMLSIM_CORE_WASM_DIR` pointing at the runtime), each installed in a fresh environment and tested: every python from 3.12 to 3.15 on linux x86_64, python 3.12 and 3.15 on linux aarch64 and macOS, python 3.12 on windows |
+| `same_bits_as_wasmtime` | the JavaScript host in Node against the wasmtime host, byte for byte, over every passing case of the SBML Test Suite |
+| `testsuite-parity` | the SBML Test Suite against its baselines on the native engine with the model code of the C target: the analytic and the difference Jacobian, without the optimizer, and the composed models of comp |
+| `testsuite-cases` | the tests which read the prepared cases of the SBML Test Suite: the runner, the reader, the IR, the compiler and the C target, the bits with and without the optimizer and of split modules |
+| `wheels` | `wheels.yml`: on `develop` the runtime once (`runtime`), then one abi3 wheel per platform (the linux wheels linked with zig against glibc 2.28, `SBMLSIM_CORE_WASM_DIR` pointing at the runtime), each installed in a fresh environment and tested: every python from 3.12 to 3.15 on linux x86_64, python 3.12 and 3.15 on linux aarch64 and macOS, python 3.12 on windows. The job of linux x86_64 also runs ruff, the oracles of the exports and of the sensitivity analysis, and the type check of the stub and the tests |
 | `prune-caches` | push to `develop` only, after every other job: deletes the cache entries no run restores again (`scripts/prune_caches.py`) |
 
-The slow tests are split over jobs which run side by side, so no job of a pull request takes much longer than the others. Each test runs in exactly one job: `test` excludes the package `test-host` selects, and `testsuite-cases` skips the names `testsuite-cases-optimizer` filters for. The windows wheel has the longest build and the slowest tests (a minute and a half per python), so it is tested on python 3.12 alone; the wheel is `cp312-abi3`, the same extension on every python, and linux and macOS also test it on 3.15.
+Every job of a pull request takes a few minutes, and no test runs longer than about a minute and a half:
+
+- **The tests are built optimized.** `ci.yml` builds the crates of the workspace at `opt-level` 1 with line tables only (`CARGO_PROFILE_DEV_OPT_LEVEL`, `CARGO_PROFILE_DEV_DEBUG`), and `Cargo.toml` the dependencies of every debug build at `opt-level` 2 (`[profile.dev.package."*"]`): the tests keep their debug assertions and run five to twenty times faster, wasmtime and cranelift above all, which compile every model a test of the hosts runs.
+- **The long tests run every night.** A test too long for a pull request is ignored with its reason (`#[ignore = "slow, ..."]`, or `"a measurement, ..."` for one which measures), and a pull request runs a shorter test of the same property where there is one. `slow.yml` runs every ignored test in a release build every night and on demand (`gh-axi workflow run slow.yml --ref develop`), but those which need a GPU (see [Rust](docs/rust.md)).
+- **A pull request builds one wheel.** It builds and tests the wheel of linux x86_64 on python 3.12, with a runtime it builds itself; the merge to `develop` builds all five wheels and the runtime they share, which is what a release publishes. A run of `ci.yml` by hand on a branch (`gh-axi workflow run ci.yml --ref <branch>`) builds them all as well.
 
 Pull requests and `develop` differ:
 
-- **The macOS x86_64 wheel is built on `develop` only.** macOS runners, the Intel ones most, are shared by every repository of the account and are what a run waits for. A pull request builds and tests the other four wheels; the merge to `develop` builds all five, which is what a release publishes.
 - **A newer push to a pull request cancels its running checks.** A run of `develop` is never cancelled, since a release publishes from it.
 - **Caches are saved by `develop` only.** The repository cache is limited to 10 GB and caches of pull requests evicted those of `develop`, so every rust cache is saved by `develop` (`save-if`) and restored by pull requests.
-    - `same_bits_as_wasmtime`, `testsuite-parity` and `testsuite-c-target` share the release build of the command line (`shared-key: release-cli`, saved by `same_bits_as_wasmtime`); `testsuite-cases-optimizer` restores the cache of `testsuite-cases` (`shared-key: testsuite-cases`). Every other job keeps its own cache: a cache shared over different features made the jobs rebuild most of their crates (python-bindings took 6.8 instead of 1.4 minutes).
+    - `same_bits_as_wasmtime` and `testsuite-parity` share the release build of the command line (`shared-key: release-cli`, saved by `same_bits_as_wasmtime`). Every other job keeps its own cache: a cache shared over different features made the jobs rebuild most of their crates (the editable install of the python package took 6.8 instead of 1.4 minutes).
     - The uv cache (`setup-uv`) is saved by `develop` as well, one per wheel (`cache-suffix`), since the jobs of `ci.yml` share the key of ubuntu-latest and the first of them saved it nearly empty.
     - `uvx` runs maturin from a uv cache directory with a random name, and a rust cache built with another zig directory rebuilds every crate despite a full hit, so the rust cache of a wheel carries the key of its uv cache.
     - wasi-sdk and wasmtime are pinned by version and sha256 in `.github/actions/wasi-sdk` and cached under a key of their sha256, saved by `develop`.

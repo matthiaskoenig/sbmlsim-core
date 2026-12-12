@@ -3,7 +3,7 @@
 //!
 //! With `SBMLSIM_CORE_WASM_DIR` the four are copied from that directory. Otherwise they are
 //! built by four nested cargos side by side, each in a target directory of its own
-//! (`wasm-build/<name>` in the target directory of the workspace, kept between builds): the
+//! (`wasm-build-<name>` in the target directory of the workspace, kept between builds): the
 //! engine as a `cdylib` for `wasm32-wasip1` with an imported (and exported) memory, which needs
 //! `WASI_SDK_PATH` for the C of `sbmlsim-csolvers`, mathlib for `wasm32-unknown-unknown` with the
 //! release profile, and `compiler.wasm` (`sbmlsim-wasm`, the compiler in a browser) for
@@ -118,16 +118,17 @@ fn main() {
     );
     let target_dir = env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| workspace.join("target"))
-        .join("wasm-build");
+        .unwrap_or_else(|| workspace.join("target"));
     // the four builds run side by side, each in a target directory of its own (a cargo locks its
     // target directory): their profiles and targets share no crate but the build dependencies,
-    // and the link time optimization of each is a single thread for most of its time
+    // and the link time optimization of each is a single thread for most of its time. The
+    // directories are next to the ones of the outer build, where a cache of the target directory
+    // (Swatinem/rust-cache of CI) recognizes them as target directories of their own
     let [engine, mathlib, compiler, plot] = std::thread::scope(|scope| {
         let engine = scope.spawn(|| {
             build(
                 &workspace,
-                &target_dir.join("engine"),
+                &target_dir.join("wasm-build-engine"),
                 &[
                     "rustc",
                     "-p",
@@ -156,7 +157,7 @@ fn main() {
         let mathlib = scope.spawn(|| {
             build(
                 &workspace,
-                &target_dir.join("mathlib"),
+                &target_dir.join("wasm-build-mathlib"),
                 &[
                     "build",
                     "-p",
@@ -174,7 +175,7 @@ fn main() {
         let compiler = scope.spawn(|| {
             build(
                 &workspace,
-                &target_dir.join("compiler"),
+                &target_dir.join("wasm-build-compiler"),
                 &[
                     "build",
                     "-p",
@@ -193,7 +194,7 @@ fn main() {
         let plot = scope.spawn(|| {
             build(
                 &workspace,
-                &target_dir.join("plot"),
+                &target_dir.join("wasm-build-plot"),
                 &[
                     "build",
                     "-p",
