@@ -1,47 +1,3 @@
-/* The colours of sbmlsim, the palette `custom` of `zensical.toml`.
-   Navy is the tile of the mark, teal the species and amber the reaction. Teal and amber are
-   too light for text on white, so the light scheme writes links and the accent in their
-   darker inks (5.2:1 and 5.0:1 on white) and the dark scheme in the colours of the mark. */
-:root {
-  --brand-navy: #12263A;
-  --brand-slate: #33506B;
-  --brand-teal: #3FB8AF;
-  --brand-teal-ink: #1B7A73;
-  --brand-amber: #F2A541;
-  --brand-amber-ink: #A35F0B;
-}
-[data-md-color-primary="custom"] {
-  --md-primary-fg-color: var(--brand-navy);
-  --md-primary-fg-color--light: var(--brand-slate);
-  --md-primary-fg-color--dark: #0B1824;
-  --md-primary-bg-color: #FFFFFF;
-  --md-primary-bg-color--light: #FFFFFFB3;
-  --md-typeset-a-color: var(--brand-teal-ink);
-}
-[data-md-color-accent="custom"] {
-  --md-accent-fg-color: var(--brand-amber-ink);
-  --md-accent-fg-color--transparent: #A35F0B1A;
-}
-/* the dark scheme takes the hue of the navy for its greys */
-[data-md-color-scheme="slate"] {
-  --md-hue: 210;
-}
-[data-md-color-scheme="slate"][data-md-color-primary="custom"] {
-  --md-primary-fg-color: var(--brand-teal);
-  --md-primary-fg-color--light: #6CCBC4;
-  --md-primary-fg-color--dark: var(--brand-teal-ink);
-  --md-primary-bg-color: var(--brand-navy);
-  --md-typeset-a-color: var(--brand-teal);
-}
-[data-md-color-scheme="slate"][data-md-color-accent="custom"] {
-  --md-accent-fg-color: var(--brand-amber);
-  --md-accent-fg-color--transparent: #F2A5411A;
-}
-/* the mark in the header at 32 px, the size of its small drawing, instead of 24 px */
-.md-header__button.md-logo img {
-  height: 1.6rem;
-}
-
 /* the names in the first column of a table (fields, options, calls) are not broken inside */
 .md-typeset table:not([class]) td:first-child code {
   white-space: nowrap;
@@ -65,21 +21,20 @@
   --cd-ink: var(--md-default-fg-color, #1a1a19);
   --cd-soft: var(--md-default-fg-color--light, #6b6b68);
   --cd-line: var(--md-default-fg-color--lighter, #c3c3c0);
-  --cd-accent: var(--brand-teal-ink);
+  --cd-accent: var(--brand-accent, #d2462a);
   color: var(--cd-line); }
-[data-md-color-scheme="slate"] .core-diagram { --cd-accent: var(--brand-teal); }
 .core-diagram text { fill: var(--cd-ink); font-size: 13px; text-anchor: middle;
   font-family: var(--md-text-font-family, system-ui), sans-serif; }
 .core-diagram .cd-sub { fill: var(--cd-soft); font-size: 10.5px; }
 .core-diagram .cd-note { fill: var(--cd-soft); font-size: 11px; font-style: italic; }
 .core-diagram .cd-title { fill: var(--cd-soft); font-size: 11.5px; letter-spacing: .02em; }
 .core-diagram .cd-label { fill: var(--cd-soft); font-size: 11.5px; text-anchor: start; }
-.core-diagram .cd-contract { fill: var(--cd-accent); font-size: 11.5px; text-anchor: start; font-weight: 600; }
+.core-diagram .cd-contract { fill: var(--cd-ink); font-size: 11.5px; text-anchor: start; font-weight: 600; }
 .core-diagram rect { fill: none; stroke: var(--cd-line); stroke-width: 1.5; }
 .core-diagram .cd-active rect { stroke: var(--cd-accent); stroke-width: 2; }
 .core-diagram .cd-artifact rect { stroke-dasharray: 4 3; }
 .core-diagram .cd-instance rect { stroke: var(--cd-soft); stroke-dasharray: 6 4; }
-.core-diagram .cd-module rect { fill: color-mix(in srgb, var(--cd-accent) 7%, transparent); }
+.core-diagram .cd-module rect { fill: color-mix(in srgb, var(--cd-ink) 4%, transparent); }
 .core-diagram .cd-host rect { fill: color-mix(in srgb, var(--cd-ink) 5%, transparent); stroke: none; }
 .core-diagram line { stroke: currentColor; stroke-width: 1.5; }
 .core-diagram .cd-call { stroke: var(--cd-accent); stroke-width: 2; }
