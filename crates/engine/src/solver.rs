@@ -1844,25 +1844,38 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
     /// row major), which are their initial values `dy0/dp` in the first segment and the ones
     /// of the end of the segment before in the ones after it.
     ///
-    /// The error control of the steps is the one of the states alone
-    /// (`CVodeSetSensErrCon(0)`, the default of SUNDIALS): a `df/dp` which is a difference
-    /// quotient is accurate to about 1e-8, and a relative tolerance below that would make the
-    /// error test of a sensitivity fail until the step size collapses.
+    /// The sensitivities take part in the error test of a step (`CVodeSetSensErrCon(1)`, which
+    /// SUNDIALS leaves off by default) where the model carries the analytic `df/dp`: without
+    /// it their local error is never estimated, the steps the states choose leave it
+    /// uncontrolled, and the gradient of an objective can be off by more than itself where the
+    /// objective is right to `1e-7` (a point of `Fujita_SciSignal2010` whose gradient was 3.2
+    /// times its own size away from AMICI's at the relative tolerance `1e-8`, and still 4 % at
+    /// `1e-12`; a state which stays where it is while its sensitivity moves took four steps
+    /// over the run, and the sensitivity was 36 % off).
     ///
-    /// The corrector of a sensitivity converges in the weights of the tolerances of the states
-    /// all the same (`CVodeSensEEtolerances`), whose absolute tolerance the build of CVODES
-    /// raises to a thousand roundings of the largest component of the sensitivity: below
-    /// that, the corrections of a component near 0 stall at the rounding the jacobian carries
-    /// over from the largest one, and the run stops at its maximum number of steps where the
-    /// run without sensitivities succeeds (`SENSITIVITY_WEIGHTS_PATCH` of `sbmlsim-csolvers`).
+    /// A `df/dp` which is a difference quotient (a model without `model_jac_p`) is accurate to
+    /// about 1e-8, and a relative tolerance below that makes the error test of a sensitivity
+    /// fail until the step size collapses; raising the tolerance of the sensitivities to that
+    /// accuracy instead stalls the integration at the zero of a discontinuity of the state. So
+    /// such a model keeps the error test of the states alone, and its sensitivities are as
+    /// accurate as the steps of the states make them.
+    ///
+    /// The tolerances of a sensitivity are the ones of the states (`CVodeSensEEtolerances`),
+    /// whose absolute tolerance of a component the build of CVODES raises to the rounding of
+    /// that component: a thousand roundings of the largest component of the sensitivity, ten
+    /// roundings of the residual of its corrector and a hundredth of the tolerance of the
+    /// state (`SENSITIVITY_WEIGHTS_PATCH` of `sbmlsim-csolvers`). Below that, the corrections
+    /// of a component stall at the rounding, or its error estimate stays above its tolerance,
+    /// and the run stops at its maximum number of steps where the run without sensitivities
+    /// succeeds.
     ///
     /// The corrector is the staggered one (`CV_STAGGERED`), which solves the states of a step
-    /// to convergence by themselves and the sensitivities after them, so that the states of a
-    /// run of sensitivities stay the states of the same run without them (1e-11 of them on the
-    /// decay of one state, against 2e-10 for the simultaneous corrector, which carries the
-    /// sensitivities in the Newton iteration of the step). What is left of the difference is
-    /// the bookkeeping of CVODES around the solves of the sensitivities, which moves where a
-    /// step sets up its linear solver again.
+    /// to convergence by themselves and the sensitivities after them (1e-11 of the states on
+    /// the decay of one state beside the run without sensitivities in the same steps, against
+    /// 2e-10 for the simultaneous corrector, which carries the sensitivities in the Newton
+    /// iteration of the step). The error test of the sensitivities takes the steps they need,
+    /// so the states of a run of sensitivities are the ones of another sequence of steps than
+    /// the run without them, as accurate as those or more.
     ///
     /// The simultaneous corrector is no faster either: on hydrochlorothiazide with ten
     /// parameters a jacobian of the sensitivities is 10.05 ms with it and 9.5 ms with the
@@ -1945,8 +1958,10 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
                     )?;
                 }
                 self.flag(CVodeSensEEtolerances(self.mem), f64::NAN)?;
-                self.flag(CVodeSetSensErrCon(self.mem, 0), f64::NAN)?;
             }
+            // the sensitivities in the error test of a step where their `df/dp` is analytic
+            let errcon = c_int::from(problem.jacobian_p.is_some());
+            self.flag(CVodeSetSensErrCon(self.mem, errcon), f64::NAN)?;
         }
         Ok(())
     }

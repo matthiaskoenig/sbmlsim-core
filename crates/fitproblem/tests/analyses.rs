@@ -5,6 +5,19 @@
 //! `1e-3` of its field, the rule of the record where the C library is glibc, and `1e-5` of the
 //! analyses with another one.
 //!
+//! The Fisher information and the posterior out of the forward sensitivities are held to
+//! `1e-3` of their field instead: the record integrated the sensitivities in the steps of the
+//! states alone, which left their error uncontrolled. Its Fisher information of `hctz_pk` is
+//! `7e-5` of itself away from the converged one (623.829 against 623.785 at the relative
+//! tolerances `1e-10` and `1e-12`, `7.1e-5` of the field over the whole matrix), and its
+//! inverse `1.1e-4`; the engine gives the converged one to `1.6e-6` of the field at the
+//! tolerance of the record (`1e-6`) now that the sensitivities are in the error test of a step
+//! (see `the_fisher_information_of_the_sensitivities_is_the_converged_one`).
+//! The Fisher information of the Laplace likelihood of `likelihood_laplace` weighs the rows
+//! with the inverse of their residuals and moves by `3e-3` between the relative tolerances
+//! `1e-10` and `1e-12`, in the record's integration as in the engine's; at the recorded `1e-12`
+//! the two are `1.5e-4` apart.
+//!
 //! The profile of `KI__HCTZEX_k` of `hctz_pk` fits `Ka_dis_hctz` and `GU__HCTZABS_k` again at
 //! every point, which end on the ridge of their product, where a fit ends depends on the noise of
 //! its steps: sbmlsim's own profiles from the parameter set moved by `1e-13` to `1e-9` end up
@@ -55,6 +68,13 @@ fn analyses_tolerance() -> f64 {
     } else {
         1e-5
     }
+}
+
+/// The rule of the analyses out of the forward sensitivities of the record, the Fisher
+/// information and the posterior: within `1e-3` of the field, the accuracy of the
+/// sensitivities of the record (see the top of this file).
+fn sensitivity_tolerance() -> f64 {
+    1e-3
 }
 
 /// The profile within `1e-3` of its field.
@@ -135,7 +155,7 @@ fn the_fisher_information_is_the_one_of_sbmlsim() {
             "fisher",
             &got,
             &s.record["fisher"],
-            analyses_tolerance(),
+            sensitivity_tolerance(),
         ));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
@@ -160,10 +180,48 @@ fn the_posterior_is_the_one_of_sbmlsim() {
             "posterior",
             &got,
             &s.record["posterior"],
-            analyses_tolerance(),
+            sensitivity_tolerance(),
         ));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The Fisher information of the forward sensitivities of `hctz_pk` at the tolerances of its
+/// record (relative `1e-6`) is the converged one, the one at the relative tolerance `1e-12`,
+/// to `1e-5` of the field (`1.6e-6`): the sensitivities are in the error test of a step. In the
+/// steps of the states alone it was `7.1e-5` of the field away from it (the one of the record).
+#[test]
+fn the_fisher_information_of_the_sensitivities_is_the_converged_one() {
+    let case = Case::read("hctz_pk");
+    let fisher = |document: sbmlsim_fitproblem::FitProblem| {
+        let built = build(&document, &case.models()).unwrap();
+        let analyses = Analyses::new(&document, &built).unwrap();
+        let mut engines = Engines::new(
+            &analyses,
+            loaded(&built.cost),
+            built.evaluation.as_ref().ok().map(loaded),
+            Some(2),
+            None,
+        );
+        let set = setup("hctz_pk", 2).set;
+        let fisher =
+            fisher_information(&analyses, &mut engines, &set, &FisherOptions::default()).unwrap();
+        serde_json::to_value(&fisher).unwrap()
+    };
+    let recorded = fisher(case.document());
+    let converged = fisher(case.document_replaced(
+        "\"relative_tolerance\": 1e-06",
+        "\"relative_tolerance\": 1e-12",
+    ));
+    let mut found = Vec::new();
+    field_differences(
+        &recorded["matrix"],
+        &converged["matrix"],
+        "hctz_pk.fisher.matrix",
+        1e-5,
+        &mut found,
+    );
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 #[test]
@@ -795,7 +853,12 @@ fn the_analyses_of_the_cases_without_a_record_of_them_are_the_ones_of_sbmlsim() 
         let mut compare =
             |what: &str, got: Result<Value, String>, want: &Value| match (got, want.get("error")) {
                 (Ok(got), None) => {
-                    failed.extend(check(name, what, &got, want, analyses_tolerance()))
+                    let tolerance = if what == "metrics" {
+                        analyses_tolerance()
+                    } else {
+                        sensitivity_tolerance()
+                    };
+                    failed.extend(check(name, what, &got, want, tolerance))
                 }
                 (Err(message), Some(error)) => {
                     if error["message"].as_str() != Some(message.as_str()) {

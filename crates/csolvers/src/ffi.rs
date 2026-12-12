@@ -480,7 +480,7 @@ unsafe extern "C" {
         reltolS: sunrealtype,
         abstolS: *mut sunrealtype,
     ) -> c_int;
-    /// Whether the sensitivities take part in the error control of a step (1 by default).
+    /// Whether the sensitivities take part in the error control of a step (0 by default).
     pub fn CVodeSetSensErrCon(cvode_mem: *mut c_void, errconS: sunbooleantype) -> c_int;
     /// The difference quotient of CVODES: [`CV_CENTERED`] or [`CV_FORWARD`] and the ratio at
     /// which it switches to the one of the simultaneous increments.

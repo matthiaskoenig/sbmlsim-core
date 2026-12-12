@@ -532,6 +532,12 @@ def test_an_infinite_time_of_a_fit_is_no_limit() -> None:
 ANALYSES_RTOL = (
     1e-9 if platform.system() == "Linux" and platform.libc_ver()[0] == "glibc" else 1e-5
 )
+#: the Fisher information and the posterior of the forward sensitivities within 1e-3 of their
+#: field: the record integrated the sensitivities in the steps of the states alone, which left
+#: their error uncontrolled (its Fisher information of `hctz_pk` is 7e-5 of itself from the
+#: converged one, which sbmlsim-core gives to 2e-6 at the tolerance of the record), see
+#: `crates/fitproblem/tests/analyses.rs`
+SENSITIVITY_RTOL = 1e-3
 
 
 def _leaves(value: Any) -> list[float] | None:
@@ -622,8 +628,9 @@ def test_the_analyses_are_the_ones_of_sbmlsim(name: str) -> None:
     answer = fitproblem.analyses(document, _models(record), request, threads=2)
     found = []
     for analysis in ("fisher", "posterior", "metrics"):
+        rtol = ANALYSES_RTOL if analysis == "metrics" else SENSITIVITY_RTOL
         found += _field_differences(
-            answer[analysis], recorded[analysis], analysis, ANALYSES_RTOL
+            answer[analysis], recorded[analysis], analysis, rtol
         )
     result = recorded["profile"]["result"]
     for field in ("cost", "profiles", "incomplete", "settings", "fit_settings"):
