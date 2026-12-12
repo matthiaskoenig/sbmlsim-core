@@ -54,12 +54,11 @@ nav = [
     { "Test suite" = "testsuite.md" },
   ] },
   { "Licenses" = "licenses.md" },
-  { "Brand" = "brand.md" },
 ]
 
 [project.theme]
 language = "en"
-# the identity of sbmlsim-core (docs/brand.md): the mark, its favicons and the palette
+# the identity of sbmlsim-core: the mark and its favicons in docs/images/brand/, the palette
 # `custom` of docs/stylesheets/brand.css; the fonts are self-hosted there, so the theme
 # loads none
 favicon = "images/brand/favicon.ico"
