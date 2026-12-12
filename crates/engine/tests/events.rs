@@ -921,3 +921,55 @@ fn an_output_of_many_times_inside_one_step_is_no_stall() {
     assert_eq!(result.n_rows, n as usize);
     assert!(column(&result, "y").iter().all(|y| *y == 0.0));
 }
+
+/// `y' = -1` from 1 and root functions of discontinuities: `y - 1/2`, which CVODE starts again
+/// at, and four `max(y - c, 0)`, which reach zero `1e-10` apart after it, each within the first
+/// step after a restart (of the initial time step `1e-10`), and stay at zero, as the state of a
+/// guard `x <= 0` which underflows to zero.
+fn zeros_which_stay() -> EventModel {
+    EventModel {
+        states: vec![("y", 1.0)],
+        parameters: vec![],
+        rhs: |_, _, _, ydot| ydot[0] = -1.0,
+        events: vec![],
+        discontinuities: vec![
+            |_, y, _| y[0] - 0.5,
+            |_, y, _| (y[0] - (0.5 - 0.5e-10)).max(0.0),
+            |_, y, _| (y[0] - (0.5 - 1.5e-10)).max(0.0),
+            |_, y, _| (y[0] - (0.5 - 2.5e-10)).max(0.0),
+            |_, y, _| (y[0] - (0.5 - 3.5e-10)).max(0.0),
+        ],
+    }
+}
+
+#[test]
+fn a_root_function_which_stays_at_zero_after_a_root_without_a_restart_is_no_error() {
+    // libroadrunner's guard does not start CVODE again at the third root close (within the
+    // relative tolerance as a distance in time) to the last applied one: CVODE goes on from that
+    // root, and a root function which is zero there and just after it (`cvRcheck2`) made it
+    // refuse to go on, "Root found at and very near t" (`CV_ILL_INPUT`). In the machine
+    // perfusion model of pkdb_models at a pump flow of 0 the oxygen of the cells of the zones
+    // underflows to zero in rounding noise, and the root functions of their guards `o2 <= 0`
+    // reach zero again and again close together. Started again at such a root, CVODE sets a
+    // root function which stays at zero inactive (`cvRcheck1`) and goes on.
+    for output in [
+        Output::Times((0..=4).map(|k| f64::from(k) / 4.0).collect()),
+        Output::IntegratorSteps,
+    ] {
+        let mut req = request(0.0, 1.0, output.clone(), 1);
+        req.settings.relative_tolerance = 1e-6;
+        req.settings.initial_time_step = 1e-10;
+        let result = bounded(
+            move || {
+                let model = zeros_which_stay();
+                simulate(&model, &model.description(), &req)
+            },
+            20,
+        )
+        .unwrap_or_else(|error| panic!("{output:?}: {error}"));
+        let time = column(&result, "time");
+        assert!(time[time.len() - 1] == 1.0, "{output:?}: {time:?}");
+        let y = column(&result, "y");
+        assert!(y[y.len() - 1].abs() < 1e-8, "{output:?}: {y:?}");
+    }
+}

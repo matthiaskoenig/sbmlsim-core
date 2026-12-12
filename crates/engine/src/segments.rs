@@ -9,7 +9,7 @@ use crate::changes::Changes;
 use crate::events::{END_RTOL, Events, Probe, time_scale};
 use crate::jumps::{Carry, rate_after, rate_before, root_shift};
 use crate::model::ModelFns;
-use crate::roots::RootGuard;
+use crate::roots::{RootGuard, stays_at_zero};
 use crate::solver::{Integrator, Problem};
 use crate::stops::{TimeRoots, Zero};
 use crate::{EngineError, OUTPUT_LIMIT_FLAG, STALL_FLAG};
@@ -1697,6 +1697,8 @@ fn integrate_stops<const DAE: bool, H: crate::delay::Mode>(
     }
 
     let mut started = false;
+    // whether the last call of CVODE returned at a zero of a root function
+    let mut at_root = false;
     let mut stop = end;
     let mut advance = Advance::new(t);
     let resolution = END_RTOL * time_scale(start, end);
@@ -1812,6 +1814,9 @@ fn integrate_stops<const DAE: bool, H: crate::delay::Mode>(
             }
             continue;
         }
+        // CVODE goes on from its last return at a zero of a root function, which the guard did
+        // not start it again at
+        let goes_on_at_root = started && at_root;
         if !started {
             cvode.start(t, y, tstop, settings, n_roots)?;
             start_sensitivities(cvode, problem, recorder.sensitivities.as_ref())?;
@@ -1829,13 +1834,23 @@ fn integrate_stops<const DAE: bool, H: crate::delay::Mode>(
             }
             stop = tstop;
         }
-        let (tret, flag) = if steps {
-            cvode.integrate(problem, tstop, CV_ONE_STEP)?
+        let called = if steps {
+            cvode.integrate(problem, tstop, CV_ONE_STEP)
         } else {
             let tout = out.times.get(out.next).map_or(tstop, |x| x.min(tstop));
             guard.limit(cvode, t)?;
-            cvode.integrate(problem, tout, CV_NORMAL)?
+            cvode.integrate(problem, tout, CV_NORMAL)
         };
+        let (tret, flag) = match called {
+            // a root function which stays at that zero: CVODE starts again there
+            Err(error) if goes_on_at_root && stays_at_zero(&error) => {
+                started = false;
+                at_root = false;
+                continue;
+            }
+            called => called?,
+        };
+        at_root = flag == CV_ROOT_RETURN;
         recorder.last_step(cvode)?;
         // a zero of a root function of the time alone which the integration stopped at
         let zero = if flag == CV_TSTOP_RETURN || (flag == CV_ROOT_RETURN && tret == tstop) {
