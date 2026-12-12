@@ -3,6 +3,7 @@
 // error of the last action, and the views.
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 
+import AppFooter from "./components/AppFooter.vue";
 import FitView from "./components/FitView.vue";
 import Icon from "./components/Icon.vue";
 import IdentifiabilityView from "./components/IdentifiabilityView.vue";
@@ -138,6 +139,7 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
       <IdentifiabilityView v-else-if="state.view === 'identifiability' && state.problem && state.analysisSettings" />
       <SensitivityView v-else-if="state.view === 'sensitivity' && state.problem && state.analysisSettings" />
     </main>
+    <AppFooter />
   </div>
 </template>
 
