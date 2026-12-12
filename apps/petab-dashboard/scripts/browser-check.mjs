@@ -130,6 +130,24 @@ function launch(profile) {
   });
 }
 
+/**
+ * Chrome of `launch`, started a second time when the first does not listen in time: a runner of
+ * CI now and then keeps a fresh Chrome from starting for longer than that. Every try has a
+ * profile of its own, which `profiles` collects for their removal at the end.
+ */
+async function start(profiles) {
+  for (let attempt = 1; ; attempt += 1) {
+    const profile = mkdtempSync(path.join(tmpdir(), "petab-dashboard-chrome-"));
+    profiles.push(profile);
+    try {
+      return await launch(profile);
+    } catch (error) {
+      if (attempt === 2) throw error;
+      console.error(`browser-check: ${error.message.split("\n")[0]}, starting it once more`);
+    }
+  }
+}
+
 /** A session of the DevTools protocol over a WebSocket: `send(method, params)` and `on(method, f)`. */
 async function connect(url) {
   const socket = new WebSocket(url);
@@ -176,9 +194,9 @@ async function main() {
   if (!existsSync(path.join(DIST, "index.html"))) throw new Error(`${DIST} has no build: run 'npm run build'`);
   const server = await serve();
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const profile = mkdtempSync(path.join(tmpdir(), "petab-dashboard-chrome-"));
+  const profiles = [];
   const downloads = mkdtempSync(path.join(tmpdir(), "petab-dashboard-downloads-"));
-  const { child, endpoint } = await launch(profile);
+  const { child, endpoint } = await start(profiles);
   let page = null;
   try {
     const browser = await connect(endpoint);
@@ -387,7 +405,7 @@ async function main() {
     // the helpers of Chrome may still write the profile for a moment after Chrome exited,
     // which a single removal meets as ENOTEMPTY
     const removal = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
-    rmSync(profile, removal);
+    for (const profile of profiles) rmSync(profile, removal);
     rmSync(downloads, removal);
   }
 }
