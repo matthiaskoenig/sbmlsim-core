@@ -9,7 +9,7 @@
 //! each reading the observable of its row.
 
 use crate::document::{FitProblem, ObservableModel, Observation, PlaceholderValue};
-use crate::names::observable_id;
+use crate::names::{column_key, observable_id};
 
 /// The relative tolerance within which a value of the data is a value of a dimension,
 /// sbmlsim's `END_RTOL`.
@@ -206,7 +206,7 @@ fn observable_parts(document: &FitProblem, k: usize) -> Vec<Part> {
     let Some(rows) = placeholder_rows(observable, n) else {
         return whole(None);
     };
-    let names = observable_names(&mapping.mapping, rows.len());
+    let names = observable_names(&column_key(document, k), rows.len());
     if observable.placeholders.is_empty() {
         return whole(Some(names[0].clone()));
     }

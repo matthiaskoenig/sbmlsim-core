@@ -1244,3 +1244,70 @@ fn a_document_problem_of_draws_draws_from_its_draw_seed() {
     assert_eq!(seven, problem(Some(7)).unwrap().cost(&x).unwrap());
     assert_ne!(seven, problem(Some(8)).unwrap().cost(&x).unwrap());
 }
+
+/// `likelihood_gsd` with an estimated scale `s` in its noise, `sqrt(sd^2 + s^2)`, which makes
+/// the scale of the noise a column per row of `sd`, and a twin of its experiment
+/// `TwinStudy` under the key `twin_key`, whose `sd` are twice the ones of the experiment.
+fn twin_noise_columns(case: &Case, twin_key: &str) -> sbmlsim_fitproblem::FitProblem {
+    let mut text = serde_json::to_value(case.document()).unwrap();
+    let noise = &mut text["mappings"][0]["noise"];
+    noise["declared"] = serde_json::json!(true);
+    noise["formula"] = serde_json::json!("sqrt(sd^2 + s^2)");
+    noise["parameters"] = serde_json::json!([{
+        "id": "s", "value": 0.1, "estimate": true, "lower": 0.001, "upper": 10.0,
+        "scale": "log10"
+    }]);
+    let mut group = text["groups"][0].clone();
+    group["id"] = serde_json::json!(format!("TwinStudy|{twin_key}"));
+    group["experiment"] = serde_json::json!("TwinStudy");
+    group["mappings"] = serde_json::json!([1]);
+    let mut twin = text["mappings"][0].clone();
+    twin["id"] = serde_json::json!(format!("TwinStudy.{twin_key}"));
+    twin["experiment"] = serde_json::json!("TwinStudy");
+    twin["mapping"] = serde_json::json!(twin_key);
+    twin["group"] = serde_json::json!(1);
+    for row in twin["noise"]["placeholder_values"].as_array_mut().unwrap() {
+        row[0] = serde_json::json!(2.0 * row[0].as_f64().unwrap());
+    }
+    text["groups"].as_array_mut().unwrap().push(group);
+    text["mappings"].as_array_mut().unwrap().push(twin);
+    serde_json::from_value(text).unwrap()
+}
+
+#[test]
+fn mappings_of_one_key_in_two_experiments_have_noise_columns_of_their_own() {
+    // the columns of the model of the fit are named by the key of a mapping, which two
+    // experiments may share: each of two mappings `fm_gmean` reads the scale of its own noise,
+    // as it does under keys of their own, and not the one of the other mapping of its key
+    let case = Case::read("likelihood_gsd");
+    let inputs = case.models();
+    let x = [1.0, -1.0];
+    let evaluated = |twin_key: &str| -> Vec<Vec<f64>> {
+        let document = twin_noise_columns(&case, twin_key);
+        let built = build(&document, &inputs).unwrap();
+        let problem = DocumentProblem::new(
+            &document,
+            &inputs,
+            loaded(&built.cost),
+            built.evaluation.as_ref().ok().map(loaded),
+            Some(1),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        problem
+            .evaluate(&x)
+            .unwrap()
+            .into_iter()
+            .map(|mapping| mapping.weighted)
+            .collect()
+    };
+    let own = evaluated("fm_twin");
+    let shared = evaluated("fm_gmean");
+    // the twin has twice the `sd`, so other residuals than the experiment
+    assert_ne!(own[0], own[1]);
+    for (a, b) in own.iter().flatten().zip(shared.iter().flatten()) {
+        assert!(close(*a, *b), "{own:?} != {shared:?}");
+    }
+}

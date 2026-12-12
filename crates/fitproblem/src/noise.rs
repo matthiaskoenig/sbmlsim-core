@@ -15,7 +15,7 @@ use sbmlsim_scan::CompiledFormula;
 
 use crate::FitProblemError;
 use crate::document::{FitProblem, Objective, ObservableModel, PlaceholderValue, Residual};
-use crate::names::{noise_observable, to_sid};
+use crate::names::{column_key, noise_observable, to_sid};
 use crate::parts::{Part, placeholder_rows};
 
 /// Whether the objective is a likelihood (or a posterior).
@@ -111,7 +111,7 @@ pub(crate) fn noise_column(document: &FitProblem, k: usize) -> Option<String> {
     if !sends_likelihood(document, k) || fixed_noise(document, k).is_some() {
         return None;
     }
-    Some(noise_observable(&document.mappings[k].mapping))
+    Some(noise_observable(&column_key(document, k)))
 }
 
 /// The noise formula of a mapping as an observable model of its placeholders.
