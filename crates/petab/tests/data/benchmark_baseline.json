@@ -9,7 +9,7 @@
     },
     "Crauste_CellSystems2017": {
       "status": "tolerance",
-      "reason": "the simulations agree with the collection at the tolerances 1e-14 and 1e-12 of the problem (PROBLEM_SETTINGS; EarlyEffector grows towards a blow up in finite time); the log-likelihood -190.96398, which the simulations of the collection give as well, differs from the one of AMICI v1.2.0 (-190.96522) by 1.2e-3, just above the tolerance"
+      "reason": "the simulations agree with the collection at the tolerances 1e-14 and 1e-12 of the problem (PROBLEM_SETTINGS; EarlyEffector grows towards a blow up in finite time); the log-likelihood -190.96398, which the simulations of the collection give as well, differs from the reference of AMICI (-190.96522) by 1.2e-3, just above the tolerance; AMICI 1.2.0 itself gives -190.9639775736 at the tolerances 1e-12 and 1e-14 (sbmlsim-core -190.9639775724), so the reference is one of looser tolerances (at the relative tolerance 1e-8 the log-likelihood of either simulator is off by up to 2e-3, at 1e-6 by up to 0.3)"
     },
     "Fujita_SciSignal2010": {
       "status": "tolerance",

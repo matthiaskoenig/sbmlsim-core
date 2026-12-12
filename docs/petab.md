@@ -404,7 +404,7 @@ cargo test -p sbmlsim-petab --test testsuite -- --nocapture
 
 ## The PEtab benchmark collection
 
-28 of the 34 problems of the [PEtab benchmark collection](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab) (converted to v2 by sbmlsim, `Froehlich_CellSystems2018` left out) match the simulations of the collection to `1e-3` and AMICI's log-likelihood. The six others fail as in sbmlsim: in four the reference simulations are wrong (`Fujita_SciSignal2010`, `Perelson_Science1996`, `Sneyd_PNAS2002`, `Zheng_PNAS2012`), `Chen_MSB2009` has a stale reference, and `Crauste_CellSystems2017` differs from AMICI's by `1.2e-3`.
+28 of the 34 problems of the [PEtab benchmark collection](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab) (converted to v2 by sbmlsim, `Froehlich_CellSystems2018` left out) match the simulations of the collection to `1e-3` and AMICI's log-likelihood. The six others fail as in sbmlsim: in four the reference simulations are wrong (`Fujita_SciSignal2010`, `Perelson_Science1996`, `Sneyd_PNAS2002`, `Zheng_PNAS2012`), `Chen_MSB2009` has a stale reference, and `Crauste_CellSystems2017` differs from AMICI's reference by `1.2e-3`. That reference is one of looser tolerances: at `1e-12` and `1e-14` AMICI 1.2.0 gives `-190.9639775736` and sbmlsim-core `-190.9639775724`.
 
 ```bash
 uv run scripts/petab_benchmark.py download   # the problems into ~/.cache/sbmlsim/petab-benchmark/<commit>
