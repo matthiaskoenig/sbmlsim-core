@@ -1,18 +1,23 @@
 <script setup>
 // A table of a problem: its rows (all, or the ones given) under a sticky header, sortable by a
-// column, filtered by a text, the ids in its cells links to their definition or their uses.
+// column, the ids in its cells links to their definition or their uses, and the words of a search
+// marked where they are.
 import { computed, nextTick, ref, watch } from "vue";
 
 import { cellSegments } from "../core/links.js";
+import { highlight } from "../core/search.js";
 
 const props = defineProps({
   index: { type: Object, required: true },
   table: { type: String, required: true },
   rows: { type: Array, default: null },
   highlight: { type: Array, default: () => [] },
-  filter: { type: String, default: "" },
+  /** The lowered words of a search, marked in the cells. */
+  words: { type: Array, default: () => [] },
+  /** The text where no row is to be shown. */
+  empty: { type: String, default: "The table has no rows." },
   compact: { type: Boolean, default: false },
-  /** The badge of a cell after its text, `{ label, title }` or `null`, by its column and value. */
+  /** The badge of a cell after its text, `{ label, title, detail }` or `null`, by its column and value. */
   mark: { type: Function, default: null },
 });
 const emit = defineEmits(["follow"]);
@@ -38,12 +43,6 @@ const numeric = computed(() => {
 
 const visible = computed(() => {
   let indices = props.rows ?? data.value.rows.map((_, k) => k);
-  const needle = props.filter.trim().toLowerCase();
-  if (needle) {
-    indices = indices.filter((k) =>
-      Object.values(data.value.rows[k]).some((value) => String(value).toLowerCase().includes(needle)),
-    );
-  }
   if (sort.value) {
     const { column, descending } = sort.value;
     const value = (k) => data.value.rows[k][column] ?? "";
@@ -74,12 +73,13 @@ function marks(column, value) {
   return badge ? [badge] : [];
 }
 
+/** The pieces of a cell: its links, and in every piece the words of the search marked. */
 function segments(column, value) {
-  return cellSegments(props.index, props.table, column, value);
+  return cellSegments(props.index, props.table, column, value).map((piece) => ({ ...piece, parts: highlight(piece.text, props.words) }));
 }
 
 watch(
-  () => [props.table, props.filter, props.rows],
+  () => [props.table, props.rows],
   () => (shown.value = PAGE),
 );
 
@@ -119,15 +119,18 @@ watch(() => props.highlight, reveal, { immediate: true, flush: "post" });
             <template v-for="(piece, p) in segments(column, data.rows[k][column])" :key="p">
               <a v-if="piece.target" href="#" class="link" :class="piece.target.view"
                 :title="piece.target.view === 'uses' ? `Where ${piece.text} is used` : `The definition of ${piece.text}`"
-                @click.prevent="emit('follow', piece.target)">{{ piece.text }}</a>
-              <template v-else>{{ piece.text }}</template>
+                @click.prevent="emit('follow', piece.target)"><template v-for="(part, q) in piece.parts" :key="q"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></a>
+              <template v-for="(part, q) in piece.parts" v-else :key="q"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template>
             </template>
-            <span v-for="badge in marks(column, data.rows[k][column])" :key="badge.label" class="badge accent small cell-mark" :title="badge.title">{{ badge.label }}</span>
+            <template v-for="badge in marks(column, data.rows[k][column])" :key="badge.label">
+              <span class="badge accent small cell-mark" :title="badge.title">{{ badge.label }}</span>
+              <span v-if="badge.detail" class="cell-detail">{{ badge.detail }}</span>
+            </template>
           </td>
         </tr>
       </tbody>
     </table>
-    <div v-if="visible.length === 0" class="no-rows">{{ filter ? `No row contains “${filter}”.` : "The table has no rows." }}</div>
+    <div v-if="visible.length === 0" class="no-rows">{{ empty }}</div>
     <div v-else-if="visible.length > shown" class="more">
       <span>{{ shown }} of {{ visible.length }} rows</span>
       <button class="button small" type="button" @click="shown += PAGE * 3">Show more</button>
@@ -146,6 +149,13 @@ watch(() => props.highlight, reveal, { immediate: true, flush: "post" });
 
 .cell-mark {
   margin-left: 0.4rem;
+}
+
+.cell-detail {
+  display: block;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.75rem;
 }
 
 .data-table.compact {
@@ -270,6 +280,11 @@ tr.marked td.row-number {
   color: var(--accent);
   text-decoration: underline dotted color-mix(in srgb, currentColor 55%, transparent);
   text-underline-offset: 3px;
+}
+
+/* a word of the search in a link keeps the underline of the link */
+.link mark {
+  text-decoration: inherit;
 }
 
 .link.uses {

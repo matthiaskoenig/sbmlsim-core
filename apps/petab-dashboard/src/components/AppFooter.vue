@@ -17,8 +17,7 @@ const releaseUrl = `${REPOSITORY_URL}/releases/tag/v${version}`;
   <footer class="footer" data-testid="app-footer">
     <span class="footer-part">
       PEtab dashboard · built with
-      <a :href="DOCS_URL" target="_blank" rel="noopener">sbmlsim-core</a>
-      <a :href="releaseUrl" target="_blank" rel="noopener">{{ version }}</a>
+      <a :href="DOCS_URL" target="_blank" rel="noopener">sbmlsim-core</a> <a :href="releaseUrl" target="_blank" rel="noopener">{{ version }}</a>
       · <span class="nowrap"><a :href="REPOSITORY_URL" target="_blank" rel="noopener">GitHub</a> (MIT)</span>
     </span>
     <span class="footer-part">

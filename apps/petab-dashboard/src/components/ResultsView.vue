@@ -38,7 +38,7 @@ const metrics = computed(() => {
 });
 
 const reference = computed(() => {
-  const known = state.problem.example?.reference;
+  const known = state.problem.reference;
   if (!known || !result.value.evaluation) return null;
   const llh = result.value.evaluation.llh;
   return { ...known, difference: llh - known.llh };
@@ -181,7 +181,7 @@ function download() {
           </div>
         </dl>
         <p v-if="reference" class="reference card-note">
-          {{ reference.kind === "optimum" ? "The best known log-likelihood" : "The log-likelihood at the nominal values" }} is
+          {{ reference.kind === "optimum" ? "The best known log-likelihood" : `The log-likelihood${reference.by ? ` of ${reference.by}` : ""} at the nominal values` }} is
           <b>{{ reference.llh }}</b>; this fit is
           <b :class="reference.difference >= -0.1 ? 'good' : 'off'">{{ reference.difference >= 0 ? "+" : "" }}{{ formatNumber(reference.difference, 3) }}</b>
           from it.

@@ -70,3 +70,43 @@ export function runtimeDir() {
   }
   return present ? dir : null;
 }
+
+export const BOEHM = "Boehm_JProteomeRes2014";
+
+/** An engine which opens every problem as Boehm and fits with the runs it is given. */
+export function fakeEngine({ runs = [], steps = [] } = {}) {
+  const engine = {
+    opened: [],
+    fits: [],
+    cancelled: 0,
+    async open(request, { onStage }) {
+      onStage?.("Reading the problem and compiling its models");
+      engine.opened.push(request);
+      const tables = exampleTables(BOEHM);
+      tables.yaml.model_files = { model: { location: "model.xml", language: "sbml" } };
+      return {
+        summary: {
+          models: ["model"],
+          measurements: 48,
+          simulations: 1,
+          parameters: [{ id: "k", nominal: 1, lower: 0.1, upper: 10 }],
+          defaults: { relativeTolerance: 1e-8, absoluteTolerance: 1e-12, fitTolerance: 1e-8, maxIterations: 100 },
+          tables,
+        },
+        workers: request.workers,
+        fallback: null,
+      };
+    },
+    async fit(options, { onSteps }) {
+      engine.fits.push(options);
+      onSteps(steps);
+      const result = runs.map((run, index) => ({ index, converged: run.status !== "MaxIter", ...run }));
+      const best = result.reduce((a, b) => (b.objective < a.objective ? b : a));
+      return { best, runs: result, stopped: result.some(({ status }) => status === "UserRequested"), seconds: 1 };
+    },
+    cancel() {
+      engine.cancelled += 1;
+    },
+  };
+  return engine;
+}

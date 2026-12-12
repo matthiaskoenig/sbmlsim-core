@@ -7,48 +7,8 @@ import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import { EngineError } from "../src/engine.js";
-import { createStore } from "../src/store.js";
-import { exampleTables } from "./helpers.js";
-
-const BOEHM = "Boehm_JProteomeRes2014";
-
-/** An engine which opens every problem as Boehm and fits with the runs it is given. */
-function fakeEngine({ runs = [], steps = [] } = {}) {
-  const engine = {
-    opened: [],
-    fits: [],
-    cancelled: 0,
-    async open(request, { onStage }) {
-      onStage?.("Reading the problem and compiling its models");
-      engine.opened.push(request);
-      const tables = exampleTables(BOEHM);
-      tables.yaml.model_files = { model: { location: "model.xml", language: "sbml" } };
-      return {
-        summary: {
-          models: ["model"],
-          measurements: 48,
-          simulations: 1,
-          parameters: [{ id: "k", nominal: 1, lower: 0.1, upper: 10 }],
-          defaults: { relativeTolerance: 1e-8, absoluteTolerance: 1e-12, fitTolerance: 1e-8, maxIterations: 100 },
-          tables,
-        },
-        workers: request.workers,
-        fallback: null,
-      };
-    },
-    async fit(options, { onSteps }) {
-      engine.fits.push(options);
-      onSteps(steps);
-      const result = runs.map((run, index) => ({ index, converged: run.status !== "MaxIter", ...run }));
-      const best = result.reduce((a, b) => (b.objective < a.objective ? b : a));
-      return { best, runs: result, stopped: result.some(({ status }) => status === "UserRequested"), seconds: 1 };
-    },
-    cancel() {
-      engine.cancelled += 1;
-    },
-  };
-  return engine;
-}
+import { createStore, linkedProblem, problemLink } from "../src/store.js";
+import { BOEHM, fakeEngine } from "./helpers.js";
 
 const file = (name, text) => new File([text], name);
 
@@ -206,5 +166,70 @@ describe("the store", () => {
     expect(store.state.result.stopped).toBe(true);
     store.cancel();
     expect(engine.cancelled).toBe(1);
+  });
+
+  it("opens an example on the page of the problem, with its README, license and reference", async () => {
+    const store = createStore({ engine: fakeEngine() });
+    store.state.view = "open";
+    expect(await store.openExample(BOEHM)).toBe(true);
+    const { problem } = store.state;
+    expect(store.state.view).toBe("problem");
+    expect(problem.readme).toMatch(/^# Boehm_JProteomeRes2014/);
+    expect(problem.license).toMatch(/^BSD 3-Clause License/);
+    expect(problem.reference).toEqual({ kind: "optimum", llh: -138.2 });
+    expect(problemLink(problem)).toBe("?example=Boehm_JProteomeRes2014");
+    expect(await store.openExample("no_such_example")).toBe(false);
+    expect(store.state.error.message).toBe("there is no example no_such_example");
+  });
+
+  it("downloads a problem of the benchmark collection and opens it, saying how far it is", async () => {
+    const engine = fakeEngine();
+    const requested = [];
+    const stages = [];
+    const store = createStore({
+      engine,
+      base: "/sbmlsim-core/petab_app/",
+      fetch: async (url) => {
+        requested.push(url);
+        stages.push(store.state.stage);
+        return { ok: true, status: 200, text: async () => `the text of ${url.split("/").at(-1)}` };
+      },
+    });
+    expect(await store.openBenchmark("Bachmann_MSB2011")).toBe(true);
+    expect(requested.every((url) => url.startsWith("/sbmlsim-core/petab_app/benchmark/Bachmann_MSB2011/"))).toBe(true);
+    expect(stages[0]).toBe("Downloading Bachmann_MSB2011 from this site: 0 of 7 files");
+    expect(engine.opened[0].yaml).toBe("problem.yaml");
+    expect(Object.keys(engine.opened[0].files)).toContain("experiments.tsv");
+    const { problem } = store.state;
+    expect(problem).toMatchObject({ source: "benchmark", title: "Bachmann_MSB2011", example: null, readme: null });
+    expect(problem.benchmark.id).toBe("Bachmann_MSB2011");
+    expect(problem.reference).toEqual({ kind: "nominal", llh: 418.4057, by: "AMICI" });
+    expect(problemLink(problem)).toBe("?benchmark=Bachmann_MSB2011");
+    expect(store.state.busy).toBeNull();
+  });
+
+  it("names a download which fails and opens nothing", async () => {
+    const engine = fakeEngine();
+    const store = createStore({ engine, fetch: async () => ({ ok: false, status: 404, text: async () => "" }) });
+    expect(await store.openBenchmark("Boehm_JProteomeRes2014")).toBe(false);
+    expect(store.state.error).toEqual({
+      title: "The benchmark problem could not be loaded",
+      message: expect.stringMatching(/could not be downloaded from GitHub: HTTP 404$/),
+    });
+    expect(engine.opened).toHaveLength(0);
+    expect(store.state.busy).toBeNull();
+    expect(await store.openBenchmark("Froehlich_CellSystems2018")).toBe(false);
+    expect(store.state.error.message).toMatch(/no encoding in PEtab v2/);
+  });
+
+  it("opens the problem a link of the page names", async () => {
+    expect(linkedProblem("?example=hctz_iv")).toEqual({ kind: "example", id: "hctz_iv" });
+    expect(linkedProblem("?benchmark=Boehm_JProteomeRes2014&x=1")).toEqual({ kind: "benchmark", id: "Boehm_JProteomeRes2014" });
+    expect(linkedProblem("?other=1")).toBeNull();
+    expect(problemLink(null)).toBe("");
+    expect(problemLink({ source: "upload" })).toBe("");
+    const store = createStore({ engine: fakeEngine() });
+    expect(await store.openLinked(linkedProblem("?example=Boehm_JProteomeRes2014"))).toBe(true);
+    expect(store.state.problem.example.id).toBe(BOEHM);
   });
 });

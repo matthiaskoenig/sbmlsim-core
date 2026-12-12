@@ -1,20 +1,21 @@
 <script setup>
 // The shell of the dashboard: the header with the open problem, the tabs of its views, the
-// error of the last action, and the views.
+// error of the last action, and the views. The query of the page links to an example or a
+// problem of the benchmark collection (`?example=<id>`, `?benchmark=<id>`), which it opens.
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 
 import AppFooter from "./components/AppFooter.vue";
 import FitView from "./components/FitView.vue";
 import Icon from "./components/Icon.vue";
 import IdentifiabilityView from "./components/IdentifiabilityView.vue";
-import ProblemView from "./components/ProblemView.vue";
+import LandingView from "./components/LandingView.vue";
+import ProblemPage from "./components/ProblemPage.vue";
 import ResultsView from "./components/ResultsView.vue";
 import SensitivityView from "./components/SensitivityView.vue";
-import TablesView from "./components/TablesView.vue";
 import { Engine } from "./engine.js";
-import { createStore, VIEWS } from "./store.js";
+import { createStore, linkedProblem, problemLink, VIEWS } from "./store.js";
 
-const store = createStore({ engine: new Engine(), cores: navigator.hardwareConcurrency || 4 });
+const store = createStore({ engine: new Engine(), cores: navigator.hardwareConcurrency || 4, base: import.meta.env.BASE_URL });
 provide("store", store);
 const { state } = store;
 
@@ -23,7 +24,6 @@ const fullscreen = ref(false);
 
 const enabled = computed(() => ({
   problem: true,
-  tables: Boolean(state.problem),
   fit: Boolean(state.problem),
   results: Boolean(state.result),
   identifiability: Boolean(state.problem),
@@ -43,6 +43,17 @@ const chips = computed(() => {
     [summary.parameters.length, "estimated"],
   ];
 });
+
+/** The query of the link to the open problem, which the address of the page carries. */
+const link = computed(() => problemLink(state.problem));
+watch(link, (query) => {
+  const url = new URL(window.location.href);
+  url.search = query;
+  if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
+});
+
+/** The page which opens a problem shows, the one of the open problem otherwise. */
+const landing = computed(() => state.view === "open" || (state.view === "problem" && !state.problem));
 
 // the tab of the view shown is in sight, also where the tabs scroll on a narrow screen
 watch(
@@ -72,7 +83,11 @@ async function toggleFullscreen() {
 }
 
 const onFullscreen = () => (fullscreen.value = Boolean(document.fullscreenElement));
-onMounted(() => document.addEventListener("fullscreenchange", onFullscreen));
+onMounted(() => {
+  document.addEventListener("fullscreenchange", onFullscreen);
+  const linked = linkedProblem(window.location.search);
+  if (linked) store.openLinked(linked);
+});
 onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscreen));
 </script>
 
@@ -97,11 +112,15 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
       <div v-if="state.problem" class="current" :title="state.problem.title">
         <span class="current-title">{{ state.problem.title }}</span>
         <span class="chips">
-          <span v-for="[value, label] in chips" :key="label" class="chip"><b>{{ value }}</b> {{ label }}</span>
+          <span v-for="[value, label] in chips" :key="label" class="chip"><b>{{ value.toLocaleString("en") }}</b> {{ label }}</span>
         </span>
       </div>
       <div class="top-actions">
-        <a v-if="embedded" class="button quiet small" href="./" target="_blank" rel="noopener" title="Open in a new tab">
+        <button v-if="state.problem" class="button quiet small" type="button" :disabled="state.busy !== null"
+          :aria-pressed="state.view === 'open'" title="Open an example, a benchmark problem or your own" @click="state.view = 'open'">
+          <Icon name="folder" /><span class="hide-narrow">Open another</span>
+        </button>
+        <a v-if="embedded" class="button quiet small" :href="`./${link}`" target="_blank" rel="noopener" title="Open in a new tab">
           <Icon name="external" /><span class="hide-narrow">New tab</span>
         </a>
         <button v-if="embedded" class="button quiet small" type="button" :title="fullscreen ? 'Leave full screen' : 'Full screen'"
@@ -113,7 +132,7 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
 
     <nav class="tabs" role="tablist" aria-label="Views">
       <button v-for="(view, k) in VIEWS" :id="`tab-${view.key}`" :key="view.key" class="tab" type="button" role="tab"
-        :aria-selected="state.view === view.key" :tabindex="state.view === view.key ? 0 : -1"
+        :aria-selected="state.view === view.key" :tabindex="state.view === view.key || (landing && view.key === 'problem') ? 0 : -1"
         :disabled="!enabled[view.key]" @click="show(view.key)" @keydown="onKey($event, k)">
         {{ view.label }}
         <span v-if="RUNS[state.busy] === view.key" class="spinner tab-spinner"><span class="sr-only">running</span></span>
@@ -121,7 +140,8 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
       </button>
     </nav>
 
-    <main class="main" role="tabpanel" :aria-labelledby="`tab-${state.view}`">
+    <main class="main" :class="{ wide: state.view === 'problem' && state.problem }" role="tabpanel"
+      :aria-labelledby="state.view === 'open' ? undefined : `tab-${state.view}`" :aria-label="state.view === 'open' ? 'Open a problem' : undefined">
       <div v-if="state.error" class="alert" role="alert">
         <Icon name="alert" />
         <div>
@@ -132,8 +152,8 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
           <Icon name="close" />
         </button>
       </div>
-      <ProblemView v-if="state.view === 'problem'" />
-      <TablesView v-else-if="state.view === 'tables' && state.problem" :key="state.problem.title + state.problem.yaml" />
+      <LandingView v-if="landing" />
+      <ProblemPage v-else-if="state.view === 'problem'" :key="state.problem.title + state.problem.yaml" />
       <FitView v-else-if="state.view === 'fit' && state.problem" />
       <ResultsView v-else-if="state.view === 'results' && state.result" />
       <IdentifiabilityView v-else-if="state.view === 'identifiability' && state.problem && state.analysisSettings" />
@@ -145,6 +165,8 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
 
 <style scoped>
 .shell {
+  /* the height of the tabs, under which the search of a problem stays */
+  --tabs-height: calc(2.75rem + 1px);
   display: flex;
   flex-direction: column;
   min-height: 100vh;
@@ -251,8 +273,9 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   opacity: 0.85;
 }
 
-.top .button.quiet:hover {
+.top .button.quiet:hover:not(:disabled) {
   opacity: 1;
+  color: inherit;
   background: rgba(255, 255, 255, 0.14);
 }
 
@@ -274,7 +297,8 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.7rem 0.9rem;
+  height: 2.75rem;
+  padding: 0 0.9rem;
   border: 0;
   background: none;
   color: var(--muted);
@@ -333,6 +357,16 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   margin: 0 auto;
   padding: 1.25rem 1.5rem 2.5rem;
   flex: 1;
+}
+
+/* the page of a problem uses the whole width for its tables */
+.main.wide {
+  max-width: none;
+}
+
+.top .button.quiet[aria-pressed="true"] {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
 }
 
 @media (max-width: 760px) {

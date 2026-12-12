@@ -9,6 +9,9 @@ import { unzipSync } from "fflate";
 /** The files of a PEtab problem: its YAML, its tables and its models. */
 export const PETAB_FILE = /\.(ya?ml|tsv|xml|sbml)$/i;
 
+/** The README of a problem, which the page shows beside it and the engine never reads. */
+const README = /(^|\/)readme\.md$/i;
+
 /** An upload which holds no problem, with what it lacks. */
 export class UploadError extends Error {
   constructor(message) {
@@ -42,15 +45,17 @@ function folder(path) {
  * The files of a problem from the entries of an upload.
  *
  * @param {{path: string, data: string|Uint8Array}[]} entries the files with their paths
- * @returns {{files: Record<string, string>, yaml: string}} the texts of the files of PEtab by
- *   their names relative to the YAML, and the name of the YAML
+ * @returns {{files: Record<string, string>, yaml: string, readme: string|null}} the texts of the
+ *   files of PEtab by their names relative to the YAML, the name of the YAML and the text of the
+ *   README beside it
  * @throws {UploadError} for an upload without a file of PEtab, without a YAML, or with
  *   several YAML files of which none is `problem.yaml`
  */
 export function problemFiles(entries) {
-  const kept = entries
+  const all = entries
     .map(({ path, data }) => ({ path: path.replace(/\\/g, "/").replace(/^\/+/, ""), data }))
-    .filter(({ path }) => PETAB_FILE.test(path) && !hidden(path));
+    .filter(({ path }) => !hidden(path));
+  const kept = all.filter(({ path }) => PETAB_FILE.test(path));
   if (kept.length === 0) {
     throw new UploadError("The upload has no file of a PEtab problem: its YAML, its TSV tables and its SBML model.");
   }
@@ -76,7 +81,8 @@ export function problemFiles(entries) {
     if (!path.startsWith(base)) continue;
     files[path.slice(base.length)] = textOf(path, data);
   }
-  return { files, yaml: yaml.slice(base.length) };
+  const readme = all.find(({ path }) => README.test(path) && folder(path) === base);
+  return { files, yaml: yaml.slice(base.length), readme: readme ? textOf(readme.path, readme.data) : null };
 }
 
 /**
@@ -111,7 +117,7 @@ export async function readUpload(chosen) {
     const path = item.path || file.webkitRelativePath || file.name;
     if (/\.zip$/i.test(file.name)) {
       entries.push(...unzip(new Uint8Array(await file.arrayBuffer())));
-    } else if (PETAB_FILE.test(file.name)) {
+    } else if (PETAB_FILE.test(file.name) || README.test(file.name)) {
       entries.push({ path, data: await file.text() });
     }
   }
