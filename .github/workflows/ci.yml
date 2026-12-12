@@ -47,6 +47,13 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
       - run: cargo fmt --check
+      - name: The Python runtime has no WebAssembly execution engine
+        run: |
+          cargo tree -p sbmlsim-python -e normal --prefix none > "$RUNNER_TEMP/python-dependencies"
+          if grep -Eq '^(wasmtime|cranelift-codegen) v' "$RUNNER_TEMP/python-dependencies"; then
+            echo "Python simulation dependencies include a WebAssembly execution engine"
+            exit 1
+          fi
       # the README lists every third-party crate of the wheel and the npm package with its license
       - run: python3 scripts/third_party.py --check
       - run: cargo check -p sbmlsim-host -p sbmlsim-cli --no-default-features
@@ -132,8 +139,14 @@ jobs:
         if: steps.petab-benchmark.outputs.cache-hit != 'true'
         run: uv run scripts/petab_benchmark.py download
       # the tests of sbmlsim-cli build engine.wasm and mathlib.wasm (WASI_SDK_PATH)
-      - run: cargo test --all-features --workspace --exclude sbmlsim-host
-      - run: cargo run -p sbmlsim-cli -- simulate crates/host/tests/decay.xml crates/host/tests/decay-model/request.json
+      - run: cargo test --all-features --workspace --exclude sbmlsim-host --timings
+      - uses: actions/upload-artifact@v7
+        with:
+          name: timings-test
+          path: target/cargo-timings/cargo-timing.html
+      # the command line of the build of the tests (`cargo run` of the default features would
+      # build it and the crates it depends on once more)
+      - run: target/debug/sbmlsim-core simulate crates/host/tests/decay.xml crates/host/tests/decay-model/request.json
       - run: cargo build -p sbmlsim-mathlib --target wasm32-unknown-unknown --release
       - run: cargo test -p sbmlsim-mathlib wasm_has_no_imports
   test-host:
@@ -369,58 +382,10 @@ jobs:
       - name: The prepared cases are present
         run: test -f testdata/cases/00001/case.json
       - run: cargo test -p sbmlsim-cli -p sbmlsim-sbml -p sbmlsim-ir -p sbmlsim-c --features sbmlsim-cli/native,sbmlsim-cli/browser
-  python-bindings:
-    # the python package sbmlsim_core (crates/python, built with maturin): the lint, the tests and
-    # the type check of its stub on an editable install; the wheels of every platform are built
-    # and tested as users get them by the job `wheels`
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-      - name: Check that the Python runtime has no WebAssembly execution engine
-        run: |
-          cargo tree -p sbmlsim-python -e normal --prefix none > "$RUNNER_TEMP/python-dependencies"
-          if grep -Eq '^(wasmtime|cranelift-codegen) v' "$RUNNER_TEMP/python-dependencies"; then
-            echo "Python simulation dependencies include a WebAssembly execution engine"
-            exit 1
-          fi
-      - name: Install the toolchain of rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: ./.github/actions/wasi-sdk
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          save-cache: ${{ github.ref == 'refs/heads/develop' }}
-      - name: Editable install
-        run: |
-          uv venv --python 3.14 .venv
-          uv pip install --python .venv/bin/python -e . --group dev
-      - name: Lint and format of the python of the repository, markdown blocks included
-        run: |
-          .venv/bin/ruff check
-          .venv/bin/ruff format --check
-      - name: The assets of the live demo of the documentation
-        run: .venv/bin/python scripts/demo_assets.py --check
-      - name: The tests
-        run: .venv/bin/pytest python/tests -q
-      - name: Run the generated NumPy and JAX simulators against their migration oracles
-        run: |
-          uv pip install --python .venv --group ode-tests
-          .venv/bin/pytest python/tests/test_ode_exports.py -q
-      - name: The global sensitivity analysis against SALib
-        run: |
-          uv pip install --python .venv --group sensitivity-tests
-          .venv/bin/pytest python/tests/test_sensitivity_salib.py -q
-      - name: The type check of the stub, of a caller (python/typecheck) and of the tests
-        # the stub is hand written: the drift test compares names only, this holds the signatures;
-        # the tests import SALib, so the check runs after the group sensitivity-tests is installed
-        run: .venv/bin/ty check python/typecheck python/tests
   wheels:
-    # the wheels which `publish` publishes, built and tested on every platform
+    # the wheels which `publish` publishes, built and tested on every platform; on a pull request
+    # the wheel of linux x86_64 alone. The python package is tested on the installed wheel, as
+    # users get it: its tests, its lint and the type check of its stub (wheels.yml)
     uses: ./.github/workflows/wheels.yml
   prune-caches:
     # a push to develop: deletes the entries of the cache which no run restores again (an older
@@ -440,7 +405,6 @@ jobs:
       - same_bits_as_wasmtime
       - testsuite-parity
       - testsuite-cases
-      - python-bindings
       - wheels
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -7,11 +7,14 @@
 # python/tests and the type check of python/typecheck run against it: on every python from 3.12
 # to 3.15 on linux x86_64, on the oldest and the newest (3.12 and 3.15) on linux aarch64 and
 # macOS, on python 3.12 alone on windows, whose tests are the slowest (one and a half minutes per
-# python, after the longest build) and set the time of a run. Called by
-# `ci`: a push to develop builds and tests all five wheels, and `publish` publishes the artifacts
-# `wheel-*` and `runtime` of that run for a tag on its commit; a pull request builds the wheels
-# without the one of macos-x86_64, whose runners are the scarcest (macOS runners are shared by
-# every repository of the account), so that wheel is first built on develop.
+# python, after the longest build) and set the time of a run. The job of linux x86_64 also
+# checks the python of the repository: its lint, the oracles of the exports and of the
+# sensitivity analysis, and the type check of the stub and the tests. Called by `ci`: a push to
+# develop (or a run by hand) builds and tests all five wheels, and `publish` publishes the
+# artifacts `wheel-*` and `runtime` of that run for a tag on its commit; a pull request builds
+# and tests the wheel of linux x86_64 alone, on python 3.12, with a runtime it builds itself
+# (no job `runtime`), a check of the build, the packaging and the python package which takes
+# no longer than the other checks of a pull request.
 name: wheels
 
 on:
@@ -25,8 +28,10 @@ env:
 
 jobs:
   platforms:
-    # the matrix of the job `wheel`: every platform, but macos-x86_64 only outside pull requests;
-    # `pythons` are the versions of python the wheel of the platform is tested on
+    # the matrix of the job `wheel`: every platform, the wheel of linux x86_64 alone on a pull
+    # request; `pythons` are the versions of python the wheel of the platform is tested on, and
+    # `checks` the platform whose job checks the python of the repository as well (its lint, the
+    # oracles of the exports and of the sensitivity analysis, the type check of the stub)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -37,7 +42,7 @@ jobs:
           PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
         run: |
           all='[
-            {"name": "linux-x86_64", "os": "ubuntu-latest", "args": "--zig --compatibility manylinux_2_28", "pythons": "3.12 3.13 3.14 3.15"},
+            {"name": "linux-x86_64", "os": "ubuntu-latest", "args": "--zig --compatibility manylinux_2_28", "pythons": "3.12 3.13 3.14 3.15", "checks": true},
             {"name": "linux-aarch64", "os": "ubuntu-24.04-arm", "args": "--zig --compatibility manylinux_2_28", "pythons": "3.12 3.15"},
             {"name": "macos-arm64", "os": "macos-latest", "args": "", "pythons": "3.12 3.15"},
             {"name": "macos-x86_64", "os": "macos-15-intel", "args": "", "pythons": "3.12 3.15"},
@@ -51,6 +56,9 @@ jobs:
           echo "include=$(jq -c . <<< "$all")" >> "$GITHUB_OUTPUT"
 
   runtime:
+    # a push to develop (and a run by hand): the wheels which `publish` publishes all embed it; the
+    # single wheel of a pull request builds the runtime itself
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -87,6 +95,8 @@ jobs:
 
   wheel:
     needs: [platforms, runtime]
+    # the runtime is skipped on a pull request
+    if: ${{ !cancelled() && needs.platforms.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runtime.result) }}
     name: wheel (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -105,9 +115,13 @@ jobs:
       - name: Install the toolchain of rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: actions/download-artifact@v8
+        if: needs.runtime.result == 'success'
         with:
           name: runtime
           path: runtime
+      # the wheel of a pull request builds engine.wasm and mathlib.wasm itself (linux x86_64)
+      - uses: ./.github/actions/wasi-sdk
+        if: needs.runtime.result != 'success'
       # a uv cache of its own: on ubuntu-latest the key of setup-uv is the one of the jobs of ci,
       # one of which saved it first and nearly empty, so maturin and zig were downloaded every run
       - id: uv
@@ -128,9 +142,9 @@ jobs:
         run: |
           echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
           "/c/Program Files/LLVM/bin/clang" --version
-      - name: Build the wheel with the runtime of the job runtime
+      - name: Build the wheel, with the runtime of the job runtime outside a pull request
         run: |
-          export SBMLSIM_CORE_WASM_DIR="$GITHUB_WORKSPACE/runtime"
+          if [ -d runtime ]; then export SBMLSIM_CORE_WASM_DIR="$GITHUB_WORKSPACE/runtime"; fi
           uvx --from "$MATURIN" maturin build --release --locked ${{ matrix.args }} --out dist
       - name: The wheel is abi3 for python 3.12
         run: |
@@ -153,7 +167,7 @@ jobs:
             # the pins of the dev group, so the environments of ci cannot drift apart
             uv pip install --python "$venv" dist/*.whl --group dev
             (cd "$RUNNER_TEMP" && "$venv/$bin/python" -I -c "import sbmlsim_core, sys; print(sys.version, sbmlsim_core.__file__, sbmlsim_core.__version__); assert 'site-packages' in sbmlsim_core.__file__")
-            "$venv/$bin/pytest" python/tests -q
+            "$venv/$bin/pytest" python/tests -q --durations=10
             # from a directory without the package: the checkout holds python/sbmlsim_core, which
             # ty would resolve instead of the installed wheel
             (cd "$RUNNER_TEMP/typecheck" && "$venv/$bin/ty" check --error-on-warning --python "$venv" usage.py)
@@ -165,3 +179,19 @@ jobs:
           if-no-files-found: error
           # `publish` takes the wheels of the run of develop, a tag may follow its merge by weeks
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
+      - name: The lint of the python of the repository, the oracles of the exports and of the sensitivity analysis, and the type check of the stub and the tests
+        if: matrix.checks
+        # on the first python of the wheel's tests, whose environment has the group dev; the stub
+        # is hand written: the drift test compares names only, the type check holds the signatures
+        env:
+          PYTHONS: ${{ matrix.pythons }}
+        run: |
+          venv="$RUNNER_TEMP/venv-${PYTHONS%% *}"
+          "$venv/bin/ruff" check
+          "$venv/bin/ruff" format --check
+          # the assets of the live demo of the documentation
+          "$venv/bin/python" scripts/demo_assets.py --check
+          uv pip install --python "$venv" --group ode-tests --group sensitivity-tests
+          "$venv/bin/pytest" python/tests/test_ode_exports.py python/tests/test_sensitivity_salib.py -q
+          # the tests import SALib, so the check runs after the group sensitivity-tests is installed
+          "$venv/bin/ty" check python/typecheck python/tests
