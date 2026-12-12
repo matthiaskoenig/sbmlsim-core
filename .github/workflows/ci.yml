@@ -105,8 +105,11 @@ jobs:
       - run: cargo clippy -p sbmlsim-fitproblem --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo test -p sbmlsim-fitproblem --target wasm32-wasip1
   test:
-    # the tests of the workspace with every feature but those of sbmlsim-host (the job test-host),
-    # the command line and the math library
+    # the tests of the workspace with every feature but those of sbmlsim-host (the job test-host)
+    # and of the fit and the crates on top of it (the job test-fit), and the math library. The
+    # tests of the workspace are split over three jobs which run side by side, since building
+    # them all takes more than five minutes on the four cores of a runner; together the three
+    # run every test of the workspace once (--exclude here, -p there)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -120,6 +123,32 @@ jobs:
       - uses: ./.github/actions/wasi-sdk
         with:
           wasmtime: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
+      # nextest runs the test binaries side by side (cargo test runs one after the other), each
+      # test in a process of its own; it runs no doc tests, which cargo test --doc runs
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - run: cargo nextest run --all-features --workspace --exclude sbmlsim-host --exclude sbmlsim-fit --exclude sbmlsim-petab --exclude sbmlsim-fitproblem --exclude sbmlsim-scan --exclude sbmlsim-wasm --exclude sbmlsim-python --exclude sbmlsim-cli
+      - run: cargo test --doc --all-features --workspace --exclude sbmlsim-host --exclude sbmlsim-fit --exclude sbmlsim-petab --exclude sbmlsim-fitproblem --exclude sbmlsim-scan --exclude sbmlsim-wasm --exclude sbmlsim-python --exclude sbmlsim-cli
+      - run: cargo build -p sbmlsim-mathlib --target wasm32-unknown-unknown --release
+      - run: cargo test -p sbmlsim-mathlib wasm_has_no_imports
+  test-fit:
+    # the tests with every feature of the fit, PEtab, the fit problems, the scans and the crates
+    # on top of them: the compiler of a page, the python extension and the command line
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      # the tests build engine.wasm and mathlib.wasm (WASI_SDK_PATH)
+      - uses: ./.github/actions/wasi-sdk
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/develop' || github.head_ref == 'ci/fast' }}
@@ -140,19 +169,14 @@ jobs:
       - name: Download the PEtab benchmark collection
         if: steps.petab-benchmark.outputs.cache-hit != 'true'
         run: uv run scripts/petab_benchmark.py download
-      # nextest runs the test binaries side by side (cargo test runs one after the other), each
-      # test in a process of its own; it runs no doc tests, which cargo test --doc runs. The
-      # tests of sbmlsim-cli build engine.wasm and mathlib.wasm (WASI_SDK_PATH)
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - run: cargo nextest run --all-features --workspace --exclude sbmlsim-host
-      - run: cargo test --doc --all-features --workspace --exclude sbmlsim-host
+      - run: cargo nextest run --all-features -p sbmlsim-fit -p sbmlsim-petab -p sbmlsim-fitproblem -p sbmlsim-scan -p sbmlsim-wasm -p sbmlsim-python -p sbmlsim-cli
+      - run: cargo test --doc --all-features -p sbmlsim-fit -p sbmlsim-petab -p sbmlsim-fitproblem -p sbmlsim-scan -p sbmlsim-wasm -p sbmlsim-python -p sbmlsim-cli
       # the command line of the build of the tests (`cargo run` of the default features would
       # build it and the crates it depends on once more)
       - run: target/debug/sbmlsim-core simulate crates/host/tests/decay.xml crates/host/tests/decay-model/request.json
-      - run: cargo build -p sbmlsim-mathlib --target wasm32-unknown-unknown --release
-      - run: cargo test -p sbmlsim-mathlib wasm_has_no_imports
   test-host:
     # the tests of sbmlsim-host with every feature, in a job of its own so that it runs next to the
     # job test instead of after it: the steps of the integrator at the limit of the output fill
@@ -407,6 +431,7 @@ jobs:
       - lint
       - wasm32-wasip1
       - test
+      - test-fit
       - test-host
       - compiler_builds_for_wasm32_unknown_unknown
       - plot_wasm_same_bytes
