@@ -106,4 +106,22 @@ describe("the page of a problem", () => {
     expect(element.querySelectorAll(".explorer tbody tr").length).toBe(16);
     app.unmount();
   });
+
+  it("keeps the rows of a table of the README which match, and its header", async () => {
+    vi.useFakeTimers();
+    const { element, app } = await mount((store) => store.openExample("midazolam_iv_po"));
+    const tables = () => [...element.querySelectorAll(".about .md-table")];
+    const all = tables().map((table) => table.querySelectorAll("tbody tr").length);
+    expect(all).toEqual([5, 16, 11, 8, 1, 27, 6, 6]);
+    await type(element, "Allonen1981");
+    // the row of the data in the table of the source, the row of the study in the table of the export
+    expect(tables().map((table) => table.querySelectorAll("tbody tr").length)).toEqual([1, 1]);
+    expect(tables()[1].querySelectorAll("thead th").length).toBeGreaterThan(1);
+    expect([...element.querySelectorAll(".about tbody mark")].map((mark) => mark.textContent)).toContain("Allonen1981");
+    element.querySelector("button.clear").click();
+    await nextTick();
+    await nextTick();
+    expect(tables().map((table) => table.querySelectorAll("tbody tr").length)).toEqual(all);
+    app.unmount();
+  });
 });

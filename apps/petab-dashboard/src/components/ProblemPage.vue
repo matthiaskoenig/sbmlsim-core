@@ -135,8 +135,8 @@ const counts = computed(() => {
     ["Experiments", distinct("experiments", "experimentId")],
     ["Conditions", distinct("conditions", "conditionId")],
     ["Measurements", summary.value.measurements],
-    ["Estimated", summary.value.parameters.length, noise > 0 ? `${noise} noise` : null, "Estimated parameters"],
-    ["Fixed", parameters.filter((row) => String(row.estimate).toLowerCase() === "false").length, null, "Fixed parameters"],
+    ["Estimated", summary.value.parameters.length, noise > 0 ? `Estimated parameters, ${noise} of them of the noise` : "Estimated parameters"],
+    ["Fixed", parameters.filter((row) => String(row.estimate).toLowerCase() === "false").length, "Fixed parameters"],
   ];
 });
 
@@ -250,8 +250,8 @@ const notes = computed(() => {
         <div class="card facts-card">
           <h2 class="section">Problem</h2>
           <dl class="stats">
-            <div v-for="[label, value, note, title] in counts" :key="label" class="stat" :title="title">
-              <dt>{{ label }}<span v-if="note" class="stat-note"> · {{ note }}</span></dt>
+            <div v-for="[label, value, title] in counts" :key="label" class="stat" :title="title">
+              <dt>{{ label }}</dt>
               <dd>{{ value.toLocaleString("en") }}</dd>
             </div>
           </dl>
@@ -317,6 +317,7 @@ const notes = computed(() => {
 <style scoped>
 .page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.1rem;
   min-width: 0;
 }
@@ -448,9 +449,10 @@ const notes = computed(() => {
   color: var(--warn);
 }
 
+/* the README at a width which reads well, the facts in the rest of the page */
 .overview {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(20rem, 30rem);
+  grid-template-columns: minmax(0, 52rem) minmax(22rem, 1fr);
   gap: 1.1rem;
   align-items: start;
 }
@@ -463,10 +465,6 @@ const notes = computed(() => {
 .about-body {
   padding: 1.1rem 1.25rem;
   min-width: 0;
-}
-
-.about-body :deep(.markdown) {
-  max-width: 54rem;
 }
 
 .about-body.folded {
@@ -507,7 +505,6 @@ const notes = computed(() => {
 
 .notes dd {
   margin: 0;
-  max-width: 54rem;
   overflow-wrap: anywhere;
 }
 
@@ -518,6 +515,7 @@ const notes = computed(() => {
 }
 
 .facts-card {
+  container-type: inline-size;
   display: grid;
   gap: 0.6rem;
   padding: 1rem 1.1rem 1.1rem;
@@ -550,6 +548,13 @@ const notes = computed(() => {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.5rem;
   margin: 0;
+}
+
+/* a wide panel has the six counts in one row */
+@container (min-width: 40rem) {
+  .stats {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 
 .sizes {
@@ -585,9 +590,11 @@ const notes = computed(() => {
   background: var(--surface);
 }
 
+/* the labels are short enough for a tile at every width; a long one breaks, never cut */
 .stat dt {
   font-size: 0.75rem;
   line-height: 1.3;
+  overflow-wrap: anywhere;
   color: var(--muted);
 }
 
@@ -597,10 +604,6 @@ const notes = computed(() => {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
-}
-
-.stat-note {
-  color: var(--faint);
 }
 
 .meta {
@@ -686,10 +689,6 @@ const notes = computed(() => {
 @media (max-width: 760px) {
   .head h1 {
     font-size: 1.25rem;
-  }
-
-  .stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .about-body {

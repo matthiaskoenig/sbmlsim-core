@@ -175,8 +175,10 @@ const activeTable = computed(() => (place.value.kind === "table" ? place.value.t
 </template>
 
 <style scoped>
+/* one column no wider than the page: a wide table scrolls inside its frame */
 .explorer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
   min-width: 0;
 }
