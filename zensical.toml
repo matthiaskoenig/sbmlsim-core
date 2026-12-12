@@ -54,6 +54,7 @@ nav = [
     { "Test suite" = "testsuite.md" },
   ] },
   { "Licenses" = "licenses.md" },
+  { "Brand" = "brand.md" },
 ]
 
 [project.theme]
