@@ -105,7 +105,13 @@ def test_opt_in_native_c_parameter_jacobian(tmp_path: Path):
         else:
             assert stats["sensitivity_jac_p_evals"] > 0
             assert stats["sensitivity_model_rhs_evals"] == 0
-    np.testing.assert_allclose(results[0], results[1], rtol=2e-5, atol=1e-8)
+    # the analytic df/dp takes part in the error test of a step: `dy/dk = -t exp(-k t)` to
+    # 2.3e-6 at the relative tolerance 1e-6; the difference quotient keeps the error test of
+    # the states alone, which leaves it 3.2e-5 off
+    t = np.linspace(0.0, 4.0, 9)
+    exact = -t * np.exp(-0.5 * t)
+    np.testing.assert_allclose(results[1][:, 1, 0], exact, rtol=1e-5, atol=1e-8)
+    np.testing.assert_allclose(results[0], results[1], rtol=1e-4, atol=1e-8)
 
 
 def test_fit_document_and_augmented_readouts_use_native_c(tmp_path: Path):
