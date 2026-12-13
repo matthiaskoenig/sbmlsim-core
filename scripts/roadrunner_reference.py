@@ -74,8 +74,10 @@ def read_models(toml: Path) -> dict[str, dict]:
     return models
 
 
-def worker(build: str, model: dict, warmups: int, reps: int) -> None:
-    """Time roadrunner on one model; print one JSON list of rows."""
+def worker(
+    build: str, model: dict, warmups: int, reps: int, solvers: list[str]
+) -> None:
+    """Time roadrunner on one model with the linear solvers; print one JSON list of rows."""
     import numpy as np
     import roadrunner
 
@@ -113,6 +115,7 @@ def worker(build: str, model: dict, warmups: int, reps: int) -> None:
                     "sparse_difference_quotient",
                 )
             )
+    configs = [c for c in configs if c[1] in solvers]
     outputs = ["times", "steps"] if model.get("steps") else ["times"]
     rows = []
     for host, solver, jacobian in configs:
@@ -200,6 +203,7 @@ def run_worker(build: str, name: str, args: argparse.Namespace) -> list[dict]:
         env["PYTHONPATH"] = str(args.sparse_build)
     cmd = ["taskset", "-c", args.cpu, sys.executable, __file__, "--worker", build, name]
     cmd += [str(args.models), "--warmups", str(args.warmups), "--reps", str(args.reps)]
+    cmd += ["--solvers", args.solvers]
     out = subprocess.run(cmd, check=False, capture_output=True, text=True, env=env)
     if out.returncode:
         raise RuntimeError(f"{build} {name}: {out.stderr[-3000:]}")
@@ -211,8 +215,9 @@ def initial_state_problems(
 ) -> list[str]:
     """Compare the state at the start of roadrunner with the one of the engine.
 
-    The engine simulates the request of the export (`sbmlsim-core bench --export`, the dense
-    configuration of the output of times) with the command line; the value of every state of
+    The engine simulates the prepared SBML with a request of the export (`sbmlsim-core bench
+    --export`, the first configuration of the output of times) with the command line, natively;
+    the value of every state of
     roadrunner's state vector after the pre-initialization and the reset (an amount for a species)
     must be the one of the first row of the engine within 1e-12 relative (1e-300 absolute), so
     both simulate the same problem (the pre-initialization and the initial assignments).
@@ -220,15 +225,17 @@ def initial_state_problems(
     if args.skip_initial_check:
         return []
     model_dir = args.export / name
-    request = model_dir / "dense_analytic_times.json"
-    if not request.exists() or not args.cli.exists():
+    requests = sorted(model_dir.glob("*_times.json"))
+    if not requests or not args.cli.exists():
         return [
-            f"{name}: no {request} or {args.cli} to check the initial state (--skip-initial-check)"
+            f"{name}: no request in {model_dir} or no {args.cli} to check the initial state "
+            "(--skip-initial-check)"
         ]
+    sbml = read_models(args.models)[name]["sbml"]
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.csv"
         subprocess.run(
-            [str(args.cli), "simulate", str(model_dir), str(request), "-o", str(out)],
+            [str(args.cli), "simulate", sbml, str(requests[0]), "-o", str(out)],
             check=True,
         )
         header, first = out.read_text().splitlines()[:2]
@@ -431,6 +438,12 @@ def main() -> int:
     parser.add_argument("--reps", type=int, default=20)
     parser.add_argument("--cpu", default="2", help="the CPU the workers are pinned to")
     parser.add_argument(
+        "--solvers",
+        default="dense,klu",
+        help="the linear solvers of roadrunner (comma separated: dense, klu); a large model "
+        "is measured with klu alone, whose dense simulation takes many minutes",
+    )
+    parser.add_argument(
         "--sparse-build",
         type=Path,
         default=Path(SPARSE_BUILD) if SPARSE_BUILD else None,
@@ -460,7 +473,13 @@ def main() -> int:
     args = parser.parse_args()
     if args.worker:
         build, name = args.worker
-        worker(build, read_models(args.models)[name], args.warmups, args.reps)
+        worker(
+            build,
+            read_models(args.models)[name],
+            args.warmups,
+            args.reps,
+            args.solvers.split(","),
+        )
         return 0
     if args.compare:
         return compare(args)

@@ -24,7 +24,7 @@ sbmlsim's page reported one simulation at its own defaults, which select the sol
 | midazolam | 0.321 | 2.03 | 1.71 | 0.402 | 1.46 | 1.06 |
 | hctz | 0.408 | 2.34 | 1.93 | 0.662 | 2.00 | 1.34 |
 
-The columns `engine Node ms` and `roadrunner ms` are the measurement of [docs/benchmarks.md](../docs/benchmarks.md); the two `sbmlsim` columns are what its page published before these layers were answered, so the table reads the python layer off a run of sbmlsim against a run of the same engine and the same roadrunner without it.
+The columns `engine Node ms` and `roadrunner ms` are the measurement which [docs/benchmarks.md](../docs/benchmarks.md) published on 2026-11-17 with sbmlsim-core 0.9.0 (measured again since); the two `sbmlsim` columns are what its page published before these layers were answered, so the table reads the python layer off a run of sbmlsim against a run of the same engine and the same roadrunner without it.
 
 Under Node the engine takes 0.18 to 0.80 of roadrunner's time (0.08 to 0.74 natively) and sbmlsim reported it at 0.93 to 1.39 of roadrunner's. The whole difference was in the python layer, which cost the engine 1.18 to 1.93 ms per simulation against roadrunner's 0.34 to 1.34 ms, and which was 82 to 95 % of what sbmlsim measured for the engine (`demo`: 0.021 ms of engine inside 0.426 ms).
 
