@@ -24,13 +24,14 @@
 //! # }
 //! ```
 //!
-//! The math is the one of the WebAssembly model, operation for operation. `exp`, `log` and
-//! `pow` are those of mathlib, written into the C (`sbmlsim_mathlib::arm::c_source`), so they
-//! give the bits of `model.wasm` whatever the C library and the processor (glibc takes other
-//! variants of them on a processor with fused multiply adds); the other functions (the
-//! trigonometric and hyperbolic ones, `log10`, `log1p`, `expm1`) are those of `<math.h>` (glibc,
-//! the C library of macOS). A model whose math calls no other function simulates to the bits and
-//! the counters of `engine.wasm`, any other one within the tolerances of the integration.
+//! The math is the one of the WebAssembly model, operation for operation, and every function of
+//! it is that of mathlib, written into the C: `exp`, `log` and `pow` of ARM optimized-routines
+//! (`sbmlsim_mathlib::arm::c_source`), the trigonometric and hyperbolic functions, `log1p`,
+//! `expm1`, `erf` and `erfc` of libm (`sbmlsim_mathlib::libm_c::c_source`). Only the exact
+//! functions (`fabs`, `floor`, `ceil`, `sqrt`, `fmod`) are those of `<math.h>`. So a model gives
+//! the bits of `model.wasm` whatever the C library and the processor (glibc takes other variants
+//! on a processor with fused multiply adds, and its `sin` rounds differently from libm's), and
+//! simulates to the bits and the counters of `engine.wasm`.
 //!
 //! Native models support history reads through a separate per-instance context, and
 //! colored RHS differences when analytic state derivatives are unavailable. The QFunction

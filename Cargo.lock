@@ -2937,6 +2937,7 @@ name = "sbmlsim-c"
 version = "0.87.0"
 dependencies = [
  "libloading",
+ "libm",
  "num-bigint",
  "num-integer",
  "num-rational",
