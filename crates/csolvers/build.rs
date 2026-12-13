@@ -14,7 +14,8 @@
 //! Every source is the one of `third_party` but `cvodes.c` and `ida.c` of SUNDIALS, which are
 //! compiled from a copy in `OUT_DIR` with the secant of their root finding patched
 //! ([`ROOTFIND_PATCH`]), and `cvodes.c` with the weights of the forward sensitivities patched as
-//! well ([`SENSITIVITY_WEIGHTS_PATCH`]).
+//! well ([`SENSITIVITY_WEIGHTS_PATCH`]) and its prediction fused into one pass over the
+//! Nordsieck array ([`PREDICT_PATCH`]).
 //!
 //! The flags of the environment are not used: `cc` appends `CFLAGS` (and `CFLAGS_<target>`,
 //! `TARGET_CFLAGS`, `HOST_CFLAGS`) after the flags of the crate, so a stray `-ffast-math` there
@@ -440,10 +441,96 @@ fn main() {
     }
 }
 
+/// The prediction of CVODES (`cvPredict`), the Nordsieck array multiplied by the Pascal
+/// triangle, `q (q + 1) / 2` sums of two vectors of the array, and its replacement: one pass
+/// over the array which computes the same sums in the same order element by element in
+/// registers (every sum of the original reads and writes the same element of the vectors, so
+/// the order of the sums of one element is all that fixes its bits), for the serial vectors of
+/// the engine; another vector keeps the original loop.
+const PREDICT_PATCH: (&str, &str) = (
+    "  for (k = 1; k <= cv_mem->cv_q; k++)
+  {
+    for (j = cv_mem->cv_q; j >= k; j--)
+    {
+      N_VLinearSum(ONE, cv_mem->cv_zn[j - 1], ONE, cv_mem->cv_zn[j],
+                   cv_mem->cv_zn[j - 1]);
+    }
+  }
+
+  SUNLogExtraDebugVec(CV_LOGGER, \"forward\", cv_mem->cv_zn[0], \"zn_0(:) =\");
+",
+    "  /* sbmlsim-core: the sums element by element in one pass */
+  if (!sbmlsim_predict(cv_mem->cv_zn, cv_mem->cv_q))
+  {
+    for (k = 1; k <= cv_mem->cv_q; k++)
+    {
+      for (j = cv_mem->cv_q; j >= k; j--)
+      {
+        N_VLinearSum(ONE, cv_mem->cv_zn[j - 1], ONE, cv_mem->cv_zn[j],
+                     cv_mem->cv_zn[j - 1]);
+      }
+    }
+  }
+
+  SUNLogExtraDebugVec(CV_LOGGER, \"forward\", cv_mem->cv_zn[0], \"zn_0(:) =\");
+",
+);
+
+/// The fused prediction of [`PREDICT_PATCH`], put before `cvPredict`: 0 where a vector of the
+/// array has no array of values (the original loop then runs), else 1 after the prediction.
+/// `z[j - 1] += z[j]` in the order of the loops of the original, per element; the orders of
+/// BDF (up to 5) are unrolled.
+const PREDICT_KERNEL: &str = r#"/* sbmlsim-core: the prediction element by element (PREDICT_PATCH of build.rs) */
+#define SBMLSIM_PREDICT_ORDER(Q)                                              \
+  for (sunindextype i = 0; i < n; i++)                                        \
+  {                                                                           \
+    sunrealtype z[Q + 1];                                                     \
+    for (int j = 0; j <= Q; j++) { z[j] = d[j][i]; }                          \
+    for (int k = 1; k <= Q; k++)                                              \
+    {                                                                         \
+      for (int j = Q; j >= k; j--) { z[j - 1] += z[j]; }                      \
+    }                                                                         \
+    for (int j = 0; j < Q; j++) { d[j][i] = z[j]; }                           \
+  }
+static int sbmlsim_predict(N_Vector* zn, int q)
+{
+  sunrealtype* d[L_MAX];
+  if (q < 1 || q >= L_MAX) { return 0; }
+  for (int j = 0; j <= q; j++)
+  {
+    d[j] = N_VGetArrayPointer(zn[j]);
+    if (d[j] == NULL) { return 0; }
+  }
+  sunindextype n = N_VGetLength(zn[0]);
+  switch (q)
+  {
+  case 1: SBMLSIM_PREDICT_ORDER(1) break;
+  case 2: SBMLSIM_PREDICT_ORDER(2) break;
+  case 3: SBMLSIM_PREDICT_ORDER(3) break;
+  case 4: SBMLSIM_PREDICT_ORDER(4) break;
+  case 5: SBMLSIM_PREDICT_ORDER(5) break;
+  default:
+    for (sunindextype i = 0; i < n; i++)
+    {
+      sunrealtype z[L_MAX];
+      for (int j = 0; j <= q; j++) { z[j] = d[j][i]; }
+      for (int k = 1; k <= q; k++)
+      {
+        for (int j = q; j >= k; j--) { z[j - 1] += z[j]; }
+      }
+      for (int j = 0; j < q; j++) { d[j][i] = z[j]; }
+    }
+  }
+  return 1;
+}
+
+static void cvPredict(CVodeMem cv_mem)
+{"#;
+
 /// Writes `source` with [`ROOTFIND_PATCH`] for the members of `prefix`, and the one of CVODES
-/// with [`SENSITIVITY_WEIGHTS_PATCH`] as well, into `dir` and gives the path of the copy;
-/// panics when the source has the secant or the weights not exactly once (another release of
-/// SUNDIALS, which needs the patch checked).
+/// with [`SENSITIVITY_WEIGHTS_PATCH`] and [`PREDICT_PATCH`] as well, into `dir` and gives the
+/// path of the copy; panics when the source has the secant, the weights or the prediction not
+/// exactly once (another release of SUNDIALS, which needs the patch checked).
 fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
     // a checkout of windows may have the line ends of windows, the patch has the ones of unix
     let mut text = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
@@ -457,6 +544,16 @@ fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
             SENSITIVITY_WEIGHTS_PATCH.0.to_string(),
             SENSITIVITY_WEIGHTS_PATCH.1.to_string(),
             "the weights of its sensitivities: check SENSITIVITY_WEIGHTS_PATCH",
+        ));
+        patches.push((
+            PREDICT_PATCH.0.to_string(),
+            PREDICT_PATCH.1.to_string(),
+            "the prediction: check PREDICT_PATCH",
+        ));
+        patches.push((
+            "static void cvPredict(CVodeMem cv_mem)\n{".to_string(),
+            PREDICT_KERNEL.to_string(),
+            "the definition of cvPredict: check PREDICT_KERNEL",
         ));
     }
     for (old, new, what) in patches {
