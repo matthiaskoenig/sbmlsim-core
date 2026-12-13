@@ -110,3 +110,89 @@ fn a_small_model_has_no_kernel() {
     let source = generate(&chain(sbmlsim_engine::SPARSE_THRESHOLD)).unwrap();
     assert!(!source.code.contains("_lu_refactor"));
 }
+
+/// Whether a module carries the kernels of the sparse LU (the names of their exports).
+fn has_lu_exports(wasm: &[u8]) -> bool {
+    let has = |name: &str| wasm.windows(name.len()).any(|w| w == name.as_bytes());
+    let present = [
+        sbmlsim_abi::LU_FINGERPRINT,
+        sbmlsim_abi::LU_REFACTOR,
+        sbmlsim_abi::LU_SOLVE,
+    ]
+    .map(has);
+    assert!(present == [true; 3] || present == [false; 3], "{present:?}");
+    present[0]
+}
+
+/// The kernels of the sparse LU in `model.wasm` (`lu_kernel.rs` of `sbmlsim-codegen`): the
+/// engine in wasm gives with them the bits and the counters of its generic code, of a module
+/// without them and of the native model, also where the refactorization is split into helper
+/// functions above the limits of a function.
+#[test]
+fn the_kernels_of_model_wasm_give_the_bits_and_counters_of_the_generic_solver() {
+    use sbmlsim_compiler::{CompileOptions, Limits, compile_with_limits};
+    let runtime = sbmlsim_host::Runtime::embedded().unwrap();
+    let options = CompileOptions {
+        parameter_jacobian: false,
+        ..CompileOptions::default()
+    };
+    for n in [12, 150] {
+        let sbml = chain(n);
+        let compile = |limits| compile_with_limits(&sbml, &options, limits).unwrap();
+        let kernel = compile(Limits::default());
+        let plain = compile(Limits {
+            lu_kernel: 0,
+            ..Limits::default()
+        });
+        // small functions: the refactorization of the larger chain in several helpers
+        let split = compile(Limits {
+            bytes: 12_000,
+            ..Limits::default()
+        });
+        assert!(has_lu_exports(&kernel.wasm), "n {n}: no kernel");
+        assert!(has_lu_exports(&split.wasm), "n {n}: no split kernel");
+        assert!(!has_lu_exports(&plain.wasm), "n {n}: a kernel");
+        let desc = &kernel.description;
+        let selections: Vec<String> = std::iter::once("time".to_string())
+            .chain(desc.states.iter().map(|s| s.id.clone()))
+            .collect();
+        let req = request(selections, LinearSolver::Auto);
+        let source = generate(&sbml).unwrap();
+        let native =
+            CModel::new(Library::build(&source.code).unwrap(), &source.description).unwrap();
+        let mut reference = Engine::new(Box::new(native), source.description.clone()).unwrap();
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let mut instances: Vec<_> = [&kernel, &split, &plain]
+            .iter()
+            .map(|m| runtime.instantiate(&m.wasm, &m.description).unwrap())
+            .collect();
+        // twice: the second simulation factorizes afresh and finds the kernel again
+        for _ in 0..2 {
+            let r = reference.simulate(&req).unwrap();
+            for (k, instance) in instances.iter_mut().enumerate() {
+                let w = instance.simulate(&req).unwrap();
+                assert_eq!(
+                    bits(&r.values),
+                    bits(&w.values),
+                    "n {n}, module {k}: the bits"
+                );
+                assert_eq!(
+                    reference.stats(),
+                    instance.stats().unwrap(),
+                    "n {n}, module {k}"
+                );
+            }
+        }
+        assert!(reference.stats().linear_setups > 2, "n {n}");
+    }
+}
+
+#[test]
+fn a_small_model_wasm_has_no_kernel() {
+    let compiled = sbmlsim_compiler::compile(
+        &chain(sbmlsim_engine::SPARSE_THRESHOLD),
+        &sbmlsim_compiler::CompileOptions::default(),
+    )
+    .unwrap();
+    assert!(!has_lu_exports(&compiled.wasm));
+}

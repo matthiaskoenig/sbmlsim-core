@@ -16,7 +16,7 @@
 use sbmlsim_abi::{JacobianChoice, KernelDescription, ModelDescription};
 use sbmlsim_sbml::ReadError;
 
-pub use sbmlsim_codegen::{COMPILER, Limits, is_above_the_limits};
+pub use sbmlsim_codegen::{COMPILER, Limits, MAX_LU_KERNEL_STATEMENTS, is_above_the_limits};
 pub use sbmlsim_ir::CompileError;
 
 /// What the compiler does besides the translation.
@@ -291,6 +291,7 @@ mod tests {
             let small = Limits {
                 bytes: 60,
                 locals: 7,
+                ..Limits::default()
             };
             let a = compile(&model, &options).unwrap();
             let b = compile(&model, &options).unwrap();

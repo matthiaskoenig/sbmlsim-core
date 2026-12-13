@@ -47,7 +47,9 @@
 //! as straight-line C ([`Numeric::kernel_source`], [`Kernel`]): the same operations in the same
 //! order, without the index loads and the work vector of the generic code, which
 //! [`Numeric::refactor_with`] and [`Numeric::solve_with`] run for the factorizations of its
-//! [`Numeric::fingerprint`].
+//! [`Numeric::fingerprint`]. Another backend writes the same operations through a
+//! [`KernelSink`] ([`Numeric::write_refactor`], [`Numeric::write_solve`]): the compiler of
+//! `model.wasm` writes them as WebAssembly, for the factorization of [`Numeric::for_kernel`].
 //!
 //! The indices are 32 bits wide, as the ones of SUNDIALS built with `SUNDIALS_INDEX_SIZE=32`:
 //! the pattern is the CSC pattern of a SUNDIALS sparse matrix (`int32_t` column pointers and
@@ -67,7 +69,7 @@ mod numeric;
 mod symbolic;
 
 pub use amd::{Amd, AmdInfo, AmdStatus};
-pub use numeric::{Kernel, Numeric, Options, RefactorFn, SolveFn};
+pub use numeric::{Factor, Kernel, KernelSink, Numeric, Options, RefactorFn, SolveFn};
 pub use symbolic::Symbolic;
 
 /// The errors of the analysis and the factorization.

@@ -103,6 +103,27 @@ mod imports {
         pub fn model_assign(t: f64, y: *mut f64, p: *mut f64);
         pub fn model_sizes(out: *mut u32);
         pub fn model_event_sizes(out: *mut u32);
+        // the optional kernels of the sparse LU (`sbmlsim_abi::LU_FINGERPRINT`, ...), stubs of
+        // the host for a model without them: `model_lu_fingerprint` 0
+        pub fn model_lu_fingerprint() -> u64;
+        pub fn model_lu_refactor(
+            v: *const f64,
+            rinv: *const f64,
+            lx: *mut f64,
+            ux: *mut f64,
+            diag: *mut f64,
+            ox: *mut f64,
+            tolerance: f64,
+            check: i32,
+        ) -> i32;
+        pub fn model_lu_solve(
+            b: *mut f64,
+            rinv: *const f64,
+            lx: *const f64,
+            ux: *const f64,
+            diag: *const f64,
+            ox: *const f64,
+        );
     }
 }
 
@@ -126,6 +147,18 @@ struct ImportedModel {
 impl ModelFns for ImportedModel {
     fn roots_independent_of_algebraic(&self) -> bool {
         INDEPENDENT_ROOTS.get()
+    }
+    fn sparse_kernel(&self) -> Option<sbmlsim_csolvers::sparse::Kernel> {
+        // SAFETY: a function of no arguments; the stub of the host returns 0
+        let fingerprint = unsafe { imports::model_lu_fingerprint() };
+        // the arrays of the factorization live in the memory the model imports, so its
+        // pointers are the offsets the kernel reads and writes, within the sizes of the
+        // factorization of the fingerprint, which the solver checks before every call
+        (fingerprint != 0).then_some(sbmlsim_csolvers::sparse::Kernel {
+            fingerprint,
+            refactor: imports::model_lu_refactor,
+            solve: imports::model_lu_solve,
+        })
     }
 
     fn set_history(

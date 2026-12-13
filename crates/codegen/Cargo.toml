@@ -12,6 +12,8 @@ description = "Emits model.wasm and its description from the model representatio
 [dependencies]
 sbmlsim-abi = { path = "../abi" }
 sbmlsim-ir = { path = "../ir" }
+# the kernels of the sparse LU of the solver in the module (lu_kernel.rs)
+sbmlsim-sparse-lu = { path = "../sparse-lu" }
 wasm-encoder = { version = "0.263", default-features = false, features = ["std"] }
 
 [dev-dependencies]

@@ -56,6 +56,7 @@ fn compiling_twice_gives_the_same_bytes() {
     let small = Limits {
         bytes: 160,
         locals: 12,
+        ..Limits::default()
     };
     let configurations = [
         (true, None),

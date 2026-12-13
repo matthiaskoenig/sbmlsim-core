@@ -33,6 +33,11 @@ pub const MAX_FUNCTION_BYTES: usize = 1_000_000;
 /// split into helper functions. Below V8's limit of 50,000, and a frame of at most 160 kB.
 pub const MAX_LOCALS: usize = 20_000;
 
+/// The largest kernels of the sparse LU a module carries, in statements
+/// (`Numeric::kernel_statements` of `sbmlsim-sparse-lu`): the bound of the C target of a native
+/// model (`MAX_KERNEL_STATEMENTS` of `sbmlsim-c`).
+pub const MAX_LU_KERNEL_STATEMENTS: usize = 400_000;
+
 /// The feature of the error of a function above the limits ([`Body::finish`]).
 pub(crate) const ABOVE_THE_LIMITS: &str = "a function above the limits of WebAssembly engines";
 
@@ -108,14 +113,19 @@ pub struct Limits {
     pub bytes: usize,
     /// The most locals, with the parameters.
     pub locals: usize,
+    /// The largest kernels of the sparse LU written (`Numeric::kernel_statements` of
+    /// `sbmlsim-sparse-lu`, see `lu_kernel.rs`), 0 for none.
+    pub lu_kernel: usize,
 }
 
 impl Default for Limits {
-    /// The limits of WebAssembly engines, [`MAX_FUNCTION_BYTES`] and [`MAX_LOCALS`].
+    /// The limits of WebAssembly engines, [`MAX_FUNCTION_BYTES`] and [`MAX_LOCALS`], and
+    /// kernels of the sparse LU up to [`MAX_LU_KERNEL_STATEMENTS`].
     fn default() -> Self {
         Limits {
             bytes: MAX_FUNCTION_BYTES,
             locals: MAX_LOCALS,
+            lu_kernel: MAX_LU_KERNEL_STATEMENTS,
         }
     }
 }

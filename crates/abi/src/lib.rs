@@ -66,6 +66,11 @@
 //! - A module carrying the version-one [`SELECTIONS_BATCH_SECTION`] may export
 //!   [`SELECTIONS_BATCH`] for pure readout of consecutive snapshots. Each row has the
 //!   same parameter vector and mask and produces the same selected bits as the scalar call.
+//! - A module may export the compiled kernels of the sparse LU of the solver, all three or none:
+//!   [`LU_REFACTOR`] and [`LU_SOLVE`] for the factorization of [`LU_FINGERPRINT`] (the
+//!   refactorization and the solve of `sbmlsim-sparse-lu` as straight-line code, with the bits
+//!   of its generic code). `engine.wasm` imports them; a host links stubs for a module without
+//!   them, whose fingerprint 0 no factorization has.
 //! - `model_assign(t, y, p)` writes the current values of the targets of assignment rules into
 //!   `p` and `y`, then the constants into `p` (after a change or an event).
 //! - `model_sizes(out)` writes the sizes of the model as seven `i32` (little endian) at `out`:
@@ -284,6 +289,31 @@ pub const SELECTIONS_BATCH: &str = "model_selections_batch";
 pub const SELECTIONS_BATCH_SECTION: &str = "sbmlsim.selections_batch";
 /// Export name of `model_assign`.
 pub const ASSIGN: &str = "model_assign";
+/// Optional export: the fingerprint of the factorization of the compiled kernels of the
+/// sparse LU of the module, `() -> i64`, see [`LU_REFACTOR`].
+pub const LU_FINGERPRINT: &str = "model_lu_fingerprint";
+/// Optional export: the compiled refactorization of the sparse LU of the solver for one pivot
+/// sequence, `(v, rinv, lx, ux, diag, ox, tol, check) -> i32` (the pointers `i32`, `tol` an
+/// `f64`), the function `RefactorFn` of `sbmlsim-sparse-lu` for the factorization of
+/// [`LU_FINGERPRINT`]. A module exports the three functions of the kernel together or none; a
+/// host links stubs for a module without them (`model_lu_fingerprint` 0, no kernel).
+pub const LU_REFACTOR: &str = "model_lu_refactor";
+/// Optional export: the compiled solve of the kernel of [`LU_REFACTOR`],
+/// `(b, rinv, lx, ux, diag, ox)`, the function `SolveFn` of `sbmlsim-sparse-lu`.
+pub const LU_SOLVE: &str = "model_lu_solve";
+/// The number of states above which [`LinearSolver::Auto`]
+/// takes the sparse direct solver (`sbmlsim-sparse-lu`), else the dense solver.
+///
+/// Measured with the analytic Jacobian natively and in Node (`sbmlsim-core bench` and
+/// `js/bench.mjs`, the scaling models of `scripts/scaling_models.py` and the repressilator and
+/// the demo model of `bench/sbmlsim.toml`, 9 rounds of 40 simulations): the sparse solver is as
+/// fast as the dense solver at 5 to 6 states (0.96 to 1.04 of the dense time on both hosts)
+/// and faster above, 0.91 to 0.96 of the dense time at 8 states, 0.82 to 0.92 at 11 to 12, 0.76
+/// to 0.89 at 14 to 16; at 4 states the dense solver is 3 to 4 % faster. With KLU, the sparse
+/// solver before, the crossover in wasmtime was at 11 to 12 states and the threshold 12.
+///
+/// The compilers write kernels of the sparse LU ([`LU_REFACTOR`]) for such models only.
+pub const SPARSE_THRESHOLD: usize = 6;
 /// Export name of `model_sizes`.
 pub const SIZES: &str = "model_sizes";
 /// Export name of `model_event_sizes`.

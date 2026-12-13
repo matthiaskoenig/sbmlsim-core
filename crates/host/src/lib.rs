@@ -263,6 +263,8 @@ pub struct Runtime {
     engine: Engine,
     engine_module: GuestModule,
     mathlib_module: Module,
+    /// The stubs of the kernels of the sparse LU ([`LU_STUBS`]).
+    lu_stubs: Module,
     memory_type: MemoryType,
     max_memory: usize,
     execution: Execution,
@@ -329,6 +331,9 @@ impl Runtime {
                 import.name()
             );
         }
+        let lu_stubs = Module::new(&engine, LU_STUBS)
+            .map_err(anyhow::Error::from)
+            .context("the stubs of the kernels of the sparse LU do not compile")?;
         Ok(Runtime {
             #[cfg(feature = "native")]
             steppers: Arc::new(stepper::StepperEngine::new(
@@ -341,6 +346,7 @@ impl Runtime {
             engine,
             engine_module: Arc::new(engine_module),
             mathlib_module,
+            lu_stubs,
             memory_type,
             max_memory: MAX_MEMORY_BYTES,
         })
@@ -430,6 +436,7 @@ impl Runtime {
                 engine: self.engine.clone(),
                 engine_module: self.engine_module.clone(),
                 mathlib_module: self.mathlib_module.clone(),
+                lu_stubs: self.lu_stubs.clone(),
                 model_module,
                 capabilities,
                 memory_type: self.memory_type.clone(),
@@ -459,6 +466,62 @@ struct Linked {
     memory: Memory,
     linker: Linker<HostState>,
     model: wasmtime::Instance,
+}
+
+/// The module of the stubs of the optional kernels of the sparse LU, for a model without them:
+///
+/// ```wat
+/// (module
+///   (func (export "model_lu_fingerprint") (result i64) i64.const 0)
+///   (func (export "model_lu_refactor")
+///     (param i32 i32 i32 i32 i32 i32 f64 i32) (result i32) unreachable)
+///   (func (export "model_lu_solve") (param i32 i32 i32 i32 i32 i32) unreachable))
+/// ```
+///
+/// A module and not functions of the host, so the engine calls nothing of the host for them.
+#[cfg(feature = "wasm-runtime")]
+const LU_STUBS: &[u8] = &[
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x1a, 0x03, 0x60, 0x00, 0x01, 0x7e, 0x60,
+    0x08, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7c, 0x7f, 0x01, 0x7f, 0x60, 0x06, 0x7f, 0x7f, 0x7f,
+    0x7f, 0x7f, 0x7f, 0x00, 0x03, 0x04, 0x03, 0x00, 0x01, 0x02, 0x07, 0x3d, 0x03, 0x14, 0x6d, 0x6f,
+    0x64, 0x65, 0x6c, 0x5f, 0x6c, 0x75, 0x5f, 0x66, 0x69, 0x6e, 0x67, 0x65, 0x72, 0x70, 0x72, 0x69,
+    0x6e, 0x74, 0x00, 0x00, 0x11, 0x6d, 0x6f, 0x64, 0x65, 0x6c, 0x5f, 0x6c, 0x75, 0x5f, 0x72, 0x65,
+    0x66, 0x61, 0x63, 0x74, 0x6f, 0x72, 0x00, 0x01, 0x0e, 0x6d, 0x6f, 0x64, 0x65, 0x6c, 0x5f, 0x6c,
+    0x75, 0x5f, 0x73, 0x6f, 0x6c, 0x76, 0x65, 0x00, 0x02, 0x0a, 0x0e, 0x03, 0x04, 0x00, 0x42, 0x00,
+    0x0b, 0x03, 0x00, 0x00, 0x0b, 0x03, 0x00, 0x00, 0x0b,
+];
+
+/// Defines the optional kernels of the sparse LU (`sbmlsim_abi::LU_FINGERPRINT`, ...) which
+/// `engine.wasm` imports from `model` as the stubs of [`LU_STUBS`] (compiled once per
+/// [`Runtime`]) where the model has none: a
+/// fingerprint of 0, which no factorization has, so the engine never calls the other two, which
+/// trap.
+#[cfg(feature = "wasm-runtime")]
+fn link_lu_stubs(
+    linker: &mut Linker<HostState>,
+    store: &mut Store<HostState>,
+    model: wasmtime::Instance,
+    lu_stubs: &Module,
+) -> anyhow::Result<()> {
+    use sbmlsim_abi::{LU_FINGERPRINT, LU_REFACTOR, LU_SOLVE};
+    let names = [LU_FINGERPRINT, LU_REFACTOR, LU_SOLVE];
+    let present = names.map(|name| model.get_func(&mut *store, name).is_some());
+    match present {
+        [true, true, true] => Ok(()),
+        [false, false, false] => {
+            let stubs = wasmtime::Instance::new(&mut *store, lu_stubs, &[])?;
+            for name in names {
+                let func = stubs
+                    .get_func(&mut *store, name)
+                    .ok_or_else(|| anyhow!("the stubs of the sparse LU lack {name}"))?;
+                linker.define(&mut *store, "model", name, func)?;
+            }
+            Ok(())
+        }
+        _ => bail!(
+            "model.wasm exports some of the functions of the kernel of the sparse LU, not all"
+        ),
+    }
 }
 
 /// Instantiates mathlib and the model in a new store with a memory of `memory_type`: defines
@@ -514,6 +577,7 @@ struct WasmCode {
     engine: Engine,
     engine_module: GuestModule,
     mathlib_module: Module,
+    lu_stubs: Module,
     model_module: Module,
     capabilities: ModelCapabilities,
     memory_type: MemoryType,
@@ -593,6 +657,7 @@ impl LoadedModel {
             &code.execution,
         )?;
         linker.instance(&mut store, "model", model)?;
+        link_lu_stubs(&mut linker, &mut store, model, &code.lu_stubs)?;
         wasi::reject_other_imports(&mut linker, engine_module)?;
         let engine = linker
             .instantiate(&mut store, engine_module)
