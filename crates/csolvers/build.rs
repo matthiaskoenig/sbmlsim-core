@@ -13,11 +13,14 @@
 //! Every source includes `sbmlsim_pow.h` first, which defines `pow` as the one of mathlib on every
 //! target ([`write_pow`]).
 //!
-//! Every source is the one of `third_party` but `cvodes.c` and `ida.c` of SUNDIALS, which are
-//! compiled from a copy in `OUT_DIR` with the secant of their root finding patched
-//! ([`ROOTFIND_PATCH`]), and `cvodes.c` with the weights of the forward sensitivities patched as
-//! well ([`SENSITIVITY_WEIGHTS_PATCH`]) and its prediction fused into one pass over the
-//! Nordsieck array ([`PREDICT_PATCH`]).
+//! Every source is the one of `third_party` but `cvodes.c`, `cvodes_nls.c` and `ida.c` of
+//! SUNDIALS, which are compiled from a copy in `OUT_DIR`: `cvodes.c` and `ida.c` with the secant
+//! of their root finding patched ([`ROOTFIND_PATCH`]), `cvodes.c` with the weights of the
+//! forward sensitivities patched as well ([`SENSITIVITY_WEIGHTS_PATCH`]), its prediction fused
+//! into one pass over the Nordsieck array ([`PREDICT_PATCH`]) and the weights of a vector of
+//! absolute tolerances in two passes ([`WEIGHTS_PATCH`]), and `cvodes_nls.c` with the residual
+//! of the Newton iteration in one pass ([`RESIDUAL_PATCH`]); the last three give the bits of
+//! the original.
 //!
 //! The flags of the environment are not used: `cc` appends `CFLAGS` (and `CFLAGS_<target>`,
 //! `TARGET_CFLAGS`, `HOST_CFLAGS`) after the flags of the crate, so a stray `-ffast-math` there
@@ -109,10 +112,12 @@ const CRATE_SOURCES: &[&str] = &[
     "csrc/sizes.c",
 ];
 
-/// The sources of SUNDIALS compiled with [`ROOTFIND_PATCH`], relative to
-/// `third_party/sundials/src`, each with the prefix of the members of its memory.
+/// The sources of SUNDIALS compiled with patches, relative to `third_party/sundials/src`, each
+/// with the prefix of the members of its memory: [`ROOTFIND_PATCH`] in `cvodes.c` and `ida.c`,
+/// the patches of CVODES in `cvodes.c` and [`RESIDUAL_PATCH`] in `cvodes_nls.c`.
 const PATCHED_SOURCES: &[(&str, &str)] = &[
     ("cvodes/cvodes.c", "cv_mem->cv_"),
+    ("cvodes/cvodes_nls.c", "cv_mem->cv_"),
     ("ida/ida.c", "IDA_mem->ida_"),
 ];
 
@@ -441,6 +446,79 @@ const PREDICT_PATCH: (&str, &str) = (
 ",
 );
 
+/// The weights of CVODES for a vector of absolute tolerances (`cvEwtSetSV`), which it sets at
+/// every step: `|y|`, `rtol |y| + atol`, the minimum of that and its reciprocal, four passes
+/// over the vectors and four calls of the vector operations, and their replacement for the
+/// serial vectors of the engine: one pass for `rtol |y| + atol` (the operations of `N_VAbs` and
+/// of `N_VLinearSum`, whose special cases of a coefficient 1 give the same bits), the minimum
+/// as `N_VMin` takes it, and one pass for the reciprocals, so every weight has its bits.
+/// Another vector keeps the original.
+const WEIGHTS_PATCH: (&str, &str) = (
+    "static int cvEwtSetSV(CVodeMem cv_mem, N_Vector ycur, N_Vector weight)
+{
+  N_VAbs(ycur, cv_mem->cv_tempv);",
+    "static int cvEwtSetSV(CVodeMem cv_mem, N_Vector ycur, N_Vector weight)
+{
+  /* sbmlsim-core: two passes over the arrays (WEIGHTS_PATCH of build.rs) */
+  sunrealtype* yd = N_VGetArrayPointer(ycur);
+  sunrealtype* td = N_VGetArrayPointer(cv_mem->cv_tempv);
+  sunrealtype* ad = N_VGetArrayPointer(cv_mem->cv_Vabstol);
+  sunrealtype* wd = N_VGetArrayPointer(weight);
+  if (yd != NULL && td != NULL && ad != NULL && wd != NULL)
+  {
+    sunindextype n    = N_VGetLength(ycur);
+    sunrealtype rtol = cv_mem->cv_reltol;
+    for (sunindextype i = 0; i < n; i++) { td[i] = rtol * SUNRabs(yd[i]) + ad[i]; }
+    if (cv_mem->cv_atolmin0)
+    {
+      sunrealtype min = td[0];
+      for (sunindextype i = 1; i < n; i++)
+      {
+        if (td[i] < min) { min = td[i]; }
+      }
+      if (min <= ZERO) { return (-1); }
+    }
+    for (sunindextype i = 0; i < n; i++) { wd[i] = ONE / td[i]; }
+    return (0);
+  }
+  N_VAbs(ycur, cv_mem->cv_tempv);",
+);
+
+/// The residual of the Newton iteration of CVODES (`cvNlsResidual`), `rl1 zn[1] + ycor` and then
+/// `- gamma ftemp` added, two passes and two calls of `N_VLinearSum`, and its replacement for the
+/// serial vectors of the engine: both in one pass, element by element in the same order (the
+/// special cases of `N_VLinearSum` for a coefficient of 1 or -1 give the same bits). Another
+/// vector keeps the original.
+const RESIDUAL_PATCH: (&str, &str) = (
+    "  /* compute the resiudal */
+  N_VLinearSum(cv_mem->cv_rl1, cv_mem->cv_zn[1], ONE, ycor, res);
+  N_VLinearSum(-cv_mem->cv_gamma, cv_mem->cv_ftemp, ONE, res, res);
+",
+    "  /* compute the resiudal */
+  /* sbmlsim-core: in one pass over the arrays (RESIDUAL_PATCH of build.rs) */
+  {
+    sunrealtype* zd = N_VGetArrayPointer(cv_mem->cv_zn[1]);
+    sunrealtype* yd = N_VGetArrayPointer(ycor);
+    sunrealtype* fd = N_VGetArrayPointer(cv_mem->cv_ftemp);
+    sunrealtype* rd = N_VGetArrayPointer(res);
+    if (zd != NULL && yd != NULL && fd != NULL && rd != NULL)
+    {
+      sunindextype n  = N_VGetLength(res);
+      sunrealtype rl1 = cv_mem->cv_rl1;
+      sunrealtype g   = -cv_mem->cv_gamma;
+      for (sunindextype i = 0; i < n; i++)
+      {
+        sunrealtype r = rl1 * zd[i] + yd[i];
+        rd[i]         = r + g * fd[i];
+      }
+      return (CV_SUCCESS);
+    }
+  }
+  N_VLinearSum(cv_mem->cv_rl1, cv_mem->cv_zn[1], ONE, ycor, res);
+  N_VLinearSum(-cv_mem->cv_gamma, cv_mem->cv_ftemp, ONE, res, res);
+",
+);
+
 /// The fused prediction of [`PREDICT_PATCH`], put before `cvPredict`: 0 where a vector of the
 /// array has no array of values (the original loop then runs), else 1 after the prediction.
 /// `z[j - 1] += z[j]` in the order of the loops of the original, per element; the orders of
@@ -519,11 +597,20 @@ fn write_pow(include: &Path) -> PathBuf {
 fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
     // a checkout of windows may have the line ends of windows, the patch has the ones of unix
     let mut text = fs::read_to_string(source).unwrap().replace("\r\n", "\n");
-    let mut patches = vec![(
-        ROOTFIND_PATCH.0.replace('@', prefix),
-        ROOTFIND_PATCH.1.replace('@', prefix),
-        "the secant of its root finding: check ROOTFIND_PATCH",
-    )];
+    let mut patches = Vec::new();
+    if source.ends_with("cvodes/cvodes_nls.c") {
+        patches.push((
+            RESIDUAL_PATCH.0.to_string(),
+            RESIDUAL_PATCH.1.to_string(),
+            "the residual of its Newton iteration: check RESIDUAL_PATCH",
+        ));
+    } else {
+        patches.push((
+            ROOTFIND_PATCH.0.replace('@', prefix),
+            ROOTFIND_PATCH.1.replace('@', prefix),
+            "the secant of its root finding: check ROOTFIND_PATCH",
+        ));
+    }
     if source.ends_with("cvodes/cvodes.c") {
         patches.push((
             SENSITIVITY_WEIGHTS_PATCH.0.to_string(),
@@ -534,6 +621,11 @@ fn patched(source: &Path, prefix: &str, dir: &Path) -> PathBuf {
             PREDICT_PATCH.0.to_string(),
             PREDICT_PATCH.1.to_string(),
             "the prediction: check PREDICT_PATCH",
+        ));
+        patches.push((
+            WEIGHTS_PATCH.0.to_string(),
+            WEIGHTS_PATCH.1.to_string(),
+            "the weights of a vector of absolute tolerances: check WEIGHTS_PATCH",
         ));
         patches.push((
             "static void cvPredict(CVodeMem cv_mem)\n{".to_string(),
