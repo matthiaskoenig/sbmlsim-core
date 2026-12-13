@@ -172,10 +172,10 @@ def test_the_tables_of_the_page_are_the_ones_of_the_committed_data() -> None:
     relative = tables[tables.index("### Relative to sbmlsim-core native") :]
     rows = [r for r in relative.splitlines() if "&nbsp;(" in r]
     # sbmlsim-core native is 1 on every model and solver, roadrunner has a column
-    assert all(r.split(" | ")[2] == "**1**" for r in rows)
+    assert all(r.split(" | ")[2] == "**1.00**" for r in rows)
     assert "| roadrunner |" in relative.splitlines()[2]
-    assert re.search(r"\| geometric mean of 4 \| dense \| \*\*1\*\* \|", relative)
-    assert re.search(r"\| geometric mean of 5 \| sparse \| \*\*1\*\* \|", relative)
+    assert re.search(r"\| geometric mean of 4 \| dense \| \*\*1\.00\*\* \|", relative)
+    assert re.search(r"\| geometric mean of 5 \| sparse \| \*\*1\.00\*\* \|", relative)
     # every time of the table of times carries its spread
     times = tables[: tables.index("### Relative to sbmlsim-core native")]
     for row in (r for r in times.splitlines() if "&nbsp;(" in r):

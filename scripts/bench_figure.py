@@ -156,7 +156,9 @@ INK: dict[str, dict[str, str]] = {
         "highlight": "#f1f4f9",
     },
     "dark": {
-        "surface": "#1a1a19",
+        # `--brand-surface` of the dark scheme of the documentation (docs/stylesheets/brand.css),
+        # as the light one is white
+        "surface": "#1b1e21",
         "primary": "#f0efec",
         "secondary": "#c3c2b7",
         "grid": "#3a3a38",
@@ -503,8 +505,8 @@ def with_spread(cell: Cell) -> str:
     """The time of a cell with its spread, as the table of times gives it.
 
     The spread is half the interquartile range of the rounds, to one significant digit, and
-    the median is rounded to the same decimal; a median without spread keeps three
-    significant digits.
+    the median is rounded to the same decimal; a median without spread, which a quantized
+    clock gives, keeps two significant digits.
 
     Args:
         cell: The cell.
@@ -514,7 +516,7 @@ def with_spread(cell: Cell) -> str:
     """
     half = (cell.q3 - cell.q1) / 2
     if not half > 0:
-        return f"{cell.ms:.3g}&nbsp;±&nbsp;0"
+        return f"{cell.ms:#.2g}&nbsp;±&nbsp;0"
     # the exponent of the spread as it is rounded, so 0.0096 is 0.01 and not 0.010
     decimals = max(0, -int(f"{half:.0e}".split("e")[1]))
     return f"{cell.ms:.{decimals}f}&nbsp;±&nbsp;{half:.{decimals}f}"
@@ -525,8 +527,8 @@ def tables(cells: list[Cell], models: list[str]) -> str:
 
     One table of all columns is cut off at the width of a page of the documentation, so the
     times and the relative times are a table each. The times carry their spread
-    (`with_spread`); the relative times are the ratios of the medians, and the relative table
-    ends with the geometric mean of every solver over the models.
+    (`with_spread`); the relative times are the ratios of the medians to two decimals, and the
+    relative table ends with the geometric mean of every solver over the models.
 
     Args:
         cells: The measured configurations.
@@ -541,7 +543,7 @@ def tables(cells: list[Cell], models: list[str]) -> str:
     out: list[str] = []
     for measure in ("ms", "relative"):
         out.append(
-            "### Milliseconds per simulation, median ± half the interquartile range"
+            "### Milliseconds per simulation"
             if measure == "ms"
             else "### Relative to sbmlsim-core native with the same solver"
         )
@@ -563,7 +565,7 @@ def tables(cells: list[Cell], models: list[str]) -> str:
                         text = with_spread(cell)
                     else:
                         ratio = relative(cell, by.get((model, REFERENCE, solver)))
-                        text = "" if ratio is None else f"{ratio:.3g}"
+                        text = "" if ratio is None else f"{ratio:.2f}"
                     row.append(f"**{text}**" if engine == HIGHLIGHT and text else text)
                 out.append("| " + " | ".join(row) + " |")
         if measure == "relative":
@@ -571,7 +573,7 @@ def tables(cells: list[Cell], models: list[str]) -> str:
                 count = max(n for _mean, n in of.values())
                 row = [f"geometric mean of {count}", solver]
                 for engine in engines:
-                    text = f"{of[engine][0]:.3g}" if engine in of else ""
+                    text = f"{of[engine][0]:.2f}" if engine in of else ""
                     row.append(f"**{text}**" if engine == HIGHLIGHT and text else text)
                 out.append("| " + " | ".join(row) + " |")
         out.append("")
