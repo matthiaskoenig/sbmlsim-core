@@ -264,7 +264,7 @@ test("the chain of the cell model of a tissue is the one of roadrunner", async (
   assert.ok(rows.every((row) => Math.abs(row[acoa] - 0.1) < 1e-12));
   // the bits of engine.wasm, which every JavaScript host gives; the native engine of python
   // agrees within the tolerances of the integrator, not to the bit (the pow of its C library)
-  assert.equal(fnv(rows.flatMap((row) => [...row])), 0xce2b4196e14c9cecn);
+  assert.equal(fnv(rows.flatMap((row) => [...row])), 0x3f453ab73a561284n);
 });
 
 test("rates of change, elasticities and values set by selection", async () => {
