@@ -431,6 +431,12 @@ fn the_plan_is_send_and_sync() {
 
 /// The cost of a pick on the benchmark figure; run with
 /// `cargo test --release -p sbmlsim-plot --test interact -- --ignored --nocapture`.
+///
+/// A pick measures 4000 points of 8 curves on a log axis in about 0.02 to 0.04 ms. The bound
+/// of 0.1 ms on the median leaves room for a slow or busy runner and still fails a pick which
+/// takes the `log10` of every point (about 0.22 ms, as the line segments of a curve did from
+/// 0.28.0 on). The best median of five rounds is taken, so a round slowed by another process
+/// on the machine does not fail it.
 #[test]
 #[ignore = "a measurement"]
 fn pick_cost_on_the_benchmark() {
@@ -438,16 +444,23 @@ fn pick_cost_on_the_benchmark() {
     let plan = FigurePlan::new(&f);
     let g = geometry(&f);
     let r = g.plots[0].rect;
-    let mut times = Vec::new();
-    for k in 0..200 {
-        let (x, y) = (r.x + r.width * (k as f64 / 200.0), r.y + r.height * 0.5);
-        let t = std::time::Instant::now();
-        std::hint::black_box(pick_in(&f, &plan, x, y, 8.0));
-        times.push(t.elapsed().as_secs_f64() * 1e3);
-    }
-    times.sort_by(f64::total_cmp);
-    println!("pick median {:.4} ms, max {:.4} ms", times[100], times[199]);
-    assert!(times[100] < 0.1);
+    let round = || {
+        let mut times = Vec::new();
+        for k in 0..200 {
+            let (x, y) = (r.x + r.width * (k as f64 / 200.0), r.y + r.height * 0.5);
+            let t = std::time::Instant::now();
+            std::hint::black_box(pick_in(&f, &plan, x, y, 8.0));
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+        times.sort_by(f64::total_cmp);
+        (times[100], times[199])
+    };
+    let (median, max) = (0..5)
+        .map(|_| round())
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap();
+    println!("pick median {median:.4} ms, max {max:.4} ms (the best of five rounds)");
+    assert!(median < 0.1, "pick median {median:.4} ms");
 }
 
 /// Two points of a curve about 100 pixels apart, on axes from 0 to 6.

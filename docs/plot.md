@@ -481,7 +481,7 @@ Measured on the benchmark figure of the crate:
 |---|---|
 | native SVG render | about 1 to 1.5 ms |
 | `plot.wasm` render in Node, JSON included | about 5 to 10 ms |
-| pick on a prepared figure | about 0.1 ms |
+| pick on a prepared figure | about 0.02 to 0.04 ms |
 | PNG at 144 dpi | about 15 to 20 ms |
 | recoloring the polygons of a drawn figure (`figure.update`, headless Chrome), 20 and 1000 polygons | about 0.2 and 1.2 ms (15 and 23 ms to draw the spec again) |
 

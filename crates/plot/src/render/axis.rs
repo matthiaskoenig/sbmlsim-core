@@ -60,6 +60,12 @@ pub(crate) fn log10(v: f64) -> f64 {
     libm::log10(v)
 }
 
+/// [`ResolvedAxis::share`] of a coordinate on a domain computed already, for a caller which
+/// maps many coordinates onto one axis (a domain of a log axis takes two `log10`).
+pub(crate) fn share_in((lo, hi): (f64, f64), u: f64) -> f64 {
+    if hi > lo { (u - lo) / (hi - lo) } else { 0.5 }
+}
+
 /// `10^e` of the crate, the same bits in every build.
 pub(crate) fn pow10(e: f64) -> f64 {
     libm::pow(10.0, e)
@@ -161,8 +167,7 @@ impl ResolvedAxis {
 
     /// Where a coordinate lies along the axis, 0 at the start of its domain and 1 at its end.
     pub fn share(&self, u: f64) -> f64 {
-        let (lo, hi) = self.domain();
-        if hi > lo { (u - lo) / (hi - lo) } else { 0.5 }
+        share_in(self.domain(), u)
     }
 
     /// The ticks as coordinates with their labels, inside the domain.

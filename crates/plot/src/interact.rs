@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::layout::{self, LegendOwner, Plan, Rect};
 use crate::render::Part;
-use crate::render::axis::ResolvedAxis;
+use crate::render::axis::{ResolvedAxis, share_in};
 use crate::render::heatmap::cell_span;
 use crate::render::stats_marks::{BAR_WIDTH, VIOLIN_WIDTH, base_of, box_body, spacing};
 use crate::spec::{
@@ -256,12 +256,9 @@ pub fn pick_in(figure: &Figure, plan: &FigurePlan, x: f64, y: f64, radius: f64) 
         {
             continue;
         }
-        let map = Map {
-            rect: r,
-            xa: &prep.xa,
-            ya: &prep.ya,
-            y2a: prep.y2a.as_ref(),
-        };
+        // the maps of the panel onto its axes, made once for all its elements
+        let map = Map::new(r, &prep.xa, &prep.ya);
+        let map2 = prep.y2a.as_ref().map(|y2a| Map::new(r, &prep.xa, y2a));
         // in the order the elements are drawn, so the one drawn last wins a tie (since 0.51.0;
         // in the order of the spec before, which is the same without `z` and a right axis)
         for (ei, part) in crate::render::draw_order(plot) {
@@ -270,11 +267,13 @@ pub fn pick_in(figure: &Figure, plan: &FigurePlan, x: f64, y: f64, radius: f64) 
                 continue;
             }
             let e = &plot.elements[ei];
-            let ya = match e.axis {
-                YAxisRef::Y => Some(map.ya),
-                YAxisRef::Y2 => map.y2a,
+            let m = match e.axis {
+                YAxisRef::Y => &map,
+                YAxisRef::Y2 => match &map2 {
+                    Some(m) => m,
+                    None => continue,
+                },
             };
-            let Some(ya) = ya else { continue };
             // the marks in fractions of the panel are no data (since 0.33.0)
             if e.coordinates == crate::spec::Coordinates::Axes {
                 continue;
@@ -283,10 +282,9 @@ pub fn pick_in(figure: &Figure, plan: &FigurePlan, x: f64, y: f64, radius: f64) 
             best.element = ei;
             let line = e.style.line_or_default();
             let lined = line.kind != LineType::None && line.width > 0.0;
-            let m = Map { ya, ..map };
             match part {
-                Part::Element => measure(&e.kind, lined, &m, &mut best),
-                Part::Median if lined => band_median(&e.kind, line.width / 2.0, &m, &mut best),
+                Part::Element => measure(&e.kind, lined, m, &mut best),
+                Part::Median if lined => band_median(&e.kind, line.width / 2.0, m, &mut best),
                 Part::Median | Part::Errors => {}
             }
         }
@@ -345,24 +343,35 @@ impl Best {
     }
 }
 
-/// The panel with the axes a point of an element is measured on.
-#[derive(Clone, Copy)]
+/// The panel with the axes a point of an element is measured on, with their domains computed
+/// once: the domain of a log axis takes two `log10`, too many for every point of a pick.
 struct Map<'a> {
     rect: Rect,
     xa: &'a ResolvedAxis,
     ya: &'a ResolvedAxis,
-    y2a: Option<&'a ResolvedAxis>,
+    x_domain: (f64, f64),
+    y_domain: (f64, f64),
 }
 
-impl Map<'_> {
+impl<'a> Map<'a> {
+    fn new(rect: Rect, xa: &'a ResolvedAxis, ya: &'a ResolvedAxis) -> Self {
+        Map {
+            rect,
+            xa,
+            ya,
+            x_domain: xa.domain(),
+            y_domain: ya.domain(),
+        }
+    }
+
     /// The pixel x of a coordinate of the x axis.
     fn px(&self, u: f64) -> f64 {
-        self.rect.x + self.xa.share(u) * self.rect.width
+        self.rect.x + share_in(self.x_domain, u) * self.rect.width
     }
 
     /// The pixel y of a coordinate of the y axis.
     fn py(&self, u: f64) -> f64 {
-        self.rect.bottom() - self.ya.share(u) * self.rect.height
+        self.rect.bottom() - share_in(self.y_domain, u) * self.rect.height
     }
 
     /// The pixel of a data point, `None` where the axes cannot show it or it lies outside
@@ -433,15 +442,26 @@ fn curve_segments(
 ) {
     let at = best.at;
     let limit = best.limit + reach;
-    let pixel = |i: usize| {
-        let p = (m.px(m.xa.u(x[i])), m.py(m.ya.u(y[i])));
-        (p.0.is_finite() && p.1.is_finite()).then_some(p)
-    };
-    for i in 1..x.len().min(y.len()) {
-        let (Some(a), Some(b)) = (pixel(i - 1), pixel(i)) else {
+    let n = x.len().min(y.len());
+    if n < 2 {
+        return;
+    }
+    // the pixel x of every point is computed once, the pixel y (a `log10` on a log axis) only
+    // for a segment whose x span is near the pointer, so a pick stays cheap on long curves
+    let px = |i: usize| m.px(m.xa.u(x[i]));
+    let py = |i: usize| m.py(m.ya.u(y[i]));
+    let mut next_x = px(0);
+    for i in 1..n {
+        let (ax, bx) = (next_x, px(i));
+        next_x = bx;
+        if !(ax.is_finite() && bx.is_finite())
+            || at.0 < ax.min(bx) - limit
+            || at.0 > ax.max(bx) + limit
+        {
             continue;
-        };
-        if at.0 < a.0.min(b.0) - limit || at.0 > a.0.max(b.0) + limit {
+        }
+        let (a, b) = ((ax, py(i - 1)), (bx, py(i)));
+        if !(a.1.is_finite() && b.1.is_finite()) {
             continue;
         }
         let (distance, foot) = segment_foot(at, a, b);
