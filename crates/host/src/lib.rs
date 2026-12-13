@@ -104,8 +104,8 @@ pub static COMPILER_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/comp
 #[cfg(feature = "browser-assets")]
 pub static PLOT_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plot.wasm"));
 
-/// The notices of the libraries [`ENGINE_WASM`] links statically (SUNDIALS, AMD and
-/// SuiteSparse_config, BSD-3-Clause) with their versions, the commits of their sources and their
+/// The notices of the third-party code [`ENGINE_WASM`] contains (SUNDIALS and the port of AMD
+/// of `sbmlsim-sparse-lu`, BSD-3-Clause) with their versions, the commits of their sources and their
 /// license texts: `THIRD_PARTY.md` of the
 /// repository, which `sbmlsim-core runtime -o` writes next to the modules.
 pub static THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD_PARTY.md");

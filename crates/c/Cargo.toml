@@ -17,7 +17,6 @@ sbmlsim-abi = { path = "../abi" }
 sbmlsim-codegen = { path = "../codegen" }
 sbmlsim-engine = { path = "../engine" }
 # the analysis of the pattern of the sparse solver (AMD) and its compiled kernels
-sbmlsim-csolvers = { path = "../csolvers" }
 sbmlsim-sparse-lu = { path = "../sparse-lu" }
 sbmlsim-ir = { path = "../ir" }
 # exp, log and pow of mathlib as C, which the C target calls, so it computes the bits of wasm
@@ -36,6 +35,8 @@ tempfile = "3.27"
 [dev-dependencies]
 # erf, erfc, exp and log of libm, which mathlib calls inside its functions
 libm = "0.2"
+# the counters of the compiled kernels of the sparse solver
+sbmlsim-csolvers = { path = "../csolvers" }
 # the literals of the source of the CUDA target
 regex = "1"
 # the WebAssembly model, which the tests compare the native one with

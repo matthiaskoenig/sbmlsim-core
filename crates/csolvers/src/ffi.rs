@@ -4,9 +4,8 @@
 //! `sundials_nvector.h`, `nvector_serial.h`, `sundials_matrix.h`, `sunmatrix_dense.h`,
 //! `sunmatrix_sparse.h`, `sundials_linearsolver.h`, `sunlinsol_dense.h`, `sunlinsol_spgmr.h`,
 //! `sundials_nonlinearsolver.h`, `sunnonlinsol_fixedpoint.h`, `cvodes.h`, `cvodes_ls.h`, `ida.h`, `ida_ls.h`) as this
-//! crate configures them, and of `amd.h` of SuiteSparse (`amd_order`): `sunrealtype` is `double`,
-//! `sunindextype` is `int32_t`, the counters are `long int` (32 bits on wasm32) and `SUNComm` is
-//! `int` (no MPI). The functions with the prefix `sbmlsim_` are the C sources of this crate.
+//! crate configures them: `sunrealtype` is `double`, `sunindextype` is `int32_t`, the counters
+//! are `long int` (32 bits on wasm32) and `SUNComm` is `int` (no MPI). The functions with the prefix `sbmlsim_` are the C sources of this crate.
 
 #![allow(non_camel_case_types, non_snake_case)]
 
@@ -336,18 +335,6 @@ unsafe extern "C" {
     ) -> SUNLinearSolver;
     /// The state of a solver of [`sbmlsim_SUNLinSol_Sparse`], null for another solver.
     pub fn sbmlsim_SUNLinSol_SparseState(s: SUNLinearSolver) -> *mut c_void;
-    /// The fill-reducing ordering AMD of SuiteSparse of the pattern of `A + A^T` of an `n` by
-    /// `n` CSC pattern (`int32_t` indices): `p[new] = old`. Returns 0 (`AMD_OK`), 1
-    /// (`AMD_OK_BUT_JUMBLED`, unsorted rows or duplicates), -1 (out of memory) or -2 (invalid);
-    /// null `control` takes the defaults, null `info` is not written.
-    pub fn amd_order(
-        n: i32,
-        ap: *const i32,
-        ai: *const i32,
-        p: *mut i32,
-        control: *mut f64,
-        info: *mut f64,
-    ) -> c_int;
     /// Scaled preconditioned GMRES; `maxl` is the Krylov subspace dimension.
     pub fn SUNLinSol_SPGMR(
         y: N_Vector,

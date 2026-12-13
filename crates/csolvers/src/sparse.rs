@@ -1,6 +1,7 @@
 //! The sparse direct linear solver of CVODES and IDA: a `SUNLinearSolver` (the object of
-//! `csrc/sunlinsol_sparse.c`) over the factorization of `sbmlsim-sparse-lu`, with the
-//! fill-reducing ordering AMD of SuiteSparse for every diagonal block.
+//! `csrc/sunlinsol_sparse.c`) over the factorization of `sbmlsim-sparse-lu`, with its
+//! fill-reducing ordering AMD (`sbmlsim_sparse_lu::Amd`, a port of AMD of SuiteSparse) for every
+//! diagonal block.
 //!
 //! The solver keeps its symbolic analysis across the initializations of the solver: CVODE and
 //! IDA initialize their linear solver at every reinitialization (`cvInitialSetup` ->
@@ -29,10 +30,10 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 
 pub use sbmlsim_sparse_lu::Kernel;
-use sbmlsim_sparse_lu::{Numeric, Options, Ordering, Symbolic};
+use sbmlsim_sparse_lu::{Amd, Numeric, Options, Symbolic};
 
 use crate::ffi::{
-    N_Vector, SUNContext, SUNLinearSolver, SUNMatrix, amd_order, sbmlsim_SUNLinSol_Sparse,
+    N_Vector, SUNContext, SUNLinearSolver, SUNMatrix, sbmlsim_SUNLinSol_Sparse,
     sbmlsim_SUNLinSol_SparseState, sunindextype, sunrealtype,
 };
 
@@ -65,35 +66,6 @@ pub struct SparseStats {
     pub condition_estimates: u64,
     /// The refactorizations through the compiled kernel of [`set_kernel`].
     pub kernel_refactorizations: u64,
-}
-
-/// The fill-reducing ordering AMD of SuiteSparse (`amd_order` with its default settings).
-pub struct Amd;
-
-impl Ordering for Amd {
-    fn order(&mut self, n: usize, colptr: &[i32], rowind: &[i32], perm: &mut [i32]) -> bool {
-        let (Ok(order), true) = (i32::try_from(n), colptr.len() > n && perm.len() >= n) else {
-            return false;
-        };
-        let nnz = colptr[n] as usize;
-        if rowind.len() < nnz {
-            return false;
-        }
-        // SAFETY: `colptr` has `n + 1` and `rowind` `colptr[n]` entries, `perm` room for `n`;
-        // the null settings are the defaults, the null information is not written.
-        let status = unsafe {
-            amd_order(
-                order,
-                colptr.as_ptr(),
-                rowind.as_ptr(),
-                perm.as_mut_ptr(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        // 0 is `AMD_OK`, 1 `AMD_OK_BUT_JUMBLED`
-        status == 0 || status == 1
-    }
 }
 
 /// The state of a solver, which `csrc/sunlinsol_sparse.c` holds and frees: the kept analysis,
@@ -216,7 +188,7 @@ unsafe extern "C" fn setup(
         Some(kept) if kept.matches(n, colptr, rowind) => stats.reuses += 1,
         _ => {
             *symbolic = None;
-            match Symbolic::analyze(n, colptr, rowind, &mut Amd) {
+            match Symbolic::analyze(n, colptr, rowind, &mut Amd::new()) {
                 Ok(analyzed) => *symbolic = Some(analyzed),
                 Err(_) => return UNRECOVERABLE,
             }

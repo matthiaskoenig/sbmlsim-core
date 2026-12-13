@@ -219,6 +219,8 @@ jobs:
       - run: cargo build -p sbmlsim-compiler --target wasm32-unknown-unknown --release
       - run: cargo build -p sbmlsim-sensitivity --target wasm32-unknown-unknown
       - run: cargo build -p sbmlsim-stats --target wasm32-unknown-unknown
+      # the sparse LU with its ordering AMD (Rust), which a compiled LU kernel of a model needs
+      - run: cargo clippy -p sbmlsim-sparse-lu --target wasm32-unknown-unknown -- -D warnings
       - run: cargo clippy -p sbmlsim-mcmc --target wasm32-unknown-unknown -- -D warnings
       # PEtab v2 read, planned and evaluated without an engine, as a page runs it
       - run: cargo build -p sbmlsim-petab --no-default-features --target wasm32-unknown-unknown

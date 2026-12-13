@@ -1,5 +1,4 @@
-//! Compiles SUNDIALS CVODES/IDA (the submodule `third_party/sundials`) and AMD of SuiteSparse (the
-//! copy of its files in `third_party/amd`) with `cc`.
+//! Compiles SUNDIALS CVODES/IDA (the submodule `third_party/sundials`) with `cc`.
 //!
 //! For a native target the C compiler is the one `cc` finds (`CC`, else `cc`), for a target of
 //! MSVC without `CC` the `clang` of LLVM on the path, since `cl` reads neither the GNU attributes
@@ -98,26 +97,6 @@ const SUNDIALS_SOURCES: &[&str] = &[
     "sunlinsol/spgmr/sunlinsol_spgmr.c",
     "sunnonlinsol/newton/sunnonlinsol_newton.c",
     "sunnonlinsol/fixedpoint/sunnonlinsol_fixedpoint.c",
-];
-
-/// The sources of SuiteSparse, relative to `third_party/amd`: the `int32_t` variant (without
-/// `_l`) of AMD, the fill-reducing ordering of the diagonal blocks of the sparse solver
-/// (`amd_order`), its version function and SuiteSparse_config, its memory manager.
-const SUITESPARSE_SOURCES: &[&str] = &[
-    "SuiteSparse_config/SuiteSparse_config.c",
-    "AMD/Source/amd_1.c",
-    "AMD/Source/amd_2.c",
-    "AMD/Source/amd_aat.c",
-    "AMD/Source/amd_control.c",
-    "AMD/Source/amd_defaults.c",
-    "AMD/Source/amd_dump.c",
-    "AMD/Source/amd_info.c",
-    "AMD/Source/amd_order.c",
-    "AMD/Source/amd_postorder.c",
-    "AMD/Source/amd_post_tree.c",
-    "AMD/Source/amd_preprocess.c",
-    "AMD/Source/amd_valid.c",
-    "AMD/Source/amd_version.c",
 ];
 
 /// The C sources of this crate, relative to its directory: the sparse direct linear solver
@@ -305,26 +284,19 @@ static int cvSensEwtSetEE(CVodeMem cv_mem, N_Vector* yScur, N_Vector* weightS)
 ",
 );
 
-/// The include directories of SuiteSparse, relative to `third_party/amd`.
-const SUITESPARSE_INCLUDES: &[&str] = &["SuiteSparse_config", "AMD/Include"];
-
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let third_party = manifest.join("../../third_party");
     let sundials = third_party.join("sundials");
-    let suitesparse = third_party.join("amd");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let target = env::var("TARGET").unwrap();
     let wasm = target == "wasm32-wasip1";
-    // windows has no POSIX timers: SUNDIALS profiles with the timers of windows and SuiteSparse
-    // without a timer (`NTIMER`), as their CMake builds configure it; no solver reads a timer
+    // windows has no POSIX timers: SUNDIALS profiles with the timers of windows, as its CMake
+    // build configures it; no solver reads a timer
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
 
     for source in SUNDIALS_SOURCES {
         require(&sundials.join("src").join(source));
-    }
-    for source in SUITESPARSE_SOURCES {
-        require(&suitesparse.join(source));
     }
     for source in CRATE_SOURCES {
         require(&manifest.join(source));
@@ -378,17 +350,12 @@ fn main() {
         .flag("-std=gnu11")
         // SUNDIALS as a static library
         .define("SUNDIALS_STATIC_DEFINE", None)
-        // SuiteSparse without BLAS (as its CMake build configures it)
-        .define("BLAS_Generic", None)
-        // `-w`: the warnings of the C of SUNDIALS and SuiteSparse are not ours; what the compiler
+        // `-w`: the warnings of the C of SUNDIALS are not ours; what the compiler
         // still writes, the errors, reaches the output of cargo
         .warnings(false)
         .cargo_warnings(true);
 
     let include = out.join("include");
-    if windows {
-        build.define("NTIMER", None);
-    }
     write_config(&include, compiler_name, flags, !windows);
     // `pow` of mathlib for every C source (`SUNRpowerR` of the step size control), on every
     // target, see [`write_pow`]
@@ -401,9 +368,6 @@ fn main() {
         // the headers of the patched sources, which are compiled from `OUT_DIR`
         .include(sundials.join("src/cvodes"))
         .include(sundials.join("src/ida"));
-    for dir in SUITESPARSE_INCLUDES {
-        build.include(suitesparse.join(dir));
-    }
     for source in SUNDIALS_SOURCES {
         match PATCHED_SOURCES.iter().find(|(path, _)| path == source) {
             Some((path, prefix)) => build.file(patched(
@@ -413,9 +377,6 @@ fn main() {
             )),
             None => build.file(sundials.join("src").join(source)),
         };
-    }
-    for source in SUITESPARSE_SOURCES {
-        build.file(suitesparse.join(source));
     }
     for source in CRATE_SOURCES {
         build.file(manifest.join(source));
@@ -440,9 +401,6 @@ fn main() {
         sundials.join("src/sunlinsol/dense"),
         sundials.join("src/sunnonlinsol/newton"),
         sundials.join("src/sunnonlinsol/fixedpoint"),
-        suitesparse.join("SuiteSparse_config"),
-        suitesparse.join("AMD/Source"),
-        suitesparse.join("AMD/Include"),
     ] {
         println!("cargo:rerun-if-changed={}", dir.display());
     }

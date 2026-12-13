@@ -47,7 +47,7 @@ The one runtime dependency of the wheel is [NumPy](https://numpy.org) (>=1.16.0,
 | Dependency | Used for | Version | License |
 | --- | --- | --- | --- |
 | [SUNDIALS](https://github.com/LLNL/sundials) (CVODES, IDA) | the integrators | 7.9.0 | BSD-3-Clause |
-| [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (AMD, SuiteSparse_config) | the fill-reducing ordering of the sparse direct solver of the integrators (the solver itself is sbmlsim-core's own, MIT) | 7.14.1 (AMD 3.3.4) | BSD-3-Clause |
+| [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (AMD) | the fill-reducing ordering of the sparse direct solver of the integrators, ported to Rust (the solver itself is sbmlsim-core's own, MIT) | 7.14.1 (AMD 3.3.4) | BSD-3-Clause |
 | [basin](https://github.com/jolars/basin) | the optimizers of a fit besides the trust region and the differential evolution | 4.1.0 | MIT OR Apache-2.0 |
 | [rayon](https://github.com/rayon-rs/rayon) | the threads of a batch | 1.12.0 | MIT OR Apache-2.0 |
 | [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) | the portable math, the same bits on every platform | 0.2.16 | MIT |

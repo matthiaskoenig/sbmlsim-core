@@ -5,12 +5,12 @@ edition.workspace = true
 # not on crates.io yet: the workspace builds from files outside the crate directories
 # (THIRD_PARTY.md, third_party)
 publish = false
-# the MIT license of the code of the crate; it builds and links SUNDIALS (BSD-3-Clause) and AMD
-# and SuiteSparse_config of SuiteSparse (BSD-3-Clause), which keep their licenses, whose files are
-# in third_party (THIRD_PARTY.md has their versions, commits and texts)
+# the MIT license of the code of the crate; it builds and links SUNDIALS (BSD-3-Clause), which
+# keeps its license, whose files are in third_party (THIRD_PARTY.md has its version, commit and
+# text), and links the port of AMD of sbmlsim-sparse-lu (BSD-3-Clause)
 license.workspace = true
 authors.workspace = true
-description = "SUNDIALS CVODES/IDA and the ordering AMD built for native targets and wasm32-wasip1, with their FFI declarations and the sparse direct linear solver of SUNDIALS over sbmlsim-sparse-lu"
+description = "SUNDIALS CVODES/IDA built for native targets and wasm32-wasip1, with their FFI declarations and the sparse direct linear solver of SUNDIALS over sbmlsim-sparse-lu"
 links = "sbmlsim_csolvers"
 build = "build.rs"
 

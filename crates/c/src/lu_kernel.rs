@@ -14,9 +14,8 @@
 //! code otherwise (another pivot sequence, a DAE), with the same bits either way.
 
 use sbmlsim_abi::ModelDescription;
-use sbmlsim_csolvers::sparse::Amd;
 use sbmlsim_engine::SPARSE_THRESHOLD;
-use sbmlsim_sparse_lu::{Numeric, Options, Symbolic};
+use sbmlsim_sparse_lu::{Amd, Numeric, Options, Symbolic};
 
 /// The largest kernel written, in statements (`Numeric::kernel_statements`): a bound of the
 /// time of the compilation of a model (about 12 s for the 50 000 statements of a model of 919
@@ -52,7 +51,7 @@ pub(crate) fn kernel_source(description: &ModelDescription, prefix: &str) -> Opt
         rowind.extend(rows.iter().map(|&r| r as i32));
         colptr.push(rowind.len() as i32);
     }
-    let symbolic = Symbolic::analyze(n, &colptr, &rowind, &mut Amd).ok()?;
+    let symbolic = Symbolic::analyze(n, &colptr, &rowind, &mut Amd::new()).ok()?;
     // a matrix of the pattern whose diagonal dominates: the pivots of the threshold partial
     // pivoting are its diagonal entries; distinct small values outside the diagonal, so no
     // entry of the factors cancels to zero

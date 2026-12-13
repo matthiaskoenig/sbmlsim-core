@@ -1283,11 +1283,11 @@ macro_rules! backend {
 //   log of the error handler and the user data of the sensitivities are boxes of its own, whose
 //   heap addresses a move does not change, and the user data of CVODE and IDA (the `Problem`)
 //   is set at the start of every integration and read only during it;
-// - SUNDIALS, AMD and the sparse solver, as `sbmlsim-csolvers` compiles them, keep no mutable
-//   state outside the objects of a context: no logging (`SUNDIALS_LOGGING_LEVEL` 0) and no
-//   profiling, the table of the allocation functions of `SuiteSparse_config` is only read, the
-//   debug level of AMD exists only without `NDEBUG`, and the factorization of the sparse solver
-//   lives in the state of its object (the counter of the identities of its analyses is atomic).
+// - SUNDIALS, as `sbmlsim-csolvers` compiles it, and the sparse solver keep no mutable state
+//   outside the objects of a context: no logging (`SUNDIALS_LOGGING_LEVEL` 0) and no
+//   profiling, the ordering AMD of the sparse solver (Rust, `sbmlsim-sparse-lu`) works in a
+//   workspace of its own per analysis, and the factorization of the sparse solver lives in the
+//   state of its object (the counter of the identities of its analyses is atomic).
 //   None binds an object to the thread which created it; all ask only that one context is used
 //   by one thread at a time, which holds since an integrator is not `Sync`: no two threads reach
 //   it at once, also not through `&self`.
