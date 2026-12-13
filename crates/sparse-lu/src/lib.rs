@@ -34,6 +34,12 @@
 //! problems"); the code is written from the algorithms named above and shares no code with
 //! KLU, BTF or CSparse.
 //!
+//! A host with a C compiler can compile the refactorization and the solve of one pivot sequence
+//! as straight-line C ([`Numeric::kernel_source`], [`Kernel`]): the same operations in the same
+//! order, without the index loads and the work vector of the generic code, which
+//! [`Numeric::refactor_with`] and [`Numeric::solve_with`] run for the factorizations of its
+//! [`Numeric::fingerprint`].
+//!
 //! The indices are 32 bits wide, as the ones of SUNDIALS built with `SUNDIALS_INDEX_SIZE=32`:
 //! the pattern is the CSC pattern of a SUNDIALS sparse matrix (`int32_t` column pointers and
 //! row indices). The arithmetic is plain IEEE double precision in a fixed order, without fused
@@ -43,13 +49,14 @@
 //! before.
 
 // the kernels of `numeric` (`forward`, `backward`, `refactor_column`, `scatter_sub`,
-// `gather_sub`) index without a check, every other line is safe Rust
+// `gather_sub`) index without a check and `Numeric::refactor_with` and `Numeric::solve_with`
+// call a compiled kernel, every other line is safe Rust
 #![deny(unsafe_code)]
 
 mod numeric;
 mod symbolic;
 
-pub use numeric::{Numeric, Options};
+pub use numeric::{Kernel, Numeric, Options, RefactorFn, SolveFn};
 pub use symbolic::Symbolic;
 
 /// The errors of the analysis and the factorization.

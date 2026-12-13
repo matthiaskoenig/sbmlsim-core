@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use sbmlsim_abi::{ModelDescription, ModelSizes};
 use sbmlsim_engine::ModelFns;
+use sbmlsim_sparse_lu::{Kernel, RefactorFn, SolveFn};
 
 use crate::emit::{ROOTS_INDEPENDENT, symbol_prefix};
 use crate::{CError, Library};
@@ -76,12 +77,16 @@ struct Inner {
 pub struct CModel {
     inner: Arc<Inner>,
     history: Option<Box<std::sync::Mutex<crate::history::Mirror>>>,
+    /// The compiled kernels of the sparse solver of the library, if it has them and they are
+    /// not switched off ([`CModel::without_sparse_kernel`]).
+    kernel: Option<Kernel>,
 }
 impl Clone for CModel {
     fn clone(&self) -> Self {
         Self {
             inner: self.inner.clone(),
             history: self.history.as_ref().map(|_| Default::default()),
+            kernel: self.kernel,
         }
     }
 }
@@ -176,7 +181,25 @@ impl CModel {
             roots: sizes.roots as usize,
             assignments: sizes.assignments.iter().map(|&n| n as usize).collect(),
         };
+        // SAFETY: the kernels of `lu_kernel.rs` have these signatures, and the library stays
+        // loaded with `Inner` as long as a clone of the model hands them out
+        let kernel = unsafe {
+            let infix = |f: &str| name(&format!("{}{f}", crate::lu_kernel::KERNEL_INFIX));
+            match (
+                library.symbol::<unsafe extern "C" fn() -> u64>(&infix("fingerprint")),
+                library.symbol::<RefactorFn>(&infix("refactor")),
+                library.symbol::<SolveFn>(&infix("solve")),
+            ) {
+                (Ok(fingerprint), Ok(refactor), Ok(solve)) => Some(Kernel {
+                    fingerprint: fingerprint(),
+                    refactor,
+                    solve,
+                }),
+                _ => None,
+            }
+        };
         Ok(CModel {
+            kernel,
             history: has_history.then(Default::default),
             inner: Arc::new(Inner {
                 functions,
@@ -186,6 +209,18 @@ impl CModel {
                 _library: library,
             }),
         })
+    }
+
+    /// The model without the compiled kernels of the sparse solver, which then runs its
+    /// generic code (the same bits, slower).
+    pub fn without_sparse_kernel(mut self) -> CModel {
+        self.kernel = None;
+        self
+    }
+
+    /// Whether the library has the compiled kernels of the sparse solver of the model.
+    pub fn has_sparse_kernel(&self) -> bool {
+        self.kernel.is_some()
     }
 
     fn functions(&self) -> &Functions {
@@ -232,6 +267,9 @@ impl CModel {
 // first; the vectors of one call do not overlap (Rust references), as the `restrict` of the C
 // requires; the library is held by `Inner`.
 impl ModelFns for CModel {
+    fn sparse_kernel(&self) -> Option<Kernel> {
+        self.kernel
+    }
     fn check_error(&self) -> Result<(), sbmlsim_engine::EngineError> {
         self.history
             .as_ref()

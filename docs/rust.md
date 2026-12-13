@@ -208,6 +208,7 @@ let result = engine.simulate(&request)?;
 | | |
 |---|---|
 | compiler | `$CC`, else `cc`, with `-O3 -march=native -ffp-contract=off -fno-fast-math -fPIC -shared` |
+| sparse solver | for a model of more than `SPARSE_THRESHOLD` states (an ODE without delays), the C has the refactorization and the solve of the sparse direct solver as straight-line code (compiled at `-O1` with GCC) for the pivot sequence of the factorization the model expects, its diagonal; the solver runs through them whenever its factorization has their structure (`Numeric::kernel_source` of `sbmlsim-sparse-lu`), with the bits of its generic code, and through the generic code otherwise. `CModel::without_sparse_kernel` turns them off; kernels above `MAX_KERNEL_STATEMENTS` statements are not written |
 | cache | `$SBMLSIM_C_CACHE`, else `$XDG_CACHE_HOME/sbmlsim/c`, else `~/.cache/sbmlsim/c`; one library per source, compiler, flags and processor; safe for parallel processes |
 | errors | `CError`: `Unsupported { feature }`, `NoCompiler { command }`, `Compiler { command, stderr }`, `Load`, `Model` |
 | accuracy | `exp`, `log` and `pow` of mathlib, written into the C, and the other functions (trigonometric, hyperbolic, `log10`, `log1p`, `expm1`) of `<math.h>`: a model whose math calls no other function simulates to the bits and the counters of `engine.wasm` on any processor, with or without fused multiply adds; any other one within the integration tolerances |

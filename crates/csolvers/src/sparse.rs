@@ -16,6 +16,10 @@
 //! the loss of a pivot sequence chosen for other values which the condition estimate does not
 //! see, since it solves with the factors.
 //!
+//! A compiled kernel of the factorization ([`set_kernel`], the C target of a model writes one)
+//! runs the refactorizations and the solves of the factorizations of its fingerprint, with the
+//! bits of the generic code.
+//!
 //! The answers of a setup are the ones of the KLU solver of SUNDIALS: a first factorization
 //! which fails (an invalid pattern, a singular matrix) is unrecoverable (`SUN_ERR_EXT_FAIL`), a
 //! refactorization with a zero pivot recoverable (`SUNLS_PACKAGE_FAIL_REC`), after which CVODE
@@ -24,6 +28,7 @@
 use std::ffi::c_void;
 use std::os::raw::c_int;
 
+pub use sbmlsim_sparse_lu::Kernel;
 use sbmlsim_sparse_lu::{Numeric, Options, Ordering, Symbolic};
 
 use crate::ffi::{
@@ -58,6 +63,8 @@ pub struct SparseStats {
     pub fallbacks: u64,
     /// The refactorizations whose reciprocal condition asked for the condition estimate.
     pub condition_estimates: u64,
+    /// The refactorizations through the compiled kernel of [`set_kernel`].
+    pub kernel_refactorizations: u64,
 }
 
 /// The fill-reducing ordering AMD of SuiteSparse (`amd_order` with its default settings).
@@ -95,6 +102,9 @@ struct Solver {
     symbolic: Option<Symbolic>,
     numeric: Numeric,
     stats: SparseStats,
+    /// The compiled refactorization and solve of [`set_kernel`], used for the factorizations
+    /// of its fingerprint.
+    kernel: Option<Kernel>,
 }
 
 /// A sparse direct linear solver for the CSC sparse matrix `a` and vectors like `y`, which keeps
@@ -110,6 +120,7 @@ pub unsafe fn sunlinsol_sparse(y: N_Vector, a: SUNMatrix, sunctx: SUNContext) ->
         symbolic: None,
         numeric: Numeric::new(),
         stats: SparseStats::default(),
+        kernel: None,
     }));
     // SAFETY: the callbacks take the state made here, which the solver owns and frees with
     // `free_state` (also when its creation fails).
@@ -123,6 +134,36 @@ pub unsafe fn sunlinsol_sparse(y: N_Vector, a: SUNMatrix, sunctx: SUNContext) ->
             Some(solve),
             Some(free_state),
         )
+    }
+}
+
+/// The refactorizations through a compiled kernel of every solver of the process.
+static KERNEL_REFACTORIZATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The refactorizations through a compiled kernel ([`set_kernel`]) of every solver of the
+/// process so far, which tells whether a kernel applied.
+pub fn kernel_refactorizations() -> u64 {
+    KERNEL_REFACTORIZATIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Sets the compiled kernel of a solver of [`sunlinsol_sparse`] (none for `None`): its
+/// refactorizations and solves run through it whenever the factorization is the one it was
+/// written for (the same fingerprint), with the bits of the generic code. Another solver is
+/// left as it is.
+///
+/// # Safety
+///
+/// `s` is a valid linear solver or null; the functions of `kernel` are the compiled C of
+/// `Numeric::kernel_source` of a factorization of its fingerprint, compiled with the flags
+/// which keep every operation (as the C target compiles its libraries), and stay loaded while
+/// the solver keeps them.
+pub unsafe fn set_kernel(s: SUNLinearSolver, kernel: Option<Kernel>) {
+    // SAFETY: the state of a solver of `sunlinsol_sparse` is a `Solver`.
+    unsafe {
+        let state = sbmlsim_SUNLinSol_SparseState(s).cast::<Solver>();
+        if let Some(solver) = state.as_mut() {
+            solver.kernel = kernel;
+        }
     }
 }
 
@@ -166,9 +207,10 @@ unsafe extern "C" fn setup(
         symbolic,
         numeric,
         stats,
+        kernel,
     } = solver;
     if first == 0 && numeric.n() == n {
-        return refactor(symbolic.as_ref(), numeric, values, stats);
+        return refactor(symbolic.as_ref(), numeric, values, stats, kernel.as_ref());
     }
     match symbolic {
         Some(kept) if kept.matches(n, colptr, rowind) => stats.reuses += 1,
@@ -183,9 +225,26 @@ unsafe extern "C" fn setup(
     }
     let symbolic = symbolic.as_ref().expect("analyzed above");
     stats.factorizations += 1;
-    match numeric.factor(symbolic, values, &Options::default()) {
+    match factor(symbolic, numeric, values, kernel.as_ref()) {
         Ok(()) => OK,
         Err(_) => UNRECOVERABLE,
+    }
+}
+
+/// A factorization with pivoting, through the kernel where the factorization has its
+/// structure (`Numeric::factor_with`, the same factors to the bit).
+fn factor(
+    symbolic: &Symbolic,
+    numeric: &mut Numeric,
+    values: &[f64],
+    kernel: Option<&Kernel>,
+) -> Result<(), sbmlsim_sparse_lu::Error> {
+    match kernel {
+        // SAFETY: the contract of `set_kernel`
+        Some(kernel) => unsafe {
+            numeric.factor_with(symbolic, values, &Options::default(), kernel)
+        },
+        None => numeric.factor(symbolic, values, &Options::default()),
     }
 }
 
@@ -196,12 +255,22 @@ fn refactor(
     numeric: &mut Numeric,
     values: &[f64],
     stats: &mut SparseStats,
+    kernel: Option<&Kernel>,
 ) -> c_int {
     let Some(symbolic) = symbolic else {
         return UNRECOVERABLE;
     };
     stats.refactorizations += 1;
-    if numeric.refactor(values).is_err() {
+    let refactored = match kernel {
+        Some(kernel) if kernel.fingerprint == numeric.fingerprint() => {
+            stats.kernel_refactorizations += 1;
+            KERNEL_REFACTORIZATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // SAFETY: the contract of `set_kernel`
+            unsafe { numeric.refactor_with(values, kernel) }
+        }
+        _ => numeric.refactor(values),
+    };
+    if refactored.is_err() {
         return RECOVERABLE;
     }
     if numeric.rcond() >= UROUND_TWO_THIRDS {
@@ -215,7 +284,7 @@ fn refactor(
     }
     stats.fallbacks += 1;
     stats.factorizations += 1;
-    match numeric.factor(symbolic, values, &Options::default()) {
+    match factor(symbolic, numeric, values, kernel) {
         Ok(()) => OK,
         Err(_) => UNRECOVERABLE,
     }
@@ -226,7 +295,12 @@ unsafe extern "C" fn solve(state: *mut c_void, x: *mut sunrealtype) -> c_int {
     let solver = unsafe { &mut *state.cast::<Solver>() };
     // SAFETY: `x` has the values of a vector of the order of the matrix
     let x = unsafe { std::slice::from_raw_parts_mut(x, solver.numeric.n()) };
-    match solver.numeric.solve(x) {
+    let solved = match &solver.kernel {
+        // SAFETY: the contract of `set_kernel`
+        Some(kernel) => unsafe { solver.numeric.solve_with(x, kernel) },
+        None => solver.numeric.solve(x),
+    };
+    match solved {
         Ok(()) => OK,
         Err(_) => RECOVERABLE,
     }

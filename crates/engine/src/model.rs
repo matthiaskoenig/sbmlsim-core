@@ -48,6 +48,16 @@ pub trait ModelFns {
     fn jac_p(&self, _at: usize, _t: f64, _y: &[f64], _p: &[f64], _values: &mut [f64]) -> bool {
         false
     }
+    /// The compiled refactorization and solve of the sparse direct solver for the pivot
+    /// sequence the model expects (`Numeric::kernel_source` of `sbmlsim-sparse-lu`, which the C
+    /// target compiles into the library of a model), `None` for none. The solver runs through
+    /// it whenever its factorization is the one the kernel was written for, with the bits of
+    /// its generic code.
+    ///
+    /// The functions of the kernel stay loaded as long as the model.
+    fn sparse_kernel(&self) -> Option<sbmlsim_csolvers::sparse::Kernel> {
+        None
+    }
     /// The root functions of the triggers of the events, then those of the discontinuities of
     /// the math.
     fn roots(&self, t: f64, y: &[f64], p: &[f64], g: &mut [f64]);
