@@ -5,7 +5,7 @@
 
 # sbmlsim-core
 
-Simulate SBML models in browsers and in Node. [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/) compiles an SBML model into a WebAssembly module (`model.wasm` with its description `model.json`) and simulates it with its engine (`engine.wasm`: CVODE and IDA of SUNDIALS with the sparse solver KLU), with the semantics of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/) and bitwise the same results on every host. This package is its JavaScript host: plain ES modules without dependencies, the engine and its math library included.
+Simulate SBML models in browsers and in Node. [sbmlsim-core](https://matthiaskoenig.github.io/sbmlsim-core/) compiles an SBML model into a WebAssembly module (`model.wasm` with its description `model.json`) and simulates it with its engine (`engine.wasm`: CVODE and IDA of SUNDIALS with its own sparse direct solver), with the semantics of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/) and bitwise the same results on every host. This package is its JavaScript host: plain ES modules without dependencies, the engine and its math library included.
 
 | module | import | what it is |
 |---|---|---|
@@ -203,8 +203,8 @@ The [glimepiride app](https://matthiaskoenig.github.io/sbmlsim-web/examples/glim
 
 ## Dependencies
 
-The package has no runtime dependencies of npm: it is plain ES modules and the WebAssembly modules of `runtime/`. `engine.wasm` contains [SUNDIALS](https://github.com/LLNL/sundials) 7.9.0 (CVODES, IDA; BSD-3-Clause) and KLU, BTF, AMD and COLAMD of [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) 7.14.1 (KLU, BTF: LGPL-2.1-or-later; AMD, COLAMD: BSD-3-Clause); `compiler.wasm` contains the optimizers of [basin](https://github.com/jolars/basin) 4.1.0 (MIT OR Apache-2.0) for the fits of a page; `plot.wasm` contains [charton](https://github.com/wangjiawen2013/charton) 0.9.2 (Apache-2.0); `mathlib.wasm`, the math of the models, contains [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) 0.2.16 (MIT). `runtime/THIRD_PARTY.md` has their notices and license texts; the README of the repository lists [every third-party crate of the modules with its license](https://github.com/matthiaskoenig/sbmlsim-core#licenses-of-every-third-party-crate).
+The package has no runtime dependencies of npm: it is plain ES modules and the WebAssembly modules of `runtime/`. `engine.wasm` contains [SUNDIALS](https://github.com/LLNL/sundials) 7.9.0 (CVODES, IDA; BSD-3-Clause) and AMD and SuiteSparse_config of [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) 7.14.1 (BSD-3-Clause), the ordering of its own sparse direct solver (MIT); `compiler.wasm` contains the optimizers of [basin](https://github.com/jolars/basin) 4.1.0 (MIT OR Apache-2.0) for the fits of a page; `plot.wasm` contains [charton](https://github.com/wangjiawen2013/charton) 0.9.2 (Apache-2.0); `mathlib.wasm`, the math of the models, contains [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) 0.2.16 (MIT). `runtime/THIRD_PARTY.md` has their notices and license texts; the README of the repository lists [every third-party crate of the modules with its license](https://github.com/matthiaskoenig/sbmlsim-core#licenses-of-every-third-party-crate).
 
 ## License
 
-MIT (`LICENSE`), the license of the code of sbmlsim-core, which the package declares. The third-party code of the modules of `runtime/` (above) keeps its own licenses; the package carries `runtime/THIRD_PARTY.md` with their notices and texts, as BSD-3-Clause, LGPL-2.1 (KLU and BTF, statically linked into `engine.wasm`), Apache-2.0 and MIT ask of a binary distribution.
+MIT (`LICENSE`), the license of the code of sbmlsim-core, which the package declares. The third-party code of the modules of `runtime/` (above) keeps its own licenses; the package carries `runtime/THIRD_PARTY.md` with their notices and texts, as BSD-3-Clause, Apache-2.0 and MIT ask of a binary distribution.

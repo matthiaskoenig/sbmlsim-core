@@ -1,7 +1,7 @@
 [project]
 site_name = "sbmlsim-core"
 site_url = "https://matthiaskoenig.github.io/sbmlsim-core/"
-site_description = "An SBML to WebAssembly compiler and a CVODE/KLU simulation engine, with the bits of every host"
+site_description = "An SBML to WebAssembly compiler and a CVODE/IDA simulation engine, with the bits of every host"
 site_author = "Matthias König"
 
 copyright = 'Copyright &copy; 2026 <a href="https://livermetabolism.com">Matthias König</a>'

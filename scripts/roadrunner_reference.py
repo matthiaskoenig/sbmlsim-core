@@ -346,6 +346,7 @@ def compare(args: argparse.Namespace) -> int:
     }
 
     def baseline(name: str, solver: str, output: str) -> dict | None:
+        # the sparse direct solver of the engine against KLU of roadrunner
         if solver == "dense":
             return rr.get((name, "roadrunner dense", output))
         found = rr.get((name, "roadrunner KLU", output))
@@ -371,7 +372,7 @@ def compare(args: argparse.Namespace) -> int:
     names = [m["name"] for m in engines[0]["models"]]
     for name in names:
         for output in ("times", "steps"):
-            for solver in ("dense", "klu"):
+            for solver in ("dense", "sparse"):
                 ref = baseline(name, solver, output)
                 cells = []
                 states = None

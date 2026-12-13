@@ -151,7 +151,7 @@ Preparation resolves output columns, times, changes and varying targets once; ev
 |---|---|
 | `sbmlsim-abi` | the contracts `model/2`, `simulation/1` and `kernel/2` as Rust types |
 | `sbmlsim-compiler` | SBML to `model.wasm` and `model.json`, or to the batched kernel `kernel.wasm` and `kernel.json` |
-| `sbmlsim-engine` | the integrator (CVODE, KLU), also compiled to `engine.wasm` |
+| `sbmlsim-engine` | the integrator (CVODE, IDA, the dense and the sparse solver), also compiled to `engine.wasm` |
 | `sbmlsim-c` | the C, QFunction and CUDA targets |
 | `sbmlsim-host` | the hosts: `NativeCRuntime`, and the wasmtime `Runtime`, `LoadedModel`, `Instance` |
 | `sbmlsim-batch` | the thread pool of a batch |
@@ -165,7 +165,8 @@ Preparation resolves output columns, times, changes and varying targets once; ev
 | `sbmlsim-chaos` | polynomial chaos expansion: multi-indices, design matrix, surrogate, fit with degree selection and Sobol indices |
 | `sbmlsim-thin` | Ramer-Douglas-Peucker thinning of a figure line, behind `sbmlsim_core.chart.thinning` |
 | `sbmlsim-fitplots` | the figures of a fit as `figure/1` specs, in python and in `plot.wasm`, see [Fit plots](fitplots.md) |
-| `sbmlsim-csolvers` | CVODE and SuiteSparse, built from source |
+| `sbmlsim-csolvers` | SUNDIALS and AMD built from source, and the sparse direct linear solver of SUNDIALS over `sbmlsim-sparse-lu` |
+| `sbmlsim-sparse-lu` | the sparse direct LU solver: block triangular form, left-looking factorization with threshold partial pivoting, refactorization |
 | `sbmlsim-cli` | the command line `sbmlsim-core` |
 | `sbmlsim-sbml` | the SBML core reader, every level and version, on crates.io |
 
@@ -217,7 +218,7 @@ let result = engine.simulate(&request)?;
 
 `sbmlsim_engine::Stepper` is a model instance advanced from a given state one interval at a time, for callers which change its state between intervals (operator splitting, e.g. transport of species between many cell-model instances).
 
-`Stepper::new(model, description, settings, changes, seed)` initializes the model as a simulation does: `changes` are the pre-initialization values of a request (`S` an amount, `[S]` a concentration, any other id its value), `seed` (`Option<u64>`) drives the distrib draws and event tie order. The linear solver follows the settings (`Auto`: dense up to `KLU_THRESHOLD` states, KLU above). After `new`, `state()` and `parameters()` are the initial values, which a caller can also hand to the [QFunction target](#the-qfunction-target).
+`Stepper::new(model, description, settings, changes, seed)` initializes the model as a simulation does: `changes` are the pre-initialization values of a request (`S` an amount, `[S]` a concentration, any other id its value), `seed` (`Option<u64>`) drives the distrib draws and event tie order. The linear solver follows the settings (`Auto`: dense up to `SPARSE_THRESHOLD` states, sparse above). After `new`, `state()` and `parameters()` are the initial values, which a caller can also hand to the [QFunction target](#the-qfunction-target).
 
 ```rust
 use sbmlsim_engine::Stepper;

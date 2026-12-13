@@ -30,13 +30,14 @@ scalar of the run, which sbmlsim scales per state; the engine gets the very vect
 integrates with (by the ids of the state vector).
 
 The criterion: the reference is roadrunner at rtol 1e-12 and atol 1e-14, the
-converged solution. The engine at rtol 1e-10 and atol 1e-12, with the dense solver and with KLU
-(both forced, whatever `KLU_THRESHOLD`), is compared with it with
+converged solution. The engine at rtol 1e-10 and atol 1e-12, with the dense and with the sparse
+solver (both forced, whatever `SPARSE_THRESHOLD`), is compared with it with
 `sbmlsim.comparison.diff.DataSetsComparison` (`tol_rel = 1e-7`, `tol_abs = 1e-12`) on every
 column both have: a value passes when `|c - u| <= 1e-12 + 1e-7 |c|`, its excess is
 `|c - u| / (1e-12 + 1e-7 |c|)`. A solver passes when every value passes, or when its largest
-excess is at most 1 % above the one (`EXCESS_MARGIN`) of roadrunner at rtol 1e-10 and atol 1e-12 with the same linear
-solver (dense with CVODE's difference quotient, KLU with the sparse difference quotient) against
+excess is at most 1 % above the one (`EXCESS_MARGIN`) of roadrunner at rtol 1e-10 and atol 1e-12 with the counterpart of
+the linear solver (dense with CVODE's difference quotient, KLU with the sparse difference quotient
+for the sparse solver) against
 the same reference: the engine is as close to the converged solution as roadrunner at the same
 tolerances. The reference itself is roadrunner with the defaults of its libroadrunner (2.12: KLU
 with the sparse difference quotient). A model passes when both solvers pass; the exit code is 1 when a model fails.
@@ -102,10 +103,12 @@ def source_file(source: str, work: Path) -> Path:
     return resolve_source(source, ROOT, {}, work / "downloads")[0]
 
 
-# the linear solver of roadrunner and its Jacobian, as the engine's (dense, KLU)
+# the linear solver of roadrunner and its Jacobian for a linear solver of the engine: dense with
+# CVODE's difference quotient, and for the sparse direct solver of the engine KLU of roadrunner
+# with its sparse difference quotient
 ROADRUNNER_SOLVERS = {
-    "dense": "difference_quotient",
-    "klu": "sparse_difference_quotient",
+    "dense": ("dense", "difference_quotient"),
+    "sparse": ("klu", "sparse_difference_quotient"),
 }
 
 
@@ -119,8 +122,9 @@ def reference(
 ) -> tuple[pd.DataFrame, dict[str, float]]:
     """Simulate with sbmlsim (roadrunner): the result and the absolute tolerance of every state.
 
-    `linear_solver` is `dense` (CVODE's dense difference quotient) or `klu` (KLU with the sparse
-    difference quotient), `None` the default of the libroadrunner.
+    `linear_solver` is the linear solver of the engine whose counterpart roadrunner takes,
+    `dense` (CVODE's dense difference quotient) or `sparse` (KLU with the sparse difference
+    quotient), `None` the default of the libroadrunner.
     """
     from sbmlsim.simulation import Simulation
     from sbmlsim.simulator import Simulator
@@ -130,8 +134,8 @@ def reference(
     r = model.r_loaded
     if linear_solver is not None:
         r.integrator.setValue("linear_solver", "dense")
-        r.integrator.setValue("jacobian", ROADRUNNER_SOLVERS[linear_solver])
-        r.integrator.setValue("linear_solver", linear_solver)
+        r.integrator.setValue("jacobian", ROADRUNNER_SOLVERS[linear_solver][1])
+        r.integrator.setValue("linear_solver", ROADRUNNER_SOLVERS[linear_solver][0])
     times = np.linspace(0.0, end, POINTS)
     result = simulator.simulate(
         model, Simulation(end=end, preinit_changes=preinit, times=list(times))
@@ -141,7 +145,7 @@ def reference(
             r.integrator.getValue("linear_solver"),
             r.integrator.getValue("jacobian"),
         )
-        assert settings == (linear_solver, ROADRUNNER_SOLVERS[linear_solver]), settings
+        assert settings == ROADRUNNER_SOLVERS[linear_solver], settings
     vector = r.integrator.getAbsoluteToleranceVector()
     atol = {r.model.getStateVectorId(i): float(vector[i]) for i in range(len(vector))}
     df = pd.DataFrame(result.values, columns=list(result.columns))
@@ -275,7 +279,7 @@ def main() -> int:
                 return 1
             converged, _ = reference(sbml, end, preinit, rtol=1e-12, atol=1e-14)
             result = {"model": name, "pass": True}
-            for solver in ("dense", "klu"):
+            for solver in ("dense", "sparse"):
                 loose, atol = reference(sbml, end, preinit, linear_solver=solver)
                 rr = compare("roadrunner", converged, loose)
                 eng = engine(args.cli, sbml, end, preinit, atol, work, solver)

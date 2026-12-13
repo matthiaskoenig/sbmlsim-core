@@ -1,6 +1,6 @@
-"""Check exported benchmark requests against a tighter KLU solution.
+"""Check exported benchmark requests against a tighter solution of the sparse direct solver.
 
-Export the model and requests with `sbmlsim-core bench ... --solvers klu,gmres
+Export the model and requests with `sbmlsim-core bench ... --solvers sparse,gmres
 --export target/bench-gmres`, then run:
 
     python3 scripts/gmres_agreement.py target/bench-gmres/perfusion \
@@ -51,7 +51,7 @@ def main() -> int:
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args()
     cli = args.cli.resolve()
-    base = json.loads((args.model / "klu_analytic_times.json").read_text())
+    base = json.loads((args.model / "sparse_analytic_times.json").read_text())
     tolerance = base["settings"]["absolute_tolerance"]
     if "per_state" in tolerance:
         atols = tolerance["per_state"]
@@ -73,7 +73,7 @@ def main() -> int:
         )
         return result
 
-    reference_request = request("klu", "analytic", 1e-13, 1e-5)
+    reference_request = request("sparse", "analytic", 1e-13, 1e-5)
     columns, reference = run(cli, args.model, reference_request, "reference")
     if columns != expected or not reference:
         parser.error("reference must contain output rows for every model state")
@@ -85,7 +85,7 @@ def main() -> int:
         ("converged", 1e-12, 1e-4),
     ]:
         for solver, jacobian in [
-            ("klu", "analytic"),
+            ("sparse", "analytic"),
             ("gmres", "analytic"),
             ("gmres", "difference_quotient"),
         ]:

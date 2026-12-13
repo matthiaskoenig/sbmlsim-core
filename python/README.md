@@ -47,7 +47,7 @@ The one runtime dependency of the wheel is [NumPy](https://numpy.org) (>=1.16.0,
 | Dependency | Used for | Version | License |
 | --- | --- | --- | --- |
 | [SUNDIALS](https://github.com/LLNL/sundials) (CVODES, IDA) | the integrators | 7.9.0 | BSD-3-Clause |
-| [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (KLU, BTF, AMD, COLAMD) | the sparse linear solver of the integrators | 7.14.1 | KLU, BTF: LGPL-2.1-or-later; AMD, COLAMD: BSD-3-Clause |
+| [SuiteSparse](https://github.com/DrTimothyAldenDavis/SuiteSparse) (AMD, SuiteSparse_config) | the fill-reducing ordering of the sparse direct solver of the integrators (the solver itself is sbmlsim-core's own, MIT) | 7.14.1 (AMD 3.3.4) | BSD-3-Clause |
 | [basin](https://github.com/jolars/basin) | the optimizers of a fit besides the trust region and the differential evolution | 4.1.0 | MIT OR Apache-2.0 |
 | [rayon](https://github.com/rayon-rs/rayon) | the threads of a batch | 1.12.0 | MIT OR Apache-2.0 |
 | [libm](https://github.com/rust-lang/compiler-builtins/tree/main/libm) | the portable math, the same bits on every platform | 0.2.16 | MIT |
@@ -59,6 +59,6 @@ The notices and license texts are in `THIRD_PARTY.md`, which the wheel carries; 
 
 ## License
 
-MIT (`LICENSE`), the license of the code of sbmlsim-core, which the package declares. The third-party code of the wheel (above) keeps its own licenses; the wheel carries `THIRD_PARTY.md` with their notices and texts, as BSD-3-Clause, LGPL-2.1 (KLU and BTF, statically linked), Apache-2.0, MIT and OFL-1.1 ask of a binary distribution.
+MIT (`LICENSE`), the license of the code of sbmlsim-core, which the package declares. The third-party code of the wheel (above) keeps its own licenses; the wheel carries `THIRD_PARTY.md` with their notices and texts, as BSD-3-Clause, Apache-2.0, MIT and OFL-1.1 ask of a binary distribution.
 
 Standalone ODE exports use `from sbmlsim_core import OdeSystem`. Read original SBML bytes or a path with `OdeSystem.from_sbml`, then `render("python")` or `write("model.md")`. Seven targets share the Rust generator; see [ODE source exports](https://matthiaskoenig.github.io/sbmlsim-core/odes/).

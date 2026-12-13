@@ -8,11 +8,11 @@
 [![PyPI](https://img.shields.io/pypi/v/sbmlsim-core.svg?logo=pypi&logoColor=white&label=PyPI)](https://pypi.org/project/sbmlsim-core/)
 [![npm](https://img.shields.io/npm/v/sbmlsim-core.svg?logo=npm&logoColor=white&label=npm)](https://www.npmjs.com/package/sbmlsim-core)
 [![python](https://img.shields.io/pypi/pyversions/sbmlsim-core.svg?logo=python&logoColor=white&label=python)](https://pypi.org/project/sbmlsim-core/)
-[![license](https://img.shields.io/badge/license-MIT%20AND%20BSD--3--Clause%20AND%20LGPL--2.1--or--later-blue.svg)](licenses.md)
+[![license](https://img.shields.io/badge/license-MIT%20AND%20BSD--3--Clause-blue.svg)](licenses.md)
 
-sbmlsim-core is an SBML to WebAssembly compiler and a CVODE/IDA simulation engine with KLU, written in Rust. It compiles an SBML core model of any level and version into a WebAssembly module and simulates it with the same `engine.wasm` in wasmtime, in Node and in browsers, with bitwise identical results on every host.
+sbmlsim-core is an SBML to WebAssembly compiler and a CVODE/IDA simulation engine with its own sparse direct solver, written in Rust. It compiles an SBML core model of any level and version into a WebAssembly module and simulates it with the same `engine.wasm` in wasmtime, in Node and in browsers, with bitwise identical results on every host.
 
-It is the simulation core of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/) and its web apps: the semantics of a simulation are those of sbmlsim (PEtab v2), the integrator and the linear solvers those of libroadrunner (CVODE of SUNDIALS, KLU of SuiteSparse).
+It is the simulation core of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/) and its web apps: the semantics of a simulation are those of sbmlsim (PEtab v2), the integrator and the linear solvers those of libroadrunner (CVODE of SUNDIALS with a dense or a sparse direct solver; the sparse one is sbmlsim-core's own, `crates/sparse-lu`, in place of KLU of SuiteSparse).
 
 - **Try it:** the [live repressilator](javascript.md#a-live-simulation-in-this-page) is compiled and integrated in your browser as you move its slider, by the same compiler and engine the command line and the python wheel run.
 - **See it in an app:** the [glimepiride app](https://matthiaskoenig.github.io/sbmlsim-web/examples/glimepiride/) of sbmlsim-web runs every simulation of a whole-body PBPK model in the browser, on a pool of workers ([the panel endpoint](javascript.md#the-panel-endpoint)).
@@ -83,7 +83,7 @@ A model passes through three parts, joined by two contracts defined in the crate
   <g class="cd-module">
     <rect x="226" y="186" width="136" height="54" rx="6"/>
     <text x="294" y="211">engine.wasm</text>
-    <text class="cd-sub" x="294" y="227">CVODE, IDA, KLU</text>
+    <text class="cd-sub" x="294" y="227">CVODE, IDA, sparse LU</text>
     <rect x="394" y="186" width="136" height="54" rx="6"/>
     <text x="462" y="211">model.wasm</text>
     <text class="cd-sub" x="462" y="227">rhs, Jacobian</text>
@@ -111,7 +111,7 @@ A model passes through three parts, joined by two contracts defined in the crate
 
 **The compiler** (`crates/compiler`) turns an SBML file into `model.wasm`, with an analytic sparse Jacobian, and its description `model.json`. It needs no file system, so it also runs in a browser. See [Compiling](compiling.md).
 
-**The engine** (`crates/engine`, built into `engine.wasm`) is Rust with CVODE, IDA and KLU. It runs a simulation request on a compiled model: pre-initialization, changes, events, steady states, and the dense or KLU linear solver. `mathlib.wasm` is the one implementation of every math function a model calls, so results do not depend on the host. See [Simulating](simulating.md).
+**The engine** (`crates/engine`, built into `engine.wasm`) is Rust with CVODE, IDA and its own sparse direct solver (`crates/sparse-lu`). It runs a simulation request on a compiled model: pre-initialization, changes, events, steady states, and the dense or the sparse linear solver. `mathlib.wasm` is the one implementation of every math function a model calls, so results do not depend on the host. See [Simulating](simulating.md).
 
 **The hosts** link `mathlib.wasm`, `model.wasm` and `engine.wasm` into one instance: wasmtime (`crates/host`, the command line `sbmlsim-core`) and JavaScript (`js/loader.mjs`, Node and browsers, with a worker pool and the panel endpoint). The python wheel and Rust also run models as native code. See [Python](python.md), [JavaScript](javascript.md) and [Rust](rust.md).
 

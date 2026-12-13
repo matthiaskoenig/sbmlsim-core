@@ -2,7 +2,7 @@
 
 This page covers the simulation semantics of the engine, driven species, and where results differ from libroadrunner. The semantics follow the simulation core of sbmlsim (PEtab v2): the pre-initialization, changes at times and steady states of [Simulating](simulating.md), the events, and root finding at the conditions of `piecewise`.
 
-ODE models use CVODE (BDF or Adams); models with algebraic rules use IDA (BDF). Both use the dense linear solver or KLU, and an analytic sparse Jacobian or a colored sparse difference quotient. [Delay differential equations](delays.md) use the same solvers.
+ODE models use CVODE (BDF or Adams); models with algebraic rules use IDA (BDF). Both use the dense or the sparse direct linear solver, and an analytic sparse Jacobian or a colored sparse difference quotient. [Delay differential equations](delays.md) use the same solvers.
 
 ## Bitwise identical hosts
 

@@ -18,7 +18,7 @@ residual `[f - y', g]` and the Jacobian `d(f,g)/dy - cj diag(1,...,1,0,...,0)`.
 Compute consistent algebraic values before initial output and event evaluation,
 and after changes and event assignments. Reuse the existing output, event,
 prepared-request and steady-state behavior. Support pure algebraic models and
-the dense and KLU linear solvers with analytic or difference Jacobians.
+the dense and sparse linear solvers with analytic or difference Jacobians.
 
 ## Implementation ownership and sequence
 
@@ -45,7 +45,7 @@ end-to-end result.
 - Run formatting, clippy, relevant Rust tests, WASM builds, and JavaScript tests.
 - Preserve warmed ODE performance. Compare the final release builds in paired
   baseline/feature blocks in both orders, with matching result bits and all 13
-  counters. Cover dense and KLU, analytic and difference Jacobians, Adams,
+  counters. Cover dense and sparse, analytic and difference Jacobians, Adams,
   ordinary and prepared requests, and zero-duration output. Report engine size
   and uncached startup separately.
 - Cover initialization dependencies and concentration conversion involving an
@@ -60,7 +60,7 @@ models also use the separately unsupported MathML `delay` csymbol.
 
 Optimizer parity passes 3,402 comparisons across both Jacobian modes. Node matches
 Wasmtime for all 1,701 exported models, including prepared requests and 351
-steady-state runs. The 12 host DAE regressions cover analytic trajectories, KLU's
+steady-state runs. The 12 host DAE regressions cover analytic trajectories, the sparse solver's
 missing differential diagonal, initial values, coupled initialization, concentration
 pre-initialization, events and cached expressions, discontinuities, and steady-state
 rejection for a changing algebraic value.
@@ -81,7 +81,7 @@ The fixed WASM confirmation used 32 fresh processes across 24 scenarios. All
 processes matched output bits and all 13 solver counters. Of the 24 simultaneous
 95% confidence intervals, 10 fell below 1.0 and 14 included 1.0 and allowed a
 slowdown. The largest upper bound was 1.0609× for ordinary dense hydrochlorothiazide
-output. The identical-engine control flagged the ordinary KLU event scenario.
+output. The identical-engine control flagged the ordinary sparse event scenario.
 
 The report and raw measurements are in `bench/ODE_PERFORMANCE.md` and
 `bench/ode-performance-data.json`.

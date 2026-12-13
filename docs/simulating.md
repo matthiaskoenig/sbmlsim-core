@@ -139,7 +139,7 @@ The CSV has the column names in its first line, then one line per row. Numbers a
 | `maximum_time_step` | `0.0` | largest step, `0.0` for none |
 | `initial_time_step` | `0.0` | first step, `0.0` for the integrator's choice |
 | `stiff` | `true` | CVODE BDF (`true`) or Adams (`false`); algebraic models always use IDA BDF |
-| `linear_solver` | `"auto"` | `"auto"` (dense up to 12 states, KLU above), `"dense"`, `"klu"` or `"gmres"` |
+| `linear_solver` | `"auto"` | `"auto"` (dense up to 6 states, sparse above), `"dense"`, `"sparse"` (the sparse direct solver of `crates/sparse-lu`: the block triangular form, the ordering AMD of every block, an LU factorization with threshold partial pivoting, refactorized on its pivot sequence while that stays accurate) or `"gmres"` |
 | `jacobian` | `"auto"` | `"auto"`, `"analytic"` (refused without one) or `"difference_quotient"` (colored sparse) |
 | `maximum_bdf_order` | `0` | largest BDF order 1-5 (CVODE BDF or IDA); `0` unset (5) |
 | `maximum_adams_order` | `0` | largest Adams order 1-12, only with `"stiff": false`; `0` unset (12) |
@@ -157,7 +157,7 @@ The order bound of the method a run does not use is ignored. Rerunning a request
 
 `"linear_solver": "gmres"` uses CVODE BDF with difference Jacobian-vector products and an ILU(0) preconditioner of the sparse Newton matrix (`jacobian` sets how it is evaluated). The Krylov subspace has at most 30 vectors and two restarts; a request cannot change these. It is refused with algebraic rules or `"stiff": false`, naming the setting to change.
 
-GMRES keeps memory linear in the Jacobian entries, for models whose factorization does not fit; it has not been faster than KLU on the models measured. Many `linear_iterations` per `nonlinear_iterations`, or `linear_convergence_failures`, mean `"klu"` serves the model better.
+GMRES keeps memory linear in the Jacobian entries, for models whose factorization does not fit; it has not been faster than the sparse direct solver on the models measured. Many `linear_iterations` per `nonlinear_iterations`, or `linear_convergence_failures`, mean `"sparse"` serves the model better.
 
 ### Initialization
 

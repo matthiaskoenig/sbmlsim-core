@@ -25,7 +25,7 @@ cargo install wasmtime-cli --version 51.0.1 --locked
 export WASI_SDK_PATH=$HOME/opt/wasi-sdk
 ```
 
-The C solvers are git submodules (`third_party/sundials`, `third_party/SuiteSparse`):
+SUNDIALS is a git submodule (`third_party/sundials`); the files of AMD and SuiteSparse_config, the ordering of the sparse solver, are copied into `third_party/amd`:
 
 ```bash
 git clone --recurse-submodules https://github.com/matthiaskoenig/sbmlsim-core
@@ -45,7 +45,7 @@ cargo build --release -p sbmlsim-cli          # the command line target/release/
 
 `sbmlsim-core runtime -o DIR` writes `engine.wasm`, `mathlib.wasm` and `THIRD_PARTY.md` into a directory. The JavaScript host looks in `js/runtime` by default.
 
-A source build of the python package compiles C (SUNDIALS and KLU, and mimalloc on every target but macOS) with the C compiler of the target. Linux wheels are `manylinux_2_28`.
+A source build of the python package compiles C (SUNDIALS and AMD, and mimalloc on every target but macOS) with the C compiler of the target. Linux wheels are `manylinux_2_28`.
 
 On Windows, the native C solvers need the `clang` of [LLVM](https://releases.llvm.org/) on the path, unless `CC` names another compiler; MSVC's `cl` cannot compile them.
 
