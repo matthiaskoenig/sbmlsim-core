@@ -1,0 +1,238 @@
+//! The sparse direct linear solver of CVODES and IDA: a `SUNLinearSolver` (the object of
+//! `csrc/sunlinsol_sparse.c`) over the factorization of `sbmlsim-sparse-lu`, with the
+//! fill-reducing ordering AMD of SuiteSparse for every diagonal block.
+//!
+//! The solver keeps its symbolic analysis across the initializations of the solver: CVODE and
+//! IDA initialize their linear solver at every reinitialization (`cvInitialSetup` ->
+//! `cvLsInitialize`), after which the next setup is a first factorization. When the pattern of
+//! the matrix is the one of the kept analysis (the engine keeps the pattern of a model fixed
+//! over its whole life, `csrc/sunmatrix_sparse_fixed.c`), the first factorization reuses it and
+//! factorizes afresh with pivoting; else it analyzes the pattern. Every later setup refactorizes
+//! with the kept pivot sequence. As the KLU solver of SUNDIALS (`SUNLinSolSetup_KLU`), the setup
+//! then checks the cheap estimate of the reciprocal condition of the factors and, where it falls
+//! below `u^(2/3)`, the estimate of the condition number of the matrix, and factorizes again
+//! with pivoting where that exceeds `u^(-2/3)`; it also does so where the pivots grew by more
+//! than `u^(-1/2)` (the reciprocal pivot growth below the square root of the unit roundoff),
+//! the loss of a pivot sequence chosen for other values which the condition estimate does not
+//! see, since it solves with the factors.
+//!
+//! The answers of a setup are the ones of the KLU solver of SUNDIALS: a first factorization
+//! which fails (an invalid pattern, a singular matrix) is unrecoverable (`SUN_ERR_EXT_FAIL`), a
+//! refactorization with a zero pivot recoverable (`SUNLS_PACKAGE_FAIL_REC`), after which CVODE
+//! and IDA try again with a smaller step.
+
+use std::ffi::c_void;
+use std::os::raw::c_int;
+
+use sbmlsim_sparse_lu::{Numeric, Options, Ordering, Symbolic};
+
+use crate::ffi::{
+    N_Vector, SUNContext, SUNLinearSolver, SUNMatrix, amd_order, sbmlsim_SUNLinSol_Sparse,
+    sbmlsim_SUNLinSol_SparseState, sunindextype, sunrealtype,
+};
+
+/// The answers of a setup and a solve to `csrc/sunlinsol_sparse.c`.
+const OK: c_int = 0;
+const RECOVERABLE: c_int = 1;
+const UNRECOVERABLE: c_int = 2;
+
+/// `u^(2/3)` of the unit roundoff `u` of doubles, the bound of the reciprocal condition below
+/// which the KLU solver of SUNDIALS estimates the condition number (`pow(DBL_EPSILON, 2/3)`).
+const UROUND_TWO_THIRDS: f64 = 3.666852862501036e-11;
+/// The square root of the unit roundoff: a reciprocal pivot growth below it lost half the
+/// digits of the factors.
+const SQRT_UROUND: f64 = 1.4901161193847656e-08;
+
+/// The counters of a solver.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SparseStats {
+    /// The symbolic analyses made.
+    pub analyses: u64,
+    /// The first factorizations after an initialization which reused the kept analysis.
+    pub reuses: u64,
+    /// The factorizations with pivoting, the first ones and the ones after a check.
+    pub factorizations: u64,
+    /// The refactorizations with the kept pivot sequence.
+    pub refactorizations: u64,
+    /// The refactorizations whose check asked for a factorization with pivoting.
+    pub fallbacks: u64,
+    /// The refactorizations whose reciprocal condition asked for the condition estimate.
+    pub condition_estimates: u64,
+}
+
+/// The fill-reducing ordering AMD of SuiteSparse (`amd_order` with its default settings).
+pub struct Amd;
+
+impl Ordering for Amd {
+    fn order(&mut self, n: usize, colptr: &[i32], rowind: &[i32], perm: &mut [i32]) -> bool {
+        let (Ok(order), true) = (i32::try_from(n), colptr.len() > n && perm.len() >= n) else {
+            return false;
+        };
+        let nnz = colptr[n] as usize;
+        if rowind.len() < nnz {
+            return false;
+        }
+        // SAFETY: `colptr` has `n + 1` and `rowind` `colptr[n]` entries, `perm` room for `n`;
+        // the null settings are the defaults, the null information is not written.
+        let status = unsafe {
+            amd_order(
+                order,
+                colptr.as_ptr(),
+                rowind.as_ptr(),
+                perm.as_mut_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        // 0 is `AMD_OK`, 1 `AMD_OK_BUT_JUMBLED`
+        status == 0 || status == 1
+    }
+}
+
+/// The state of a solver, which `csrc/sunlinsol_sparse.c` holds and frees: the kept analysis,
+/// the factorization and the counters.
+struct Solver {
+    symbolic: Option<Symbolic>,
+    numeric: Numeric,
+    stats: SparseStats,
+}
+
+/// A sparse direct linear solver for the CSC sparse matrix `a` and vectors like `y`, which keeps
+/// its symbolic analysis across the initializations; null when the memory is not there or `a`
+/// is no square CSC sparse matrix.
+///
+/// # Safety
+///
+/// `y`, `a` and `sunctx` are valid objects of SUNDIALS; the solver belongs to the caller, who
+/// frees it with `SUNLinSolFree`.
+pub unsafe fn sunlinsol_sparse(y: N_Vector, a: SUNMatrix, sunctx: SUNContext) -> SUNLinearSolver {
+    let state = Box::into_raw(Box::new(Solver {
+        symbolic: None,
+        numeric: Numeric::new(),
+        stats: SparseStats::default(),
+    }));
+    // SAFETY: the callbacks take the state made here, which the solver owns and frees with
+    // `free_state` (also when its creation fails).
+    unsafe {
+        sbmlsim_SUNLinSol_Sparse(
+            y,
+            a,
+            sunctx,
+            state.cast(),
+            Some(setup),
+            Some(solve),
+            Some(free_state),
+        )
+    }
+}
+
+/// The counters of a solver of [`sunlinsol_sparse`], `None` for another solver.
+///
+/// # Safety
+///
+/// `s` is a valid linear solver or null.
+pub unsafe fn sparse_stats(s: SUNLinearSolver) -> Option<SparseStats> {
+    // SAFETY: the state of a solver of `sunlinsol_sparse` is a `Solver`.
+    unsafe {
+        let state = sbmlsim_SUNLinSol_SparseState(s).cast::<Solver>();
+        state.as_ref().map(|solver| solver.stats)
+    }
+}
+
+unsafe extern "C" fn setup(
+    state: *mut c_void,
+    n: sunindextype,
+    colptrs: *const sunindextype,
+    rowvals: *const sunindextype,
+    data: *const sunrealtype,
+    first: c_int,
+) -> c_int {
+    let Ok(n) = usize::try_from(n) else {
+        return UNRECOVERABLE;
+    };
+    // SAFETY: the state is a `Solver`; the matrix has `n + 1` column pointers and
+    // `colptrs[n]` row indices and values (a valid CSC matrix of SUNDIALS).
+    let (solver, colptr, rowind, values) = unsafe {
+        let colptr = std::slice::from_raw_parts(colptrs, n + 1);
+        let nnz = usize::try_from(colptr[n]).unwrap_or(0);
+        (
+            &mut *state.cast::<Solver>(),
+            colptr,
+            std::slice::from_raw_parts(rowvals, nnz),
+            std::slice::from_raw_parts(data, nnz),
+        )
+    };
+    let Solver {
+        symbolic,
+        numeric,
+        stats,
+    } = solver;
+    if first == 0 && numeric.n() == n {
+        return refactor(symbolic.as_ref(), numeric, values, stats);
+    }
+    match symbolic {
+        Some(kept) if kept.matches(n, colptr, rowind) => stats.reuses += 1,
+        _ => {
+            *symbolic = None;
+            match Symbolic::analyze(n, colptr, rowind, &mut Amd) {
+                Ok(analyzed) => *symbolic = Some(analyzed),
+                Err(_) => return UNRECOVERABLE,
+            }
+            stats.analyses += 1;
+        }
+    }
+    let symbolic = symbolic.as_ref().expect("analyzed above");
+    stats.factorizations += 1;
+    match numeric.factor(symbolic, values, &Options::default()) {
+        Ok(()) => OK,
+        Err(_) => UNRECOVERABLE,
+    }
+}
+
+/// A later setup: the refactorization, its check and the factorization with pivoting the check
+/// asks for.
+fn refactor(
+    symbolic: Option<&Symbolic>,
+    numeric: &mut Numeric,
+    values: &[f64],
+    stats: &mut SparseStats,
+) -> c_int {
+    let Some(symbolic) = symbolic else {
+        return UNRECOVERABLE;
+    };
+    stats.refactorizations += 1;
+    if numeric.refactor(values).is_err() {
+        return RECOVERABLE;
+    }
+    if numeric.rcond() >= UROUND_TWO_THIRDS {
+        return OK;
+    }
+    stats.condition_estimates += 1;
+    if numeric.condest(values) <= 1.0 / UROUND_TWO_THIRDS
+        && numeric.pivot_growth(values) >= SQRT_UROUND
+    {
+        return OK;
+    }
+    stats.fallbacks += 1;
+    stats.factorizations += 1;
+    match numeric.factor(symbolic, values, &Options::default()) {
+        Ok(()) => OK,
+        Err(_) => UNRECOVERABLE,
+    }
+}
+
+unsafe extern "C" fn solve(state: *mut c_void, x: *mut sunrealtype) -> c_int {
+    // SAFETY: the state is a `Solver`, `x` the values of a vector of the order of the matrix.
+    let solver = unsafe { &mut *state.cast::<Solver>() };
+    // SAFETY: `x` has the values of a vector of the order of the matrix
+    let x = unsafe { std::slice::from_raw_parts_mut(x, solver.numeric.n()) };
+    match solver.numeric.solve(x) {
+        Ok(()) => OK,
+        Err(_) => RECOVERABLE,
+    }
+}
+
+unsafe extern "C" fn free_state(state: *mut c_void) {
+    // SAFETY: the state was made by `Box::into_raw` in `sunlinsol_sparse` and is freed once.
+    drop(unsafe { Box::from_raw(state.cast::<Solver>()) });
+}

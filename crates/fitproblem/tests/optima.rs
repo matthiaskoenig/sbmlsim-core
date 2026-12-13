@@ -19,8 +19,9 @@
 //!   of which the residuals of two points `2e-11` apart differ by `7e-7`) and ends in another
 //!   minimum, as scipy's runs of that start moved by 1e-12 to 1e-9 of itself do: its cost is
 //!   held within the costs of those runs of scipy (`data/hctz_pk_second_start.json`, 15
-//!   offsets of both signs) widened by the tolerance of the ridge, and the end of the engine
-//!   from that start moved by `1e-12` on scipy's ridge is a test of its own. The run of the
+//!   offsets of both signs) widened by the tolerance of the ridge, and that the runs of the
+//!   engine from that start and from it moved by `1e-12` end in one of scipy's two minima is a
+//!   test of its own. The run of the
 //!   second start of `lsq_arctan`, which ends in its other minimum near 26.4, is held within
 //!   scipy's moved runs of that start alike.
 //! - `hctz_pk` (`de_polish`): a differential evolution draws from the streams of sbmlsim-core
@@ -347,11 +348,27 @@ fn the_runs_of_the_second_start_of_hctz_end_where_scipy_ends_from_it_moved() {
 }
 
 #[test]
-fn the_run_of_the_second_start_of_hctz_and_of_it_moved_end_in_scipys_minimum() {
+fn the_run_of_the_second_start_of_hctz_and_of_it_moved_end_in_one_of_scipys_minima() {
     // the run of the second start of `lsq_linear` and a start of it moved by `1e-12` of
-    // itself end in scipy's minimum (28.40), although the column of `GU__HCTZABS_k` of the
-    // jacobian is below the noise of the integration on the way there (scipy's run of a start
-    // moved by `-1e-12` ends at 40.11, so where such a run ends is the noise of its steps)
+    // itself end in one of the two minima scipy's runs of that start moved by 1e-12 to 1e-9 of
+    // itself end in (28.40 and 39.6 to 40.4, `data/hctz_pk_second_start.json`): the column of
+    // `GU__HCTZABS_k` of the jacobian is below the noise of the integration on the way there,
+    // so which of the two a run reaches is the noise of its steps (scipy's own run of the start
+    // ends at 28.40, of the start moved by `-1e-12` at 40.11; the engine's run of the start
+    // ended at 28.40 with KLU and ends at 40.2 with its own sparse solver)
+    let nudged: Value =
+        serde_json::from_str(include_str!("data/hctz_pk_second_start.json")).unwrap();
+    let scipy_runs: Vec<f64> = nudged["fits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fit| fit["name"] == "lsq_linear")
+        .unwrap()["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["cost"].as_f64().unwrap())
+        .collect();
     let case = Case::read("hctz_pk");
     let fit = &case.record["fits"][0];
     assert_eq!(fit["name"], "lsq_linear");
@@ -388,9 +405,24 @@ fn the_run_of_the_second_start_of_hctz_and_of_it_moved_end_in_scipys_minimum() {
     )
     .unwrap();
     let scipy = fit["runs"][1]["cost"].as_f64().unwrap();
-    let (at, moved) = (answer.runs[0].cost, answer.runs[1].cost);
-    assert!(relative(at, scipy) <= 1e-4, "{at} {scipy}");
-    assert!(relative(moved, scipy) <= 1e-4, "{moved} {scipy}");
+    assert!(relative(scipy, 28.40) < 1e-3, "{scipy}");
+    // the minimum near 28.40 within `1e-4` of scipy's, the other within the costs scipy's runs
+    // reach there widened by `1e-3`
+    let other: Vec<f64> = scipy_runs.iter().copied().filter(|c| *c > 30.0).collect();
+    let (low, high) = other
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), c| {
+            (l.min(*c), h.max(*c))
+        });
+    assert!(other.len() >= 5 && low > 39.0, "{scipy_runs:?}");
+    for cost in [answer.runs[0].cost, answer.runs[1].cost] {
+        let first = relative(cost, scipy) <= 1e-4;
+        let second = cost >= low * (1.0 - 1e-3) && cost <= high * (1.0 + 1e-3);
+        assert!(
+            first || second,
+            "{cost} in neither minimum ({scipy}, [{low}, {high}])"
+        );
+    }
 }
 
 /// An answer of a fit without the times it took, which no two fits share.

@@ -382,7 +382,7 @@ fn an_engine_works_after_an_integration_error() {
     let fresh = simulate(&model, &desc, &good).unwrap();
     for solver in [
         sbmlsim_abi::LinearSolver::Dense,
-        sbmlsim_abi::LinearSolver::Klu,
+        sbmlsim_abi::LinearSolver::Sparse,
         sbmlsim_abi::LinearSolver::Gmres,
     ] {
         let (mut good, mut bad) = (good.clone(), bad.clone());
@@ -561,7 +561,7 @@ fn dae_failure_leaves_the_engine_reusable() {
             // the refusal names the feature of the model and what to set instead
             assert!(message.contains("settings.linear_solver"), "{message}");
             assert!(message.contains("algebraic rule"), "{message}");
-            assert!(message.contains("\"klu\""), "{message}");
+            assert!(message.contains("\"sparse\""), "{message}");
         }
         other => panic!("expected a request error for GMRES on a DAE, got {other:?}"),
     }

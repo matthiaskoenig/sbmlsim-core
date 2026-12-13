@@ -101,7 +101,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub use roots::STILL_ROOTS;
-pub use solver::{KLU_THRESHOLD, MAX_ROOT_EVALUATIONS};
+pub use solver::{MAX_ROOT_EVALUATIONS, SPARSE_THRESHOLD};
 pub use stepper::{ELASTICITY_STEP, Initializer, Readout, StepStats, Stepper};
 
 /// The most `f64` values a result may hold (rows times columns, 1 GiB).
@@ -770,7 +770,7 @@ fn check_description(desc: &ModelDescription) -> Result<(), EngineError> {
 /// The Jacobian is the analytic one of a model which has one, else (and for a request of the
 /// difference quotient) the sparse difference quotient over the colors of the pattern; the
 /// request of the analytic Jacobian of a model without one is refused. Either is used with the
-/// solver of the settings, `Auto` being KLU above [`KLU_THRESHOLD`] states.
+/// solver of the settings, `Auto` being the sparse solver above [`SPARSE_THRESHOLD`] states.
 fn linear_of(
     desc: &ModelDescription,
     settings: &IntegratorSettings,
@@ -789,18 +789,18 @@ fn linear_of(
         (JacobianKind::ColoredDifference { .. }, JacobianChoice::Auto) => Jacobian::Difference,
         (JacobianKind::Analytic(_), _) => Jacobian::Analytic,
     };
-    let klu = Linear::Klu {
+    let sparse = Linear::Sparse {
         nnz: pattern_of(desc).nnz(),
         jacobian,
     };
     Ok(match settings.linear_solver {
         LinearSolver::Dense => Linear::Dense { jacobian },
-        LinearSolver::Klu => klu,
+        LinearSolver::Sparse => sparse,
         LinearSolver::Gmres => Linear::Gmres {
             nnz: pattern_of(desc).nnz(),
             jacobian,
         },
-        LinearSolver::Auto if desc.states.len() > KLU_THRESHOLD => klu,
+        LinearSolver::Auto if desc.states.len() > SPARSE_THRESHOLD => sparse,
         LinearSolver::Auto => Linear::Dense { jacobian },
     })
 }
@@ -815,7 +815,7 @@ fn gmres_applies(
         return Err(request(format!(
             "settings.linear_solver \"gmres\" is a solver of CVODE, and model {} has {} \
              algebraic rule(s), which IDA integrates with a direct solver; set \
-             settings.linear_solver \"auto\", \"dense\" or \"klu\"",
+             settings.linear_solver \"auto\", \"dense\" or \"sparse\"",
             desc.id, desc.n_algebraic
         )));
     }
@@ -1442,7 +1442,7 @@ fn jacobian_of<'a>(
             linear,
             Linear::Dense {
                 jacobian: Jacobian::Analytic
-            } | Linear::Klu {
+            } | Linear::Sparse {
                 jacobian: Jacobian::Analytic,
                 ..
             } | Linear::Gmres {
@@ -2283,7 +2283,7 @@ mod tests {
         }
         // Changing tolerances and linear solver must not reuse incompatible IDA state.
         let mut changed = req.clone();
-        changed.settings.linear_solver = LinearSolver::Klu;
+        changed.settings.linear_solver = LinearSolver::Sparse;
         changed.settings.absolute_tolerance = Tolerance::PerState(vec![1e-11; 2]);
         let changed_result = engine.simulate(&changed).unwrap();
         for row in changed_result.values.as_chunks::<3>().0 {
@@ -2357,11 +2357,11 @@ mod tests {
     }
 
     #[test]
-    fn auto_chooses_klu_above_the_threshold() {
+    fn auto_chooses_the_sparse_solver_above_the_threshold() {
         let settings = IntegratorSettings::default();
         assert_eq!(settings.linear_solver, LinearSolver::Auto);
-        let at = diagonal(KLU_THRESHOLD);
-        let above = diagonal(KLU_THRESHOLD + 1);
+        let at = diagonal(SPARSE_THRESHOLD);
+        let above = diagonal(SPARSE_THRESHOLD + 1);
         check_description(&at).unwrap();
         check_description(&above).unwrap();
         assert!(matches!(
@@ -2372,7 +2372,7 @@ mod tests {
         ));
         assert!(matches!(
             linear_of(&above, &settings),
-            Ok(Linear::Klu { nnz, jacobian: Jacobian::Analytic }) if nnz == KLU_THRESHOLD + 1
+            Ok(Linear::Sparse { nnz, jacobian: Jacobian::Analytic, .. }) if nnz == SPARSE_THRESHOLD + 1
         ));
         // an explicit choice wins over the size
         let dense = IntegratorSettings {
@@ -2385,16 +2385,16 @@ mod tests {
                 jacobian: Jacobian::Analytic
             })
         ));
-        let klu = IntegratorSettings {
-            linear_solver: LinearSolver::Klu,
+        let sparse = IntegratorSettings {
+            linear_solver: LinearSolver::Sparse,
             ..settings
         };
-        assert!(matches!(linear_of(&at, &klu), Ok(Linear::Klu { .. })));
+        assert!(matches!(linear_of(&at, &sparse), Ok(Linear::Sparse { .. })));
     }
 
     #[test]
     fn every_jacobian_works_with_every_linear_solver() {
-        // a model without an analytic Jacobian takes KLU as well, with the sparse
+        // a model without an analytic Jacobian takes the sparse solver as well, with the sparse
         // difference quotient
         let settings = IntegratorSettings::default();
         let colored = |n: usize| {
@@ -2409,16 +2409,16 @@ mod tests {
         };
         let difference = Jacobian::Difference;
         assert_eq!(
-            linear_of(&colored(KLU_THRESHOLD), &settings).unwrap(),
+            linear_of(&colored(SPARSE_THRESHOLD), &settings).unwrap(),
             Linear::Dense {
-                jacobian: difference
+                jacobian: difference,
             }
         );
         assert_eq!(
-            linear_of(&colored(KLU_THRESHOLD + 1), &settings).unwrap(),
-            Linear::Klu {
-                nnz: KLU_THRESHOLD + 1,
-                jacobian: difference
+            linear_of(&colored(SPARSE_THRESHOLD + 1), &settings).unwrap(),
+            Linear::Sparse {
+                nnz: SPARSE_THRESHOLD + 1,
+                jacobian: difference,
             }
         );
         // the difference quotient of an analytic model is the sparse difference quotient,
@@ -2428,10 +2428,10 @@ mod tests {
             ..settings.clone()
         };
         assert_eq!(
-            linear_of(&diagonal(KLU_THRESHOLD + 1), &dq).unwrap(),
-            Linear::Klu {
-                nnz: KLU_THRESHOLD + 1,
-                jacobian: difference
+            linear_of(&diagonal(SPARSE_THRESHOLD + 1), &dq).unwrap(),
+            Linear::Sparse {
+                nnz: SPARSE_THRESHOLD + 1,
+                jacobian: difference,
             }
         );
         let analytic = IntegratorSettings {

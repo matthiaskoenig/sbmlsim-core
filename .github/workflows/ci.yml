@@ -61,9 +61,9 @@ jobs:
       - run: cargo check -p sbmlsim-host -p sbmlsim-cli --no-default-features
       - run: cargo clippy --all-targets --all-features -- -D warnings
   wasm32-wasip1:
-    # the crates of the engine, its solvers, the sensitivity analysis, the statistics, the
-    # sampling, the chaos fit, the samplers of the posterior and the requests of a fit in
-    # wasm32-wasip1, which give the bits of their native tests (a job of its own next to lint)
+    # the crates of the engine, its solvers and their sparse LU, the sensitivity analysis, the
+    # statistics, the sampling, the chaos fit, the samplers of the posterior and the requests of
+    # a fit in wasm32-wasip1, which give the bits of their native tests (a job of its own next to lint)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -79,6 +79,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
+      # the sparse LU of the engine gives the bits of its native tests in wasm
+      - run: cargo clippy -p sbmlsim-sparse-lu --all-targets --target wasm32-wasip1 -- -D warnings
+      - run: cargo test -p sbmlsim-sparse-lu --target wasm32-wasip1
       - run: cargo clippy -p sbmlsim-csolvers --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo clippy -p sbmlsim-engine --all-targets --target wasm32-wasip1 -- -D warnings
       - run: cargo clippy -p sbmlsim-engine --lib --features exports --target wasm32-wasip1 -- -D warnings

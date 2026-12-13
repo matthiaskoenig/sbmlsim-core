@@ -62,7 +62,7 @@ fn prepared_runs_are_bit_identical_across_settings_and_changes() {
     }];
     for stiff in [true, false, true] {
         for jacobian in [JacobianChoice::Auto, JacobianChoice::DifferenceQuotient] {
-            for linear_solver in [LinearSolver::Dense, LinearSolver::Klu] {
+            for linear_solver in [LinearSolver::Dense, LinearSolver::Sparse] {
                 req.settings.stiff = stiff;
                 req.settings.jacobian = jacobian;
                 req.settings.linear_solver = linear_solver;

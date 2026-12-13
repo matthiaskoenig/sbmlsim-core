@@ -108,7 +108,7 @@ fn assert_decay(result: &SimulationResult, k: f64) {
 }
 
 #[test]
-fn klu_handles_a_differential_equation_without_a_diagonal_derivative() {
+fn the_sparse_solver_handles_a_differential_equation_without_a_diagonal_derivative() {
     let body = format!(
         r#"<listOfParameters>
 <parameter id="x" value="0" constant="false"/>
@@ -128,7 +128,7 @@ fn klu_handles_a_differential_equation_without_a_diagonal_derivative() {
             },
         );
         let mut req = request(1.0, Output::Uniform { steps: 8 }, &["x", "z"]);
-        req.settings.linear_solver = LinearSolver::Klu;
+        req.settings.linear_solver = LinearSolver::Sparse;
         req.settings.jacobian = jacobian;
         let result = loaded.instantiate().unwrap().simulate(&req).unwrap();
         assert_eq!(result.columns, ["time", "x", "z"]);
@@ -149,7 +149,7 @@ fn purely_algebraic_difference_jacobian_uses_one_rhs_per_color() {
         ),
         CompileOptions::default(),
     );
-    for linear in [LinearSolver::Dense, LinearSolver::Klu] {
+    for linear in [LinearSolver::Dense, LinearSolver::Sparse] {
         let mut req = request(2.0, Output::Uniform { steps: 5 }, &["time", "z"]);
         req.settings.linear_solver = linear;
         req.settings.jacobian = JacobianChoice::DifferenceQuotient;
@@ -176,7 +176,7 @@ fn the_dae_trajectory_agrees_with_the_analytic_solution() {
             let mut wasm = loaded.instantiate().unwrap();
             #[cfg(feature = "native")]
             let mut native = loaded.instantiate_native().unwrap();
-            for linear_solver in [LinearSolver::Dense, LinearSolver::Klu] {
+            for linear_solver in [LinearSolver::Dense, LinearSolver::Sparse] {
                 let mut sampled = request(2.0, Output::Uniform { steps: 8 }, &["time", "x", "z"]);
                 sampled.settings.linear_solver = linear_solver;
                 sampled.settings.jacobian = jacobian;

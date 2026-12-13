@@ -102,14 +102,16 @@ fn every_gap_of_sbmlsim_is_closed_or_refused() {
 /// jacobian there) and the integration over its step.
 fn jacobian_of(name: &str) -> Result<String, String> {
     use sbmlsim_fit::JacobianChoice;
-    use support::engine::{column_factors, point_of, problem, residuals};
+    use support::engine::{Rule, column_factors, point_of, problem, residuals};
     let case = Case::read(name);
     let document = case.document();
     let built = build(&document, &case.models()).map_err(|e| e.message)?;
     let columns = column_factors(&document);
     let k = document.parameters.len();
     let rtol = document.settings.relative_tolerance;
-    let glibc = cfg!(all(target_os = "linux", target_env = "gnu"));
+    // the rule of the residuals (`Case::rule`): of the record's bits, of another C library, or
+    // of another linear solver
+    let case_rule = case.rule();
     let mut found = Vec::new();
     let mut of = "sensitivities";
     for (p, point) in case.problem()["points"]
@@ -123,6 +125,8 @@ fn jacobian_of(name: &str) -> Result<String, String> {
         }
         let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
         let want: Vec<Vec<f64>> = serde_json::from_value(point["jacobian"].clone()).unwrap();
+        let recorded: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
+        let point_rule = case_rule.of_point(&recorded);
         let h = point["step"].as_f64().unwrap();
         let at = point_of(&document, &x);
         let dense = dense(&built.cost);
@@ -256,9 +260,14 @@ fn jacobian_of(name: &str) -> Result<String, String> {
                     continue;
                 }
                 let recorded = want[row][c];
-                // the rule of the residuals at both ends of the step, over the step
-                let rule = if glibc { 8.0 * f64::EPSILON } else { 2e-7 };
-                let rounding = rule * largest[r] / d;
+                // the rule of the residuals at both ends of the step, over the step; with another
+                // linear solver the residuals of the engine and of the record each within the
+                // rule of the point
+                let rounding = match point_rule {
+                    Rule::Bits => 8.0 * f64::EPSILON * largest[r] / d,
+                    Rule::Relative(share) => 2.0 * share * largest[r] / d,
+                    Rule::Solver { share, field } => 2.0 * share * largest[r].max(field) / d,
+                };
                 if (full[r] - recorded).abs() > rounding {
                     found.push(format!(
                         "point {p} row {row} column {c}: the difference {} of the engine and \
@@ -444,9 +453,10 @@ fn a_loss_is_carried_by_the_request_and_applied_by_the_fit_of_the_engine() {
     let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
     let want: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
     let got = residuals(&built.cost, &point_of(&document, &x)).unwrap();
+    let rule = case.rule().of_point(&want);
     for (r, &row) in built.cost.rows.iter().enumerate() {
         assert!(
-            close(got[r], want[row]),
+            close(got[r], want[row], rule),
             "row {r}: {} != {}",
             got[r],
             want[row]

@@ -1,5 +1,5 @@
 /* A CSC SUNMatrix whose immutable pattern survives zeroing and Jacobian copies.
- * Its sparse prefix remains compatible with SUNDIALS and KLU. */
+ * Its sparse prefix remains compatible with SUNDIALS and its sparse linear solvers. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -190,7 +190,7 @@ SUNErrCode sbmlsim_SUNSparseMatrix_SetJacobian(
       }
       p->columns[j] = out;
       /* CVODE's sparse ScaleAddI prepends a missing diagonal. IDA inserts it
-       * in row order. Retain each ordering for KLU's numeric pivot decisions. */
+       * in row order. Retain each ordering for the pivot decisions of the sparse solver. */
       if (missing && ode)
       {
         if (out >= SM_NNZ_S(A)) { release_pattern(p); return SUN_ERR_ARG_DIMSMISMATCH; }

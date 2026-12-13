@@ -174,6 +174,17 @@ def test_the_residuals_are_the_ones_of_sbmlsim(name: str) -> None:
             assert _close(float(got[r]), float(want[row])), (r, got[r], want[row])
 
 
+def _close_to_another_solver(a: float, b: float, share: float, field: float) -> bool:
+    """The rule of a record whose model takes the sparse solver (`Case::rule` of the tests of
+    the crate `sbmlsim-fitproblem`): the record was computed with KLU, the sparse solver of the
+    engine until it got its own, which takes other steps, so a residual agrees within `share`
+    (ten times the relative tolerance) of the larger of the two or of `field`, the largest
+    residual of the point."""
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return (math.isnan(a) and math.isnan(b)) or a == b
+    return abs(a - b) <= share * max(abs(a), abs(b), field)
+
+
 def test_the_residuals_of_hctz() -> None:
     record = _record("hctz_iv")
     problem = record["problem"]
@@ -186,6 +197,14 @@ def test_the_residuals_of_hctz() -> None:
     point = problem["points"][0]
     got = np.asarray(fit.residuals(_point_of(problem["problem"], point["x"])))
     evaluation = problem["evaluation"]["mappings"]
+    # hctz has 28 states and takes the sparse solver
+    share = 10.0 * problem["problem"]["settings"]["relative_tolerance"]
+    field = max(
+        abs(float(v))
+        for mapping in evaluation
+        for v in mapping["residuals_weighted"]
+        if v is not None and math.isfinite(float(v))
+    )
     for r, row in enumerate(built["evaluation"]["rows"]):
         block = next(
             (k, b)
@@ -193,7 +212,7 @@ def test_the_residuals_of_hctz() -> None:
             if b["start"] <= row < b["start"] + b["measurements"]
         )
         want = evaluation[block[0]]["residuals_weighted"][row - block[1]["start"]]
-        assert _close(float(got[r]), float(want))
+        assert _close_to_another_solver(float(got[r]), float(want), share, field)
 
 
 def test_the_plans_are_the_ones_of_sbmlsim() -> None:

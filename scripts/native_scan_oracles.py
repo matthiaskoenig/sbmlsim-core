@@ -19,6 +19,8 @@ CASES = {
     "tutorial_scan",
     "failing_point",
     "failing_point_raise",
+    # hctz takes the sparse solver: the record of `testdata/scan` was written with KLU
+    "time_unit_hr_quantities",
 }
 ADAPTIVE = {"multiple_dosing", "pk_oral", "tutorial_scan"}
 

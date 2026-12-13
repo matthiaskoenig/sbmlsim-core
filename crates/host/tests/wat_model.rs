@@ -106,11 +106,11 @@ fn wat_decay_matches_native() {
     assert_eq!(wasm.n_rows, 11);
     assert_close(&wasm, &native_result(&req).unwrap());
     // the other selections, the assignment rule through math_log, and BDF with the analytic
-    // Jacobian (dense and KLU) of the model
+    // Jacobian (dense and sparse) of the model
     for (stiff, solver) in [
         (false, sbmlsim_abi::LinearSolver::Auto),
         (true, sbmlsim_abi::LinearSolver::Dense),
-        (true, sbmlsim_abi::LinearSolver::Klu),
+        (true, sbmlsim_abi::LinearSolver::Sparse),
     ] {
         let mut req = request();
         req.selections = vec![];
@@ -138,7 +138,7 @@ fn the_counters_are_the_ones_of_the_native_engine() {
     let mut sweep = vec![];
     for solver in [
         sbmlsim_abi::LinearSolver::Dense,
-        sbmlsim_abi::LinearSolver::Klu,
+        sbmlsim_abi::LinearSolver::Sparse,
     ] {
         req.settings.linear_solver = solver;
         wasm.simulate(&req).unwrap();

@@ -195,7 +195,7 @@ def test_the_chain_is_the_one_of_roadrunner() -> None:
         "x86_64",
         "glibc",
     ):
-        assert fnv1a(found) == 0x5AFE8EEBA00F3FCE
+        assert fnv1a(found) == 0x6E48119C41FCDEC5
 
 
 def test_steppers_of_the_model_on_threads_have_the_bits_of_one_thread() -> None:

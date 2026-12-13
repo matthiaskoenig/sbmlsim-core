@@ -2,10 +2,9 @@
 //!
 //! The signatures are the ones of the headers of SUNDIALS v7.9.0 (`sundials_context.h`,
 //! `sundials_nvector.h`, `nvector_serial.h`, `sundials_matrix.h`, `sunmatrix_dense.h`,
-//! `sunmatrix_sparse.h`, `sundials_linearsolver.h`, `sunlinsol_dense.h`, `sunlinsol_klu.h`,
-//! `sunlinsol_spgmr.h`,
+//! `sunmatrix_sparse.h`, `sundials_linearsolver.h`, `sunlinsol_dense.h`, `sunlinsol_spgmr.h`,
 //! `sundials_nonlinearsolver.h`, `sunnonlinsol_fixedpoint.h`, `cvodes.h`, `cvodes_ls.h`, `ida.h`, `ida_ls.h`) as this
-//! crate configures them: `sunrealtype` is `double`,
+//! crate configures them, and of `amd.h` of SuiteSparse (`amd_order`): `sunrealtype` is `double`,
 //! `sunindextype` is `int32_t`, the counters are `long int` (32 bits on wasm32) and `SUNComm` is
 //! `int` (no MPI). The functions with the prefix `sbmlsim_` are the C sources of this crate.
 
@@ -53,6 +52,26 @@ opaque! {
     /// A nonlinear solver (`SUNNonlinearSolver`).
     SUNNonlinearSolver => _generic_SUNNonlinearSolver;
 }
+
+/// The factorization of a setup of the sparse solver of `csrc/sunlinsol_sparse.c`: the state,
+/// the order, the `n + 1` column pointers, the row indices and the values of the CSC matrix,
+/// and 1 for the first factorization after an initialization; returns 0, 1 (recoverable) or 2
+/// (unrecoverable).
+pub type SparseSetupFn = Option<
+    unsafe extern "C" fn(
+        state: *mut c_void,
+        n: sunindextype,
+        colptrs: *const sunindextype,
+        rowvals: *const sunindextype,
+        data: *const sunrealtype,
+        first: c_int,
+    ) -> c_int,
+>;
+/// The solve in place of the sparse solver; returns 0 or 1 (recoverable).
+pub type SparseSolveFn =
+    Option<unsafe extern "C" fn(state: *mut c_void, x: *mut sunrealtype) -> c_int>;
+/// Frees the state of the sparse solver.
+pub type SparseFreeFn = Option<unsafe extern "C" fn(state: *mut c_void)>;
 
 /// The right hand side `ydot = f(t, y)`; returns 0 on success, a positive value for a
 /// recoverable and a negative value for an unrecoverable error.
@@ -196,9 +215,6 @@ pub const CV_FORWARD: c_int = 2;
 pub const CSC_MAT: c_int = 0;
 /// A sparse matrix in compressed sparse row format (`SUN_CSR_MAT`).
 pub const CSR_MAT: c_int = 1;
-/// The fill-reducing ordering AMD of KLU (`SUNLinSol_KLUSetOrdering`); 1 is COLAMD, the
-/// default of `SUNLinSol_KLU`, 2 is the ordering of the user.
-pub const SUNKLU_ORDERING_AMD: c_int = 0;
 /// Left preconditioning of an iterative linear solver (`sundials_iterative.h`).
 pub const SUN_PREC_LEFT: c_int = 1;
 
@@ -304,27 +320,34 @@ unsafe extern "C" {
 
     // linear solvers
     pub fn SUNLinSol_Dense(y: N_Vector, a: SUNMatrix, sunctx: SUNContext) -> SUNLinearSolver;
-    pub fn SUNLinSol_KLU(y: N_Vector, a: SUNMatrix, sunctx: SUNContext) -> SUNLinearSolver;
-    /// Sets the fill-reducing ordering of the symbolic analysis of a KLU solver (0 AMD,
-    /// 1 COLAMD, 2 the ordering of the user).
-    pub fn SUNLinSol_KLUSetOrdering(s: SUNLinearSolver, ordering_choice: c_int) -> SUNErrCode;
-    /// `SUNLinSol_KLU` which keeps its symbolic analysis across the initializations of the
-    /// solver (every `CVodeReInit`): the first factorization after one reuses the analysis while
-    /// the pattern of the matrix and the settings of KLU are the ones it was made for, with
-    /// bitwise the same results (`csrc/sunlinsol_klu_kept.c` of this crate).
-    pub fn sbmlsim_SUNLinSol_KLUKept(
+    pub fn SUNLinSolFree(s: SUNLinearSolver) -> SUNErrCode;
+    /// The sparse direct linear solver of `csrc/sunlinsol_sparse.c` for the CSC sparse matrix
+    /// `a`, which owns `state` and frees it with `free_state`, and whose operations call `setup`
+    /// and `solve` with it (see [`crate::sparse`], which makes it); null, with `state` freed,
+    /// when the memory is not there or `a` is no square CSC sparse matrix.
+    pub fn sbmlsim_SUNLinSol_Sparse(
         y: N_Vector,
         a: SUNMatrix,
         sunctx: SUNContext,
+        state: *mut c_void,
+        setup: SparseSetupFn,
+        solve: SparseSolveFn,
+        free_state: SparseFreeFn,
     ) -> SUNLinearSolver;
-    /// The symbolic analyses a solver of [`sbmlsim_SUNLinSol_KLUKept`] made and the
-    /// factorizations which reused a kept one; `SUN_ERR_ARG_CORRUPT` for another solver.
-    pub fn sbmlsim_SUNLinSol_KLUKeptStats(
-        s: SUNLinearSolver,
-        analyses: *mut c_long,
-        reuses: *mut c_long,
-    ) -> SUNErrCode;
-    pub fn SUNLinSolFree(s: SUNLinearSolver) -> SUNErrCode;
+    /// The state of a solver of [`sbmlsim_SUNLinSol_Sparse`], null for another solver.
+    pub fn sbmlsim_SUNLinSol_SparseState(s: SUNLinearSolver) -> *mut c_void;
+    /// The fill-reducing ordering AMD of SuiteSparse of the pattern of `A + A^T` of an `n` by
+    /// `n` CSC pattern (`int32_t` indices): `p[new] = old`. Returns 0 (`AMD_OK`), 1
+    /// (`AMD_OK_BUT_JUMBLED`, unsorted rows or duplicates), -1 (out of memory) or -2 (invalid);
+    /// null `control` takes the defaults, null `info` is not written.
+    pub fn amd_order(
+        n: i32,
+        ap: *const i32,
+        ai: *const i32,
+        p: *mut i32,
+        control: *mut f64,
+        info: *mut f64,
+    ) -> c_int;
     /// Scaled preconditioned GMRES; `maxl` is the Krylov subspace dimension.
     pub fn SUNLinSol_SPGMR(
         y: N_Vector,

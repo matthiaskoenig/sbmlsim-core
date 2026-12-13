@@ -1364,7 +1364,18 @@ fn results_match_fixtures() {
             compare_rounds(case, &rounds, &f.rounds, &mut failures);
             scan.result()
         });
+        // the records were written by engine.wasm with KLU, the sparse solver of the engine
+        // until it got its own: the results of a model which takes the sparse solver are no
+        // longer their bits, and an output of the steps of the integrator not even their
+        // number. Such a case holds to its rounds here, and its results are compared by the
+        // tests of python with the records of `testdata/scan/native`, which the native engine
+        // wrote with its own sparse solver (`scripts/native_scan_oracles.py`)
+        let sparse = f.description.states.len() > sbmlsim_engine::SPARSE_THRESHOLD;
         match (outcome, file["error"].is_null()) {
+            (Ok(result), true) if sparse => {
+                assert_eq!(result.contract, sbmlsim_scan::RESULT_CONTRACT);
+                summary.push(format!("{case}: the rounds (a model of the sparse solver)"));
+            }
             (Ok(result), true) => {
                 assert_eq!(result.contract, sbmlsim_scan::RESULT_CONTRACT);
                 let ordered = ordered.result.as_ref().expect("the result of the fixture");

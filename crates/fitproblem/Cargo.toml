@@ -56,4 +56,7 @@ sbmlsim-fitproblem = { path = ".", features = ["native"] }
 sbmlsim-scan = { path = "../scan" }
 sbmlsim-fit = { path = "../fit" }
 sbmlsim-host = { path = "../host", features = ["native", "wasm-runtime"] }
+# the number of states above which the engine takes its sparse solver, whose records hold to
+# another rule (`Case::bitwise` of the tests)
+sbmlsim-engine = { path = "../engine" }
 libm = "0.2"

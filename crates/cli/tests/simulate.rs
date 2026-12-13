@@ -416,6 +416,8 @@ fn runtime_writes_the_modules_and_the_notices_of_the_engine() {
     let notices = std::fs::read_to_string(dir.join("THIRD_PARTY.md")).unwrap();
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../THIRD_PARTY.md");
     assert_eq!(notices, std::fs::read_to_string(repository).unwrap());
-    assert!(notices.contains("LGPL-2.1-or-later") && notices.contains("SUNDIALS"));
+    assert!(notices.contains("SUNDIALS") && notices.contains("AMD"));
+    // the engine contains only permissive third-party code
+    assert!(!notices.contains("LGPL") && !notices.contains("Lesser General Public"));
     std::fs::remove_dir_all(dir).unwrap();
 }

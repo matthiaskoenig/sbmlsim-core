@@ -233,7 +233,7 @@ impl Stepper {
     /// does the order of the ties of its events ([`DEFAULT_SEED`] without one). A stepper is a
     /// simulation of its own, so a host which runs many of one model (the cells of a tissue)
     /// gives each one its own seed. The linear solver is the one of the settings
-    /// (`LinearSolver::Auto`: dense up to [`crate::KLU_THRESHOLD`] states, KLU above).
+    /// (`LinearSolver::Auto`: dense up to [`crate::SPARSE_THRESHOLD`] states, sparse above).
     ///
     /// The description can be shared by the steppers of one model (an `Arc`). The model is
     /// `Send`, as the stepper is (`sbmlsim_c::CModel`, the functions of a loaded library, is).

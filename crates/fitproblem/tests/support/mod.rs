@@ -164,6 +164,43 @@ impl Case {
         compiled(self.sbml())
     }
 
+    /// Whether the record of the case holds to its bits: where the C library is glibc, the
+    /// library of the record, and where every model of the case takes the dense solver (at most
+    /// `SPARSE_THRESHOLD` states, the linear solver `auto` of the documents). The record of a
+    /// model which takes the sparse solver was computed with KLU of SuiteSparse, the sparse
+    /// solver of the engine until it got its own (`sbmlsim-sparse-lu`), whose rounding the
+    /// record carries as it carries the one of its C library: such a case holds to the rule
+    /// of another C library.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn bitwise(&self) -> bool {
+        cfg!(all(target_os = "linux", target_env = "gnu")) && !self.sparse()
+    }
+
+    /// Whether a model of the case takes the sparse solver (more than `SPARSE_THRESHOLD`
+    /// states, the linear solver `auto` of the documents).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sparse(&self) -> bool {
+        self.models()
+            .iter()
+            .any(|model| model.description.states.len() > sbmlsim_engine::SPARSE_THRESHOLD)
+    }
+
+    /// The rule by which a residual of the engine agrees with the one of the record, see
+    /// [`engine::Rule`].
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn rule(&self) -> engine::Rule {
+        if self.sparse() {
+            engine::Rule::Solver {
+                share: 10.0 * self.document().settings.relative_tolerance,
+                field: 0.0,
+            }
+        } else if self.bitwise() {
+            engine::Rule::Bits
+        } else {
+            engine::Rule::Relative(1e-7)
+        }
+    }
+
     /// The models of the case compiled, their SBML found by its file among `files` (the file
     /// and its text), so that a test of wasm reads no file.
     pub fn models_of(&self, files: &[(&str, &str)]) -> Vec<ModelInput> {

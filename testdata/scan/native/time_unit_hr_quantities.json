@@ -1,0 +1,2488 @@
+{
+ "case": "time_unit_hr_quantities",
+ "model": "hctz_body_flat.xml",
+ "core_version": "0.86.0",
+ "description": {
+  "contract": "model/2",
+  "compiler": "sbmlsim-compiler 0.86.0",
+  "id": "hctz_body",
+  "states": [
+   {
+    "id": "ECF",
+    "kind": "compartment",
+    "initial": 13.612500000000002,
+    "settable": true
+   },
+   {
+    "id": "Vloop",
+    "kind": "compartment",
+    "initial": 0.6806250000000001,
+    "settable": true
+   },
+   {
+    "id": "Vurine",
+    "kind": "compartment",
+    "initial": 1e-12,
+    "settable": true
+   },
+   {
+    "id": "IVDOSE_hctz",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "cum_dose_hctz",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "PODOSE_hctz",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "GU__POSTOMACH_hctz",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "na",
+    "kind": {
+     "species": {
+      "compartment": "ECF",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 1905.7500000000005,
+    "settable": true
+   },
+   {
+    "id": "na_loop",
+    "kind": {
+     "species": {
+      "compartment": "Vloop",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 95.28750000000002,
+    "settable": true
+   },
+   {
+    "id": "na_urine",
+    "kind": {
+     "species": {
+      "compartment": "Vurine",
+      "has_only_substance_units": true,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "cl",
+    "kind": {
+     "species": {
+      "compartment": "ECF",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 1388.4750000000004,
+    "settable": true
+   },
+   {
+    "id": "cl_loop",
+    "kind": {
+     "species": {
+      "compartment": "Vloop",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 69.42375000000001,
+    "settable": true
+   },
+   {
+    "id": "cl_urine",
+    "kind": {
+     "species": {
+      "compartment": "Vurine",
+      "has_only_substance_units": true,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cki_plasma_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vki_plasma",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cli_plasma_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vli_plasma",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Clu_plasma_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vlu_plasma",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cgu_plasma_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vgu_plasma",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cre_plasma_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vre_plasma",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Car_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Var",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cve_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vve",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cpo_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vpo",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Chv_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vhv",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cli_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vli_tissue",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Clu_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vlu_tissue",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cre_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vre_tissue",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Aurine_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vurine",
+      "has_only_substance_units": true,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Afeces_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vfeces",
+      "has_only_substance_units": true,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "Cgu_hctz",
+    "kind": {
+     "species": {
+      "compartment": "Vgu",
+      "has_only_substance_units": false,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   }
+  ],
+  "parameters": [
+   {
+    "id": "Vre",
+    "kind": "compartment",
+    "initial": 65.46000000000001,
+    "settable": false
+   },
+   {
+    "id": "Vgu",
+    "kind": "compartment",
+    "initial": 1.2825,
+    "settable": false
+   },
+   {
+    "id": "Vki",
+    "kind": "compartment",
+    "initial": 0.33,
+    "settable": false
+   },
+   {
+    "id": "Vli",
+    "kind": "compartment",
+    "initial": 1.5750000000000002,
+    "settable": false
+   },
+   {
+    "id": "Vlu",
+    "kind": "compartment",
+    "initial": 0.57,
+    "settable": false
+   },
+   {
+    "id": "Vve",
+    "kind": "compartment",
+    "initial": 2.9321,
+    "settable": false
+   },
+   {
+    "id": "Var",
+    "kind": "compartment",
+    "initial": 1.46605,
+    "settable": false
+   },
+   {
+    "id": "Vfeces",
+    "kind": "compartment",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "Vstomach",
+    "kind": "compartment",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "Vpo",
+    "kind": "compartment",
+    "initial": 0.028192964601769906,
+    "settable": false
+   },
+   {
+    "id": "Vhv",
+    "kind": "compartment",
+    "initial": 0.028192964601769906,
+    "settable": false
+   },
+   {
+    "id": "Vki_tissue",
+    "kind": "compartment",
+    "initial": 0.3234,
+    "settable": false
+   },
+   {
+    "id": "Vki_plasma",
+    "kind": "compartment",
+    "initial": 0.0032340000000000003,
+    "settable": false
+   },
+   {
+    "id": "Vli_tissue",
+    "kind": "compartment",
+    "initial": 1.5435,
+    "settable": false
+   },
+   {
+    "id": "Vli_plasma",
+    "kind": "compartment",
+    "initial": 0.015435000000000003,
+    "settable": false
+   },
+   {
+    "id": "Vlu_tissue",
+    "kind": "compartment",
+    "initial": 0.5586,
+    "settable": false
+   },
+   {
+    "id": "Vlu_plasma",
+    "kind": "compartment",
+    "initial": 0.005585999999999999,
+    "settable": false
+   },
+   {
+    "id": "Vgu_tissue",
+    "kind": "compartment",
+    "initial": 1.25685,
+    "settable": false
+   },
+   {
+    "id": "Vgu_plasma",
+    "kind": "compartment",
+    "initial": 0.0125685,
+    "settable": false
+   },
+   {
+    "id": "Vre_tissue",
+    "kind": "compartment",
+    "initial": 64.1508,
+    "settable": false
+   },
+   {
+    "id": "Vre_plasma",
+    "kind": "compartment",
+    "initial": 0.6415080000000001,
+    "settable": false
+   },
+   {
+    "id": "GU__Vlumen",
+    "kind": "compartment",
+    "initial": 1.15425,
+    "settable": true
+   },
+   {
+    "id": "GU__Ventero",
+    "kind": "compartment",
+    "initial": "NaN",
+    "settable": true
+   },
+   {
+    "id": "GU__Vapical",
+    "kind": "compartment",
+    "initial": "NaN",
+    "settable": true
+   },
+   {
+    "id": "GU__Vbaso",
+    "kind": "compartment",
+    "initial": "NaN",
+    "settable": true
+   },
+   {
+    "id": "hctz",
+    "kind": {
+     "species": {
+      "compartment": "ECF",
+      "has_only_substance_units": false,
+      "stores_concentration": true
+     }
+    },
+    "initial": 0.0,
+    "settable": false
+   },
+   {
+    "id": "GU__hctz_stomach",
+    "kind": {
+     "species": {
+      "compartment": "Vstomach",
+      "has_only_substance_units": true,
+      "stores_concentration": false
+     }
+    },
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "f_TBW",
+    "kind": "parameter",
+    "initial": 0.55,
+    "settable": true
+   },
+   {
+    "id": "f_ECF",
+    "kind": "parameter",
+    "initial": 0.33,
+    "settable": true
+   },
+   {
+    "id": "ECF_ref",
+    "kind": "parameter",
+    "initial": 13.612500000000002,
+    "settable": false
+   },
+   {
+    "id": "Psys_ref",
+    "kind": "parameter",
+    "initial": 120.0,
+    "settable": true
+   },
+   {
+    "id": "Pdia_ref",
+    "kind": "parameter",
+    "initial": 80.0,
+    "settable": true
+   },
+   {
+    "id": "bp_systolic",
+    "kind": "parameter",
+    "initial": 120.0,
+    "settable": false
+   },
+   {
+    "id": "bp_diastolic",
+    "kind": "parameter",
+    "initial": 80.0,
+    "settable": false
+   },
+   {
+    "id": "Mr_nacl",
+    "kind": "parameter",
+    "initial": 58.44,
+    "settable": true
+   },
+   {
+    "id": "Mr_na",
+    "kind": "parameter",
+    "initial": 22.99,
+    "settable": true
+   },
+   {
+    "id": "Mr_cl",
+    "kind": "parameter",
+    "initial": 35.45,
+    "settable": true
+   },
+   {
+    "id": "vin_na",
+    "kind": "parameter",
+    "initial": 0.09043955758937204,
+    "settable": false
+   },
+   {
+    "id": "vin_cl",
+    "kind": "parameter",
+    "initial": 0.30625257587360893,
+    "settable": false
+   },
+   {
+    "id": "vin_h2o",
+    "kind": "parameter",
+    "initial": 0.00159722222222222,
+    "settable": true
+   },
+   {
+    "id": "k_na",
+    "kind": "parameter",
+    "initial": 0.000645996839924086,
+    "settable": true
+   },
+   {
+    "id": "k_cl",
+    "kind": "parameter",
+    "initial": 0.00300247623405499,
+    "settable": true
+   },
+   {
+    "id": "k_h2o",
+    "kind": "parameter",
+    "initial": 7.991923637172415e-06,
+    "settable": true
+   },
+   {
+    "id": "h2o_reabsorption",
+    "kind": "parameter",
+    "initial": 0.1982573177777778,
+    "settable": false
+   },
+   {
+    "id": "diuresis",
+    "kind": "parameter",
+    "initial": 0.00159722222222222,
+    "settable": false
+   },
+   {
+    "id": "counter_gamma",
+    "kind": "parameter",
+    "initial": 5.0,
+    "settable": true
+   },
+   {
+    "id": "E50_hctz_nacl",
+    "kind": "parameter",
+    "initial": 0.000157686102092078,
+    "settable": true
+   },
+   {
+    "id": "gamma_hctz_nacl",
+    "kind": "parameter",
+    "initial": 3.13952015458646,
+    "settable": true
+   },
+   {
+    "id": "Emax_hctz_na",
+    "kind": "parameter",
+    "initial": 1.85461290255277,
+    "settable": true
+   },
+   {
+    "id": "Emax_hctz_cl",
+    "kind": "parameter",
+    "initial": 1.00729843318831,
+    "settable": true
+   },
+   {
+    "id": "na_ref",
+    "kind": "parameter",
+    "initial": 140.0,
+    "settable": true
+   },
+   {
+    "id": "cl_ref",
+    "kind": "parameter",
+    "initial": 102.0,
+    "settable": true
+   },
+   {
+    "id": "BW",
+    "kind": "parameter",
+    "initial": 75.0,
+    "settable": true
+   },
+   {
+    "id": "HEIGHT",
+    "kind": "parameter",
+    "initial": 170.0,
+    "settable": true
+   },
+   {
+    "id": "HR",
+    "kind": "parameter",
+    "initial": 70.0,
+    "settable": true
+   },
+   {
+    "id": "map",
+    "kind": "parameter",
+    "initial": 100.0,
+    "settable": true
+   },
+   {
+    "id": "f_renal_function",
+    "kind": "parameter",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "f_GFR_Qki",
+    "kind": "parameter",
+    "initial": 151.0,
+    "settable": true
+   },
+   {
+    "id": "GFR_base",
+    "kind": "parameter",
+    "initial": 199.85454000000001,
+    "settable": false
+   },
+   {
+    "id": "BSA",
+    "kind": "parameter",
+    "initial": 1.8946901421391666,
+    "settable": false
+   },
+   {
+    "id": "f_cardiac_function",
+    "kind": "parameter",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "COBW",
+    "kind": "parameter",
+    "initial": 1.548,
+    "settable": true
+   },
+   {
+    "id": "CO",
+    "kind": "parameter",
+    "initial": 116.10000000000001,
+    "settable": false
+   },
+   {
+    "id": "QC",
+    "kind": "parameter",
+    "initial": 6.966,
+    "settable": false
+   },
+   {
+    "id": "Fblood",
+    "kind": "parameter",
+    "initial": 0.02,
+    "settable": true
+   },
+   {
+    "id": "HCT",
+    "kind": "parameter",
+    "initial": 0.51,
+    "settable": true
+   },
+   {
+    "id": "FVgu",
+    "kind": "parameter",
+    "initial": 0.0171,
+    "settable": true
+   },
+   {
+    "id": "FVki",
+    "kind": "parameter",
+    "initial": 0.0044,
+    "settable": true
+   },
+   {
+    "id": "FVli",
+    "kind": "parameter",
+    "initial": 0.021,
+    "settable": true
+   },
+   {
+    "id": "FVlu",
+    "kind": "parameter",
+    "initial": 0.0076,
+    "settable": true
+   },
+   {
+    "id": "FVre",
+    "kind": "parameter",
+    "initial": 0.8728,
+    "settable": false
+   },
+   {
+    "id": "FVve",
+    "kind": "parameter",
+    "initial": 0.0514,
+    "settable": true
+   },
+   {
+    "id": "FVar",
+    "kind": "parameter",
+    "initial": 0.0257,
+    "settable": true
+   },
+   {
+    "id": "FVpo",
+    "kind": "parameter",
+    "initial": 0.001,
+    "settable": true
+   },
+   {
+    "id": "FVhv",
+    "kind": "parameter",
+    "initial": 0.001,
+    "settable": true
+   },
+   {
+    "id": "FQgu",
+    "kind": "parameter",
+    "initial": 0.18,
+    "settable": true
+   },
+   {
+    "id": "FQki",
+    "kind": "parameter",
+    "initial": 0.19,
+    "settable": true
+   },
+   {
+    "id": "FQh",
+    "kind": "parameter",
+    "initial": 0.215,
+    "settable": true
+   },
+   {
+    "id": "FQlu",
+    "kind": "parameter",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "FQre",
+    "kind": "parameter",
+    "initial": 0.595,
+    "settable": false
+   },
+   {
+    "id": "conversion_min_per_day",
+    "kind": "parameter",
+    "initial": 1440.0,
+    "settable": true
+   },
+   {
+    "id": "f_cirrhosis",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "f_shunts",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": false
+   },
+   {
+    "id": "f_tissue_loss",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": false
+   },
+   {
+    "id": "Ka_dis_hctz",
+    "kind": "parameter",
+    "initial": 0.351813311553606,
+    "settable": true
+   },
+   {
+    "id": "v_HCTZEX",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": false
+   },
+   {
+    "id": "Mr_hctz",
+    "kind": "parameter",
+    "initial": 297.7,
+    "settable": true
+   },
+   {
+    "id": "ftissue_hctz",
+    "kind": "parameter",
+    "initial": 0.246143876877742,
+    "settable": true
+   },
+   {
+    "id": "Kp_hctz",
+    "kind": "parameter",
+    "initial": 0.999728003670081,
+    "settable": true
+   },
+   {
+    "id": "ti_hctz",
+    "kind": "parameter",
+    "initial": 10.0,
+    "settable": true
+   },
+   {
+    "id": "Ki_hctz",
+    "kind": "parameter",
+    "initial": 4.158,
+    "settable": false
+   },
+   {
+    "id": "Ri_hctz",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": true
+   },
+   {
+    "id": "GFR",
+    "kind": "parameter",
+    "initial": 199.85454000000001,
+    "settable": false
+   },
+   {
+    "id": "vout_na",
+    "kind": "parameter",
+    "initial": 2.079205428979663,
+    "settable": false
+   },
+   {
+    "id": "vout_cl",
+    "kind": "parameter",
+    "initial": 10.856653814719438,
+    "settable": false
+   },
+   {
+    "id": "H2O_UPTAKE",
+    "kind": "parameter",
+    "initial": 0.00159722222222222,
+    "settable": false
+   },
+   {
+    "id": "Qgu",
+    "kind": "parameter",
+    "initial": 1.2538799999999999,
+    "settable": false
+   },
+   {
+    "id": "Qki",
+    "kind": "parameter",
+    "initial": 1.3235400000000002,
+    "settable": false
+   },
+   {
+    "id": "Qh",
+    "kind": "parameter",
+    "initial": 1.49769,
+    "settable": false
+   },
+   {
+    "id": "Qha",
+    "kind": "parameter",
+    "initial": 0.24381000000000008,
+    "settable": false
+   },
+   {
+    "id": "Qlu",
+    "kind": "parameter",
+    "initial": 6.966,
+    "settable": false
+   },
+   {
+    "id": "Qre",
+    "kind": "parameter",
+    "initial": 4.14477,
+    "settable": false
+   },
+   {
+    "id": "Qpo",
+    "kind": "parameter",
+    "initial": 1.2538799999999999,
+    "settable": false
+   },
+   {
+    "id": "hctz_urine_excretion",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": false
+   },
+   {
+    "id": "KI__urine_volume",
+    "kind": "parameter",
+    "initial": 1.0,
+    "settable": true
+   },
+   {
+    "id": "KI__HCTZEX_k",
+    "kind": "parameter",
+    "initial": 0.00371089047925543,
+    "settable": true
+   },
+   {
+    "id": "KI__GFR",
+    "kind": "parameter",
+    "initial": 199.85454000000001,
+    "settable": false
+   },
+   {
+    "id": "GU__F_hctz_abs",
+    "kind": "parameter",
+    "initial": 0.61213115217988,
+    "settable": true
+   },
+   {
+    "id": "GU__HCTZABS_k",
+    "kind": "parameter",
+    "initial": 0.0204137687168812,
+    "settable": true
+   },
+   {
+    "id": "GU__Ka_application_hctz",
+    "kind": "parameter",
+    "initial": 1000.0,
+    "settable": true
+   },
+   {
+    "id": "GU__absorption",
+    "kind": "parameter",
+    "initial": 0.0,
+    "settable": false
+   }
+  ],
+  "selections": [
+   {
+    "id": "ECF",
+    "index": 0
+   },
+   {
+    "id": "Vloop",
+    "index": 1
+   },
+   {
+    "id": "Vre",
+    "index": 2
+   },
+   {
+    "id": "Vgu",
+    "index": 3
+   },
+   {
+    "id": "Vki",
+    "index": 4
+   },
+   {
+    "id": "Vli",
+    "index": 5
+   },
+   {
+    "id": "Vlu",
+    "index": 6
+   },
+   {
+    "id": "Vve",
+    "index": 7
+   },
+   {
+    "id": "Var",
+    "index": 8
+   },
+   {
+    "id": "Vurine",
+    "index": 9
+   },
+   {
+    "id": "Vfeces",
+    "index": 10
+   },
+   {
+    "id": "Vstomach",
+    "index": 11
+   },
+   {
+    "id": "Vpo",
+    "index": 12
+   },
+   {
+    "id": "Vhv",
+    "index": 13
+   },
+   {
+    "id": "Vki_tissue",
+    "index": 14
+   },
+   {
+    "id": "Vki_plasma",
+    "index": 15
+   },
+   {
+    "id": "Vli_tissue",
+    "index": 16
+   },
+   {
+    "id": "Vli_plasma",
+    "index": 17
+   },
+   {
+    "id": "Vlu_tissue",
+    "index": 18
+   },
+   {
+    "id": "Vlu_plasma",
+    "index": 19
+   },
+   {
+    "id": "Vgu_tissue",
+    "index": 20
+   },
+   {
+    "id": "Vgu_plasma",
+    "index": 21
+   },
+   {
+    "id": "Vre_tissue",
+    "index": 22
+   },
+   {
+    "id": "Vre_plasma",
+    "index": 23
+   },
+   {
+    "id": "GU__Vlumen",
+    "index": 24
+   },
+   {
+    "id": "GU__Ventero",
+    "index": 25
+   },
+   {
+    "id": "GU__Vapical",
+    "index": 26
+   },
+   {
+    "id": "GU__Vbaso",
+    "index": 27
+   },
+   {
+    "id": "hctz",
+    "index": 28
+   },
+   {
+    "id": "na",
+    "index": 29
+   },
+   {
+    "id": "na_loop",
+    "index": 30
+   },
+   {
+    "id": "na_urine",
+    "index": 31
+   },
+   {
+    "id": "cl",
+    "index": 32
+   },
+   {
+    "id": "cl_loop",
+    "index": 33
+   },
+   {
+    "id": "cl_urine",
+    "index": 34
+   },
+   {
+    "id": "Cki_plasma_hctz",
+    "index": 35
+   },
+   {
+    "id": "Cli_plasma_hctz",
+    "index": 36
+   },
+   {
+    "id": "Clu_plasma_hctz",
+    "index": 37
+   },
+   {
+    "id": "Cgu_plasma_hctz",
+    "index": 38
+   },
+   {
+    "id": "Cre_plasma_hctz",
+    "index": 39
+   },
+   {
+    "id": "Car_hctz",
+    "index": 40
+   },
+   {
+    "id": "Cve_hctz",
+    "index": 41
+   },
+   {
+    "id": "Cpo_hctz",
+    "index": 42
+   },
+   {
+    "id": "Chv_hctz",
+    "index": 43
+   },
+   {
+    "id": "Cli_hctz",
+    "index": 44
+   },
+   {
+    "id": "Clu_hctz",
+    "index": 45
+   },
+   {
+    "id": "Cre_hctz",
+    "index": 46
+   },
+   {
+    "id": "Aurine_hctz",
+    "index": 47
+   },
+   {
+    "id": "Afeces_hctz",
+    "index": 48
+   },
+   {
+    "id": "Cgu_hctz",
+    "index": 49
+   },
+   {
+    "id": "GU__hctz_stomach",
+    "index": 50
+   },
+   {
+    "id": "[hctz]",
+    "index": 51
+   },
+   {
+    "id": "[na]",
+    "index": 52
+   },
+   {
+    "id": "[na_loop]",
+    "index": 53
+   },
+   {
+    "id": "[na_urine]",
+    "index": 54
+   },
+   {
+    "id": "[cl]",
+    "index": 55
+   },
+   {
+    "id": "[cl_loop]",
+    "index": 56
+   },
+   {
+    "id": "[cl_urine]",
+    "index": 57
+   },
+   {
+    "id": "[Cki_plasma_hctz]",
+    "index": 58
+   },
+   {
+    "id": "[Cli_plasma_hctz]",
+    "index": 59
+   },
+   {
+    "id": "[Clu_plasma_hctz]",
+    "index": 60
+   },
+   {
+    "id": "[Cgu_plasma_hctz]",
+    "index": 61
+   },
+   {
+    "id": "[Cre_plasma_hctz]",
+    "index": 62
+   },
+   {
+    "id": "[Car_hctz]",
+    "index": 63
+   },
+   {
+    "id": "[Cve_hctz]",
+    "index": 64
+   },
+   {
+    "id": "[Cpo_hctz]",
+    "index": 65
+   },
+   {
+    "id": "[Chv_hctz]",
+    "index": 66
+   },
+   {
+    "id": "[Cli_hctz]",
+    "index": 67
+   },
+   {
+    "id": "[Clu_hctz]",
+    "index": 68
+   },
+   {
+    "id": "[Cre_hctz]",
+    "index": 69
+   },
+   {
+    "id": "[Aurine_hctz]",
+    "index": 70
+   },
+   {
+    "id": "[Afeces_hctz]",
+    "index": 71
+   },
+   {
+    "id": "[Cgu_hctz]",
+    "index": 72
+   },
+   {
+    "id": "[GU__hctz_stomach]",
+    "index": 73
+   },
+   {
+    "id": "f_TBW",
+    "index": 74
+   },
+   {
+    "id": "f_ECF",
+    "index": 75
+   },
+   {
+    "id": "ECF_ref",
+    "index": 76
+   },
+   {
+    "id": "Psys_ref",
+    "index": 77
+   },
+   {
+    "id": "Pdia_ref",
+    "index": 78
+   },
+   {
+    "id": "bp_systolic",
+    "index": 79
+   },
+   {
+    "id": "bp_diastolic",
+    "index": 80
+   },
+   {
+    "id": "Mr_nacl",
+    "index": 81
+   },
+   {
+    "id": "Mr_na",
+    "index": 82
+   },
+   {
+    "id": "Mr_cl",
+    "index": 83
+   },
+   {
+    "id": "vin_na",
+    "index": 84
+   },
+   {
+    "id": "vin_cl",
+    "index": 85
+   },
+   {
+    "id": "vin_h2o",
+    "index": 86
+   },
+   {
+    "id": "k_na",
+    "index": 87
+   },
+   {
+    "id": "k_cl",
+    "index": 88
+   },
+   {
+    "id": "k_h2o",
+    "index": 89
+   },
+   {
+    "id": "h2o_reabsorption",
+    "index": 90
+   },
+   {
+    "id": "diuresis",
+    "index": 91
+   },
+   {
+    "id": "counter_gamma",
+    "index": 92
+   },
+   {
+    "id": "E50_hctz_nacl",
+    "index": 93
+   },
+   {
+    "id": "gamma_hctz_nacl",
+    "index": 94
+   },
+   {
+    "id": "Emax_hctz_na",
+    "index": 95
+   },
+   {
+    "id": "Emax_hctz_cl",
+    "index": 96
+   },
+   {
+    "id": "na_ref",
+    "index": 97
+   },
+   {
+    "id": "cl_ref",
+    "index": 98
+   },
+   {
+    "id": "BW",
+    "index": 99
+   },
+   {
+    "id": "HEIGHT",
+    "index": 100
+   },
+   {
+    "id": "HR",
+    "index": 101
+   },
+   {
+    "id": "map",
+    "index": 102
+   },
+   {
+    "id": "f_renal_function",
+    "index": 103
+   },
+   {
+    "id": "f_GFR_Qki",
+    "index": 104
+   },
+   {
+    "id": "GFR_base",
+    "index": 105
+   },
+   {
+    "id": "BSA",
+    "index": 106
+   },
+   {
+    "id": "f_cardiac_function",
+    "index": 107
+   },
+   {
+    "id": "COBW",
+    "index": 108
+   },
+   {
+    "id": "CO",
+    "index": 109
+   },
+   {
+    "id": "QC",
+    "index": 110
+   },
+   {
+    "id": "Fblood",
+    "index": 111
+   },
+   {
+    "id": "HCT",
+    "index": 112
+   },
+   {
+    "id": "FVgu",
+    "index": 113
+   },
+   {
+    "id": "FVki",
+    "index": 114
+   },
+   {
+    "id": "FVli",
+    "index": 115
+   },
+   {
+    "id": "FVlu",
+    "index": 116
+   },
+   {
+    "id": "FVre",
+    "index": 117
+   },
+   {
+    "id": "FVve",
+    "index": 118
+   },
+   {
+    "id": "FVar",
+    "index": 119
+   },
+   {
+    "id": "FVpo",
+    "index": 120
+   },
+   {
+    "id": "FVhv",
+    "index": 121
+   },
+   {
+    "id": "FQgu",
+    "index": 122
+   },
+   {
+    "id": "FQki",
+    "index": 123
+   },
+   {
+    "id": "FQh",
+    "index": 124
+   },
+   {
+    "id": "FQlu",
+    "index": 125
+   },
+   {
+    "id": "FQre",
+    "index": 126
+   },
+   {
+    "id": "conversion_min_per_day",
+    "index": 127
+   },
+   {
+    "id": "f_cirrhosis",
+    "index": 128
+   },
+   {
+    "id": "f_shunts",
+    "index": 129
+   },
+   {
+    "id": "f_tissue_loss",
+    "index": 130
+   },
+   {
+    "id": "PODOSE_hctz",
+    "index": 131
+   },
+   {
+    "id": "Ka_dis_hctz",
+    "index": 132
+   },
+   {
+    "id": "v_HCTZEX",
+    "index": 133
+   },
+   {
+    "id": "Mr_hctz",
+    "index": 134
+   },
+   {
+    "id": "ftissue_hctz",
+    "index": 135
+   },
+   {
+    "id": "Kp_hctz",
+    "index": 136
+   },
+   {
+    "id": "IVDOSE_hctz",
+    "index": 137
+   },
+   {
+    "id": "ti_hctz",
+    "index": 138
+   },
+   {
+    "id": "Ki_hctz",
+    "index": 139
+   },
+   {
+    "id": "Ri_hctz",
+    "index": 140
+   },
+   {
+    "id": "cum_dose_hctz",
+    "index": 141
+   },
+   {
+    "id": "GFR",
+    "index": 142
+   },
+   {
+    "id": "vout_na",
+    "index": 143
+   },
+   {
+    "id": "vout_cl",
+    "index": 144
+   },
+   {
+    "id": "H2O_UPTAKE",
+    "index": 145
+   },
+   {
+    "id": "Qgu",
+    "index": 146
+   },
+   {
+    "id": "Qki",
+    "index": 147
+   },
+   {
+    "id": "Qh",
+    "index": 148
+   },
+   {
+    "id": "Qha",
+    "index": 149
+   },
+   {
+    "id": "Qlu",
+    "index": 150
+   },
+   {
+    "id": "Qre",
+    "index": 151
+   },
+   {
+    "id": "Qpo",
+    "index": 152
+   },
+   {
+    "id": "hctz_urine_excretion",
+    "index": 153
+   },
+   {
+    "id": "KI__urine_volume",
+    "index": 154
+   },
+   {
+    "id": "KI__HCTZEX_k",
+    "index": 155
+   },
+   {
+    "id": "KI__GFR",
+    "index": 156
+   },
+   {
+    "id": "GU__F_hctz_abs",
+    "index": 157
+   },
+   {
+    "id": "GU__HCTZABS_k",
+    "index": 158
+   },
+   {
+    "id": "GU__POSTOMACH_hctz",
+    "index": 159
+   },
+   {
+    "id": "GU__Ka_application_hctz",
+    "index": 160
+   },
+   {
+    "id": "GU__absorption",
+    "index": 161
+   },
+   {
+    "id": "NA_UPTAKE",
+    "index": 162
+   },
+   {
+    "id": "CL_UPTAKE",
+    "index": 163
+   },
+   {
+    "id": "NA_FILTRATION",
+    "index": 164
+   },
+   {
+    "id": "NA_EXCRETION",
+    "index": 165
+   },
+   {
+    "id": "NA_REABSORPTION",
+    "index": 166
+   },
+   {
+    "id": "CL_FILTRATION",
+    "index": 167
+   },
+   {
+    "id": "CL_EXCRETION",
+    "index": 168
+   },
+   {
+    "id": "CL_REABSORPTION",
+    "index": 169
+   },
+   {
+    "id": "transport_li_hctz",
+    "index": 170
+   },
+   {
+    "id": "transport_lu_hctz",
+    "index": 171
+   },
+   {
+    "id": "transport_re_hctz",
+    "index": 172
+   },
+   {
+    "id": "iv_hctz",
+    "index": 173
+   },
+   {
+    "id": "Flow_ar_ki_hctz",
+    "index": 174
+   },
+   {
+    "id": "Flow_ki_ve_hctz",
+    "index": 175
+   },
+   {
+    "id": "Flow_arli_li_hctz",
+    "index": 176
+   },
+   {
+    "id": "Flow_arli_hv_hctz",
+    "index": 177
+   },
+   {
+    "id": "Flow_po_li_hctz",
+    "index": 178
+   },
+   {
+    "id": "Flow_po_hv_hctz",
+    "index": 179
+   },
+   {
+    "id": "Flow_li_hv_hctz",
+    "index": 180
+   },
+   {
+    "id": "Flow_hv_ve_hctz",
+    "index": 181
+   },
+   {
+    "id": "Flow_ve_lu_hctz",
+    "index": 182
+   },
+   {
+    "id": "Flow_lu_ar_hctz",
+    "index": 183
+   },
+   {
+    "id": "Flow_ar_gu_hctz",
+    "index": 184
+   },
+   {
+    "id": "Flow_gu_po_hctz",
+    "index": 185
+   },
+   {
+    "id": "Flow_ar_re_hctz",
+    "index": 186
+   },
+   {
+    "id": "Flow_re_ve_hctz",
+    "index": 187
+   },
+   {
+    "id": "KI__HCTZEX",
+    "index": 188
+   },
+   {
+    "id": "GU__HCTZABS",
+    "index": 189
+   },
+   {
+    "id": "GU__HCTZEXC",
+    "index": 190
+   },
+   {
+    "id": "GU__application_hctz",
+    "index": 191
+   },
+   {
+    "id": "GU__dissolution_hctz",
+    "index": 192
+   }
+  ],
+  "jacobian": {
+   "analytic": {
+    "n": 28,
+    "col_ptr": [
+     0,
+     7,
+     16,
+     16,
+     18,
+     18,
+     20,
+     22,
+     24,
+     32,
+     32,
+     34,
+     37,
+     37,
+     49,
+     52,
+     55,
+     57,
+     60,
+     66,
+     68,
+     71,
+     73,
+     75,
+     77,
+     79,
+     79,
+     79,
+     82
+    ],
+    "row_idx": [
+     0,
+     1,
+     2,
+     7,
+     8,
+     10,
+     11,
+     0,
+     1,
+     2,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     3,
+     19,
+     5,
+     6,
+     6,
+     27,
+     7,
+     8,
+     0,
+     1,
+     2,
+     7,
+     8,
+     9,
+     10,
+     11,
+     10,
+     11,
+     10,
+     11,
+     12,
+     0,
+     1,
+     2,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     19,
+     25,
+     14,
+     21,
+     22,
+     15,
+     18,
+     23,
+     16,
+     20,
+     17,
+     19,
+     24,
+     13,
+     14,
+     16,
+     17,
+     18,
+     21,
+     15,
+     19,
+     14,
+     20,
+     21,
+     19,
+     21,
+     14,
+     22,
+     15,
+     23,
+     17,
+     24,
+     16,
+     26,
+     27
+    ]
+   }
+  },
+  "events": [],
+  "n_roots": 0,
+  "n_discontinuity_roots": 0,
+  "n_constants": 100,
+  "units": {
+   "Afeces_hctz": "mmol",
+   "Aurine_hctz": "mmol",
+   "BSA": "m^2",
+   "BW": "kg",
+   "CL_EXCRETION": "mmol/min",
+   "CL_FILTRATION": "mmol/min",
+   "CL_REABSORPTION": "mmol/min",
+   "CL_UPTAKE": "mmol/min",
+   "CO": "ml/s",
+   "COBW": "ml/(kg * s)",
+   "Car_hctz": "mmol",
+   "Cgu_hctz": "mmol",
+   "Cgu_plasma_hctz": "mmol",
+   "Chv_hctz": "mmol",
+   "Cki_plasma_hctz": "mmol",
+   "Cli_hctz": "mmol",
+   "Cli_plasma_hctz": "mmol",
+   "Clu_hctz": "mmol",
+   "Clu_plasma_hctz": "mmol",
+   "Cpo_hctz": "mmol",
+   "Cre_hctz": "mmol",
+   "Cre_plasma_hctz": "mmol",
+   "Cve_hctz": "mmol",
+   "E50_hctz_nacl": "mmol/l",
+   "ECF": "litre",
+   "ECF_ref": "litre",
+   "Emax_hctz_cl": "dimensionless",
+   "Emax_hctz_na": "dimensionless",
+   "FQgu": "dimensionless",
+   "FQh": "dimensionless",
+   "FQki": "dimensionless",
+   "FQlu": "dimensionless",
+   "FQre": "dimensionless",
+   "FVar": "l/kg",
+   "FVgu": "l/kg",
+   "FVhv": "l/kg",
+   "FVki": "l/kg",
+   "FVli": "l/kg",
+   "FVlu": "l/kg",
+   "FVpo": "l/kg",
+   "FVre": "l/kg",
+   "FVve": "l/kg",
+   "Fblood": "dimensionless",
+   "Flow_ar_gu_hctz": "mmol/min",
+   "Flow_ar_ki_hctz": "mmol/min",
+   "Flow_ar_re_hctz": "mmol/min",
+   "Flow_arli_hv_hctz": "mmol/min",
+   "Flow_arli_li_hctz": "mmol/min",
+   "Flow_gu_po_hctz": "mmol/min",
+   "Flow_hv_ve_hctz": "mmol/min",
+   "Flow_ki_ve_hctz": "mmol/min",
+   "Flow_li_hv_hctz": "mmol/min",
+   "Flow_lu_ar_hctz": "mmol/min",
+   "Flow_po_hv_hctz": "mmol/min",
+   "Flow_po_li_hctz": "mmol/min",
+   "Flow_re_ve_hctz": "mmol/min",
+   "Flow_ve_lu_hctz": "mmol/min",
+   "GFR": "ml/min",
+   "GFR_base": "ml/min",
+   "GU__F_hctz_abs": "dimensionless",
+   "GU__HCTZABS": "mmol/min",
+   "GU__HCTZABS_k": "1/min",
+   "GU__HCTZEXC": "mmol/min",
+   "GU__Ka_application_hctz": "1/hr",
+   "GU__POSTOMACH_hctz": "mg",
+   "GU__Vapical": "m^2",
+   "GU__Vbaso": "m^2",
+   "GU__Ventero": "litre",
+   "GU__Vlumen": "litre",
+   "GU__absorption": "mmol/min",
+   "GU__application_hctz": "mmol/min",
+   "GU__dissolution_hctz": "mmol/min",
+   "GU__hctz_stomach": "mmol",
+   "H2O_UPTAKE": "l/min",
+   "HCT": "dimensionless",
+   "HEIGHT": "cm",
+   "HR": "1/min",
+   "IVDOSE_hctz": "mg",
+   "KI__GFR": "ml/min",
+   "KI__HCTZEX": "mmol/min",
+   "KI__HCTZEX_k": "1/ml",
+   "KI__urine_volume": "ml",
+   "Ka_dis_hctz": "1/hr",
+   "Ki_hctz": "1/min",
+   "Kp_hctz": "dimensionless",
+   "Mr_cl": "g/mol",
+   "Mr_hctz": "g/mol",
+   "Mr_na": "g/mol",
+   "Mr_nacl": "g/mol",
+   "NA_EXCRETION": "mmol/min",
+   "NA_FILTRATION": "mmol/min",
+   "NA_REABSORPTION": "mmol/min",
+   "NA_UPTAKE": "mmol/min",
+   "PODOSE_hctz": "mg",
+   "Pdia_ref": "mmHg",
+   "Psys_ref": "mmHg",
+   "QC": "l/min",
+   "Qgu": "l/min",
+   "Qh": "l/min",
+   "Qha": "l/min",
+   "Qki": "l/min",
+   "Qlu": "l/min",
+   "Qpo": "l/min",
+   "Qre": "l/min",
+   "Ri_hctz": "mg/min",
+   "Var": "litre",
+   "Vfeces": "litre",
+   "Vgu": "litre",
+   "Vgu_plasma": "litre",
+   "Vgu_tissue": "litre",
+   "Vhv": "litre",
+   "Vki": "litre",
+   "Vki_plasma": "litre",
+   "Vki_tissue": "litre",
+   "Vli": "litre",
+   "Vli_plasma": "litre",
+   "Vli_tissue": "litre",
+   "Vloop": "litre",
+   "Vlu": "litre",
+   "Vlu_plasma": "litre",
+   "Vlu_tissue": "litre",
+   "Vpo": "litre",
+   "Vre": "litre",
+   "Vre_plasma": "litre",
+   "Vre_tissue": "litre",
+   "Vstomach": "litre",
+   "Vurine": "litre",
+   "Vve": "litre",
+   "[Afeces_hctz]": "mmol/litre",
+   "[Aurine_hctz]": "mmol/litre",
+   "[Car_hctz]": "mmol/litre",
+   "[Cgu_hctz]": "mmol/litre",
+   "[Cgu_plasma_hctz]": "mmol/litre",
+   "[Chv_hctz]": "mmol/litre",
+   "[Cki_plasma_hctz]": "mmol/litre",
+   "[Cli_hctz]": "mmol/litre",
+   "[Cli_plasma_hctz]": "mmol/litre",
+   "[Clu_hctz]": "mmol/litre",
+   "[Clu_plasma_hctz]": "mmol/litre",
+   "[Cpo_hctz]": "mmol/litre",
+   "[Cre_hctz]": "mmol/litre",
+   "[Cre_plasma_hctz]": "mmol/litre",
+   "[Cve_hctz]": "mmol/litre",
+   "[GU__hctz_stomach]": "mmol/litre",
+   "[cl]": "mmol/litre",
+   "[cl_loop]": "mmol/litre",
+   "[cl_urine]": "mmol/litre",
+   "[hctz]": "mmol/litre",
+   "[na]": "mmol/litre",
+   "[na_loop]": "mmol/litre",
+   "[na_urine]": "mmol/litre",
+   "bp_diastolic": "mmHg",
+   "bp_systolic": "mmHg",
+   "cl": "mmol",
+   "cl_loop": "mmol",
+   "cl_ref": "mmol/l",
+   "cl_urine": "mmol",
+   "conversion_min_per_day": "min/day",
+   "counter_gamma": "dimensionless",
+   "cum_dose_hctz": "mg",
+   "diuresis": "l/min",
+   "f_ECF": "dimensionless",
+   "f_GFR_Qki": "ml/l",
+   "f_TBW": "l/kg",
+   "f_cardiac_function": "dimensionless",
+   "f_cirrhosis": "dimensionless",
+   "f_renal_function": "dimensionless",
+   "f_shunts": "dimensionless",
+   "f_tissue_loss": "dimensionless",
+   "ftissue_hctz": "l/min",
+   "gamma_hctz_nacl": "dimensionless",
+   "h2o_reabsorption": "l/min",
+   "hctz": "mmol",
+   "hctz_urine_excretion": "mmol/l",
+   "iv_hctz": "mmol/min",
+   "k_cl": "l/min",
+   "k_h2o": "l/ml",
+   "k_na": "l/min",
+   "map": "mmHg",
+   "na": "mmol",
+   "na_loop": "mmol",
+   "na_ref": "mmol/l",
+   "na_urine": "mmol",
+   "ti_hctz": "second",
+   "time": "min",
+   "transport_li_hctz": "mmol/min",
+   "transport_lu_hctz": "mmol/min",
+   "transport_re_hctz": "mmol/min",
+   "v_HCTZEX": "mmol/min",
+   "vin_cl": "mmol/min",
+   "vin_h2o": "l/min",
+   "vin_na": "mmol/min",
+   "vout_cl": "mg/min",
+   "vout_na": "mg/min"
+  },
+  "time_unit": "min",
+  "initial_assignments": [
+   "ECF",
+   "Vloop",
+   "k_h2o"
+  ],
+  "autonomous": true
+ },
+ "request": {
+  "contract": "scan/1",
+  "scan": {
+   "type": "Scan",
+   "simulation": {
+    "type": "Simulation",
+    "time_unit": "hr",
+    "start": 0.0,
+    "end": 12,
+    "preinit_changes": {
+     "BW": {
+      "value": 70000,
+      "unit": "gram"
+     }
+    },
+    "changes": [
+     {
+      "times": [
+       {
+        "value": 0.5,
+        "unit": "hour"
+       }
+      ],
+      "values": {
+       "PODOSE_hctz": {
+        "value": 25000,
+        "unit": "microgram"
+       }
+      }
+     }
+    ],
+    "presimulation": null,
+    "times": [
+     {
+      "value": 0.0,
+      "unit": "minute"
+     },
+     {
+      "value": 30.0,
+      "unit": "minute"
+     },
+     {
+      "value": 60.0,
+      "unit": "minute"
+     },
+     {
+      "value": 120.0,
+      "unit": "minute"
+     },
+     {
+      "value": 240.0,
+      "unit": "minute"
+     },
+     {
+      "value": 480.0,
+      "unit": "minute"
+     },
+     {
+      "value": 720.0,
+      "unit": "minute"
+     }
+    ],
+    "steps": null,
+    "time_shift": 0.0
+   },
+   "dimensions": []
+  },
+  "observables": [],
+  "keep": null,
+  "time": null,
+  "on_error": "raise",
+  "points": null,
+  "settings": {
+   "relative_tolerance": 1e-10,
+   "maximum_num_steps": 20000,
+   "maximum_time_step": 0.0,
+   "initial_time_step": 0.0,
+   "stiff": true,
+   "linear_solver": "auto",
+   "jacobian": "auto",
+   "absolute_tolerance": {
+    "per_state": [
+     1e-10,
+     1e-10,
+     1e-10,
+     1e-10,
+     1e-10,
+     1e-10,
+     1e-10,
+     1.3612500000000002e-09,
+     6.806250000000002e-11,
+     1e-10,
+     1.3612500000000002e-09,
+     6.806250000000002e-11,
+     1e-10,
+     3.2340000000000007e-13,
+     1.5435000000000002e-12,
+     5.586e-13,
+     1.25685e-12,
+     6.415080000000002e-11,
+     1.46605e-10,
+     2.9321e-10,
+     2.8192964601769908e-12,
+     2.8192964601769908e-12,
+     1.5435000000000002e-10,
+     5.586e-11,
+     6.4150800000000006e-09,
+     1e-10,
+     1e-10,
+     1.2825e-10
+    ]
+   }
+  },
+  "selections": [
+   "time",
+   "[Cve_hctz]",
+   "Aurine_hctz",
+   "PODOSE_hctz"
+  ]
+ },
+ "engine_rounds": [
+  [
+   {
+    "contract": "simulation/1",
+    "start": 0.0,
+    "end": 720.0,
+    "output": {
+     "times": [
+      0.0,
+      30.0,
+      60.0,
+      120.0,
+      240.0,
+      480.0,
+      720.0
+     ]
+    },
+    "preinit": [
+     [
+      "BW",
+      70.0
+     ]
+    ],
+    "changes": [
+     {
+      "time": 30.0,
+      "values": [
+       [
+        "PODOSE_hctz",
+        25.0
+       ]
+      ]
+     }
+    ],
+    "steady_state": null,
+    "selections": [
+     "time",
+     "[Cve_hctz]",
+     "Aurine_hctz",
+     "PODOSE_hctz"
+    ],
+    "settings": {
+     "relative_tolerance": 1e-10,
+     "absolute_tolerance": {
+      "per_state": [
+       1e-10,
+       1e-10,
+       1e-10,
+       1e-10,
+       1e-10,
+       1e-10,
+       1e-10,
+       1.3612500000000002e-09,
+       6.806250000000002e-11,
+       1e-10,
+       1.3612500000000002e-09,
+       6.806250000000002e-11,
+       1e-10,
+       3.2340000000000007e-13,
+       1.5435000000000002e-12,
+       5.586e-13,
+       1.25685e-12,
+       6.415080000000002e-11,
+       1.46605e-10,
+       2.9321e-10,
+       2.8192964601769908e-12,
+       2.8192964601769908e-12,
+       1.5435000000000002e-10,
+       5.586e-11,
+       6.4150800000000006e-09,
+       1e-10,
+       1e-10,
+       1.2825e-10
+      ]
+     },
+     "maximum_num_steps": 20000,
+     "maximum_time_step": 0.0,
+     "initial_time_step": 0.0,
+     "stiff": true,
+     "linear_solver": "auto",
+     "jacobian": "auto",
+     "maximum_bdf_order": 0,
+     "maximum_adams_order": 0,
+     "minimum_time_step": 0.0,
+     "maximum_error_test_failures": 0,
+     "maximum_nonlinear_iterations": 0,
+     "maximum_convergence_failures": 0,
+     "nonlinear_convergence_coefficient": 0.0,
+     "stability_limit_detection": false,
+     "suppress_algebraic": false
+    }
+   }
+  ]
+ ],
+ "result": {
+  "sizes": [
+   [
+    "time",
+    8
+   ]
+  ],
+  "dims": [],
+  "coords": {
+   "time": {
+    "dims": [
+     "time"
+    ],
+    "values": [
+     0.0,
+     30.0,
+     30.0,
+     60.0,
+     120.0,
+     240.0,
+     480.0,
+     720.0
+    ],
+    "unit": "min"
+   }
+  },
+  "variables": {
+   "[Cve_hctz]": {
+    "dims": [
+     "time"
+    ],
+    "shape": [
+     8
+    ],
+    "unit": "mmol/litre",
+    "values": [
+     0.0,
+     0.0,
+     0.0,
+     0.0001823842378785347,
+     0.0004573654313481809,
+     0.00043056452894013673,
+     0.0002383555583429462,
+     0.00014546929696701965
+    ]
+   },
+   "Aurine_hctz": {
+    "dims": [
+     "time"
+    ],
+    "shape": [
+     8
+    ],
+    "unit": "mmol",
+    "values": [
+     0.0,
+     0.0,
+     0.0,
+     0.00039732458089381634,
+     0.0041348284144524395,
+     0.014199268125162845,
+     0.028100549796044885,
+     0.036111444473197946
+    ]
+   },
+   "PODOSE_hctz": {
+    "dims": [
+     "time"
+    ],
+    "shape": [
+     8
+    ],
+    "unit": "mg",
+    "values": [
+     0.0,
+     0.0,
+     25.0,
+     -8.245781725193307e-22,
+     1.1612154610457199e-39,
+     4.6324678677992845e-54,
+     1.0901015831051028e-74,
+     -9.428940520550384e-96
+    ]
+   }
+  },
+  "order": {
+   "coords": [
+    "time"
+   ],
+   "variables": [
+    "[Cve_hctz]",
+    "Aurine_hctz",
+    "PODOSE_hctz"
+   ]
+  },
+  "attrs": {
+   "dims": [],
+   "units": {
+    "time": "min",
+    "[Cve_hctz]": "mmol/litre",
+    "Aurine_hctz": "mmol",
+    "PODOSE_hctz": "mg"
+   },
+   "scan": {
+    "type": "Scan",
+    "simulation": {
+     "type": "Simulation",
+     "time_unit": "hr",
+     "start": 0.0,
+     "end": 12,
+     "preinit_changes": {
+      "BW": {
+       "value": 70000,
+       "unit": "gram"
+      }
+     },
+     "changes": [
+      {
+       "times": [
+        {
+         "value": 0.5,
+         "unit": "hour"
+        }
+       ],
+       "values": {
+        "PODOSE_hctz": {
+         "value": 25000,
+         "unit": "microgram"
+        }
+       }
+      }
+     ],
+     "presimulation": null,
+     "times": [
+      {
+       "value": 0.0,
+       "unit": "minute"
+      },
+      {
+       "value": 30.0,
+       "unit": "minute"
+      },
+      {
+       "value": 60.0,
+       "unit": "minute"
+      },
+      {
+       "value": 120.0,
+       "unit": "minute"
+      },
+      {
+       "value": 240.0,
+       "unit": "minute"
+      },
+      {
+       "value": 480.0,
+       "unit": "minute"
+      },
+      {
+       "value": 720.0,
+       "unit": "minute"
+      }
+     ],
+     "steps": null,
+     "time_shift": 0.0
+    },
+    "dimensions": []
+   },
+   "engine": "core",
+   "integrator_settings": {
+    "absolute_tolerance": {
+     "amount": 1e-10,
+     "concentration": 1e-10,
+     "other": 1e-10,
+     "ids": {},
+     "relative": null,
+     "scales": {}
+    },
+    "relative_tolerance": 1e-10
+   },
+   "changes": [
+    30.0
+   ]
+  }
+ },
+ "error": null,
+ "repr": "ScanResult(time: 8; [Cve_hctz], Aurine_hctz, PODOSE_hctz)"
+}
