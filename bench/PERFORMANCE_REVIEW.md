@@ -207,10 +207,18 @@ a consistent improvement. [Threshold samples and reference comparisons](performa
 
 Taken: native models with `exp`, `log` and `pow` of mathlib (#462, the bits of
 `engine.wasm`), the prediction of CVODES in one pass (#463, bit-identical, 4 to 6 %
-native and 7 to 10 % in Node on the small models) and compiled kernels of the sparse
+native and 7 to 10 % in Node on the small models), compiled kernels of the sparse
 LU in the library of a native model (#464, bit-identical, 19 to 37 % native on every
-model with the sparse solver). Measured on an exclusive hu-hpc node (EPYC 7713), A/B
-inside one binary, ABBA rounds; the ratios below are time with the change / without.
+model with the sparse solver), every other function of the math of a native model from
+mathlib (#466: the trigonometric and hyperbolic functions, `log1p`, `expm1`, `erf`,
+`erfc`; native gives the bits of wasm on every model, chen 7.9 % and models of these
+functions 12 to 16 % faster than with glibc), AMD ported to Rust (#467, the same
+orderings, the C of SuiteSparse removed), the kernels of the sparse LU in `model.wasm`
+(#468, bit-identical, Node 15 % on hctz and midazolam and 29 to 35 % on the large
+models, wasmtime 14 to 32 %) and the weights of a vector of absolute tolerances and the
+residual of the Newton iteration of CVODES in fewer passes (bit-identical, Node 1 to 5 %,
+native 0.5 to 2.5 %). Measured on an exclusive hu-hpc node (EPYC 7713), A/B inside one
+binary, ABBA rounds; the ratios below are time with the change / without.
 
 Not adopted:
 
@@ -225,12 +233,16 @@ Not adopted:
 - In the sparse LU: the reciprocal of the pivot instead of the division (refactorization
   within noise, solve 0.94, bits change) and a flat task list of the solve instead of
   its loops over blocks and columns (no gain, chen 1.15); see #464.
+- The loop of the fused prediction over the elements marked free of dependences
+  (`GCC ivdep`, `clang loop vectorize(assume_safety)`), so the compiler vectorizes it:
+  bit-identical, natively 0.995 to 1.004 on six models (demo to mp_core), dropped.
+- The step size control of CVODES takes one or two `pow` per step (5 % of hctz natively,
+  3 % in Node); `pow(x, 1/2)` as `sqrt` or any other form changes its bits, not tried.
 
-Open: a compiled LU kernel in `model.wasm`. In Node the sparse solve and refactorization
-take 24 % of an hctz simulation; a kernel in the module needs the ordering of the solver
-(AMD) in the compiler, which builds for `wasm32-unknown-unknown` (AMD is ported to Rust
-in `sbmlsim-sparse-lu` for it), and optional imports of `engine.wasm`. The C target still calls `sin`, `cos`, `tanh`, `log10`,
-`log1p` and `expm1` of `<math.h>`, so a model of them (chen) differs from wasm natively.
+Open: the vector operations of CVODES remain the largest part of a small model after
+the right hand side (about 28 % of hctz natively and in Node, `N_VLinearSum` 13 % in
+Node); the fused serial vector operations above did not pay, the targeted
+fusions of the weights and the residual did.
 
 ## Ordinary ODE controls
 
