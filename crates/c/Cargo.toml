@@ -16,6 +16,9 @@ sbmlsim-abi = { path = "../abi" }
 # the description of a model, built as the WebAssembly target builds it
 sbmlsim-codegen = { path = "../codegen" }
 sbmlsim-engine = { path = "../engine" }
+# the analysis of the pattern of the sparse solver (AMD) and its compiled kernels
+sbmlsim-csolvers = { path = "../csolvers" }
+sbmlsim-sparse-lu = { path = "../sparse-lu" }
 sbmlsim-ir = { path = "../ir" }
 # exp, log and pow of mathlib as C, which the C target calls, so it computes the bits of wasm
 sbmlsim-mathlib = { path = "../mathlib" }

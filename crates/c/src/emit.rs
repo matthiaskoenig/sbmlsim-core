@@ -152,7 +152,7 @@ fn generate_model_options(
         parameter_jacobian,
         &discontinuities,
     )?;
-    let code = source(
+    let mut code = source(
         model,
         &plan,
         refresh.as_ref(),
@@ -160,6 +160,12 @@ fn generate_model_options(
         independent_roots,
         None,
     );
+    if let Some(kernel) =
+        crate::lu_kernel::kernel_source(&description, &symbol_prefix(&description.id))
+    {
+        code.push('\n');
+        code.push_str(&kernel);
+    }
     Ok(CSource { code, description })
 }
 

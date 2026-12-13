@@ -1183,6 +1183,9 @@ pub(crate) struct Integrator<const DAE: bool, H: crate::delay::Mode = crate::del
     /// Whether the linear solver (or the nonlinear solver) and the Jacobian are attached; a
     /// failed attach is retried by the next segment.
     attached: bool,
+    /// Whether the compiled kernel of the model was handed to the sparse solver
+    /// (`sbmlsim_csolvers::sparse::set_kernel`), once per integrator: its engine has one model.
+    kernel_set: bool,
     /// Stable settings already applied to this memory; ReInit retains them.
     settings: Option<IntegratorSettings>,
     /// IDA keeps its copied identifier vector across reinitializations.
@@ -1406,6 +1409,7 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
             krylov: None,
             initialized: false,
             attached: false,
+            kernel_set: false,
             settings: None,
             id_set: false,
             errors: Box::default(),
@@ -2412,8 +2416,13 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
                 problem.krylov = &mut **krylov;
             }
         }
-        // SAFETY: the user data points to `problem`, which outlives the call of `CVode`.
+        // SAFETY: the user data points to `problem`, which outlives the call of `CVode`; the
+        // kernel of the model stays loaded with the model, which outlives the call as well.
         unsafe {
+            if !self.kernel_set {
+                self.kernel_set = true;
+                sbmlsim_csolvers::sparse::set_kernel(self.solver, problem.model.sparse_kernel());
+            }
             problem.mem = self.mem;
             let data = problem as *mut Problem<'_> as *mut c_void;
             self.flag(backend!(self, CVodeSetUserData, IDASetUserData, data), tout)?;

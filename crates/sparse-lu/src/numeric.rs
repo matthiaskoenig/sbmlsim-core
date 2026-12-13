@@ -4,6 +4,10 @@
 
 use crate::{Error, NONE, Symbolic};
 
+mod kernel;
+
+pub use kernel::{Kernel, RefactorFn, SolveFn};
+
 /// The settings of a factorization.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
@@ -34,6 +38,8 @@ pub struct Numeric {
     symbolic: u64,
     /// Whether the factors are the ones of the last values given.
     valid: bool,
+    /// The [`Numeric::fingerprint`] of the factorization, 0 for none.
+    fingerprint: u64,
     /// The pattern of the analysis and its permutations, so that a refactorization and a
     /// solve need nothing else.
     colptr: Vec<u32>,
@@ -97,6 +103,9 @@ impl Numeric {
         if factored.is_err() {
             // a failed column leaves its values in the dense column
             self.x.fill(0.0);
+            self.fingerprint = 0;
+        } else {
+            self.fingerprint = self.structure_fingerprint();
         }
         factored
     }
@@ -660,6 +669,163 @@ impl Numeric {
     /// Whether the factors are the ones of the last values given.
     pub fn is_valid(&self) -> bool {
         self.valid
+    }
+
+    /// The fingerprint of the structure of the factorization: the pattern of the analysis, its
+    /// permutations with the pivoting, the patterns of `L`, `U` and of the entries outside the
+    /// diagonal blocks, in their stored orders; 0 without a factorization. Two factorizations
+    /// of one fingerprint run the same operations in their refactorizations and solves, which
+    /// is what a [`Kernel`] of one of them computes.
+    pub fn fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+
+    /// The fingerprint of the structure of the current factors, see [`Numeric::fingerprint`].
+    fn structure_fingerprint(&self) -> u64 {
+        let mut h = kernel::Fnv::new();
+        h.words([self.n as u32]);
+        for part in [
+            &self.colptr,
+            &self.rowind,
+            &self.colperm,
+            &self.blocks,
+            &self.rowperm,
+            &self.rowpos,
+            &self.lp,
+            &self.li,
+            &self.up,
+            &self.ui,
+            &self.op,
+            &self.oi,
+        ] {
+            h.words([part.len() as u32]);
+            h.words(part.iter().copied());
+        }
+        // 0 is the fingerprint of no factorization
+        h.finish().max(1)
+    }
+
+    /// [`Numeric::refactor`] through the compiled `kernel` of [`Numeric::kernel_source`] where
+    /// it was written for this factorization (its fingerprint is [`Numeric::fingerprint`]),
+    /// else the generic refactorization: the same factors to the bit.
+    ///
+    /// # Safety
+    ///
+    /// The functions of `kernel` are the compiled C of [`Numeric::kernel_source`] of a
+    /// factorization of the fingerprint of the kernel, with the flags which keep every
+    /// operation of the C (no contraction into fused multiply adds, no fast math).
+    #[allow(unsafe_code)]
+    pub unsafe fn refactor_with(&mut self, values: &[f64], kernel: &Kernel) -> Result<(), Error> {
+        let nnz = self.rowind.len();
+        if kernel.fingerprint != self.fingerprint
+            || self.lp.len() != self.n + 1
+            || values.len() < nnz
+        {
+            return self.refactor(values);
+        }
+        self.valid = false;
+        self.scale(&values[..nnz]);
+        // SAFETY: the kernel reads `nnz` values and `n` scales and writes the entries of the
+        // factors of this structure, which the arrays hold (the contract of the function)
+        let zero = unsafe {
+            (kernel.refactor)(
+                values.as_ptr(),
+                self.rinv.as_ptr(),
+                self.lx.as_mut_ptr(),
+                self.ux.as_mut_ptr(),
+                self.diag.as_mut_ptr(),
+                self.ox.as_mut_ptr(),
+                0.0,
+                0,
+            )
+        };
+        if zero != 0 {
+            return Err(Error::Singular {
+                column: (zero - 1) as usize,
+            });
+        }
+        self.valid = true;
+        Ok(())
+    }
+
+    /// [`Numeric::factor`] through the compiled `kernel` where this factorization already has
+    /// its structure (its fingerprint, the analysis `symbolic`) and the threshold partial
+    /// pivoting of the factorization keeps the pivot of the kernel in every column, which the
+    /// kernel checks: then the pivot sequence, the structure and every operation are those of
+    /// the factorization with pivoting, and so are the factors to the bit. Else (another
+    /// structure, a pivot the pivoting would not take, a singular matrix) the factorization with
+    /// pivoting.
+    ///
+    /// # Safety
+    ///
+    /// As [`Numeric::refactor_with`].
+    #[allow(unsafe_code)]
+    pub unsafe fn factor_with(
+        &mut self,
+        symbolic: &Symbolic,
+        values: &[f64],
+        options: &Options,
+        kernel: &Kernel,
+    ) -> Result<(), Error> {
+        let nnz = self.rowind.len();
+        if kernel.fingerprint != self.fingerprint
+            || self.symbolic != symbolic.id
+            || self.lp.len() != self.n + 1
+            || values.len() < nnz
+        {
+            return self.factor(symbolic, values, options);
+        }
+        let tolerance = if options.tolerance.is_finite() {
+            options.tolerance.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.valid = false;
+        self.scale(&values[..nnz]);
+        // SAFETY: as in `refactor_with`
+        let kept = unsafe {
+            (kernel.refactor)(
+                values.as_ptr(),
+                self.rinv.as_ptr(),
+                self.lx.as_mut_ptr(),
+                self.ux.as_mut_ptr(),
+                self.diag.as_mut_ptr(),
+                self.ox.as_mut_ptr(),
+                tolerance,
+                1,
+            )
+        };
+        if kept != 0 {
+            return self.factor(symbolic, values, options);
+        }
+        self.valid = true;
+        Ok(())
+    }
+
+    /// [`Numeric::solve`] through the compiled `kernel` where it was written for this
+    /// factorization, else the generic solve: the same solution to the bit.
+    ///
+    /// # Safety
+    ///
+    /// As [`Numeric::refactor_with`].
+    #[allow(unsafe_code)]
+    pub unsafe fn solve_with(&mut self, b: &mut [f64], kernel: &Kernel) -> Result<(), Error> {
+        if kernel.fingerprint != self.fingerprint || !self.valid || b.len() < self.n {
+            return self.solve(b);
+        }
+        // SAFETY: the kernel reads and writes `n` values of `b` and reads the factors of this
+        // structure (the contract of the function)
+        unsafe {
+            (kernel.solve)(
+                b.as_mut_ptr(),
+                self.rinv.as_ptr(),
+                self.lx.as_ptr(),
+                self.ux.as_ptr(),
+                self.diag.as_ptr(),
+                self.ox.as_ptr(),
+            )
+        };
+        Ok(())
     }
 
     /// The order of the factorized matrix.

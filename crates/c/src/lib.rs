@@ -64,6 +64,7 @@ mod cuda;
 mod emit;
 mod history;
 mod history_emit;
+mod lu_kernel;
 mod model;
 mod qfunction;
 mod sparse;
@@ -76,6 +77,7 @@ pub use emit::{
     CSource, MAX_NESTING, generate, generate_document, generate_document_with_options,
     generate_document_with_parameter_jacobian, generate_model, generate_with, symbol_prefix,
 };
+pub use lu_kernel::MAX_KERNEL_STATEMENTS;
 pub use model::CModel;
 pub use qfunction::{
     CONTROL, CONTROL_DONE, CONTROL_FAILED, CONTROL_H, CONTROL_T, COUNTS, INPUTS, OUTPUTS, Points,
