@@ -599,12 +599,13 @@ fn limits_of(
     }
 }
 
-/// The step of the ticks of a linear axis: 1, 2 or 5 times a power of ten.
-fn nice_step(span: f64, count: usize) -> f64 {
+/// The step of the ticks of a linear axis: 1, 2 or 5 times a power of ten, as its digit and
+/// the exponent of its power, `(d, e)` of `d×10^e`.
+fn nice_step(span: f64, count: usize) -> (f64, i64) {
     let raw = span / count.max(1) as f64;
-    let magnitude = pow10(log10(raw).floor());
-    let share = raw / magnitude;
-    let step = if share <= 1.5 {
+    let e = log10(raw).floor();
+    let share = raw / pow10(e);
+    let digit = if share <= 1.5 {
         1.0
     } else if share <= 3.0 {
         2.0
@@ -613,20 +614,22 @@ fn nice_step(span: f64, count: usize) -> f64 {
     } else {
         10.0
     };
-    step * magnitude
+    (digit, e as i64)
 }
 
-/// The ticks of a linear axis inside its limits.
+/// The ticks of a linear axis inside its limits, each the double nearest to its decimal
+/// (`0.6` and `1.00002`, not `0.6000000000000001` and `1.0000200000000001`).
 fn linear_ticks(low: f64, high: f64, count: usize) -> Vec<f64> {
     let span = high - low;
     if span.is_nan() || span <= 0.0 {
         return vec![low];
     }
-    let step = nice_step(span, count);
+    let (digit, e) = nice_step(span, count);
+    let step = scaled(digit, e);
     let first = (low / step - 1e-9).ceil();
     let mut ticks = Vec::new();
     for i in 0..1000 {
-        let v = (first + i as f64) * step;
+        let v = scaled((first + i as f64) * digit, e);
         if v > high + step * 1e-9 {
             break;
         }
@@ -842,7 +845,9 @@ fn exponential_ticks(ticks: &[f64]) -> bool {
     })
 }
 
-/// The decimals the labels of the ticks need: of their smallest step and of their smallest.
+/// The decimals the labels of the ticks need: of their smallest step, of their smallest, and
+/// of every tick to a thousandth of the step (`1.5` of the given ticks 1.5, 3 and 4.5, which
+/// the step alone writes `2`).
 fn tick_decimals(ticks: &[f64]) -> i32 {
     let smallest = ticks
         .iter()
@@ -865,7 +870,18 @@ fn tick_decimals(ticks: &[f64]) -> i32 {
     } else {
         0
     });
-    needed.clamp(0, MOST_DIGITS)
+    let digits = |v: f64| {
+        (0..MOST_DIGITS)
+            .find(|&d| (scaled(scaled(v, d.into()).round(), (-d).into()) - v).abs() <= step * 1e-3)
+            .unwrap_or(MOST_DIGITS)
+    };
+    let finest = ticks
+        .iter()
+        .filter(|v| v.is_finite())
+        .map(|v| digits(*v))
+        .max()
+        .unwrap_or(0);
+    needed.max(finest).clamp(0, MOST_DIGITS)
 }
 
 /// The exponent of a power of ten as a label writes it, with the minus sign U+2212.
@@ -1014,6 +1030,29 @@ fn tick_offset(ticks: &[f64]) -> Option<(f64, i32)> {
         .then(|| (sign * leading * pow10(f64::from(oom)), oom))
 }
 
+/// The ticks above their offset, each difference rounded to a thousandth of the power of ten
+/// of the smallest step between the ticks, finer than any digit of a tick.
+///
+/// A tick near its offset is a double near it: their difference is its decimals and the error
+/// of its last bits, which the offset turns into digits of a label once it is gone, `2` above
+/// `1` as `2.0000000000575113e-5` and the tick at `1` as `2.2e-16`, written
+/// `1.99999999999` and `-0.00000000001` with the decimals the error asks for.
+fn above_offset(ticks: &[f64], offset: f64) -> Vec<f64> {
+    let step = ticks
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    if !step.is_finite() {
+        return ticks.iter().map(|v| v - offset).collect();
+    }
+    let e = log10(step).floor() as i64 - 3;
+    ticks
+        .iter()
+        .map(|v| scaled(scaled(v - offset, -e).round(), e))
+        .collect()
+}
+
 /// The label of the magnitude of an offset whose last digit is at `10^oom`: plain from 1e-4 to
 /// below 1e6, else `m×10^{n}`, with every digit down to its last one.
 fn offset_label(offset: f64, oom: i32) -> String {
@@ -1054,7 +1093,7 @@ pub(crate) fn axis_labels(
     }
     if multiplier && let Some((offset, oom)) = tick_offset(ticks) {
         // the ticks above their offset, with the multiplier of what remains
-        let above: Vec<f64> = ticks.iter().map(|v| v - offset).collect();
+        let above = above_offset(ticks, offset);
         let (labels, scale) = match order_of_magnitude(&above) {
             Some(n) => {
                 let scale = pow10(n as f64);
@@ -1214,6 +1253,55 @@ mod tests {
     }
 
     #[test]
+    fn linear_ticks_are_the_doubles_of_their_decimals() {
+        assert_eq!(
+            linear_ticks(1.0, 1.0001, 5),
+            [1.0, 1.00002, 1.00004, 1.00006, 1.00008, 1.0001]
+        );
+        assert_eq!(linear_ticks(0.0, 0.3, 3), [0.0, 0.1, 0.2, 0.3]);
+        assert_eq!(linear_ticks(-0.7, 0.0, 7)[0], -0.7);
+        assert_eq!(linear_ticks(0.0, 3e7, 3), [0.0, 1e7, 2e7, 3e7]);
+    }
+
+    #[test]
+    fn labels_above_an_offset_have_no_noise_of_the_last_bits() {
+        // the waterfall of a fit whose runs end within 1e-4 of the best one, with the ticks of
+        // the renderer of 0.87.0, a step of `2 × pow10(-5)` times an integer, which it labelled
+        // `-0.00000000001`, `1.99999999999` to `7.99999999999` and `10` above `×10^{−5} + 1`:
+        // the largest tick above the offset is 1e-4, which takes no multiplier
+        let step = 2.0 * pow10(-5.0);
+        let noisy: Vec<f64> = (0..6).map(|i| f64::from(50000 + i) * step).collect();
+        assert_ne!(noisy[0], 1.0);
+        let plain = ["0", "0.00002", "0.00004", "0.00006", "0.00008", "0.0001"];
+        let (l, m) = axis_labels(&noisy, false, true);
+        assert_eq!(l, plain);
+        assert_eq!(m.as_deref(), Some("+ 1"));
+        let (l, m) = axis_labels(&linear_ticks(1.0, 1.0001, 5), false, true);
+        assert_eq!(l, plain);
+        assert_eq!(m.as_deref(), Some("+ 1"));
+        // ticks above the offset below 1e-4 take the multiplier, on either side of the offset
+        let noisy: Vec<f64> = (0..5).map(|i| f64::from(50000 + i) * step).collect();
+        let (l, m) = axis_labels(&noisy, false, true);
+        assert_eq!(l, ["0", "2", "4", "6", "8"]);
+        assert_eq!(m.as_deref(), Some("\u{d7}10^{\u{2212}5} + 1"));
+        let (l, m) = axis_labels(&linear_ticks(0.99996, 1.00004, 4), false, true);
+        assert_eq!(l, ["-4", "-2", "0", "2", "4"]);
+        assert_eq!(m.as_deref(), Some("\u{d7}10^{\u{2212}5} + 1"));
+        let (l, m) = axis_labels(&linear_ticks(-1.00008, -1.0, 4), false, true);
+        assert_eq!(l, ["-8", "-6", "-4", "-2", "0"]);
+        assert_eq!(m.as_deref(), Some("\u{d7}10^{\u{2212}5} \u{2212} 1"));
+        // given ticks finer than their step keep their digits
+        assert_eq!(tick_labels(&[1.5, 3.0, 4.5]), ["1.5", "3", "4.5"]);
+        assert_eq!(tick_labels(&[0.0, 2.5, 5.0, 7.5]), ["0", "2.5", "5", "7.5"]);
+        let (l, m) = axis_labels(&[1.0, 1.000015, 1.00003], false, true);
+        assert_eq!(l, ["0", "1.5", "3"]);
+        assert_eq!(m.as_deref(), Some("\u{d7}10^{\u{2212}5} + 1"));
+        // a span of the last digits of a double keeps the differences of its ticks
+        let (l, _) = axis_labels(&linear_ticks(1e16, 1e16 + 8.0, 4), false, true);
+        assert_eq!(l, ["0", "2", "4", "6", "8"]);
+    }
+
+    #[test]
     fn limits() {
         assert_eq!(linear_limits(&[]), (0.0, 1.0));
         assert_eq!(linear_limits(&[0.0, 0.0]), (-1.0, 1.0));
@@ -1251,10 +1339,7 @@ mod tests {
 
     #[test]
     fn ticks() {
-        assert_eq!(
-            linear_ticks(0.0, 1.0, 5),
-            [0.0, 0.2, 0.4, 0.6000000000000001, 0.8, 1.0]
-        );
+        assert_eq!(linear_ticks(0.0, 1.0, 5), [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]);
         // a step below the resolution of a double: the ticks round onto the same values, each
         // label is written once
         let t = linear_ticks(1e16, 1e16 + 8.0, 8);
