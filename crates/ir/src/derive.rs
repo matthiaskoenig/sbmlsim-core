@@ -13,7 +13,7 @@
 //! of an assignment rule which reads `y_j`, directly or through other rules (anywhere in the
 //! math, also in a condition of a `piecewise` or in the argument of `floor`, so the pattern holds
 //! every entry a difference quotient can see). The pattern is in CSC order, the rows of a
-//! column ascending, as KLU takes it; a matrix of `n` states with every entry has `n * n`
+//! column ascending, as the sparse solver takes it; a matrix of `n` states with every entry has `n * n`
 //! entries, a sparse model only its own.
 //!
 //! # The assignment rules

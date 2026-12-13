@@ -1,6 +1,6 @@
 // `large_synthetic_model_instantiates_in_node`: a generated SBML of 20,000 species in chains of
 // mass action reactions compiles (its functions split below the limits of V8), validates,
-// instantiates in Node and simulates 1 time unit with KLU (the linear solver `auto`), with the
+// instantiates in Node and simulates 1 time unit with the sparse solver (the linear solver `auto`), with the
 // bits of the wasmtime host.
 
 import assert from "node:assert/strict";

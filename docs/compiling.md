@@ -80,7 +80,7 @@ Models with algebraic rules use IDA (BDF, whatever the `stiff` setting). The com
 
 - SBML initial values of algebraic variables are guesses for the consistency solve; changes and `preinit` target the independent variables.
 - Constraints are solved before the initial output and event triggers, and after changes and event assignments. Purely algebraic models are supported.
-- Analytic and difference Jacobians and the dense and KLU solvers are available.
+- Analytic and difference Jacobians and the dense and sparse solvers are available.
 
 ## What the compiler reads
 

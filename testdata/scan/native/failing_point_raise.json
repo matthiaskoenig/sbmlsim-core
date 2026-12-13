@@ -1,10 +1,10 @@
 {
  "case": "failing_point_raise",
  "model": "scan_fold.xml",
- "core_version": "0.70.0",
+ "core_version": "0.86.0",
  "description": {
   "contract": "model/2",
-  "compiler": "sbmlsim-compiler 0.70.0",
+  "compiler": "sbmlsim-compiler 0.86.0",
   "id": "scan_fold",
   "states": [
    {
@@ -283,8 +283,7 @@
      "nonlinear_convergence_coefficient": 0.0,
      "stability_limit_detection": false,
      "suppress_algebraic": false
-    },
-    "seed": 1
+    }
    },
    {
     "contract": "simulation/1",
@@ -350,8 +349,7 @@
      "nonlinear_convergence_coefficient": 0.0,
      "stability_limit_detection": false,
      "suppress_algebraic": false
-    },
-    "seed": 1
+    }
    },
    {
     "contract": "simulation/1",
@@ -417,8 +415,7 @@
      "nonlinear_convergence_coefficient": 0.0,
      "stability_limit_detection": false,
      "suppress_algebraic": false
-    },
-    "seed": 1
+    }
    }
   ]
  ],

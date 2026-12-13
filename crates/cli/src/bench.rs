@@ -48,8 +48,8 @@ pub struct BenchArgs {
     /// The compilations and instantiations of a model.
     #[arg(long, default_value_t = 5)]
     pub compile_reps: usize,
-    /// The linear solvers (comma separated: dense, klu, gmres).
-    #[arg(long, default_value = "dense,klu")]
+    /// The linear solvers (comma separated: dense, sparse, gmres).
+    #[arg(long, default_value = "dense,sparse")]
     pub solvers: String,
     /// The Jacobians (comma separated: analytic, difference).
     #[arg(long, default_value = "analytic,difference")]
@@ -116,7 +116,7 @@ pub fn read_models(path: &Path) -> anyhow::Result<Vec<(String, BenchModel)>> {
         .collect()
 }
 
-const SOLVERS: [&str; 3] = ["dense", "klu", "gmres"];
+const SOLVERS: [&str; 3] = ["dense", "sparse", "gmres"];
 
 /// A configuration of a simulation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -325,7 +325,7 @@ fn request(
             maximum_num_steps: 20000,
             stiff: true,
             linear_solver: match config.solver {
-                "klu" => LinearSolver::Klu,
+                "sparse" => LinearSolver::Sparse,
                 "gmres" => LinearSolver::Gmres,
                 _ => LinearSolver::Dense,
             },
@@ -677,13 +677,16 @@ mod tests {
     #[test]
     fn unknown_values_of_a_list_are_refused() {
         assert_eq!(
-            checked_list("--solvers", "klu, dense, gmres", &SOLVERS).unwrap(),
-            ["klu", "dense", "gmres"]
+            checked_list("--solvers", "sparse, dense, gmres", &SOLVERS).unwrap(),
+            ["sparse", "dense", "gmres"]
         );
-        let error = checked_list("--solvers", "dense,KLU", &SOLVERS).unwrap_err();
-        assert!(error.to_string().contains("unknown value KLU"), "{error}");
-        let error = checked_list("--solvers", "dense,kluu", &SOLVERS).unwrap_err();
-        assert!(error.to_string().contains("unknown value kluu"), "{error}");
+        let error = checked_list("--solvers", "dense,SPARSE", &SOLVERS).unwrap_err();
+        assert!(
+            error.to_string().contains("unknown value SPARSE"),
+            "{error}"
+        );
+        let error = checked_list("--solvers", "dense,klu", &SOLVERS).unwrap_err();
+        assert!(error.to_string().contains("unknown value klu"), "{error}");
         assert!(checked_list("--solvers", " , ", &SOLVERS).is_err());
     }
 

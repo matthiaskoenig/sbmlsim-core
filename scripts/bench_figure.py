@@ -71,8 +71,10 @@ RELATIVE_LABEL: str = "time relative to sbmlsim-core native"
 #: The committed data of the page, the cells of the run it shows.
 DATA: Path = Path("bench/hosts.json")
 
-#: The solvers of a model, in the order they are drawn and tabulated.
-SOLVERS: tuple[str, ...] = ("dense", "klu")
+#: The solvers of a model, in the order they are drawn and tabulated: `sparse` is the sparse
+#: direct solver of the engine (`crates/sparse-lu`), `klu` the one of the measurements made
+#: before it replaced KLU of SuiteSparse (the committed `bench/hosts.json`).
+SOLVERS: tuple[str, ...] = ("dense", "sparse", "klu")
 
 #: The colours of the engines, light and dark. They mirror `ENGINE_COLORS` of the palette of
 #: sbmlsim-compare (`docs/dashboard/data.js` and `sbmlsim_compare.palette` of
@@ -103,7 +105,7 @@ COLORS: dict[str, dict[str, str]] = {
     for mode in ("light", "dark")
 }
 
-MARKERS: dict[str, str] = {"dense": "o", "klu": "D"}
+MARKERS: dict[str, str] = {"dense": "o", "sparse": "D", "klu": "D"}
 
 INK: dict[str, dict[str, str]] = {
     "light": {

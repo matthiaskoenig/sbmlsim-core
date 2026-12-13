@@ -2,10 +2,15 @@
 //! fixtures: the whole residual vector of the problem (the scale rows of a likelihood and the rows
 //! of the priors in their places) and its cost at both recorded points of every case the planner
 //! builds, within the rule of the residuals (4 units in the last place where the C library is
-//! glibc, the relative `1e-7` with another one), and the complete evaluation of every mapping at
-//! the first point (its predictions, its weighted residuals and its cost); the jacobian of the
-//! data of the cases python recorded as central differences is the one of the central
-//! differences of the engine at the recorded step, within `1e-6` of its field.
+//! glibc and the models take the dense solver, the relative `1e-7` with another C library, ten
+//! times the relative tolerance of the integration of the larger residual or of the largest of
+//! the point where a model takes the sparse solver, whose record was computed with KLU,
+//! `Case::rule`),
+//! and the complete evaluation of every mapping at the first point (its predictions, its
+//! weighted residuals and its cost); the jacobian of the data of the cases python recorded as
+//! central differences is the one of the central differences of the engine at the recorded
+//! step, within `1e-6` of its field, and where the record does not hold to its bits also within
+//! the rule of the residuals at both ends of the step over the step.
 //!
 //! The derived values of the host (`gap_derived`, `k = theta ** 2 * k` of the toy model, a
 //! function of the host of an external parameter): the residuals and the jacobian of the
@@ -26,7 +31,7 @@ use sbmlsim_abi::{HostDeriveError, HostDerived};
 use sbmlsim_fitproblem::analyses::JacobianOf;
 use sbmlsim_fitproblem::derive::DeriveQuestion;
 use sbmlsim_fitproblem::{DocumentProblem, build};
-use support::engine::{TOY_RATE, close, loaded, observe};
+use support::engine::{Rule, TOY_RATE, close, loaded, observe};
 use support::{Case, Fate, cases, fate};
 
 /// The derived values of `gap_derived` in the words of the document: `theta ** 2 * k`.
@@ -91,6 +96,7 @@ fn check(name: &str) -> Vec<String> {
         Ok(problem) => problem,
         Err(error) => return vec![format!("{name}: {error}")],
     };
+    let rule = case.rule();
     let mut found = Vec::new();
     let points = case.problem()["points"].as_array().unwrap();
     for (p, point) in points.iter().enumerate() {
@@ -116,6 +122,7 @@ fn check(name: &str) -> Vec<String> {
             continue;
         }
         let want = numbers(&point["residuals"]);
+        let rule = rule.of_point(&want);
         if rows.values.len() != want.len() {
             found.push(format!(
                 "{name} point {p}: {} residuals of {}",
@@ -129,13 +136,13 @@ fn check(name: &str) -> Vec<String> {
             if name == "gap_objective_prior_unit" && r == rows.values.len() - 1 {
                 continue;
             }
-            if !close(*got, *want) {
+            if !close(*got, *want, rule) {
                 found.push(format!("{name} point {p} row {r}: {got} != {want}"));
             }
         }
         let cost = problem.cost(std::slice::from_ref(&x)).unwrap()[0];
         let want_cost = numbers(&serde_json::json!([point["cost"]]))[0];
-        if name != "gap_objective_prior_unit" && !close(cost, want_cost) {
+        if name != "gap_objective_prior_unit" && !close(cost, want_cost, rule) {
             found.push(format!("{name} point {p}: the cost {cost} != {want_cost}"));
         }
     }
@@ -162,8 +169,9 @@ fn check(name: &str) -> Vec<String> {
                             numbers(&want["residuals_weighted"]),
                         ),
                     ] {
+                        let rule = rule.of_point(&want);
                         for (i, (a, b)) in got.iter().zip(&want).enumerate() {
-                            if !close(*a, *b) {
+                            if !close(*a, *b, rule) {
                                 found.push(format!("{name} mapping {m} {what}[{i}]: {a} != {b}"));
                             }
                         }
@@ -173,7 +181,11 @@ fn check(name: &str) -> Vec<String> {
                         * (squares(&got.weighted) + got.scale.as_deref().map_or(0.0, squares))
                         - got.offset;
                     let want_cost = want["cost"].as_f64().unwrap();
-                    if (cost - want_cost).abs() > 1e-12 * want_cost.abs().max(1.0) {
+                    let share = match rule {
+                        Rule::Bits => 1e-12,
+                        other => other.share(),
+                    };
+                    if (cost - want_cost).abs() > share * want_cost.abs().max(1.0) {
                         found.push(format!(
                             "{name} mapping {m}: the cost {cost} != {want_cost}"
                         ));
@@ -199,14 +211,15 @@ fn the_residual_vector_and_the_evaluation_are_the_ones_of_sbmlsim() {
 }
 
 /// Whether two jacobians agree within `1e-6` of the largest magnitude of the recorded one, the
-/// rule of the central differences of the record.
-fn within_differences(got: &[f64], want: &[f64]) -> bool {
+/// rule of the central differences of the record, and `rounding` more, the rule of the
+/// residuals at both ends of the step over the step where the record does not hold to its bits.
+fn within_differences(got: &[f64], want: &[f64], rounding: f64) -> bool {
     let scale = want.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
     got.len() == want.len()
         && got
             .iter()
             .zip(want)
-            .all(|(a, b)| (a - b).abs() <= 1e-6 * scale)
+            .all(|(a, b)| (a - b).abs() <= 1e-6 * scale + rounding)
 }
 
 #[test]
@@ -244,8 +257,30 @@ fn the_central_differences_at_the_recorded_step_are_the_ones_of_sbmlsim() {
                     jacobian.jacobian_of, jacobian.step
                 ));
             }
-            if !within_differences(&jacobian.values, &want) {
-                found.push(format!("{name} point {p}: the jacobian differs"));
+            // the rule of the residuals (`Case::rule`) of the largest residual at both ends of a
+            // step of at least `step` (`step * max(|x|, 1)`), over twice the step, for the
+            // residuals of the engine and of the record, which were integrated with another
+            // linear solver each
+            let rounding = match case.rule() {
+                Rule::Bits => 0.0,
+                other => {
+                    let largest = numbers(&point["residuals"]).iter().fold(0.0_f64, |m, v| {
+                        if v.is_finite() { m.max(v.abs()) } else { m }
+                    });
+                    2.0 * other.share() * largest / step
+                }
+            };
+            if !within_differences(&jacobian.values, &want, rounding) {
+                let scale = want.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+                let largest = jacobian
+                    .values
+                    .iter()
+                    .zip(&want)
+                    .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+                found.push(format!(
+                    "{name} point {p}: the jacobian differs by {largest:e}, allowed {:e}",
+                    1e-6 * scale + rounding
+                ));
             }
         }
     }
@@ -274,7 +309,7 @@ fn a_derived_value_of_the_host_is_the_one_of_sbmlsim() {
             .flat_map(numbers)
             .collect();
         assert!(
-            within_differences(&jacobian.values, &want),
+            within_differences(&jacobian.values, &want, 0.0),
             "{:?}",
             jacobian.values
         );
@@ -1308,6 +1343,11 @@ fn mappings_of_one_key_in_two_experiments_have_noise_columns_of_their_own() {
     // the twin has twice the `sd`, so other residuals than the experiment
     assert_ne!(own[0], own[1]);
     for (a, b) in own.iter().flatten().zip(shared.iter().flatten()) {
-        assert!(close(*a, *b), "{own:?} != {shared:?}");
+        let rule = if cfg!(all(target_os = "linux", target_env = "gnu")) {
+            Rule::Bits
+        } else {
+            Rule::Relative(1e-7)
+        };
+        assert!(close(*a, *b, rule), "{own:?} != {shared:?}");
     }
 }

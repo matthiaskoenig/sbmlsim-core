@@ -155,42 +155,53 @@ fn robertson(solver: LinearSolver, end: f64, times: Vec<f64>) -> SimulationResul
 }
 
 #[test]
-fn dense_and_klu_same_result() {
+fn dense_and_sparse_same_result() {
     // Up to t = 4 CVODE takes the same steps with both linear solvers (measured in
     // sbmlsim-csolvers), the solutions differ only by the rounding of the factorizations.
     let times = vec![0.0, 0.04, 0.4, 1.0, 4.0];
     let dense = robertson(LinearSolver::Dense, 4.0, times.clone());
-    let klu = robertson(LinearSolver::Klu, 4.0, times);
+    let sparse = robertson(LinearSolver::Sparse, 4.0, times);
     assert_eq!(dense.columns, ["time", "y1", "y2", "y3"]);
-    assert_eq!(dense.columns, klu.columns);
-    assert_eq!(dense.n_rows, klu.n_rows);
-    for (d, k) in dense.values.iter().zip(&klu.values) {
+    assert_eq!(dense.columns, sparse.columns);
+    assert_eq!(dense.n_rows, sparse.n_rows);
+    for (d, k) in dense.values.iter().zip(&sparse.values) {
         assert!(
             *d == *k || relative(*k, *d) < 1e-10,
-            "dense {d:e} and KLU {k:e} differ"
+            "dense {d:e} and sparse {k:e} differ"
         );
     }
     // Later the step sequences part; at 4e10 both are within the tolerances of the integration
-    // of each other (the weighted RMS norm of the difference with the weights `rtol |y| +
-    // 10 atol` is below 1) and of the reference `y1(4e10) = 5.2083e-08` of `cvRoberts_dns`.
+    // of each other and of the reference of `check_ans` of `cvRoberts_dns`, by its criterion:
+    // the weighted RMS norm of the difference with the weights `rtol |y| + 10 atol` is below 1.
     let times: Vec<f64> = (0..12).map(|i| 0.4 * 10f64.powi(i)).collect();
     let dense = robertson(LinearSolver::Dense, 4e10, times.clone());
-    let klu = robertson(LinearSolver::Klu, 4e10, times);
+    let sparse = robertson(LinearSolver::Sparse, 4e10, times);
     assert_eq!(*column(&dense, "time").last().unwrap(), 4e10);
     let atol = [1e-12, 1e-14, 1e-10];
     let last = |r: &SimulationResult| r.values[(r.n_rows - 1) * 4 + 1..].to_vec();
-    let (yd, yk) = (last(&dense), last(&klu));
-    let norm = (yd
-        .iter()
-        .zip(&yk)
-        .zip(atol)
-        .map(|((d, k), a)| ((d - k) / (1e-8 * d.abs() + 10.0 * a)).powi(2))
-        .sum::<f64>()
-        / 3.0)
-        .sqrt();
-    assert!(norm < 1.0, "dense {yd:?} and KLU {yk:?} differ ({norm:e})");
+    let (yd, yk) = (last(&dense), last(&sparse));
+    let norm = |y: &[f64], reference: &[f64]| {
+        (y.iter()
+            .zip(reference)
+            .zip(atol)
+            .map(|((y, r), a)| ((y - r) / (1e-8 * r.abs() + 10.0 * a)).powi(2))
+            .sum::<f64>()
+            / 3.0)
+            .sqrt()
+    };
+    let difference = norm(&yk, &yd);
+    assert!(
+        difference < 1.0,
+        "dense {yd:?} and sparse {yk:?} differ ({difference:e})"
+    );
+    let reference = [
+        5.208_349_589_433_733e-8,
+        2.083_339_942_979_567e-13,
+        9.999_999_479_162_978e-1,
+    ];
     for y in [&yd, &yk] {
-        assert!(relative(y[0], 5.2083e-08) < 1e-4, "y1(4e10) = {:e}", y[0]);
+        let error = norm(y, &reference);
+        assert!(error < 1.0, "y(4e10) = {y:?}, check_ans error {error}");
     }
 }
 
@@ -294,7 +305,11 @@ fn engine_reuse_is_bitwise_identical() {
     req.settings.relative_tolerance = 1e-8;
     req.settings.stiff = true;
     let free = simulate(&model, &desc, &req).unwrap();
-    for solver in [LinearSolver::Dense, LinearSolver::Klu, LinearSolver::Dense] {
+    for solver in [
+        LinearSolver::Dense,
+        LinearSolver::Sparse,
+        LinearSolver::Dense,
+    ] {
         let mut r = req.clone();
         r.settings.linear_solver = solver;
         let first = engine.simulate(&r).unwrap();
@@ -333,7 +348,11 @@ fn difference_quotient_without_analytic_jacobian() {
         colors: vec![0],
         reason: "a test".to_string(),
     };
-    for solver in [LinearSolver::Auto, LinearSolver::Dense, LinearSolver::Klu] {
+    for solver in [
+        LinearSolver::Auto,
+        LinearSolver::Dense,
+        LinearSolver::Sparse,
+    ] {
         let mut req = request(0.0, 10.0, Output::Uniform { steps: 10 }, &["time", "y"]);
         req.settings.linear_solver = solver;
         req.settings.stiff = true;

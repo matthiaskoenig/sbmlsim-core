@@ -254,13 +254,13 @@ fn settings_of(
 
 /// The bytes a stepper of a model needs, with room to spare: its vectors and the objects of
 /// SUNDIALS (about 20 vectors of the states, each with a table of operations of 640 bytes), its
-/// Jacobian twice (dense up to [`crate::KLU_THRESHOLD`] states, KLU above with its factors) and
+/// Jacobian twice (dense up to [`crate::SPARSE_THRESHOLD`] states, sparse above with its factors) and
 /// the stepper itself, and half of that again. For the cell model of the tests (7 states) it is
 /// 35 kB, against the 19 kB of an advanced stepper.
 fn headroom(description: &ModelDescription) -> usize {
     let n = description.states.len() + 1;
     let entries = description.jacobian.pattern().row_idx.len() + n;
-    let matrix = if n <= crate::KLU_THRESHOLD {
+    let matrix = if n <= crate::SPARSE_THRESHOLD {
         n * n
     } else {
         8 * entries

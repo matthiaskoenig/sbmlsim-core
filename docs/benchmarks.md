@@ -15,7 +15,7 @@ The models of `bench/sbmlsim.toml`: four ship with sbmlsim; the fifth, a liver u
 ![One simulation of each model on each host](images/benchmark-hosts-light.png#only-light)
 ![One simulation of each model on each host](images/benchmark-hosts-dark.png#only-dark)
 
-Each row of panels is one model, each row inside a panel one engine, on a logarithmic axis. Left: the time of one simulation. Right: that time relative to sbmlsim-core native with the same solver. A disc is the dense solver, a diamond KLU. The cells are the medians in `bench/hosts.json`.
+Each row of panels is one model, each row inside a panel one engine, on a logarithmic axis. Left: the time of one simulation. Right: that time relative to sbmlsim-core native with the same solver. A disc is the dense solver, a diamond the sparse direct solver, which was KLU of SuiteSparse when these cells were measured (the engine's own solver of `crates/sparse-lu` replaced it, measured at the speed of KLU; `bench/hosts.json` keeps the label `klu` of the measurement). The cells are the medians in `bench/hosts.json`.
 
 - **roadrunner** takes 1.36 to 11.8 times native (geometric mean 2.87 dense, 2.54 with KLU).
 - **V8** (Node and Chrome) takes 1.13 to 2.57 times native, faster than roadrunner on every model.
@@ -23,7 +23,7 @@ Each row of panels is one model, each row inside a panel one engine, on a logari
 - **`demo`** (six states, five steps) is dominated by roadrunner's fixed cost per call: 10.7 to 11.8 times native.
 - **Noise.** Below 0.25 ms per simulation the rounds of Node spread by 4 to 20 % and those of Chrome by up to 30 % (native and wasmtime: 0.3 to 2 %), so a difference between Node and Chrome there is noise. Chrome's clock quantizes small values (0.025 ms, 0.4 ms).
 - **Same work.** The integrator counters are identical in native, wasmtime and Node for all eighteen configurations, so a row compares speed alone.
-- **The large model is measured with KLU alone.** A dense factorization takes 5.9 s per simulation in wasmtime against 0.069 s with KLU.
+- **The large model is measured with the sparse solver alone.** A dense factorization takes 5.9 s per simulation in wasmtime against 0.069 s with the sparse solver (KLU at the time).
 
 <div class="benchmark-tables" markdown>
 
@@ -59,7 +59,7 @@ Each row of panels is one model, each row inside a panel one engine, on a logari
 
 </div>
 
-Geometric means are over the models with that solver (four dense, five KLU).
+Geometric means are over the models with that solver (four dense, five sparse).
 
 ## Through python
 
@@ -68,7 +68,7 @@ The engine takes 0.0095 to 0.45 ms for the four small simulations, so a library 
 ## Further measurements
 
 - [Cost of a fit](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/OPTIMIZATION.md): one batch of plans over the pool is 1.9 to 5.4 times faster than a process pool of the same width and 4.6 to 10.6 times faster than a serial loop. The Jacobian inside the engine ([Fitting](fitting.md)) takes 1.07 times the batch of plans.
-- [GMRES on the machine perfusion model](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/GMRES.md): matrix-free GMRES with ILU(0) takes 1.29 to 1.43 times KLU, so automatic solver selection keeps KLU.
+- [GMRES on the machine perfusion model](https://github.com/matthiaskoenig/sbmlsim-core/blob/develop/bench/GMRES.md): matrix-free GMRES with ILU(0) takes 1.29 to 1.43 times the sparse direct solver (KLU at the time), so automatic solver selection keeps the sparse direct solver.
 
 ## The method
 
@@ -89,14 +89,14 @@ cargo build --release --features native
 SMALL=repressilator,demo,midazolam,hctz
 EXPORT=target/bench/sb-export
 
-# the engine, every host; the large model with KLU alone, into the same export
+# the engine, every host; the large model with the sparse solver alone, into the same export
 taskset -c 2 target/release/sbmlsim-core bench bench/sbmlsim.toml --only $SMALL \
     --json target/bench/sb-wasmtime-a.json --export $EXPORT
-taskset -c 2 target/release/sbmlsim-core bench bench/sbmlsim.toml --only perfusion --solvers klu \
+taskset -c 2 target/release/sbmlsim-core bench bench/sbmlsim.toml --only perfusion --solvers sparse \
     --json target/bench/sb-wasmtime-b.json --export $EXPORT
 taskset -c 2 target/release/sbmlsim-core bench bench/sbmlsim.toml --only $SMALL \
     --json target/bench/sb-native-a.json --host native
-taskset -c 2 target/release/sbmlsim-core bench bench/sbmlsim.toml --only perfusion --solvers klu \
+taskset -c 2 target/release/sbmlsim-core bench bench/sbmlsim.toml --only perfusion --solvers sparse \
     --json target/bench/sb-native-b.json --host native
 target/release/sbmlsim-core runtime -o js/runtime
 taskset -c 2 node js/bench.mjs $EXPORT --json target/bench/sb-node.json
@@ -114,7 +114,7 @@ uv run scripts/bench_figure.py target/bench/sb --out docs/images --measured "<da
 uv run scripts/bench_figure.py bench/hosts.json --out docs/images
 ```
 
-Each host gets two runs, merged into `sb-<host>.json`. `scripts/roadrunner_reference.py` also measures the large model dense (34 minutes); only its KLU time is a table cell.
+Each host gets two runs, merged into `sb-<host>.json`. `scripts/roadrunner_reference.py` also measures the large model dense (34 minutes); only its sparse time is a table cell.
 
 ## Running the benchmark against roadrunner
 
@@ -127,14 +127,14 @@ taskset -c 2 sbmlsim-core bench bench/models.toml --host native --json target/be
 taskset -c 2 node js/bench.mjs target/bench/export --json target/bench/node.json
 node bench/web/serve.mjs target/bench/chrome.json &                # then open http://127.0.0.1:8765/bench/web/index.html
 uv run scripts/roadrunner_reference.py bench/models.toml --json target/bench/roadrunner.json
-uv run scripts/agreement.py                                        # the engine at rtol 1e-10 against roadrunner at 1e-12 (dense, KLU)
+uv run scripts/agreement.py                                        # the engine at rtol 1e-10 against roadrunner at 1e-12 (dense, sparse)
 ```
 
 The models: hctz (28 states), midazolam (38), repeated_dose (an oral dose every 8 h), mp_core (43), mp_flat (919) and Chen 2009 from the PEtab benchmark collection (500).
 
-- **Threshold:** the engine may take at most 2x the time of roadrunner native (LLJIT `O2`), dense and with KLU. Relative to the engine (= 1), roadrunner takes at least 0.72 on every model (the event model, dense, wasmtime); 1.2 to 1.75 on the PBPK models in wasmtime, Node and Chrome; on Chen and mp_flat 1.03 to 6.3 with KLU and 0.76 to 0.91 dense.
+- **Threshold:** the engine may take at most 2x the time of roadrunner native (LLJIT `O2`), dense and sparse (roadrunner with KLU). Relative to the engine (= 1), roadrunner takes at least 0.72 on every model (the event model, dense, wasmtime); 1.2 to 1.75 on the PBPK models in wasmtime, Node and Chrome; on Chen and mp_flat 1.03 to 6.3 with KLU and 0.76 to 0.91 dense (measured when the engine's sparse solver was KLU).
 - **Native engine** (`--host native`): Node and Chrome take 1.0 to 1.3 of its time, wasmtime 1.2 to 1.5.
-- **`KLU_THRESHOLD` is 12:** KLU matches the dense solver at 11 to 12 states and is faster above.
-- **Agreement:** the engine at rtol 1e-10 against roadrunner at rtol 1e-12, within `1e-12 + 1e-7 |c|`, or with its largest excess at most 1 % above that of roadrunner at rtol 1e-10 with the same linear solver. Every model passes, dense and with KLU.
+- **`SPARSE_THRESHOLD` is 6:** the sparse solver matches the dense solver at 5 to 6 states and is faster above (natively and in Node; with KLU, the sparse solver before, the crossover was at 11 to 12 states and the threshold 12).
+- **Agreement:** the engine at rtol 1e-10 against roadrunner at rtol 1e-12, within `1e-12 + 1e-7 |c|`, or with its largest excess at most 1 % above that of roadrunner at rtol 1e-10 with the same linear solver. Every model passes, dense and sparse.
 
 `js/bench.mjs` reads `engine.wasm` from `SBMLSIM_CORE_RUNTIME`, else `js/runtime`. roadrunner's KLU baseline is a `roadrunner-sparsedq` build when `SBMLSIM_CORE_SPARSEDQ_BUILD` names its `site-packages` directory (or `--sparse-build` is given), else the KLU of the libroadrunner 2.12 in the environment.

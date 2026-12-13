@@ -364,8 +364,9 @@ pub enum LinearSolver {
     Auto,
     /// Dense.
     Dense,
-    /// Sparse (KLU).
-    Klu,
+    /// Sparse direct: the LU factorization of the sparse matrix of the pattern of the
+    /// Jacobian, its symbolic analysis kept over the whole simulation.
+    Sparse,
     /// Matrix-free, preconditioned GMRES for ODE models.
     Gmres,
 }

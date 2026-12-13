@@ -2,8 +2,9 @@
 //! recorded parameter set of every case which has them (`analyses` of a record: `hctz_pk`,
 //! `toy_decay`, `posterior_correlated`): the Fisher information, the Laplace posterior and the
 //! tables of the metrics within `1e-9` of their field, and the profile of one parameter within
-//! `1e-3` of its field, the rule of the record where the C library is glibc, and `1e-5` of the
-//! analyses with another one.
+//! `1e-3` of its field, the rule of the record where the C library is glibc and the models take
+//! the dense solver, and `1e-5` of the analyses with another C library or where a model takes
+//! the sparse solver, whose record was computed with KLU (`Case::bitwise`).
 //!
 //! The Fisher information and the posterior out of the forward sensitivities are held to
 //! `1e-3` of their field instead: the record integrated the sensitivities in the steps of the
@@ -61,13 +62,11 @@ const CASES: [&str; 4] = [
     "hctz_pk",
 ];
 
-/// The rule of the analyses: within `1e-9` of the field with glibc, `1e-5` otherwise.
-fn analyses_tolerance() -> f64 {
-    if cfg!(all(target_os = "linux", target_env = "gnu")) {
-        1e-9
-    } else {
-        1e-5
-    }
+/// The rule of the analyses: within `1e-9` of the field where the record holds to its bits
+/// (`bitwise`, `Case::bitwise`: glibc and models of the dense solver), `1e-5` otherwise (another
+/// C library, or a model of the sparse solver, whose record was computed with KLU).
+fn analyses_tolerance(bitwise: bool) -> f64 {
+    if bitwise { 1e-9 } else { 1e-5 }
 }
 
 /// The rule of the analyses out of the forward sensitivities of the record, the Fisher
@@ -237,7 +236,7 @@ fn the_metrics_are_the_ones_of_sbmlsim() {
             "metrics",
             &got,
             &s.record["metrics"],
-            analyses_tolerance(),
+            analyses_tolerance(Case::read(name).bitwise()),
         ));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
@@ -398,7 +397,7 @@ fn the_predictive_checks_are_the_ones_of_sbmlsim() {
         )
         .unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let got = serde_json::to_value(&result).unwrap();
-        failed.extend(check_fields(name, &got, &check.result));
+        failed.extend(check_fields(name, &got, &check.result, case.bitwise()));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
@@ -420,8 +419,14 @@ struct CheckRecord {
     result: Value,
 }
 
-fn check_fields(name: &str, got: &Value, want: &Value) -> Vec<String> {
-    check(name, "predictive_check", got, want, analyses_tolerance())
+fn check_fields(name: &str, got: &Value, want: &Value, bitwise: bool) -> Vec<String> {
+    check(
+        name,
+        "predictive_check",
+        got,
+        want,
+        analyses_tolerance(bitwise),
+    )
 }
 
 /// Every analysis of a request at the recorded parameter set of a case, with `threads`.
@@ -854,7 +859,7 @@ fn the_analyses_of_the_cases_without_a_record_of_them_are_the_ones_of_sbmlsim() 
             |what: &str, got: Result<Value, String>, want: &Value| match (got, want.get("error")) {
                 (Ok(got), None) => {
                     let tolerance = if what == "metrics" {
-                        analyses_tolerance()
+                        analyses_tolerance(case.bitwise())
                     } else {
                         sensitivity_tolerance()
                     };

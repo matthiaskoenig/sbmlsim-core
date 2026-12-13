@@ -1,4 +1,5 @@
-//! Compiles SUNDIALS CVODE/IDA and SuiteSparse KLU from the submodules in `third_party` with `cc`.
+//! Compiles SUNDIALS CVODES/IDA (the submodule `third_party/sundials`) and AMD of SuiteSparse (the
+//! copy of its files in `third_party/amd`) with `cc`.
 //!
 //! For a native target the C compiler is the one `cc` finds (`CC`, else `cc`), for a target of
 //! MSVC without `CC` the `clang` of LLVM on the path, since `cl` reads neither the GNU attributes
@@ -7,9 +8,10 @@
 //! is `-O3 -DNDEBUG -ffp-contract=off -fno-fast-math`, so neither the optimization level of the
 //! cargo profile, nor SIMD, nor the contraction into fused multiply-adds changes a result.
 //! `sundials_config.h` is generated per target into `OUT_DIR`, the configuration CMake writes
-//! with `SUNDIALS_INDEX_SIZE=32` and KLU enabled.
+//! with `SUNDIALS_INDEX_SIZE=32` and no third-party library enabled: the sparse direct linear
+//! solver is the one of this crate (`csrc/sunlinsol_sparse.c` over `sbmlsim-sparse-lu`).
 //!
-//! Every source is the one of the submodules but `cvodes.c` and `ida.c` of SUNDIALS, which are
+//! Every source is the one of `third_party` but `cvodes.c` and `ida.c` of SUNDIALS, which are
 //! compiled from a copy in `OUT_DIR` with the secant of their root finding patched
 //! ([`ROOTFIND_PATCH`]), and `cvodes.c` with the weights of the forward sensitivities patched as
 //! well ([`SENSITIVITY_WEIGHTS_PATCH`]).
@@ -89,15 +91,14 @@ const SUNDIALS_SOURCES: &[&str] = &[
     "sunmatrix/dense/sunmatrix_dense.c",
     "sunmatrix/sparse/sunmatrix_sparse.c",
     "sunlinsol/dense/sunlinsol_dense.c",
-    "sunlinsol/klu/sunlinsol_klu.c",
     "sunlinsol/spgmr/sunlinsol_spgmr.c",
     "sunnonlinsol/newton/sunnonlinsol_newton.c",
     "sunnonlinsol/fixedpoint/sunnonlinsol_fixedpoint.c",
 ];
 
-/// The sources of SuiteSparse, relative to `third_party/SuiteSparse`: the real `int32_t`
-/// variants (without `_l`) of KLU, AMD, COLAMD and BTF, which `SUNLinSol_KLU` calls with
-/// `SUNDIALS_INT32_T`, their version functions and SuiteSparse_config.
+/// The sources of SuiteSparse, relative to `third_party/amd`: the `int32_t` variant (without
+/// `_l`) of AMD, the fill-reducing ordering of the diagonal blocks of the sparse solver
+/// (`amd_order`), its version function and SuiteSparse_config, its memory manager.
 const SUITESPARSE_SOURCES: &[&str] = &[
     "SuiteSparse_config/SuiteSparse_config.c",
     "AMD/Source/amd_1.c",
@@ -113,38 +114,14 @@ const SUITESPARSE_SOURCES: &[&str] = &[
     "AMD/Source/amd_preprocess.c",
     "AMD/Source/amd_valid.c",
     "AMD/Source/amd_version.c",
-    "COLAMD/Source/colamd.c",
-    "COLAMD/Source/colamd_version.c",
-    "BTF/Source/btf_maxtrans.c",
-    "BTF/Source/btf_order.c",
-    "BTF/Source/btf_strongcomp.c",
-    "BTF/Source/btf_version.c",
-    "KLU/Source/klu.c",
-    "KLU/Source/klu_analyze.c",
-    "KLU/Source/klu_analyze_given.c",
-    "KLU/Source/klu_defaults.c",
-    "KLU/Source/klu_diagnostics.c",
-    "KLU/Source/klu_dump.c",
-    "KLU/Source/klu_extract.c",
-    "KLU/Source/klu_factor.c",
-    "KLU/Source/klu_free_numeric.c",
-    "KLU/Source/klu_free_symbolic.c",
-    "KLU/Source/klu_kernel.c",
-    "KLU/Source/klu_memory.c",
-    "KLU/Source/klu_refactor.c",
-    "KLU/Source/klu_scale.c",
-    "KLU/Source/klu_solve.c",
-    "KLU/Source/klu_sort.c",
-    "KLU/Source/klu_tsolve.c",
-    "KLU/Source/klu_version.c",
 ];
 
-/// The C sources of this crate, relative to its directory: the KLU linear solver which keeps its
-/// symbolic analysis across CVODE restarts, the fixed-pattern sparse matrix adapter, the
-/// small serial-vector kernels, and the sizes of the objects of SUNDIALS.
+/// The C sources of this crate, relative to its directory: the sparse direct linear solver
+/// (the object of SUNDIALS, whose factorization `src/sparse.rs` drives), the fixed-pattern sparse
+/// matrix adapter, the small serial-vector kernels, and the sizes of the objects of SUNDIALS.
 const CRATE_SOURCES: &[&str] = &[
     "csrc/nvector_serial_fixed.c",
-    "csrc/sunlinsol_klu_kept.c",
+    "csrc/sunlinsol_sparse.c",
     "csrc/sunmatrix_sparse_fixed.c",
     "csrc/sizes.c",
 ];
@@ -324,20 +301,14 @@ static int cvSensEwtSetEE(CVodeMem cv_mem, N_Vector* yScur, N_Vector* weightS)
 ",
 );
 
-/// The include directories of SuiteSparse, relative to `third_party/SuiteSparse`.
-const SUITESPARSE_INCLUDES: &[&str] = &[
-    "SuiteSparse_config",
-    "AMD/Include",
-    "COLAMD/Include",
-    "BTF/Include",
-    "KLU/Include",
-];
+/// The include directories of SuiteSparse, relative to `third_party/amd`.
+const SUITESPARSE_INCLUDES: &[&str] = &["SuiteSparse_config", "AMD/Include"];
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let third_party = manifest.join("../../third_party");
     let sundials = third_party.join("sundials");
-    let suitesparse = third_party.join("SuiteSparse");
+    let suitesparse = third_party.join("amd");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let target = env::var("TARGET").unwrap();
     let wasm = target == "wasm32-wasip1";
@@ -403,8 +374,7 @@ fn main() {
         .flag("-std=gnu11")
         // SUNDIALS as a static library
         .define("SUNDIALS_STATIC_DEFINE", None)
-        // KLU without CHOLMOD, SuiteSparse without BLAS (as the CMake build configures it)
-        .define("NCHOLMOD", None)
+        // SuiteSparse without BLAS (as its CMake build configures it)
         .define("BLAS_Generic", None)
         // `-w`: the warnings of the C of SUNDIALS and SuiteSparse are not ours; what the compiler
         // still writes, the errors, reaches the output of cargo
@@ -460,18 +430,11 @@ fn main() {
         sundials.join("src/sunmatrix/dense"),
         sundials.join("src/sunmatrix/sparse"),
         sundials.join("src/sunlinsol/dense"),
-        sundials.join("src/sunlinsol/klu"),
         sundials.join("src/sunnonlinsol/newton"),
         sundials.join("src/sunnonlinsol/fixedpoint"),
         suitesparse.join("SuiteSparse_config"),
         suitesparse.join("AMD/Source"),
         suitesparse.join("AMD/Include"),
-        suitesparse.join("COLAMD/Source"),
-        suitesparse.join("COLAMD/Include"),
-        suitesparse.join("BTF/Source"),
-        suitesparse.join("BTF/Include"),
-        suitesparse.join("KLU/Source"),
-        suitesparse.join("KLU/Include"),
     ] {
         println!("cargo:rerun-if-changed={}", dir.display());
     }
@@ -556,15 +519,15 @@ fn compiler_given() -> bool {
 /// Writes `sundials/sundials_config.h` and `sundials/sundials_export.h` into `include`.
 ///
 /// The configuration is the one CMake writes for this build: double precision, `int32_t`
-/// indices, `long int` counters, KLU, no MPI, the logging level 0 (no logging: the logger of a
+/// indices, `long int` counters, no third-party library, no MPI, the logging level 0 (no logging: the logger of a
 /// context reads no environment variable and writes nothing, the engine records the errors with
 /// an error handler of its own), the POSIX timers of the profiler where the target has them
 /// (`posix_timers`, every target but windows), and the modules of [`SUNDIALS_SOURCES`].
 ///
 /// The indices are 32 bits, also natively, so every target computes with the same code: half
-/// the memory of the index arrays of KLU and of the sparse matrix, and no conversion of a 64 bit
-/// index into a 32 bit address in wasm32, which makes the KLU runs 3 to 6% faster in wasm (the
-/// results are bitwise those of 64 bit indices). The engine refuses a model whose matrix would
+/// the memory of the index arrays of the sparse matrix and of the factors of the sparse solver,
+/// whose indices are 32 bits as well, and no conversion of a 64 bit index into a 32 bit address
+/// in wasm32 (with KLU, the sparse solver before, this made the runs 3 to 6% faster in wasm). The engine refuses a model whose matrix would
 /// not fit (`sbmlsim-engine`, `solver::check_index_range`).
 fn write_config(include: &Path, compiler: &str, flags: &str, posix_timers: bool) {
     let dir = include.join("sundials");
@@ -629,11 +592,9 @@ fn write_config(include: &Path, compiler: &str, flags: &str, posix_timers: bool)
         ("SUN_BUILD_TYPE", "\"Release\""),
         ("SUN_JOB_ID", "\"sbmlsim-csolvers\""),
         ("SUN_JOB_START_TIME", "\"\""),
-        ("SUN_TPL_LIST", "\"KLU\""),
+        ("SUN_TPL_LIST", "\"\""),
         ("SUN_TPL_LIST_SIZE", "\"\""),
         ("SUNDIALS_SPACK_VERSION", "\"\""),
-        ("SUNDIALS_KLU_ENABLED", ""),
-        ("SUN_KLU_VERSION", "\"\""),
         ("SUNDIALS_MPI_ENABLED", "0"),
         ("SUNDIALS_CVODE", "1"),
         ("SUNDIALS_IDA", "1"),
@@ -642,7 +603,6 @@ fn write_config(include: &Path, compiler: &str, flags: &str, posix_timers: bool)
         ("SUNDIALS_SUNMATRIX_DENSE", "1"),
         ("SUNDIALS_SUNMATRIX_SPARSE", "1"),
         ("SUNDIALS_SUNLINSOL_DENSE", "1"),
-        ("SUNDIALS_SUNLINSOL_KLU", "1"),
         ("SUNDIALS_SUNNONLINSOL_NEWTON", "1"),
         ("SUNDIALS_SUNNONLINSOL_FIXEDPOINT", "1"),
     ];

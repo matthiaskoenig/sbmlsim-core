@@ -9,7 +9,7 @@
 //! The Jacobian of the Newton iteration is the analytic one of the model (`model_jac`) or the
 //! sparse difference quotient over the colors of the columns of the pattern of the model
 //! ([`Difference`]), each with the dense solver (the dense matrix filled from the entries of the
-//! pattern) or with KLU (the CSC matrix of the pattern). The sparse difference quotient takes
+//! pattern) or with the sparse direct solver (the CSC matrix of the pattern, `sbmlsim-sparse-lu`). The sparse difference quotient takes
 //! the increments of CVODE's dense difference quotient (`cvLsDenseDQJac`,
 //! `max(sqrt(eps) |y_j|, minInc / ewt_j)`) and computes every entry as it does, so with the dense
 //! solver it gives the Jacobian of CVODE's own difference quotient bitwise, with one evaluation
@@ -49,17 +49,16 @@ mod krylov;
 pub(crate) use ida::{ConstraintWorkspace, Constraints};
 
 /// The number of states above which [`LinearSolver::Auto`](sbmlsim_abi::LinearSolver::Auto)
-/// takes KLU, else the dense solver.
+/// takes the sparse direct solver (`sbmlsim-sparse-lu`), else the dense solver.
 ///
-/// Measured with the analytic Jacobian in wasmtime (bench/RESULTS.md, the scaling models of
-/// `scripts/scaling_models.py`), with KLU in the ordering AMD, 32-bit indices and its symbolic
-/// analysis kept across restarts: KLU is as fast as the dense solver at 11 to 12 states (a
-/// banded chain at 12, a whole body model whose pools couple to every organ at 11) and faster
-/// above, 0.9 of the dense time at 14 to 28 states, 0.6 at 64 and 0.03 to 0.1 at 512; below 11
-/// states the dense solver is faster. The PBPK models of 28 to 43 states take 0.6 to 0.9 of the
-/// dense time with KLU. (Before, with COLAMD, the crossover was at 11 to 20 states and the
-/// threshold 16.)
-pub const KLU_THRESHOLD: usize = 12;
+/// Measured with the analytic Jacobian natively and in Node (`sbmlsim-core bench` and
+/// `js/bench.mjs`, the scaling models of `scripts/scaling_models.py` and the repressilator and
+/// the demo model of `bench/sbmlsim.toml`, 9 rounds of 40 simulations): the sparse solver is as
+/// fast as the dense solver at 5 to 6 states (0.96 to 1.04 of the dense time on both hosts)
+/// and faster above, 0.91 to 0.96 of the dense time at 8 states, 0.82 to 0.92 at 11 to 12, 0.76
+/// to 0.89 at 14 to 16; at 4 states the dense solver is 3 to 4 % faster. With KLU, the sparse
+/// solver before, the crossover in wasmtime was at 11 to 12 states and the threshold 12.
+pub const SPARSE_THRESHOLD: usize = 6;
 
 /// The source of the Jacobian of a stiff configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,8 +80,9 @@ pub(crate) enum Linear {
         /// The source of the Jacobian.
         jacobian: Jacobian,
     },
-    /// KLU on the pattern of `nnz` entries (never with [`Jacobian::Internal`]).
-    Klu {
+    /// The sparse direct solver on the pattern of `nnz` entries (never with
+    /// [`Jacobian::Internal`]).
+    Sparse {
         /// The number of entries of the pattern.
         nnz: usize,
         /// The source of the Jacobian.
@@ -1225,7 +1225,8 @@ const MALLOC_HEADER_BYTES: usize = 16;
 /// nonlinear solver and the matrix with their tables of operations. Measured as what the
 /// resident memory of 3000 steppers of 7 and of 100 states, each advanced once, holds beyond
 /// the rest of [`Integrator::memory_bytes`]: 1.9 to 2.7 kB with CVODE Adams and BDF with the
-/// dense solver (and 5.5 kB with KLU, whose factors are not counted).
+/// dense solver (and 5.5 kB with the sparse solver as measured when it was KLU; the factors are
+/// not counted).
 const INTEGRATOR_OBJECT_BYTES: usize = 2560;
 
 /// The largest order of the BDF of CVODE and of IDA, `BDF_Q_MAX` and `MAXORD_DEFAULT`.
@@ -1279,12 +1280,14 @@ macro_rules! backend {
 //   log of the error handler and the user data of the sensitivities are boxes of its own, whose
 //   heap addresses a move does not change, and the user data of CVODE and IDA (the `Problem`)
 //   is set at the start of every integration and read only during it;
-// - SUNDIALS and KLU, as `sbmlsim-csolvers` compiles them, keep no mutable state outside the
-//   objects of a context: no logging (`SUNDIALS_LOGGING_LEVEL` 0) and no profiling, the table of
-//   the allocation functions of `SuiteSparse_config` is only read, and the debug levels of AMD
-//   and COLAMD exist only without `NDEBUG`. Neither binds an object to the thread which created
-//   it; both ask only that one context is used by one thread at a time, which holds since an
-//   integrator is not `Sync`: no two threads reach it at once, also not through `&self`.
+// - SUNDIALS, AMD and the sparse solver, as `sbmlsim-csolvers` compiles them, keep no mutable
+//   state outside the objects of a context: no logging (`SUNDIALS_LOGGING_LEVEL` 0) and no
+//   profiling, the table of the allocation functions of `SuiteSparse_config` is only read, the
+//   debug level of AMD exists only without `NDEBUG`, and the factorization of the sparse solver
+//   lives in the state of its object (the counter of the identities of its analyses is atomic).
+//   None binds an object to the thread which created it; all ask only that one context is used
+//   by one thread at a time, which holds since an integrator is not `Sync`: no two threads reach
+//   it at once, also not through `&self`.
 // The history of a delay model (`delay::Enabled`) is an `Rc` shared with the model, so an
 // integrator with one stays `!Send`.
 unsafe impl<const DAE: bool> Send for Integrator<DAE, crate::delay::NoHistory> {}
@@ -1352,7 +1355,7 @@ fn not_created(what: &str) -> EngineError {
 
 /// Checks that the vectors and the matrix of a configuration fit the 32 bit indices of SUNDIALS
 /// (`sunindextype` is `int32_t`): `n` states, the `n * n` entries of the dense matrix, or the
-/// `nnz` entries of the pattern and the `n` diagonal entries CVODE may add for KLU.
+/// `nnz` entries of the pattern and the `n` diagonal entries CVODE may add for the sparse solver.
 pub(crate) fn check_index_range(config: &Config) -> Result<(), EngineError> {
     let n = config.n as u128;
     let (entries, matrix) = match config.method {
@@ -1362,9 +1365,9 @@ pub(crate) fn check_index_range(config: &Config) -> Result<(), EngineError> {
             linear: Linear::Dense { .. },
             ..
         } => (n * n, "the dense matrix of the Jacobian"),
-        Method::Bdf(Linear::Klu { nnz, .. } | Linear::Gmres { nnz, .. })
+        Method::Bdf(Linear::Sparse { nnz, .. } | Linear::Gmres { nnz, .. })
         | Method::Ida {
-            linear: Linear::Klu { nnz, .. } | Linear::Gmres { nnz, .. },
+            linear: Linear::Sparse { nnz, .. } | Linear::Gmres { nnz, .. },
             ..
         } => (nnz as u128 + n, "the sparse matrix of the Jacobian"),
     };
@@ -1515,7 +1518,7 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
                         cvode.solver = SUNLinSol_Dense(cvode.y, cvode.matrix, cvode.ctx);
                     }
                 }
-                Linear::Klu { nnz, .. } => {
+                Linear::Sparse { nnz, .. } => {
                     // Reserve missing diagonals once; the fixed adapter never grows the matrix.
                     let extra = if let Method::Ida { n_algebraic, .. } = config.method {
                         config.n - n_algebraic
@@ -1526,21 +1529,12 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
                     cvode.matrix = sbmlsim_SUNSparseMatrix_Fixed(n, capacity, cvode.ctx);
                     if !cvode.matrix.is_null() {
                         // The adapter keeps the model pattern and required diagonal fixed, so
-                        // KLU keeps its symbolic analysis across the restarts, with bitwise the
-                        // results of `SUNLinSol_KLU`
-                        cvode.solver = sbmlsim_SUNLinSol_KLUKept(cvode.y, cvode.matrix, cvode.ctx);
-                        // the ordering AMD, the default of KLU, which `SUNLinSol_KLU` replaces
-                        // with COLAMD: on the symmetric patterns of the Jacobians of models
-                        // COLAMD gives much more fill (chen KLU 489 ms -> 72 ms natively, 74%
-                        // of the time was the refactorization; 556 -> 89 ms in wasmtime;
-                        // mp_flat 120 -> 97 ms in wasmtime, fewer steps and about 2 to 10%
-                        // faster per step; hctz and mp_core about equal)
-                        if !cvode.solver.is_null() {
-                            check(
-                                SUNLinSol_KLUSetOrdering(cvode.solver, SUNKLU_ORDERING_AMD),
-                                "SUNLinSol_KLUSetOrdering",
-                            )?;
-                        }
+                        // the solver keeps its symbolic analysis across the restarts
+                        cvode.solver = sbmlsim_csolvers::sparse::sunlinsol_sparse(
+                            cvode.y,
+                            cvode.matrix,
+                            cvode.ctx,
+                        );
                     }
                 }
             }
@@ -1633,7 +1627,7 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
                         let jac: IDALsJacFn = match linear {
                             Linear::Gmres { .. } => unreachable!("GMRES requires CVODE BDF"),
                             Linear::Dense { .. } => Some(ida::dense),
-                            Linear::Klu { .. } => Some(ida::sparse),
+                            Linear::Sparse { .. } => Some(ida::sparse),
                         };
                         self.flag(IDASetJacFn(self.mem, jac), t0)?;
                     }
@@ -1662,7 +1656,7 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
                                 jacobian: Jacobian::Internal,
                             } => None,
                             Linear::Dense { .. } => Some(jac_dense),
-                            Linear::Klu { .. } => Some(jac_sparse),
+                            Linear::Sparse { .. } => Some(jac_sparse),
                         };
                         self.flag(CVodeSetJacFn(self.mem, jac), t0)?;
                     }
@@ -2064,7 +2058,7 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
     /// of this memory, and the structs of the memories, solvers and context
     /// ([`INTEGRATOR_OBJECT_BYTES`]). CVODE allocates its vectors at the first start and its
     /// copy of the Jacobian at the first step, so the estimate is complete after them. The
-    /// forward sensitivities and the factors of KLU are not counted.
+    /// forward sensitivities and the factors of the sparse solver are not counted.
     pub fn memory_bytes(&self) -> usize {
         let n = self.config.n;
         let real = std::mem::size_of::<sunrealtype>();
@@ -2099,9 +2093,9 @@ impl<const DAE: bool, H: crate::delay::Mode> Integrator<DAE, H> {
                 linear: Linear::Dense { .. },
                 ..
             } => vector + n * n * real + n * (index + std::mem::size_of::<*mut f64>()),
-            Method::Bdf(Linear::Klu { nnz, .. } | Linear::Gmres { nnz, .. })
+            Method::Bdf(Linear::Sparse { nnz, .. } | Linear::Gmres { nnz, .. })
             | Method::Ida {
-                linear: Linear::Klu { nnz, .. } | Linear::Gmres { nnz, .. },
+                linear: Linear::Sparse { nnz, .. } | Linear::Gmres { nnz, .. },
                 ..
             } => vector + (nnz + n) * (real + index) + (n + 1) * index,
         };
@@ -2650,7 +2644,7 @@ mod tests {
             linear,
             Linear::Dense {
                 jacobian: Jacobian::Analytic
-            } | Linear::Klu {
+            } | Linear::Sparse {
                 jacobian: Jacobian::Analytic,
                 ..
             }
@@ -2816,12 +2810,10 @@ mod tests {
         (out, steps)
     }
 
-    /// Integrates Robertson with KLU and the analytic Jacobian to `4e10`, restarting CVODE
-    /// (`CVodeReInit`) at every output `0.4 * 10^i`; with `plain` the linear solver is
-    /// `SUNLinSol_KLU` (with AMD as well), which analyzes the pattern again after every restart.
-    /// The states at the outputs, the steps of every segment and the counters of the solver of
-    /// the memory (the symbolic analyses and the factorizations which reused one).
-    fn robertson_restarted(plain: bool) -> (Vec<f64>, Vec<c_long>, Option<(c_long, c_long)>) {
+    /// Integrates Robertson with the sparse solver and the analytic Jacobian to `4e10`,
+    /// restarting CVODE (`CVodeReInit`) at every output `0.4 * 10^i`. The states at the outputs,
+    /// the steps of every segment and the counters of the solver of the memory.
+    fn robertson_restarted() -> (Vec<f64>, Vec<c_long>, sbmlsim_csolvers::sparse::SparseStats) {
         let model = Robertson;
         let desc = model.description();
         let pattern = desc.jacobian.pattern();
@@ -2830,25 +2822,12 @@ mod tests {
         let mut cvode = Integrator::<false>::new(Config {
             n_sens: 0,
             n: 3,
-            method: Method::Bdf(Linear::Klu {
+            method: Method::Bdf(Linear::Sparse {
                 nnz: pattern.nnz(),
                 jacobian: Jacobian::Analytic,
             }),
         })
         .unwrap();
-        if plain {
-            // SAFETY: the solver is not attached yet (the first `start` attaches it)
-            unsafe {
-                SUNLinSolFree(cvode.solver);
-                cvode.solver = SUNLinSol_KLU(cvode.y, cvode.matrix, cvode.ctx);
-                assert!(!cvode.solver.is_null());
-                // the ordering of the solver of `Integrator::new`
-                assert_eq!(
-                    SUNLinSol_KLUSetOrdering(cvode.solver, SUNKLU_ORDERING_AMD),
-                    0
-                );
-            }
-        }
         let settings = IntegratorSettings {
             relative_tolerance: 1e-8,
             absolute_tolerance: Tolerance::PerState(vec![1e-12, 1e-14, 1e-10]),
@@ -2893,12 +2872,9 @@ mod tests {
             unsafe { CVodeGetNumSteps(cvode.mem, &mut n) };
             steps.push(n);
         }
-        let (mut analyses, mut reuses): (c_long, c_long) = (0, 0);
-        // SAFETY: the solver belongs to the memory; another one than the kept KLU is refused.
-        let stats = unsafe {
-            sbmlsim_SUNLinSol_KLUKeptStats(cvode.solver, &mut analyses, &mut reuses) == 0
-        };
-        (out, steps, stats.then_some((analyses, reuses)))
+        // SAFETY: the solver belongs to the memory.
+        let stats = unsafe { sbmlsim_csolvers::sparse::sparse_stats(cvode.solver) };
+        (out, steps, stats.expect("the sparse solver"))
     }
 
     #[test]
@@ -2910,7 +2886,7 @@ mod tests {
             method,
         };
         let dense = |n| config(n, Method::Bdf(Linear::Dense { jacobian }));
-        let klu = |n, nnz| config(n, Method::Bdf(Linear::Klu { nnz, jacobian }));
+        let sparse = |n, nnz| config(n, Method::Bdf(Linear::Sparse { nnz, jacobian }));
         // 46340^2 fits, 46341^2 does not
         assert!(check_index_range(&dense(46_340)).is_ok());
         let err = check_index_range(&dense(46_341)).unwrap_err();
@@ -2920,29 +2896,31 @@ mod tests {
             "{err:?}"
         );
         let max = i32::MAX as usize;
-        assert!(check_index_range(&klu(1000, max - 1000)).is_ok());
-        let err = check_index_range(&klu(1000, max - 999)).unwrap_err();
+        assert!(check_index_range(&sparse(1000, max - 1000)).is_ok());
+        let err = check_index_range(&sparse(1000, max - 999)).unwrap_err();
         assert!(
             matches!(&err, EngineError::Request(m) if m.contains("sparse matrix")),
             "{err:?}"
         );
         assert!(check_index_range(&config(max, Method::Adams)).is_ok());
         assert!(check_index_range(&config(max + 1, Method::Adams)).is_err());
-        assert!(check_index_range(&klu(max + 1, 0)).is_err());
+        assert!(check_index_range(&sparse(max + 1, 0)).is_err());
     }
 
     #[test]
-    fn klu_keeps_its_symbolic_analysis_across_restarts_with_the_same_bits() {
-        let kept = robertson_restarted(false);
-        let plain = robertson_restarted(true);
+    fn the_sparse_solver_keeps_its_symbolic_analysis_across_restarts() {
+        let (out, steps, stats) = robertson_restarted();
         // one analysis at the first factorization; every restart (10) reuses it at its first
-        // factorization
-        assert_eq!(kept.2, Some((1, 10)));
-        assert_eq!(plain.2, None);
-        assert!(kept.1.iter().sum::<c_long>() > 500, "{:?} steps", kept.1);
-        assert_eq!(kept.1, plain.1);
-        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-        assert_eq!(bits(&kept.0), bits(&plain.0));
+        // factorization, with pivoting; every later setup refactorizes on its pivot sequence
+        assert_eq!((stats.analyses, stats.reuses), (1, 10));
+        assert_eq!(stats.factorizations, 11 + stats.fallbacks);
+        assert!(stats.refactorizations > 50, "{stats:?}");
+        assert!(steps.iter().sum::<c_long>() > 500, "{steps:?} steps");
+        // the states stay finite and keep their sum 1 within the tolerances
+        for y in out.chunks(3) {
+            assert!(y.iter().all(|y| y.is_finite()), "{y:?}");
+            assert!((y.iter().sum::<f64>() - 1.0).abs() < 1e-7, "{y:?}");
+        }
     }
 
     #[test]
@@ -2995,17 +2973,18 @@ mod tests {
         assert_eq!(internal.1, sparse.1);
         let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
         assert_eq!(bits(&internal.0), bits(&sparse.0));
-        // and with KLU it integrates to the same result within the tolerances of the integration
-        // (the criterion of `dense_and_klu_same_result`: the step sequences part after t = 4)
-        let klu = robertson(
-            Linear::Klu {
+        // and with the sparse solver it integrates to the same result within the tolerances of
+        // the integration (the criterion of `dense_and_sparse_same_result`: the step sequences
+        // part after t = 4)
+        let sparse_run = robertson(
+            Linear::Sparse {
                 nnz: desc.jacobian.pattern().nnz(),
                 jacobian: Jacobian::Difference,
             },
             Some(Difference::new(3, &colors)),
         );
         let last = |v: &[f64]| v[v.len() - 3..].to_vec();
-        let (yd, yk) = (last(&internal.0), last(&klu.0));
+        let (yd, yk) = (last(&internal.0), last(&sparse_run.0));
         let norm = (yd
             .iter()
             .zip(&yk)

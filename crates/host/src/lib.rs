@@ -104,9 +104,9 @@ pub static COMPILER_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/comp
 #[cfg(feature = "browser-assets")]
 pub static PLOT_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plot.wasm"));
 
-/// The notices of the libraries [`ENGINE_WASM`] links statically (SUNDIALS, BSD-3-Clause; KLU
-/// and BTF, LGPL-2.1-or-later; AMD, COLAMD and SuiteSparse_config, BSD-3-Clause) with their
-/// versions, the commits of their submodules and their license texts: `THIRD_PARTY.md` of the
+/// The notices of the libraries [`ENGINE_WASM`] links statically (SUNDIALS, AMD and
+/// SuiteSparse_config, BSD-3-Clause) with their versions, the commits of their sources and their
+/// license texts: `THIRD_PARTY.md` of the
 /// repository, which `sbmlsim-core runtime -o` writes next to the modules.
 pub static THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD_PARTY.md");
 

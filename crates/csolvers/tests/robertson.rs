@@ -1,13 +1,15 @@
-//! The Robertson problem with CVODE (BDF, Newton) and the dense and the KLU linear solver.
+//! The Robertson problem with CVODE (BDF, Newton) and the dense and the sparse linear solver.
 //!
 //! `y1' = -0.04 y1 + 1e4 y2 y3`, `y3' = 3e7 y2^2`, `y2' = -y1' - y3'`, `y(0) = (1, 0, 0)`,
 //! integrated to `t = 4e10` with the analytic Jacobian, as the SUNDIALS examples `cvRoberts_dns`
-//! and `cvRoberts_klu` do, at tighter tolerances.
+//! and `cvRoberts_klu` do (the sparse solver of this crate in place of KLU), at tighter
+//! tolerances.
 
 use std::ffi::{c_int, c_long, c_void};
 use std::ptr;
 
 use sbmlsim_csolvers::ffi::*;
+use sbmlsim_csolvers::sparse::{sparse_stats, sunlinsol_sparse};
 
 /// The number of states.
 const NEQ: usize = 3;
@@ -21,15 +23,31 @@ const ATOL: [f64; NEQ] = [1e-12, 1e-14, 1e-10];
 const T1: f64 = 0.4;
 /// The number of output times.
 const NOUT: usize = 12;
-/// `y1(4e10)` as the SUNDIALS example `cvRoberts_dns` prints it (`5.2083e-08`); its `check_ans`
-/// has the reference `5.2083495894337328e-08`.
-const Y1_REFERENCE: f64 = 5.2083e-08;
+/// `y(4e10)`, the reference of `check_ans` of the SUNDIALS example `cvRoberts_dns`.
+const REFERENCE: [f64; NEQ] = [
+    5.208_349_589_433_733e-8,
+    2.083_339_942_979_567e-13,
+    9.999_999_479_162_978e-1,
+];
+
+/// The criterion of `check_ans` of `cvRoberts_dns`: the weighted RMS norm of the difference of
+/// `y` from `reference` with the weights `rtol |reference| + 10 atol` (the tolerances of the
+/// integration, the absolute one loosened); below 1 is within the tolerances.
+fn check_ans(y: &[f64], reference: &[f64]) -> f64 {
+    (y.iter()
+        .zip(reference)
+        .zip(&ATOL)
+        .map(|((y, r), atol)| ((y - r) / (RTOL * r.abs() + 10.0 * atol)).powi(2))
+        .sum::<f64>()
+        / NEQ as f64)
+        .sqrt()
+}
 
 /// The linear solver of a run.
 #[derive(Clone, Copy, Debug)]
 enum Solver {
     Dense,
-    Klu,
+    Sparse,
 }
 
 /// The values of a serial vector.
@@ -151,7 +169,7 @@ fn solve(solver: Solver) -> Run {
                 let a = SUNDenseMatrix(NEQ as sunindextype, NEQ as sunindextype, ctx);
                 (a, SUNLinSol_Dense(y, a, ctx))
             }
-            Solver::Klu => {
+            Solver::Sparse => {
                 let a = SUNSparseMatrix(
                     NEQ as sunindextype,
                     NEQ as sunindextype,
@@ -159,7 +177,7 @@ fn solve(solver: Solver) -> Run {
                     CSC_MAT,
                     ctx,
                 );
-                (a, SUNLinSol_KLU(y, a, ctx))
+                (a, sunlinsol_sparse(y, a, ctx))
             }
         };
         assert!(!matrix.is_null() && !linear_solver.is_null());
@@ -169,7 +187,7 @@ fn solve(solver: Solver) -> Run {
         );
         let jac: CVLsJacFn = match solver {
             Solver::Dense => Some(jac_dense),
-            Solver::Klu => Some(jac_sparse),
+            Solver::Sparse => Some(jac_sparse),
         };
         check(CVodeSetJacFn(mem, jac), "CVodeSetJacFn");
 
@@ -233,7 +251,7 @@ fn relative(a: f64, b: f64) -> f64 {
 /// The hex dump of `y(4e10)` of both solvers, one line per solver: `HEX <solver> <bits>...`.
 fn hex_dump() -> String {
     let mut dump = String::new();
-    for solver in [Solver::Dense, Solver::Klu] {
+    for solver in [Solver::Dense, Solver::Sparse] {
         let run = solve(solver);
         let bits: Vec<String> = run
             .y
@@ -269,26 +287,27 @@ fn parse_dump(dump: &str) -> Vec<(String, Vec<f64>)> {
 }
 
 #[test]
-fn robertson_dense_and_klu_agree() {
+fn robertson_dense_and_sparse_agree() {
     let dense = solve(Solver::Dense);
-    let klu = solve(Solver::Klu);
-    for (name, run) in [("dense", &dense), ("KLU", &klu)] {
+    let sparse = solve(Solver::Sparse);
+    for (name, run) in [("dense", &dense), ("sparse", &sparse)] {
         println!(
             "{name}: y(4e10) = {:?}, {} steps, {} right hand sides",
             run.y, run.steps, run.rhs_evaluations
         );
     }
-    for run in [&dense, &klu] {
+    for run in [&dense, &sparse] {
+        let error = check_ans(&run.y, &REFERENCE);
         assert!(
-            relative(run.y[0], Y1_REFERENCE) < 1e-4,
-            "y1(4e10) = {:e}, expected {Y1_REFERENCE:e}",
-            run.y[0]
+            error < 1.0,
+            "y(4e10) = {:?}, check_ans error {error}",
+            run.y
         );
     }
     // While CVODE takes the same steps with both linear solvers, the solutions differ only by
     // the rounding of the factorizations: within 1e-10 relative.
     let mut same_steps = 0;
-    for (d, k) in dense.outputs.iter().zip(&klu.outputs) {
+    for (d, k) in dense.outputs.iter().zip(&sparse.outputs) {
         if d.steps != k.steps {
             break;
         }
@@ -296,7 +315,7 @@ fn robertson_dense_and_klu_agree() {
         for (yd, yk) in d.y.iter().zip(&k.y) {
             assert!(
                 relative(*yk, *yd) < 1e-10,
-                "t = {:e}: dense {yd:e} and KLU {yk:e} differ",
+                "t = {:e}: dense {yd:e} and sparse {yk:e} differ",
                 d.t
             );
         }
@@ -304,23 +323,20 @@ fn robertson_dense_and_klu_agree() {
     println!("the same steps up to output {same_steps} of {NOUT}");
     assert!(
         same_steps >= 2,
-        "dense and KLU take other steps from t = 4 on"
+        "dense and sparse take other steps from t = 4 on"
     );
     // Later the rounding decides a step size differently and the step sequences part; at
     // `4e10` the solutions agree within the tolerances of the integration, the criterion of
     // `check_ans` of `cvRoberts_dns`: the weighted RMS norm of the difference with the weights
     // `rtol |y| + 10 atol` is below 1.
-    let norm = (dense
-        .y
-        .iter()
-        .zip(&klu.y)
-        .zip(&ATOL)
-        .map(|((d, k), atol)| ((d - k) / (RTOL * d.abs() + 10.0 * atol)).powi(2))
-        .sum::<f64>()
-        / NEQ as f64)
-        .sqrt();
+    let norm = check_ans(&sparse.y, &dense.y);
     println!("weighted RMS norm of the difference at 4e10: {norm:e}");
-    assert!(norm < 1.0, "dense {:?} and KLU {:?} differ", dense.y, klu.y);
+    assert!(
+        norm < 1.0,
+        "dense {:?} and sparse {:?} differ",
+        dense.y,
+        sparse.y
+    );
 }
 
 /// Prints the hex dump of `y(4e10)`; [`native_and_wasm_bits`] runs it on wasm32-wasip1.
@@ -432,12 +448,14 @@ extern "C" fn jac_sparse_wider(
     0
 }
 
-/// Integrates Robertson with KLU to `4e10` and restarts CVODE (`CVodeReInit`) at every output,
-/// with the Jacobian of the pattern `wider[i]` (`jac_sparse_wider`, else `jac_sparse`) in the
-/// segment `i`. With `kept` the solver is `sbmlsim_SUNLinSol_KLUKept`, else `SUNLinSol_KLU`.
-/// The bits of the states at the outputs, the steps of every segment and the counters of the
-/// kept solver (the symbolic analyses and the factorizations which reused one).
-fn solve_restarted(kept: bool, wider: &[bool; NOUT]) -> (Vec<u64>, Vec<c_long>, (c_long, c_long)) {
+/// Integrates Robertson with the sparse solver to `4e10` and restarts CVODE (`CVodeReInit`) at
+/// every output, with the Jacobian of the pattern `wider[i]` (`jac_sparse_wider`, else
+/// `jac_sparse`) in the segment `i`. With `kept` one solver serves every segment and keeps its
+/// symbolic analysis across the restarts, else every segment attaches a new solver, which
+/// analyzes the pattern afresh. The bits of the states at the outputs, the steps of every
+/// segment and the counters of the solvers (the symbolic analyses and the first factorizations
+/// which reused one).
+fn solve_restarted(kept: bool, wider: &[bool; NOUT]) -> (Vec<u64>, Vec<c_long>, (u64, u64)) {
     unsafe {
         let mut ctx: SUNContext = ptr::null_mut();
         assert_eq!(SUNContext_Create(SUN_COMM_NULL, &mut ctx), 0);
@@ -454,22 +472,23 @@ fn solve_restarted(kept: bool, wider: &[bool; NOUT]) -> (Vec<u64>, Vec<c_long>, 
         // room for the wider pattern and the diagonal entry `J33` CVODE adds
         let n = NEQ as sunindextype;
         let matrix = SUNSparseMatrix(n, n, NNZ as sunindextype + 2, CSC_MAT, ctx);
-        let solver = if kept {
-            sbmlsim_SUNLinSol_KLUKept(y, matrix, ctx)
-        } else {
-            SUNLinSol_KLU(y, matrix, ctx)
-        };
-        assert!(!matrix.is_null() && !solver.is_null());
-        check(
-            CVodeSetLinearSolver(mem, solver, matrix),
-            "CVodeSetLinearSolver",
-        );
+        assert!(!matrix.is_null());
 
         let (mut bits, mut steps) = (Vec::new(), Vec::new());
         let (mut t, mut tout) = (0.0, T1);
+        let mut solvers = Vec::new();
         for (i, &wider) in wider.iter().enumerate() {
             if i > 0 {
                 check(CVodeReInit(mem, t, y), "CVodeReInit");
+            }
+            if i == 0 || !kept {
+                let solver = sunlinsol_sparse(y, matrix, ctx);
+                assert!(!solver.is_null());
+                check(
+                    CVodeSetLinearSolver(mem, solver, matrix),
+                    "CVodeSetLinearSolver",
+                );
+                solvers.push(solver);
             }
             let jac: CVLsJacFn = if wider {
                 Some(jac_sparse_wider)
@@ -487,16 +506,18 @@ fn solve_restarted(kept: bool, wider: &[bool; NOUT]) -> (Vec<u64>, Vec<c_long>, 
         assert_eq!(t, 4e10);
 
         let (mut analyses, mut reuses) = (0, 0);
-        let code = sbmlsim_SUNLinSol_KLUKeptStats(solver, &mut analyses, &mut reuses);
-        // the counters are only those of a kept solver
-        assert_eq!(
-            code == 0,
-            kept,
-            "sbmlsim_SUNLinSol_KLUKeptStats returned {code}"
-        );
+        for &solver in &solvers {
+            let stats = sparse_stats(solver).expect("a solver of sunlinsol_sparse");
+            analyses += stats.analyses;
+            reuses += stats.reuses;
+        }
+        // the counters are only those of a solver of `sunlinsol_sparse`
+        assert!(sparse_stats(ptr::null_mut()).is_none());
 
         CVodeFree(&mut mem);
-        check(SUNLinSolFree(solver), "SUNLinSolFree");
+        for solver in solvers {
+            check(SUNLinSolFree(solver), "SUNLinSolFree");
+        }
         SUNMatDestroy(matrix);
         N_VDestroy(abstol);
         N_VDestroy(y);
@@ -506,27 +527,29 @@ fn solve_restarted(kept: bool, wider: &[bool; NOUT]) -> (Vec<u64>, Vec<c_long>, 
 }
 
 #[test]
-fn klu_kept_reuses_the_analysis_of_the_same_pattern_with_the_same_bits() {
-    // every segment with the same pattern: one analysis, the 11 restarts reuse it
+fn the_sparse_solver_reuses_the_analysis_of_the_same_pattern_with_the_same_bits() {
+    // every segment with the same pattern: one analysis, the 11 restarts reuse it, with the
+    // bits of solvers which analyze the pattern at every restart
     let same = [false; NOUT];
     let kept = solve_restarted(true, &same);
-    let plain = solve_restarted(false, &same);
-    assert_eq!(kept.2, (1, NOUT as c_long - 1));
+    let fresh = solve_restarted(false, &same);
+    assert_eq!(kept.2, (1, NOUT as u64 - 1));
+    assert_eq!(fresh.2, (NOUT as u64, 0));
     assert!(kept.1.iter().sum::<c_long>() > 500, "{:?} steps", kept.1);
-    assert_eq!(kept.1, plain.1);
-    assert_eq!(kept.0, plain.0);
+    assert_eq!(kept.1, fresh.1);
+    assert_eq!(kept.0, fresh.0);
 }
 
 #[test]
-fn klu_kept_analyzes_again_when_the_pattern_changes() {
+fn the_sparse_solver_analyzes_again_when_the_pattern_changes() {
     // the pattern changes at the restarts 3 and 5, each needs a new analysis (only the last
     // pattern is kept); the other 9 restarts reuse the analysis of the segment before
     let mut wider = [false; NOUT];
     wider[3] = true;
     wider[4] = true;
     let kept = solve_restarted(true, &wider);
-    let plain = solve_restarted(false, &wider);
-    assert_eq!(kept.2, (3, NOUT as c_long - 3));
-    assert_eq!(kept.1, plain.1);
-    assert_eq!(kept.0, plain.0);
+    let fresh = solve_restarted(false, &wider);
+    assert_eq!(kept.2, (3, NOUT as u64 - 3));
+    assert_eq!(kept.1, fresh.1);
+    assert_eq!(kept.0, fresh.0);
 }

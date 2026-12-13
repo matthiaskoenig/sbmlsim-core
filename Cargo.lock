@@ -3022,6 +3022,7 @@ name = "sbmlsim-csolvers"
 version = "0.86.0"
 dependencies = [
  "cc",
+ "sbmlsim-sparse-lu",
 ]
 
 [[package]]
@@ -3090,6 +3091,7 @@ dependencies = [
  "libm",
  "sbmlsim-abi",
  "sbmlsim-compiler",
+ "sbmlsim-engine",
  "sbmlsim-fit",
  "sbmlsim-fitproblem",
  "sbmlsim-host",
@@ -3300,6 +3302,7 @@ dependencies = [
  "pkpdutils-core",
  "sbmlsim-abi",
  "sbmlsim-compiler",
+ "sbmlsim-engine",
  "sbmlsim-host",
  "sbmlsim-petab",
  "sbmlsim-sbml",
@@ -3319,6 +3322,10 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "sbmlsim-sparse-lu"
+version = "0.86.0"
 
 [[package]]
 name = "sbmlsim-stats"

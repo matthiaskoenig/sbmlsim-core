@@ -66,6 +66,7 @@ fn main() {
         "abi",
         "engine",
         "csolvers",
+        "sparse-lu",
         "mathlib",
         "sbml",
         "ir",

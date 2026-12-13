@@ -402,31 +402,32 @@ fn same_steps(a: &SimulationResult, b: &SimulationResult, what: &str) -> usize {
 }
 
 #[test]
-fn klu_and_dense_agree_on_an_analytic_model() {
+fn sparse_and_dense_agree_on_an_analytic_model() {
     // within 1e-10 relative while the step counts agree (the integrator
     // steps have the same times), with the analytic Jacobian and with the colored difference
     // quotient (the two Jacobians differ in the last bits, so their step sequences part after a
     // few steps; each run ends within 1e-4 of the reference y1(4e10) of `cvRoberts_dns`)
     for choice in [JacobianChoice::Analytic, JacobianChoice::DifferenceQuotient] {
         let dense = robertson(choice, LinearSolver::Dense);
-        let klu = robertson(choice, LinearSolver::Klu);
-        let rows = same_steps(&dense, &klu, &format!("{choice:?}"));
+        let sparse = robertson(choice, LinearSolver::Sparse);
+        let rows = same_steps(&dense, &sparse, &format!("{choice:?}"));
         eprintln!(
             "{choice:?}: {rows} of {} and {} steps agree",
-            dense.n_rows, klu.n_rows
+            dense.n_rows, sparse.n_rows
         );
         assert!(
             rows > 50,
             "{choice:?}: {rows} of {} and {} steps agree",
             dense.n_rows,
-            klu.n_rows
+            sparse.n_rows
         );
-        for r in [&dense, &klu] {
+        for r in [&dense, &sparse] {
             let last = &r.values[(r.n_rows - 1) * 4..];
             assert_eq!(last[0], 4e10);
+            // the reference of `check_ans` of `cvRoberts_dns`
             let y1 = last[1];
             assert!(
-                (y1 - 5.2083e-08).abs() <= 1e-4 * 5.2083e-08,
+                (y1 - 5.208_349_589_433_733e-8).abs() <= 1e-4 * 5.208_349_589_433_733e-8,
                 "{choice:?}: y1(4e10) = {y1:e}"
             );
         }
@@ -515,7 +516,11 @@ fn falls_back(sbml: &str, selections: &[&str]) {
             .simulate(&req)
             .unwrap()
     };
-    for solver in [LinearSolver::Dense, LinearSolver::Klu, LinearSolver::Gmres] {
+    for solver in [
+        LinearSolver::Dense,
+        LinearSolver::Sparse,
+        LinearSolver::Gmres,
+    ] {
         let (a, d) = (simulate(&analytic, solver), simulate(&difference, solver));
         assert_eq!(a.n_rows, 11);
         for (x, y) in a.values.iter().zip(&d.values) {

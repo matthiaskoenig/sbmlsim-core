@@ -1,6 +1,6 @@
 {
-  "sbmlsim": "0.70.0",
-  "sbmlsim_core": "0.70.0",
+  "sbmlsim": "0.73.0",
+  "sbmlsim_core": "0.86.0",
   "system": "Linux",
   "machine": "x86_64",
   "libc": [
@@ -8,14 +8,14 @@
     "2.39"
   ],
   "cases": {
-    "multiple_dosing": {
-      "fixture_sha256": "35689f650f659c90f41054573eb2790a163d3432b711e067d68892730d3853da",
+    "time_unit_hr_quantities": {
+      "fixture_sha256": "9fca84f9eff770dab58129a83d02ffc236833792bb9bf6579d0603447da9bdb7",
       "sbml_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
       "models": [
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -28,8 +28,42 @@
         },
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
+          "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+          "compiler_flags": [
+            "-O3",
+            "-march=native",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fPIC",
+            "-shared"
+          ]
+        }
+      ]
+    },
+    "multiple_dosing": {
+      "fixture_sha256": "8f7f2f3b6e0a8ae2218b08439c9f36f83eef013253fff45aaf7fdd5501c4cbeb",
+      "sbml_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
+      "models": [
+        {
+          "backend": "native-c",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
+          "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+          "compiler_flags": [
+            "-O3",
+            "-march=native",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fPIC",
+            "-shared"
+          ]
+        },
+        {
+          "backend": "native-c",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -43,13 +77,13 @@
       ]
     },
     "pk_oral": {
-      "fixture_sha256": "6d8133b759ae07391e6358b2c6c615d975b4571b0ca3ccaef984a4a8c2812453",
+      "fixture_sha256": "1d50868d82ab60dbf840e81bc70df8d27f34cee619dd84f7e11dca9df0828103",
       "sbml_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
       "models": [
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -62,8 +96,8 @@
         },
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -77,13 +111,13 @@
       ]
     },
     "failing_point": {
-      "fixture_sha256": "481767bfe9f46b4e08d2ff7d85e772c57df4a4671a69c0aeadd98b01c3ba0e33",
+      "fixture_sha256": "caccfaefe250fa8c7500dc91e3f20381e0144de3685aaaf7001334c85979afa7",
       "sbml_sha256": "4bce9c9ea435c083147722be0ed9c8d829721ab68c82c069d8a93c4dbd8e1c78",
       "models": [
         {
           "backend": "native-c",
-          "source_sha256": "a00e187d83e5d476bd45945fef2a8f6601eeb44a889672fa290d1a5fda056016",
-          "library_sha256": "d5a069ada3eb9e4cfea9c4cfe21c303cf7fe9a6b919d4c286f6e49399d291e1d",
+          "source_sha256": "0b4f8119ccbb5c8e9339fdfdf14f89d714da5873a4a0ac979a0d5efcc0ab2897",
+          "library_sha256": "8a20fae25484df36dd3e583b48c9d2f8499b0a1322a984128b16a61cc60f4e5e",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -96,8 +130,8 @@
         },
         {
           "backend": "native-c",
-          "source_sha256": "a00e187d83e5d476bd45945fef2a8f6601eeb44a889672fa290d1a5fda056016",
-          "library_sha256": "d5a069ada3eb9e4cfea9c4cfe21c303cf7fe9a6b919d4c286f6e49399d291e1d",
+          "source_sha256": "0b4f8119ccbb5c8e9339fdfdf14f89d714da5873a4a0ac979a0d5efcc0ab2897",
+          "library_sha256": "8a20fae25484df36dd3e583b48c9d2f8499b0a1322a984128b16a61cc60f4e5e",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -111,13 +145,13 @@
       ]
     },
     "failing_point_raise": {
-      "fixture_sha256": "370ef8448d982c2f05a20708c64e40deffdcdc6e47ce43a5e8ef90b01195e593",
+      "fixture_sha256": "0e6578a4d05f8f8232bd8276d17bba089c1c578ff231e64c83d9b9195c4dda41",
       "sbml_sha256": "4bce9c9ea435c083147722be0ed9c8d829721ab68c82c069d8a93c4dbd8e1c78",
       "models": [
         {
           "backend": "native-c",
-          "source_sha256": "a00e187d83e5d476bd45945fef2a8f6601eeb44a889672fa290d1a5fda056016",
-          "library_sha256": "d5a069ada3eb9e4cfea9c4cfe21c303cf7fe9a6b919d4c286f6e49399d291e1d",
+          "source_sha256": "0b4f8119ccbb5c8e9339fdfdf14f89d714da5873a4a0ac979a0d5efcc0ab2897",
+          "library_sha256": "8a20fae25484df36dd3e583b48c9d2f8499b0a1322a984128b16a61cc60f4e5e",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -130,8 +164,8 @@
         },
         {
           "backend": "native-c",
-          "source_sha256": "a00e187d83e5d476bd45945fef2a8f6601eeb44a889672fa290d1a5fda056016",
-          "library_sha256": "d5a069ada3eb9e4cfea9c4cfe21c303cf7fe9a6b919d4c286f6e49399d291e1d",
+          "source_sha256": "0b4f8119ccbb5c8e9339fdfdf14f89d714da5873a4a0ac979a0d5efcc0ab2897",
+          "library_sha256": "8a20fae25484df36dd3e583b48c9d2f8499b0a1322a984128b16a61cc60f4e5e",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -145,13 +179,13 @@
       ]
     },
     "tutorial_scan": {
-      "fixture_sha256": "23c03d066c1693939fbd2af0883a8a9f64f6c181a2cfd4a3bb86a956cff2ef70",
+      "fixture_sha256": "7f12808d51075e648c9648ec4db28aa3d19da223be4734a58ae183a9c9be914e",
       "sbml_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
       "models": [
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -164,8 +198,8 @@
         },
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -179,13 +213,13 @@
       ]
     },
     "multiple_dosing_fixed": {
-      "fixture_sha256": "cbce408c982b07522de6f4bd8d688bf3b75ae15577120706ca4e1fbcee64fd38",
+      "fixture_sha256": "44fecc6a7158c118c9e562e8b8675c82cbf8fa8a2b6d5f2491a620c5899966b0",
       "sbml_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
       "models": [
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -198,8 +232,8 @@
         },
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -213,13 +247,13 @@
       ]
     },
     "pk_oral_fixed": {
-      "fixture_sha256": "fa45e8e08f6461242f91c2ef2e2e812f963eac20b35729b4668d5ef527c0f737",
+      "fixture_sha256": "38258ba562ac79df8afa6837ff1283577f3153c8f87286608078171bf1f6a4d0",
       "sbml_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
       "models": [
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -232,8 +266,8 @@
         },
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -247,13 +281,13 @@
       ]
     },
     "tutorial_scan_fixed": {
-      "fixture_sha256": "8e229a19453071030aa95e4222498599335ef831935e5efa59f625875f7abb92",
+      "fixture_sha256": "907d3d3312c8371258bebb5902a7bc9e0b9ec862c0b09b360fb74cbef3841b70",
       "sbml_sha256": "e47e40b60ff28f8d3a12b0b99d09482ed3cba8e239dcb5cd9cc14cadae48f82c",
       "models": [
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",
@@ -266,8 +300,8 @@
         },
         {
           "backend": "native-c",
-          "source_sha256": "9429b0b7f23bd72eba15e0d6fe4c138fcaeb4bf27b684bc3b026c688d0e269e7",
-          "library_sha256": "d85e7bf23792747b795c6d1f7302ce98ea947d1d40973a0a3e6af73be579a670",
+          "source_sha256": "ca398a5587fb2bf82b24d8b90e93bc82996944a7068ff90e947937fee858cbe1",
+          "library_sha256": "3ad71d21c22ad1aaf84becfa08e1bab515d3f268ed6f90164ccec7aa9044ebbd",
           "compiler": "cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
           "compiler_flags": [
             "-O3",

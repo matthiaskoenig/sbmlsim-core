@@ -11,6 +11,7 @@ members = [
     "crates/ir",
     "crates/codegen",
     "crates/compiler",
+    "crates/sparse-lu",
     "crates/csolvers",
     "crates/engine",
     "crates/c",

@@ -61,7 +61,7 @@ gh workflow run publish.yml --ref develop -f sha=<commit of develop>
 | Job | What it runs |
 | --- | --- |
 | `lint` | `cargo fmt`, `cargo check` and `cargo clippy` of every target and feature, and that the python extension has no WebAssembly engine among its dependencies |
-| `wasm32-wasip1` | clippy and the tests of every crate built for `wasm32-wasip1` (the engine, its solvers, sensitivity analysis, statistics, sampling, the chaos fit, the samplers of the posterior and the requests of a fit), which give the bits of their native tests |
+| `wasm32-wasip1` | clippy and the tests of every crate built for `wasm32-wasip1` (the engine, its solvers and their sparse LU, sensitivity analysis, statistics, sampling, the chaos fit, the samplers of the posterior and the requests of a fit), which give the bits of their native tests |
 | `test` | the tests of the workspace with every feature (`cargo nextest run`, and `cargo test --doc`) but those of the two jobs below |
 | `test-fit` | the tests of the fit, PEtab, the fit problems, the scans and the crates on top of them (the compiler of a page, the python extension, the command line) |
 | `test-host` | `cargo test --all-features -p sbmlsim-host` |

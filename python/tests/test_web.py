@@ -43,8 +43,11 @@ def test_the_runtime_is_the_engine_the_math_library_and_the_compiler() -> None:
 
 
 def test_the_notices_of_the_engine_name_its_libraries() -> None:
-    for library in ("SUNDIALS", "KLU"):
+    for library in ("SUNDIALS", "AMD", "SuiteSparse_config"):
         assert library in sbmlsim_core.THIRD_PARTY
+    # only permissive third-party code
+    for license in ("LGPL", "Lesser General Public", "KLU"):
+        assert license not in sbmlsim_core.THIRD_PARTY
 
 
 def test_the_inline_build_is_one_classic_script_of_this_release() -> None:

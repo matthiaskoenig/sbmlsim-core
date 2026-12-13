@@ -40,4 +40,7 @@ sbmlsim-compiler = { path = "../compiler" }
 sbmlsim-sbml = { path = "../sbml" }
 # the engine which answers the rounds of a scan in the tests, as a host does
 sbmlsim-host = { path = "../host", default-features = false, features = ["wasm-runtime"] }
+# the number of states above which the engine takes its sparse solver, whose results the
+# records of `testdata/scan` hold for to their rounds only (`results_match_fixtures`)
+sbmlsim-engine = { path = "../engine" }
 serde_json.workspace = true

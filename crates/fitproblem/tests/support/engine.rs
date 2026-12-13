@@ -13,22 +13,66 @@ fn runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| Runtime::embedded().unwrap())
 }
 
-/// Whether two residuals agree: within 4 units in the last place of the larger of the two
-/// where the C library is glibc and within the relative `1e-7` with another one, the rule of
-/// the tests of the scans.
-pub fn close(a: f64, b: f64) -> bool {
+/// How a residual of the engine agrees with the one of a record (`Case::rule`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Rule {
+    /// Within 4 units in the last place of the larger of the two: where the C library is
+    /// glibc, the one of the record, and the models of the case take the dense solver.
+    Bits,
+    /// Within this share of the larger of the two: `1e-7` with another C library, the rule of
+    /// the tests of the scans.
+    Relative(f64),
+    /// Where a model takes the sparse solver, whose record was computed with KLU, the sparse
+    /// solver of the engine until it got its own: another linear solver takes other steps,
+    /// whose solutions agree within the tolerances of the integration. Within `share` (ten
+    /// times the relative tolerance of the integration) of the larger of the two or of `field`,
+    /// the largest magnitude of the residuals of the point ([`Rule::of_point`]): a residual is
+    /// the difference of a prediction and its data, so one near zero carries the error of its
+    /// prediction, not a share of itself.
+    Solver { share: f64, field: f64 },
+}
+
+impl Rule {
+    /// The rule for the recorded residuals of one point: the field of [`Rule::Solver`] is
+    /// their largest finite magnitude.
+    pub fn of_point(self, residuals: &[f64]) -> Rule {
+        match self {
+            Rule::Solver { share, .. } => Rule::Solver {
+                share,
+                field: residuals
+                    .iter()
+                    .filter(|r| r.is_finite())
+                    .fold(0.0_f64, |m, r| m.max(r.abs())),
+            },
+            other => other,
+        }
+    }
+
+    /// The share of the magnitude by which two values agree, 0 for [`Rule::Bits`].
+    pub fn share(self) -> f64 {
+        match self {
+            Rule::Bits => 0.0,
+            Rule::Relative(share) | Rule::Solver { share, .. } => share,
+        }
+    }
+}
+
+/// Whether two residuals agree by `rule`.
+pub fn close(a: f64, b: f64, rule: Rule) -> bool {
     if a.is_nan() || b.is_nan() || a.is_infinite() || b.is_infinite() {
         return (a.is_nan() && b.is_nan()) || a == b;
     }
-    if cfg!(all(target_os = "linux", target_env = "gnu")) {
-        let larger = a.abs().max(b.abs());
-        if larger == 0.0 {
-            return true;
+    let larger = a.abs().max(b.abs());
+    match rule {
+        Rule::Bits => {
+            if larger == 0.0 {
+                return true;
+            }
+            let ulp = f64::from_bits(larger.to_bits() + 1) - larger;
+            (a - b).abs() <= 4.0 * ulp
         }
-        let ulp = f64::from_bits(larger.to_bits() + 1) - larger;
-        (a - b).abs() <= 4.0 * ulp
-    } else {
-        (a - b).abs() <= 1e-7 * a.abs().max(b.abs())
+        Rule::Relative(share) => (a - b).abs() <= share * larger,
+        Rule::Solver { share, field } => (a - b).abs() <= share * larger.max(field),
     }
 }
 

@@ -6,8 +6,11 @@
 //! residuals of every evaluated mapping (the record of the evaluation, `residuals_weighted`,
 //! has the residuals of the data alone, so the scale rows of the evaluation, which are the ones
 //! of the cost for its training mappings, are compared through the cost), within
-//! 4 units in the last place where the C library is glibc and the relative `1e-7` with another
-//! one, the rule of the tests of the scans.
+//! 4 units in the last place where the C library is glibc and the models take the dense
+//! solver, the relative `1e-7` with another C library, the rule of the tests of the scans, and
+//! ten times the relative tolerance of the integration of the larger residual or of the largest
+//! of the point where a model takes the sparse solver, whose record was computed with KLU
+//! (`Case::rule`).
 //!
 //! One row differs on purpose: the prior of `gap_objective_prior_unit` at its points (the
 //! value 10 of a normal prior of the mean 1.3 and the standard deviation 0.2, a score of 43.5)
@@ -48,6 +51,7 @@ fn check(name: &str) -> Result<(), String> {
     let case = Case::read(name);
     let document = case.document();
     let built = build(&document, &case.models()).map_err(|e| e.message)?;
+    let rule = case.rule();
     let mut found = Vec::new();
     for (p, point) in case.problem()["points"]
         .as_array()
@@ -60,6 +64,7 @@ fn check(name: &str) -> Result<(), String> {
         }
         let x: Vec<f64> = serde_json::from_value(point["x"].clone()).unwrap();
         let want: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
+        let rule = rule.of_point(&want);
         let got = residuals(&built.cost, &point_of(&document, &x))?;
         if got.len() != built.cost.rows.len() {
             found.push(format!(
@@ -82,7 +87,7 @@ fn check(name: &str) -> Result<(), String> {
                 }
                 continue;
             }
-            if !close(got[r], want[row]) {
+            if !close(got[r], want[row], rule) {
                 found.push(format!("point {p} row {r}: {} != {}", got[r], want[row]));
             }
         }
@@ -96,6 +101,8 @@ fn check(name: &str) -> Result<(), String> {
         let evaluated = built.evaluation.as_ref().map_err(|e| e.message.clone())?;
         let got = residuals(evaluated, &point_of(&document, &x))?;
         let mappings = evaluation["mappings"].as_array().unwrap();
+        let recorded: Vec<f64> = serde_json::from_value(point["residuals"].clone()).unwrap();
+        let rule = rule.of_point(&recorded);
         for (r, &row) in evaluated.rows.iter().enumerate() {
             let Some((m, block)) = evaluated
                 .mappings
@@ -108,7 +115,7 @@ fn check(name: &str) -> Result<(), String> {
             let want = mappings[m]["residuals_weighted"][row - block.start]
                 .as_f64()
                 .unwrap_or(f64::NAN);
-            if !close(got[r], want) {
+            if !close(got[r], want, rule) {
                 found.push(format!("evaluation row {r}: {} != {want}", got[r]));
             }
         }

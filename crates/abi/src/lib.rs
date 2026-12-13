@@ -976,7 +976,7 @@ mod tests {
                 maximum_time_step: 0.5,
                 initial_time_step: 1e-6,
                 stiff: false,
-                linear_solver: LinearSolver::Klu,
+                linear_solver: LinearSolver::Sparse,
                 jacobian: JacobianChoice::DifferenceQuotient,
                 maximum_bdf_order: 3,
                 maximum_adams_order: 8,

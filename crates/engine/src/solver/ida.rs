@@ -424,7 +424,7 @@ impl<'a> Constraints<'a> {
             Method::Ida {
                 linear: Linear::Dense {
                     jacobian: Jacobian::Analytic
-                } | Linear::Klu {
+                } | Linear::Sparse {
                     jacobian: Jacobian::Analytic,
                     ..
                 },

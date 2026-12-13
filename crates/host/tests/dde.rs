@@ -123,7 +123,7 @@ fn delayed_dae_outputs_satisfy_the_constraint_between_accepted_steps() {
 <algebraicRule><math {MATH}><apply><minus/><ci>z</ci><apply><times/><ci>x</ci><ci>x</ci></apply></apply></math></algebraicRule>
 </listOfRules>"#
     ));
-    for linear in [LinearSolver::Dense, LinearSolver::Klu] {
+    for linear in [LinearSolver::Dense, LinearSolver::Sparse] {
         for output in [
             Output::Uniform { steps: 4 },
             Output::Uniform { steps: 100 },

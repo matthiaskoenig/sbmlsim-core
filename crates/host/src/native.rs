@@ -61,7 +61,7 @@ struct CachedPrepared {
 // creates both and hands out neither, and nothing clones the `Rc` afterwards, so every handle
 // of the count moves with the instance and no two threads ever touch the count at once. What
 // the `Rc` holds is a wasmtime `Store`, which is `Send`, and the engine is the C memory of
-// CVODE and KLU, which one thread at a time may use and which a move does not touch. A DDE's
+// CVODE and the sparse solver, which one thread at a time may use and which a move does not touch. A DDE's
 // private history graph is also owned by the engine and moves with it. `Sync` is
 // not implied: an instance simulates one request after the other, and a caller which shares one
 // between threads puts it behind a lock, as `Instance` of the python bindings does.
