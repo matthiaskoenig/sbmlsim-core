@@ -1,6 +1,6 @@
 //! The one implementation of every math function of a model.
 //!
-//! Every `model.wasm` imports these functions under the module name `math`, so a result is bitwise identical on every wasm host. The functions are `exp`, `log` and `pow` of ARM optimized-routines (the ones of glibc and musl, ported without fused multiply add in [`arm`]) and the others of the `libm` crate, never the builtin math of a host or of the compiler (no fast math); the compiler folds constants with the same Rust functions ([`f`]), so native and wasm results are the same bits. The crate does no file system or OS access and `mathlib.wasm` imports nothing.
+//! Every `model.wasm` imports these functions under the module name `math`, so a result is bitwise identical on every wasm host. The functions are `exp`, `log` and `pow` of ARM optimized-routines (the ones of glibc and musl, ported without fused multiply add in [`arm`]) and the others of the `libm` crate, never the builtin math of a host or of the compiler (no fast math); the compiler folds constants with the same Rust functions ([`f`]), so native and wasm results are the same bits. The C target of a native model and the solvers take `exp`, `log` and `pow` as C of the same operations and tables ([`arm::c_source`]), so a native model gives the bits of wasm where it calls them. The crate does no file system or OS access and `mathlib.wasm` imports nothing.
 
 pub mod arm;
 mod normal;

@@ -3022,6 +3022,7 @@ name = "sbmlsim-csolvers"
 version = "0.87.0"
 dependencies = [
  "cc",
+ "sbmlsim-mathlib",
  "sbmlsim-sparse-lu",
 ]
 

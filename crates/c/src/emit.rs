@@ -16,9 +16,11 @@
 //! NaN), a boolean as a number `1.0` or `0.0` and a number as a boolean `fabs(x) > 0.0`, a
 //! `piecewise` the lazy chain of `?:`, NaN without `otherwise`. The operators which read an
 //! argument more than once are static inline functions of the source (`sbmlsim_math_*`), so
-//! every argument is evaluated once. The functions of the math are those of `<math.h>` and not
-//! those of mathlib, so the results agree with the WebAssembly model to the last bits of the
-//! math library, and the integration within its tolerances.
+//! every argument is evaluated once. `exp`, `log` and `pow` are those of mathlib, as static
+//! functions of the source ([`Flavour::Mathlib`], `sbmlsim_mathlib::arm::c_source`), so they
+//! give the bits of the WebAssembly model; the other functions of the math are those of
+//! `<math.h>`, which agree with mathlib to its last bits. The QFunction target keeps `<math.h>`
+//! for all of them, as its JIT backends compile no tables.
 //!
 //! A subexpression nested deeper than [`MAX_NESTING`] is computed into a local before its
 //! statement (a `piecewise` into a lazy chain of `if`s), so no expression is nested deeper than
@@ -357,17 +359,17 @@ $Q $F sbmlsim_math_factorial($F x) {
 }
 $Q $F sbmlsim_math_coth($F x) { return cosh(x) / sinh(x); }
 $Q $F sbmlsim_math_arccot($F x) { return x == $(0.0) ? $(HALF_PI) : atan($(1.0) / x); }
-$Q $F sbmlsim_math_arcsinh($F x) { return log(x + sqrt(x * x + $(1.0))); }
-$Q $F sbmlsim_math_arccosh($F x) { return log(x + sqrt(x * x - $(1.0))); }
+$Q $F sbmlsim_math_arcsinh($F x) { return $LOG(x + sqrt(x * x + $(1.0))); }
+$Q $F sbmlsim_math_arccosh($F x) { return $LOG(x + sqrt(x * x - $(1.0))); }
 $Q $F sbmlsim_math_half_log_ratio($F r) {
-    return (log($(1.0) + r) - log($(1.0) - r)) * $(0.5);
+    return ($LOG($(1.0) + r) - $LOG($(1.0) - r)) * $(0.5);
 }
 $Q $F sbmlsim_math_arcsech($F x) {
     $F r = $(1.0) / x;
-    return log(r + sqrt(r - $(1.0)) * sqrt(r + $(1.0)));
+    return $LOG(r + sqrt(r - $(1.0)) * sqrt(r + $(1.0)));
 }
 $Q $F sbmlsim_math_arccsch($F x) {
-    return log($(1.0) / x + sqrt($(1.0) / (x * x) + $(1.0)));
+    return $LOG($(1.0) / x + sqrt($(1.0) / (x * x) + $(1.0)));
 }
 #endif
 "#;
@@ -490,6 +492,22 @@ pub(crate) fn math(qualifier: &str) -> String {
     render_math(MATH, Flavour::Double, qualifier)
 }
 
+/// The operators of [`MATH`] in `double` for the C target of a native model, whose logarithm
+/// is that of mathlib (`sbmlsim_mathlib_log`, see [`mathlib_source`]); guarded on its own.
+pub(crate) fn math_mathlib(qualifier: &str) -> String {
+    render_math(MATH, Flavour::Mathlib, qualifier)
+}
+
+/// The prefix of the functions of mathlib in the C of a native model.
+pub(crate) const MATHLIB_PREFIX: &str = "sbmlsim_mathlib_";
+
+/// The C of `exp`, `log` and `pow` of mathlib, which the C target calls in place of those of
+/// `<math.h>`, so a native model computes the bits of `model.wasm` (see
+/// `sbmlsim_mathlib::arm::c_source`).
+pub(crate) fn mathlib_source() -> String {
+    sbmlsim_mathlib::arm::c_source(MATHLIB_PREFIX)
+}
+
 /// The operators of [`MATH`] in `REAL` (see [`Flavour::Real`]), each function declared
 /// `qualifier`: every literal cast to `REAL`, the quotient truncated through an `int` (no
 /// `<stdint.h>` under NVRTC), guarded on its own.
@@ -504,11 +522,13 @@ pub(crate) fn math_real(qualifier: &str) -> String {
 ///
 /// For a literal `$(` without its `)`.
 fn render_math(template: &str, flavour: Flavour, qualifier: &str) -> String {
-    let (guard, int) = match flavour {
-        Flavour::Double => ("SBMLSIM_C_MATH", "int32_t"),
-        Flavour::Real => ("SBMLSIM_C_MATH_REAL", "int"),
+    let (guard, int, log) = match flavour {
+        Flavour::Double => ("SBMLSIM_C_MATH", "int32_t", "log"),
+        Flavour::Mathlib => ("SBMLSIM_C_MATH_MATHLIB", "int32_t", "sbmlsim_mathlib_log"),
+        Flavour::Real => ("SBMLSIM_C_MATH_REAL", "int", "log"),
     };
     let text = template
+        .replace("$LOG", log)
         .replace("$Q", qualifier)
         .replace("$G", guard)
         .replace("$F", flavour.float())
@@ -552,8 +572,12 @@ pub(crate) fn number(x: f64) -> String {
 /// The floating type of the arithmetic of a printed function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Flavour {
-    /// `double`, every literal as [`number`] writes it: the C and the QFunction targets.
+    /// `double`, every literal as [`number`] writes it, the math functions of `<math.h>`: the
+    /// QFunction target.
     Double,
+    /// `double` as [`Flavour::Double`], with `exp`, `log` and `pow` of mathlib
+    /// ([`mathlib_source`]) in place of those of `<math.h>`: the C target of a native model.
+    Mathlib,
     /// `REAL`, a macro of the source (`double` or `float`), every literal cast to it,
     /// `((REAL)1e0)`, so a `float` build computes nothing in `double`: the CUDA target.
     Real,
@@ -563,7 +587,7 @@ impl Flavour {
     /// The floating type.
     pub(crate) fn float(self) -> &'static str {
         match self {
-            Flavour::Double => "double",
+            Flavour::Double | Flavour::Mathlib => "double",
             Flavour::Real => "REAL",
         }
     }
@@ -571,8 +595,19 @@ impl Flavour {
     /// A literal of the C (`1.0`, `NAN`, a [`number`]) in the floating type.
     pub(crate) fn literal(self, text: &str) -> String {
         match self {
-            Flavour::Double => text.to_string(),
+            Flavour::Double | Flavour::Mathlib => text.to_string(),
             Flavour::Real => format!("((REAL){text})"),
+        }
+    }
+
+    /// The name of a function of `<math.h>` in the C: `exp`, `log` and `pow` of mathlib in
+    /// [`Flavour::Mathlib`], else the function itself.
+    pub(crate) fn libm(self, name: &'static str) -> &'static str {
+        match (self, name) {
+            (Flavour::Mathlib, "exp") => "sbmlsim_mathlib_exp",
+            (Flavour::Mathlib, "log") => "sbmlsim_mathlib_log",
+            (Flavour::Mathlib, "pow") => "sbmlsim_mathlib_pow",
+            _ => name,
         }
     }
 }
@@ -969,30 +1004,33 @@ impl Body {
             Op::Power => {
                 let a = self.value(&args[0], next);
                 let b = self.value(&args[1], next);
-                format!("pow({a}, {b})")
+                format!("{}({a}, {b})", self.flavour.libm("pow"))
             }
             Op::Root if args.len() == 1 => {
-                format!("pow({}, {})", self.value(&args[0], next), self.number(0.5))
+                let x = self.value(&args[0], next);
+                format!("{}({x}, {})", self.flavour.libm("pow"), self.number(0.5))
             }
             Op::Root => {
                 let x = self.value(&args[1], next);
                 let n = self.value(&args[0], next + 1);
-                format!("pow({x}, ({one} / {n}))")
+                format!("{}({x}, ({one} / {n}))", self.flavour.libm("pow"))
             }
             Op::Abs => self.call("fabs", &args[0], level),
             Op::Floor => self.call("floor", &args[0], level),
             Op::Ceiling => self.call("ceil", &args[0], level),
             Op::Log if args.len() == 1 => {
                 let x = self.value(&args[0], next);
-                format!("(log({x}) / log({}))", self.number(10.0))
+                let log = self.flavour.libm("log");
+                format!("({log}({x}) / {log}({}))", self.number(10.0))
             }
             Op::Log => {
                 let x = self.value(&args[1], next);
                 let b = self.value(&args[0], next);
-                format!("(log({x}) / log({b}))")
+                let log = self.flavour.libm("log");
+                format!("({log}({x}) / {log}({b}))")
             }
-            Op::Exp => self.call("exp", &args[0], level),
-            Op::Ln => self.call("log", &args[0], level),
+            Op::Exp => self.call(self.flavour.libm("exp"), &args[0], level),
+            Op::Ln => self.call(self.flavour.libm("log"), &args[0], level),
             Op::Factorial => self.call("sbmlsim_math_factorial", &args[0], level),
             Op::NormalPpf => self.call("sbmlsim_math_normal_ppf", &args[0], level),
             Op::NormalCdf => self.call("sbmlsim_math_normal_cdf", &args[0], level),
@@ -1081,6 +1119,9 @@ pub(crate) struct Unit {
     pub prefix: String,
     pub n_params: u32,
     pub qualifier: &'static str,
+    /// The arithmetic of the functions: [`Flavour::Mathlib`] in the C target,
+    /// [`Flavour::Double`] in the QFunction target.
+    pub(crate) flavour: Flavour,
     pub(crate) sites: Option<std::sync::Arc<HashMap<String, usize>>>,
 }
 
@@ -1094,7 +1135,7 @@ impl Unit {
         arguments: &str,
         body: impl FnOnce(&mut Body),
     ) {
-        let mut b = Body::new(self.n_params, Access::vectors());
+        let mut b = Body::new(self.n_params, Access::vectors()).with_flavour(self.flavour);
         b.sites = self.sites.clone();
         let context = self.sites.is_some() && !matches!(name, "event_sizes" | "sizes" | "defaults");
         let extra = if context { "History *ctx, " } else { "" };
@@ -1131,6 +1172,7 @@ pub(crate) fn source(
         prefix: symbol_prefix(&description.id),
         n_params: model.parameters.len() as u32,
         qualifier: "",
+        flavour: Flavour::Mathlib,
         sites: history.map(|h| {
             std::sync::Arc::new(
                 h.sites
@@ -1151,7 +1193,8 @@ pub(crate) fn source(
     .unwrap();
     unit.code
         .push_str("#include <math.h>\n#include <stdint.h>\n\n");
-    unit.code.push_str(&math("static inline"));
+    unit.code.push_str(&mathlib_source());
+    unit.code.push_str(&math_mathlib("static inline"));
     unit.code.push_str(&NORMAL.replace("$Q", "static inline"));
     unit.code.push('\n');
 

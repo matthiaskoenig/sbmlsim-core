@@ -11,6 +11,9 @@
 //! with `SUNDIALS_INDEX_SIZE=32` and no third-party library enabled: the sparse direct linear
 //! solver is the one of this crate (`csrc/sunlinsol_sparse.c` over `sbmlsim-sparse-lu`).
 //!
+//! Every source includes `sbmlsim_pow.h` first, which defines `pow` as the one of mathlib on every
+//! target ([`write_pow`]).
+//!
 //! Every source is the one of `third_party` but `cvodes.c` and `ida.c` of SUNDIALS, which are
 //! compiled from a copy in `OUT_DIR` with the secant of their root finding patched
 //! ([`ROOTFIND_PATCH`]), and `cvodes.c` with the weights of the forward sensitivities patched as
@@ -387,6 +390,10 @@ fn main() {
         build.define("NTIMER", None);
     }
     write_config(&include, compiler_name, flags, !windows);
+    // `pow` of mathlib for every C source (`SUNRpowerR` of the step size control), on every
+    // target, see [`write_pow`]
+    let pow = write_pow(&include);
+    build.flag("-include").flag(pow.display().to_string());
     build
         .include(&include)
         .include(sundials.join("include"))
@@ -526,6 +533,26 @@ static int sbmlsim_predict(N_Vector* zn, int q)
 
 static void cvPredict(CVodeMem cv_mem)
 {"#;
+
+/// Writes `sbmlsim_pow.h` into `include` and gives its path: `pow` of mathlib as C
+/// (`sbmlsim_mathlib::arm::c_source`), which every source of the crate includes first, and
+/// `pow` defined as a macro of it, so the `SUNRpowerR` of SUNDIALS (the factors of the step
+/// size of CVODES and IDA) computes the bits of mathlib and not those of the C library of the
+/// target: `<math.h>` of glibc takes another `pow` on a processor with fused multiply adds, which
+/// differs in the last bit of about 1 in 1500 results and with it the step sizes, from those of
+/// wasi-libc, whose `pow` is the one of mathlib (both are ARM optimized-routines).
+fn write_pow(include: &Path) -> PathBuf {
+    fs::create_dir_all(include).unwrap();
+    let path = include.join("sbmlsim_pow.h");
+    let text = format!(
+        "/* pow of mathlib (sbmlsim-csolvers, build.rs) */\n\
+         #ifndef SBMLSIM_POW_H\n#define SBMLSIM_POW_H\n#include <math.h>\n{}\n\
+         #define pow(x, y) sbmlsim_sundials_pow((x), (y))\n#endif\n",
+        sbmlsim_mathlib::arm::c_source("sbmlsim_sundials_")
+    );
+    fs::write(&path, text).unwrap();
+    path
+}
 
 /// Writes `source` with [`ROOTFIND_PATCH`] for the members of `prefix`, and the one of CVODES
 /// with [`SENSITIVITY_WEIGHTS_PATCH`] and [`PREDICT_PATCH`] as well, into `dir` and gives the

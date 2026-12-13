@@ -84,7 +84,8 @@ pub(crate) fn helpers(unit: &mut Unit, model: &Model, plan: &HistoryPlan) {
     for (i, e) in plan.sites.iter().enumerate() {
         let indices = algebraic_dependencies(model, e);
         let make = || {
-            let mut b = Body::new(model.parameters.len() as u32, Access::vectors());
+            let mut b = Body::new(model.parameters.len() as u32, Access::vectors())
+                .with_flavour(unit.flavour);
             b.sites = unit.sites.clone();
             b
         };
