@@ -101,8 +101,12 @@ SOLVER_OF: dict[str, str] = {"klu": "sparse"}
 JACOBIAN: str = "analytic"
 
 #: The counters of the integrator the hosts of sbmlsim-core are compared by: Node and Chrome
-#: run the same `engine.wasm` and `model.wasm` and agree to the bit, the native model code of
-#: the C target may differ from `model.wasm` in the last bits and so in a step.
+#: run the same `engine.wasm` and `model.wasm` and agree to the bit. The native model code of
+#: the C target calls `exp`, `log` and `pow` of `<math.h>`, which glibc dispatches to variants
+#: with fused multiply-adds on a processor which has them, while mathlib is their port without
+#: (`crates/mathlib`), so a model with them may take other steps natively: the perfusion does
+#: on an i7-12700 in 0.86.0 and 0.87.0 alike, and takes the steps of `model.wasm` under
+#: `GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA,-AVX2`.
 COUNTERS: tuple[str, ...] = (
     "steps",
     "rhs_evals",
@@ -885,8 +889,9 @@ def caption_part(data: Mapping[str, Any]) -> str:
             )
             text += (
                 " Node and Chrome take the same steps in every configuration, and native "
-                f"too but on {where}, whose model code of the C target differs from "
-                "`model.wasm` in the last bits."
+                f"too but on {where}: the model code of the C target calls `exp`, `log` "
+                "and `pow` of the C library, which on a processor with fused multiply-adds "
+                "differ from those of mathlib, which `model.wasm` calls, in the last bits."
             )
     return text
 
