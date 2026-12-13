@@ -203,6 +203,35 @@ IDA's delta-cj threshold of 0.25. Raising delta-gamma to 0.60 made perfusion GMR
 about 4% faster but made midazolam about 30% slower. IDA's alternatives did not give
 a consistent improvement. [Threshold samples and reference comparisons](performance-review/solver/thresholds.json.gz).
 
+### Call-time experiments of December 2026
+
+Taken: native models with `exp`, `log` and `pow` of mathlib (#462, the bits of
+`engine.wasm`), the prediction of CVODES in one pass (#463, bit-identical, 4 to 6 %
+native and 7 to 10 % in Node on the small models) and compiled kernels of the sparse
+LU in the library of a native model (#464, bit-identical, 19 to 37 % native on every
+model with the sparse solver). Measured on an exclusive hu-hpc node (EPYC 7713), A/B
+inside one binary, ABBA rounds; the ratios below are time with the change / without.
+
+Not adopted:
+
+- `CVodeSetLSetupFrequency` 30, 40 and 50 instead of 20 (direct solvers): no consistent
+  gain. 40: perfusion 1.009, mp_core 0.954, chen 0.991, mp_flat 1.061; 50: perfusion
+  1.079, mp_flat 1.108, repressilator 0.890. The step counts move by up to 20 %.
+- The weighted root mean square norm with four partial sums: 0.94 to 0.97 on chen,
+  hctz, midazolam and perfusion, 1.025 on mp_flat, geometric mean 0.986 over nine
+  models. It changes the bits of every host and the step counts by up to 4 %.
+- `wasm-opt -O3` (binaryen 132) of `engine.wasm`, in Node 24: 0.97 to 1.02 (mp_core
+  1.018, perfusion 0.973), within the spread of a cross-build comparison.
+- In the sparse LU: the reciprocal of the pivot instead of the division (refactorization
+  within noise, solve 0.94, bits change) and a flat task list of the solve instead of
+  its loops over blocks and columns (no gain, chen 1.15); see #464.
+
+Open: a compiled LU kernel in `model.wasm`. In Node the sparse solve and refactorization
+take 24 % of an hctz simulation; a kernel in the module needs the ordering of the solver
+(AMD, C) in the compiler, which builds for `wasm32-unknown-unknown`, and optional
+imports of `engine.wasm`. The C target still calls `sin`, `cos`, `tanh`, `log10`,
+`log1p` and `expm1` of `<math.h>`, so a model of them (chen) differs from wasm natively.
+
 ## Ordinary ODE controls
 
 All 54 frozen ordinary/prepared ODE jobs reproduced every result bit and all 28
