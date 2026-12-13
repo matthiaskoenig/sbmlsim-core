@@ -37,7 +37,7 @@ print(out.values)  # a float64 array, (rows, columns)
 
 Native compilation generates the model callbacks in C and links them into a shared library, so the machine which prepares a model needs a C compiler. `model.native_c_provenance` records the compiler, flags and hashes. Reuse a loaded model, its instances and prepared requests across evaluations.
 
-The browser's WebAssembly math library can round differently from the native one: native and browser trajectories agree within the model's tolerances, not bitwise.
+The native model computes `exp`, `log` and `pow` with the functions of the browser's WebAssembly math library (mathlib), and so does the step size control of the integrator, so a model whose math calls no other function gives the browser's trajectories to the bit, on any processor. The other functions (trigonometric, hyperbolic, `log10`, `log1p`, `expm1`) come from the C library of the machine, which can round differently: there native and browser trajectories agree within the model's tolerances, not bitwise.
 
 ## Compile and simulate
 

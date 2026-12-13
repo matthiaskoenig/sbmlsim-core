@@ -187,15 +187,15 @@ def test_the_chain_is_the_one_of_roadrunner() -> None:
     resized = dict(record()["changes"])["Vli_nofat"]
     assert numpy.allclose(found[:, acoa], 0.1, rtol=1e-12)
     assert numpy.allclose(expected[:, acoa], 0.1 * 1.5 / resized, rtol=1e-12)
-    # the bits of the native engine where the C library is glibc on x86_64, whose `pow` the
-    # step size control of CVODE takes; the chain of engine.wasm (`js/test/stepper.test.mjs`)
-    # agrees with it within the tolerances of the integrator, not to the bit
+    # the bits of the native engine on linux x86_64 with glibc, whose step size control of
+    # CVODE takes the `pow` of mathlib, not the one of the C library; the chain of
+    # engine.wasm (`js/test/stepper.test.mjs`) has the scalar tolerance and its own hash
     if (platform.system(), platform.machine(), platform.libc_ver()[0]) == (
         "Linux",
         "x86_64",
         "glibc",
     ):
-        assert fnv1a(found) == 0x6E48119C41FCDEC5
+        assert fnv1a(found) == 0x9C24E041CB0284E2
 
 
 def test_steppers_of_the_model_on_threads_have_the_bits_of_one_thread() -> None:

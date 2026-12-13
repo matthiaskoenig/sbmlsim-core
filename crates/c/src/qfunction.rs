@@ -252,6 +252,7 @@ pub fn generate_qfunction_model(model: &Model) -> Result<QSource, CError> {
         prefix,
         n_params: n_parameters as u32,
         qualifier: "CEED_QFUNCTION_HELPER ",
+        flavour: emit::Flavour::Double,
     };
     writeln!(
         unit.code,

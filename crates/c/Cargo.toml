@@ -17,6 +17,8 @@ sbmlsim-abi = { path = "../abi" }
 sbmlsim-codegen = { path = "../codegen" }
 sbmlsim-engine = { path = "../engine" }
 sbmlsim-ir = { path = "../ir" }
+# exp, log and pow of mathlib as C, which the C target calls, so it computes the bits of wasm
+sbmlsim-mathlib = { path = "../mathlib" }
 sbmlsim-sbml = { path = "../sbml" }
 # the exact arithmetic of the conservation laws of the CUDA target
 num-bigint = "0.4"
@@ -34,6 +36,4 @@ regex = "1"
 # the WebAssembly model, which the tests compare the native one with
 sbmlsim-compiler = { path = "../compiler" }
 sbmlsim-host = { path = "../host", default-features = false, features = ["wasm-runtime"] }
-# the math functions of the WebAssembly model, which the tests compare those of C with
-sbmlsim-mathlib = { path = "../mathlib" }
 serde_json.workspace = true

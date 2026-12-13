@@ -289,7 +289,7 @@ fn agrees(a: f64, b: f64, relative: f64) -> bool {
 
 /// The right hand side and the Jacobian of the C model and of the WebAssembly model at 100
 /// random states and times: the same expressions in the same order, the math functions of
-/// `<math.h>` against those of mathlib.
+/// `<math.h>` (but `exp`, `log` and `pow`, which are those of mathlib) against those of mathlib.
 fn compare_functions(sbml: &str, state: impl Fn(&mut Random, f64) -> f64) {
     compare_driven_functions(sbml, &[], state);
 }

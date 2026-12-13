@@ -210,7 +210,7 @@ let result = engine.simulate(&request)?;
 | compiler | `$CC`, else `cc`, with `-O3 -march=native -ffp-contract=off -fno-fast-math -fPIC -shared` |
 | cache | `$SBMLSIM_C_CACHE`, else `$XDG_CACHE_HOME/sbmlsim/c`, else `~/.cache/sbmlsim/c`; one library per source, compiler, flags and processor; safe for parallel processes |
 | errors | `CError`: `Unsupported { feature }`, `NoCompiler { command }`, `Compiler { command, stderr }`, `Load`, `Model` |
-| accuracy | `<math.h>` instead of mathlib: a simulation matches `engine.wasm` within the integration tolerances, not bitwise |
+| accuracy | `exp`, `log` and `pow` of mathlib, written into the C, and the other functions (trigonometric, hyperbolic, `log10`, `log1p`, `expm1`) of `<math.h>`: a model whose math calls no other function simulates to the bits and the counters of `engine.wasm` on any processor, with or without fused multiply adds; any other one within the integration tolerances |
 | Jacobian | colored finite differences over the sparsity pattern where no analytic state derivatives exist |
 | delays | supported, with historical values evaluated in C |
 

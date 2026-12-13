@@ -14,7 +14,10 @@
 //! changes a result in round to nearest. Worst case errors (without fma): `exp` 0.511 ulp, `log` 0.52 ulp,
 //! `pow` 0.54 ulp.
 
+mod c;
 mod data;
+
+pub use c::c_source;
 
 use data::*;
 

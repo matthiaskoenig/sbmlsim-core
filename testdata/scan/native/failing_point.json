@@ -1,10 +1,10 @@
 {
  "case": "failing_point",
  "model": "scan_fold.xml",
- "core_version": "0.86.0",
+ "core_version": "0.87.0",
  "description": {
   "contract": "model/2",
-  "compiler": "sbmlsim-compiler 0.86.0",
+  "compiler": "sbmlsim-compiler 0.87.0",
   "id": "scan_fold",
   "states": [
    {
@@ -1044,7 +1044,7 @@
    },
    "changes": [],
    "errors": [
-    "blowup=1, kb=2.0: RuntimeError: The engine 'core' failed to simulate the model 'scan_fold': integration failed at t = 0.49999998904690723 (flag -1): CVode: At t = 0.499999989046907, mxstep steps taken before reaching tout."
+    "blowup=1, kb=2.0: RuntimeError: The engine 'core' failed to simulate the model 'scan_fold': integration failed at t = 0.4999999890469133 (flag -1): CVode: At t = 0.499999989046913, mxstep steps taken before reaching tout."
    ]
   }
  },
