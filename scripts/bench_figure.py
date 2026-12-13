@@ -177,12 +177,13 @@ def _plain(value: float, _position: int = 0) -> str:
         _position: The position matplotlib passes and the formatter ignores.
 
     Returns:
-        The number to two significant digits and without an exponent, e.g. `0.02` or `150`.
+        The number to three significant digits and without an exponent, e.g. `0.02` or `27.5`.
     """
     if value <= 0:
         return ""
-    # `g` of the value rounded to two digits, which writes 100 and not 1e+02
-    return f"{float(f'{value:.2g}'):g}"
+    # `g` of the value rounded to three digits, which writes 100 and not 1e+02, and 27.5 of an
+    # axis of less than a decade as it is and not as 28
+    return f"{float(f'{value:.3g}'):g}"
 
 
 def quartiles(rounds: Sequence[float]) -> tuple[float, float]:
@@ -594,7 +595,7 @@ def _thin_ticks(fig: Figure) -> None:
             if not label.get_text():
                 continue
             box = label.get_window_extent(renderer=renderer)
-            if kept is not None and box.x0 < kept + 3.0:
+            if kept is not None and box.x0 < kept + 6.0:
                 label.set_visible(False)
                 continue
             kept = box.x1
