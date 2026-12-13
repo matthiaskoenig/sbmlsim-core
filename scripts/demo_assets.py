@@ -23,21 +23,24 @@ import argparse
 import base64
 import hashlib
 import json
+import re
 import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
 
 # the release of the npm package the demo runs, raised with a release
-NPM_VERSION = "0.87.0"
+NPM_VERSION = "0.88.0"
 REGISTRY = "https://registry.npmjs.org/sbmlsim-core"
 
 # what is taken out of the package, by its path in the tarball
 VENDORED: dict[str, str] = {
     "package/calls.mjs": "calls.mjs",
     "package/compile.mjs": "compile.mjs",
+    "package/fitproblem.mjs": "fitproblem.mjs",
     "package/loader.mjs": "loader.mjs",
     "package/petab.mjs": "petab.mjs",
+    "package/pool.mjs": "pool.mjs",
     "package/stepper.mjs": "stepper.mjs",
     "package/runtime/compiler.wasm": "compiler.wasm",
     "package/runtime/engine.wasm": "engine.wasm",
@@ -55,6 +58,11 @@ COMMITTED: tuple[str, ...] = (
     "conversion/observables.tsv",
     "conversion/measurements.tsv",
     "conversion/parameters.tsv",
+)
+
+# a relative module specifier of an `import` or `export ... from` of a vendored module
+RELATIVE_IMPORT = re.compile(
+    r"""(?:\bfrom|^\s*import|\bimport\s*\()\s*["'](\./[^"']+)["']""", re.MULTILINE
 )
 
 DEMO_DIR = Path("docs/demo")
@@ -123,6 +131,31 @@ def vendor(tarball: bytes, out: Path) -> None:
                 (out / name).write_bytes(extracted.read())
 
 
+def unvendored_imports(out: Path) -> list[str]:
+    """Get the relative imports of the vendored modules which are not vendored.
+
+    A module of the package which a vendored module imports but `VENDORED` leaves out
+    fails the import of the page with a 404, so every one of them is a problem.
+
+    Args:
+        out: The directory of the demo.
+
+    Returns:
+        The problems, one per missing module and importer, sorted.
+    """
+    vendored = set(VENDORED.values())
+    problems: set[str] = set()
+    for name in vendored:
+        if not name.endswith(".mjs") or not (out / name).exists():
+            continue
+        source = (out / name).read_text(encoding="utf-8")
+        for specifier in RELATIVE_IMPORT.findall(source):
+            target = specifier.removeprefix("./")
+            if target not in vendored:
+                problems.add(f"{name} imports {target}, which is not vendored")
+    return sorted(problems)
+
+
 def digests(out: Path) -> dict[str, str]:
     """Get the digests of every asset of the demo.
 
@@ -165,6 +198,7 @@ def check(out: Path) -> int:
             problems.append(f"{name} is missing")
         elif _sha256(path) != digest:
             problems.append(f"{name} differs from the digest of {VERSION_FILE}")
+    problems.extend(unvendored_imports(out))
     if problems:
         for problem in problems:
             print(f"demo assets: {problem}")
@@ -193,6 +227,11 @@ def main() -> int:
 
     out.mkdir(parents=True, exist_ok=True)
     vendor(fetch_package(NPM_VERSION), out)
+    if missing := unvendored_imports(out):
+        for problem in missing:
+            print(f"demo assets: {problem}")
+        print("add the modules to VENDORED")
+        return 1
     (out / VERSION_FILE).write_text(
         json.dumps(
             {"npm_version": NPM_VERSION, "files": digests(out)},
