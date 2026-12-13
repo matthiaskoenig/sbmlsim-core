@@ -228,8 +228,8 @@ Not adopted:
 
 Open: a compiled LU kernel in `model.wasm`. In Node the sparse solve and refactorization
 take 24 % of an hctz simulation; a kernel in the module needs the ordering of the solver
-(AMD, C) in the compiler, which builds for `wasm32-unknown-unknown`, and optional
-imports of `engine.wasm`. The C target still calls `sin`, `cos`, `tanh`, `log10`,
+(AMD) in the compiler, which builds for `wasm32-unknown-unknown` (AMD is ported to Rust
+in `sbmlsim-sparse-lu` for it), and optional imports of `engine.wasm`. The C target still calls `sin`, `cos`, `tanh`, `log10`,
 `log1p` and `expm1` of `<math.h>`, so a model of them (chen) differs from wasm natively.
 
 ## Ordinary ODE controls

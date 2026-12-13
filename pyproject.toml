@@ -8,8 +8,8 @@ dynamic = ["version"]
 description = "Compile SBML models to WebAssembly and simulate them"
 readme = "python/README.md"
 license = "MIT"
-# the license of the code of sbmlsim-core. The extension embeds engine.wasm (SUNDIALS, AMD and
-# SuiteSparse_config) and plot.wasm (charton), links the renderer of the figures with its PNG
+# the license of the code of sbmlsim-core. The extension embeds engine.wasm (SUNDIALS and AMD,
+# ported to Rust in sbmlsim-sparse-lu) and plot.wasm (charton), links the renderer of the figures with its PNG
 # (resvg and its crates, the fonts Inter, Noto Sans Mono and Noto Sans Math) and, on every
 # target but macOS, mimalloc, which keep their own licenses, all of them permissive; their
 # licenses ask a binary distribution to carry their notices and texts (BSD-3-Clause,
