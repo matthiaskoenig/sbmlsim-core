@@ -48,17 +48,7 @@ mod ida;
 mod krylov;
 pub(crate) use ida::{ConstraintWorkspace, Constraints};
 
-/// The number of states above which [`LinearSolver::Auto`](sbmlsim_abi::LinearSolver::Auto)
-/// takes the sparse direct solver (`sbmlsim-sparse-lu`), else the dense solver.
-///
-/// Measured with the analytic Jacobian natively and in Node (`sbmlsim-core bench` and
-/// `js/bench.mjs`, the scaling models of `scripts/scaling_models.py` and the repressilator and
-/// the demo model of `bench/sbmlsim.toml`, 9 rounds of 40 simulations): the sparse solver is as
-/// fast as the dense solver at 5 to 6 states (0.96 to 1.04 of the dense time on both hosts)
-/// and faster above, 0.91 to 0.96 of the dense time at 8 states, 0.82 to 0.92 at 11 to 12, 0.76
-/// to 0.89 at 14 to 16; at 4 states the dense solver is 3 to 4 % faster. With KLU, the sparse
-/// solver before, the crossover in wasmtime was at 11 to 12 states and the threshold 12.
-pub const SPARSE_THRESHOLD: usize = 6;
+pub use sbmlsim_abi::SPARSE_THRESHOLD;
 
 /// The source of the Jacobian of a stiff configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

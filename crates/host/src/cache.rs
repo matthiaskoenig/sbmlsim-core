@@ -85,11 +85,13 @@ mod tests {
                 Runtime::embedded_with_cache(ModuleCache::Directory(path.into())).unwrap();
             let cache = runtime.cache.as_ref().unwrap();
             let warm = std::env::var_os(WARM).is_some();
-            assert_eq!(cache.cache_hits(), if warm { 1 } else { 0 });
-            assert_eq!(cache.cache_misses(), if warm { 0 } else { 1 });
+            // mathlib.wasm and the stubs of the kernels of the sparse LU with the runtime, then
+            // engine.wasm and model.wasm
+            assert_eq!(cache.cache_hits(), if warm { 2 } else { 0 });
+            assert_eq!(cache.cache_misses(), if warm { 0 } else { 2 });
             let actual = simulate(&runtime);
-            assert_eq!(cache.cache_hits(), if warm { 3 } else { 0 });
-            assert_eq!(cache.cache_misses(), if warm { 0 } else { 3 });
+            assert_eq!(cache.cache_hits(), if warm { 4 } else { 0 });
+            assert_eq!(cache.cache_misses(), if warm { 0 } else { 4 });
 
             let uncached = Runtime::embedded_with_cache(ModuleCache::Disabled).unwrap();
             assert_eq!(actual, simulate(&uncached));
@@ -100,7 +102,7 @@ mod tests {
             // Use a different custom section in each child so neither variant is warm.
             wasm.extend_from_slice(&[0, 2, 1, if warm { b'y' } else { b'x' }]);
             runtime.load(&wasm, &desc).unwrap();
-            assert_eq!(cache.cache_misses(), if warm { 1 } else { 4 });
+            assert_eq!(cache.cache_misses(), if warm { 1 } else { 5 });
 
             // Description and module validation are still applied on cache hits.
             let (wasm, mut desc) = model();
@@ -202,17 +204,17 @@ mod tests {
                 .unwrap()
         };
         let expected = simulate(&open());
-        assert_eq!(corrupt_entries(&directory.path().join("modules")), 3);
+        assert_eq!(corrupt_entries(&directory.path().join("modules")), 4);
         let runtime = open();
         assert_eq!(simulate(&runtime), expected);
         let cache = runtime.cache.as_ref().unwrap();
         assert_eq!(cache.cache_hits(), 0);
-        assert_eq!(cache.cache_misses(), 3);
+        assert_eq!(cache.cache_misses(), 4);
         drop(runtime);
         let runtime = open();
         assert_eq!(simulate(&runtime), expected);
         let cache = runtime.cache.as_ref().unwrap();
-        assert_eq!(cache.cache_hits(), 3);
+        assert_eq!(cache.cache_hits(), 4);
         assert_eq!(cache.cache_misses(), 0);
     }
 

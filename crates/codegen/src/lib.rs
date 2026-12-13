@@ -57,6 +57,7 @@
 //! The crate does no file system or OS access, so it builds for `wasm32-unknown-unknown`.
 
 mod kernel;
+mod lu_kernel;
 mod math;
 pub mod probes;
 mod split;
@@ -77,7 +78,9 @@ use wasm_encoder::ValType::{F64, I32};
 pub use kernel::emit_kernel;
 use split::{Branch, End, Guard, Signature, Stmt, Tail};
 use wasm::{Ctx, ModuleBuilder};
-pub use wasm::{Limits, MAX_FUNCTION_BYTES, MAX_LOCALS, is_above_the_limits};
+pub use wasm::{
+    Limits, MAX_FUNCTION_BYTES, MAX_LOCALS, MAX_LU_KERNEL_STATEMENTS, is_above_the_limits,
+};
 
 /// The reason of a difference quotient which was asked for.
 pub const DIFFERENCE_REQUESTED: &str = "the difference quotient was requested";
@@ -191,6 +194,14 @@ fn emit_limited(
     } else {
         None
     };
+    // the kernels of the sparse LU, built once for every module tried below
+    let lu = lu_kernel::LuKernel::build(
+        model.states.len(),
+        model.n_algebraic,
+        !history.queries.is_empty(),
+        jacobian.pattern(),
+        limits,
+    );
     let emit = |parameters: Option<&derive::ParameterJacobianIr>| {
         if optimized && history.sites.is_empty() {
             // the common subexpressions add locals: without them when a function is above the
@@ -211,6 +222,7 @@ fn emit_limited(
                     &history,
                     limits,
                     Some(&plan(true)),
+                    lu.as_ref(),
                 ),
                 &|| {
                     within(
@@ -222,13 +234,34 @@ fn emit_limited(
                             &history,
                             limits,
                             Some(&plan(false)),
+                            lu.as_ref(),
                         ),
-                        &|| module(model, &jacobian, parameters, d, &history, limits, None),
+                        &|| {
+                            module(
+                                model,
+                                &jacobian,
+                                parameters,
+                                d,
+                                &history,
+                                limits,
+                                None,
+                                lu.as_ref(),
+                            )
+                        },
                     )
                 },
             )
         } else {
-            module(model, &jacobian, parameters, d, &history, limits, None)
+            module(
+                model,
+                &jacobian,
+                parameters,
+                d,
+                &history,
+                limits,
+                None,
+                lu.as_ref(),
+            )
         }
     };
     // a `model_jac_p` above the limits is left out, as the only function of the module which
@@ -540,6 +573,8 @@ fn returning<'e>(program: &'e Program, end: fn(&'e Expr) -> End<'e>) -> Branch<'
 /// The module of a model with the root functions of its discontinuities
 /// ([`Model::discontinuity_roots`]): the code as written, or the programs of `plan` (the
 /// optimizer).
+// the parts of a model the module is written from, each of its own kind
+#[allow(clippy::too_many_arguments)]
 fn module(
     model: &Model,
     jacobian: &JacobianIr,
@@ -548,9 +583,18 @@ fn module(
     history: &probes::HistoryPlan,
     limits: Limits,
     plan: Option<&Plan>,
+    lu: Option<&lu_kernel::LuKernel>,
 ) -> Result<(Vec<u8>, u32), CompileError> {
     if let Some(plan) = plan {
-        let wasm = optimized_module(model, jacobian, parameters, discontinuities, limits, plan)?;
+        let wasm = optimized_module(
+            model,
+            jacobian,
+            parameters,
+            discontinuities,
+            limits,
+            plan,
+            lu,
+        )?;
         return Ok((wasm, plan.n_constants()));
     }
     let mut m = ModuleBuilder::default();
@@ -732,6 +776,9 @@ fn module(
     m.sequence(&sig(abi::ASSIGN, &[F64, I32, I32], &[], VECTORS), &assign)?;
 
     size_functions(&mut m, model, jacobian, discontinuities, n_constants)?;
+    if let Some(kernel) = lu {
+        kernel.add(&mut m);
+    }
     Ok((m.finish(), n_constants))
 }
 
@@ -868,6 +915,7 @@ fn optimized_module(
     discontinuities: &[Expr],
     limits: Limits,
     plan: &Plan,
+    lu: Option<&lu_kernel::LuKernel>,
 ) -> Result<Vec<u8>, CompileError> {
     let mut m = ModuleBuilder::default();
     m.limits = limits;
@@ -1009,6 +1057,9 @@ fn optimized_module(
     m.sequence(&sig(abi::ASSIGN, &[F64, I32, I32], &[], VECTORS), &assign)?;
 
     size_functions(&mut m, model, jacobian, discontinuities, plan.n_constants())?;
+    if let Some(kernel) = lu {
+        kernel.add(&mut m);
+    }
     Ok(m.finish())
 }
 
@@ -1619,6 +1670,7 @@ mod tests {
         let mut limits = Limits {
             bytes: 0,
             locals: 4 + model.assignment_rules.len() + derivatives.len(),
+            ..Limits::default()
         };
         while !fits(limits) {
             limits.bytes += 1;
@@ -1657,6 +1709,7 @@ mod tests {
         let limits = Limits {
             bytes: MAX_FUNCTION_BYTES,
             locals: 5,
+            ..Limits::default()
         };
         let (wasm, d) = emit_limited(&m, JacobianChoice::Auto, limits, true, true).unwrap();
         assert_eq!(exps(&wasm), 4);
@@ -1667,6 +1720,7 @@ mod tests {
         let tight = Limits {
             bytes: MAX_FUNCTION_BYTES,
             locals: 3,
+            ..Limits::default()
         };
         assert!(emit_limited(&m, JacobianChoice::Auto, tight, true, true).is_err());
     }
@@ -1681,11 +1735,13 @@ mod tests {
             .map(|locals| Limits {
                 bytes: MAX_FUNCTION_BYTES,
                 locals,
+                ..Limits::default()
             })
             .collect();
         limits.extend((1..=200).map(|bytes| Limits {
             bytes,
             locals: MAX_LOCALS,
+            ..Limits::default()
         }));
         let mut compared = 0;
         for limits in limits {
@@ -1726,6 +1782,7 @@ mod tests {
         let limits = Limits {
             bytes: MAX_FUNCTION_BYTES,
             locals: 6,
+            ..Limits::default()
         };
         let analytic = derive::jacobian(&m);
         let mut written = ModuleBuilder::default();
@@ -1754,6 +1811,7 @@ mod tests {
             let limits = Limits {
                 bytes,
                 locals: MAX_LOCALS,
+                ..Limits::default()
             };
             let mut written = ModuleBuilder::default();
             written.limits = limits;
@@ -1792,6 +1850,7 @@ mod tests {
         let limits = Limits {
             bytes: MAX_FUNCTION_BYTES,
             locals: 6,
+            ..Limits::default()
         };
         let (_, d) = emit_limited(&m, JacobianChoice::Auto, limits, false, true).unwrap();
         let JacobianKind::ColoredDifference {
@@ -1820,6 +1879,7 @@ mod tests {
         let tight = Limits {
             bytes: MAX_FUNCTION_BYTES,
             locals: 4,
+            ..Limits::default()
         };
         let error = emit_limited(&m, JacobianChoice::Auto, tight, false, true).unwrap_err();
         assert!(

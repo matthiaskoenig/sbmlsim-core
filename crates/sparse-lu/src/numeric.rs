@@ -6,7 +6,7 @@ use crate::{Error, NONE, Symbolic};
 
 mod kernel;
 
-pub use kernel::{Kernel, RefactorFn, SolveFn};
+pub use kernel::{Factor, Kernel, KernelSink, RefactorFn, SolveFn};
 
 /// The settings of a factorization.
 #[derive(Debug, Clone, Copy, PartialEq)]

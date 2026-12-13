@@ -15,7 +15,7 @@
 
 use sbmlsim_abi::ModelDescription;
 use sbmlsim_engine::SPARSE_THRESHOLD;
-use sbmlsim_sparse_lu::{Amd, Numeric, Options, Symbolic};
+use sbmlsim_sparse_lu::{Amd, Numeric};
 
 /// The largest kernel written, in statements (`Numeric::kernel_statements`): a bound of the
 /// time of the compilation of a model (about 12 s for the 50 000 statements of a model of 919
@@ -36,39 +36,6 @@ pub(crate) fn kernel_source(description: &ModelDescription, prefix: &str) -> Opt
         return None;
     }
     let pattern = description.jacobian.pattern();
-    if pattern.col_ptr.len() != n + 1 {
-        return None;
-    }
-    // the pattern of the solver: a missing diagonal entry first in its column
-    let mut colptr = Vec::with_capacity(n + 1);
-    let mut rowind = Vec::with_capacity(pattern.row_idx.len() + n);
-    colptr.push(0i32);
-    for j in 0..n {
-        let rows = &pattern.row_idx[pattern.col_ptr[j] as usize..pattern.col_ptr[j + 1] as usize];
-        if !rows.contains(&(j as u32)) {
-            rowind.push(j as i32);
-        }
-        rowind.extend(rows.iter().map(|&r| r as i32));
-        colptr.push(rowind.len() as i32);
-    }
-    let symbolic = Symbolic::analyze(n, &colptr, &rowind, &mut Amd::new()).ok()?;
-    // a matrix of the pattern whose diagonal dominates: the pivots of the threshold partial
-    // pivoting are its diagonal entries; distinct small values outside the diagonal, so no
-    // entry of the factors cancels to zero
-    let mut values = Vec::with_capacity(rowind.len());
-    for j in 0..n {
-        let (start, end) = (colptr[j] as usize, colptr[j + 1] as usize);
-        for (e, &row) in (start..end).zip(&rowind[start..end]) {
-            values.push(if row as usize == j {
-                1.0
-            } else {
-                1e-6 * (1.0 + (e % 97) as f64 / 97.0)
-            });
-        }
-    }
-    let mut numeric = Numeric::new();
-    numeric
-        .factor(&symbolic, &values, &Options::default())
-        .ok()?;
+    let numeric = Numeric::for_kernel(n, &pattern.col_ptr, &pattern.row_idx, &mut Amd::new())?;
     numeric.kernel_source(&format!("{prefix}{KERNEL_INFIX}"), MAX_KERNEL_STATEMENTS)
 }

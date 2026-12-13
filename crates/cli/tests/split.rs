@@ -206,10 +206,12 @@ fn split_bits_equal() {
         Limits {
             bytes: 160,
             locals: 12,
+            ..Limits::default()
         },
         Limits {
             bytes: 80,
             locals: 8,
+            ..Limits::default()
         },
     ] {
         for optimize in [true, false] {

@@ -353,6 +353,25 @@ export function validateModelBytes(source) {
   }
 }
 
+/**
+ * The exports of a model with stubs of the optional kernels of the sparse LU
+ * (`model_lu_fingerprint`, `model_lu_refactor`, `model_lu_solve`), which engine.wasm imports,
+ * for a model without them: a fingerprint of 0, which no factorization has, so the engine never
+ * calls the other two. A model exports the three together or none.
+ */
+function withLuStubs(exports) {
+  const names = ["model_lu_fingerprint", "model_lu_refactor", "model_lu_solve"];
+  const present = names.filter((name) => typeof exports[name] === "function").length;
+  if (present === names.length) return exports;
+  if (present !== 0) {
+    throw new Error("model.wasm exports some of the functions of the kernel of the sparse LU, not all");
+  }
+  const missing = () => {
+    throw new Error("model.wasm has no kernel of the sparse LU");
+  };
+  return { ...exports, model_lu_fingerprint: () => 0n, model_lu_refactor: missing, model_lu_solve: missing };
+}
+
 /** Checks that a model imports `env.memory` and otherwise only functions of mathlib. */
 function checkModel(modelModule, mathlibModule) {
   const math = new Set(
@@ -442,7 +461,7 @@ export async function createRuntime({
       try {
         engineInstance = await WebAssembly.instantiate(engineModule, {
           env: { memory },
-          model: model.exports,
+          model: withLuStubs(model.exports),
           [WASI]: wasi.imports,
         });
       } catch (error) {

@@ -131,18 +131,6 @@ impl Numeric {
             self.fingerprint
         )
         .unwrap();
-        self.write_refactor(&mut c, prefix);
-        self.write_solve(&mut c, prefix);
-        c.push_str(
-            "#if defined(__GNUC__) && !defined(__clang__)\n#pragma GCC pop_options\n#endif\n",
-        );
-        Some(c)
-    }
-
-    /// The refactorization of [`Numeric::refactor`] after the scaling: column by column, the
-    /// scaled entries of the matrix into the locals of the column (those above its block into
-    /// `ox` in their order), the eliminations in the stored order of `U`, the pivot, then `L`.
-    fn write_refactor(&self, c: &mut String, prefix: &str) {
         writeln!(
             c,
             "int32_t {prefix}refactor(const double *restrict v, const double *restrict rinv, \
@@ -150,68 +138,8 @@ impl Numeric {
              double *restrict ox, double tol, int32_t check) {{"
         )
         .unwrap();
-        let mut off = 0usize;
-        for block in self.blocks.windows(2) {
-            let (k1, k2) = (block[0] as usize, block[1] as usize);
-            for k in k1..k2 {
-                c.push_str(" {\n");
-                let pivot = [k as u32];
-                let rows = self.ui[self.up[k] as usize..self.up[k + 1] as usize]
-                    .iter()
-                    .chain(&pivot)
-                    .chain(&self.li[self.lp[k] as usize..self.lp[k + 1] as usize]);
-                for r in rows {
-                    writeln!(c, "  double x{r} = 0.0;").unwrap();
-                }
-                let col = self.colperm[k] as usize;
-                for e in self.colptr[col] as usize..self.colptr[col + 1] as usize {
-                    let row = self.rowind[e] as usize;
-                    let at = self.rowpos[row] as usize;
-                    if at < k1 {
-                        writeln!(c, "  ox[{off}] = v[{e}] * rinv[{row}];").unwrap();
-                        off += 1;
-                    } else {
-                        writeln!(c, "  x{at} = v[{e}] * rinv[{row}];").unwrap();
-                    }
-                }
-                for (q, j) in column(&self.up, &self.ui, k) {
-                    writeln!(c, "  ux[{q}] = x{j};").unwrap();
-                    for (l, i) in column(&self.lp, &self.li, j as usize) {
-                        writeln!(c, "  x{i} -= lx[{l}] * x{j};").unwrap();
-                    }
-                }
-                // the choice of the pivoting of `Numeric::factor`: the largest magnitude of the
-                // candidates (a NaN is none), the diagonal kept at or above its threshold
-                c.push_str("  if (check) {\n   double m = 0.0, a;\n");
-                let candidates =
-                    std::iter::once(k as u32).chain(column(&self.lp, &self.li, k).map(|(_, i)| i));
-                for i in candidates {
-                    writeln!(c, "   a = fabs(x{i}); if (a > m) m = a;").unwrap();
-                }
-                writeln!(
-                    c,
-                    "   if (!(m > 0.0) || !(fabs(x{k}) >= tol * m)) return -1;\n  }}"
-                )
-                .unwrap();
-                writeln!(
-                    c,
-                    "  if (x{k} == 0.0) return {};\n  diag[{k}] = x{k};",
-                    k + 1
-                )
-                .unwrap();
-                for (l, i) in column(&self.lp, &self.li, k) {
-                    writeln!(c, "  lx[{l}] = x{i} / x{k};").unwrap();
-                }
-                c.push_str(" }\n");
-            }
-        }
+        self.write_refactor(&mut CSink(&mut c));
         c.push_str(" return 0;\n}\n");
-    }
-
-    /// The solve of [`Numeric::solve`]: the scaled, permuted right hand side into locals, the
-    /// blocks from the last on (the forward substitution with `L`, the backward one with `U`,
-    /// the entries above the block), and the locals into `b` in the order of the columns.
-    fn write_solve(&self, c: &mut String, prefix: &str) {
         writeln!(
             c,
             "void {prefix}solve(double *restrict b, const double *restrict rinv, \
@@ -219,35 +147,277 @@ impl Numeric {
              const double *restrict diag, const double *restrict ox) {{"
         )
         .unwrap();
+        self.write_solve(&mut CSink(&mut c));
+        c.push_str("}\n");
+        c.push_str(
+            "#if defined(__GNUC__) && !defined(__clang__)\n#pragma GCC pop_options\n#endif\n",
+        );
+        Some(c)
+    }
+
+    /// The factorization whose kernels a compiler writes for a model of `n` states with the
+    /// Jacobian pattern `col_ptr`, `row_idx` (CSC, rows ascending): the pattern of the solver,
+    /// a missing diagonal entry first in its column (CVODE prepends it to its column, as
+    /// `csrc/sunmatrix_sparse_fixed.c` of `sbmlsim-csolvers` stores it), analyzed as the solver
+    /// analyzes it (block triangular form, `ordering` for the blocks, which must be the one of
+    /// the solver), and factorized with a matrix of it whose diagonal dominates: the matrices of
+    /// a stiff integration are dominated by their diagonal, so the threshold partial pivoting
+    /// of the solver keeps these diagonal pivots, and the factors have the structure of this
+    /// factorization. `None` for a pattern which is not one of `n` columns or which the
+    /// analysis refuses.
+    pub fn for_kernel(
+        n: usize,
+        col_ptr: &[u32],
+        row_idx: &[u32],
+        ordering: &mut dyn crate::Ordering,
+    ) -> Option<Numeric> {
+        if col_ptr.len() != n + 1 {
+            return None;
+        }
+        let mut colptr = Vec::with_capacity(n + 1);
+        let mut rowind = Vec::with_capacity(row_idx.len() + n);
+        colptr.push(0i32);
+        for j in 0..n {
+            let rows = row_idx.get(col_ptr[j] as usize..col_ptr[j + 1] as usize)?;
+            if !rows.contains(&(j as u32)) {
+                rowind.push(j as i32);
+            }
+            rowind.extend(rows.iter().map(|&r| r as i32));
+            colptr.push(i32::try_from(rowind.len()).ok()?);
+        }
+        let symbolic = crate::Symbolic::analyze(n, &colptr, &rowind, ordering).ok()?;
+        // distinct small values outside the diagonal, so no entry of the factors cancels to zero
+        let mut values = Vec::with_capacity(rowind.len());
+        for j in 0..n {
+            let (start, end) = (colptr[j] as usize, colptr[j + 1] as usize);
+            for (e, &row) in (start..end).zip(&rowind[start..end]) {
+                values.push(if row as usize == j {
+                    1.0
+                } else {
+                    1e-6 * (1.0 + (e % 97) as f64 / 97.0)
+                });
+            }
+        }
+        let mut numeric = Numeric::new();
+        numeric
+            .factor(&symbolic, &values, &crate::Options::default())
+            .ok()?;
+        Some(numeric)
+    }
+
+    /// Whether this factorization has kernels of at most `max_statements` statements
+    /// ([`Numeric::kernel_statements`]), which [`Numeric::write_refactor`] and
+    /// [`Numeric::write_solve`] write: a valid factorization.
+    pub fn has_kernel(&self, max_statements: usize) -> bool {
+        self.valid && self.kernel_statements() <= max_statements
+    }
+
+    /// The refactorization of [`Numeric::refactor`] after the scaling, as the operations of a
+    /// [`KernelSink`]: column by column, the scaled entries of the matrix into the locals of
+    /// the column (those above its block into `ox` in their order), the eliminations in the
+    /// stored order of `U`, the check of the pivoting, the pivot, then `L`. Nothing for a
+    /// factorization which is not valid.
+    pub fn write_refactor(&self, sink: &mut impl KernelSink) {
+        if !self.valid {
+            return;
+        }
+        let mut off = 0usize;
+        let mut rows = Vec::new();
+        let mut candidates = Vec::new();
+        for block in self.blocks.windows(2) {
+            let (k1, k2) = (block[0] as usize, block[1] as usize);
+            for k in k1..k2 {
+                rows.clear();
+                rows.extend(
+                    self.ui[self.up[k] as usize..self.up[k + 1] as usize]
+                        .iter()
+                        .chain(&[k as u32])
+                        .chain(&self.li[self.lp[k] as usize..self.lp[k + 1] as usize])
+                        .map(|&r| r as usize),
+                );
+                sink.column(k, &rows);
+                let col = self.colperm[k] as usize;
+                for e in self.colptr[col] as usize..self.colptr[col + 1] as usize {
+                    let row = self.rowind[e] as usize;
+                    let at = self.rowpos[row] as usize;
+                    if at < k1 {
+                        sink.scatter_outside(off, e, row);
+                        off += 1;
+                    } else {
+                        sink.scatter(at, e, row);
+                    }
+                }
+                for (q, j) in column(&self.up, &self.ui, k) {
+                    sink.store_u(q, j as usize);
+                    for (l, i) in column(&self.lp, &self.li, j as usize) {
+                        sink.eliminate(i as usize, l, j as usize);
+                    }
+                }
+                // the choice of the pivoting of `Numeric::factor`: the largest magnitude of the
+                // candidates (a NaN is none), the diagonal kept at or above its threshold
+                candidates.clear();
+                candidates.push(k);
+                candidates.extend(column(&self.lp, &self.li, k).map(|(_, i)| i as usize));
+                sink.check(k, &candidates);
+                sink.pivot(k);
+                for (l, i) in column(&self.lp, &self.li, k) {
+                    sink.store_l(l, i as usize, k);
+                }
+                sink.end_column(k);
+            }
+        }
+    }
+
+    /// The solve of [`Numeric::solve`] as the operations of a [`KernelSink`]: the scaled,
+    /// permuted right hand side into locals, the blocks from the last on (the forward
+    /// substitution with `L`, the backward one with `U`, the entries above the block), and the
+    /// locals into `b` in the order of the columns. Nothing for a factorization which is not
+    /// valid.
+    pub fn write_solve(&self, sink: &mut impl KernelSink) {
+        if !self.valid {
+            return;
+        }
         for (k, &row) in self.rowperm.iter().enumerate() {
-            writeln!(c, " double w{k} = b[{row}] * rinv[{row}];").unwrap();
+            sink.load(k, row as usize);
         }
         for block in self.blocks.windows(2).rev() {
             let (k1, k2) = (block[0] as usize, block[1] as usize);
             if k2 - k1 == 1 {
-                writeln!(c, " w{k1} /= diag[{k1}];").unwrap();
+                sink.divide(k1);
             } else {
                 for k in k1..k2 {
                     for (q, i) in column(&self.lp, &self.li, k) {
-                        writeln!(c, " w{i} -= lx[{q}] * w{k};").unwrap();
+                        sink.subtract(i as usize, Factor::L, q, k);
                     }
                 }
                 for k in (k1..k2).rev() {
-                    writeln!(c, " w{k} /= diag[{k}];").unwrap();
+                    sink.divide(k);
                     for (q, i) in column(&self.up, &self.ui, k) {
-                        writeln!(c, " w{i} -= ux[{q}] * w{k};").unwrap();
+                        sink.subtract(i as usize, Factor::U, q, k);
                     }
                 }
             }
             for k in k1..k2 {
                 for (q, i) in column(&self.op, &self.oi, k) {
-                    writeln!(c, " w{i} -= ox[{q}] * w{k};").unwrap();
+                    sink.subtract(i as usize, Factor::Outside, q, k);
                 }
             }
         }
         for (k, &col) in self.colperm.iter().enumerate() {
-            writeln!(c, " b[{col}] = w{k};").unwrap();
+            sink.store(col as usize, k);
         }
-        c.push_str("}\n");
+    }
+}
+
+/// The array of the factors a solve reads: `lx`, `ux` or `ox`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Factor {
+    /// `lx`, the entries of `L` below the diagonal.
+    L,
+    /// `ux`, the entries of `U` above the diagonal.
+    U,
+    /// `ox`, the entries outside the diagonal blocks.
+    Outside,
+}
+
+/// The writer of a kernel ([`Numeric::write_refactor`], [`Numeric::write_solve`]): every
+/// operation of the refactorization and the solve in their order, for a backend which writes
+/// them as code (C in [`Numeric::kernel_source`], WebAssembly in the compiler of `model.wasm`).
+/// The arrays are those of [`RefactorFn`] and [`SolveFn`]; `x{r}` is the local of the row `r`
+/// of the column being refactored, `w{k}` the local of the position `k` of the solve.
+pub trait KernelSink {
+    /// The column `k` of the refactorization starts: `x{r} = 0.0` for every row of `rows`
+    /// (the rows of `U`, the pivot `k`, the rows of `L`).
+    fn column(&mut self, k: usize, rows: &[usize]);
+    /// `x{at} = v[e] * rinv[row]`.
+    fn scatter(&mut self, at: usize, e: usize, row: usize);
+    /// `ox[off] = v[e] * rinv[row]`.
+    fn scatter_outside(&mut self, off: usize, e: usize, row: usize);
+    /// `ux[q] = x{j}`.
+    fn store_u(&mut self, q: usize, j: usize);
+    /// `x{i} -= lx[l] * x{j}`.
+    fn eliminate(&mut self, i: usize, l: usize, j: usize);
+    /// With `check`: the largest of `fabs(x{c})` over `candidates` from `0.0` on (`a > m`, so
+    /// a NaN is none), and `return -1` unless `m > 0.0` and `fabs(x{k}) >= tol * m`.
+    fn check(&mut self, k: usize, candidates: &[usize]);
+    /// `if (x{k} == 0.0) return k + 1; diag[k] = x{k};`.
+    fn pivot(&mut self, k: usize);
+    /// `lx[l] = x{i} / x{k}`.
+    fn store_l(&mut self, l: usize, i: usize, k: usize);
+    /// The column `k` ends.
+    fn end_column(&mut self, k: usize);
+    /// `w{k} = b[row] * rinv[row]`.
+    fn load(&mut self, k: usize, row: usize);
+    /// `w{k} /= diag[k]`.
+    fn divide(&mut self, k: usize);
+    /// `w{i} -= factor[q] * w{k}`.
+    fn subtract(&mut self, i: usize, factor: Factor, q: usize, k: usize);
+    /// `b[col] = w{k}`.
+    fn store(&mut self, col: usize, k: usize);
+}
+
+/// The C of [`Numeric::kernel_source`].
+struct CSink<'a>(&'a mut String);
+
+impl KernelSink for CSink<'_> {
+    fn column(&mut self, _k: usize, rows: &[usize]) {
+        self.0.push_str(" {\n");
+        for r in rows {
+            writeln!(self.0, "  double x{r} = 0.0;").unwrap();
+        }
+    }
+    fn scatter(&mut self, at: usize, e: usize, row: usize) {
+        writeln!(self.0, "  x{at} = v[{e}] * rinv[{row}];").unwrap();
+    }
+    fn scatter_outside(&mut self, off: usize, e: usize, row: usize) {
+        writeln!(self.0, "  ox[{off}] = v[{e}] * rinv[{row}];").unwrap();
+    }
+    fn store_u(&mut self, q: usize, j: usize) {
+        writeln!(self.0, "  ux[{q}] = x{j};").unwrap();
+    }
+    fn eliminate(&mut self, i: usize, l: usize, j: usize) {
+        writeln!(self.0, "  x{i} -= lx[{l}] * x{j};").unwrap();
+    }
+    fn check(&mut self, k: usize, candidates: &[usize]) {
+        self.0.push_str("  if (check) {\n   double m = 0.0, a;\n");
+        for i in candidates {
+            writeln!(self.0, "   a = fabs(x{i}); if (a > m) m = a;").unwrap();
+        }
+        writeln!(
+            self.0,
+            "   if (!(m > 0.0) || !(fabs(x{k}) >= tol * m)) return -1;\n  }}"
+        )
+        .unwrap();
+    }
+    fn pivot(&mut self, k: usize) {
+        writeln!(
+            self.0,
+            "  if (x{k} == 0.0) return {};\n  diag[{k}] = x{k};",
+            k + 1
+        )
+        .unwrap();
+    }
+    fn store_l(&mut self, l: usize, i: usize, k: usize) {
+        writeln!(self.0, "  lx[{l}] = x{i} / x{k};").unwrap();
+    }
+    fn end_column(&mut self, _k: usize) {
+        self.0.push_str(" }\n");
+    }
+    fn load(&mut self, k: usize, row: usize) {
+        writeln!(self.0, " double w{k} = b[{row}] * rinv[{row}];").unwrap();
+    }
+    fn divide(&mut self, k: usize) {
+        writeln!(self.0, " w{k} /= diag[{k}];").unwrap();
+    }
+    fn subtract(&mut self, i: usize, factor: Factor, q: usize, k: usize) {
+        let array = match factor {
+            Factor::L => "lx",
+            Factor::U => "ux",
+            Factor::Outside => "ox",
+        };
+        writeln!(self.0, " w{i} -= {array}[{q}] * w{k};").unwrap();
+    }
+    fn store(&mut self, col: usize, k: usize) {
+        writeln!(self.0, " b[{col}] = w{k};").unwrap();
     }
 }
