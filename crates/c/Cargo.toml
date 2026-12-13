@@ -34,6 +34,8 @@ thiserror.workspace = true
 tempfile = "3.27"
 
 [dev-dependencies]
+# erf, erfc, exp and log of libm, which mathlib calls inside its functions
+libm = "0.2"
 # the literals of the source of the CUDA target
 regex = "1"
 # the WebAssembly model, which the tests compare the native one with

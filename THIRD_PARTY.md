@@ -20,6 +20,8 @@ Also compiled into the modules, under permissive licenses whose texts are in the
 
 `mathlib.wasm` and the crate `sbmlsim-mathlib` it is built from (which every native build of the compiler links for constant folding) also contain `exp`, `log` and `pow` of ARM optimized-routines (https://github.com/ARM-software/optimized-routines, commit 20859d3fd9e797dde592c489c8ef7d383f778620: `math/exp.c`, `math/log.c`, `math/pow.c` and their tables), ported to Rust in `crates/mathlib/src/arm`, and written from there as C into the C of a native model (`sbmlsim-c`) and into the solvers (`sbmlsim-csolvers`, its `pow`). optimized-routines is under `MIT OR Apache-2.0 WITH LLVM-exception` and is used here under the MIT License, whose text is below.
 
+The C target of a native model (`sbmlsim-c`, which the python extension and the command line link) writes the other functions of mathlib into the C of every model as well: `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `log1p`, `expm1`, `erf`, `erfc` and the `exp` and `log` they call, the code of the crate libm 0.2.16 (MIT, https://github.com/rust-lang/compiler-builtins, the port of musl, MIT, which has them from FreeBSD msun, the fdlibm of Sun Microsystems) written back into C in `crates/mathlib/src/libm_c.rs`. The notice of fdlibm, which that source and the C of every model carry, is below.
+
 The extension module of the python package (`sbmlsim_core._core`, the crate `sbmlsim-python`) additionally links mimalloc 2.3.2 statically on every target but macOS, where it allocates through the system allocator and the wheel links none, because two extension modules which each link a copy of mimalloc claim the same two fixed slots of the pthread TLS block there (the allocator of the extension, `crates/python/src/lib.rs`, where the long version is; `sbmlsim_core.__allocator__` reports which of the two a build is). Its C sources are vendored in the crate `libmimalloc-sys` 0.1.49, which compiles them with `cc`; mimalloc is under the MIT License (Microsoft Corporation, Daan Leijen) and the crate which wraps it under the MIT License (Octavian Oncescu), both texts below, which the wheels carry whether or not their platform links it. Nothing else carries mimalloc: it is in no wasm module, in no other crate, in no package of the JavaScript host and in no wheel for macOS.
 
 The parameter fit (`sbmlsim-fit`, which the command line and the Python extension link) links the non-compartmental analysis of pkpdutils, the crates `pkpdutils-core`, `pkpdutils-abi` and `pkpdutils-units` 0.7.1 (https://github.com/matthiaskoenig/pkpdutils-core, MIT, Matthias König, the license of this repository) and `bitflags` (MIT OR Apache-2.0); `compiler.wasm` carries them for the fit of a page (below).
@@ -154,6 +156,41 @@ MIT License
 -----------
 
 Copyright (c) 1999-2022, Arm Limited.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### fdlibm (Sun Microsystems): the notice of the sources of libm 0.2.16 (`src/math/sin.rs` and the others), from FreeBSD msun
+
+```text
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+```
+
+### libm: `LICENSE.txt` (its MIT License part) of the crate libm 0.2.16
+
+```text
+rust-lang/libm as a whole is available for use under the MIT license:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

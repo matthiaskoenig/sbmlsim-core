@@ -31,6 +31,7 @@ Also compiled in, under permissive licenses (texts in their sources):
 | `mathlib.wasm` | libm (MIT) |
 | `compiler.wasm` (for PEtab fits) | basin, rand, rand_core, rand_chacha, rand_distr, ppv-lite86, num-traits, bitflags (MIT OR Apache-2.0); zerocopy (BSD-2-Clause OR Apache-2.0 OR MIT); pkpdutils-core (MIT) |
 | `model.wasm` | no third-party code |
+| the C of a native model (`sbmlsim-c`: python extension, command line) | `exp`, `log` and `pow` of ARM optimized-routines (MIT); `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `log1p`, `expm1`, `erf` and `erfc` of libm (MIT, from musl and the fdlibm of Sun Microsystems, whose notice the C carries) |
 | python extension (all targets but macOS) | mimalloc 2.3.2 (MIT, through `libmimalloc-sys`), its allocator |
 | native Wasmtime hosts (`sbmlsim-host` with `wasm-runtime`, the command line; built from source) | Zstandard 1.6.0 and its Rust wrappers `zstd`, `zstd-safe`, `zstd-sys` (BSD-3-Clause), for the compilation cache; `directories`, `dirs-sys` (MIT OR Apache-2.0) and `option-ext` (MPL-2.0), which locate it; in no wheel, no wasm module and no npm package |
 
