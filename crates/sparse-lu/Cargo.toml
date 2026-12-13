@@ -4,7 +4,9 @@ version.workspace = true
 edition.workspace = true
 # not on crates.io yet, as the rest of the workspace
 publish = false
-license.workspace = true
+# the MIT license of sbmlsim-core and BSD-3-Clause of `src/amd.rs`, a port of AMD of SuiteSparse
+# (its notice in `LICENSE-AMD`, also in THIRD_PARTY.md)
+license = "MIT AND BSD-3-Clause"
 authors.workspace = true
 description = "A sparse direct LU solver for the Newton iterations of CVODES and IDA: block triangular form, left-looking factorization with threshold partial pivoting and refactorization on a kept pivot sequence"
 

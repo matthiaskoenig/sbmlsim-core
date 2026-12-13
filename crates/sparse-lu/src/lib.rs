@@ -9,7 +9,8 @@
 //!   1981) permutes the columns so that the diagonal is free of structural zeros, the strongly
 //!   connected components of the graph of the permuted matrix (Tarjan 1972) give its block
 //!   upper triangular form, and a fill-reducing ordering of every diagonal block (an
-//!   [`Ordering`], approximate minimum degree in the engine) permutes the block symmetrically.
+//!   [`Ordering`], the approximate minimum degree ordering [`Amd`] in the engine) permutes the
+//!   block symmetrically.
 //! - [`Numeric::factor`]: scales every row by the power of two at or below its largest magnitude
 //!   (exact, so the scaling rounds nothing), then
 //!   factorizes every diagonal block with the left-looking algorithm of Gilbert and Peierls
@@ -34,6 +35,14 @@
 //! problems"); the code is written from the algorithms named above and shares no code with
 //! KLU, BTF or CSparse.
 //!
+//! [`Amd`] is the exception: a port to Rust of the approximate minimum degree ordering AMD 3.3.4
+//! of SuiteSparse v7.14.1 (Amestoy, Davis and Duff), which gives the permutation of the C bit for
+//! bit, so the ordering is available wherever Rust compiles, `wasm32-unknown-unknown` included.
+//! It keeps the license of AMD: `src/amd.rs` is under BSD-3-Clause (Copyright (c) 1996-2022,
+//! Timothy A. Davis, Patrick R. Amestoy, and Iain S. Duff; the notice at the head of the file and
+//! in `LICENSE-AMD`), the rest of the crate under the MIT license of sbmlsim-core, so the crate
+//! declares `MIT AND BSD-3-Clause`.
+//!
 //! A host with a C compiler can compile the refactorization and the solve of one pivot sequence
 //! as straight-line C ([`Numeric::kernel_source`], [`Kernel`]): the same operations in the same
 //! order, without the index loads and the work vector of the generic code, which
@@ -53,9 +62,11 @@
 // call a compiled kernel, every other line is safe Rust
 #![deny(unsafe_code)]
 
+mod amd;
 mod numeric;
 mod symbolic;
 
+pub use amd::{Amd, AmdInfo, AmdStatus};
 pub use numeric::{Kernel, Numeric, Options, RefactorFn, SolveFn};
 pub use symbolic::Symbolic;
 
