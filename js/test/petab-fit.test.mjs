@@ -303,6 +303,18 @@ test("a fit of several starts gives the best of their runs", async () => {
     // one status of the population, the polish's a field of its own
     assert.ok(["PopulationConverged", "MaxIter"].includes(evolution.status), evolution.status);
     assert.match(evolution.polishStatus, CONVERGED_OR_GRADIENT);
+    // a polish which stops at its evaluations keeps the lower cost it reached: the trace of the
+    // run ends at its cost and never rises
+    const stopped = await problem.fit({
+      algorithm: { differentialEvolution: { seed: 2, population: 8 } },
+      maxIterations: 5,
+      maxEvaluations: 2,
+    });
+    assert.equal(stopped.polishStatus, "MaxEvaluations");
+    for (const run of stopped.runs) {
+      assert.equal(run.trace.at(-1), run.cost);
+      for (let k = 1; k < run.trace.length; k += 1) assert.ok(run.trace[k] <= run.trace[k - 1], `${run.trace}`);
+    }
     assert.throws(() => problem.starts([[1]]), /estimates 2 parameters/);
     await assert.rejects(problem.fit({ maxIteration: 3 }), /unknown options maxIteration/);
   } finally {

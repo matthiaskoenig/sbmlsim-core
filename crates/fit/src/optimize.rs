@@ -414,8 +414,8 @@ pub struct Evolution {
     pub atol: f64,
     /// Whether a least squares optimizer sharpens the best member at the end, the
     /// `polish="least_squares"` of sbmlsim: the trust region of [`Settings`] from the best
-    /// member, whose optimum replaces it when its cost is lower and the trust region
-    /// converged, as scipy keeps a polish.
+    /// member, whose point replaces it when its cost is lower, whether the trust region
+    /// converged or stopped (its status is the `polish_status` of the fit).
     pub polish: bool,
 }
 
@@ -1111,13 +1111,20 @@ impl Driver {
     }
 }
 
-/// The end of an evolution and its polish: the polish where it converged to a lower cost, as
-/// scipy keeps one, else the best member, whose residuals are still to be evaluated. Its status
-/// is the one of the population, which decides whether it converged as scipy's `success`
-/// does, and the one of the polish is a field of its own.
+/// The end of an evolution and its polish: the point of the polish where its cost is lower than
+/// the one of the best member, else the best member, whose residuals are still to be evaluated.
+/// Its status is the one of the population, which decides whether it converged as scipy's
+/// `success` does, and the one of the polish is a field of its own.
+///
+/// The point of the polish is kept whether its trust region converged or stopped (at its
+/// evaluations, its time, a cancel): the trust region moves only to points of a lower cost
+/// within the bounds, so its point is the lowest the run found, and the trace of the run, which
+/// follows the polish down, ends at the cost of the run. scipy keeps a polish only where it
+/// converged, since its L-BFGS-B may end anywhere when it fails, and would end such a run
+/// above the costs its polish reached.
 fn polished_minimum(evolved: &crate::evolution::Ended, polished: crate::trf::Ended) -> Minimum {
     let cost = 0.5 * crate::loss::dot(&polished.residuals, &polished.residuals);
-    let kept = polished.status.success() && cost < evolved.cost;
+    let kept = cost < evolved.cost;
     Minimum {
         x: if kept { polished.x } else { evolved.x.clone() },
         residuals: if kept { polished.residuals } else { Vec::new() },
