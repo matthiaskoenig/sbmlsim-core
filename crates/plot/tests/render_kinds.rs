@@ -410,6 +410,49 @@ fn heatmap_circle_cells() {
     assert_eq!(ink("n/a"), "#3b424d");
 }
 
+/// The number of a disc narrower than it is dark: over a dark disc with a thin halo of the
+/// background, painted under the text, so it reads on the disc and beside it; over a light
+/// disc without one; light without a halo on a dark disc which holds it.
+#[test]
+fn heatmap_circle_text_over_a_small_dark_disc_has_a_halo() {
+    // a power scale colours 0.1 dark (at 0.1^0.2 = 0.63 of blues), while its disc is the
+    // magnitude 0.1 of the scale, narrower than its text in a cell of about 35 pixels
+    let json = figure(
+        "{}",
+        "{}",
+        "",
+        r#"{"id": "h", "kind": "heatmap", "rows": ["r"],
+            "columns": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"],
+            "values": [[1, 0.1, 0.0001, 0, 0, 0, 0, 0, 0, 0, 0]],
+            "text": [["1.00", "0.10", "0.00", "", "", "", "", "", "", "", ""]],
+            "scale": {"name": "blues", "low": 0, "high": 1, "gamma": 0.2}, "cells": "circle"}"#,
+    );
+    let svg = render(&json);
+    let doc = Document::parse(&svg).unwrap();
+    let group = element_group(&doc, "h");
+    let text = |t: &str| {
+        group
+            .descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(t))
+            .unwrap()
+    };
+    // white on the full dark disc, which holds it
+    let full = text("1.00");
+    assert_eq!(full.attribute("fill"), Some("#ffffff"));
+    assert_eq!(full.attribute("stroke"), None);
+    // dark with a halo of the background over the small dark disc
+    let small = text("0.10");
+    assert_eq!(small.attribute("fill"), Some("#1b1f24"));
+    assert_eq!(small.attribute("stroke"), Some("#ffffff"));
+    assert_eq!(small.attribute("paint-order"), Some("stroke"));
+    let width: f64 = small.attribute("stroke-width").unwrap().parse().unwrap();
+    assert!(width > 0.0 && width <= 3.0, "a thin halo, not {width}");
+    // dark without a halo over a light disc
+    let light = text("0.00");
+    assert_eq!(light.attribute("fill"), Some("#1b1f24"));
+    assert_eq!(light.attribute("stroke"), None);
+}
+
 /// The magnitude of a value on a scale: its distance from the centre over the farther end,
 /// else its share of the scale, linear on the logarithms of a log scale; none without a colour.
 #[test]
