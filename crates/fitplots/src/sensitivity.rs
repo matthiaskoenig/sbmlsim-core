@@ -1,15 +1,23 @@
 //! The global sensitivity indices of outputs to the parameters (`plot_indices` of the
 //! sensitivity plots of sbmlsim).
 
-use sbmlsim_plot::{Anchor, ElementKind, Errors, Style};
+use sbmlsim_plot::{Anchor, Aspect, ElementKind, Errors, FontWeight, Style};
 
 use crate::Built;
 use crate::build::{
-    BLACK, NOTE_COLOR, S1_COLOR, ST_COLOR, category_axis, element, figure, grid_of, labelled, plot,
-    right_legend, text, title_of, used_groups, widest,
+    BLACK, NOTE_COLOR, S1_COLOR, ST_COLOR, axis, below, category_axis, element, figure, format_g,
+    grid_of, label_rotation, labelled, plot, right_legend, text, title_of, used_groups, widest,
 };
 use crate::input::{Sensitivity, SensitivityOutput};
+use crate::matrix::{cell_size, cell_texts, colorbar, fit_panels, heatmap, scale as matrix_scale};
 use crate::runs::{empty, note};
+
+/// The share of `blues` an index of 0 takes in a matrix, so the disc of a small index stays
+/// visible on the background.
+const SEQUENTIAL_START: f64 = 0.15;
+
+/// The font size of the title of a panel (`label` of the fonts of the spec).
+const PLOT_TITLE: f64 = 13.0;
 
 /// The width of a bar, half of the room of a parameter.
 const BAR: f64 = 0.4;
@@ -37,21 +45,7 @@ type Series<'a> = (
 pub fn sensitivity(s: &Sensitivity) -> Built {
     let morris = s.method.as_deref() == Some("morris");
     let n = s.parameters.len();
-    for o in &s.outputs {
-        for (key, _, _, values, conf) in series(o, morris) {
-            for (name, len) in [
-                (key.to_owned(), values.len()),
-                (format!("{key}_conf"), conf.as_ref().map_or(n, Vec::len)),
-            ] {
-                if len != n {
-                    return Err(format!(
-                        "{n} parameters and {len} values of {name} of '{}'",
-                        o.name
-                    ));
-                }
-            }
-        }
-    }
+    check(s, morris)?;
     let label = match s.method.as_deref() {
         Some("sobol") => "Sobol index",
         Some("fast") => "FAST index",
@@ -183,6 +177,216 @@ pub fn sensitivity(s: &Sensitivity) -> Built {
         f.legends = Some(vec![right_legend(groups, None)]);
     }
     Ok(f)
+}
+
+/// The global sensitivity of the outputs to the parameters as two matrices side by side, the
+/// first order (S1) and the total order (ST) index of Sobol and FAST, or `mu*` and `sigma` of
+/// Morris: a row per parameter and a column per output, a disc per cell in a light grid whose
+/// area and colour (`blues`) are the index on one scale of both matrices from 0 to the largest
+/// index rounded up to 1, 2 or 5 times a power of ten (at most 1, since an index is a share of
+/// the variance of its output), with its value in the cell while a cell is at least 28 pixels
+/// wide. The effects of Morris have the units of their output, so their discs are the effect
+/// relative to the largest of its output and matrix, and the cells give the effects
+/// themselves. A parameter without an index is a grey cell without a value.
+pub fn sensitivity_matrix(s: &Sensitivity) -> Built {
+    let morris = s.method.as_deref() == Some("morris");
+    let n = s.parameters.len();
+    check(s, morris)?;
+    let m = s.outputs.len();
+    let outputs: Vec<String> = s.outputs.iter().map(|o| o.name.clone()).collect();
+    let cell = cell_size(n.max(2 * m));
+    let rotation = label_rotation(&outputs, cell, 120.0);
+    let labels = widest(&s.parameters);
+    let title = title_of(&s.title, "");
+    let label = match s.method.as_deref() {
+        Some("sobol") => "Sobol index",
+        Some("fast") => "FAST index",
+        Some("morris") => "Effect relative to the\nlargest of the output",
+        _ => "Sensitivity index",
+    };
+    let width = 2.0 * cell * m.max(1) as f64 + labels + 230.0;
+    let height = cell * n.max(1) as f64
+        + below(&outputs, rotation)
+        + 100.0
+        + if title.is_some() { 30.0 } else { 0.0 };
+    let mut f = figure(width, height, 1, 2);
+    f.grid.wspace = 0.1;
+    f.title = title;
+    if n == 0 || m == 0 {
+        let mut p = plot("sensitivity_0", 0, 0, axis(None), axis(None));
+        empty(
+            &mut p,
+            "note",
+            if m == 0 {
+                "no outputs"
+            } else {
+                "no parameters"
+            },
+        );
+        f.grid.columns = 1;
+        f.plots.push(p);
+        return Ok(f);
+    }
+    // the labels of the indices over the matrices where both fit, else their symbols
+    let labelled = series(&s.outputs[0], morris).iter().all(|(_, text, ..)| {
+        sbmlsim_plot::text_width_weighted(&capitalized(text), PLOT_TITLE, FontWeight::Bold)
+            <= cell * m as f64
+    });
+    let mut matrices = Vec::new();
+    for (k, (key, text, ..)) in series(&s.outputs[0], morris).into_iter().enumerate() {
+        // a row per parameter, a column per output
+        let raw: Vec<Vec<f64>> = (0..n)
+            .map(|i| {
+                s.outputs
+                    .iter()
+                    .map(|o| series(o, morris)[k].3[i])
+                    .collect()
+            })
+            .collect();
+        let (values, texts) = if morris {
+            // each effect relative to the largest of its output, the effect in the cell
+            let largest: Vec<f64> = (0..m)
+                .map(|j| {
+                    raw.iter()
+                        .map(|row| row[j])
+                        .filter(|v| v.is_finite())
+                        .fold(0.0, f64::max)
+                })
+                .collect();
+            let values = raw
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .zip(&largest)
+                        .map(|(v, l)| if *l > 0.0 { v / l } else { *v })
+                        .collect()
+                })
+                .collect();
+            (values, cell_texts(&raw, cell, effect_text))
+        } else {
+            let texts = cell_texts(&raw, cell, |v| format!("{v:.2}"));
+            (raw, texts)
+        };
+        matrices.push((k, key, text, values, texts));
+    }
+    // one scale of both matrices, to the largest of their values
+    let largest = matrices
+        .iter()
+        .flat_map(|(_, _, _, values, _)| values.iter().flatten())
+        .copied()
+        .filter(|v| v.is_finite())
+        .fold(0.0, f64::max);
+    let scale = matrix_scale("blues", (0.0, ceiling(largest)), None, SEQUENTIAL_START);
+    for (k, key, text, values, texts) in matrices {
+        let mut x = category_axis(None, outputs.clone());
+        x.tick_rotation = rotation;
+        let mut y = category_axis(None, s.parameters.clone());
+        y.reverse = true;
+        // the names of the parameters left of the first matrix
+        y.ticks_visible = k == 0;
+        let mut p = plot(&format!("sensitivity_{key}"), 0, k as u32, x, y);
+        p.legend = false;
+        p.aspect = Some(Aspect::Equal);
+        p.title = Some(if labelled {
+            capitalized(text)
+        } else {
+            symbol(key).to_owned()
+        });
+        p.elements.push(heatmap(
+            key.to_owned(),
+            (s.parameters.clone(), outputs.clone()),
+            values,
+            texts,
+            scale.clone(),
+        ));
+        if k == 1 {
+            p.colorbar = Some(colorbar(scale.clone(), label, Some(ticks(scale.high))));
+        }
+        f.plots.push(p);
+    }
+    fit_panels(&mut f, (m, n), 2);
+    Ok(f)
+}
+
+/// The high end of the scale of the matrices of indices: the largest index rounded up to 1, 2
+/// or 5 times a power of ten, at most 1 (an index is a share of the variance of its output; an
+/// estimate above 1 takes the full disc) and at least 0.01, 1 for indices of none.
+fn ceiling(largest: f64) -> f64 {
+    if largest <= 0.0 {
+        return 1.0;
+    }
+    [0.01, 0.02, 0.05, 0.1, 0.2, 0.5]
+        .into_iter()
+        .find(|c| largest <= *c * (1.0 + 1e-9))
+        .unwrap_or(1.0)
+}
+
+/// The ticks of the colour bar of the matrices of indices from 0 to their `ceiling`: in steps
+/// of a quarter of a ceiling of 2 times a power of ten, else of a fifth.
+fn ticks(high: f64) -> Vec<f64> {
+    let leading = high / 10f64.powi(libm::floor(libm::log10(high)) as i32);
+    let steps = if (leading - 2.0).abs() < 1e-9 { 4 } else { 5 };
+    (0..=steps)
+        .map(|k| {
+            // rounded to the digits of the step, so a tick is 0.6 rather than 0.6000000000000001
+            let v = high * f64::from(k) / f64::from(steps);
+            (v * 1e9).round() / 1e9
+        })
+        .collect()
+}
+
+/// An elementary effect of Morris in a cell: two significant digits, in full from 0.001 to
+/// 99 999 (`2200`, `5.4`, `0.47`), else with an exponent.
+fn effect_text(v: f64) -> String {
+    let a = v.abs();
+    if a == 0.0 || !(1e-3..1e5).contains(&a) {
+        return format_g(v, 2);
+    }
+    let exponent = libm::floor(libm::log10(a)) as i32;
+    if exponent >= 1 {
+        let unit = 10f64.powi(exponent - 1);
+        format!("{:.0}", (v / unit).round() * unit)
+    } else {
+        format!("{v:.*}", (1 - exponent) as usize)
+    }
+}
+
+/// The symbol of an index by its key: `S1`, `ST`, `μ*` or `σ`.
+fn symbol(key: &str) -> &str {
+    match key {
+        "mu_star" => "\u{3bc}*",
+        "sigma" => "\u{3c3}",
+        other => other,
+    }
+}
+
+/// A text with its first letter in upper case.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| {
+        c.to_uppercase().chain(chars).collect::<String>()
+    })
+}
+
+/// The indices of every output, one per parameter, and their intervals.
+fn check(s: &Sensitivity, morris: bool) -> Result<(), String> {
+    let n = s.parameters.len();
+    for o in &s.outputs {
+        for (key, _, _, values, conf) in series(o, morris) {
+            for (name, len) in [
+                (key.to_owned(), values.len()),
+                (format!("{key}_conf"), conf.as_ref().map_or(n, Vec::len)),
+            ] {
+                if len != n {
+                    return Err(format!(
+                        "{n} parameters and {len} values of {name} of '{}'",
+                        o.name
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The two bars of every parameter of an output.

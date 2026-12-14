@@ -43,6 +43,7 @@
       "elements": [
         {
           "axis": "y",
+          "cells": "circle",
           "columns": [
             "a",
             "b",

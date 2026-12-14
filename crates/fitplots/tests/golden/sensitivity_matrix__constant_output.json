@@ -1,0 +1,232 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 2,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.1
+  },
+  "height": 287.81447940404905,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "plots": [
+    {
+      "aspect": "equal",
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "cells": "circle",
+          "columns": [
+            "pSTAT5A_rel",
+            "fm_feces"
+          ],
+          "id": "S1",
+          "kind": "heatmap",
+          "rows": [
+            "log10_Epo_degradation_BaF3",
+            "log10_k_exp_hetero",
+            "log10_k_exp_homo"
+          ],
+          "scale": {
+            "high": 1.0,
+            "log": false,
+            "low": 0.0,
+            "name": "blues",
+            "start": 0.15
+          },
+          "style": {
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": [
+            [
+              "0.41",
+              "0.00"
+            ],
+            [
+              "0.12",
+              "0.00"
+            ],
+            [
+              "0.30",
+              "0.00"
+            ]
+          ],
+          "values": [
+            [
+              0.41,
+              0.0
+            ],
+            [
+              0.12,
+              0.0
+            ],
+            [
+              0.3,
+              0.0
+            ]
+          ]
+        }
+      ],
+      "id": "sensitivity_S1",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "title": "S1",
+      "x": {
+        "categories": [
+          "pSTAT5A_rel",
+          "fm_feces"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": false,
+        "scale": "category",
+        "tick_rotation": 45.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "aspect": "equal",
+      "colorbar": {
+        "label": "Sobol index",
+        "scale": {
+          "high": 1.0,
+          "log": false,
+          "low": 0.0,
+          "name": "blues",
+          "start": 0.15
+        },
+        "ticks": [
+          0.0,
+          0.2,
+          0.4,
+          0.6,
+          0.8,
+          1.0
+        ]
+      },
+      "column": 1,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "cells": "circle",
+          "columns": [
+            "pSTAT5A_rel",
+            "fm_feces"
+          ],
+          "id": "ST",
+          "kind": "heatmap",
+          "rows": [
+            "log10_Epo_degradation_BaF3",
+            "log10_k_exp_hetero",
+            "log10_k_exp_homo"
+          ],
+          "scale": {
+            "high": 1.0,
+            "log": false,
+            "low": 0.0,
+            "name": "blues",
+            "start": 0.15
+          },
+          "style": {
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": [
+            [
+              "0.52",
+              "0.00"
+            ],
+            [
+              "0.18",
+              "0.00"
+            ],
+            [
+              "0.39",
+              "0.00"
+            ]
+          ],
+          "values": [
+            [
+              0.52,
+              0.0
+            ],
+            [
+              0.18,
+              0.0
+            ],
+            [
+              0.39,
+              0.0
+            ]
+          ]
+        }
+      ],
+      "id": "sensitivity_ST",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "title": "ST",
+      "x": {
+        "categories": [
+          "pSTAT5A_rel",
+          "fm_feces"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": false,
+        "scale": "category",
+        "tick_rotation": 45.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    }
+  ],
+  "width": 513.3
+}

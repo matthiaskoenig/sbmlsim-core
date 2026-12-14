@@ -1,0 +1,179 @@
+{
+  "contract": "figure/1",
+  "width": 760,
+  "height": 360,
+  "grid": {
+    "rows": 1,
+    "columns": 2,
+    "wspace": 0.45
+  },
+  "plots": [
+    {
+      "id": "correlations",
+      "row": 0,
+      "column": 0,
+      "legend": false,
+      "title": "Correlations",
+      "x": {
+        "scale": "linear"
+      },
+      "y": {
+        "reverse": true
+      },
+      "colorbar": {
+        "scale": {
+          "name": "coolwarm",
+          "low": -1,
+          "high": 1,
+          "center": 0
+        },
+        "label": "Correlation",
+        "ticks": [
+          -1,
+          -0.5,
+          0,
+          0.5,
+          1
+        ]
+      },
+      "elements": [
+        {
+          "id": "r",
+          "kind": "heatmap",
+          "rows": [
+            "a",
+            "b",
+            "c",
+            "d"
+          ],
+          "columns": [
+            "a",
+            "b",
+            "c",
+            "d"
+          ],
+          "values": [
+            [
+              1,
+              -0.82,
+              0.31,
+              null
+            ],
+            [
+              -0.82,
+              1,
+              0.05,
+              -0.4
+            ],
+            [
+              0.31,
+              0.05,
+              1,
+              0.66
+            ],
+            [
+              null,
+              -0.4,
+              0.66,
+              1
+            ]
+          ],
+          "text": [
+            [
+              "1.00",
+              "-0.82",
+              "0.31",
+              ""
+            ],
+            [
+              "-0.82",
+              "1.00",
+              "0.05",
+              "-0.40"
+            ],
+            [
+              "0.31",
+              "0.05",
+              "1.00",
+              "0.66"
+            ],
+            [
+              "",
+              "-0.40",
+              "0.66",
+              "1.00"
+            ]
+          ],
+          "scale": {
+            "name": "coolwarm",
+            "low": -1,
+            "high": 1,
+            "center": 0
+          },
+          "cells": "circle"
+        }
+      ]
+    },
+    {
+      "id": "shares",
+      "row": 0,
+      "column": 1,
+      "legend": false,
+      "title": "Over edges on a log scale",
+      "x": {
+        "label": "time",
+        "unit": "hr"
+      },
+      "y": {
+        "label": "dose"
+      },
+      "colorbar": {
+        "scale": {
+          "name": "blues",
+          "low": 0.001,
+          "high": 1,
+          "log": true,
+          "start": 0.15
+        },
+        "label": "Share"
+      },
+      "elements": [
+        {
+          "id": "s",
+          "kind": "heatmap",
+          "values": [
+            [
+              0.001,
+              0.01,
+              0.1
+            ],
+            [
+              0.03,
+              0.3,
+              1
+            ]
+          ],
+          "x_edges": [
+            0,
+            1,
+            3,
+            6
+          ],
+          "y_edges": [
+            0,
+            1,
+            2
+          ],
+          "scale": {
+            "name": "blues",
+            "low": 0.001,
+            "high": 1,
+            "log": true,
+            "start": 0.15
+          },
+          "cells": "circle"
+        }
+      ]
+    }
+  ]
+}

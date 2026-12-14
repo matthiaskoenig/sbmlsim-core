@@ -1,0 +1,320 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 2,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.1
+  },
+  "height": 419.81447940404905,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "plots": [
+    {
+      "aspect": "equal",
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "cells": "circle",
+          "columns": [
+            "objective",
+            "pSTAT5A_rel",
+            "pSTAT5B_rel"
+          ],
+          "id": "mu_star",
+          "kind": "heatmap",
+          "rows": [
+            "log10_Epo_degradation_BaF3",
+            "log10_k_exp_hetero",
+            "log10_k_exp_homo",
+            "log10_k_imp_hetero",
+            "log10_k_imp_homo",
+            "log10_k_phos"
+          ],
+          "scale": {
+            "high": 1.0,
+            "log": false,
+            "low": 0.0,
+            "name": "blues",
+            "start": 0.15
+          },
+          "style": {
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": [
+            [
+              "1000",
+              "5.4",
+              "3.9"
+            ],
+            [
+              "62",
+              "0.47",
+              "0.20"
+            ],
+            [
+              "390",
+              "2.2",
+              "0.97"
+            ],
+            [
+              "700",
+              "3.9",
+              "2.6"
+            ],
+            [
+              "210",
+              "1.2",
+              "0.81"
+            ],
+            [
+              "2200",
+              "11",
+              "8.9"
+            ]
+          ],
+          "values": [
+            [
+              0.46319504139709533,
+              0.48599819331526645,
+              0.4378499440089586
+            ],
+            [
+              0.027824277247432472,
+              0.04245709123757904,
+              0.022396416573348267
+            ],
+            [
+              0.17563226711306157,
+              0.1951219512195122,
+              0.10862262038073908
+            ],
+            [
+              0.31778491607474096,
+              0.35591689250225833,
+              0.2956326987681971
+            ],
+            [
+              0.09722662082070306,
+              0.1102077687443541,
+              0.09070548712206047
+            ],
+            [
+              1.0,
+              1.0,
+              1.0
+            ]
+          ]
+        }
+      ],
+      "id": "sensitivity_mu_star",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "title": "Mean |effect| μ*",
+      "x": {
+        "categories": [
+          "objective",
+          "pSTAT5A_rel",
+          "pSTAT5B_rel"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": false,
+        "scale": "category",
+        "tick_rotation": 45.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo",
+          "log10_k_imp_hetero",
+          "log10_k_imp_homo",
+          "log10_k_phos"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "aspect": "equal",
+      "colorbar": {
+        "label": "Effect relative to the\nlargest of the output",
+        "scale": {
+          "high": 1.0,
+          "log": false,
+          "low": 0.0,
+          "name": "blues",
+          "start": 0.15
+        },
+        "ticks": [
+          0.0,
+          0.2,
+          0.4,
+          0.6,
+          0.8,
+          1.0
+        ]
+      },
+      "column": 1,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "cells": "circle",
+          "columns": [
+            "objective",
+            "pSTAT5A_rel",
+            "pSTAT5B_rel"
+          ],
+          "id": "sigma",
+          "kind": "heatmap",
+          "rows": [
+            "log10_Epo_degradation_BaF3",
+            "log10_k_exp_hetero",
+            "log10_k_exp_homo",
+            "log10_k_imp_hetero",
+            "log10_k_imp_homo",
+            "log10_k_phos"
+          ],
+          "scale": {
+            "high": 1.0,
+            "log": false,
+            "low": 0.0,
+            "name": "blues",
+            "start": 0.15
+          },
+          "style": {
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": [
+            [
+              "1300",
+              "6.0",
+              "4.5"
+            ],
+            [
+              "89",
+              "0.58",
+              "0.27"
+            ],
+            [
+              "400",
+              "2.4",
+              "1.1"
+            ],
+            [
+              "960",
+              "4.7",
+              "3.2"
+            ],
+            [
+              "300",
+              "1.5",
+              "1.0"
+            ],
+            [
+              "2900",
+              "13",
+              "11"
+            ]
+          ],
+          "values": [
+            [
+              0.45620869565217387,
+              0.46848249027237354,
+              0.4216981132075472
+            ],
+            [
+              0.030852173913043478,
+              0.045136186770428015,
+              0.02547169811320755
+            ],
+            [
+              0.14,
+              0.18754863813229575,
+              0.10566037735849058
+            ],
+            [
+              0.3322086956521739,
+              0.3680933852140078,
+              0.30000000000000004
+            ],
+            [
+              0.10476521739130434,
+              0.11595330739299611,
+              0.09528301886792453
+            ],
+            [
+              1.0,
+              1.0,
+              1.0
+            ]
+          ]
+        }
+      ],
+      "id": "sensitivity_sigma",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "title": "Std. deviation σ",
+      "x": {
+        "categories": [
+          "objective",
+          "pSTAT5A_rel",
+          "pSTAT5B_rel"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": false,
+        "scale": "category",
+        "tick_rotation": 45.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_Epo_degradation_BaF3",
+          "log10_k_exp_hetero",
+          "log10_k_exp_homo",
+          "log10_k_imp_hetero",
+          "log10_k_imp_homo",
+          "log10_k_phos"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    }
+  ],
+  "width": 598.77
+}

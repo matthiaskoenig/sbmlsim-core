@@ -44,7 +44,7 @@ chart.save("elimination.json")
 - **Line breaks**: texts, titles, labels and tick labels break at `\n`.
 - **Fonts**: `Chart(fonts=...)` takes sizes `title`, `label`, `tick`, `tick_y` (y axes and colour bars), `legend`, `plot_title` and weights `title_weight`, `label_weight`, `tick_weight`, `legend_weight` (`normal`/`bold`).
 - **Colour maps**: matplotlib's sequential and diverging maps by name, any case (`Blues`, `RdBu`, `Blues_r`, ...), listed in `sbmlsim_core.COLOR_SCALES`.
-- **Heat maps** place cells on categories, or between `x_edges`/`y_edges` on numeric axes.
+- **Heat maps** place cells on categories, or between `x_edges`/`y_edges` on numeric axes; `cells="circle"` draws a disc per cell whose area is the magnitude of its value on the scale, in a light grid (as R's `corrplot`).
 - **Axes and aspect**: `ChartAxis(line_visible=False)` hides an axis line; `chart.plot(aspect="equal")` equalizes x and y units.
 - **Error caps and texts**: `error_cap=` is `capsize` in pixels; texts take `size` and `weight`.
 - **Thin columns**: a panel is at least 20 pixels wide over its span, so a grid of many thin columns fits.

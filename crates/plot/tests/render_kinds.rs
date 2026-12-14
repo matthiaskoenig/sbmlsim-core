@@ -327,6 +327,115 @@ fn heatmap_cell_text() {
     }
 }
 
+/// A heatmap with `cells: circle` draws a disc per cell in the colour of its value, whose area
+/// is the magnitude of the value on the scale, over a light grid of the cells; a cell without a
+/// value is filled grey, and the text of a cell is light only on a dark disc which holds it.
+#[test]
+fn heatmap_circle_cells() {
+    let values = [[-1.0, 0.0, 0.25], [1.0, f64::NAN, -0.5]];
+    let json = figure(
+        "{}",
+        "{}",
+        "",
+        r#"{"id": "h", "kind": "heatmap", "rows": ["r0", "r1"], "columns": ["c0", "c1", "c2"],
+            "values": [[-1, 0, 0.25], [1, null, -0.5]],
+            "text": [["-1.00", "0.00", "0.25"], ["1.00", "", "-0.50"]],
+            "scale": {"name": "rdbu", "low": -1, "high": 1, "center": 0}, "cells": "circle"}"#,
+    );
+    // the cells survive a round trip, and the default is not written
+    let written = serde_json::to_string(&parse(&json).unwrap()).unwrap();
+    assert!(written.contains(r#""cells":"circle""#), "{written}");
+    let square = json.replace(r#", "cells": "circle""#, "");
+    let written = serde_json::to_string(&parse(&square).unwrap()).unwrap();
+    assert!(!written.contains("cells"), "{written}");
+    let svg = render(&json);
+    let doc = Document::parse(&svg).unwrap();
+    let group = element_group(&doc, "h");
+    let p = panel_of(&doc, group);
+    let s = ColorScale {
+        center: Some(0.0),
+        ..scale(ColorScaleName::Rdbu, -1.0, 1.0)
+    };
+    // the panel is 3 by 2 cells; the full disc is 0.9 of the narrower side
+    let side = (p.width / 3.0).min(p.height / 2.0);
+    let discs: Vec<Node> = group
+        .descendants()
+        .filter(|n| n.has_tag_name("circle"))
+        .collect();
+    assert_eq!(discs.len(), 4, "a disc per value but 0 and the missing one");
+    for disc in &discs {
+        let a = |name: &str| disc.attribute(name).unwrap().parse::<f64>().unwrap();
+        let (cx, cy, r) = (a("cx"), a("cy"), a("r"));
+        let column = cx / p.width * 3.0 - 0.5;
+        let row = (p.height - cy) / p.height * 2.0 - 0.5;
+        let (i, j) = (row.round() as usize, column.round() as usize);
+        assert!((column - j as f64).abs() < 0.01 && (row - i as f64).abs() < 0.01);
+        let v = values[i][j];
+        let want = 0.45 * side * v.abs().sqrt();
+        assert!(
+            (r - want).abs() < 0.02,
+            "cell {i} {j}: radius {r}, not {want}"
+        );
+        assert_eq!(
+            sbmlsim_plot::magnitude(&s, v),
+            Some(v.abs()),
+            "the magnitude of {v}"
+        );
+        let color = &color_scale(&s, &[v])[0];
+        assert_eq!(disc.attribute("fill"), Some(color.as_str()), "cell {i} {j}");
+    }
+    // only the cell without a value is filled, in the grey of no value
+    let cells = filled(group);
+    assert_eq!(cells.len(), 1);
+    assert_eq!(cells[0].attribute("fill"), Some(NO_VALUE_COLOR));
+    // the grid: the edges of 3 columns and 2 rows
+    let grid = open_lines(group);
+    assert_eq!(grid.len(), 1);
+    assert_eq!(subpaths(grid[0].attribute("d").unwrap()).len(), 4 + 3);
+    // light text on the dark discs of -1 and 1, dark on the light disc of 0.25 and beside the
+    // disc of 0, which is none
+    let ink = |t: &str| {
+        group
+            .descendants()
+            .find(|n| n.has_tag_name("text") && n.text() == Some(t))
+            .and_then(|n| n.attribute("fill"))
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(ink("-1.00"), "#ffffff");
+    assert_eq!(ink("1.00"), "#ffffff");
+    assert_eq!(ink("0.00"), "#1b1f24");
+    assert_eq!(ink("0.25"), "#1b1f24");
+}
+
+/// The magnitude of a value on a scale: its distance from the centre over the farther end,
+/// else its share of the scale, linear on the logarithms of a log scale; none without a colour.
+#[test]
+fn magnitude_on_a_scale() {
+    use sbmlsim_plot::magnitude;
+    let centred = ColorScale {
+        center: Some(0.0),
+        ..scale(ColorScaleName::Rdbu, -0.5, 1.0)
+    };
+    assert_eq!(magnitude(&centred, -0.5), Some(0.5));
+    assert_eq!(magnitude(&centred, 0.25), Some(0.25));
+    assert_eq!(magnitude(&centred, 2.0), Some(1.0));
+    let sequential = scale(ColorScaleName::Blues, 0.0, 0.2);
+    assert_eq!(magnitude(&sequential, 0.05), Some(0.25));
+    assert_eq!(magnitude(&sequential, -0.1), Some(0.0));
+    assert_eq!(magnitude(&sequential, f64::NAN), None);
+    let log = ColorScale {
+        log: true,
+        ..scale(ColorScaleName::Viridis, 1.0, 100.0)
+    };
+    assert_eq!(magnitude(&log, 10.0), Some(0.5));
+    assert_eq!(magnitude(&log, 0.0), None);
+    assert_eq!(
+        magnitude(&scale(ColorScaleName::Viridis, 1.0, 1.0), 1.0),
+        None
+    );
+}
+
 #[test]
 fn heatmap_colors_by_position() {
     let values = [[-1.0, 0.0, 1.0], [0.5, f64::NAN, -0.5]];

@@ -15,6 +15,12 @@
 //! light cell and light on a dark one, in one size for every cell, which the Inter measure fits
 //! into the cells.
 //!
+//! Since 0.91.0 a heatmap with `cells: circle` draws, in SVG of its own, a light grid of the
+//! cells and a disc per cell at its centre in the colour of its value, whose area is the
+//! magnitude of the value on the scale ([`magnitude`]); a cell without a value is filled as
+//! before. Its text is light only on a dark disc which holds the whole text, else dark, the
+//! ink of the background.
+//!
 //! The colour bars of a plot are drawn by the crate right of the panel inside the cell of the
 //! plot, side by side in their order: a gradient of the scale from its low end at the bottom of
 //! the panel to its high end at its top, or a band per integer of a categorical bar, with ticks
@@ -32,16 +38,16 @@ use charton::prelude::*;
 
 use super::Part;
 use super::axis::{self, ResolvedAxis, TickRoom, X_TICK_ROOM};
-use super::marks::{Layers, dataset};
+use super::marks::{Layers, Pixels, dataset, raw_layer};
 use super::stats_marks::rings_layer;
 use crate::FontWeight;
-use crate::colors::{color_of, color_scale, dark_text_on};
+use crate::colors::{color_of, color_scale, dark_text_on, magnitude};
 use crate::layout::Rect;
 use crate::spec::{
-    Axis, AxisScale, ColorBar, ColorBarPlacement, ColorScale, ElementKind, Fonts, LegendLoc, Plot,
-    Style, TickSide, YAxisRef,
+    Axis, AxisScale, ColorBar, ColorBarPlacement, ColorScale, ElementKind, Fonts, HeatmapCells,
+    LegendLoc, Plot, Style, TickSide, YAxisRef,
 };
-use crate::svg::{self, LayerInfo, theme};
+use crate::svg::{self, LayerInfo, RawSvg, attr_css, attr_num, attr_opacity, num, theme};
 use crate::text::{extra_lines, label_height, label_width, text_width_one_line};
 
 /// The share of the width of a cell its text may take.
@@ -50,6 +56,16 @@ const CELL_TEXT_WIDTH: f64 = 0.9;
 const CELL_TEXT_HEIGHT: f64 = 0.8;
 /// The smallest font size of the text of a cell; text which only fits smaller is not drawn.
 const MIN_CELL_TEXT: f64 = 6.0;
+/// The diameter of the disc of the largest magnitude as a share of the narrower side of its
+/// cell, with `cells: circle`.
+const DISC_SHARE: f64 = 0.9;
+/// The smallest radius of a disc in pixels which is drawn; a smaller one leaves its cell empty.
+const MIN_DISC_RADIUS: f64 = 0.25;
+/// The height of the digits of a text as a share of its font size, of the box a disc has to
+/// hold for the text to lie on it.
+const DIGIT_HEIGHT: f64 = 0.75;
+/// The width of the lines of the grid of the cells in pixels, with `cells: circle`.
+const GRID_WIDTH: f64 = 1.0;
 
 /// The gap between the panel and a colour bar in pixels.
 pub(crate) const COLORBAR_GAP: f64 = 12.0;
@@ -117,6 +133,8 @@ pub(crate) struct Cells<'a> {
     pub x_edges: Option<&'a [f64]>,
     /// The edges of the rows along y, `None` for the categories of y.
     pub y_edges: Option<&'a [f64]>,
+    /// How a cell shows its value.
+    pub shape: HeatmapCells,
 }
 
 impl<'a> Cells<'a> {
@@ -127,6 +145,7 @@ impl<'a> Cells<'a> {
         text: Option<&'a [Vec<String>]>,
         scale: &'a ColorScale,
         (x_edges, y_edges): (Option<&'a [f64]>, Option<&'a [f64]>),
+        shape: HeatmapCells,
     ) -> Self {
         let (rows, columns) = crate::spec::heatmap_size(rows, columns, x_edges, y_edges);
         Cells {
@@ -137,6 +156,7 @@ impl<'a> Cells<'a> {
             scale,
             x_edges,
             y_edges,
+            shape,
         }
     }
 
@@ -161,6 +181,7 @@ pub(crate) fn cell_span(edges: Option<&[f64]>, k: usize) -> (f64, f64) {
 }
 
 /// The layers of a heatmap: a ring per cell in the colour of its value, a layer per colour,
+/// or with `cells: circle` the grid of the cells and a disc per cell the crate draws itself,
 /// and the text of the cells in two layers, dark and light.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn heatmap_layers(
@@ -192,9 +213,13 @@ pub(crate) fn heatmap_layers(
         raw: None,
         part: Part::Element,
     };
-    // the cells of every colour, in the order of the colours
+    let px = Pixels::new((xa, ya), (width, height));
+    let circles = cells.shape == HeatmapCells::Circle;
+    // the cells of every colour, in the order of the colours, and the centre of every cell with
+    // the radius of its disc in pixels (`None` for a filled cell, which its text lies on)
     let mut by_color: BTreeMap<&str, Vec<Vec<(f64, f64)>>> = BTreeMap::new();
     let mut centers = Vec::new();
+    let mut discs = String::new();
     for i in 0..cells.rows {
         for j in 0..cells.columns {
             let ((a, b), (c, d)) = (cells.x_span(j), cells.y_span(i));
@@ -204,11 +229,31 @@ pub(crate) fn heatmap_layers(
                 continue;
             }
             let color = colors[i * cells.columns + j].as_str();
-            by_color
-                .entry(color)
-                .or_default()
-                .push(vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
-            centers.push((i, j, (x0 + x1) / 2.0, (y0 + y1) / 2.0, color));
+            let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            let magnitude = magnitude(cells.scale, value(i, j));
+            let radius = match magnitude {
+                Some(m) if circles => {
+                    let (p0, p1) = (px.of_u(x0, y0), px.of_u(x1, y1));
+                    let side = (p1.0 - p0.0).abs().min((p1.1 - p0.1).abs());
+                    let r = DISC_SHARE * side / 2.0 * m.sqrt();
+                    if r >= MIN_DISC_RADIUS {
+                        let (x, y) = px.of_u(cx, cy);
+                        disc(&mut discs, (x, y, r), color, style.opacity);
+                    }
+                    Some(r)
+                }
+                _ => {
+                    // a filled cell: every cell without circles, a cell without a value with them
+                    by_color.entry(color).or_default().push(vec![
+                        (x0, y0),
+                        (x1, y0),
+                        (x1, y1),
+                        (x0, y1),
+                    ]);
+                    None
+                }
+            };
+            centers.push((i, j, cx, cy, color, radius));
         }
     }
     for (color, rings) in &by_color {
@@ -216,41 +261,46 @@ pub(crate) fn heatmap_layers(
             layers.push(l, info());
         }
     }
-    let Some(text) = cells.text else {
+    // the grid over the filled cells, the discs over the grid, their texts over the discs
+    let mut drawn = String::new();
+    if circles {
+        drawn = grid_svg(&cells, &px);
+        if !discs.is_empty() {
+            drawn.push_str("<g shape-rendering=\"geometricPrecision\">");
+            drawn.push_str(&discs);
+            drawn.push_str("</g>");
+        }
+    }
+    let size = cells
+        .text
+        .and_then(|text| text_size(&cells, text, fonts, (xa, ya), (width, height)));
+    if let (true, Some(text), Some(size)) = (circles, cells.text, size) {
+        for (i, j, x, y, color, radius) in &centers {
+            let Some(t) = text
+                .get(*i)
+                .and_then(|r| r.get(*j))
+                .filter(|t| !t.is_empty())
+            else {
+                continue;
+            };
+            let on_disc = on_color(t, size, *radius);
+            let (x, y) = px.of_u(*x, *y);
+            disc_text(&mut drawn, (x, y), t, size, (color, on_disc), style.opacity);
+        }
+    }
+    if !drawn.is_empty() {
+        let raw = RawSvg {
+            clipped: drawn,
+            ..RawSvg::default()
+        };
+        raw_layer(layers, index, raw, (xa, ya))?;
+    }
+    let (false, Some(text), Some(size)) = (circles, cells.text, size) else {
         return Ok(());
     };
-    // one size for every cell: the size of the ticks, smaller where the widest text needs it
-    // in the narrowest cell (every cell of a category axis is one unit wide)
-    let (x0, x1) = xa.domain();
-    let (y0, y1) = ya.domain();
-    let narrowest = |n: usize, span: &dyn Fn(usize) -> (f64, f64), axis: &ResolvedAxis| {
-        (0..n)
-            .map(|k| {
-                let (a, b) = span(k);
-                (axis.u(b) - axis.u(a)).abs()
-            })
-            .filter(|d| d.is_finite())
-            .fold(f64::INFINITY, f64::min)
-    };
-    let cell_w = width * narrowest(cells.columns, &|j| cells.x_span(j), xa)
-        / (x1 - x0).max(f64::MIN_POSITIVE);
-    let cell_h =
-        height * narrowest(cells.rows, &|i| cells.y_span(i), ya) / (y1 - y0).max(f64::MIN_POSITIVE);
-    let widest = text
-        .iter()
-        .flatten()
-        .map(|t| text_width_one_line(t, fonts.tick, FontWeight::Normal))
-        .fold(0.0, f64::max);
-    let mut size = fonts.tick.min(cell_h * CELL_TEXT_HEIGHT);
-    if widest > 0.0 {
-        size = size.min(fonts.tick * CELL_TEXT_WIDTH * cell_w / widest);
-    }
-    if size.is_nan() || size < MIN_CELL_TEXT {
-        return Ok(());
-    }
     for dark in [true, false] {
         let (mut xs, mut ys, mut ts) = (Vec::new(), Vec::new(), Vec::new());
-        for (i, j, x, y, color) in &centers {
+        for (i, j, x, y, color, _) in &centers {
             let Some(t) = text.get(*i).and_then(|r| r.get(*j)) else {
                 continue;
             };
@@ -283,6 +333,138 @@ pub(crate) fn heatmap_layers(
         layers.push(chart, info());
     }
     Ok(())
+}
+
+/// The font size of the texts of the cells: the size of the ticks, smaller where the widest
+/// text needs it in the narrowest cell (every cell of a category axis is one unit wide);
+/// `None` where it would be smaller than [`MIN_CELL_TEXT`].
+fn text_size(
+    cells: &Cells<'_>,
+    text: &[Vec<String>],
+    fonts: &Fonts,
+    (xa, ya): (&ResolvedAxis, &ResolvedAxis),
+    (width, height): (f64, f64),
+) -> Option<f64> {
+    let (x0, x1) = xa.domain();
+    let (y0, y1) = ya.domain();
+    let narrowest = |n: usize, span: &dyn Fn(usize) -> (f64, f64), axis: &ResolvedAxis| {
+        (0..n)
+            .map(|k| {
+                let (a, b) = span(k);
+                (axis.u(b) - axis.u(a)).abs()
+            })
+            .filter(|d| d.is_finite())
+            .fold(f64::INFINITY, f64::min)
+    };
+    let cell_w = width * narrowest(cells.columns, &|j| cells.x_span(j), xa)
+        / (x1 - x0).max(f64::MIN_POSITIVE);
+    let cell_h =
+        height * narrowest(cells.rows, &|i| cells.y_span(i), ya) / (y1 - y0).max(f64::MIN_POSITIVE);
+    let widest = text
+        .iter()
+        .flatten()
+        .map(|t| text_width_one_line(t, fonts.tick, FontWeight::Normal))
+        .fold(0.0, f64::max);
+    let mut size = fonts.tick.min(cell_h * CELL_TEXT_HEIGHT);
+    if widest > 0.0 {
+        size = size.min(fonts.tick * CELL_TEXT_WIDTH * cell_w / widest);
+    }
+    (!size.is_nan() && size >= MIN_CELL_TEXT).then_some(size)
+}
+
+/// Whether a text of a cell lies wholly on the colour of the cell: on a filled cell (`radius`
+/// `None`), or inside its disc, the box of its width and the height of its digits.
+fn on_color(t: &str, size: f64, radius: Option<f64>) -> bool {
+    radius.is_none_or(|r| {
+        let half_w = text_width_one_line(t, size, FontWeight::Normal) / 2.0;
+        let half_h = DIGIT_HEIGHT * size / 2.0;
+        half_w.hypot(half_h) <= r
+    })
+}
+
+/// Writes the text of a cell with a disc at `(x, y)` in pixels of its panel: in the ink which
+/// reads on the colour of the disc where the disc holds it, else dark, the ink of the
+/// background most of it lies on.
+fn disc_text(
+    out: &mut String,
+    (x, y): (f64, f64),
+    t: &str,
+    size: f64,
+    (color, on_disc): (&str, bool),
+    opacity: f64,
+) {
+    let ink = if !on_disc || dark_text_on(color) {
+        theme::FG
+    } else {
+        theme::BACKGROUND
+    };
+    out.push_str("<text");
+    attr_num(out, "x", x);
+    attr_num(out, "y", y);
+    attr_num(out, "font-size", size);
+    attr_css(out, "fill", ink);
+    attr_opacity(out, "opacity", opacity);
+    out.push_str(" text-anchor=\"middle\" dominant-baseline=\"middle\">");
+    svg::escape(out, t);
+    out.push_str("</text>");
+}
+
+/// Writes a disc of a heatmap at `(x, y)` of radius `r` in pixels of its panel.
+fn disc(out: &mut String, (x, y, r): (f64, f64, f64), color: &str, opacity: f64) {
+    out.push_str("<circle");
+    attr_num(out, "cx", x);
+    attr_num(out, "cy", y);
+    attr_num(out, "r", r);
+    attr_css(out, "fill", color);
+    attr_opacity(out, "fill-opacity", opacity);
+    out.push_str("/>");
+}
+
+/// The grid of the cells of a heatmap with `cells: circle` in pixels of its panel: one path of
+/// the edges of the columns and the rows, empty for edges the axes cannot show.
+fn grid_svg(cells: &Cells<'_>, px: &Pixels<'_>) -> String {
+    let (xa, ya) = (px.xa, px.ya);
+    // the edges along an axis, in its coordinates
+    let edges = |n: usize, span: &dyn Fn(usize) -> (f64, f64), axis: &ResolvedAxis| {
+        let mut e: Vec<f64> = (0..n).map(|k| axis.u(span(k).0)).collect();
+        if n > 0 {
+            e.push(axis.u(span(n - 1).1));
+        }
+        e
+    };
+    let xs = edges(cells.columns, &|j| cells.x_span(j), xa);
+    let ys = edges(cells.rows, &|i| cells.y_span(i), ya);
+    if xs.len() < 2 || ys.len() < 2 || !xs.iter().chain(&ys).all(|v| v.is_finite()) {
+        return String::new();
+    }
+    let (lo_x, hi_x) = (xs[0], xs[xs.len() - 1]);
+    let (lo_y, hi_y) = (ys[0], ys[ys.len() - 1]);
+    let mut d = String::new();
+    let mut line = |(a, b): (f64, f64), (c, e): (f64, f64)| {
+        let ((x0, y0), (x1, y1)) = (px.of_u(a, b), px.of_u(c, e));
+        d.push('M');
+        num(&mut d, x0);
+        d.push(' ');
+        num(&mut d, y0);
+        d.push('L');
+        num(&mut d, x1);
+        d.push(' ');
+        num(&mut d, y1);
+    };
+    for x in &xs {
+        line((*x, lo_y), (*x, hi_y));
+    }
+    for y in &ys {
+        line((lo_x, *y), (hi_x, *y));
+    }
+    let mut out = String::from("<path d=\"");
+    out.push_str(&d);
+    out.push('"');
+    out.push_str(" fill=\"none\"");
+    attr_css(&mut out, "stroke", theme::GRID);
+    attr_num(&mut out, "stroke-width", GRID_WIDTH);
+    out.push_str("/>");
+    out
 }
 
 /// A colour bar laid out: its ticks and the room it takes.

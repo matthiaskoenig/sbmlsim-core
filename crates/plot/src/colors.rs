@@ -142,6 +142,29 @@ pub(crate) fn share(scale: &ColorScale, v: f64) -> f64 {
     }
 }
 
+/// The magnitude of a value on a scale (since 0.91.0), from 0 to 1, which the area of a disc
+/// of a heatmap with `cells: circle` shows: the distance of the value from the `center` of the
+/// scale over the distance of the farther end from it, or without a centre the share of the
+/// value from `low` to `high`, linear in the coordinates of the scale (the logarithms of a log
+/// scale) and without its `gamma`, so the area stays proportional to the value. A value beyond
+/// the scale takes the magnitude of its end; a value without a colour and a scale whose ends
+/// are no span have none.
+pub fn magnitude(scale: &ColorScale, v: f64) -> Option<f64> {
+    if !has_color(scale, v) {
+        return None;
+    }
+    let u = coordinate(scale, v);
+    let (lo, hi) = (coordinate(scale, scale.low), coordinate(scale, scale.high));
+    if !(u.is_finite() && lo.is_finite() && hi.is_finite() && hi > lo) {
+        return None;
+    }
+    let m = match scale.center.map(|c| coordinate(scale, c)) {
+        Some(c) if c.is_finite() && c >= lo && c <= hi => (u - c).abs() / (c - lo).max(hi - c),
+        _ => (u - lo) / (hi - lo),
+    };
+    Some(m.clamp(0.0, 1.0))
+}
+
 /// The colour of the text of the page an SVG is placed in (since 0.55.0), which a colour of the
 /// spec but the stops of a colour map may be: it is written as `currentColor` into the SVG, so
 /// a page draws the element in its own ink, light or dark; a PNG, which has no page, draws it in

@@ -1,0 +1,56 @@
+{
+ "parameters": [
+  "log10_Epo_degradation_BaF3",
+  "log10_k_exp_hetero",
+  "log10_k_exp_homo"
+ ],
+ "method": "sobol",
+ "outputs": [
+  {
+   "name": "pSTAT5A_rel",
+   "S1": [
+    0.41,
+    0.12,
+    0.3
+   ],
+   "ST": [
+    0.52,
+    0.18,
+    0.39
+   ],
+   "S1_conf": [
+    0.06,
+    0.03,
+    0.05
+   ],
+   "ST_conf": [
+    0.07,
+    0.03,
+    0.06
+   ]
+  },
+  {
+   "name": "fm_feces",
+   "S1": [
+    0,
+    0,
+    0
+   ],
+   "ST": [
+    0,
+    0,
+    0
+   ],
+   "S1_conf": [
+    0,
+    0,
+    0
+   ],
+   "ST_conf": [
+    0,
+    0,
+    0
+   ]
+  }
+ ]
+}
