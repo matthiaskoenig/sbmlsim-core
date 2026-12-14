@@ -66,8 +66,7 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - name: Install the toolchain of rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/rust-toolchain
       - uses: ./.github/actions/wasi-sdk
       # a cache of its own: the job is on the critical path of every run, and the shared cache
       # of the release build (with the feature native) took it from 1.0 to 2.2 minutes
@@ -112,8 +111,7 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - name: Install the toolchain of rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/rust-toolchain
       - uses: actions/download-artifact@v8
         if: needs.runtime.result == 'success'
         with:

@@ -1,0 +1,19 @@
+# The toolchain of rust-toolchain.toml, installed by rustup with retries: a runner which cannot
+# resolve static.rust-lang.org for a minute (a DNS error of a macOS runner failed a run of
+# develop) would otherwise fail its job, and with it the run which a release publishes from.
+name: rust-toolchain
+description: Install the toolchain of rust-toolchain.toml, retrying a failed download
+runs:
+  using: composite
+  steps:
+    - name: Install the toolchain of rust-toolchain.toml
+      shell: bash
+      run: |
+        for attempt in 1 2 3 4 5; do
+          if rustup show active-toolchain || rustup toolchain install; then
+            exit 0
+          fi
+          echo "::warning::rustup failed (attempt $attempt of 5), retrying in $((attempt * 20)) s"
+          sleep $((attempt * 20))
+        done
+        exit 1
