@@ -165,3 +165,50 @@ fn the_polish_of_an_evolution_sharpens_its_optimum() {
         "the polish took no jacobian of its own"
     );
 }
+
+#[test]
+fn a_polish_stopped_at_its_evaluations_keeps_its_lower_cost() {
+    let problem = problem(3.0, Scale::Log10, 4);
+    let generations = 6;
+    let rough = problem
+        .optimize(&settings(
+            Evolution {
+                polish: false,
+                ..evolution()
+            },
+            generations,
+        ))
+        .unwrap();
+    // the polish evaluates the best member and takes one step, which lowers the cost, then
+    // stops at its evaluations on its way to the optimum
+    let polished = problem
+        .optimize(&Settings {
+            max_evaluations: Some(2),
+            ..settings(evolution(), generations)
+        })
+        .unwrap();
+
+    assert_eq!(polished.polish_status.as_deref(), Some("MaxEvaluations"));
+    assert!(
+        polished.cost < rough.cost,
+        "the polish of {} which stopped at {} was dropped",
+        rough.cost,
+        polished.cost
+    );
+    // the trace follows the polish down and ends at the cost of the fit, without a jump back
+    // to the best member
+    assert_eq!(
+        polished.trace.last().unwrap().to_bits(),
+        polished.cost.to_bits(),
+        "{:?}",
+        polished.trace
+    );
+    for pair in polished.trace.windows(2) {
+        assert!(pair[1] <= pair[0], "{:?}", polished.trace);
+    }
+    assert_eq!(
+        polished.cost.to_bits(),
+        problem.cost(&polished.x).unwrap().to_bits(),
+        "the cost is not the one of the point of the fit"
+    );
+}

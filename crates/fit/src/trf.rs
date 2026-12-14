@@ -126,8 +126,10 @@ impl Status {
         }
     }
 
-    /// Whether the optimizer converged, scipy's `success` (`status > 0`).
-    pub(crate) fn success(&self) -> bool {
+    /// Whether the optimizer converged, scipy's `success` (`status > 0`), which the test of
+    /// [`CONVERGED`] checks against; a fit reads the names of the statuses.
+    #[cfg(test)]
+    fn success(&self) -> bool {
         matches!(
             self,
             Status::Gradient | Status::Cost | Status::Step | Status::CostAndStep

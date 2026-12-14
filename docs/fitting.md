@@ -421,7 +421,7 @@ The block of a differential evolution, scipy's defaults where it gives none:
 | `dither` | `[0.5, 1]` | the range the factor is drawn from per generation (scipy's `mutation`), within `[0, 2)` |
 | `cr` | 0.7 | scipy's `recombination` |
 | `tol`, `atol` | 0.01, 0 | converged when the standard deviation of the population costs is within `atol + tol * abs(mean)` |
-| `polish` | true | a trust region from the best member, kept if it converged to a lower cost. Limited by `max_evaluations`; its counts are added to the evolution's. Its status is `polish_status`; `status` is the population's |
+| `polish` | true | a trust region from the best member, kept where it reached a lower cost, converged or stopped. Limited by `max_evaluations`; its counts are added to the evolution's. Its status is `polish_status`; `status` is the population's |
 
 The difference Jacobian (scipy's `2-point`) steps a parameter by `diff_step · sign(x) · |x|` in its search space, reversed at a bound; without `diff_step` by `1e-3 · sign(x) · max(1, |x|)`; with `diff_step` zero (or a vanishing step) by `√ε · sign(x) · max(1, |x|)`.
 
