@@ -50,9 +50,10 @@ pub fn observables(e: &Evaluation) -> Built {
             }
             let mut steady = 0usize;
             let mut drawn = false;
-            // the values the axis holds: the data and the prediction, not the error bars,
-            // which a sigma as large as the values would let take the panel
+            // the values the axis holds: the data and the prediction, and the ends of the
+            // error bars of the data, which it holds as well when they are drawn
             let mut values: Vec<f64> = Vec::new();
+            let mut ends: Vec<f64> = Vec::new();
             for color in 0..points.colors.len() {
                 let mut of: Vec<_> = points
                     .of_group(k)
@@ -88,6 +89,17 @@ pub fn observables(e: &Evaluation) -> Built {
                 );
                 if let Some(c) = given {
                     values.extend(c.values.iter().map(|v| shown(*v)));
+                }
+                if points.weighted {
+                    // the error bars of a value the axis has no place for are not drawn
+                    ends.extend(
+                        of.iter()
+                            .filter(|q| shown(q.measured).is_finite())
+                            .flat_map(|q| {
+                                let (low, high) = q.errors();
+                                [shown(q.measured - low), shown(q.measured + high)]
+                            }),
+                    );
                 }
                 let mut fit = match given {
                     Some(c) => curve(
@@ -165,7 +177,8 @@ pub fn observables(e: &Evaluation) -> Built {
                 })
                 .filter(|s| s.is_finite())
                 .fold(0.0, f64::max);
-            if widest_sigma > span {
+            let bars = widest_sigma <= span;
+            if !bars {
                 for el in &mut p.elements {
                     if let ElementKind::Curve {
                         yerr, error_width, ..
@@ -176,12 +189,7 @@ pub fn observables(e: &Evaluation) -> Built {
                     }
                 }
             }
-            if let Some((lo, hi)) = extent(&values) {
-                let (lo, hi) = if e.log {
-                    (lo / 1.5, hi * 1.5)
-                } else {
-                    padded(lo, hi, 0.08)
-                };
+            if let Some((lo, hi)) = limits(&values, if bars { &ends } else { &[] }, e.log) {
                 p.y.min = Some(lo);
                 p.y.max = Some(hi);
             }
@@ -198,6 +206,34 @@ pub fn observables(e: &Evaluation) -> Built {
         ("Time", "Value"),
     );
     Ok(f)
+}
+
+/// How far below and above its values a logarithmic axis reaches at most for the ends of their
+/// error bars: a decade. A lower end closer to zero, as a sigma as large as its value gives, runs
+/// off the bottom of the panel instead of squeezing the values into its top.
+const LOG_REACH: f64 = 10.0;
+
+/// The limits of the y axis of a panel: the values (the data and the prediction) and the ends of
+/// the error bars of the data with a margin, on a linear axis 8% of their span on both sides, on
+/// a logarithmic one a factor of 1.5. On a logarithmic axis an end at or below zero (or not a
+/// number) has no place and is left out, and the ends count up to a decade beyond the values;
+/// the error bars are drawn up to the edge of the panel. `None` without a value.
+fn limits(values: &[f64], ends: &[f64], log: bool) -> Option<(f64, f64)> {
+    let (lo, hi) = extent(values)?;
+    let (lo, hi) = extent(ends)
+        .map(|(a, b)| {
+            if log {
+                (lo.min(a.max(lo / LOG_REACH)), hi.max(b.min(hi * LOG_REACH)))
+            } else {
+                (lo.min(a), hi.max(b))
+            }
+        })
+        .unwrap_or((lo, hi));
+    Some(if log {
+        (lo / 1.5, hi * 1.5)
+    } else {
+        padded(lo, hi, 0.08)
+    })
 }
 
 /// The experiment of a curve as the points name it: none (absent or empty) is

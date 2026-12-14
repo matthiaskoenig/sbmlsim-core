@@ -706,7 +706,7 @@ fn the_shares_of_the_cost_bars_fit_into_their_panel() {
 }
 
 #[test]
-fn the_values_not_the_error_bars_set_the_axis_of_the_observables() {
+fn error_bars_longer_than_the_span_of_the_values_leave_the_axis_of_the_observables() {
     let mut e = evaluation();
     e["sigma"] = json!([100.0, 100.0, 100.0, 100.0, 100.0, 100.0]);
     let s = spec("observables", e);
@@ -716,7 +716,8 @@ fn the_values_not_the_error_bars_set_the_axis_of_the_observables() {
         max > 4.4 && max < 6.0 && min < 1.0 && min > 0.0,
         "{min} {max}"
     );
-    // error bars longer than the span of the values of their panel are left out
+    // error bars longer than the span of the values of their panel are left out, and the values
+    // alone set the axis
     assert!(of_group(&s, 0, "data_0_0")[0].get("yerr").is_none());
 }
 
@@ -1424,4 +1425,83 @@ fn sample_plots_read_the_form_of_python_and_refuse_what_does_not_fit() {
         let e = sbmlsim_fitplots::build("marginals", &input.to_string()).unwrap_err();
         assert!(e.to_string().contains(error), "{e}");
     }
+}
+
+/// The ends of the error bars of the data of the plot `k`, below and above every value; with
+/// `log` a lower end at or below zero, which a logarithmic axis has no place for, is left out.
+fn error_bar_ends(spec: &Value, k: usize, log: bool) -> Vec<f64> {
+    let mut ends = Vec::new();
+    for e in elements(spec, k) {
+        let Some(yerr) = e.get("yerr") else { continue };
+        let y = numbers(&e["y"]);
+        let (low, high) = if yerr.is_array() {
+            (numbers(yerr), numbers(yerr))
+        } else {
+            (numbers(&yerr["low"]), numbers(&yerr["high"]))
+        };
+        for i in 0..y.len() {
+            ends.push(y[i] + high[i]);
+            if !log || y[i] - low[i] > 0.0 {
+                ends.push(y[i] - low[i]);
+            }
+        }
+    }
+    ends.retain(|v| v.is_finite());
+    ends
+}
+
+/// Every end of an error bar of the observables lies within the y axis of its panel, the data
+/// of Boehm et al. near the top of their panels above all, on a linear and a logarithmic axis.
+#[test]
+fn the_y_axis_of_the_observables_holds_every_error_bar() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/inputs");
+    for case in ["observables__boehm", "observables__log_normal"] {
+        let text = std::fs::read_to_string(root.join(format!("{case}.json"))).unwrap();
+        let mut input: Value = serde_json::from_str(&text).unwrap();
+        for log in [false, true] {
+            input["log"] = json!(log);
+            let s = spec("observables", input.clone());
+            for (k, p) in s["plots"].as_array().unwrap().iter().enumerate() {
+                let (min, max) = (
+                    p["y"]["min"].as_f64().unwrap(),
+                    p["y"]["max"].as_f64().unwrap(),
+                );
+                let ends = error_bar_ends(&s, k, log);
+                assert!(!ends.is_empty(), "{case} {log} {k}: no error bars");
+                for end in ends {
+                    assert!(
+                        min < end && end < max,
+                        "{case} log {log} panel {k}: the end {end} of an error bar is beyond [{min}, {max}]"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// On a logarithmic axis an error bar which reaches to zero or below runs off the bottom of its
+/// panel, and one which reaches close to zero does not take the axis down by decades.
+#[test]
+fn error_bars_down_to_zero_leave_the_logarithmic_axis_of_the_observables() {
+    let e = json!({
+        "measurements": [
+            {"observableId": "A", "time": 0, "measurement": 10.0},
+            {"observableId": "A", "time": 1, "measurement": 20.0},
+            {"observableId": "A", "time": 2, "measurement": 40.0},
+        ],
+        "simulated": [11.0, 19.0, 41.0],
+        "sigma": [10.0, 19.999, 2.0],
+        "log": true,
+    });
+    let s = spec("observables", e);
+    let y = &s["plots"][0]["y"];
+    let (min, max) = (y["min"].as_f64().unwrap(), y["max"].as_f64().unwrap());
+    assert!(of_group(&s, 0, "data")[0].get("yerr").is_some());
+    // the upper ends are held, the lower ends of 0 and 0.001 run off the bottom at a decade
+    // below the values at most
+    assert!(
+        max > 42.0 && min > 0.0 && min >= 10.0 / 10.0 / 1.5 * 0.999,
+        "{min} {max}"
+    );
+    assert!(min < 10.0 / 1.5, "{min}");
 }
