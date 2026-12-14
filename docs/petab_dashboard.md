@@ -2,7 +2,7 @@
 
 The PEtab dashboard opens a [PEtab](https://petab.readthedocs.io) v2 problem in the page, links its tables to each other, fits it with the engine of sbmlsim-core and analyses the identifiability and the sensitivity of its parameters.
 
-<iframe src="petab_app/" title="PEtab dashboard" loading="lazy" style="width: 100%; height: 48rem; border: 1px solid var(--md-default-fg-color--lightest); border-radius: 6px;"></iframe>
+<iframe src="petab_app/" title="PEtab dashboard" loading="lazy" style="width: 100%; height: 48rem; border: 1px solid var(--brand-rule);"></iframe>
 
 [Open the dashboard on a page of its own](petab_app/index.html){ target="_blank" }
 

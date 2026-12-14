@@ -202,12 +202,58 @@ export function cardSpans(wide) {
   return spans;
 }
 
-/** The colours of a dark page (`style.css`): its text, its muted text, the paper of a card, a
- * red and a grey which read on it. */
-export const DARK = { text: "#e3e5ee", muted: "#a3a9bc", paper: "#2a2d39", red: "#ef6f6c", grey: "#4a4f63" };
+/** The colours of a dark page (`style.css`): its text (ink), its muted text (ink-muted), the
+ * paper of a card (surface), a red and a grey which read on it. */
+export const DARK = { text: "#eceef0", muted: "#aab2b9", paper: "#1b1e21", red: "#ef6f6c", grey: "#4a5157" };
 
 /** The colours of the plots of the fit report which do not read on a dark page, and theirs. */
-const DARKENED = { "#000000": DARK.text, "#1b1f24": DARK.text, "#696969": DARK.muted, "#8b0000": DARK.red, "#c8c8c8": DARK.grey, "#ffffff": DARK.paper };
+const DARKENED = { "#000000": DARK.text, "#1b1f24": DARK.text, "#1d2024": DARK.text, "#696969": DARK.muted, "#8b0000": DARK.red, "#c8c8c8": DARK.grey, "#ffffff": DARK.paper };
+
+/** The least contrast of a mark of a plot on the paper of a dark card, the one of WCAG for
+ * graphics: the darkest colours of a palette (the dark purples and blues where `turbo` and
+ * `viridis` begin) are drawn lighter on a dark page, in their hue. */
+const LEAST_CONTRAST = 3;
+
+/** The relative luminance of WCAG of the channels `[r, g, b]` in 0 to 1. */
+function luminance(rgb) {
+  const [r, g, b] = rgb.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+const PAPER = luminance(DARK.paper.match(/[0-9a-f]{2}/g).map((c) => parseInt(c, 16) / 255));
+
+/** The channels of a lightness `l`, a saturation `s` and a hue `h` of HSL, all in 0 to 1. */
+function fromHsl(h, s, l) {
+  const k = (n) => (n + h * 12) % 12;
+  const a = s * Math.min(l, 1 - l);
+  return [0, 8, 4].map((n) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)));
+}
+
+/** A colour `#rrggbb` as light as it must be to read on the paper of a dark card, in its hue and
+ * saturation; any other colour as it is. */
+function readable(colour) {
+  if (!/^#[0-9a-f]{6}$/.test(colour)) return colour;
+  const rgb = colour.match(/[0-9a-f]{2}/g).map((c) => parseInt(c, 16) / 255);
+  if ((luminance(rgb) + 0.05) / (PAPER + 0.05) >= LEAST_CONTRAST) return colour;
+  const high = Math.max(...rgb);
+  const low = Math.min(...rgb);
+  let l = (high + low) / 2;
+  const s = high === low ? 0 : (high - low) / (1 - Math.abs(2 * l - 1));
+  let h = 0;
+  if (high !== low) {
+    const d = high - low;
+    if (high === rgb[0]) h = ((rgb[1] - rgb[2]) / d + 6) % 6;
+    else if (high === rgb[1]) h = (rgb[2] - rgb[0]) / d + 2;
+    else h = (rgb[0] - rgb[1]) / d + 4;
+    h /= 6;
+  }
+  let lifted = rgb;
+  while (l < 1 && (luminance(lifted) + 0.05) / (PAPER + 0.05) < LEAST_CONTRAST) {
+    l = Math.min(1, l + 0.01);
+    lifted = fromHsl(h, s, l);
+  }
+  return `#${lifted.map((c) => Math.round(255 * c).toString(16).padStart(2, "0")).join("")}`;
+}
 
 /** The fields of an element and of its style which hold a colour (docs/plot.md). */
 const COLOURS = new Set(["color", "fill", "edge", "edge_color", "error_color", "stroke", "median_color", "missing", "fill_alt", "background"]);
@@ -228,14 +274,15 @@ function recolour(value, text = false) {
       // edge of a hollow marker is the mark itself
       if (colour === "#000000" && (key === "edge" || key === "edge_color")) return [key, value.fill === "none" ? DARK.text : DARK.paper];
       if (text && colour === "#ffffff") return [key, item];
-      return [key, DARKENED[colour] ?? item];
+      return [key, DARKENED[colour] ?? readable(colour)];
     }),
   );
 }
 
 /**
  * The spec of a figure in the colours of the theme of the page: the plots of the report draw in
- * black, dark grey and dark red, and fill white, which a dark page takes its own colours for.
+ * black, dark grey and dark red, and fill white, which a dark page takes its own colours for, and
+ * the darkest colours of their palettes, which a dark page draws lighter (`readable`).
  * The page restyles the axes, the titles and the legends of a figure (`style.css`); the colours
  * of its elements are the spec's, which a marker drawn by `<use>` takes from no stylesheet.
  *

@@ -208,8 +208,8 @@ const activeTable = computed(() => (place.value.kind === "table" ? place.value.t
   align-items: center;
   gap: 0.4rem;
   padding: 0.3rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
   background: var(--raised);
   color: var(--muted);
   font-weight: 500;
@@ -219,17 +219,18 @@ const activeTable = computed(() => (place.value.kind === "table" ? place.value.t
 
 .table-tab:hover {
   color: var(--text);
-  border-color: var(--border-strong);
+  border-color: var(--text);
 }
 
 .table-tab.none {
   opacity: 0.55;
 }
 
+/* the table shown: ink with canvas text */
 .table-tab[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-text);
+  border-color: var(--strong);
+  background: var(--strong);
+  color: var(--strong-text);
   opacity: 1;
 }
 
@@ -247,11 +248,12 @@ const activeTable = computed(() => (place.value.kind === "table" ? place.value.t
   font-size: 0.8rem;
 }
 
+/* the ids of the legend, drawn as the links of the tables (DataTable.vue) */
 .sample {
   font-family: var(--mono);
-  color: var(--accent);
-  text-decoration: underline dotted color-mix(in srgb, currentColor 55%, transparent);
-  text-underline-offset: 3px;
+  color: var(--link);
+  text-decoration: underline dotted var(--accent);
+  text-underline-offset: 0.2em;
 }
 
 .sample.uses {
@@ -266,13 +268,14 @@ const activeTable = computed(() => (place.value.kind === "table" ? place.value.t
   flex-wrap: wrap;
   padding: 0.5rem 0.75rem;
   border-radius: var(--radius-small);
-  background: var(--accent-soft);
+  background: var(--selected);
+  box-shadow: inset 2px 0 0 var(--accent);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
 
 .place .icon {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .place .button {
@@ -296,13 +299,16 @@ const activeTable = computed(() => (place.value.kind === "table" ? place.value.t
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--link);
   font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 0.2em;
   cursor: pointer;
 }
 
 .group-link:hover {
-  text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 
 @media (max-width: 760px) {

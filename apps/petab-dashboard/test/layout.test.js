@@ -189,6 +189,30 @@ describe("themed", () => {
     expect(dark.plots[0].elements[0]).toMatchObject({ error_color: DARK.text, style: { color: "#2a78d6" } });
   });
 
+  it("draws the darkest colours of a palette lighter, in their hue, so they read on the dark paper", () => {
+    // the first colours of turbo and viridis; the blue of matplotlib reads as it is
+    const curves = ["#30123b", "#440154", "#1f77b4"].map((color, k) => ({ id: `c${k}`, kind: "curve", style: { color } }));
+    const dark = themed({ ...spec, plots: [{ ...spec.plots[0], elements: curves }] }, "dark");
+    const [turbo, viridis, blue] = dark.plots[0].elements.map((element) => element.style.color);
+    const channels = (colour) => colour.match(/[0-9a-f]{2}/g).map((c) => parseInt(c, 16) / 255);
+    const luminance = (colour) =>
+      channels(colour)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, c, k) => sum + [0.2126, 0.7152, 0.0722][k] * c, 0);
+    const contrast = (colour) => (luminance(colour) + 0.05) / (luminance(DARK.paper) + 0.05);
+    for (const colour of [turbo, viridis]) {
+      expect(contrast(colour)).toBeGreaterThanOrEqual(3);
+      expect(contrast(colour)).toBeLessThan(3.2);
+    }
+    // purple stays purple: blue over green, red over green
+    for (const colour of [turbo, viridis]) {
+      const [r, g, b] = channels(colour);
+      expect(b).toBeGreaterThan(g);
+      expect(r).toBeGreaterThan(g);
+    }
+    expect(blue).toBe("#1f77b4");
+  });
+
   it("keeps a white text over a bar white, which reads on the colour of the bar", () => {
     const share = { id: "share_0", kind: "text", text: "16 (33%)", style: { color: "#ffffff" } };
     const dark = themed({ ...spec, plots: [{ ...spec.plots[0], elements: [share] }] }, "dark");

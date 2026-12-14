@@ -380,7 +380,17 @@ const notes = computed(() => {
   margin: 0 -0.5rem;
   padding: 0.5rem;
   background: var(--bg);
-  box-shadow: 0 6px 6px -6px rgba(20, 24, 40, 0.12);
+}
+
+/* the hairline under the search, as wide as the content */
+.searchbar::after {
+  content: "";
+  position: absolute;
+  left: 0.5rem;
+  right: 0.5rem;
+  bottom: 0;
+  height: 1px;
+  background: var(--border);
 }
 
 .search {
@@ -419,7 +429,7 @@ const notes = computed(() => {
 .hint {
   padding: 0 0.4rem;
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-small);
   color: var(--faint);
   font: 0.75rem/1.4 var(--mono);
 }
@@ -428,14 +438,14 @@ const notes = computed(() => {
   display: inline-flex;
   padding: 0.25rem;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-small);
   background: none;
   color: var(--muted);
   cursor: pointer;
 }
 
 .clear:hover {
-  background: var(--surface-strong);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -481,7 +491,7 @@ const notes = computed(() => {
 .button.quiet.unfold {
   justify-self: start;
   margin: -0.4rem 0 0.6rem 0.75rem;
-  color: var(--accent);
+  color: var(--text);
 }
 
 .notes {
@@ -568,7 +578,7 @@ const notes = computed(() => {
 
 .sizes li {
   padding: 0.2rem 0.6rem;
-  border-radius: 999px;
+  border-radius: var(--radius-small);
   background: var(--surface);
   color: var(--muted);
   font-size: 0.84rem;
@@ -639,7 +649,10 @@ const notes = computed(() => {
 
 .meta details summary {
   cursor: pointer;
-  color: var(--accent);
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 0.2em;
 }
 
 .meta details[open] summary {
@@ -698,6 +711,11 @@ const notes = computed(() => {
   .searchbar {
     margin: 0 -0.25rem;
     padding: 0.4rem 0.25rem;
+  }
+
+  .searchbar::after {
+    left: 0.25rem;
+    right: 0.25rem;
   }
 
   .search {

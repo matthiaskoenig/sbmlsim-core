@@ -14,6 +14,11 @@ import ResultsView from "./components/ResultsView.vue";
 import SensitivityView from "./components/SensitivityView.vue";
 import { Engine } from "./engine.js";
 import { createStore, linkedProblem, problemLink, VIEWS } from "./store.js";
+// the lockup and the mark of sbmlsim-core, light and dark (docs/images/brand/)
+import logoDark from "../../../docs/images/brand/logo-dark.svg";
+import logo from "../../../docs/images/brand/logo.svg";
+import markDark from "../../../docs/images/brand/mark-dark.svg";
+import mark from "../../../docs/images/brand/mark.svg";
 
 const store = createStore({ engine: new Engine(), cores: navigator.hardwareConcurrency || 4, base: import.meta.env.BASE_URL });
 provide("store", store);
@@ -95,19 +100,14 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   <div class="shell" :class="{ embedded }">
     <header class="top">
       <div class="brand">
-        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
-          <!-- the former mark of sbmlsim; the current one is docs/images/brand/mark.svg -->
-          <rect width="64" height="64" rx="12" fill="#12263A" />
-          <path d="M17 38C17 22 26 18 36 18" fill="none" stroke="#F2A541" stroke-width="7" stroke-linecap="round" />
-          <path d="M31 10L39 18L31 26" fill="none" stroke="#F2A541" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
-          <circle cx="17" cy="47" r="10" fill="#3FB8AF" />
-          <circle cx="50" cy="18" r="9" fill="#3FB8AF" />
-          <circle cx="48" cy="47" r="7" fill="none" stroke="#3FB8AF" stroke-width="5" />
-        </svg>
-        <div class="brand-text">
-          <span class="brand-name">PEtab dashboard</span>
-          <span class="brand-sub">sbmlsim-core in the browser</span>
-        </div>
+        <!-- the lockup of sbmlsim-core at half its size, the mark 32 px with the clear space of
+             8 px the file carries; the mark alone on a narrow screen; the light drawing in the
+             light theme, the dark one in the dark -->
+        <img class="lockup theme-light" :src="logo" alt="sbmlsim-core" width="219" height="48" />
+        <img class="lockup theme-dark" :src="logoDark" alt="sbmlsim-core" width="219" height="48" />
+        <img class="mark theme-light" :src="mark" alt="sbmlsim-core" width="32" height="32" />
+        <img class="mark theme-dark" :src="markDark" alt="sbmlsim-core" width="32" height="32" />
+        <span class="brand-name">PEtab dashboard</span>
       </div>
       <div v-if="state.problem" class="current" :title="state.problem.title">
         <span class="current-title">{{ state.problem.title }}</span>
@@ -176,44 +176,44 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   display: flex;
   align-items: center;
   gap: 1.25rem;
-  padding: 0.7rem 1.5rem;
-  background: var(--brand);
-  color: var(--brand-text);
-}
-
-:root[data-theme="dark"] .top {
-  background: var(--surface-strong);
+  min-height: 56px;
+  padding: 12px 1.5rem;
+  background: var(--bg);
   color: var(--text);
-  border-bottom: 1px solid var(--border);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
   flex: none;
 }
 
-.logo {
+/* the clear space of the lockup reaches into the padding of the header, so its mark lines up
+   with the content below */
+.lockup {
   display: block;
-  width: 2rem;
-  height: 2rem;
+  flex: none;
+  margin: -8px 0 -8px -8px;
+}
+
+.mark {
+  display: none;
   flex: none;
 }
 
-.brand-text {
-  display: grid;
-  line-height: 1.2;
+/* the drawing of the other theme */
+:root[data-theme="dark"] .theme-light,
+:root:not([data-theme="dark"]) .theme-dark {
+  display: none;
 }
 
 .brand-name {
-  font-weight: 650;
+  padding-left: 1rem;
+  border-left: 1px solid var(--border);
+  font-weight: 600;
   font-size: 1rem;
-}
-
-.brand-sub {
-  font-size: 0.75rem;
-  opacity: 0.8;
+  line-height: 1.5rem;
+  white-space: nowrap;
 }
 
 .current {
@@ -222,11 +222,7 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   gap: 0.75rem;
   min-width: 0;
   padding-left: 1.25rem;
-  border-left: 1px solid rgba(255, 255, 255, 0.25);
-}
-
-:root[data-theme="dark"] .current {
-  border-left-color: var(--border);
+  border-left: 1px solid var(--border);
 }
 
 .current-title {
@@ -245,19 +241,17 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
 }
 
 .chip {
-  padding: 0.05rem 0.55rem;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  padding: 0.05rem 0.5rem;
+  border-radius: var(--radius-small);
+  background: var(--surface-strong);
+  color: var(--muted);
   font-size: 0.78rem;
   white-space: nowrap;
 }
 
-:root[data-theme="dark"] .chip {
-  background: var(--accent-soft);
-}
-
 .chip b {
-  font-weight: 650;
+  color: var(--text);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -268,15 +262,9 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   flex: none;
 }
 
-.top .button.quiet {
-  color: inherit;
-  opacity: 0.85;
-}
-
-.top .button.quiet:hover:not(:disabled) {
-  opacity: 1;
-  color: inherit;
-  background: rgba(255, 255, 255, 0.14);
+.top .button.quiet[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--selected);
 }
 
 .tabs {
@@ -314,7 +302,6 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   right: 0.6rem;
   bottom: -1px;
   height: 2px;
-  border-radius: 2px 2px 0 0;
   background: transparent;
 }
 
@@ -322,8 +309,9 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   color: var(--text);
 }
 
+/* the selected tab: ink, marked by a vermilion line */
 .tab[aria-selected="true"] {
-  color: var(--accent);
+  color: var(--text);
 }
 
 .tab[aria-selected="true"]::after {
@@ -365,16 +353,29 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   max-width: none;
 }
 
-.top .button.quiet[aria-pressed="true"] {
-  opacity: 1;
-  background: rgba(255, 255, 255, 0.14);
-}
-
 @media (max-width: 760px) {
   .top {
     flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    padding: 0.6rem 1rem;
+    gap: 0.5rem 0.75rem;
+    /* whole pixels, on which the edges of the mark and of the cards fall */
+    padding: 12px;
+  }
+
+  .brand {
+    gap: 0.6rem;
+  }
+
+  .lockup {
+    display: none;
+  }
+
+  .mark {
+    display: block;
+  }
+
+  .brand-name {
+    padding-left: 0;
+    border-left: 0;
   }
 
   .current {
@@ -400,11 +401,10 @@ onBeforeUnmount(() => document.removeEventListener("fullscreenchange", onFullscr
   }
 
   .main {
-    padding: 1rem 0.75rem 2rem;
+    padding: 1rem 12px 2rem;
   }
 
-  .hide-narrow,
-  .brand-sub {
+  .hide-narrow {
     display: none;
   }
 }
