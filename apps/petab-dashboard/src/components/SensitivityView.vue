@@ -284,7 +284,7 @@ const morris = computed(() => {
 }
 
 .card-head h2 .icon {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .choose {
@@ -352,16 +352,15 @@ const morris = computed(() => {
 .track {
   display: block;
   height: 6px;
-  border-radius: 3px;
   background: var(--surface-strong);
   overflow: hidden;
 }
 
+/* the share of an index, a quantity and no signal: ink-muted */
 .track span {
   display: block;
   height: 100%;
-  border-radius: 3px;
-  background: var(--accent);
+  background: var(--muted);
 }
 
 @media (max-width: 960px) {

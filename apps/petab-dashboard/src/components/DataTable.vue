@@ -205,7 +205,7 @@ th.num .sort {
 
 th[aria-sort="ascending"] .sort,
 th[aria-sort="descending"] .sort {
-  color: var(--accent);
+  color: var(--text);
 }
 
 .sort-mark {
@@ -229,7 +229,7 @@ td.num {
 }
 
 tbody tr:hover td {
-  background: var(--accent-softer);
+  background: var(--hover);
 }
 
 tr.marked td {
@@ -263,7 +263,7 @@ th.row-number {
 
 /* the sticky column stays opaque over the cells which scroll under it */
 tbody tr:hover td.row-number {
-  background: linear-gradient(var(--accent-softer), var(--accent-softer)), var(--surface);
+  background: linear-gradient(var(--hover), var(--hover)), var(--surface);
 }
 
 tr.marked td.row-number,
@@ -276,10 +276,12 @@ tr.marked td.row-number {
   font-weight: 600;
 }
 
+/* an id which links: the link colour, underlined in vermilion, dotted to its definition and
+   solid to its uses */
 .link {
-  color: var(--accent);
-  text-decoration: underline dotted color-mix(in srgb, currentColor 55%, transparent);
-  text-underline-offset: 3px;
+  color: var(--link);
+  text-decoration: underline dotted var(--accent);
+  text-underline-offset: 0.2em;
 }
 
 /* a word of the search in a link keeps the underline of the link */
@@ -293,7 +295,8 @@ tr.marked td.row-number {
 }
 
 .link:hover {
-  text-decoration: underline solid currentColor;
+  text-decoration: underline solid var(--accent);
+  text-decoration-thickness: 2px;
 }
 
 .no-rows,

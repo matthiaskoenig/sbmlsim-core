@@ -289,7 +289,7 @@ const startRows = computed(() => {
 }
 
 .card-head h2 .icon {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .advanced {
@@ -405,8 +405,13 @@ const startRows = computed(() => {
   border-bottom: 0;
 }
 
+/* the best start: the tint of the current item, marked by a vermilion bar */
 .starts tr.best td {
-  background: var(--accent-softer);
+  background: var(--selected);
+}
+
+.starts tr.best td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .faint {

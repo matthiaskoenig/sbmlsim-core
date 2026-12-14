@@ -343,9 +343,10 @@ const COMMIT_URL = `https://github.com/${COLLECTION.repository}/tree/${COLLECTIO
   border-color: var(--border-strong);
 }
 
+/* the example which is open: the tint of the current item in a vermilion frame */
 .example.current {
   border-color: var(--accent);
-  background: var(--accent-softer);
+  background: linear-gradient(var(--selected), var(--selected)), var(--raised);
 }
 
 .example h3 {
@@ -359,7 +360,7 @@ const COMMIT_URL = `https://github.com/${COLLECTION.repository}/tree/${COLLECTIO
 }
 
 .example h3 .icon {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .title-link {
@@ -368,9 +369,10 @@ const COMMIT_URL = `https://github.com/${COLLECTION.repository}/tree/${COLLECTIO
 }
 
 .title-link:hover {
-  color: var(--accent);
+  color: var(--link);
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 0.2em;
 }
 
 .example .card-note {
@@ -410,13 +412,13 @@ const COMMIT_URL = `https://github.com/${COLLECTION.repository}/tree/${COLLECTIO
 
 .dropzone.dragging {
   border-color: var(--accent);
-  background: var(--accent-soft);
+  background: linear-gradient(var(--selected), var(--selected)), var(--raised);
 }
 
 .drop-icon {
   width: 2rem;
   height: 2rem;
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .drop-title {
@@ -499,8 +501,8 @@ const COMMIT_URL = `https://github.com/${COLLECTION.repository}/tree/${COLLECTIO
   align-items: center;
   gap: 0.4rem;
   padding: 0.3rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
   background: var(--raised);
   color: var(--muted);
   font-weight: 500;
@@ -510,13 +512,14 @@ const COMMIT_URL = `https://github.com/${COLLECTION.repository}/tree/${COLLECTIO
 
 .filter:hover {
   color: var(--text);
-  border-color: var(--border-strong);
+  border-color: var(--text);
 }
 
+/* the pressed filter: ink with canvas text */
 .filter[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-text);
+  border-color: var(--strong);
+  background: var(--strong);
+  color: var(--strong-text);
 }
 
 .count {
@@ -549,11 +552,13 @@ const COMMIT_URL = `https://github.com/${COLLECTION.repository}/tree/${COLLECTIO
 }
 
 .problem-list .problem-row:hover {
-  background: var(--accent-softer);
+  background: var(--hover);
 }
 
+/* the problem which is open: the tint of the current item, marked by a vermilion bar */
 .problem-row.current {
-  background: var(--accent-soft);
+  background: var(--selected);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .problem-header {

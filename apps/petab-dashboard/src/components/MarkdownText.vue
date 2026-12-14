@@ -102,7 +102,7 @@ blockquote {
 
 code {
   padding: 0.05rem 0.3rem;
-  border-radius: 4px;
+  border-radius: var(--radius-small);
   background: var(--surface-strong);
   font-size: 0.86em;
 }

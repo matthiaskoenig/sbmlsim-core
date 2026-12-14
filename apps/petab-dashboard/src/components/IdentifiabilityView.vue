@@ -435,7 +435,7 @@ const levelLabel = (level) => LEVELS.find(({ value }) => value === level)?.label
 
 .point-text > .icon {
   flex: none;
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .point-text p {
@@ -465,7 +465,7 @@ const levelLabel = (level) => LEVELS.find(({ value }) => value === level)?.label
 }
 
 .card-head h3 .icon {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .facts {

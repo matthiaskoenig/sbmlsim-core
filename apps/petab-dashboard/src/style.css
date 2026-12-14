@@ -1,67 +1,82 @@
-/* The look of the dashboard: the former colours of sbmlsim (the palette of the documentation is now
-   docs/stylesheets/brand.css, the mark docs/images/brand/), the navy of the mark in the bar on top and
-   its teal as the accent, light and dark by `data-theme` on the root, which
-   follows the documentation or the system. The light page writes the teal in its darker ink
-   (5.2:1 on white), the dark page in the teal of the mark. */
+/* The look of the dashboard: the identity of sbmlsim-core, as on its documentation
+   (docs/stylesheets/brand.css, the mark in docs/images/brand/), light and dark by `data-theme` on
+   the root, which follows the documentation or the system.
+
+   The tokens are the ones of brand.css: the page on canvas, the cards on surface, hairlines in
+   rule, text in ink (15.2:1 on canvas light, 15.9:1 dark) and in ink-muted (7.5:1 and 8.6:1).
+   Vermilion is a signal and not a surface: focus rings, link underlines, the selected tab and
+   the current item, a running step; it is never small text on a light ground and never the
+   ground of text, so a primary button and a pressed toggle are ink with canvas text. Links are
+   ink with a vermilion underline in light and Ember in dark. Corners are square, 2 px for
+   inputs, buttons and badges. The colours of danger, success and warning, and
+   the yellow of a match of the search, keep their meaning in both themes. */
+
+@import "./fonts.css";
 
 :root {
-  --font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --mono: "JetBrains Mono", "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --radius: 8px;
-  --radius-small: 5px;
+  --brand-canvas: #f7f7f5;
+  --brand-surface: #ffffff;
+  --brand-rule: #d6d9dc;
+  --brand-ink: #1d2024;
+  --brand-ink-muted: #4a5157;
+  --brand-accent: #d2462a;
+  --brand-link: var(--brand-ink);
   color-scheme: light;
-  --bg: #ffffff;
-  --surface: #f6f7fb;
-  --surface-strong: #eceef6;
-  --raised: #ffffff;
-  --border: #dfe2ec;
-  --border-strong: #c7cbda;
-  --text: #1b1f24;
-  --muted: #5d6474;
-  --faint: #8a90a0;
-  --brand: #12263a;
-  --brand-text: #ffffff;
-  --accent: #1b7a73;
-  --accent-strong: #145c57;
-  --accent-text: #ffffff;
-  --accent-soft: rgba(27, 122, 115, 0.09);
-  --accent-softer: rgba(27, 122, 115, 0.05);
+  --danger: #c62828;
+  --ok: #2e7d32;
+  --warn: #9a5b00;
+  /* the border of a control, which the rule alone is not: 3.2:1 on surface, 3.0:1 on canvas */
+  --border-strong: color-mix(in srgb, var(--brand-ink) 52%, var(--brand-surface));
   --highlight: rgba(255, 193, 7, 0.22);
   --mark: rgba(255, 179, 0, 0.42);
-  --danger: #c62828;
-  --danger-soft: rgba(198, 40, 40, 0.08);
-  --ok: #2e7d32;
-  --ok-soft: rgba(46, 125, 50, 0.1);
-  --warn: #b26a00;
-  --warn-soft: rgba(178, 106, 0, 0.1);
-  --shadow: 0 1px 2px rgba(20, 24, 40, 0.06), 0 2px 8px rgba(20, 24, 40, 0.05);
 }
 
 :root[data-theme="dark"] {
+  --brand-canvas: #121416;
+  --brand-surface: #1b1e21;
+  --brand-rule: #2e3338;
+  --brand-ink: #eceef0;
+  --brand-ink-muted: #aab2b9;
+  --brand-accent: #e5553a;
+  --brand-link: var(--brand-accent);
   color-scheme: dark;
-  --bg: #1e2029;
-  --surface: #252833;
-  --surface-strong: #2d3140;
-  --raised: #2a2d39;
-  --border: #383c4c;
-  --border-strong: #4a4f63;
-  --text: #e3e5ee;
-  --muted: #a3a9bc;
-  --faint: #7c8296;
-  --accent: #3fb8af;
-  --accent-strong: #6ccbc4;
-  --accent-text: #12263a;
-  --accent-soft: rgba(63, 184, 175, 0.14);
-  --accent-softer: rgba(63, 184, 175, 0.07);
+  --danger: #ff8a80;
+  --ok: #81c784;
+  --warn: #ffb74d;
+  /* 3.4:1 on surface, 3.8:1 on canvas */
+  --border-strong: color-mix(in srgb, var(--brand-ink) 40%, var(--brand-surface));
   --highlight: rgba(255, 202, 40, 0.16);
   --mark: rgba(255, 202, 40, 0.34);
-  --danger: #ff8a80;
-  --danger-soft: rgba(255, 138, 128, 0.12);
-  --ok: #81c784;
-  --ok-soft: rgba(129, 199, 132, 0.13);
-  --warn: #ffb74d;
-  --warn-soft: rgba(255, 183, 77, 0.12);
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 2px 10px rgba(0, 0, 0, 0.2);
+}
+
+/* The variables of the page, the same mapping for both themes. */
+:root {
+  --font: "Public Sans", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 0;
+  --radius-small: 2px;
+  --bg: var(--brand-canvas);
+  --raised: var(--brand-surface);
+  /* a ground inside a card: the heads of tables, the counters */
+  --surface: color-mix(in srgb, var(--brand-ink) 3%, var(--brand-surface));
+  --surface-strong: color-mix(in srgb, var(--brand-ink) 7%, var(--brand-surface));
+  --border: var(--brand-rule);
+  --text: var(--brand-ink);
+  --muted: var(--brand-ink-muted);
+  /* a placeholder, a note of a reference and a disabled tab: 4.5:1 and more on surface */
+  --faint: color-mix(in srgb, var(--brand-ink-muted) 82%, var(--brand-surface));
+  --link: var(--brand-link);
+  --accent: var(--brand-accent);
+  /* the tint under a row or a card the pointer is on, and the one of the current item */
+  --hover: color-mix(in srgb, var(--brand-ink) 4%, transparent);
+  --selected: color-mix(in srgb, var(--brand-ink) 8%, transparent);
+  /* a primary button and a pressed toggle: ink with canvas text */
+  --strong: var(--brand-ink);
+  --strong-hover: var(--brand-ink-muted);
+  --strong-text: var(--brand-canvas);
+  --danger-soft: color-mix(in srgb, var(--danger) 9%, transparent);
+  --ok-soft: color-mix(in srgb, var(--ok) 11%, transparent);
+  --warn-soft: color-mix(in srgb, var(--warn) 11%, transparent);
 }
 
 *,
@@ -90,8 +105,17 @@ select {
   color: inherit;
 }
 
+/* links: the link colour with a vermilion underline, thicker on hover and focus */
 a {
-  color: var(--accent);
+  color: var(--link);
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+a:hover,
+a:focus-visible {
+  text-decoration-thickness: 2px;
 }
 
 code,
@@ -132,8 +156,8 @@ mark {
 }
 
 .button:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent-softer);
+  border-color: var(--text);
+  background: var(--hover);
 }
 
 .button:disabled {
@@ -142,14 +166,14 @@ mark {
 }
 
 .button.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-text);
+  border-color: var(--strong);
+  background: var(--strong);
+  color: var(--strong-text);
 }
 
 .button.primary:hover:not(:disabled) {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
+  background: var(--strong-hover);
+  border-color: var(--strong-hover);
 }
 
 .button.danger {
@@ -170,7 +194,7 @@ mark {
 
 .button.quiet:hover:not(:disabled) {
   color: var(--text);
-  background: var(--surface-strong);
+  background: var(--hover);
   border-color: transparent;
 }
 
@@ -191,7 +215,6 @@ mark {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--raised);
-  box-shadow: var(--shadow);
 }
 
 .card-head {
@@ -302,7 +325,7 @@ h2.section {
 .spinner {
   width: 1em;
   height: 1em;
-  border: 2px solid var(--accent-soft);
+  border: 2px solid var(--selected);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -327,7 +350,7 @@ h2.section {
   align-items: center;
   gap: 0.3em;
   padding: 0.05rem 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--radius-small);
   background: var(--surface-strong);
   color: var(--muted);
   font-size: 0.8rem;
@@ -350,9 +373,10 @@ h2.section {
   color: var(--danger);
 }
 
+/* a badge of a state or a kind which stands out: ink on the tint of the current item */
 .badge.accent {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--selected);
+  color: var(--text);
 }
 
 /* a badge beside an id in a line of text, e.g. a noise parameter */
@@ -397,7 +421,7 @@ h2.section {
 .input:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .field.invalid input,
@@ -423,7 +447,7 @@ h2.section {
 }
 
 .check input {
-  accent-color: var(--accent);
+  accent-color: var(--strong);
   width: 1rem;
   height: 1rem;
 }
@@ -521,10 +545,11 @@ legend {
   overflow: hidden;
 }
 
+/* the share done, a quantity and no signal: ink-muted; the spinner of the step signals that it runs */
 .bar span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--muted);
   transition: width 0.3s;
 }
 
@@ -581,8 +606,13 @@ legend {
   border-bottom: 0;
 }
 
+/* the best row: ink on the tint of the current item, marked by a vermilion bar */
 .grid tr.best td {
-  background: var(--accent-softer);
+  background: var(--selected);
+}
+
+.grid tr.best td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 @media (max-width: 960px) {

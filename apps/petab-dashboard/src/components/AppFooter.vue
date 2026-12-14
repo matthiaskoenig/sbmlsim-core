@@ -41,22 +41,21 @@ const releaseUrl = `${REPOSITORY_URL}/releases/tag/v${version}`;
   color: var(--muted);
   font-size: 0.78rem;
 }
+/* the links: ink-muted with the vermilion underline of every link, ink on hover */
 .footer a {
   color: inherit;
-  text-decoration: underline;
-  text-decoration-color: var(--border-strong);
-  text-underline-offset: 2px;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 0.2em;
 }
 .footer a:hover {
-  color: var(--accent);
-  text-decoration-color: currentColor;
+  color: var(--text);
 }
 .nowrap {
   white-space: nowrap;
 }
 @media (max-width: 760px) {
   .footer {
-    padding: 0.75rem 0.75rem 1rem;
+    padding: 0.75rem 12px 1rem;
   }
 }
 </style>
