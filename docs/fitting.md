@@ -355,7 +355,7 @@ The problem of two dimensions is solved exactly: the eigendecomposition of its m
 
 Without a choice, a fit takes the subspace with the Gauss-Newton model, the default of a fit of every parameter, and the exact subproblem with the BFGS model, the default of a [hierarchical fit](petab.md#hierarchical-optimization). This follows the measurements below. A nearly singular Gauss-Newton matrix lets the exact step run far along its flattest directions, which a curved valley does not hold, and the radius shrinks to what the valley allows. The subspace keeps the step in the plane of the Newton step and the gradient. The BFGS model has no such flat directions, and there the exact step is the better one. On the plain functions of the tests, bounded or not, both subproblems reach the same optimum with either model (`tests/subspace.rs`); the scipy parity tests run the exact subproblem.
 
-Measured on the PEtab benchmark problems (forward sensitivities, tolerances `1e-8`, at most 1000 iterations, the nominal values and draws up to two decades from them, `seed` 1; [the numbers of PEtab](petab.md#the-subproblem-of-the-trust-region)):
+Measured on the PEtab benchmark problems (forward sensitivities, tolerances `1e-8`, at most 1000 iterations, the nominal values and draws up to two decades from them, `seed` 1; [the numbers of PEtab](petab.md#the-lower-optimum-of-fujita_scisignal2010)):
 
 | problem | fit | starts which succeed, exact / subspace | evaluations, exact / subspace | median iterations, exact / subspace |
 | --- | --- | --- | --- | --- |
