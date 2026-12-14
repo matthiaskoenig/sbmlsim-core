@@ -592,7 +592,7 @@ test("two problems which fit at once on one pool share its queue and both finish
 test("the starts of an evolution queue no more simulations than the pool takes, each its own population", async () => {
   // Boehm 2014: one simulation per evaluation; differential evolution asks for a population
   // of evaluations at once in every start, which together exceed a small queue of the pool
-  const directory = path.join(ROOT, "apps", "petab-dashboard", "examples", "Boehm_JProteomeRes2014");
+  const directory = path.join(ROOT, "testdata", "petab", "Boehm_JProteomeRes2014");
   const files = {};
   for (const name of readdirSync(directory)) {
     if (/\.(ya?ml|tsv|xml)$/.test(name)) files[name] = readFileSync(path.join(directory, name), "utf8");

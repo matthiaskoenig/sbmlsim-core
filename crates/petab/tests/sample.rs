@@ -1,8 +1,7 @@
 //! The sampling of the posterior of a problem (`sample/1`): natively on the batch, the same on
 //! any number of threads, and ask/tell as a page runs it, whose chains are the ones of the
 //! batch to the bit. The problems are the conversion problem of the live demo of the
-//! documentation and the benchmark problem of Boehm et al. 2014 of the examples of the
-//! dashboard.
+//! documentation and the benchmark problem of Boehm et al. 2014 (`testdata/petab`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -312,10 +311,10 @@ fn a_start_outside_of_the_bounds_and_a_contract_of_another_name_are_refused() {
     assert!(refused.to_string().contains("tempering"), "{refused}");
 }
 
-/// The Boehm problem of the examples of the dashboard: 9 parameters, one experiment of 48
-/// measurements of 3 observables.
+/// The Boehm problem of the PEtab benchmark collection (`testdata/petab`): 9 parameters, one
+/// experiment of 48 measurements of 3 observables.
 fn boehm() -> Plan {
-    let path = root().join("apps/petab-dashboard/examples/Boehm_JProteomeRes2014/problem.yaml");
+    let path = root().join("testdata/petab/Boehm_JProteomeRes2014/problem.yaml");
     let problem = PetabProblem::from_path(path).unwrap();
     Plan::new(&problem, &Options::default()).unwrap()
 }

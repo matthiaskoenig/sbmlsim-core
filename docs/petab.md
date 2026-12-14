@@ -472,7 +472,7 @@ cargo test --release -p sbmlsim-petab --test benchmark -- --nocapture
 
 `SBMLSIM_BENCHMARK_PATH` names another directory of the collection; `SBMLSIM_PETAB_BENCHMARK_BASELINE=write` rewrites the baseline.
 
-`uv run scripts/petab_benchmark.py index` writes the downloaded collection into the index of the [PEtab dashboard](petab_dashboard.md#the-petab-benchmark-collection), `apps/petab-dashboard/benchmark/index.json`, with the outcome of every problem in this test. Run it again after the baseline or the commit changed.
+The [PEtab dashboard](petab_dashboard.md) lists the problems of the collection with their outcome in this test: its repository takes the baseline, `crates/petab/tests/data/benchmark_baseline.json`, of the release it runs.
 
 ## A fit of sbmlsim as PEtab
 

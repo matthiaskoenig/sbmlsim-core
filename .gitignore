@@ -18,5 +18,3 @@ uv.lock
 .superpowers/
 docs/superpowers/
 
-# the build of the PEtab dashboard for the site (apps/petab-dashboard, the docs workflow)
-docs/petab_app/

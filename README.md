@@ -62,13 +62,15 @@ const { columns, nRows, values } = instance.simulate(request); // values: a Floa
 | --- | --- |
 | Models | [Compiling](docs/compiling.md), [Units](docs/units.md), [Delay equations](docs/delays.md), [Semantics](docs/semantics.md) and known differences, [ODE exports](docs/odes.md) |
 | Simulation | [Simulating](docs/simulating.md) (`model/2`, `simulation/1`), [Scans](docs/scan.md) |
-| Parameter optimization | [Fitting](docs/fitting.md), [Fit problems](docs/fitproblem.md), [PEtab](docs/petab.md) |
+| Parameter optimization | [Fitting](docs/fitting.md), [Fit problems](docs/fitproblem.md), [PEtab](docs/petab.md), [PEtab in the browser](docs/petab_dashboard.md) |
 | Uncertainty quantification | [Sensitivity analysis](docs/sensitivity.md), [Sampling](docs/sampling.md), [Uncertainty](docs/uncertainty.md), [Statistics](docs/stats.md) |
 | Figures | [Figures](docs/plot.md), [Charts](docs/chart.md) |
 | Hosts | [Python](docs/python.md), [JavaScript](docs/javascript.md), [Rust](docs/rust.md) |
 | Testing | [Benchmarks](docs/benchmarks.md), [Test suite](docs/testsuite.md): 1754 of 1789 cases of the SBML Test Suite pass |
 
 [sbmlsim-compare](https://github.com/matthiaskoenig/sbmlsim-compare) compares the engine with libroadrunner, COPASI, AMICI and OpenCOR ([dashboard](https://matthiaskoenig.github.io/sbmlsim-compare/dashboard/)).
+
+The [PEtab dashboard](https://matthiaskoenig.github.io/petab/) ([matthiaskoenig/petab](https://github.com/matthiaskoenig/petab)) explores and fits PEtab problems in the browser on the npm package of sbmlsim-core.
 
 ## Development
 
