@@ -1,0 +1,582 @@
+{
+  "contract": "figure/1",
+  "fonts": {
+    "label": 13.0,
+    "legend": 11.0,
+    "tick": 11.0,
+    "title": 16.0
+  },
+  "grid": {
+    "columns": 2,
+    "hspace": 0.3,
+    "rows": 1,
+    "wspace": 0.1
+  },
+  "height": 1041.4013091986621,
+  "legend": {
+    "loc": "best",
+    "position": "inside",
+    "scope": "plot"
+  },
+  "plots": [
+    {
+      "column": 0,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "cells": "circle",
+          "columns": [
+            "objective"
+          ],
+          "id": "S1",
+          "kind": "heatmap",
+          "rows": [
+            "log10_k_on_EGFR",
+            "log10_k_off_STAT3",
+            "log10_k_cat_Akt",
+            "log10_K_m_Raf",
+            "log10_V_max_SOCS3",
+            "log10_k_deg_PI3K",
+            "log10_k_syn_MEK",
+            "log10_scale_JAK2",
+            "log10_offset_Ras",
+            "log10_sd_ERK",
+            "log10_k_on_Raf",
+            "log10_k_off_SOCS3",
+            "log10_k_cat_PI3K",
+            "log10_K_m_MEK",
+            "log10_V_max_JAK2",
+            "log10_k_deg_Ras",
+            "log10_k_syn_ERK",
+            "log10_scale_EGFR",
+            "log10_offset_STAT3",
+            "log10_sd_Akt",
+            "log10_k_on_MEK",
+            "log10_k_off_JAK2",
+            "log10_k_cat_Ras",
+            "log10_K_m_ERK",
+            "log10_V_max_EGFR",
+            "log10_k_deg_STAT3"
+          ],
+          "scale": {
+            "high": 0.5,
+            "log": false,
+            "low": 0.0,
+            "name": "blues",
+            "start": 0.15
+          },
+          "style": {
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": [
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.21"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.25"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.12"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.05"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.33"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.02"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ]
+          ],
+          "values": [
+            [
+              -0.0016
+            ],
+            [
+              -0.0003
+            ],
+            [
+              0.0023
+            ],
+            [
+              0.21
+            ],
+            [
+              -0.0039
+            ],
+            [
+              -0.0014
+            ],
+            [
+              0.006
+            ],
+            [
+              0.25
+            ],
+            [
+              0.0044
+            ],
+            [
+              0.0024
+            ],
+            [
+              0.0023
+            ],
+            [
+              0.12
+            ],
+            [
+              0.0012
+            ],
+            [
+              0.0027
+            ],
+            [
+              0.0036
+            ],
+            [
+              0.05
+            ],
+            [
+              -0.001
+            ],
+            [
+              0.0047
+            ],
+            [
+              0.0032
+            ],
+            [
+              0.33
+            ],
+            [
+              0.0031
+            ],
+            [
+              -0.0001
+            ],
+            [
+              0.02
+            ],
+            [
+              0.0004
+            ],
+            [
+              0.0048
+            ],
+            [
+              -0.0026
+            ]
+          ]
+        }
+      ],
+      "id": "sensitivity_S1",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "title": "S1",
+      "x": {
+        "categories": [
+          "objective"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": false,
+        "scale": "category",
+        "tick_rotation": 45.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_k_on_EGFR",
+          "log10_k_off_STAT3",
+          "log10_k_cat_Akt",
+          "log10_K_m_Raf",
+          "log10_V_max_SOCS3",
+          "log10_k_deg_PI3K",
+          "log10_k_syn_MEK",
+          "log10_scale_JAK2",
+          "log10_offset_Ras",
+          "log10_sd_ERK",
+          "log10_k_on_Raf",
+          "log10_k_off_SOCS3",
+          "log10_k_cat_PI3K",
+          "log10_K_m_MEK",
+          "log10_V_max_JAK2",
+          "log10_k_deg_Ras",
+          "log10_k_syn_ERK",
+          "log10_scale_EGFR",
+          "log10_offset_STAT3",
+          "log10_sd_Akt",
+          "log10_k_on_MEK",
+          "log10_k_off_JAK2",
+          "log10_k_cat_Ras",
+          "log10_K_m_ERK",
+          "log10_V_max_EGFR",
+          "log10_k_deg_STAT3"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": true
+      }
+    },
+    {
+      "colorbar": {
+        "label": "Sobol index",
+        "scale": {
+          "high": 0.5,
+          "log": false,
+          "low": 0.0,
+          "name": "blues",
+          "start": 0.15
+        },
+        "ticks": [
+          0.0,
+          0.1,
+          0.2,
+          0.3,
+          0.4,
+          0.5
+        ]
+      },
+      "column": 1,
+      "column_span": 1,
+      "elements": [
+        {
+          "axis": "y",
+          "cells": "circle",
+          "columns": [
+            "objective"
+          ],
+          "id": "ST",
+          "kind": "heatmap",
+          "rows": [
+            "log10_k_on_EGFR",
+            "log10_k_off_STAT3",
+            "log10_k_cat_Akt",
+            "log10_K_m_Raf",
+            "log10_V_max_SOCS3",
+            "log10_k_deg_PI3K",
+            "log10_k_syn_MEK",
+            "log10_scale_JAK2",
+            "log10_offset_Ras",
+            "log10_sd_ERK",
+            "log10_k_on_Raf",
+            "log10_k_off_SOCS3",
+            "log10_k_cat_PI3K",
+            "log10_K_m_MEK",
+            "log10_V_max_JAK2",
+            "log10_k_deg_Ras",
+            "log10_k_syn_ERK",
+            "log10_scale_EGFR",
+            "log10_offset_STAT3",
+            "log10_sd_Akt",
+            "log10_k_on_MEK",
+            "log10_k_off_JAK2",
+            "log10_k_cat_Ras",
+            "log10_K_m_ERK",
+            "log10_V_max_EGFR",
+            "log10_k_deg_STAT3"
+          ],
+          "scale": {
+            "high": 0.5,
+            "log": false,
+            "low": 0.0,
+            "name": "blues",
+            "start": 0.15
+          },
+          "style": {
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "text": [
+            [
+              "0.01"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.41"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.18"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.20"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.09"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.45"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.04"
+            ],
+            [
+              "0.01"
+            ],
+            [
+              "0.00"
+            ],
+            [
+              "0.00"
+            ]
+          ],
+          "values": [
+            [
+              0.0065
+            ],
+            [
+              0.0072
+            ],
+            [
+              0.0008
+            ],
+            [
+              0.41
+            ],
+            [
+              0.01
+            ],
+            [
+              0.0028
+            ],
+            [
+              0.0056
+            ],
+            [
+              0.18
+            ],
+            [
+              0.0057
+            ],
+            [
+              0.0018
+            ],
+            [
+              0.0104
+            ],
+            [
+              0.2
+            ],
+            [
+              0.0089
+            ],
+            [
+              0.0008
+            ],
+            [
+              0.0071
+            ],
+            [
+              0.09
+            ],
+            [
+              0.0004
+            ],
+            [
+              0.0057
+            ],
+            [
+              0.0105
+            ],
+            [
+              0.45
+            ],
+            [
+              0.0111
+            ],
+            [
+              0.0096
+            ],
+            [
+              0.04
+            ],
+            [
+              0.0112
+            ],
+            [
+              0.0012
+            ],
+            [
+              0.0026
+            ]
+          ]
+        }
+      ],
+      "id": "sensitivity_ST",
+      "legend": false,
+      "row": 0,
+      "row_span": 1,
+      "title": "ST",
+      "x": {
+        "categories": [
+          "objective"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": false,
+        "scale": "category",
+        "tick_rotation": 45.0,
+        "ticks_visible": true
+      },
+      "y": {
+        "categories": [
+          "log10_k_on_EGFR",
+          "log10_k_off_STAT3",
+          "log10_k_cat_Akt",
+          "log10_K_m_Raf",
+          "log10_V_max_SOCS3",
+          "log10_k_deg_PI3K",
+          "log10_k_syn_MEK",
+          "log10_scale_JAK2",
+          "log10_offset_Ras",
+          "log10_sd_ERK",
+          "log10_k_on_Raf",
+          "log10_k_off_SOCS3",
+          "log10_k_cat_PI3K",
+          "log10_K_m_MEK",
+          "log10_V_max_JAK2",
+          "log10_k_deg_Ras",
+          "log10_k_syn_ERK",
+          "log10_scale_EGFR",
+          "log10_offset_STAT3",
+          "log10_sd_Akt",
+          "log10_k_on_MEK",
+          "log10_k_off_JAK2",
+          "log10_k_cat_Ras",
+          "log10_K_m_ERK",
+          "log10_V_max_EGFR",
+          "log10_k_deg_STAT3"
+        ],
+        "grid": false,
+        "label_visible": true,
+        "reverse": true,
+        "scale": "category",
+        "tick_rotation": 0.0,
+        "ticks_visible": false
+      }
+    }
+  ],
+  "width": 295.86
+}

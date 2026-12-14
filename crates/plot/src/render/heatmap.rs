@@ -19,7 +19,8 @@
 //! cells and a disc per cell at its centre in the colour of its value, whose area is the
 //! magnitude of the value on the scale ([`magnitude`]); a cell without a value is filled as
 //! before. Its text is light only on a dark disc which holds the whole text, else dark, the
-//! ink of the background.
+//! ink of the background, with a thin halo of the background over a dark disc narrower than
+//! the text (since 0.91.1).
 //!
 //! The colour bars of a plot are drawn by the crate right of the panel inside the cell of the
 //! plot, side by side in their order: a gradient of the scale from its low end at the bottom of
@@ -41,7 +42,7 @@ use super::axis::{self, ResolvedAxis, TickRoom, X_TICK_ROOM};
 use super::marks::{Layers, Pixels, dataset, raw_layer};
 use super::stats_marks::rings_layer;
 use crate::FontWeight;
-use crate::colors::{color_of, color_scale, dark_text_on, magnitude};
+use crate::colors::{color_of, color_scale, dark_text_on, luminance, magnitude};
 use crate::layout::Rect;
 use crate::spec::{
     Axis, AxisScale, ColorBar, ColorBarPlacement, ColorScale, ElementKind, Fonts, HeatmapCells,
@@ -66,6 +67,12 @@ const MIN_DISC_RADIUS: f64 = 0.25;
 const DIGIT_HEIGHT: f64 = 0.75;
 /// The width of the lines of the grid of the cells in pixels, with `cells: circle`.
 const GRID_WIDTH: f64 = 1.0;
+/// The width of the stroke of the halo of a text over a dark disc narrower than the text in
+/// pixels, half of it around the glyphs.
+const HALO_WIDTH: f64 = 2.5;
+/// The luminance of a disc below which a text wider than the disc takes a halo:
+/// the colours on which a dark text half on the disc and half beside it reads poorly.
+const HALO_BELOW: f64 = 0.7;
 
 /// The gap between the panel and a colour bar in pixels.
 pub(crate) const COLORBAR_GAP: f64 = 12.0;
@@ -283,16 +290,9 @@ pub(crate) fn heatmap_layers(
             else {
                 continue;
             };
-            let ink = if radius.is_none() {
-                // a cell without a value, filled grey: its text (`n/a`) muted
-                theme::FG_SOFT
-            } else if !on_color(t, size, *radius) || dark_text_on(color) {
-                theme::FG
-            } else {
-                theme::BACKGROUND
-            };
+            let (ink, halo) = disc_ink(t, size, color, *radius);
             let (x, y) = px.of_u(*x, *y);
-            disc_text(&mut drawn, (x, y), t, size, ink, style.opacity);
+            disc_text(&mut drawn, (x, y), t, size, (ink, halo), style.opacity);
         }
     }
     if !drawn.is_empty() {
@@ -389,15 +389,59 @@ fn on_color(t: &str, size: f64, radius: Option<f64>) -> bool {
     })
 }
 
-/// Writes the text of a cell with a disc at `(x, y)` in pixels of its panel in its ink: the one
-/// which reads on the colour of the disc where the disc holds the text, else dark, the ink of
-/// the background, and muted on the grey of a cell without a value.
-fn disc_text(out: &mut String, (x, y): (f64, f64), t: &str, size: f64, ink: &str, opacity: f64) {
+/// The ink of the text of a cell with `cells: circle` and whether it takes a halo of the
+/// background:
+///
+/// - a cell without a value (`radius` `None`), filled grey: muted (its `n/a`);
+/// - a disc which holds the whole text: the ink which reads on the colour of the disc, light on
+///   a dark disc;
+/// - a disc narrower than the text: dark, the ink of the background most of the text lies on,
+///   and over a disc which is not light (a luminance below [`HALO_BELOW`]) with a thin halo of
+///   the background, so the part of the text on the disc reads as well as the part beside it
+///   and the edge of the disc does not run through its glyphs. A light disc needs none.
+fn disc_ink(t: &str, size: f64, color: &str, radius: Option<f64>) -> (&'static str, bool) {
+    let Some(r) = radius else {
+        return (theme::FG_SOFT, false);
+    };
+    let dark_on_disc = dark_text_on(color);
+    if on_color(t, size, Some(r)) {
+        (
+            if dark_on_disc {
+                theme::FG
+            } else {
+                theme::BACKGROUND
+            },
+            false,
+        )
+    } else {
+        // a disc too small to be drawn lies under no text
+        (
+            theme::FG,
+            luminance(color) < HALO_BELOW && r >= MIN_DISC_RADIUS,
+        )
+    }
+}
+
+/// Writes the text of a cell with a disc at `(x, y)` in pixels of its panel in its ink, with a
+/// halo of the background (a stroke painted under the fill) where [`disc_ink`] gives one.
+fn disc_text(
+    out: &mut String,
+    (x, y): (f64, f64),
+    t: &str,
+    size: f64,
+    (ink, halo): (&str, bool),
+    opacity: f64,
+) {
     out.push_str("<text");
     attr_num(out, "x", x);
     attr_num(out, "y", y);
     attr_num(out, "font-size", size);
     attr_css(out, "fill", ink);
+    if halo {
+        attr_css(out, "stroke", theme::BACKGROUND);
+        attr_num(out, "stroke-width", HALO_WIDTH);
+        out.push_str(" stroke-linejoin=\"round\" paint-order=\"stroke\"");
+    }
     attr_opacity(out, "opacity", opacity);
     out.push_str(" text-anchor=\"middle\" dominant-baseline=\"middle\">");
     svg::escape(out, t);

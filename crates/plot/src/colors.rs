@@ -321,16 +321,21 @@ pub fn polygon_colors(scale: &ColorScale, values: &[f64], missing: &str) -> Vec<
         .collect()
 }
 
-/// Whether a dark text reads on a colour `#rrggbb`: the luminance of the colour (Rec. 709
-/// weights of the encoded channels, as the heatmaps of sbmlsim) above 0.45.
+/// Whether a dark text reads on a colour `#rrggbb`: its [`luminance`] above 0.45.
 pub(crate) fn dark_text_on(color: &str) -> bool {
+    luminance(color) > 0.45
+}
+
+/// The luminance of a colour `#rrggbb` from 0 to 1: Rec. 709 weights of the encoded channels,
+/// as the heatmaps of sbmlsim.
+pub(crate) fn luminance(color: &str) -> f64 {
     let channel = |k: usize| {
         color
             .get(1 + 2 * k..3 + 2 * k)
             .and_then(|h| u8::from_str_radix(h, 16).ok())
             .map_or(0.0, |b| f64::from(b) / 255.0)
     };
-    0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2) > 0.45
+    0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2)
 }
 
 #[cfg(test)]
