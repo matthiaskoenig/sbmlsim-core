@@ -4,7 +4,7 @@ sbmlsim-core reads a [PEtab](https://petab.readthedocs.io) v2 problem, simulates
 
 !!! tip "PEtab in the browser"
 
-    **[Open the PEtab dashboard](https://matthiaskoenig.github.io/petab/)**: explore and fit a PEtab v2 problem in your browser, on the npm package of sbmlsim-core, with nothing to install.
+    **[Open the PEtab dashboard](https://petab.de/)**: explore and fit a PEtab v2 problem in your browser, on the npm package of sbmlsim-core, with nothing to install. Its [documentation](https://petab.de/docs/) says what it does and how it runs.
 
 ## Running a problem
 
@@ -507,7 +507,7 @@ cargo test --release -p sbmlsim-petab --test benchmark -- --nocapture
 
 `SBMLSIM_BENCHMARK_PATH` names another directory of the collection; `SBMLSIM_PETAB_BENCHMARK_BASELINE=write` rewrites the baseline.
 
-The [PEtab dashboard](https://matthiaskoenig.github.io/petab/) lists the problems of the collection with their outcome in this test: its repository takes the baseline, `crates/petab/tests/data/benchmark_baseline.json`, of the release it runs.
+The [PEtab dashboard](https://petab.de/) lists the problems of the collection with their outcome in this test: its repository takes the baseline, `crates/petab/tests/data/benchmark_baseline.json`, of the release it runs.
 
 ## A fit of sbmlsim as PEtab
 
