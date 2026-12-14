@@ -1699,7 +1699,7 @@
       "y": {
         "grid": true,
         "label": "Value",
-        "label_visible": false,
+        "label_visible": true,
         "max": 2.21427,
         "min": 0.04386273333333333,
         "reverse": false,

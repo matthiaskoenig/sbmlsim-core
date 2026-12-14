@@ -6,7 +6,8 @@ use sbmlsim_plot::{AxisScale, LineType, MarkerType, Orientation};
 use crate::Built;
 use crate::build::{
     BLACK, BLUE, GREEN, GREY, ORANGE, PURPLE, RED, area, axis, curve, figure, format_g, grid_of,
-    labelled, line_style, marker_style, plot, right_legend, rule, title_of, used_groups,
+    label_axes_not_shared, labelled, line_style, marker_style, plot, right_legend, rule, title_of,
+    used_groups,
 };
 use crate::input::{Profile, Profiles, Scale};
 use crate::runs::note;
@@ -193,7 +194,6 @@ pub fn profiles(input: &Profiles) -> Built {
         y.min = Some(y_lo);
         y.max = Some(y_hi);
         y.grid = true;
-        y.label_visible = k % columns as usize == 0;
         let mut p = plot(
             &format!("profile_{k}"),
             (k / columns as usize) as u32,
@@ -311,6 +311,8 @@ pub fn profiles(input: &Profiles) -> Built {
         }
         f.plots.push(p);
     }
+    // the objective once per row where its panels share its limits
+    label_axes_not_shared(&mut f.plots, columns as usize);
     let groups = ["profile", "optimum", "threshold", "minimum", "failed"].map(str::to_owned);
     let used = used_groups(&f.plots, &groups);
     if !used.is_empty() {

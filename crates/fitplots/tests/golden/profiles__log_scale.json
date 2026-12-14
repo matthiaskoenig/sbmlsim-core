@@ -364,7 +364,7 @@
       "y": {
         "grid": true,
         "label": "Objective",
-        "label_visible": false,
+        "label_visible": true,
         "max": 12.4,
         "min": 9.8,
         "reverse": false,

@@ -1,11 +1,11 @@
 //! The inputs of the builders: plain structs read from JSON, the shapes the hosts already give.
 //!
 //! The fit of a PEtab problem (`PetabProblem.fit` of JavaScript, the fit of `FitProblem` of
-//! python) is a [`Fit`]: its `runs`, each with `objective`, `cost`, `status`, `iterations`, `x`
-//! and the `trace` of its costs. The evaluation at a point is an [`Evaluation`]: what
-//! `PetabProblem.evaluate(x)` gives (`simulated`, `sigma`) together with the rows of the
-//! measurement table, keyed by the column names of PEtab (`observableId`, `experimentId`,
-//! `time`, `measurement`). Every other field of these objects is ignored, so a host passes them
+//! python) is a [`Fit`]: its `runs`, each with `objective`, `cost`, `offset`, `status`,
+//! `iterations`, `x` and the `trace` of its costs. The evaluation at a point is an
+//! [`Evaluation`]: what `PetabProblem.evaluate(x)` gives (`simulated`, `sigma`) together with
+//! the rows of the measurement table, keyed by the column names of PEtab (`observableId`,
+//! `experimentId`, `time`, `measurement`). Every other field of these objects is ignored, so a host passes them
 //! as they are.
 //!
 //! A number may be `null` (JSON has no `NaN` and no infinity: a non-finite value is written
@@ -120,6 +120,11 @@ pub struct Run {
     /// The final cost of the least squares; `null` or absent for none.
     #[serde(default = "nan", deserialize_with = "number")]
     pub cost: f64,
+    /// The cost less the objective (`offset` of a run of `PetabProblem.fit`: the constant terms
+    /// of the likelihood, which the optimizer leaves out), with which the trace of the costs is
+    /// one of the objective; `null` or absent for none.
+    #[serde(default = "nan", deserialize_with = "number")]
+    pub offset: f64,
     /// The status of the optimizer, one of [`CONVERGED`] for a run which converged.
     #[serde(default)]
     pub status: Option<String>,

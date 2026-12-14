@@ -2219,7 +2219,7 @@
       "y": {
         "grid": true,
         "label": "Value",
-        "label_visible": false,
+        "label_visible": true,
         "max": 95.068904,
         "min": -20.831104,
         "reverse": false,
@@ -3317,7 +3317,7 @@
       "y": {
         "grid": true,
         "label": "Value",
-        "label_visible": false,
+        "label_visible": true,
         "max": 53.43288654255533,
         "min": 11.85578167550307,
         "reverse": false,

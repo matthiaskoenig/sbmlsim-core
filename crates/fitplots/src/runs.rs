@@ -1,5 +1,6 @@
-//! The starts of a fit: the waterfall of their final objectives and the traces of their costs
-//! (`plot_waterfall` and `plot_traces` of the fit report of sbmlsim).
+//! The starts of a fit: the waterfall of their final objectives and the traces of their costs,
+//! of their objectives where the runs give their offsets (`plot_waterfall` and `plot_traces` of
+//! the fit report of sbmlsim).
 
 use sbmlsim_plot::{AxisScale, Coordinates, LegendLoc, LineType, MarkerType};
 
@@ -153,16 +154,25 @@ pub fn waterfall(fit: &Fit) -> Built {
 }
 
 /// The cost of every iteration of every start on a logarithmic axis, the final cost of every
-/// start a black point (`plot_traces` of the fit report). A start without a trace is left out,
-/// a cost which is not finite is a gap, and the axis is linear when a finite cost is not
-/// positive or no cost is.
+/// start a black point (`plot_traces` of the fit report). Where every start gives its `offset`
+/// (a fit of a PEtab problem), the trace is the one of the objective, `cost - offset`, the
+/// quantity of the waterfall and of the runs, and the axis says so. A start without a trace is
+/// left out, a cost which is not finite is a gap, and the axis is linear when a finite value is
+/// not positive or no value is.
 pub fn traces(fit: &Fit) -> Built {
-    let traces: Vec<(usize, Vec<f64>)> = fit
-        .runs
-        .iter()
-        .enumerate()
-        .map(|(k, run)| (k, run.trace_costs()))
-        .filter(|(_, t)| !t.is_empty())
+    let traced = || {
+        fit.runs
+            .iter()
+            .enumerate()
+            .filter(|(_, run)| run.trace.as_ref().is_some_and(|t| !t.is_empty()))
+    };
+    let objective = traced().count() > 0 && traced().all(|(_, run)| run.offset.is_finite());
+    let traces: Vec<(usize, Vec<f64>)> = traced()
+        .map(|(k, run)| {
+            let costs = run.trace_costs();
+            let shift = if objective { run.offset } else { 0.0 };
+            (k, costs.into_iter().map(|c| c - shift).collect())
+        })
         .collect();
     let log = traces
         .iter()
@@ -172,7 +182,7 @@ pub fn traces(fit: &Fit) -> Built {
             .any(|(_, t)| !positive(t.iter().copied()).is_empty());
     let mut x = axis(Some("Iteration"));
     x.grid = true;
-    let mut y = axis(Some("Cost"));
+    let mut y = axis(Some(if objective { "Objective" } else { "Cost" }));
     y.grid = true;
     if log {
         y.scale = AxisScale::Log;
