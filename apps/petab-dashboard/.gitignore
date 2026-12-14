@@ -1,6 +1,0 @@
-# the dependencies, the build, the runtime of the engine and the conversions of the benchmark
-# collection (scripts/assets.mjs), never committed
-node_modules/
-dist/
-public/runtime/
-public/benchmark/

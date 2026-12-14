@@ -7,7 +7,7 @@
 // natively, its simulations on `engine.wasm` in wasmtime), since the samplers and the
 // likelihood give the same bits natively and in `compiler.wasm`. The problems are the
 // conversion problem of the live demo of the documentation and the benchmark problem of Boehm
-// et al. 2014 of the examples of the dashboard. The comparison needs a command line built with
+// et al. 2014 (`testdata/petab`). The comparison needs a command line built with
 // the features `native` and `browser`, which CI builds.
 
 import assert from "node:assert/strict";
@@ -25,7 +25,7 @@ import { ROOT, cli, compilerWasm, loaderRuntime, nodeWorker, tempDir } from "./h
 const DEMO = path.join(ROOT, "docs", "demo", "conversion");
 
 /** The benchmark problem of Boehm et al. 2014. */
-const BOEHM = path.join(ROOT, "apps", "petab-dashboard", "examples", "Boehm_JProteomeRes2014");
+const BOEHM = path.join(ROOT, "testdata", "petab", "Boehm_JProteomeRes2014");
 
 /** The files of a problem in a directory, by their names. */
 function filesOf(directory) {

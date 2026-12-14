@@ -190,7 +190,7 @@ The search and the fits are the same Rust natively and in `compiler.wasm`, so a 
 
 ## Benchmark
 
-The problem of Boehm et al. 2014 (`apps/petab-dashboard/examples/Boehm_JProteomeRes2014`: 10 estimated parameters, one experiment of 48 measurements) with the model space of the three transport rates `log10_k_exp_hetero`, `log10_k_exp_homo` and `log10_k_imp_hetero`, each fixed at its lower bound -5 (`log10` of the rate) or estimated, 8 models; `criterion` AIC, 10 starts of `seed` 1 per candidate, the trust region reflective with its defaults:
+The problem of Boehm et al. 2014 (`testdata/petab/Boehm_JProteomeRes2014`: 10 estimated parameters, one experiment of 48 measurements) with the model space of the three transport rates `log10_k_exp_hetero`, `log10_k_exp_homo` and `log10_k_imp_hetero`, each fixed at its lower bound -5 (`log10` of the rate) or estimated, 8 models; `criterion` AIC, 10 starts of `seed` 1 per candidate, the trust region reflective with its defaults:
 
 ```
 model_subspace_id	log10_k_exp_hetero	log10_k_exp_homo	log10_k_imp_hetero

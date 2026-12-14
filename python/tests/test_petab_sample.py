@@ -8,7 +8,7 @@ from sbmlsim_core import petab
 
 ROOT = Path(__file__).resolve().parents[2]
 DEMO = ROOT / "docs" / "demo" / "conversion"
-BOEHM = ROOT / "apps" / "petab-dashboard" / "examples" / "Boehm_JProteomeRes2014"
+BOEHM = ROOT / "testdata" / "petab" / "Boehm_JProteomeRes2014"
 
 
 @pytest.fixture(scope="module")

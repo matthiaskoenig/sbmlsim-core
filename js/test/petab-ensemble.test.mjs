@@ -11,7 +11,7 @@
 // those of `engine.wasm` (by up to 1e-8 relative of a value of Boehm, within the tolerances
 // of the integrator), so a page is compared with the native bands within 1e-6. The problems are the
 // conversion problem of the live demo of the documentation and the benchmark problem of Boehm
-// et al. 2014 of the examples of the dashboard. The comparison needs a command line built with
+// et al. 2014 (`testdata/petab`). The comparison needs a command line built with
 // the features `native` and `browser`, which CI builds.
 
 import assert from "node:assert/strict";
@@ -30,7 +30,7 @@ import { ROOT, cli, compilerWasm, loaderRuntime, nodeWorker, runtimeDir, tempDir
 const DEMO = path.join(ROOT, "docs", "demo", "conversion");
 
 /** The benchmark problem of Boehm et al. 2014. */
-const BOEHM = path.join(ROOT, "apps", "petab-dashboard", "examples", "Boehm_JProteomeRes2014");
+const BOEHM = path.join(ROOT, "testdata", "petab", "Boehm_JProteomeRes2014");
 
 /** The files of a problem in a directory, by their names. */
 function filesOf(directory) {

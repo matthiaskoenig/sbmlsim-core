@@ -54,7 +54,7 @@ fn conversion(distribution: &str, sigma: &str) -> Plan {
 }
 
 fn boehm() -> Plan {
-    let path = root().join("apps/petab-dashboard/examples/Boehm_JProteomeRes2014/problem.yaml");
+    let path = root().join("testdata/petab/Boehm_JProteomeRes2014/problem.yaml");
     Plan::new(&PetabProblem::from_path(path).unwrap(), &Options::default()).unwrap()
 }
 

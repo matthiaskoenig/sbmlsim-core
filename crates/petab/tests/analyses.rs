@@ -527,11 +527,11 @@ fn the_analyses_of_a_page_are_the_ones_of_the_batch() {
     assert!((page.minimum - native.minimum).abs() < 1e-9);
 }
 
-/// The Boehm problem of the examples of the dashboard: 9 parameters, one experiment of 48
-/// measurements of 3 observables.
+/// The Boehm problem of the PEtab benchmark collection (`testdata/petab`): 9 parameters, one
+/// experiment of 48 measurements of 3 observables.
 fn boehm() -> Executor {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../apps/petab-dashboard/examples/Boehm_JProteomeRes2014/problem.yaml");
+        .join("../../testdata/petab/Boehm_JProteomeRes2014/problem.yaml");
     let problem = PetabProblem::from_path(path).unwrap();
     Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap()
 }

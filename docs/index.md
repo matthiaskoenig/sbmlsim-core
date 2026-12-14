@@ -24,7 +24,7 @@ It is the simulation core of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/
 | Getting started | [Installation](installation.md): the toolchain, the build of a checkout and the requirements of the hosts |
 | Models | [Compiling](compiling.md) an SBML file into a model, [Units](units.md), [Delay equations](delays.md), the [Semantics](semantics.md) and known differences to roadrunner and sbmlsim, [ODE exports](odes.md) to Python, Julia, R, LaTeX and more |
 | Simulation | [Simulating](simulating.md): the request and the result of a simulation, events, steady states and sensitivities; [Scans](scan.md) of sbmlsim planned into simulations |
-| Parameter optimization | [Fitting](fitting.md) a compiled model (`fit/1`), the [Fit problems](fitproblem.md) of sbmlsim (`fitproblem/1`), [PEtab](petab.md) v2 problems, [Model selection](selection.md) among candidates |
+| Parameter optimization | [Fitting](fitting.md) a compiled model (`fit/1`), the [Fit problems](fitproblem.md) of sbmlsim (`fitproblem/1`), [PEtab](petab.md) v2 problems, [Model selection](selection.md) among candidates, [PEtab in the browser](petab_dashboard.md): the PEtab dashboard |
 | Uncertainty quantification | [Sensitivity analysis](sensitivity.md) and the polynomial chaos expansion, [Sampling](sampling.md) designs and distributions, [Posterior sampling](mcmc.md) by Markov chain Monte Carlo, the propagation of [Uncertainty](uncertainty.md), the [Statistics](stats.md) of the analyses of a fit |
 | Figures and charts | [Figures](plot.md): the spec `figure/1` drawn to SVG and PNG; [Charts](chart.md): the python chart builder |
 | Language bindings | the API of each host: [Python](python.md), [JavaScript](javascript.md) (the loader, the worker pool, the panel endpoint), [Rust](rust.md) |

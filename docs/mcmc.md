@@ -125,7 +125,7 @@ The samplers and the likelihood are the same Rust natively and in `compiler.wasm
 
 ## Benchmark
 
-The problem of Boehm et al. 2014 (9 parameters, one experiment of 48 measurements, `apps/petab-dashboard/examples/Boehm_JProteomeRes2014`), sampled from its best fit with 400 iterations of `seed` 11, `cov0` 1e-3 for the Metropolis chains and 20 walkers for the ensemble. Native is `sbmlsim-core petab --fit --sample` on the native engine on 20 threads, the page `problem.sample` of `petab.mjs` in Node 24 on the loader and on a pool of 4 workers, the best of three runs on one machine of 20 cores whose cores other jobs kept busy (a load of about 40):
+The problem of Boehm et al. 2014 (9 parameters, one experiment of 48 measurements, `testdata/petab/Boehm_JProteomeRes2014`), sampled from its best fit with 400 iterations of `seed` 11, `cov0` 1e-3 for the Metropolis chains and 20 walkers for the ensemble. Native is `sbmlsim-core petab --fit --sample` on the native engine on 20 threads, the page `problem.sample` of `petab.mjs` in Node 24 on the loader and on a pool of 4 workers, the best of three runs on one machine of 20 cores whose cores other jobs kept busy (a load of about 40):
 
 | method | samples | evaluations | native | page, loader | page, pool of 4 |
 |---|---|---|---|---|---|

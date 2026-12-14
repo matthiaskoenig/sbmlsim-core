@@ -8,7 +8,7 @@ import pytest
 from sbmlsim_core import fitplots, petab
 
 ROOT = Path(__file__).resolve().parents[2]
-BOEHM = ROOT / "apps" / "petab-dashboard" / "examples" / "Boehm_JProteomeRes2014"
+BOEHM = ROOT / "testdata" / "petab" / "Boehm_JProteomeRes2014"
 
 MODEL = """<?xml version="1.0" encoding="UTF-8"?>
 <sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">

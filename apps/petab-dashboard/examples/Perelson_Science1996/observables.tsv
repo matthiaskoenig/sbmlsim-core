@@ -1,2 +1,0 @@
-observableId	observableFormula	observableName	noiseDistribution	noiseFormula	observablePlaceholders	noisePlaceholders
-task0_model0_perelson1_V	V		log-normal	log(10) * (noiseParameter1_task0_model0_perelson1_V)		noiseParameter1_task0_model0_perelson1_V

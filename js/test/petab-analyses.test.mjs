@@ -2,8 +2,7 @@
 // and `predict` of `petab.mjs`): the Rust of `sbmlsim-petab` in `compiler.wasm`, its
 // simulations run by the loader or the pool, and their answers the inputs of the plots of a
 // fit. The problems are the conversion problem of the live demo of the documentation
-// (`docs/demo/conversion`) and the benchmark problem of Boehm et al. 2014 of the examples of
-// the dashboard.
+// (`docs/demo/conversion`) and the benchmark problem of Boehm et al. 2014 (`testdata/petab`).
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -20,7 +19,7 @@ import { ROOT, compilerWasm, loaderRuntime, nodeWorker, runtimeDir } from "./hel
 const DEMO = path.join(ROOT, "docs", "demo", "conversion");
 
 /** The benchmark problem of Boehm et al. 2014. */
-const BOEHM = path.join(ROOT, "apps", "petab-dashboard", "examples", "Boehm_JProteomeRes2014");
+const BOEHM = path.join(ROOT, "testdata", "petab", "Boehm_JProteomeRes2014");
 
 /** The files of a problem in a directory, by their names. */
 function filesOf(directory) {
