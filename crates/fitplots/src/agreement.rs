@@ -3,17 +3,22 @@
 //! observable (or experiment), the points coloured by experiment (or observable).
 //!
 //! The data of a fit spans orders of magnitude, so a panel whose values are all positive has
-//! logarithmic axes, the lines of twofold, and the agreement of the Bland-Altman plot as the log
-//! ratio `log10(f(x) / y)`; a panel with a value which is zero or negative has linear axes and
-//! the classical Bland-Altman plot of the difference `f(x) - y` over the mean.
+//! logarithmic axes, and the agreement of the Bland-Altman plot as the log ratio
+//! `log10(f(x) / y)`; a panel with a value which is zero or negative has linear axes and the
+//! classical Bland-Altman plot of the difference `f(x) - y` over the mean. The scale is chosen
+//! per panel: the panels of a figure are of different observables with limits of their own, and
+//! one observable which starts at zero would otherwise squash the panels of all others into a
+//! linear corner, or a logarithmic figure would drop its points of zero, which are the misfits
+//! the plot is for. The label of a logarithmic axis says so, and every panel has the labels of
+//! its axes, which no other panel shares.
 
-use sbmlsim_plot::{AxisScale, Figure, LegendLoc, LineType, MarkerType, Orientation, Plot};
+use sbmlsim_plot::{Aspect, AxisScale, Figure, LegendLoc, LineType, MarkerType, Orientation, Plot};
 
 use crate::Built;
 use crate::build::{
     BAND_OPACITY, BLACK, POINT_OPACITY, POINT_SIZE, TWOFOLD, area, axis, corner_text, curve,
-    edged_marker_style, extent, figure, format_g, grid_of, labelled, line_style, mean, padded,
-    plot, right_legend, rule, sample_sd, title_of, used_groups,
+    edged_marker_style, extent, figure, format_g, grid_of, label_axes_not_shared, labelled,
+    line_style, mean, padded, plot, right_legend, rule, sample_sd, title_of, used_groups,
 };
 use crate::input::Evaluation;
 use crate::points::Points;
@@ -23,6 +28,10 @@ use crate::runs::empty;
 const PANEL: f64 = 330.0;
 /// The panels in a row.
 const COLUMNS: usize = 3;
+/// The space between two rows of panels as a share of a panel, more than the 0.3 of the other
+/// figures: every panel has the label of its x axis above the title of the panel below it, and
+/// the gap between the two is then clearly wider than the one between a title and its panel.
+const ROW_SPACE: f64 = 0.42;
 
 /// The legend groups of the lines, apart from the names of the colours (PEtab ids have no `:`).
 const IDENTITY: &str = "line:identity";
@@ -33,6 +42,9 @@ const LIMITS: &str = "line:limits";
 /// The labels of the axes (`GOF_X_LABEL`, `GOF_Y_LABEL`, `ALTMAN_X_LABEL`, `ALTMAN_Y_LABEL`).
 const GOF_X: &str = "Measurement y";
 const GOF_Y: &str = "Prediction f(x)";
+/// The labels of the logarithmic axes of the goodness of fit.
+const GOF_LOG_X: &str = "Measurement y (log)";
+const GOF_LOG_Y: &str = "Prediction f(x) (log)";
 const ALTMAN_LOG_X: &str = "Geometric mean √(f(x) · y)";
 const ALTMAN_LOG_Y: &str = "log10(f(x) / y)";
 const ALTMAN_X: &str = "Mean (f(x) + y) / 2";
@@ -98,6 +110,7 @@ pub(crate) fn panels(
         columns,
     );
     f.title = title;
+    f.grid.hspace = ROW_SPACE;
     if n == 0 {
         let mut p = plot("panel_0", 0, 0, axis(Some(axes.0)), axis(Some(axes.1)));
         empty(&mut p, "note", "no measurements");
@@ -110,15 +123,11 @@ pub(crate) fn panels(
         let mut y = axis(Some(axes.1));
         x.grid = true;
         y.grid = true;
-        // the label of an axis once per row and column: left of the first panel of a row, below
-        // the last panel of a column
-        y.label_visible = column == 0;
-        x.label_visible = k + columns as usize >= n;
         let mut p = plot(&format!("panel_{k}"), row, column, x, y);
         p.title = Some(name.clone());
         f.plots.push(panel(k, p));
     }
-    show_labels_of_other_kinds(&mut f.plots, columns as usize);
+    label_axes_not_shared(&mut f.plots, columns as usize);
     let colors: Vec<String> = (0..points.colors.len())
         .map(|k| points.color_group(k))
         .collect();
@@ -133,24 +142,6 @@ pub(crate) fn panels(
         )]);
     }
     f
-}
-
-/// Shows the label of an axis of a panel which differs from the label shown for its row (the y
-/// label of the first panel of the row) or its column (the x label of the last panel of the
-/// column): a panel of another kind, e.g. a difference among log ratios in Bland-Altman, says
-/// what it shows.
-fn show_labels_of_other_kinds(plots: &mut [sbmlsim_plot::Plot], columns: usize) {
-    let n = plots.len();
-    for k in 0..n {
-        let first_of_row = k - k % columns;
-        let last_of_column = (k % columns..n).step_by(columns).next_back().unwrap_or(k);
-        if plots[k].y.label != plots[first_of_row].y.label {
-            plots[k].y.label_visible = true;
-        }
-        if plots[k].x.label != plots[last_of_column].x.label {
-            plots[k].x.label_visible = true;
-        }
-    }
 }
 
 /// The points of a panel, a curve of markers per colour, labelled by the name of the colour.
@@ -175,11 +166,25 @@ pub(crate) fn draw_points(p: &mut Plot, points: &Points, xy: &[(f64, f64, usize)
     }
 }
 
+/// The ends of the lines of a panel from `lo` to `hi`: two of its spans further on either side
+/// (of the decades on a logarithmic axis), past the limits an equal aspect widens.
+fn beyond(lo: f64, hi: f64, log: bool) -> (f64, f64) {
+    if log {
+        let decades = libm::log10(hi / lo);
+        let factor = libm::pow(10.0, 2.0 * decades);
+        (lo / factor, hi * factor)
+    } else {
+        let span = hi - lo;
+        (lo - 2.0 * span, hi + 2.0 * span)
+    }
+}
+
 /// The simulated against the measured values, a panel per observable (or experiment).
 ///
-/// The axes of a panel have the same limits, so the identity is its diagonal; a panel of
-/// positive values is logarithmic, any other one linear. Every panel has the dark red dotted
-/// lines of twofold (`f = 2y`, `f = y/2`), clipped to the panel. The box of a panel states its points and the squared correlation of prediction
+/// The axes of a panel have the same limits and an equal aspect, so the identity is its
+/// diagonal at 45 degrees; a panel of positive values is logarithmic, any other one linear,
+/// its labels saying which. Every panel has the dark red dotted lines of twofold (`f = 2y`,
+/// `f = y/2`), clipped to the panel. The box of a panel states its points and the squared correlation of prediction
 /// and measurement (of their logarithms on logarithmic axes).
 pub fn goodness_of_fit(e: &Evaluation) -> Built {
     let points = Points::of(e)?;
@@ -204,6 +209,15 @@ pub fn goodness_of_fit(e: &Evaluation) -> Built {
                     a.scale = AxisScale::Log;
                 }
             }
+            if log {
+                p.x.label = Some(GOF_LOG_X.to_owned());
+                p.y.label = Some(GOF_LOG_Y.to_owned());
+            }
+            // one unit of y as long as one of x, so the identity is the diagonal at 45 degrees
+            // in a panel of any shape, which widens the limits of one axis about their middle
+            p.aspect = Some(Aspect::Equal);
+            // the lines run past the limits, which the aspect may widen, and are clipped
+            let (lo, hi) = beyond(lo, hi, log);
             // the lines of twofold on every panel: through the origin of a linear panel, which
             // a value of zero (an observable which starts at zero) or a negative one makes
             for (j, factor) in [2.0, 0.5].into_iter().enumerate() {

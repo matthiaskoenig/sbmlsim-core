@@ -13,7 +13,8 @@ use sbmlsim_plot::{
 use crate::Built;
 use crate::build::{
     BLACK, BLUE, POINT_OPACITY, RED, axis, category_color, curve, element, figure, grid_of,
-    labelled, line_style, marker_style, padded, plot, right_legend, rule, title_of, used_groups,
+    label_axes_not_shared, labelled, line_style, marker_style, padded, plot, right_legend, rule,
+    title_of, used_groups,
 };
 use crate::input::{PairsKind, Samples, Scale};
 use crate::runs::{empty, note};
@@ -318,7 +319,6 @@ pub fn marginals(s: &Samples) -> Built {
         x.grid = true;
         let mut y = axis(Some("Density"));
         y.grid = true;
-        y.label_visible = k % columns as usize == 0;
         let mut p = plot(
             &format!("marginal_{k}"),
             (k / columns as usize) as u32,
@@ -348,6 +348,8 @@ pub fn marginals(s: &Samples) -> Built {
         }
         f.plots.push(p);
     }
+    // the densities of the parameters have limits of their own
+    label_axes_not_shared(&mut f.plots, columns as usize);
     legend_of(&mut f, &VALUE_GROUPS.map(str::to_owned));
     Ok(f)
 }

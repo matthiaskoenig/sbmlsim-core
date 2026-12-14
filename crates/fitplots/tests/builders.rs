@@ -106,6 +106,30 @@ fn waterfall_of_a_single_start_and_of_failed_starts_only() {
 }
 
 #[test]
+fn traces_draw_the_objective_where_the_runs_give_their_offset() {
+    // the runs of PetabProblem.fit: the cost of the optimizer, the objective of the page
+    let mut runs = runs();
+    for run in runs.as_array_mut().unwrap() {
+        run["offset"] = json!(5.0);
+    }
+    let s = spec("traces", json!({ "runs": runs }));
+    assert_eq!(s["plots"][0]["y"]["label"], "Objective");
+    let trace = &of_group(&s, 0, "trace_1")[0];
+    assert_eq!(numbers(&trace["y"]), vec![25.0, 6.0, 5.0]);
+    let end = &of_group(&s, 0, "end_2")[0];
+    assert_eq!(numbers(&end["y"]), vec![10.0]);
+    // a run without its offset: the costs of every run, as before
+    let mut mixed = runs.clone();
+    mixed[0]["offset"] = json!(null);
+    let s = spec("traces", json!({ "runs": mixed }));
+    assert_eq!(s["plots"][0]["y"]["label"], "Cost");
+    assert_eq!(
+        numbers(&of_group(&s, 0, "trace_1")[0]["y"]),
+        vec![30.0, 11.0, 10.0]
+    );
+}
+
+#[test]
 fn traces_draw_the_cost_of_every_iteration_and_the_final_cost() {
     let s = spec("traces", json!({"runs": runs()}));
     assert_eq!(s["plots"][0]["y"]["scale"], "log");
@@ -176,7 +200,8 @@ fn goodness_of_fit_has_a_square_log_panel_per_observable_with_the_identity() {
     );
 }
 
-/// The lines of twofold of the panel `k`: `f = 2y` and `f = y/2` over the limits of the panel.
+/// The lines of twofold of the panel `k`: `f = 2y` and `f = y/2`, and the identity, from
+/// beyond the limits of the panel on either side, which an equal aspect may widen.
 fn assert_twofold(s: &Value, k: usize) {
     let lines = of_group(s, k, "line:twofold");
     assert_eq!(lines.len(), 2, "panel {k}: {lines:?}");
@@ -184,10 +209,20 @@ fn assert_twofold(s: &Value, k: usize) {
         s["plots"][k]["x"]["min"].as_f64().unwrap(),
         s["plots"][k]["x"]["max"].as_f64().unwrap(),
     );
-    for (line, factor) in lines.iter().zip([2.0, 0.5]) {
+    let identity = of_group(s, k, "line:identity")[0];
+    for (line, factor) in lines.iter().zip([2.0, 0.5]).chain([(&identity, 1.0)]) {
+        let (x, y) = (numbers(&line["x"]), numbers(&line["y"]));
+        assert_eq!(x.len(), 2);
+        assert!(x[0] < lo && x[1] > hi, "panel {k}: {x:?} within {lo}..{hi}");
+        for (x, y) in x.iter().zip(&y) {
+            assert!(
+                (y - factor * x).abs() <= 1e-12 * x.abs().max(1.0),
+                "{x} {y}"
+            );
+        }
+    }
+    for line in &lines {
         assert_eq!(line["label"], "2-fold");
-        assert_eq!(numbers(&line["x"]), vec![lo, hi]);
-        assert_eq!(numbers(&line["y"]), vec![lo * factor, hi * factor]);
     }
 }
 
@@ -200,6 +235,42 @@ fn goodness_of_fit_of_values_which_are_not_positive_is_linear_with_twofold() {
     assert_twofold(&s, 0);
     assert_eq!(s["plots"][1]["x"]["scale"], "log");
     assert_twofold(&s, 1);
+}
+
+#[test]
+fn goodness_of_fit_labels_the_axes_of_every_panel_with_their_scale_and_an_equal_aspect() {
+    let mut e = evaluation();
+    e["simulated"][0] = json!(0.0);
+    e["measurements"].as_array_mut().unwrap().extend([
+        json!({"observableId": "C", "time": 0, "measurement": 3.0}),
+        json!({"observableId": "D", "time": 0, "measurement": 5.0}),
+    ]);
+    e["simulated"]
+        .as_array_mut()
+        .unwrap()
+        .extend([json!(3.3), json!(4.5)]);
+    e["sigma"]
+        .as_array_mut()
+        .unwrap()
+        .extend([json!(0.1), json!(0.1)]);
+    let s = spec("goodness_of_fit", e);
+    // two rows of panels whose limits are their own: every panel labels both axes
+    assert_eq!(s["grid"]["rows"], 2);
+    for k in 0..4 {
+        let p = &s["plots"][k];
+        assert_ne!(p["x"]["label_visible"], false, "panel {k}");
+        assert_ne!(p["y"]["label_visible"], false, "panel {k}");
+        assert_eq!(p["aspect"], "equal", "panel {k}");
+        assert_eq!(p["x"]["min"], p["y"]["min"]);
+        assert_eq!(p["x"]["max"], p["y"]["max"]);
+    }
+    // the rows apart by more than the room of the label of a row and the title of the next
+    assert_eq!(s["grid"]["hspace"], 0.42);
+    // the scale of a panel is in the labels of its axes
+    assert_eq!(s["plots"][0]["x"]["label"], "Measurement y");
+    assert_eq!(s["plots"][0]["y"]["label"], "Prediction f(x)");
+    assert_eq!(s["plots"][1]["x"]["label"], "Measurement y (log)");
+    assert_eq!(s["plots"][1]["y"]["label"], "Prediction f(x) (log)");
 }
 
 #[test]

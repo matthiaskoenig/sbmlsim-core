@@ -8,7 +8,7 @@
   },
   "grid": {
     "columns": 3,
-    "hspace": 0.3,
+    "hspace": 0.42,
     "rows": 2,
     "wspace": 0.3
   },
@@ -216,7 +216,7 @@
       "x": {
         "grid": true,
         "label": "Mean (f(x) + y) / 2",
-        "label_visible": false,
+        "label_visible": true,
         "max": 0.00007799798454820289,
         "min": -5.777628485052066e-6,
         "reverse": false,
@@ -430,7 +430,7 @@
       "y": {
         "grid": true,
         "label": "Difference f(x) - y",
-        "label_visible": false,
+        "label_visible": true,
         "max": 0.0024363441972294637,
         "min": -0.0024779552979409037,
         "reverse": false,
@@ -635,7 +635,7 @@
       "y": {
         "grid": true,
         "label": "Difference f(x) - y",
-        "label_visible": false,
+        "label_visible": true,
         "max": 0.0014860511473587788,
         "min": -0.0010472659991225264,
         "reverse": false,

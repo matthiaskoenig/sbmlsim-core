@@ -8,7 +8,7 @@
   },
   "grid": {
     "columns": 2,
-    "hspace": 0.3,
+    "hspace": 0.42,
     "rows": 1,
     "wspace": 0.3
   },
@@ -1699,7 +1699,7 @@
       "y": {
         "grid": true,
         "label": "Value",
-        "label_visible": false,
+        "label_visible": true,
         "max": 2.21427,
         "min": 0.04386273333333333,
         "reverse": false,

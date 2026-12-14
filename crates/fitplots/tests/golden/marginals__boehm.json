@@ -295,7 +295,7 @@
       "y": {
         "grid": true,
         "label": "Density",
-        "label_visible": false,
+        "label_visible": true,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,
@@ -432,7 +432,7 @@
       "y": {
         "grid": true,
         "label": "Density",
-        "label_visible": false,
+        "label_visible": true,
         "reverse": false,
         "scale": "linear",
         "tick_rotation": 0.0,

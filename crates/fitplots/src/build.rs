@@ -543,3 +543,30 @@ pub fn sample_sd(values: &[f64]) -> f64 {
     let ss: f64 = values.iter().map(|v| (v - m) * (v - m)).sum();
     (ss / (values.len() - 1) as f64).sqrt()
 }
+
+/// Whether two axes are one: the same label and scale, and the same limits, given. Axes
+/// without limits take the ones of their data, which differ from panel to panel.
+pub(crate) fn shared(a: &Axis, b: &Axis) -> bool {
+    a.label == b.label
+        && a.scale == b.scale
+        && a.min.is_some()
+        && a.min == b.min
+        && a.max.is_some()
+        && a.max == b.max
+}
+
+/// Shows the labels of the axes of a panel of a grid unless it shares the axis with the panel
+/// which shows the label for its row (the y axis of the first panel of the row) or for its
+/// column (the x axis of the last panel of the column): a panel of limits or a scale of its own
+/// labels its axes, and a label is said once only where the axis is the same.
+pub(crate) fn label_axes_not_shared(plots: &mut [Plot], columns: usize) {
+    let n = plots.len();
+    for k in 0..n {
+        let first_of_row = k - k % columns;
+        let last_of_column = (k % columns..n).step_by(columns).next_back().unwrap_or(k);
+        plots[k].y.label_visible =
+            k == first_of_row || !shared(&plots[k].y, &plots[first_of_row].y);
+        plots[k].x.label_visible =
+            k == last_of_column || !shared(&plots[k].x, &plots[last_of_column].x);
+    }
+}

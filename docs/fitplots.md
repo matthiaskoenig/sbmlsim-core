@@ -50,8 +50,8 @@ A refused input raises `ValueError` in python and `PlotError` in JavaScript, wit
 | Plot | Python | JavaScript | Input | Shows |
 |---|---|---|---|---|
 | `waterfall` | `waterfall` | `waterfall` | fit | the final objectives of the starts, sorted, converged, stopped and failed starts marked |
-| `traces` | `traces` | `traces` | fit | the cost per iteration of every start, on a log axis of every decade of the costs when every cost is positive |
-| `goodness_of_fit` | `goodness_of_fit` | `goodnessOfFit` | evaluation | prediction against measurement per panel, the identity line and the two-fold lines, n and R² (the coefficient of determination, `1 - SSE/SST`) |
+| `traces` | `traces` | `traces` | fit | the cost per iteration of every start, the objective `cost - offset` where every run gives its `offset` (as `PetabProblem.fit` does), on a log axis of every decade when every value is positive |
+| `goodness_of_fit` | `goodness_of_fit` | `goodnessOfFit` | evaluation | prediction against measurement per panel of equal axes and aspect, logarithmic where every value of the panel is positive (its labels say so), the identity line and the two-fold lines, n and R² (the coefficient of determination, `1 - SSE/SST`) |
 | `bland_altman` | `bland_altman` | `blandAltman` | evaluation | log ratio against geometric mean (difference against mean for values which are not positive), bias and limits of agreement |
 | `residual_boxplot` | `residual_boxplot` | `residualBoxplot` | evaluation | the residuals of PEtab (weighted by sigma when given) as a box per group with every point |
 | `cost_bar` | `cost_bar` | `costBar` | evaluation | the cost per group with its share of the total, inside a bar long enough for it, and the number of measurements |
