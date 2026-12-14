@@ -33,8 +33,7 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - name: Install the toolchain of rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/rust-toolchain
       - uses: ./.github/actions/wasi-sdk
         with:
           wasmtime: true
