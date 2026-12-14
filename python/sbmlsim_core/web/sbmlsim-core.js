@@ -5303,7 +5303,7 @@ var sbmlsimCore = (() => {
   var FIT_METHODS = Object.freeze({
     trust_region: Object.freeze({
       kind: "least_squares",
-      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "loss", "f_scale", "x_scale", "diff_step", "automatic_diff_step", "hessian"]),
+      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "loss", "f_scale", "x_scale", "diff_step", "automatic_diff_step", "hessian", "subproblem"]),
       options: Object.freeze([]),
       uses_start: true,
       finite_bounds: false
@@ -5317,7 +5317,7 @@ var sbmlsimCore = (() => {
     }),
     differential_evolution: Object.freeze({
       kind: "global",
-      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "x_scale", "diff_step", "automatic_diff_step", "hessian"]),
+      settings: Object.freeze(["max_iterations", "max_seconds", "gradient_tolerance", "step_tolerance", "cost_tolerance", "max_evaluations", "x_scale", "diff_step", "automatic_diff_step", "hessian", "subproblem"]),
       options: Object.freeze(["seed", "population", "f", "dither", "cr", "tol", "atol", "polish"]),
       uses_start: false,
       finite_bounds: true
@@ -5655,6 +5655,10 @@ var sbmlsimCore = (() => {
      * @param {"gaussNewton"|"bfgs"} [options.hessian] the Hessian of the model of the trust
      *   region, the `hessian` of `fit/1`: the Gauss-Newton matrix, the default of
      *   a fit of every parameter, or a BFGS approximation, the default of a hierarchical fit
+     * @param {"exact"|"twoDimensional"} [options.subproblem] how the trust region solves the
+     *   subproblem of a step, the `subproblem` of `fit/1`: exactly, as scipy, or in the subspace
+     *   of the Newton step and the gradient, as fides: the subspace by default with the
+     *   Gauss-Newton model, the exact subproblem with the BFGS one
      * @param {number} [options.maxEvaluations] the evaluations of the cost a fit may take, the
      *   `max_evaluations` of `fit/1` (`max_nfev` of the trust region)
      * @param {number} [options.gradientTolerance] the tolerance of the scaled gradient (`gtol`)
@@ -6716,6 +6720,7 @@ var sbmlsimCore = (() => {
     stepTolerance,
     costTolerance,
     hessian,
+    subproblem,
     ...rest
   }) {
     const unknown = Object.keys(rest);
@@ -6727,6 +6732,12 @@ var sbmlsimCore = (() => {
         throw new TypeError(`hessian is "gaussNewton" or "bfgs", not ${JSON.stringify(hessian)}`);
       }
       settings.hessian = snakeCase(hessian);
+    }
+    if (subproblem !== void 0) {
+      if (subproblem !== "exact" && subproblem !== "twoDimensional") {
+        throw new TypeError(`subproblem is "exact" or "twoDimensional", not ${JSON.stringify(subproblem)}`);
+      }
+      settings.subproblem = snakeCase(subproblem);
     }
     if (maxIterations !== void 0) settings.max_iterations = maxIterations;
     if (maxEvaluations !== void 0) settings.max_evaluations = maxEvaluations;

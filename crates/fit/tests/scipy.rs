@@ -9,7 +9,7 @@
 
 use serde_json::Value;
 
-use sbmlsim_fit::{FitError, Loss, Objective, Settings, XScale, minimize};
+use sbmlsim_fit::{FitError, Loss, Objective, Settings, Subproblem, XScale, minimize};
 
 const RECORD: &str = include_str!("data/scipy_least_squares.json");
 
@@ -112,6 +112,9 @@ fn settings(arguments: &Value) -> Settings {
         // which a relative step of zero falls back to (the default of the engine is another)
         diff_step: Some(arguments.get("diff_step").map_or(0.0, number)),
         f_scale: arguments.get("f_scale").map_or(1.0, number),
+        // scipy's subproblem (`tr_solver="exact"`); the default of the Gauss-Newton model of
+        // the engine is the two-dimensional subspace of fides
+        subproblem: Some(Subproblem::Exact),
         ..Settings::default()
     };
     if let Some(loss) = arguments.get("loss") {

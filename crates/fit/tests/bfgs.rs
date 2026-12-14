@@ -2,82 +2,12 @@
 //! optimum of the Gauss-Newton one on the problems of plain functions, bounded and not, and the
 //! field is read by the trust region and the polish of an evolution alone.
 
-use sbmlsim_fit::{Algorithm, Evolution, FitError, Hessian, Objective, Settings, minimize};
+use sbmlsim_fit::{Algorithm, Evolution, Hessian, Settings, minimize};
 
-/// The residuals of a decay `a exp(-k t) + c` against data, or of the function of Rosenbrock.
-struct Function {
-    decay: bool,
-    times: Vec<f64>,
-    data: Vec<f64>,
-}
+#[path = "support/functions.rs"]
+mod functions;
 
-impl Function {
-    fn decay() -> Function {
-        let times: Vec<f64> = (0..20).map(|k| 0.25 * f64::from(k)).collect();
-        // data of a = 2.5, k = 1.3, c = 0.4 with a deterministic disturbance
-        let data = times
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                2.5 * (-1.3 * t).exp() + 0.4 + 0.01 * (f64::from(u8::try_from(i).unwrap())).sin()
-            })
-            .collect();
-        Function {
-            decay: true,
-            times,
-            data,
-        }
-    }
-
-    fn rosenbrock() -> Function {
-        Function {
-            decay: false,
-            times: Vec::new(),
-            data: Vec::new(),
-        }
-    }
-
-    fn at(&self, x: &[f64]) -> Vec<f64> {
-        if self.decay {
-            self.times
-                .iter()
-                .zip(&self.data)
-                .map(|(t, y)| x[0] * (-x[1] * t).exp() + x[2] - y)
-                .collect()
-        } else {
-            vec![10.0 * (x[1] - x[0] * x[0]), 1.0 - x[0]]
-        }
-    }
-}
-
-impl Objective for Function {
-    type Error = FitError;
-
-    fn residuals(&mut self, points: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, FitError> {
-        Ok(points.iter().map(|x| self.at(x)).collect())
-    }
-
-    fn sensitive(&self) -> bool {
-        true
-    }
-
-    fn jacobian(&mut self, x: &[f64]) -> Result<Vec<f64>, FitError> {
-        Ok(if self.decay {
-            self.times
-                .iter()
-                .flat_map(|t| {
-                    let e = (-x[1] * t).exp();
-                    [e, -x[0] * t * e, 1.0]
-                })
-                .collect()
-        } else {
-            vec![-20.0 * x[0], 10.0, -1.0, 0.0]
-        })
-    }
-}
-
-/// A problem of a test: the function, its start and its bounds.
-type Case = (fn() -> Function, Vec<f64>, Vec<f64>, Vec<f64>);
+use functions::{Function, cases};
 
 fn settings(hessian: Option<Hessian>) -> Settings {
     Settings {
@@ -92,33 +22,7 @@ fn settings(hessian: Option<Hessian>) -> Settings {
 
 #[test]
 fn the_bfgs_model_reaches_the_optimum_of_the_gauss_newton_one() {
-    let cases: [Case; 4] = [
-        (
-            Function::decay,
-            vec![1.0, 1.0, 0.0],
-            vec![0.0, 0.0, -1.0],
-            vec![10.0, 5.0, 1.0],
-        ),
-        (
-            Function::decay,
-            vec![1.0, 1.0, 0.0],
-            vec![f64::NEG_INFINITY; 3],
-            vec![f64::INFINITY; 3],
-        ),
-        (
-            Function::rosenbrock,
-            vec![-1.2, 1.0],
-            vec![f64::NEG_INFINITY; 2],
-            vec![f64::INFINITY; 2],
-        ),
-        (
-            Function::rosenbrock,
-            vec![-1.2, 1.0],
-            vec![-2.0, -2.0],
-            vec![2.0, 2.0],
-        ),
-    ];
-    for (function, start, lower, upper) in cases {
+    for (function, start, lower, upper) in cases() {
         let gauss_newton =
             minimize(&mut function(), &settings(None), &start, &lower, &upper, 0).unwrap();
         let bfgs = minimize(

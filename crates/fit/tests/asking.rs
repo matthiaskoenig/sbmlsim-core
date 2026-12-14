@@ -12,8 +12,8 @@ mod fixture;
 use fixture::{K, model, pair};
 use sbmlsim_abi::{EngineError, SimulationResult};
 use sbmlsim_fit::{
-    Algorithm, Ask, Asking, Evolution, Fit, JacobianChoice, Likelihood, NoiseKind, Opening,
-    Problem, Scale, Settings, Simulation,
+    Algorithm, Ask, Asking, Evolution, Fit, Hessian, JacobianChoice, Likelihood, NoiseKind,
+    Opening, Problem, Scale, Settings, Simulation, Subproblem,
 };
 
 /// Simulates what a fit asks for on the native engine.
@@ -180,6 +180,35 @@ fn the_trust_region_asked_for_its_evaluations_is_the_one_of_the_batch() {
         asks > 2 && asks < 3 * (fit.iterations as usize + 2),
         "{asks}"
     );
+}
+
+#[test]
+fn the_trust_region_of_each_subproblem_asked_for_its_evaluations_is_the_one_of_the_batch() {
+    for subproblem in [Subproblem::Exact, Subproblem::TwoDimensional] {
+        for hessian in [Hessian::GaussNewton, Hessian::Bfgs] {
+            let settings = Settings {
+                subproblem: Some(subproblem),
+                hessian: Some(hessian),
+                ..Settings::default()
+            };
+            let (fit, _) = asked(&settings);
+            assert_same(&batch(&settings), &fit);
+            assert!((fit.values[0] - K).abs() < 1e-6, "{:?}", fit.values);
+        }
+    }
+    // the polish of an evolution as well
+    let settings = Settings {
+        algorithm: Algorithm::DifferentialEvolution(Evolution {
+            seed: 7,
+            population: Some(8),
+            ..Evolution::default()
+        }),
+        max_iterations: 6,
+        subproblem: Some(Subproblem::TwoDimensional),
+        ..Settings::default()
+    };
+    let (fit, _) = asked(&settings);
+    assert_same(&batch(&settings), &fit);
 }
 
 #[test]

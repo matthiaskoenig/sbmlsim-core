@@ -567,7 +567,10 @@ def test_a_hierarchical_fit_reaches_the_optimum_of_the_full_fit() -> None:
     # the answer is every estimated parameter, the inner ones at their optimum
     assert len(hierarchical["x"]) == len(problem.parameters) == 9
     assert hierarchical["objective"] == pytest.approx(full["objective"], rel=1e-6)
-    assert hierarchical["x"] == pytest.approx(full["x"], rel=1e-3)
+    # the fit of every parameter takes forward differences, which end it within their noise
+    # of the optimum: `sigma_a` is 1e-3 apart where the subspace of its Gauss-Newton model
+    # stops (the objective 2e-7 relative), 8e-4 where the exact subproblem stops
+    assert hierarchical["x"] == pytest.approx(full["x"], rel=2e-3)
     assert hierarchical["objective"] == pytest.approx(
         -problem.llh(hierarchical["x"]), rel=1e-9
     )
@@ -634,6 +637,30 @@ def test_a_hierarchical_fit_takes_either_model_of_its_trust_region() -> None:
     # an optimizer of the cost alone has no model of the trust region
     with pytest.raises(SbmlsimCoreError, match=r"hessian.*lbfgsb would ignore"):
         problem.fit({"algorithm": "lbfgsb", "hessian": "bfgs"}, threads=2)
+
+
+def test_a_fit_takes_either_subproblem_of_its_trust_region() -> None:
+    problem = petab.Problem.from_yaml(HIERARCHICAL / "problem.yaml")
+    for hierarchical in (False, True):
+        fits = {
+            subproblem: problem.fit(
+                {"max_iterations": 500, "subproblem": subproblem},
+                threads=2,
+                hierarchical=hierarchical,
+            )
+            for subproblem in ("exact", "two_dimensional")
+        }
+        assert fits["two_dimensional"]["objective"] == pytest.approx(
+            fits["exact"]["objective"], rel=1e-6
+        )
+        assert fits["two_dimensional"]["x"] == pytest.approx(
+            fits["exact"]["x"], rel=1e-3
+        )
+    with pytest.raises(ValueError, match="subproblem"):
+        problem.fit({"subproblem": "cg"}, threads=2)
+    # an optimizer of the cost alone has no trust region
+    with pytest.raises(SbmlsimCoreError, match=r"subproblem.*lbfgsb would ignore"):
+        problem.fit({"algorithm": "lbfgsb", "subproblem": "exact"}, threads=2)
 
 
 def test_a_hierarchical_fit_of_a_problem_without_inner_parameters_is_refused() -> None:

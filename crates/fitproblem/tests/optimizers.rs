@@ -158,5 +158,5 @@ fn the_optimizers_have_the_same_bits_on_every_target() {
     }
     let hash = hash(&values);
     println!("hash: {hash:#018x}");
-    assert_eq!(hash, 0xb431_2335_e4cf_e9dc);
+    assert_eq!(hash, 0x2894_0aee_7585_0b48);
 }

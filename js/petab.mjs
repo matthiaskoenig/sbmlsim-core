@@ -387,6 +387,10 @@ class PetabProblem {
    * @param {"gaussNewton"|"bfgs"} [options.hessian] the Hessian of the model of the trust
    *   region, the `hessian` of `fit/1`: the Gauss-Newton matrix, the default of
    *   a fit of every parameter, or a BFGS approximation, the default of a hierarchical fit
+   * @param {"exact"|"twoDimensional"} [options.subproblem] how the trust region solves the
+   *   subproblem of a step, the `subproblem` of `fit/1`: exactly, as scipy, or in the subspace
+   *   of the Newton step and the gradient, as fides: the subspace by default with the
+   *   Gauss-Newton model, the exact subproblem with the BFGS one
    * @param {number} [options.maxEvaluations] the evaluations of the cost a fit may take, the
    *   `max_evaluations` of `fit/1` (`max_nfev` of the trust region)
    * @param {number} [options.gradientTolerance] the tolerance of the scaled gradient (`gtol`)
@@ -1612,6 +1616,7 @@ function fitSettings({
   stepTolerance,
   costTolerance,
   hessian,
+  subproblem,
   ...rest
 }) {
   const unknown = Object.keys(rest);
@@ -1623,6 +1628,12 @@ function fitSettings({
       throw new TypeError(`hessian is "gaussNewton" or "bfgs", not ${JSON.stringify(hessian)}`);
     }
     settings.hessian = snakeCase(hessian);
+  }
+  if (subproblem !== undefined) {
+    if (subproblem !== "exact" && subproblem !== "twoDimensional") {
+      throw new TypeError(`subproblem is "exact" or "twoDimensional", not ${JSON.stringify(subproblem)}`);
+    }
+    settings.subproblem = snakeCase(subproblem);
   }
   if (maxIterations !== undefined) settings.max_iterations = maxIterations;
   if (maxEvaluations !== undefined) settings.max_evaluations = maxEvaluations;

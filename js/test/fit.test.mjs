@@ -337,8 +337,9 @@ test("the seeds of the conditions of a fit in a page are the ones of the engine,
   // the cost of python, `fitproblem.fit(document, models, seed=1, draw_seed=7, size=1)` on the
   // native engine, whose last bits (the C library of the model code) the path of the fit carries
   // to its end: within 1e-6 of itself (with KLU, the sparse solver before, within 1e-9; with the
-  // sparse solver of the engine 1.4e-7)
-  assert.ok(Math.abs(done.cost - 2.488296847108764) <= 1e-6 * 2.488296847108764, `${done.cost}`);
+  // sparse solver of the engine 1.4e-7; the subspace subproblem of the Gauss-Newton model since
+  // 0.91, whose path ends at another point of the tolerance than the exact one's 2.488296847108764)
+  assert.ok(Math.abs(done.cost - 2.488315298473162) <= 1e-6 * 2.488315298473162, `${done.cost}`);
 });
 
 test("an invalid drawSeed is refused by its name", async () => {

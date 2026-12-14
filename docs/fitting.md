@@ -320,7 +320,7 @@ The rows of the whole problem, in order:
 { "algorithm": { "differential_evolution": { "seed": 7, "population": 20, "polish": true } }, "max_iterations": 200, "max_seconds": 600.0 }
 ```
 
-The optimizers follow scipy as sbmlsim runs it: `least_squares` (`trf`, exact subproblem solver) and `differential_evolution` (`best1bin`, `updating="deferred"`) with sbmlsim's least squares polish. Optima agree with scipy's within the tolerances; every run is bitwise identical on every host and thread count. A trust region start of norm at most `1e-6` of the bounds box takes initial radius one (scipy: only a zero start). With `"hessian": "bfgs"` the trust region keeps scipy's subproblem, scaling, reflections and tests of convergence, and replaces the Gauss-Newton matrix `JᵀJ` of its model by a BFGS matrix `B`: the rows of the model are the Cholesky factor `R` of `B = RᵀR` and `R⁻ᵀg`. A step against the curvature condition (`yᵀs <= 0`) leaves `B` as it is.
+The optimizers follow scipy as sbmlsim runs it: `least_squares` (`trf`, with scipy's exact subproblem solver or fides' two-dimensional subspace, [below](#the-subproblem-of-the-trust-region)) and `differential_evolution` (`best1bin`, `updating="deferred"`) with sbmlsim's least squares polish. Optima agree with scipy's within the tolerances; every run is bitwise identical on every host and thread count. A trust region start of norm at most `1e-6` of the bounds box takes initial radius one (scipy: only a zero start). With `"hessian": "bfgs"` the trust region keeps scipy's subproblem, scaling, reflections and tests of convergence, and replaces the Gauss-Newton matrix `JᵀJ` of its model by a BFGS matrix `B`: the rows of the model are the Cholesky factor `R` of `B = RᵀR` and `R⁻ᵀg`. A step against the curvature condition (`yᵀs <= 0`) leaves `B` as it is.
 
 | field | default | what it sets |
 |---|---|---|
@@ -337,10 +337,46 @@ The optimizers follow scipy as sbmlsim runs it: `least_squares` (`trf`, exact su
 | `automatic_diff_step` | none | a base step of the forward differences, scaled by `max(1, abs(x))`; a [fit problem](fitproblem.md#the-fit-of-a-document) sets `sqrt(rtol)` unless the caller gives `diff_step` |
 | `diff_step` | none | scipy's `diff_step`, the relative step of the forward differences, see below |
 | `hessian` | `"gauss_newton"`, `"bfgs"` for a [hierarchical fit](petab.md#hierarchical-optimization) | the Hessian of the model of a step of the trust region and of the polish of an evolution: `"gauss_newton"`, scipy's `JᵀJ`, or `"bfgs"`, a BFGS approximation of the Hessian of the cost from the gradients `Jᵀr` of the points it moves to (the model of [fides](https://github.com/fides-dev/fides)), which starts at `JᵀJ` of the start and a radius of one |
+| `subproblem` | `"two_dimensional"` with the Gauss-Newton model, `"exact"` with the BFGS one | how a step of the trust region and of the polish of an evolution solves its subproblem: `"exact"`, scipy's `tr_solver="exact"`, or `"two_dimensional"`, in the subspace of the Newton step and the gradient, fides' default ([the subproblem of the trust region](#the-subproblem-of-the-trust-region)) |
 
 A residual that is not finite (a `pk` half-life without terminal phase, a `NaN` from the host) is `FAILED_RESIDUAL` for the optimizers, with a zero Jacobian row; an analysis of such a point is refused.
 
 Without `step_tolerance` and `cost_tolerance` the last iterations chase the integration noise. sbmlsim sets all three tolerances to the integrator's relative tolerance, at least `1e-8`, as does a [PEtab fit](petab.md#the-fit).
+
+#### The subproblem of the trust region
+
+A step of the trust region minimizes its model `gᵀs + sᵀBs / 2` within the radius, in the space of the scaling of Coleman and Li. `"exact"` solves this subproblem as scipy does, by the singular value decomposition of the rows of the model and the Levenberg-Marquardt parameter of Moré. `"two_dimensional"` solves it in a subspace of at most two directions, as fides does by default (Coleman and Li 1994, Byrd, Schnabel and Schultz 1988):
+
+- the Newton step `-pinv(B) g` alone where it lies inside the radius;
+- else the plane of the Newton step and the gradient;
+- for an indefinite `B`, the plane of the eigenvector of its smallest eigenvalue and the scaling with the signs of the gradient.
+
+The problem of two dimensions is solved exactly: the eigendecomposition of its matrix (the Jacobi method of the engine, the same bits on every target), the secular equation by Newton's method and a bisection, and the hard case. The step then goes through the same reflections, update of the radius and tests of convergence as an exact one.
+
+Without a choice, a fit takes the subspace with the Gauss-Newton model, the default of a fit of every parameter, and the exact subproblem with the BFGS model, the default of a [hierarchical fit](petab.md#hierarchical-optimization). This follows the measurements below. A nearly singular Gauss-Newton matrix lets the exact step run far along its flattest directions, which a curved valley does not hold, and the radius shrinks to what the valley allows. The subspace keeps the step in the plane of the Newton step and the gradient. The BFGS model has no such flat directions, and there the exact step is the better one. On the plain functions of the tests, bounded or not, both subproblems reach the same optimum with either model (`tests/subspace.rs`); the scipy parity tests run the exact subproblem.
+
+Measured on the PEtab benchmark problems (forward sensitivities, tolerances `1e-8`, at most 1000 iterations, the nominal values and draws up to two decades from them, `seed` 1; [the numbers of PEtab](petab.md#the-subproblem-of-the-trust-region)):
+
+| problem | fit | starts which succeed, exact / subspace | evaluations, exact / subspace | median iterations, exact / subspace |
+| --- | --- | --- | --- | --- |
+| `Fujita_SciSignal2010`, 31 starts: within 0.1 of the local optimum -53.23 + at the global one -66.58 | every parameter, Gauss-Newton | 27 + 0 / **30 + 0** | 19060 / 13508 | 575 / 344 |
+| | every parameter, BFGS | 18 + 1 / 15 + 1 | 7979 / 11003 | 229 / 209 |
+| | hierarchical, Gauss-Newton | 15 + 0 / 8 + 2 | 22586 / 10397 | 831 / 177 |
+| | hierarchical, BFGS | **26 + 4** / 12 + 2 | 4357 / 6082 | 100 / 150 |
+| `Fujita_SciSignal2010`, 100 starts | every parameter, Gauss-Newton | 86 + 0 / **97 + 0** | 67768 / 45690 | 598 / 349 |
+| | every parameter, BFGS | 60 + 5 / 51 + 8 | 27117 / 33687 | 208 / 232 |
+| | hierarchical, Gauss-Newton | 49 + 0 / 32 + 4 | 72073 / 29698 | 883 / 175 |
+| | hierarchical, BFGS | **85 + 10** / 40 + 5 | 14751 / 20763 | 102 / 155 |
+| `Boehm_JProteomeRes2014`, inner sigmas, 31 starts: within 0.01 of 138.222 | every parameter, Gauss-Newton | 9 / **20** | 16563 / 4066 | 808 / 120 |
+| | every parameter, BFGS | 25 / 17 | 2237 / 2547 | 52 / 66 |
+| | hierarchical, Gauss-Newton | 11 / 19 | 11589 / 3948 | 534 / 100 |
+| | hierarchical, BFGS | **29** / 27 | 1685 / 2504 | 41 / 58 |
+| relative data of the tests (`crates/petab/tests/data/hierarchical`), 100 starts uniform in the bounds: within 0.01 of -77.277 | every parameter, Gauss-Newton | 100 / **100** | 3513 / 3671 | 28 / 30 |
+| | every parameter, BFGS | 97 / 98 | 12582 / 9696 | 76 / 78 |
+| | hierarchical, Gauss-Newton | 100 / 100 | 2377 / 2524 | 21 / 21 |
+| | hierarchical, BFGS | **100** / 100 | 2532 / 2566 | 17 / 18 |
+
+The defaults of the two fits (Gauss-Newton for every parameter, BFGS for a hierarchical fit) are bold. With the Gauss-Newton model the subspace succeeds from more starts on both benchmark problems with a fraction of the evaluations, but for the hierarchical fit of `Fujita_SciSignal2010`, where it reaches the global optimum more often and the local one less. With the BFGS model the exact subproblem is ahead on every benchmark problem. Started next to the global optimum of `Fujita_SciSignal2010` the subspace reaches it at the default tolerances of the integrator, where the exact subproblem stops on the noise of the integration ([the lower optimum](petab.md#the-lower-optimum-of-fujita_scisignal2010)). With a jacobian of forward differences, whose noise ends a fit short of the optimum either way, the subspace may stop a little earlier: on the relative data of the tests `2e-7` of the objective above the optimum, the exact subproblem `8e-8`.
 
 #### The cost tolerance of a likelihood
 
