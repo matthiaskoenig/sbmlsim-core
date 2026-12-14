@@ -35,6 +35,62 @@
       "elements": [
         {
           "axis": "y",
+          "id": "twofold_0_0",
+          "kind": "curve",
+          "label": "2-fold",
+          "legend": "line:twofold",
+          "style": {
+            "color": "#8b0000",
+            "line": {
+              "type": "dotted",
+              "width": 2.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -7.609318643945953,
+            102.72580169327036
+          ],
+          "y": [
+            -15.218637287891905,
+            205.4516033865407
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "twofold_0_1",
+          "kind": "curve",
+          "label": "2-fold",
+          "legend": "line:twofold",
+          "style": {
+            "color": "#8b0000",
+            "line": {
+              "type": "dotted",
+              "width": 2.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -7.609318643945953,
+            102.72580169327036
+          ],
+          "y": [
+            -3.8046593219729763,
+            51.36290084663518
+          ]
+        },
+        {
+          "axis": "y",
           "id": "identity_0",
           "kind": "curve",
           "label": "prediction = measurement",
@@ -172,6 +228,62 @@
       "column": 1,
       "column_span": 1,
       "elements": [
+        {
+          "axis": "y",
+          "id": "twofold_1_0",
+          "kind": "curve",
+          "label": "2-fold",
+          "legend": "line:twofold",
+          "style": {
+            "color": "#8b0000",
+            "line": {
+              "type": "dotted",
+              "width": 2.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -6.55797868953348,
+            88.53271230870199
+          ],
+          "y": [
+            -13.11595737906696,
+            177.06542461740398
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "twofold_1_1",
+          "kind": "curve",
+          "label": "2-fold",
+          "legend": "line:twofold",
+          "style": {
+            "color": "#8b0000",
+            "line": {
+              "type": "dotted",
+              "width": 2.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -6.55797868953348,
+            88.53271230870199
+          ],
+          "y": [
+            -3.27898934476674,
+            44.266356154350994
+          ]
+        },
         {
           "axis": "y",
           "id": "identity_1",
