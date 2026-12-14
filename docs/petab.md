@@ -150,7 +150,7 @@ Half the sum of squares of the residuals is the PEtab objective (negative log-li
 
 **Search space.** A parameter is searched between its bounds, within the support of its prior. A bound may be infinite (`-inf`, `inf` or an empty cell), which a differential evolution refuses; the objective then leaves the improper default uniform prior out. The scale is the one of the [extension](#the-extension-of-sbmlsim), else `log10` for positive finite bounds, else linear.
 
-**Tolerances.** Where the settings give none, `gradient_tolerance`, `step_tolerance` and `cost_tolerance` of [the optimizer](fitting.md#the-optimizer) default to the integrator's relative tolerance, at least `1e-8` (`Plan::fit_settings`), as sbmlsim's `default_tolerance`. The cost tolerance of the trust region is relative to the misfit of the data, not to the cost with its `cost_offset` ([below](#the-cost-tolerance)). The command line, `Problem.fit` and `problem.fit()` in a page (`gradientTolerance`, `stepTolerance`, `costTolerance`) share these defaults. The statuses are those of [the answer](fitting.md#the-answer).
+**Tolerances.** Where the settings give none, `gradient_tolerance`, `step_tolerance` and `cost_tolerance` of [the optimizer](fitting.md#the-optimizer) default to the integrator's relative tolerance, at least `1e-8` (`Plan::fit_settings`), as sbmlsim's `default_tolerance`. The cost tolerance of the trust region, of the Levenberg-Marquardt and of L-BFGS-B, the convergence of the population of a differential evolution and the fits of the points of a profile are relative to the misfit of the data, not to the cost with its `cost_offset` ([below](#the-cost-tolerance)). The command line, `Problem.fit` and `problem.fit()` in a page (`gradientTolerance`, `stepTolerance`, `costTolerance`) share these defaults. The statuses are those of [the answer](fitting.md#the-answer).
 
 **Refusals.** A prior whose density is unbounded between the parameter bounds has no maximum and is refused: a gamma of shape below one, a chi-squared of fewer than two degrees of freedom and a log-Laplace of scale above one, at a lower bound of zero (e.g. cases 0024 and 0025 of the test suite).
 
@@ -282,6 +282,35 @@ Measured as above (forward sensitivities, tolerances `1e-8`, at most 1000 iterat
 | | hierarchical, relative to the misfit | 29 of 31 | 1685 | 41 |
 
 The fits of every parameter now walk the valley of `Fujita_SciSignal2010` to its end: their median end is -53.21 instead of -53.17. They take twice the evaluations for it, which the tolerance asks for: a step which gains less than `1e-8` of the misfit is 4e-6, where the cost stopped at 7e-5. The hierarchical fit reaches the lower optimum -66.58 from 4 of 31 and 10 of 100 starts, which it left before in the valley. Of `Boehm_JProteomeRes2014` the fit of every parameter runs into its limit of 900 evaluations from 16 starts instead of 8, most of them a little above the optimum.
+
+### The other optimizers and the profiles
+
+The Levenberg-Marquardt and L-BFGS-B of basin tested the change of the whole cost as well, and so did the convergence of the population of a differential evolution and the fits of the points of a profile. Each now takes the misfit where it took the cost ([the cost tolerance of a likelihood](fitting.md#the-cost-tolerance-of-a-likelihood)). Measured as above, the fits of every parameter (full) and the hierarchical ones, before (the fits of 0.89.0) and after:
+
+| problem | optimizer | fit | starts which succeed, before / after | evaluations, before / after | median iterations, before / after |
+| --- | --- | --- | --- | --- | --- |
+| `Fujita_SciSignal2010`, 31 starts | Levenberg-Marquardt | full | 22 / 28 | 9035 / 17020 | 300 / 493 |
+| | | hierarchical | 3 / 14 | 7668 / 14890 | 223 / 433 |
+| | L-BFGS-B | full | 1 / 6 | 4454 / 6340 | 4 / 66 |
+| | | hierarchical | 13 / 16 | 3787 / 4624 | 92 / 109 |
+| `Fujita_SciSignal2010`, 100 starts | Levenberg-Marquardt | full | 61 / 84 | 27951 / 56447 | 280 / 540 |
+| | | hierarchical | 9 / 46 | 23724 / 48587 | 224 / 454 |
+| | L-BFGS-B | full | 3 / 12 | 17698 / 22389 | 28 / 118 |
+| | | hierarchical | 19 / 30 | 11277 / 13425 | 88 / 104 |
+| `Boehm_JProteomeRes2014`, inner sigmas, 31 starts | Levenberg-Marquardt | full | 11 / 11 | 4971 / 14760 | 57 / 296 |
+| | | hierarchical | 11 / 11 | 2595 / 7512 | 31 / 42 |
+| | L-BFGS-B | full | 17 / 20 | 1783 / 2273 | 38 / 44 |
+| | | hierarchical | 29 / 30 | 1485 / 1698 | 28 / 31 |
+| the same, 10 runs of `seed` 1, at most 1000 generations | differential evolution with its polish | full | 0 / 0 | 33680 / 140336 | 244 / 126 |
+| | | hierarchical | 1 / 9 | 2349 / 51394 | 40 / 76 |
+| `Boehm_JProteomeRes2014` of `testdata/petab`, 10 runs of `seed` 0, the defaults (100 generations) | differential evolution with its polish | full | 0 / 1 (best 145.79 / 138.23) | 30508 / 141051 | 58 / 521 |
+
+No start of `Fujita_SciSignal2010` ended at -66.58 with these optimizers. The evaluations of the Levenberg-Marquardt and L-BFGS-B are the ones of their cost or residuals, without the Jacobians; the iterations of an evolution are its generations and the iterations of its polish.
+
+- **The Levenberg-Marquardt** stopped in the valley of `Fujita_SciSignal2010` as the trust region did: its median end goes from -53.154 to -53.198 (full) and from -52.962 to -53.104 (hierarchical). It takes twice the evaluations, and more starts end at the limit of 1000 iterations (5 and 5 of 31) or fail in basin's damping (`SolverFailed`, 3 of 31, all in the valley). On Boehm it walks closer to the optimum (median 138.240 instead of 138.268) but reaches it within 0.01 from no more starts.
+- **L-BFGS-B** stopped after a median of 4 iterations on the full problem of `Fujita_SciSignal2010`: a step which reduced the cost of about 7100 by less than `7e-5` (`1e-8` of the cost) ended it, where `1e-8` of the misfit is `4e-6`. Most of its full fits still end at a `ProjectedGradientTolerance` far from the optimum, where the scalings of `1e-8` to `1e8` stall its gradient, which no test of the cost changes.
+- **The differential evolution.** The deviation of the costs of a population leaves the constants out, the mean it was relative to did not: the hierarchical population of Boehm, whose members all have their sigmas at the inner optimum, converged after one generation (in every run), the full one after 12 to 38. Relative to the misfit they run 48 to 112 generations, and the polish of the hierarchical fit reaches the optimum from 9 runs instead of 1. On the Boehm problem of the examples with the defaults of a page (`maxIterations` 100), every population ran out of its 100 generations instead of converging after a few: the best run ends at 138.23 instead of 145.79, the one of #476 whose polish ran 847 iterations to `MaxEvaluations`. The polish itself is a trust region over the rows of the fit, whose cost tolerance is the one of the misfit since 0.89, so its `MaxEvaluations` there is its budget of 100 evaluations per parameter, not its tolerance.
+- **Profiles.** The fits of the points of a profile are the trust region of the profile's optimizer over its source, which now knows its rows of the data. At the first point of each side of the 19 profiles of `Fujita_SciSignal2010` at its optimum (-53.217), the same held value from the same start: the fit after ends lower than before by more than `1e-4` at 6 of 29 points (by up to `2.7e-3`) and higher at none, with the default 100 iterations and with 1000 alike. A whole profile is a chain of such fits, each from the point before, and the multimodal objective of `Fujita_SciSignal2010` lets two chains part at the first point where they differ (with 1000 iterations both walks find points of the lower optimum). The profiles of Boehm at its optimum are the same before and after.
 
 ### The lower optimum of `Fujita_SciSignal2010`
 
