@@ -653,7 +653,9 @@ def test_a_fit_takes_either_subproblem_of_its_trust_region() -> None:
         assert fits["two_dimensional"]["objective"] == pytest.approx(
             fits["exact"]["objective"], rel=1e-6
         )
-        assert fits["two_dimensional"]["x"] == pytest.approx(fits["exact"]["x"], rel=1e-3)
+        assert fits["two_dimensional"]["x"] == pytest.approx(
+            fits["exact"]["x"], rel=1e-3
+        )
     with pytest.raises(ValueError, match="subproblem"):
         problem.fit({"subproblem": "cg"}, threads=2)
     # an optimizer of the cost alone has no trust region
