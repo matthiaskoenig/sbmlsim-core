@@ -477,31 +477,10 @@ fn the_inner_parameters_are_the_optimum_of_the_likelihood() {
 /// climbs to its upper bound, so the two fits stop at points of that valley a little apart.
 #[test]
 fn the_hierarchical_fit_of_a_benchmark_problem_reaches_the_optimum_of_the_full_fit() {
-    let Some(directory) = benchmark("Fujita_SciSignal2010") else {
+    let Some(executor) = fujita() else {
         eprintln!("the PEtab benchmark collection is not downloaded: skipped");
         return;
     };
-    let mut files: InMemory = HashMap::new();
-    for entry in std::fs::read_dir(&directory).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let mut text = std::fs::read_to_string(&path).unwrap();
-        if name == "parameters.tsv" {
-            // the scaling factors marked as such, the column pyPESTO reads
-            text = text
-                .lines()
-                .enumerate()
-                .map(|(k, line)| match (k, line.starts_with("scaling_")) {
-                    (0, _) => format!("{line}\tparameterType\n"),
-                    (_, true) => format!("{line}\tscaling\n"),
-                    (_, false) => format!("{line}\t\n"),
-                })
-                .collect();
-        }
-        files.insert(name, text.into_bytes());
-    }
-    let problem = PetabProblem::read("problem.yaml", &files).unwrap();
-    let executor = Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap();
     let plan = executor.plan();
     let settings = Settings::default();
     let started = std::time::Instant::now();
@@ -578,7 +557,7 @@ fn the_hierarchical_fit_of_a_benchmark_problem_reaches_the_optimum_of_the_full_f
 
 /// The fit of every parameter of `Fujita_SciSignal2010` from its nominal values, with the
 /// tolerances `1e-8` and the sensitivities of the measurements of `docs/petab.md`, walks the
-/// flat valley of the optimum (-53.23) to the tolerance of its cost.
+/// flat valley of the local optimum (-53.23) to the tolerance of its cost.
 ///
 /// The cost carries the offset 7200 of the rows of the scales of its 144 measurements, a
 /// constant: 7147 at the optimum, where the misfit of the data is 380. A cost tolerance
@@ -586,31 +565,16 @@ fn the_hierarchical_fit_of_a_benchmark_problem_reaches_the_optimum_of_the_full_f
 /// still gained more than `1e-8` of the misfit; relative to the misfit it goes on to -53.21.
 #[test]
 fn the_cost_tolerance_of_a_benchmark_problem_is_relative_to_its_misfit() {
-    let Some(directory) = benchmark("Fujita_SciSignal2010") else {
+    let Some(executor) = fujita() else {
         eprintln!("the PEtab benchmark collection is not downloaded: skipped");
         return;
     };
-    let mut files: InMemory = HashMap::new();
-    for entry in std::fs::read_dir(&directory).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        files.insert(name, std::fs::read(&path).unwrap());
-    }
-    let problem = PetabProblem::read("problem.yaml", &files).unwrap();
-    let executor = Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap();
     let plan = executor.plan();
     let offset = plan.cost_offset().unwrap();
     let mut definition = plan.definition(&plan.nominal()).unwrap();
     definition.jacobian = JacobianChoice::Sensitivities;
     let full = executor.problem_of(definition, 8).unwrap();
-    let settings = Settings {
-        max_iterations: 1000,
-        gradient_tolerance: Some(1e-8),
-        step_tolerance: Some(1e-8),
-        cost_tolerance: Some(1e-8),
-        ..Settings::default()
-    };
-    let fit = full.optimize(&settings).unwrap();
+    let fit = full.optimize(&fujita_settings()).unwrap();
     let objective = fit.cost - offset;
     eprintln!(
         "{objective} after {} iterations, {} evaluations ({})",
@@ -620,9 +584,133 @@ fn the_cost_tolerance_of_a_benchmark_problem_is_relative_to_its_misfit() {
     assert!(objective < -53.2, "the fit stopped at {objective}");
 }
 
+/// A start of the outer parameters of `Fujita_SciSignal2010` (the 31st of the starts of
+/// `docs/petab.md`, a draw up to two decades from the nominal values) from which the
+/// hierarchical fit reaches the lower optimum -66.58.
+const FUJITA_LOWER_START: [f64; 16] = [
+    -1.8103354772935143,
+    -2.860781018305643,
+    8.0,
+    1.4756907147762206,
+    -1.8902635852143113,
+    -3.213438830085545,
+    -4.1718394981648625,
+    3.487517105473866,
+    -2.0794851948503577,
+    -3.222883886362741,
+    -7.208678816429831,
+    -5.039846152080199,
+    -3.9264359883897226,
+    -1.8567666259931321,
+    -4.510341627315763,
+    -1.4450120240460824,
+];
+
+/// The lower optimum of `Fujita_SciSignal2010`, -66.58, where the hierarchical fit from
+/// [`FUJITA_LOWER_START`] ends, with its scalings at their optimum: every estimated parameter
+/// in the order of the plan, `reaction_2_k1` (the seventh) at its lower bound `1e-8`.
+const FUJITA_LOWER_OPTIMUM: [f64; 19] = [
+    -2.830951074881393,
+    -4.108646403970339,
+    7.551653846924885,
+    2.245046595586862,
+    -2.295643122004607,
+    -1.9301464339831715,
+    -7.999999999998894,
+    -6.28104134520574,
+    -1.2739621422587581,
+    -1.3971969917448022,
+    -5.436830043185178,
+    -4.985377165998207,
+    -3.404171705533227,
+    -1.7711051610538775,
+    -3.027803080992441,
+    -1.6222219371851974,
+    4.266054353203741,
+    -7.11262185046398,
+    5.6766180765169345,
+];
+
+/// The settings of the fits of `docs/petab.md`: tolerances `1e-8`, at most 1000 iterations.
+fn fujita_settings() -> Settings {
+    Settings {
+        max_iterations: 1000,
+        gradient_tolerance: Some(1e-8),
+        step_tolerance: Some(1e-8),
+        cost_tolerance: Some(1e-8),
+        ..Settings::default()
+    }
+}
+
+/// The hierarchical fit of `Fujita_SciSignal2010` reaches its lower optimum, -66.58 with
+/// `reaction_2_k1` at its lower bound, which AMICI confirms and fides and pyPESTO reach from
+/// some starts. It stopped in the flat valley of -53.23 before while its cost tolerance was
+/// relative to the cost with the offset of the likelihood (at -53.18 after 65 iterations).
+#[test]
+fn the_hierarchical_fit_reaches_the_lower_optimum_of_a_benchmark_problem() {
+    let Some(executor) = fujita() else {
+        eprintln!("the PEtab benchmark collection is not downloaded: skipped");
+        return;
+    };
+    let plan = executor.plan();
+    let offset = plan.cost_offset().unwrap();
+    let hierarchical = executor
+        .hierarchical_problem(&plan.nominal(), JacobianChoice::Sensitivities, 8)
+        .unwrap();
+    let fit = hierarchical
+        .optimize_from(&fujita_settings(), &FUJITA_LOWER_START)
+        .unwrap();
+    let objective = fit.cost - offset;
+    eprintln!(
+        "{objective} after {} iterations, {} evaluations ({})",
+        fit.iterations, fit.evaluations, fit.status
+    );
+    assert!(objective < -66.5, "the fit stopped at {objective}");
+    let k1 = hierarchical
+        .parameters()
+        .iter()
+        .position(|p| p.id == "reaction_2_k1")
+        .unwrap();
+    assert!(fit.x[k1] < -7.99, "reaction_2_k1 at {}", fit.x[k1]);
+}
+
+/// The trust region of the fit of every parameter, Gauss-Newton, started at the lower optimum
+/// of `Fujita_SciSignal2010` stays there: `reaction_2_k1` keeps its lower bound, where the
+/// gradient points into the bound and the scaling of Coleman and Li makes it first-order
+/// optimal, and the fit converges after a few iterations instead of walking away.
+#[test]
+fn the_trust_region_stays_at_an_optimum_on_a_bound_of_a_benchmark_problem() {
+    let Some(executor) = fujita() else {
+        eprintln!("the PEtab benchmark collection is not downloaded: skipped");
+        return;
+    };
+    let plan = executor.plan();
+    let offset = plan.cost_offset().unwrap();
+    let mut definition = plan.definition(&plan.nominal()).unwrap();
+    definition.jacobian = JacobianChoice::Sensitivities;
+    let full = executor.problem_of(definition, 8).unwrap();
+    let start = full.cost(&FUJITA_LOWER_OPTIMUM).unwrap() - offset;
+    let fit = full
+        .optimize_from(&fujita_settings(), &FUJITA_LOWER_OPTIMUM)
+        .unwrap();
+    let objective = fit.cost - offset;
+    eprintln!(
+        "{start} to {objective} after {} iterations, {} evaluations ({})",
+        fit.iterations, fit.evaluations, fit.status
+    );
+    assert!(
+        sbmlsim_fit::CONVERGED.contains(&fit.status.as_str()),
+        "{}",
+        fit.status
+    );
+    assert!(fit.iterations < 20, "{} iterations", fit.iterations);
+    assert!(objective <= start, "{objective} > {start}");
+    assert!(fit.x[6] < -7.99, "reaction_2_k1 at {}", fit.x[6]);
+}
+
 /// The hierarchical fit of `Fujita_SciSignal2010` (as in the test above) from the nominal
 /// values and eleven starts up to two decades from them, with the trust region of its default
-/// BFGS model, reaches the optimum (objective -53.23, or a lower one) from most of them.
+/// BFGS model, succeeds from most of them (see [`fujita_hierarchical_starts`]).
 #[test]
 fn the_bfgs_model_of_a_hierarchical_fit_reaches_the_optimum_from_most_starts() {
     let Some((bfgs, _)) = fujita_hierarchical_starts(Hessian::Bfgs) else {
@@ -655,30 +743,10 @@ fn the_bfgs_model_of_a_hierarchical_fit_beats_the_gauss_newton_one() {
 }
 
 /// The starts of the hierarchical fit of `Fujita_SciSignal2010` with the trust region of a
-/// model which reach the optimum, of 12, and the evaluations of all of them; `None` without
-/// the PEtab benchmark collection.
+/// model which succeed, of 12, and the evaluations of all of them; `None` without the PEtab
+/// benchmark collection.
 fn fujita_hierarchical_starts(hessian: Hessian) -> Option<(usize, u64)> {
-    let directory = benchmark("Fujita_SciSignal2010")?;
-    let mut files: InMemory = HashMap::new();
-    for entry in std::fs::read_dir(&directory).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let mut text = std::fs::read_to_string(&path).unwrap();
-        if name == "parameters.tsv" {
-            text = text
-                .lines()
-                .enumerate()
-                .map(|(k, line)| match (k, line.starts_with("scaling_")) {
-                    (0, _) => format!("{line}\tparameterType\n"),
-                    (_, true) => format!("{line}\tscaling\n"),
-                    (_, false) => format!("{line}\t\n"),
-                })
-                .collect();
-        }
-        files.insert(name, text.into_bytes());
-    }
-    let problem = PetabProblem::read("problem.yaml", &files).unwrap();
-    let executor = Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap();
+    let executor = fujita()?;
     let plan = executor.plan();
     let offset = plan.cost_offset().unwrap();
     let hierarchical = executor
@@ -704,7 +772,10 @@ fn fujita_hierarchical_starts(hessian: Hessian) -> Option<(usize, u64)> {
                 .collect(),
         );
     }
-    let optimum = -53.23;
+    // a start succeeds where it ends within 0.1 of the end of the flat valley of the local
+    // optimum (-53.23) or lower: at the global optimum -66.58 (`reaction_2_k1` at its lower
+    // bound), or on the way to it
+    let valley = -53.23;
     let settings = Settings {
         max_iterations: 1000,
         gradient_tolerance: Some(1e-8),
@@ -728,9 +799,36 @@ fn fujita_hierarchical_starts(hessian: Hessian) -> Option<(usize, u64)> {
         .sum();
     eprintln!("{hessian:?}: {objectives:?}, {evaluations} evaluations");
     Some((
-        objectives.iter().filter(|o| **o < optimum + 0.1).count(),
+        objectives.iter().filter(|o| **o < valley + 0.1).count(),
         evaluations,
     ))
+}
+
+/// The executor of `Fujita_SciSignal2010` of the PEtab benchmark collection, its scaling
+/// factors marked as such (the column `parameterType` pyPESTO reads), so that its fit of every
+/// parameter and its hierarchical fit share the plan; `None` without the collection.
+fn fujita() -> Option<Executor> {
+    let directory = benchmark("Fujita_SciSignal2010")?;
+    let mut files: InMemory = HashMap::new();
+    for entry in std::fs::read_dir(&directory).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        if name == "parameters.tsv" {
+            text = text
+                .lines()
+                .enumerate()
+                .map(|(k, line)| match (k, line.starts_with("scaling_")) {
+                    (0, _) => format!("{line}\tparameterType\n"),
+                    (_, true) => format!("{line}\tscaling\n"),
+                    (_, false) => format!("{line}\t\n"),
+                })
+                .collect();
+        }
+        files.insert(name, text.into_bytes());
+    }
+    let problem = PetabProblem::read("problem.yaml", &files).unwrap();
+    Some(Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap())
 }
 
 /// A problem of the PEtab benchmark collection converted to v2, where `tests/benchmark.rs`
