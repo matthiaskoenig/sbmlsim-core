@@ -20,7 +20,6 @@
   },
   "plots": [
     {
-      "aspect": "equal",
       "column": 0,
       "column_span": 1,
       "elements": [
@@ -115,7 +114,6 @@
       }
     },
     {
-      "aspect": "equal",
       "colorbar": {
         "label": "Sobol index",
         "scale": {

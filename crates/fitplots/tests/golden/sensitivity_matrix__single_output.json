@@ -20,7 +20,6 @@
   },
   "plots": [
     {
-      "aspect": "equal",
       "column": 0,
       "column_span": 1,
       "elements": [
@@ -107,7 +106,6 @@
       }
     },
     {
-      "aspect": "equal",
       "colorbar": {
         "label": "FAST index",
         "scale": {

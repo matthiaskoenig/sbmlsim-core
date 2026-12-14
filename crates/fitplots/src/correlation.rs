@@ -4,7 +4,7 @@ use sbmlsim_plot::Aspect;
 
 use crate::Built;
 use crate::build::{below, category_axis, figure, label_rotation, plot, title_of, widest};
-use crate::matrix::{cell_size, cell_texts, colorbar, fit_panels, heatmap, scale};
+use crate::matrix::{cell_size, cell_texts, colorbar, fit_panels, heatmap, scale, two_decimals};
 use crate::runs::empty;
 
 /// The correlation matrix of the parameters: a disc per pair in a light grid, from -1 (blue)
@@ -46,7 +46,7 @@ pub fn correlation(c: &Correlation) -> Built {
             "correlation".to_owned(),
             (c.parameters.clone(), c.parameters.clone()),
             c.matrix.clone(),
-            cell_texts(&c.matrix, cell, |v| format!("{v:.2}")),
+            cell_texts(&c.matrix, cell, two_decimals),
             scale.clone(),
         ));
         p.colorbar = Some(colorbar(

@@ -570,6 +570,22 @@ fn correlations_carry_their_values_up_to_32_parameters() {
     }
 }
 
+/// A small negative estimate of an index, or a correlation which rounds to zero, reads `0.00`.
+#[test]
+fn a_value_which_rounds_to_zero_has_no_sign() {
+    let s = spec(
+        "correlation",
+        json!({"parameters": ["a", "b"], "matrix": [[1.0, -0.004], [-0.004, 1.0]]}),
+    );
+    assert_eq!(elements(&s, 0)[0]["text"][0][1], "0.00");
+    let s = spec(
+        "sensitivity_matrix",
+        json!({"parameters": ["k1"], "outputs": [{"name": "A", "S1": [-0.001], "ST": [-0.012]}]}),
+    );
+    assert_eq!(elements(&s, 0)[0]["text"][0][0], "0.00");
+    assert_eq!(elements(&s, 1)[0]["text"][0][0], "-0.01");
+}
+
 #[test]
 fn sensitivity_matrix_is_a_matrix_of_parameters_and_outputs_per_index() {
     let s = spec(

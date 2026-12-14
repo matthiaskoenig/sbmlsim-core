@@ -56,6 +56,16 @@ pub fn cell_texts(
     })
 }
 
+/// A value with two decimals, a value which rounds to zero without a sign (`0.00`, not the
+/// `-0.00` of a small negative estimate).
+pub fn two_decimals(v: f64) -> String {
+    let text = format!("{v:.2}");
+    match text.strip_prefix('-') {
+        Some(rest) if rest.bytes().all(|b| b == b'0' || b == b'.') => rest.to_owned(),
+        _ => text,
+    }
+}
+
 /// The heat map of a matrix: a disc per cell, grey cells for the values which are not finite.
 pub fn heatmap(
     id: String,
@@ -115,8 +125,9 @@ pub fn colorbar(scale: ColorScale, label: &str, ticks: Option<Vec<f64>>) -> Colo
 }
 
 /// The figure narrowed or lowered until the panels of its first row have the shape of their
-/// matrix, `columns` by `rows` cells, which the matrix then fills: the equal aspect of a panel
-/// of another shape widens the limits of one axis, whose line would run past the matrix.
+/// matrix, `columns` by `rows` cells, whose cells are then square: the equal aspect of a panel
+/// of another shape widens the limits of one axis, whose line would run past the matrix, and a
+/// panel without it stretches its cells.
 /// `panels` is the number of panels side by side. The size of the figure is rounded to a
 /// hundredth of a pixel, so the spec is the same wherever the layout is computed.
 pub fn fit_panels(f: &mut sbmlsim_plot::Figure, (columns, rows): (usize, usize), panels: usize) {

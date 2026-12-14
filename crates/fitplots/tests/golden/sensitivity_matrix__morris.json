@@ -20,7 +20,6 @@
   },
   "plots": [
     {
-      "aspect": "equal",
       "column": 0,
       "column_span": 1,
       "elements": [
@@ -159,7 +158,6 @@
       }
     },
     {
-      "aspect": "equal",
       "colorbar": {
         "label": "Effect relative to the\nlargest of the output",
         "scale": {

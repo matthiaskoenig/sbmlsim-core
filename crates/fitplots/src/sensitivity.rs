@@ -1,7 +1,7 @@
 //! The global sensitivity indices of outputs to the parameters (`plot_indices` of the
 //! sensitivity plots of sbmlsim).
 
-use sbmlsim_plot::{Anchor, Aspect, ElementKind, Errors, FontWeight, Style};
+use sbmlsim_plot::{Anchor, ElementKind, Errors, FontWeight, Style};
 
 use crate::Built;
 use crate::build::{
@@ -9,7 +9,9 @@ use crate::build::{
     grid_of, label_rotation, labelled, plot, right_legend, text, title_of, used_groups, widest,
 };
 use crate::input::{Sensitivity, SensitivityOutput};
-use crate::matrix::{cell_size, cell_texts, colorbar, fit_panels, heatmap, scale as matrix_scale};
+use crate::matrix::{
+    cell_size, cell_texts, colorbar, fit_panels, heatmap, scale as matrix_scale, two_decimals,
+};
 use crate::runs::{empty, note};
 
 /// The share of `blues` an index of 0 takes in a matrix, so the disc of a small index stays
@@ -264,7 +266,7 @@ pub fn sensitivity_matrix(s: &Sensitivity) -> Built {
                 .collect();
             (values, cell_texts(&raw, cell, effect_text))
         } else {
-            let texts = cell_texts(&raw, cell, |v| format!("{v:.2}"));
+            let texts = cell_texts(&raw, cell, two_decimals);
             (raw, texts)
         };
         matrices.push((k, key, text, values, texts));
@@ -286,7 +288,8 @@ pub fn sensitivity_matrix(s: &Sensitivity) -> Built {
         y.ticks_visible = k == 0;
         let mut p = plot(&format!("sensitivity_{key}"), 0, k as u32, x, y);
         p.legend = false;
-        p.aspect = Some(Aspect::Equal);
+        // no equal aspect: a page which draws the figure at another size stretches the cells,
+        // whose discs stay round, rather than widening the limits of an axis past the matrix
         p.title = Some(if labelled {
             capitalized(text)
         } else {
