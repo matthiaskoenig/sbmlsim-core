@@ -225,7 +225,7 @@ The trust region of a hierarchical fit takes a BFGS approximation of the Hessian
 
 **Why.** On `Fujita_SciSignal2010`, at 7 starts, the Hessian of the profiled objective (central differences of its gradient) has 5 to 12 negative eigenvalues of 16, and `|H - J'J| / |H|` is 0.5 to 2.6, against 0.03 to 0.34 for the full problem at the same points with the scalings at their optimum. The residuals of the full problem are linear in the scalings, whose part of the Hessian its `J' J` holds exactly; profiling the scalings out puts the curvature of their optimum into the outer problem, which the `J' J` of the profiled residuals leaves out. Kaufman's projection of the Jacobian onto the complement of the inner columns does not do better (0.6 to 2.3). A trust region steered by such a model runs into local minima, whichever implementation runs it, while a quasi-Newton model of the same objective and gradient does not (the table below). The objective and the gradient are right: at the nominal values and at the ends of 6 starts they agree with pyPESTO's (AMICI, the same inner problem) to `1e-4`, the gradient to the noise of the integrators.
 
-**What it gains.** Measured with forward sensitivities (`fit_problem(jacobian="sensitivities").optimize`), tolerances `1e-8`, at most 1000 iterations, from the nominal values and 30 starts up to two decades from them (`seed` 1), and from 100 such starts. A start of `Fujita_SciSignal2010` succeeds when it ends within 0.1 of the optimum -53.23. The other columns are summed over the starts:
+**What it gains.** Measured with forward sensitivities (`fit_problem(jacobian="sensitivities").optimize`), tolerances `1e-8`, at most 1000 iterations, from the nominal values and 30 starts up to two decades from them (`seed` 1), and from 100 such starts. A start of `Fujita_SciSignal2010` succeeds when it ends within 0.1 of -53.23, the end of the flat valley of a local optimum, or lower, at the global optimum -66.58 ([below](#the-lower-optimum-of-fujita_scisignal2010)). The other columns are summed over the starts:
 
 | `Fujita_SciSignal2010`, scalings marked | starts which succeed | evaluations | median iterations |
 | --- | --- | --- | --- |
@@ -256,7 +256,7 @@ The other problems:
 
 The copy of `Boehm_JProteomeRes2014` has the noise formulas `noiseParameter1_<observable>` and estimates the sigmas `sd_<observable>` (bounds `1e-5` to `1e5`), not `10^log10_sd_<observable>`, so that they are inner parameters.
 
-Some runs of `Fujita_SciSignal2010` end at a lower objective, -66.58, with `reaction_2_k1` at its lower bound `1e-8`: fides on the full problem from 1 (Gauss-Newton) and 2 (BFGS) of the 31 starts, pyPESTO with its FIM from 7. AMICI gives the same objective at that point. The success above counts them. The trust regions of the engine reached it from none of these starts before the cost tolerance was relative to the misfit ([below](#the-cost-tolerance)).
+Some runs of `Fujita_SciSignal2010` end at a lower objective, -66.58, with `reaction_2_k1` at its lower bound `1e-8`: fides on the full problem from 1 (Gauss-Newton) and 2 (BFGS) of the 31 starts, pyPESTO with its FIM from 7. AMICI gives the same objective at that point. The success above counts them. The trust regions of the engine reached it from none of these starts before the cost tolerance was relative to the misfit ([below](#the-lower-optimum-of-fujita_scisignal2010)).
 
 The numbers above were measured with the cost tolerance relative to the whole cost, before 0.89.
 
@@ -268,7 +268,7 @@ Measured as above (forward sensitivities, tolerances `1e-8`, at most 1000 iterat
 
 | problem | fit | starts which succeed | evaluations | median iterations |
 | --- | --- | --- | --- | --- |
-| `Fujita_SciSignal2010`, 31 starts (within 0.1 of -53.23, or lower) | every parameter, relative to the cost | 27 of 31 | 10332 | 319 |
+| `Fujita_SciSignal2010`, 31 starts (within 0.1 of -53.23, or lower at -66.58) | every parameter, relative to the cost | 27 of 31 | 10332 | 319 |
 | | every parameter, relative to the misfit | 27 of 31 | 19060 | 575 |
 | | hierarchical, relative to the cost | 29 of 31 | 3533 | 84 |
 | | hierarchical, relative to the misfit | 30 of 31, 4 of them at -66.58 | 4357 | 100 |
@@ -282,6 +282,34 @@ Measured as above (forward sensitivities, tolerances `1e-8`, at most 1000 iterat
 | | hierarchical, relative to the misfit | 29 of 31 | 1685 | 41 |
 
 The fits of every parameter now walk the valley of `Fujita_SciSignal2010` to its end: their median end is -53.21 instead of -53.17. They take twice the evaluations for it, which the tolerance asks for: a step which gains less than `1e-8` of the misfit is 4e-6, where the cost stopped at 7e-5. The hierarchical fit reaches the lower optimum -66.58 from 4 of 31 and 10 of 100 starts, which it left before in the valley. Of `Boehm_JProteomeRes2014` the fit of every parameter runs into its limit of 900 evaluations from 16 starts instead of 8, most of them a little above the optimum.
+
+### The lower optimum of `Fujita_SciSignal2010`
+
+The global optimum of `Fujita_SciSignal2010` is -66.58, with `reaction_2_k1` at its lower bound `1e-8`. `reaction_2_k2` is almost free there: the objective changes by `2e-4` between `1e-8` and `1e-6`. AMICI gives the same objective there. The valley of -53.23, where most fits end, is a local optimum. Reached from the 31 starts above:
+
+| optimizer | fit | ends at -66.58 |
+| --- | --- | --- |
+| trust region of the engine, cost tolerance of the cost (0.88) | every parameter / hierarchical, BFGS / hierarchical, Gauss-Newton | 0 / 0 / 0 of 31 |
+| trust region of the engine, cost tolerance of the misfit | every parameter / hierarchical, BFGS / hierarchical, Gauss-Newton | 0 / 4 / 0 of 31 |
+| the same, 100 starts | every parameter / hierarchical, BFGS | 0 / 10 of 100 (0 / 2 with the cost tolerance of the cost) |
+| fides on the objective of the engine (0.88) | every parameter, Gauss-Newton / BFGS | 0 / 0 of 31 (1 / 2 when the numbers above were measured) |
+| pyPESTO with AMICI, fides | hierarchical, FIM / BFGS | 7 (3 within 0.01) / 0 of 31 |
+
+The engine reached it from none of the 31 starts (2 of 100) because its fits stopped in the valley of -53.23 at a [cost tolerance](#the-cost-tolerance) which the offset of the likelihood loosened. With the tolerance relative to the misfit, the hierarchical fit, whose BFGS model walks the valley in a fraction of the iterations, gets there from about as many starts as pyPESTO. The handling of the bound is not at fault:
+
+- **At the optimum.** Started at -66.58, the trust region of the fit of every parameter stops after two iterations at -66.58 with `reaction_2_k1` on its bound. The gradient there points into the bound (`dF/dlog10(k1) = 0.40`), and the scaling of Coleman and Li makes the point first-order optimal, as it should.
+- **Next to the optimum.** The other parameters are tuned to `reaction_2_k1 = 1e-8`. With them held, `log10(reaction_2_k1)` of -7.99 instead of -8 raises the objective by 1.2, and -7.9 by 130: the optimum lies at the end of a narrow curved valley. With default tolerances of the integrator (relative `1e-8`), the objective there has a noise of about `2e-3`, against `1e-6` at a relative tolerance of `1e-10` and an absolute one of `1e-14`.
+
+The fits from three of the four optima of the hierarchical fit, each with `reaction_2_k1` moved to `1e-6` (an objective of 80000):
+
+| optimizer | ends at | `log10(reaction_2_k1)` | iterations |
+| --- | --- | --- | --- |
+| trust region of the engine, Gauss-Newton | -66.46, -66.54, -66.56 | -7.77 to -7.95 | 82 to 192 |
+| the same, integrator `1e-10` / `1e-14` | -66.577, -66.579, -66.580 | -7.99 to -7.998 | 259 to 385 |
+| fides, Gauss-Newton, its two-dimensional subspace | -66.578, -66.581, -66.581 | -8.0 | 66 to 85 |
+| fides, Gauss-Newton, the full subproblem (`subspace_solver: "full"`) | -66.50, -66.53, -66.55 | -7.84 to -7.92 | 129 to 212 |
+
+The trust region of the engine solves the subproblem exactly, as scipy does. In this valley its steps are good to about `1e-2`, and it creeps toward the bound until the noise of the objective exceeds the reductions its steps predict. Then the radius collapses and the step tolerance stops it. fides with the same exact subproblem stops in the same way. fides' default, the subspace of the Newton step and the gradient, takes longer steps there, and with less noise the exact subproblem reaches the bound as well. This is a property of the exact subproblem of scipy's trust region together with the accuracy of the integration, not a defect of the bounds, the reflections or the tests of convergence.
 
 ## Analyses at a point
 
