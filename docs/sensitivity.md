@@ -9,13 +9,13 @@ This page covers global sensitivity analysis: the Sobol, extended FAST and Morri
 
 The JavaScript functions are python's in camelCase, with python's bits ([JavaScript](javascript.md#the-sensitivity-analysis-and-the-chaos-expansion)).
 
-The designs and estimators are those of [SALib](https://salib.readthedocs.io):
+The designs and estimators are those of [SALib](https://salib.readthedocs.io) ([Herman and Usher 2017](references.md#herman2017), [Iwanaga et al. 2022](references.md#iwanaga2022)):
 
 | Method | Design | Estimator | Indices |
 |---|---|---|---|
-| Sobol | `saltelli`, the Saltelli (2002) matrix on a scrambled Sobol' sequence (`sobol_sequence`) | `sobol_indices`, Saltelli et al. (2010) and, for the second order, Saltelli (2002) | `S1`, `ST`, `S2` with their intervals |
-| extended FAST | `fast_sample`, the search curves of Saltelli et al. (1999) | `fast_indices`, the spectra of the curves | `S1`, `ST` with their intervals |
-| Morris | `morris_sample`, the trajectories of Morris (1991) on a grid of levels | `morris_effects`, with the `mu_star` of Campolongo et al. (2007) | `mu`, `mu_star`, `sigma`, `mu_star_conf` |
+| Sobol ([Sobol 2001](references.md#sobol2001)) | `saltelli`, the [Saltelli (2002)](references.md#saltelli2002) matrix on a scrambled Sobol' sequence (`sobol_sequence`, [Sobol 1967](references.md#sobol1967)) | `sobol_indices`, [Saltelli et al. (2010)](references.md#saltelli2010) and, for the second order, [Saltelli (2002)](references.md#saltelli2002) | `S1`, `ST`, `S2` with their intervals |
+| extended FAST | `fast_sample`, the search curves of [Saltelli et al. (1999)](references.md#saltelli1999) | `fast_indices`, the spectra of the curves | `S1`, `ST` with their intervals |
+| Morris | `morris_sample`, the trajectories of [Morris (1991)](references.md#morris1991) on a grid of levels | `morris_effects`, with the `mu_star` of [Campolongo et al. (2007)](references.md#campolongo2007) | `mu`, `mu_star`, `sigma`, `mu_star_conf` |
 
 A design is a unit cube matrix, one row per point and one column per parameter; the caller maps it through the parameter distributions and simulates the points. An estimator takes the outputs with one row per point and one column per element (time points or scan conditions) and estimates all elements in one pass.
 
@@ -35,7 +35,7 @@ print(found["S1"][:, 0], found["ST"][:, 0])  # about [0.31 0.44 0.00] [0.56 0.44
 
 ## The designs
 
-**`sobol_sequence(d, n, seed=..., skip=0)`** is the Sobol' sequence of `scipy.stats.qmc.Sobol(d)`: Joe and Kuo (2008) direction numbers (up to 2048 dimensions), 30 bits per coordinate, Gray code order. Without a seed it is scipy's bit for bit, starting at the origin; with a seed it is LMS+shift scrambled, which keeps its balance (of `n = 2^m` points, every interval of length `1/n` holds one).
+**`sobol_sequence(d, n, seed=..., skip=0)`** is the Sobol' sequence of `scipy.stats.qmc.Sobol(d)`: [Joe and Kuo (2008)](references.md#joe2008) direction numbers (up to 2048 dimensions), 30 bits per coordinate, Gray code order. Without a seed it is scipy's bit for bit, starting at the origin; with a seed it is LMS+shift scrambled, which keeps its balance (of `n = 2^m` points, every interval of length `1/n` holds one).
 
 **`saltelli(d, n, seed=..., second_order=False, skip=0)`** is the matrix of `SALib.sample.sobol.sample` from `2 d` sequence dimensions: per point the rows `A`, `AB_j`, with second order `BA_j`, and `B`, so `n (d + 2)` or `n (2 d + 2)` points. At most 1024 parameters.
 
@@ -60,7 +60,7 @@ A seed gives the same points and intervals on every host ([Determinism](stats.md
 
 ## The classification of the IPCS
 
-`classify(values, kind="sensitivity")` and `classification_symbols(values, kind="sensitivity")` classify each value per the IPCS guidance for PBPK models (`sbmlsim.sensitivity.classification`), in ravel order. `CLASSES` holds the classes with the lower bounds of their absolute values:
+`classify(values, kind="sensitivity")` and `classification_symbols(values, kind="sensitivity")` classify each value per the IPCS guidance for PBPK models ([IPCS 2010](references.md#ipcs2010)) (`sbmlsim.sensitivity.classification`), in ravel order. `CLASSES` holds the classes with the lower bounds of their absolute values:
 
 | kind | classes |
 |---|---|
@@ -76,7 +76,7 @@ sensitivity.classification_symbols([-0.3, 2.5], "uncertainty")  # ['<**>', '<***
 
 ## Polynomial chaos
 
-`sbmlsim_core.chaos` is the polynomial chaos expansion of scan outputs (`sbmlsim.sensitivity.chaos`) in the unit cube coordinates of the design: the basis of normalized shifted Legendre products (`expansion`, `design_matrix`, `predict`, see [Python](python.md#polynomial-chaos)) and `fit`:
+`sbmlsim_core.chaos` is the polynomial chaos expansion ([Sudret 2008](references.md#sudret2008)) of scan outputs (`sbmlsim.sensitivity.chaos`) in the unit cube coordinates of the design: the basis of normalized shifted Legendre products (`expansion`, `design_matrix`, `predict`, see [Python](python.md#polynomial-chaos)) and `fit`:
 
 ```python
 import numpy
@@ -97,7 +97,7 @@ chaos.predict(
 )  # the surrogate
 ```
 
-- **Degrees.** The candidates are `1..degree`, fitted to all output elements at once (the observables of one scan are columns of one `y`). A candidate needs `POINTS_PER_TERM` (2) points per term plus one, and a full-rank `R` (no diagonal value at most `RANK_TOLERANCE` times the largest); the first candidate failing either ends the search. Each element keeps the candidate with the smallest corrected leave-one-out error (Blatman and Sudret 2010), the first of equal ones; `candidate_loo` holds the error of every candidate.
+- **Degrees.** The candidates are `1..degree`, fitted to all output elements at once (the observables of one scan are columns of one `y`). A candidate needs `POINTS_PER_TERM` (2) points per term plus one, and a full-rank `R` (no diagonal value at most `RANK_TOLERANCE` times the largest); the first candidate failing either ends the search. Each element keeps the candidate with the smallest corrected leave-one-out error ([Blatman and Sudret 2010](references.md#blatman2010)), the first of equal ones; `candidate_loo` holds the error of every candidate.
 - **Indices.** `first_order`, `total_order` and `second_order` are the shares of coefficient variance from terms reading an input alone, at all, or a pair alone (`NaN` on and below the diagonal). `mean` is the constant coefficient, `variance` the sum of squares of the others.
 - **Refusals.** A sample supporting no candidate, and one where every element is constant, are refused. A constant element (numpy variance zero) keeps degree 0, zero coefficients, infinite `loo` and zero indices.
 - **Determinism.** A fit gives the same bits on every host and thread count (`threads=`, default all CPUs); in WebAssembly it runs on one thread.

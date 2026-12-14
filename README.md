@@ -156,6 +156,16 @@ Every crate compiled into the wheel (the extension, for every platform, and the 
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | wheel | r-efi 7.2.0 |
 <!-- end of the third-party crates -->
 
+## How to cite
+
+sbmlsim-core has no publication of its own. When you use it, please cite the standards and the methods it runs; [References](docs/references.md) lists them with every other method of the pages:
+
+- SBML, the format of the models: [Hucka et al. 2003](docs/references.md#hucka2003), [Keating et al. 2020](docs/references.md#keating2020).
+- SUNDIALS, whose CVODES and IDA integrate every simulation: [Hindmarsh et al. 2005](docs/references.md#hindmarsh2005), [Gardner et al. 2022](docs/references.md#gardner2022); with forward sensitivities also [Serban and Hindmarsh 2005](docs/references.md#serban2005).
+- PEtab, when you run PEtab problems: [Schmiester et al. 2021](docs/references.md#schmiester2021) and, for PEtab v2, [Pathirana et al. 2026a](docs/references.md#pathirana2026a); for a model selection PEtab Select, [Pathirana et al. 2026b](docs/references.md#pathirana2026b).
+- sbmlsim, when you run sbmlsim-core through it: [sbmlsim](docs/references.md#sbmlsim).
+- The methods of the analyses you run, such as the optimizer of a fit, the sampler of a posterior or the design and estimator of a sensitivity analysis, as their pages cite them.
+
 ## License
 
 The code of sbmlsim-core is MIT licensed (`LICENSE`), and its packages declare `MIT`: the crates (`Cargo.toml`; `MIT AND BSD-3-Clause` for `sbmlsim-sparse-lu`, which contains the port of AMD), the python package (`pyproject.toml`) and the npm package (`package.json`). The wheel and the npm package also contain the third-party code of the tables above, which keeps its own licenses. Both ship `THIRD_PARTY.md` with its notices and license texts (the wheel as a license file, the npm package as `runtime/THIRD_PARTY.md`), as those licenses ask of a binary distribution: BSD-3-Clause (SUNDIALS, AMD, tiny-skia) to reproduce its notice, Apache-2.0 a copy of the license, and MIT, BSD-2-Clause, Unicode-3.0 and OFL-1.1 their notices. `sbmlsim-core runtime -o DIR` writes `THIRD_PARTY.md` next to the modules, and `sbmlsim_host::THIRD_PARTY_NOTICES` is its text. SUNDIALS is compiled with patches of `crates/csolvers/build.rs`: one of its root finding and one of the weights of the sensitivities, which change results, and three which fuse vector operations of CVODES without changing a bit (see `THIRD_PARTY.md`).

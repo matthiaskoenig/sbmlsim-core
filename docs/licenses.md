@@ -4,7 +4,7 @@ The code of sbmlsim-core is MIT licensed (`LICENSE`, Copyright (c) 2026 Matthias
 
 ## The engine
 
-`engine.wasm` statically links SUNDIALS from its submodule in `third_party` and contains AMD, ported to Rust in the crate `sbmlsim-sparse-lu` (`crates/sparse-lu/src/amd.rs`, which gives the permutations of the C of AMD bit for bit):
+`engine.wasm` statically links SUNDIALS ([Hindmarsh et al. 2005](references.md#hindmarsh2005)) from its submodule in `third_party` and contains AMD ([Amestoy et al. 1996](references.md#amestoy1996), [2004](references.md#amestoy2004)), ported to Rust in the crate `sbmlsim-sparse-lu` (`crates/sparse-lu/src/amd.rs`, which gives the permutations of the C of AMD bit for bit):
 
 | library | version | license |
 |---|---|---|

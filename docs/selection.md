@@ -1,6 +1,6 @@
 # Model selection
 
-This page covers the selection of a model of a [PEtab](petab.md) problem among candidates which differ in the parameters they estimate (`select/1`): the model space of petab-select, the information criteria, the forward, backward, lateral and brute force searches, FAMoS, start models, subspaces of problems of their own, hierarchical fits of the candidates, and how a page runs the fits of the candidates on a pool of workers.
+This page covers the selection of a model of a [PEtab](petab.md) problem among candidates which differ in the parameters they estimate (`select/1`): the model space of petab-select ([Pathirana et al. 2026b](references.md#pathirana2026b)), the information criteria, the forward, backward, lateral and brute force searches, FAMoS, start models, subspaces of problems of their own, hierarchical fits of the candidates, and how a page runs the fits of the candidates on a pool of workers.
 
 | Rust crate | Python | JavaScript |
 |---|---|---|
@@ -67,9 +67,9 @@ The criteria are the ones of petab-select, of the objective of the best fit:
 
 | criterion | value |
 |---|---|
-| `AIC` | `2 k + 2 nllh` |
-| `AICc` | `AIC + 2 k (k + 1) / (n - k - 1)`; the AIC for `k = 0`, and infinite for `n <= k + 1` |
-| `BIC` | `k ln(n) + 2 nllh` |
+| `AIC` ([Akaike 1974](references.md#akaike1974)) | `2 k + 2 nllh` |
+| `AICc` ([Hurvich and Tsai 1989](references.md#hurvich1989)) | `AIC + 2 k (k + 1) / (n - k - 1)`; the AIC for `k = 0`, and infinite for `n <= k + 1` |
+| `BIC` ([Schwarz 1978](references.md#schwarz1978)) | `k ln(n) + 2 nllh` |
 
 `nllh` is the objective of PEtab, the negative log-likelihood (the negative log posterior of a candidate with priors, as petab-select takes pyPESTO's objective). `k` is the number of parameters the candidate estimates, every estimated parameter of its problem: the parameters of the noise and of the observables count, as petab-select counts the free parameters of its PEtab problem (`x_free_indices`). The inner parameters of a hierarchical fit count as well: they are estimated parameters of the problem, which pyPESTO solves in closed form and petab-select counts all the same, so a hierarchical fit has the `k` and, at the same optimum, the criteria of the fit of every parameter. `n` is the number of the measurements of the problem of the candidate which enter the likelihood plus the number of the priors of the estimated parameters, as petab-select adds its priors to the data points.
 
@@ -103,7 +103,7 @@ The search ends (`stop`) at `no_improvement`, a step whose best candidate is not
 
 ### FAMoS
 
-`famos` is the FAMoS of Gabel et al. 2019 ([doi:10.1371/journal.pcbi.1007230](https://doi.org/10.1371/journal.pcbi.1007230)) as petab-select implements it (`FamosCandidateSpace`), its settings the `candidate_space_arguments` of its problem in the field `famos` of the request:
+`famos` is the FAMoS of [Gabel et al. 2019](references.md#gabel2019) as petab-select implements it (`FamosCandidateSpace`), its settings the `candidate_space_arguments` of its problem in the field `famos` of the request:
 
 ```json
 {"method": "famos", "criterion": "AICc", "start": {"model_subspace_id": "M", "parameters": {"...": "..."}, "criteria": {"NLLH": "inf"}},
@@ -163,7 +163,7 @@ The answer:
 
 ## The tests and what is not supported
 
-The tests of `sbmlsim-petab` (`crates/petab/tests/select.rs`) run the test cases of petab-select 0.4 on its problems in PEtab v2 (`testdata/petab_select`): case 0001 (the objective and the AIC of one model to `1e-6`), 0002 (forward, AIC), 0003 (brute force over a subspace, BIC), 0004 (backward, AICc), 0005 (forward over subspaces which name the problem of case 0001; petab-select 0.4 does not read the `initial_models.tsv` of the case, whose initial model the tests fit as a start model outside the space as well), 0006 (a start model and its steps), 0007 and 0008 (candidates which estimate no parameter) and 0009 (FAMoS on the acetylation motifs of Blasi et al. 2016, `testdata/petab_select/famos`, whose `request.json` is its request of the command line: `sbmlsim-core petab testdata/petab_select/famos/problem.yaml --select testdata/petab_select/famos/request.json`), each with the model and the steps of petab-select; case 0009 runs in the tests of a release build and in the tests of python. Case 0009 starts at its predecessor model (`NLLH: inf`) in a space of 2^32 models, by the AICc with lateral steps in one swap set of the 32 parameters and consecutive laterals, and takes the steps of the `expected_summary.tsv` of the case: one forward step which improves and one which does not, nine backward steps which improve and one which does not, a forward step of 23 candidates and a lateral one of 168 which do not, 339 candidates; the current model after every step is the one of the summary to `1e-2` (one step finds an optimum `2e-3` lower), and the model selected is the expected model, its objective `-862.351792` and its AICc `-1708.110992` to `1e-8` relative and its parameters to `1e-3`. The tests run the hierarchical fits on the problem of case 0002 with the noise `sigma_x2` of `parameterType` sigma, which select the model and the criteria of the fits of every parameter, and a space of the problem of case 0002 and the problem of the noise 1 of cases 0007 and 0008, whose candidates have the criteria of a selection in their problem alone.
+The tests of `sbmlsim-petab` (`crates/petab/tests/select.rs`) run the test cases of petab-select 0.4 on its problems in PEtab v2 (`testdata/petab_select`): case 0001 (the objective and the AIC of one model to `1e-6`), 0002 (forward, AIC), 0003 (brute force over a subspace, BIC), 0004 (backward, AICc), 0005 (forward over subspaces which name the problem of case 0001; petab-select 0.4 does not read the `initial_models.tsv` of the case, whose initial model the tests fit as a start model outside the space as well), 0006 (a start model and its steps), 0007 and 0008 (candidates which estimate no parameter) and 0009 (FAMoS on the acetylation motifs of [Blasi et al. 2016](references.md#blasi2016), `testdata/petab_select/famos`, whose `request.json` is its request of the command line: `sbmlsim-core petab testdata/petab_select/famos/problem.yaml --select testdata/petab_select/famos/request.json`), each with the model and the steps of petab-select; case 0009 runs in the tests of a release build and in the tests of python. Case 0009 starts at its predecessor model (`NLLH: inf`) in a space of 2^32 models, by the AICc with lateral steps in one swap set of the 32 parameters and consecutive laterals, and takes the steps of the `expected_summary.tsv` of the case: one forward step which improves and one which does not, nine backward steps which improve and one which does not, a forward step of 23 candidates and a lateral one of 168 which do not, 339 candidates; the current model after every step is the one of the summary to `1e-2` (one step finds an optimum `2e-3` lower), and the model selected is the expected model, its objective `-862.351792` and its AICc `-1708.110992` to `1e-8` relative and its parameters to `1e-3`. The tests run the hierarchical fits on the problem of case 0002 with the noise `sigma_x2` of `parameterType` sigma, which select the model and the criteria of the fits of every parameter, and a space of the problem of case 0002 and the problem of the noise 1 of cases 0007 and 0008, whose candidates have the criteria of a selection in their problem alone.
 
 Not supported are the metaparameters of petab-select (a parameter of the space which stands for several parameters of the problem), the calibrated models a user hands petab-select to reuse, and a limit of the candidates of a step other than `max_models`.
 
@@ -190,7 +190,7 @@ The search and the fits are the same Rust natively and in `compiler.wasm`, so a 
 
 ## Benchmark
 
-The problem of Boehm et al. 2014 (`testdata/petab/Boehm_JProteomeRes2014`: 10 estimated parameters, one experiment of 48 measurements) with the model space of the three transport rates `log10_k_exp_hetero`, `log10_k_exp_homo` and `log10_k_imp_hetero`, each fixed at its lower bound -5 (`log10` of the rate) or estimated, 8 models; `criterion` AIC, 10 starts of `seed` 1 per candidate, the trust region reflective with its defaults:
+The problem of [Boehm et al. 2014](references.md#boehm2014) (`testdata/petab/Boehm_JProteomeRes2014`: 10 estimated parameters, one experiment of 48 measurements) with the model space of the three transport rates `log10_k_exp_hetero`, `log10_k_exp_homo` and `log10_k_imp_hetero`, each fixed at its lower bound -5 (`log10` of the rate) or estimated, 8 models; `criterion` AIC, 10 starts of `seed` 1 per candidate, the trust region reflective with its defaults:
 
 ```
 model_subspace_id	log10_k_exp_hetero	log10_k_exp_homo	log10_k_imp_hetero

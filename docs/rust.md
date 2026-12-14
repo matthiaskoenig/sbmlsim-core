@@ -285,7 +285,7 @@ The caller applies the QFunction until every point is done or failed, outputs be
 
 A point is done when `t` reaches `t1`, and failed when its next step would be below `h_min` (or no longer moves `t`); it keeps the state of its last accepted step. `h` carries over to the next interval; `h <= 0` starts with the Hairer-Wanner estimate (`HINIT`).
 
-**The method** is RODAS4 (Hairer and Wanner, *Solving Ordinary Differential Equations II*, VI.4): order 4, 6 stages, embedded order 3, stiffly accurate and L-stable. Step control follows their `rodas.f`: the error is the root mean square of the embedded estimate scaled by `atol + rtol max(|y|, |y_new|)`, a step is accepted at error at most 1 with a finite state, and the next step is `h / max(1/6, min(5, err^(1/4) / 0.9))`. A shortened last step of an interval does not shrink the next interval's step.
+**The method** is RODAS4 ([Hairer and Wanner 1996](references.md#hairer1996), *Solving Ordinary Differential Equations II*, VI.4): order 4, 6 stages, embedded order 3, stiffly accurate and L-stable. Step control follows their `rodas.f`: the error is the root mean square of the embedded estimate scaled by `atol + rtol max(|y|, |y_new|)`, a step is accepted at error at most 1 with a finite state, and the next step is `h / max(1/6, min(5, err^(1/4) / 0.9))`. A shortened last step of an interval does not shrink the next interval's step.
 
 **Initializing points.** `sbmlsim_engine::Initializer` initializes points as a fresh stepper would, reusing one model and workspace: each call starts from the defaults, applies that point's overrides and returns the ordered state and parameter slices. Copy the slices before the next call.
 
@@ -388,7 +388,7 @@ extern "C" __global__ void sbmlsim_model_<id>_rodas3(long long n, REAL t0, REAL 
 
 **Precision.** `REAL` is the only floating type: `double` unless the compilation defines it (`-DREAL=float`). A float build computes nothing in double. Under NVRTC the source includes no header; elsewhere it includes `<math.h>`. It compiles with nvcc, NVRTC, and on the host as C++17 in double and float.
 
-**The method** is Rodas3 with the coefficients of KPP (Sandu et al., 1997): 4 stages, order 3 with an embedded order 2, stiffly accurate, with the non-autonomous terms for a model whose rates depend on time. The error is the root mean square of `K_4` scaled by `atol + rtol max(|y|, |y_new|)`; a step is accepted at error at most 1; the next step is `h 0.9 / err^(1/3)`, bounded by `0.2 h` and `6 h`. A non-finite error is rejected and the step divided by 5.
+**The method** is Rodas3 with the coefficients of KPP ([Sandu et al. 1997](references.md#sandu1997)): 4 stages, order 3 with an embedded order 2, stiffly accurate, with the non-autonomous terms for a model whose rates depend on time. The error is the root mean square of `K_4` scaled by `atol + rtol max(|y|, |y_new|)`; a step is accepted at error at most 1; the next step is `h 0.9 / err^(1/3)`, bounded by `0.2 h` and `6 h`. A non-finite error is rejected and the step divided by 5.
 
 **Linear algebra.** The stage matrix is a sparse LU in straight-line code, without pivoting, on a minimum degree ordering. A zero pivot rejects the step. Work arrays have compile-time sizes: no allocation, no shared memory.
 

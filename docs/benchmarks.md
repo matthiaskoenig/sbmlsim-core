@@ -84,7 +84,7 @@ The engine takes 0.0070 to 0.40 ms natively for the four small simulations, so a
 
 - **native** is `sbmlsim-core bench` of a release build, the engine with the model code of the C target, as the wheel runs it.
 - **node** and **chrome** load `engine.wasm` of the npm package of the same version, the runtime a page loads, with the models and requests which a build with the feature `browser` exports; Chrome runs them in a cross-origin isolated module worker.
-- **roadrunner** is the libroadrunner of the environment of `scripts/roadrunner_reference.py` with its own defaults, dense and with KLU and its colored sparse difference quotient, in a process of its own per round.
+- **roadrunner** is the libroadrunner of the environment of `scripts/roadrunner_reference.py` with its own defaults, dense and with KLU ([Davis and Palamadai Natarajan 2010](references.md#davis2010)) and its colored sparse difference quotient, in a process of its own per round.
 - **Pinning.** Native, Node and roadrunner run on one performance core (`taskset -c 2`), Chrome and its server on 4-15. The machine must be quiet: another suite on the other cores inflates a cell by a factor, which the record of the load shows.
 
 ```bash

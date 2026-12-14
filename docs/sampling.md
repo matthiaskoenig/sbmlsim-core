@@ -98,7 +98,7 @@ sampling.unit_cube(answer["record"], 2)  # the points of the unit cube again, (1
 |---|---|---|
 | `local` | `delta` (0.1) | the reference and each target alone at `1 ± delta` times it: `2 k + 1` points labelled `reference`, `<target>+`, `<target>-`. Steps are clamped to the domain (record `clamped`), with a warning, as is a reference outside it |
 | `random` | `n` | uniform points; correlated by a Gaussian copula of the normal scores |
-| `lhs` | `n` | a Latin hypercube; correlated by Iman-Conover, keeping the strata |
+| `lhs` | `n` | a Latin hypercube; correlated by Iman-Conover ([Iman and Conover 1982](references.md#iman1982)), keeping the strata |
 | `sobol`, `fast`, `morris` | `n` and `second_order`; `n` and `m` (4); `trajectories` and `levels` (4) | the designs of [Sensitivity analysis](sensitivity.md#the-designs), Morris at stratum centres |
 | `population` | `n`, `method` (`random` or `lhs`), `function` | covariates as coordinates, mapped to target values by the host's `function` (named in the record) |
 | `fit_parameters` | `n`, `opid`, `sid`, `alpha`, `pids`, `scales`, `values`, `units`, `defaults`, `targets`, `information`, `sigma2`, `rank`, `n_data`, `scaled` | normal of the Fisher covariance in scale space, in the `rank` directions `J'J` constrains (variance `sigma2 / eigenvalue`) |

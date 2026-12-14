@@ -95,7 +95,7 @@ With a given `n`, all blocks are asked for before any tell, so they can run in p
 
 ### The adaptive number of draws
 
-It starts with `n_start` draws and doubles (up to `n_max`) until the 95 % half widths of the mean, standard deviation and 5 % and 95 % quantiles of every output are at most `rel_tol` times its standard deviation (JCGM 101:2008, 7.9) and every hypothesis is decided at its Bonferroni level. Reaching `n_max` first adds a warning (`warnings`). An output without a successful draw, or with infinite draws, is refused.
+It starts with `n_start` draws and doubles (up to `n_max`) until the 95 % half widths of the mean, standard deviation and 5 % and 95 % quantiles of every output are at most `rel_tol` times its standard deviation ([JCGM 101:2008](references.md#jcgm2008), 7.9) and every hypothesis is decided at its Bonferroni level. Reaching `n_max` first adds a warning (`warnings`). An output without a successful draw, or with infinite draws, is refused.
 
 ### Results
 

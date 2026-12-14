@@ -96,7 +96,7 @@ SBML core of every level and version (L1V1-2, L2V1-5, L3V1-2) with the defaults 
 
 **Units** pass through as text, nothing is computed with them. A unit definition becomes an expression a registry such as pint parses (`0.001*mole*(60*second)**-1`); the `<unit>` parts are also kept as written. The `units` of `model.json` are named as sbmlsim names them (`mmol/min`, see [Units](units.md)), with the unit libsbml derives for each kinetic law of a Level 3 document. Older levels are named as read into Level 3 (time `s` where sbmlsim has `second`, a species without units where sbmlsim has `substance`).
 
-**Refusals and missing math.** Unsupported features and invalid SBML (an unknown identifier, a cycle of assignment rules) are refused, naming the element. In the SBML Test Suite only fast reactions are refused ([Test suite](testsuite.md)). Missing math follows libroadrunner:
+**Refusals and missing math.** Unsupported features and invalid SBML (an unknown identifier, a cycle of assignment rules) are refused, naming the element. In the [SBML Test Suite](references.md#sbmltestsuite) only fast reactions are refused ([Test suite](testsuite.md)). Missing math follows libroadrunner:
 
 | missing | result |
 |---|---|
@@ -110,7 +110,7 @@ An `<apply>` whose only child is an `<apply>` is read as that child; one whose o
 
 ### Composed models
 
-A `comp` model is flattened into the core model it means, as libSBML flattens it:
+A `comp` model ([Smith et al. 2015](references.md#smith2015)) is flattened into the core model it means, as libSBML ([Bornstein et al. 2008](references.md#bornstein2008)) flattens it:
 
 - Ids and meta ids of a submodel get its id and two underscores as prefix (`sub__x`, `outer__inner__x`); local parameters keep theirs.
 - A deletion removes its element. A replaced element is removed and references name its replacement; with a `conversionFactor`, math reads the replacement divided by the factor and an assignment assigns its math times the factor. `replacedBy` gives the submodel element the replaced id.

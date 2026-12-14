@@ -4,7 +4,7 @@
 **Results of sbmlsim-core [0.87.0](https://github.com/matthiaskoenig/sbmlsim-core/releases/tag/v0.87.0) (commit [4ac8526](https://github.com/matthiaskoenig/sbmlsim-core/commit/4ac85262db54a6ec1878e6e32ce3cc52cbceeebc))** on 2026-12-13: the 1789 semantic cases of the SBML Test Suite at commit [bbcbc80](https://github.com/sbmlteam/sbml-test-suite/tree/bbcbc80c4daec79fea301299f981746408a1742b), run on 12th Gen Intel Core i7-12700, Ubuntu 24.04.5 LTS.
 <!-- end of the generated part -->
 
-`sbmlsim-core testsuite` simulates the semantic cases of the SBML Test Suite and compares them with the baseline `testdata/testsuite_baseline.json`.
+`sbmlsim-core testsuite` simulates the semantic cases of the [SBML Test Suite](references.md#sbmltestsuite) and compares them with the baseline `testdata/testsuite_baseline.json`.
 
 <div class="suite" data-src="../data/testsuite.json">
   <p class="suite-fallback">The grid of the cases needs JavaScript; the counts and the reasons are in the tables below.</p>
