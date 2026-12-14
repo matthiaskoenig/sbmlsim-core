@@ -11,7 +11,9 @@
 //! - `gtol`: `||g * v||_inf < gtol` at the top of an iteration (`||g||_inf` without bounds),
 //!   with `g = J^T f` and `v` the scaling vector of Coleman and Li;
 //! - `ftol`: `dF < ftol * F` with a ratio of the actual and the predicted reduction above 0.25,
-//!   `F` the cost before the step and `dF` its reduction;
+//!   `F` the cost before the step and `dF` its reduction; `F` is the misfit, the cost of the
+//!   rows of the data alone, for a problem whose other rows carry the constants of a
+//!   likelihood or of priors ([`Rows::data`]), where scipy's `F` would be inflated by them;
 //! - `xtol`: `||dx|| < xtol * (xtol + ||x||)`, of every trial step, an accepted one or not;
 //! - `max_nfev`: the evaluations of the residuals, 100 per variable when it is not given, the
 //!   points of a difference quotient not counted.
@@ -158,6 +160,27 @@ impl Hessian {
     }
 }
 
+/// What a trust region knows of the residuals of the problem it fits besides their values.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Rows {
+    /// Whether they are profiled over an inner problem, which chooses the Hessian of the
+    /// model where the settings do not, see [`Hessian::of`].
+    pub profiled: bool,
+    /// Which rows are the ones of the data, whose cost (the misfit) the cost tolerance is
+    /// relative to, see [`crate::Problem::data_rows`]; `None` for every row, scipy's test.
+    pub data: Option<Vec<bool>>,
+}
+
+impl Rows {
+    /// The rows of the residuals of a problem.
+    pub(crate) fn of(problem: &crate::Problem) -> Rows {
+        Rows {
+            profiled: problem.profiled(),
+            data: problem.data_rows(),
+        }
+    }
+}
+
 /// What a least squares optimizer runs with, its settings resolved for a problem.
 #[derive(Clone, Debug)]
 pub(crate) struct Config {
@@ -181,17 +204,20 @@ pub(crate) struct Config {
     pub default_step: f64,
     /// The Hessian of the model of a step.
     pub hessian: Hessian,
+    /// The rows of the data, whose cost the cost tolerance is relative to; `None` for every
+    /// row.
+    pub data_rows: Option<Vec<bool>>,
 }
 
 impl Config {
-    /// Checks the settings of the optimizer for `n` variables, of a fit whose problem is
-    /// `profiled` over an inner problem or not, which chooses the Hessian of its model where
-    /// the settings do not.
+    /// Checks the settings of the optimizer for `n` variables, of a fit whose residuals are
+    /// `rows`: profiled over an inner problem or not, which chooses the Hessian of its model
+    /// where the settings do not, and the rows of their data.
     pub(crate) fn of(
         settings: &crate::Settings,
         lower: &[f64],
         upper: &[f64],
-        profiled: bool,
+        rows: &Rows,
     ) -> Result<Config, FitError> {
         let n = lower.len();
         let x_scale = settings.x_scale.values(n).map_err(FitError::Optimizer)?;
@@ -239,8 +265,25 @@ impl Config {
             max_iterations: settings.max_iterations,
             diff_step,
             default_step,
-            hessian: Hessian::of(settings.hessian, profiled),
+            hessian: Hessian::of(settings.hessian, rows.profiled),
+            data_rows: rows.data.clone(),
         })
+    }
+
+    /// The misfit of residuals of the objective whose cost is `cost`: the cost of the rows of
+    /// the data, the cost itself where every row is one of them.
+    fn misfit(&self, f: &[f64], cost: f64) -> f64 {
+        match &self.data_rows {
+            None => cost,
+            Some(rows) => {
+                let data: Vec<f64> = f
+                    .iter()
+                    .zip(rows)
+                    .filter_map(|(value, data)| data.then_some(*value))
+                    .collect();
+                self.loss.cost(&data, self.f_scale)
+            }
+        }
     }
 
     /// Whether every bound is infinite, scipy's `trf_no_bounds`.
@@ -261,6 +304,9 @@ struct State {
     /// The jacobian, row major, scaled by the robust loss.
     jacobian: Vec<f64>,
     cost: f64,
+    /// The cost of the rows of the data, which the cost tolerance is relative to
+    /// ([`Config::misfit`]).
+    misfit: f64,
     g: Vec<f64>,
     scale: Vec<f64>,
     scale_inv: Vec<f64>,
@@ -478,7 +524,7 @@ impl Trf {
             let step_norm = norm(&step);
             termination = check_termination(
                 actual_reduction,
-                state.cost,
+                state.misfit,
                 step_norm,
                 norm(&state.x),
                 ratio,
@@ -501,6 +547,7 @@ impl Trf {
             // the step the point took, which a BFGS update reads
             let moved: Vec<f64> = x_new.iter().zip(&state.x).map(|(a, b)| a - b).collect();
             state.x = x_new;
+            state.misfit = config.misfit(&f_new, cost_new);
             state.f_true = f_new.clone();
             state.cost = cost_new;
             let (f, jacobian) = scaled(&config.loss, config.f_scale, f_new, jacobian);
@@ -560,6 +607,7 @@ impl Trf {
             .into());
         }
         let cost = config.loss.cost(&f, config.f_scale);
+        let misfit = config.misfit(&f, cost);
         let f_true = f.clone();
         let (f, jacobian) = scaled(&config.loss, config.f_scale, f, jacobian);
         let g = gradient(&jacobian, &f, n);
@@ -599,6 +647,7 @@ impl Trf {
             f_true,
             jacobian,
             cost,
+            misfit,
             g,
             scale,
             scale_inv,
@@ -1104,17 +1153,18 @@ fn update_radius(
     (delta, ratio)
 }
 
-/// The termination of a step, `check_termination`.
+/// The termination of a step, `check_termination`, whose `ftol` is relative to the misfit of
+/// the point before the step, scipy's cost where every row is one of the data.
 fn check_termination(
     reduction: f64,
-    cost: f64,
+    misfit: f64,
     step_norm: f64,
     x_norm: f64,
     ratio: f64,
     ftol: f64,
     xtol: f64,
 ) -> Option<Status> {
-    let ftol_satisfied = reduction < ftol * cost && ratio > 0.25;
+    let ftol_satisfied = reduction < ftol * misfit && ratio > 0.25;
     let xtol_satisfied = step_norm < xtol * (xtol + x_norm);
     match (ftol_satisfied, xtol_satisfied) {
         (true, true) => Some(Status::CostAndStep),

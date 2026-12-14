@@ -466,6 +466,12 @@ impl Inner {
 }
 
 impl Profiled {
+    /// The rows of the scales of the noise of the inner measurements in the residuals of the
+    /// fit, which carry the constants of the likelihood.
+    pub(crate) fn scale_rows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.rows.iter().map(|row| row.scale)
+    }
+
     /// The ids of the inner parameters, in their order.
     pub(crate) fn ids(&self) -> Vec<String> {
         self.parameters.iter().map(|p| p.id.clone()).collect()

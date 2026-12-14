@@ -150,7 +150,7 @@ Half the sum of squares of the residuals is the PEtab objective (negative log-li
 
 **Search space.** A parameter is searched between its bounds, within the support of its prior. A bound may be infinite (`-inf`, `inf` or an empty cell), which a differential evolution refuses; the objective then leaves the improper default uniform prior out. The scale is the one of the [extension](#the-extension-of-sbmlsim), else `log10` for positive finite bounds, else linear.
 
-**Tolerances.** Where the settings give none, `gradient_tolerance`, `step_tolerance` and `cost_tolerance` of [the optimizer](fitting.md#the-optimizer) default to the integrator's relative tolerance, at least `1e-8` (`Plan::fit_settings`), as sbmlsim's `default_tolerance`. The command line, `Problem.fit` and `problem.fit()` in a page (`gradientTolerance`, `stepTolerance`, `costTolerance`) share these defaults. The statuses are those of [the answer](fitting.md#the-answer).
+**Tolerances.** Where the settings give none, `gradient_tolerance`, `step_tolerance` and `cost_tolerance` of [the optimizer](fitting.md#the-optimizer) default to the integrator's relative tolerance, at least `1e-8` (`Plan::fit_settings`), as sbmlsim's `default_tolerance`. The cost tolerance of the trust region is relative to the misfit of the data, not to the cost with its `cost_offset` ([below](#the-cost-tolerance)). The command line, `Problem.fit` and `problem.fit()` in a page (`gradientTolerance`, `stepTolerance`, `costTolerance`) share these defaults. The statuses are those of [the answer](fitting.md#the-answer).
 
 **Refusals.** A prior whose density is unbounded between the parameter bounds has no maximum and is refused: a gamma of shape below one, a chi-squared of fewer than two degrees of freedom and a log-Laplace of scale above one, at a lower bound of zero (e.g. cases 0024 and 0025 of the test suite).
 
@@ -256,7 +256,32 @@ The other problems:
 
 The copy of `Boehm_JProteomeRes2014` has the noise formulas `noiseParameter1_<observable>` and estimates the sigmas `sd_<observable>` (bounds `1e-5` to `1e5`), not `10^log10_sd_<observable>`, so that they are inner parameters.
 
-Some runs of `Fujita_SciSignal2010` end at a lower objective, -66.58, with `reaction_2_k1` at its lower bound `1e-8`: fides on the full problem from 1 (Gauss-Newton) and 2 (BFGS) of the 31 starts, pyPESTO with its FIM from 7, none of the trust regions of the engine. AMICI gives the same objective at that point. The success above counts them.
+Some runs of `Fujita_SciSignal2010` end at a lower objective, -66.58, with `reaction_2_k1` at its lower bound `1e-8`: fides on the full problem from 1 (Gauss-Newton) and 2 (BFGS) of the 31 starts, pyPESTO with its FIM from 7. AMICI gives the same objective at that point. The success above counts them. The trust regions of the engine reached it from none of these starts before the cost tolerance was relative to the misfit ([below](#the-cost-tolerance)).
+
+The numbers above were measured with the cost tolerance relative to the whole cost, before 0.89.
+
+### The cost tolerance
+
+The cost of a fit is half the sum of the squares of its residuals, the negative log-likelihood plus `cost_offset`: the rows of the scales of the measurements carry `LIKELIHOOD_OFFSET / 2` each (`sqrt(2 (ln sigma + ln sqrt(2 pi)) + 100)`, see [the likelihood of a curve](fitting.md#the-likelihood-of-a-curve)). The cost tolerance of the trust region (`ftol`, `dF < ftol F`) is relative to the misfit `F` of the data, the half sum of squares of their rows (`(h - m) / sigma`), and not to that cost ([the cost tolerance of a likelihood](fitting.md#the-cost-tolerance-of-a-likelihood)). `Fujita_SciSignal2010` has 144 measurements: its cost at the optimum is 7147, 7200 of them the offset, over a negative log-likelihood of -53.23, while its misfit is 380. A tolerance relative to the cost was 19 times looser than the same tolerance of the misfit, and both fits stopped early in the flat valley of the optimum, where `init_EGFR` climbs to its upper bound and the objective falls by less than 0.2.
+
+Measured as above (forward sensitivities, tolerances `1e-8`, at most 1000 iterations, the nominal values and draws up to two decades from them, `seed` 1, the default model of each fit), before and after, the evaluations summed over the starts:
+
+| problem | fit | starts which succeed | evaluations | median iterations |
+| --- | --- | --- | --- | --- |
+| `Fujita_SciSignal2010`, 31 starts (within 0.1 of -53.23, or lower) | every parameter, relative to the cost | 27 of 31 | 10332 | 319 |
+| | every parameter, relative to the misfit | 27 of 31 | 19060 | 575 |
+| | hierarchical, relative to the cost | 29 of 31 | 3533 | 84 |
+| | hierarchical, relative to the misfit | 30 of 31, 4 of them at -66.58 | 4357 | 100 |
+| `Fujita_SciSignal2010`, 100 starts | every parameter, relative to the cost | 79 of 100 | 35060 | 323 |
+| | every parameter, relative to the misfit | 86 of 100 | 67768 | 598 |
+| | hierarchical, relative to the cost | 92 of 100, 2 at -66.58 | 12556 | 91 |
+| | hierarchical, relative to the misfit | 95 of 100, 10 at -66.58 | 14751 | 102 |
+| `Boehm_JProteomeRes2014`, inner sigmas, 31 starts (within 0.01 of 138.22) | every parameter, relative to the cost | 8 of 31 | 11465 | 22 |
+| | every parameter, relative to the misfit | 9 of 31 | 16563 | 808 |
+| | hierarchical, relative to the cost | 29 of 31 | 1387 | 31 |
+| | hierarchical, relative to the misfit | 29 of 31 | 1685 | 41 |
+
+The fits of every parameter now walk the valley of `Fujita_SciSignal2010` to its end: their median end is -53.21 instead of -53.17. They take twice the evaluations for it, which the tolerance asks for: a step which gains less than `1e-8` of the misfit is 4e-6, where the cost stopped at 7e-5. The hierarchical fit reaches the lower optimum -66.58 from 4 of 31 and 10 of 100 starts, which it left before in the valley. Of `Boehm_JProteomeRes2014` the fit of every parameter runs into its limit of 900 evaluations from 16 starts instead of 8, most of them a little above the optimum.
 
 ## Analyses at a point
 

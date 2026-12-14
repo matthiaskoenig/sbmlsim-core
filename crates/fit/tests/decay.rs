@@ -261,6 +261,81 @@ fn a_run_stops_at_the_tolerance_of_its_cost() {
     }
 }
 
+/// [`inconsistent`] with a standard deviation of its measurements.
+fn inconsistent_noisy(start: f64) -> sbmlsim_fit::Definition {
+    let mut definition = inconsistent(start);
+    let n = definition.curves[0].values.len();
+    definition.curves[0].noise = Some(vec![0.1; n]);
+    definition
+}
+
+/// [`inconsistent_noisy`] with a normal likelihood of its noise, whose rows of the scales
+/// carry the offset of a likelihood and the normalisation of its density, constants of the
+/// cost.
+fn inconsistent_likelihood(start: f64) -> sbmlsim_fit::Definition {
+    let mut definition = inconsistent_noisy(start);
+    definition.curves[0].likelihood = Some(Likelihood {
+        distribution: NoiseKind::Normal,
+        noise_column: None,
+    });
+    definition
+}
+
+#[test]
+fn the_rows_of_the_data_leave_out_the_scales_of_a_likelihood_and_the_priors() {
+    let plain = Problem::new(inconsistent_noisy(3.0), model(), 1).unwrap();
+    assert_eq!(
+        plain.data_rows(),
+        None,
+        "every row of a least squares is data"
+    );
+
+    let mut definition = inconsistent_likelihood(3.0);
+    definition.priors = vec![sbmlsim_fit::Prior {
+        parameter: 0,
+        kind: sbmlsim_fit::PriorKind::Normal,
+        parameters: vec![0.5, 0.2],
+        offset: 2.0,
+        normalizer: 0.0,
+        lower: 0.01,
+        upper: 10.0,
+    }];
+    let problem = Problem::new(definition, model(), 1).unwrap();
+    let n = plain.n_residuals();
+    let mut expected = vec![true; n];
+    // the scale of every measurement, then the row of the prior
+    expected.extend(vec![false; n + 1]);
+    assert_eq!(problem.data_rows(), Some(expected));
+}
+
+#[test]
+fn the_cost_tolerance_of_a_likelihood_is_the_one_of_its_least_squares() {
+    // the rows of the scales of a noise which no parameter moves are a constant of the cost
+    // (`LIKELIHOOD_OFFSET` and the normalisation of the density), and the steps of the trust
+    // region are the ones of the least squares of its data alone: a cost tolerance relative to
+    // the whole cost fired as soon as a step reduced it by `cost_tolerance` of that constant
+    let plain = Problem::new(inconsistent_noisy(3.0), model(), 4).unwrap();
+    let likelihood = Problem::new(inconsistent_likelihood(3.0), model(), 4).unwrap();
+    let settings = Settings {
+        cost_tolerance: Some(1e-4),
+        ..Settings::default()
+    };
+
+    let least_squares = plain.optimize(&settings).unwrap();
+    let fit = likelihood.optimize(&settings).unwrap();
+
+    assert_eq!(least_squares.status, "RelativeCostTolerance");
+    assert_eq!(fit.status, least_squares.status);
+    assert_eq!(fit.iterations, least_squares.iterations);
+    assert_eq!(fit.evaluations, least_squares.evaluations);
+    assert!(
+        (fit.x[0] - least_squares.x[0]).abs() < 1e-12,
+        "{} != {}",
+        fit.x[0],
+        least_squares.x[0]
+    );
+}
+
 #[test]
 fn the_tolerances_of_a_run_which_converges_leave_its_optimum_where_it_is() {
     // the tolerances a caller gives are the ones of the noise of the integrator, where a

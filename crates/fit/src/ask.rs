@@ -1286,7 +1286,7 @@ impl Asking {
                             &upper,
                             &names,
                             self.first_run + index as u64,
-                            problem.profiled(),
+                            crate::trf::Rows::of(&problem),
                         ) {
                             Ok(driver) => Box::new(Driven(driver)),
                             // an error of the run fails it alone

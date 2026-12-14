@@ -157,6 +157,22 @@ fn the_hierarchical_fit_reaches_the_optimum_of_the_full_fit() {
 }
 
 #[test]
+fn the_rows_of_the_data_of_a_hierarchical_fit_are_the_ones_of_the_full_fit() {
+    // the inner problem writes the two rows of the likelihood of its measurements into rows
+    // of least squares, whose rows of the scales carry the constants of the cost as those of
+    // the full fit do: the misfit the cost tolerance is relative to is the same
+    let executor = executor();
+    let start = executor.plan().nominal();
+    let full = executor.problem(2).unwrap();
+    let hierarchical = executor
+        .hierarchical_problem(&start, JacobianChoice::Auto, 2)
+        .unwrap();
+    let rows = full.data_rows().unwrap();
+    assert_eq!(rows.iter().filter(|data| **data).count(), MEASUREMENTS);
+    assert_eq!(hierarchical.data_rows(), Some(rows));
+}
+
+#[test]
 fn the_jacobian_of_the_sensitivities_is_the_one_of_the_differences() {
     let executor = executor();
     let plan = executor.plan();
@@ -558,6 +574,50 @@ fn the_hierarchical_fit_of_a_benchmark_problem_reaches_the_optimum_of_the_full_f
         hierarchical.objective,
         -evaluation.llh
     );
+}
+
+/// The fit of every parameter of `Fujita_SciSignal2010` from its nominal values, with the
+/// tolerances `1e-8` and the sensitivities of the measurements of `docs/petab.md`, walks the
+/// flat valley of the optimum (-53.23) to the tolerance of its cost.
+///
+/// The cost carries the offset 7200 of the rows of the scales of its 144 measurements, a
+/// constant: 7147 at the optimum, where the misfit of the data is 380. A cost tolerance
+/// relative to the cost stopped the fit at -53.18 after 226 evaluations, where every step
+/// still gained more than `1e-8` of the misfit; relative to the misfit it goes on to -53.21.
+#[test]
+fn the_cost_tolerance_of_a_benchmark_problem_is_relative_to_its_misfit() {
+    let Some(directory) = benchmark("Fujita_SciSignal2010") else {
+        eprintln!("the PEtab benchmark collection is not downloaded: skipped");
+        return;
+    };
+    let mut files: InMemory = HashMap::new();
+    for entry in std::fs::read_dir(&directory).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        files.insert(name, std::fs::read(&path).unwrap());
+    }
+    let problem = PetabProblem::read("problem.yaml", &files).unwrap();
+    let executor = Executor::new(Plan::new(&problem, &Options::default()).unwrap()).unwrap();
+    let plan = executor.plan();
+    let offset = plan.cost_offset().unwrap();
+    let mut definition = plan.definition(&plan.nominal()).unwrap();
+    definition.jacobian = JacobianChoice::Sensitivities;
+    let full = executor.problem_of(definition, 8).unwrap();
+    let settings = Settings {
+        max_iterations: 1000,
+        gradient_tolerance: Some(1e-8),
+        step_tolerance: Some(1e-8),
+        cost_tolerance: Some(1e-8),
+        ..Settings::default()
+    };
+    let fit = full.optimize(&settings).unwrap();
+    let objective = fit.cost - offset;
+    eprintln!(
+        "{objective} after {} iterations, {} evaluations ({})",
+        fit.iterations, fit.evaluations, fit.status
+    );
+    assert_eq!(fit.status, "RelativeCostTolerance");
+    assert!(objective < -53.2, "the fit stopped at {objective}");
 }
 
 /// The hierarchical fit of `Fujita_SciSignal2010` (as in the test above) from the nominal

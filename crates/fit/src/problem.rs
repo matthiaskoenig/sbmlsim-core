@@ -3691,6 +3691,49 @@ impl Problem {
         self.n_residuals
     }
 
+    /// Which rows of the residuals are the ones of the data: every row of a curve but the row
+    /// of the scale of the noise of a measurement of a likelihood, and no row of a prior.
+    /// `None` for a problem whose rows are all of the data, a weighted least squares without
+    /// priors.
+    ///
+    /// Half the sum of their squares is the misfit of a point, which the cost tolerance of
+    /// the trust region is relative to ([`crate::Settings::cost_tolerance`]). The other rows
+    /// carry the constants of the cost: the offset of every row of a scale
+    /// ([`LIKELIHOOD_OFFSET`]) and of a prior, and the normalisation of the densities, whose
+    /// logarithm of a standard deviation moves with the units of the data. None of them says
+    /// how far a point is from the optimum, and a tolerance relative to them is as loose as
+    /// they are large (a cost of 7147 for a negative log-likelihood of -53 on
+    /// `Fujita_SciSignal2010`, whose 144 measurements carry 7200).
+    #[must_use]
+    pub fn data_rows(&self) -> Option<Vec<bool>> {
+        let at = self.priors_at();
+        let curves = self
+            .points
+            .iter()
+            .flat_map(|point| &point.curves)
+            .filter(|curve| curve.likelihood.is_some())
+            .map(|curve| (curve.offset, curve.values.len()));
+        let interpolated = self
+            .interpolated
+            .iter()
+            .filter(|curve| curve.likelihood.is_some())
+            .map(|curve| (curve.offset, curve.values.len()));
+        let mut rows = vec![true; self.n_residuals];
+        rows[at..].fill(false);
+        for (offset, n) in curves.chain(interpolated) {
+            // the rows of the data of the measurements, then the rows of their scales
+            rows[offset + n..offset + 2 * n].fill(false);
+        }
+        // the rows of the scales of the measurements of an inner problem, which it writes
+        // into rows of curves of least squares
+        if let Some(inner) = &self.inner {
+            for row in inner.scale_rows() {
+                rows[row] = false;
+            }
+        }
+        rows.contains(&false).then_some(rows)
+    }
+
     /// The threads of the batch of an evaluation, one for a problem whose tables a host hands
     /// in.
     #[cfg(feature = "native")]
