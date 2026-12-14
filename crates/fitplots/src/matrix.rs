@@ -22,6 +22,10 @@ const MIN_CELL: f64 = 8.0;
 /// values out under the pointer.
 const MIN_TEXT_CELL: f64 = 28.0;
 
+/// The text of a cell without a value (a correlation which is not defined, a parameter without
+/// an index), which the renderer writes muted on the grey of the cell.
+pub const NO_VALUE: &str = "n/a";
+
 /// The side of a cell of a matrix of `n` cells along its longer side in pixels.
 pub fn cell_size(n: usize) -> f64 {
     if n > FULL_CELLS {
@@ -32,7 +36,7 @@ pub fn cell_size(n: usize) -> f64 {
 }
 
 /// The numbers of the cells of a matrix with cells of `cell` pixels, `None` below
-/// [`MIN_TEXT_CELL`]: a value in the format given, nothing for a value which is not finite.
+/// [`MIN_TEXT_CELL`]: a value in the format given, [`NO_VALUE`] for a value which is not finite.
 pub fn cell_texts(
     values: &[Vec<f64>],
     cell: f64,
@@ -47,7 +51,7 @@ pub fn cell_texts(
                         if v.is_finite() {
                             format(*v)
                         } else {
-                            String::new()
+                            NO_VALUE.to_owned()
                         }
                     })
                     .collect()
@@ -66,7 +70,8 @@ pub fn two_decimals(v: f64) -> String {
     }
 }
 
-/// The heat map of a matrix: a disc per cell, grey cells for the values which are not finite.
+/// The heat map of a matrix: a disc per cell, grey cells (`n/a`) for the values which are not
+/// finite.
 pub fn heatmap(
     id: String,
     (rows, columns): (Vec<String>, Vec<String>),

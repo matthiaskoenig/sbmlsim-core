@@ -613,8 +613,8 @@ fn sensitivity_matrix_is_a_matrix_of_parameters_and_outputs_per_index() {
     let first = &elements(&s, 0)[0];
     assert_eq!(numbers(&first["values"][0]), vec![0.06, 0.01]);
     assert_eq!(first["text"][0][0], "0.06");
-    // a parameter without an index is a cell without a value
-    assert_eq!(first["text"][1][0], "");
+    // a parameter without an index is a cell marked n/a
+    assert_eq!(first["text"][1][0], "n/a");
     let bar = &plots[1]["colorbar"];
     assert_eq!(bar["label"], "Sobol index");
     assert_eq!(

@@ -339,7 +339,7 @@ fn heatmap_circle_cells() {
         "",
         r#"{"id": "h", "kind": "heatmap", "rows": ["r0", "r1"], "columns": ["c0", "c1", "c2"],
             "values": [[-1, 0, 0.25], [1, null, -0.5]],
-            "text": [["-1.00", "0.00", "0.25"], ["1.00", "", "-0.50"]],
+            "text": [["-1.00", "0.00", "0.25"], ["1.00", "n/a", "-0.50"]],
             "scale": {"name": "rdbu", "low": -1, "high": 1, "center": 0}, "cells": "circle"}"#,
     );
     // the cells survive a round trip, and the default is not written
@@ -406,6 +406,8 @@ fn heatmap_circle_cells() {
     assert_eq!(ink("1.00"), "#ffffff");
     assert_eq!(ink("0.00"), "#1b1f24");
     assert_eq!(ink("0.25"), "#1b1f24");
+    // muted on the grey of the cell without a value
+    assert_eq!(ink("n/a"), "#3b424d");
 }
 
 /// The magnitude of a value on a scale: its distance from the centre over the farther end,

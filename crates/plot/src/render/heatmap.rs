@@ -283,9 +283,16 @@ pub(crate) fn heatmap_layers(
             else {
                 continue;
             };
-            let on_disc = on_color(t, size, *radius);
+            let ink = if radius.is_none() {
+                // a cell without a value, filled grey: its text (`n/a`) muted
+                theme::FG_SOFT
+            } else if !on_color(t, size, *radius) || dark_text_on(color) {
+                theme::FG
+            } else {
+                theme::BACKGROUND
+            };
             let (x, y) = px.of_u(*x, *y);
-            disc_text(&mut drawn, (x, y), t, size, (color, on_disc), style.opacity);
+            disc_text(&mut drawn, (x, y), t, size, ink, style.opacity);
         }
     }
     if !drawn.is_empty() {
@@ -382,22 +389,10 @@ fn on_color(t: &str, size: f64, radius: Option<f64>) -> bool {
     })
 }
 
-/// Writes the text of a cell with a disc at `(x, y)` in pixels of its panel: in the ink which
-/// reads on the colour of the disc where the disc holds it, else dark, the ink of the
-/// background most of it lies on.
-fn disc_text(
-    out: &mut String,
-    (x, y): (f64, f64),
-    t: &str,
-    size: f64,
-    (color, on_disc): (&str, bool),
-    opacity: f64,
-) {
-    let ink = if !on_disc || dark_text_on(color) {
-        theme::FG
-    } else {
-        theme::BACKGROUND
-    };
+/// Writes the text of a cell with a disc at `(x, y)` in pixels of its panel in its ink: the one
+/// which reads on the colour of the disc where the disc holds the text, else dark, the ink of
+/// the background, and muted on the grey of a cell without a value.
+fn disc_text(out: &mut String, (x, y): (f64, f64), t: &str, size: f64, ink: &str, opacity: f64) {
     out.push_str("<text");
     attr_num(out, "x", x);
     attr_num(out, "y", y);

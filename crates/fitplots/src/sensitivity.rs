@@ -189,7 +189,8 @@ pub fn sensitivity(s: &Sensitivity) -> Built {
 /// the variance of its output), with its value in the cell while a cell is at least 28 pixels
 /// wide. The effects of Morris have the units of their output, so their discs are the effect
 /// relative to the largest of its output and matrix, and the cells give the effects
-/// themselves. A parameter without an index is a grey cell without a value.
+/// themselves. A parameter without an index of an output (`null`, which an estimator gives
+/// where it has no estimate) is a grey cell marked `n/a`, as `n/a` of the bars.
 pub fn sensitivity_matrix(s: &Sensitivity) -> Built {
     let morris = s.method.as_deref() == Some("morris");
     let n = s.parameters.len();

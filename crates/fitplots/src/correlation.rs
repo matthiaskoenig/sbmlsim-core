@@ -10,7 +10,7 @@ use crate::runs::empty;
 /// The correlation matrix of the parameters: a disc per pair in a light grid, from -1 (blue)
 /// over 0 to 1 (red) on `coolwarm`, whose area is the magnitude of the correlation (a full disc
 /// at 1 and -1, none at 0), with its value while a cell is at least 28 pixels wide (at most 32
-/// parameters); a correlation which is not defined (`null`) is a grey cell without a value.
+/// parameters); a correlation which is not defined (`null`) is a grey cell marked `n/a`.
 pub fn correlation(c: &Correlation) -> Built {
     let n = c.parameters.len();
     if c.matrix.len() != n || c.matrix.iter().any(|row| row.len() != n) {
