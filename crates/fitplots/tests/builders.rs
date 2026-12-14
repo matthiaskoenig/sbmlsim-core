@@ -176,14 +176,48 @@ fn goodness_of_fit_has_a_square_log_panel_per_observable_with_the_identity() {
     );
 }
 
+/// The lines of twofold of the panel `k`: `f = 2y` and `f = y/2` over the limits of the panel.
+fn assert_twofold(s: &Value, k: usize) {
+    let lines = of_group(s, k, "line:twofold");
+    assert_eq!(lines.len(), 2, "panel {k}: {lines:?}");
+    let (lo, hi) = (
+        s["plots"][k]["x"]["min"].as_f64().unwrap(),
+        s["plots"][k]["x"]["max"].as_f64().unwrap(),
+    );
+    for (line, factor) in lines.iter().zip([2.0, 0.5]) {
+        assert_eq!(line["label"], "2-fold");
+        assert_eq!(numbers(&line["x"]), vec![lo, hi]);
+        assert_eq!(numbers(&line["y"]), vec![lo * factor, hi * factor]);
+    }
+}
+
 #[test]
-fn goodness_of_fit_of_values_which_are_not_positive_is_linear_without_twofold() {
+fn goodness_of_fit_of_values_which_are_not_positive_is_linear_with_twofold() {
     let mut e = evaluation();
     e["measurements"][0]["measurement"] = json!(-1.0);
     let s = spec("goodness_of_fit", e);
     assert_eq!(s["plots"][0]["x"]["scale"], "linear");
-    assert!(of_group(&s, 0, "line:twofold").is_empty());
+    assert_twofold(&s, 0);
     assert_eq!(s["plots"][1]["x"]["scale"], "log");
+    assert_twofold(&s, 1);
+}
+
+#[test]
+fn goodness_of_fit_of_a_prediction_of_zero_has_the_lines_of_twofold() {
+    // an observable which starts at zero, as pSTAT5A_rel of Boehm: its prediction at time zero
+    // is 0, so its panel is linear, and it still has the lines of twofold, as every panel
+    let mut e = evaluation();
+    e["simulated"][0] = json!(0.0);
+    let s = spec("goodness_of_fit", e);
+    assert_eq!(s["plots"][0]["x"]["scale"], "linear");
+    assert!(s["plots"][0]["x"]["min"].as_f64().unwrap() < 0.0);
+    assert_twofold(&s, 0);
+    assert_twofold(&s, 1);
+    let groups = &s["legends"][0]["groups"];
+    assert_eq!(
+        groups,
+        &json!(["e1", "e2", "line:identity", "line:twofold"])
+    );
 }
 
 #[test]

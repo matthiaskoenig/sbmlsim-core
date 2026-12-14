@@ -26,7 +26,8 @@
         "fm_hctz_iv35_4_feces",
         "fm_hctz_iv1_5_urine",
         "fm_hctz_iv35_4_urine",
-        "line:identity"
+        "line:identity",
+        "line:twofold"
       ],
       "position": "right",
       "title": "observable"
@@ -37,6 +38,62 @@
       "column": 0,
       "column_span": 1,
       "elements": [
+        {
+          "axis": "y",
+          "id": "twofold_0_0",
+          "kind": "curve",
+          "label": "2-fold",
+          "legend": "line:twofold",
+          "style": {
+            "color": "#8b0000",
+            "line": {
+              "type": "dotted",
+              "width": 2.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -0.0002672832,
+            0.0036083232
+          ],
+          "y": [
+            -0.0005345664,
+            0.0072166464
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "twofold_0_1",
+          "kind": "curve",
+          "label": "2-fold",
+          "legend": "line:twofold",
+          "style": {
+            "color": "#8b0000",
+            "line": {
+              "type": "dotted",
+              "width": 2.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -0.0002672832,
+            0.0036083232
+          ],
+          "y": [
+            -0.0001336416,
+            0.0018041616
+          ]
+        },
         {
           "axis": "y",
           "id": "identity_0",
@@ -181,6 +238,62 @@
       "column": 1,
       "column_span": 1,
       "elements": [
+        {
+          "axis": "y",
+          "id": "twofold_1_0",
+          "kind": "curve",
+          "label": "2-fold",
+          "legend": "line:twofold",
+          "style": {
+            "color": "#8b0000",
+            "line": {
+              "type": "dotted",
+              "width": 2.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -0.00940416,
+            0.12695616
+          ],
+          "y": [
+            -0.01880832,
+            0.25391232
+          ]
+        },
+        {
+          "axis": "y",
+          "id": "twofold_1_1",
+          "kind": "curve",
+          "label": "2-fold",
+          "legend": "line:twofold",
+          "style": {
+            "color": "#8b0000",
+            "line": {
+              "type": "dotted",
+              "width": 2.0
+            },
+            "marker": {
+              "edge_width": 1.0,
+              "size": 6.0,
+              "type": "none"
+            },
+            "opacity": 1.0
+          },
+          "x": [
+            -0.00940416,
+            0.12695616
+          ],
+          "y": [
+            -0.00470208,
+            0.06347808
+          ]
+        },
         {
           "axis": "y",
           "id": "identity_1",

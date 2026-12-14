@@ -178,8 +178,8 @@ pub(crate) fn draw_points(p: &mut Plot, points: &Points, xy: &[(f64, f64, usize)
 /// The simulated against the measured values, a panel per observable (or experiment).
 ///
 /// The axes of a panel have the same limits, so the identity is its diagonal; a panel of
-/// positive values is logarithmic with the dark red dotted lines of twofold (`f = 2y`,
-/// `f = y/2`). The box of a panel states its points and the squared correlation of prediction
+/// positive values is logarithmic, any other one linear. Every panel has the dark red dotted
+/// lines of twofold (`f = 2y`, `f = y/2`), clipped to the panel. The box of a panel states its points and the squared correlation of prediction
 /// and measurement (of their logarithms on logarithmic axes).
 pub fn goodness_of_fit(e: &Evaluation) -> Built {
     let points = Points::of(e)?;
@@ -204,18 +204,18 @@ pub fn goodness_of_fit(e: &Evaluation) -> Built {
                     a.scale = AxisScale::Log;
                 }
             }
-            if log {
-                for (j, factor) in [2.0, 0.5].into_iter().enumerate() {
-                    let mut c = curve(
-                        format!("twofold_{k}_{j}"),
-                        vec![lo, hi],
-                        vec![lo * factor, hi * factor],
-                        line_style(TWOFOLD, LineType::Dotted, 2.0),
-                    );
-                    c.label = Some("2-fold".to_owned());
-                    c.legend = Some(TWOFOLD_GROUP.to_owned());
-                    p.elements.push(c);
-                }
+            // the lines of twofold on every panel: through the origin of a linear panel, which
+            // a value of zero (an observable which starts at zero) or a negative one makes
+            for (j, factor) in [2.0, 0.5].into_iter().enumerate() {
+                let mut c = curve(
+                    format!("twofold_{k}_{j}"),
+                    vec![lo, hi],
+                    vec![lo * factor, hi * factor],
+                    line_style(TWOFOLD, LineType::Dotted, 2.0),
+                );
+                c.label = Some("2-fold".to_owned());
+                c.legend = Some(TWOFOLD_GROUP.to_owned());
+                p.elements.push(c);
             }
             p.elements.push(labelled(
                 curve(
