@@ -8,7 +8,7 @@
   },
   "grid": {
     "columns": 3,
-    "hspace": 0.3,
+    "hspace": 0.42,
     "rows": 1,
     "wspace": 0.3
   },

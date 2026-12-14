@@ -264,6 +264,8 @@ fn goodness_of_fit_labels_the_axes_of_every_panel_with_their_scale_and_an_equal_
         assert_eq!(p["x"]["min"], p["y"]["min"]);
         assert_eq!(p["x"]["max"], p["y"]["max"]);
     }
+    // the rows apart by more than the room of the label of a row and the title of the next
+    assert_eq!(s["grid"]["hspace"], 0.42);
     // the scale of a panel is in the labels of its axes
     assert_eq!(s["plots"][0]["x"]["label"], "Measurement y");
     assert_eq!(s["plots"][0]["y"]["label"], "Prediction f(x)");

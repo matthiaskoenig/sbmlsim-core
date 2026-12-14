@@ -28,6 +28,10 @@ use crate::runs::empty;
 const PANEL: f64 = 330.0;
 /// The panels in a row.
 const COLUMNS: usize = 3;
+/// The space between two rows of panels as a share of a panel, more than the 0.3 of the other
+/// figures: every panel has the label of its x axis above the title of the panel below it, and
+/// the gap between the two is then clearly wider than the one between a title and its panel.
+const ROW_SPACE: f64 = 0.42;
 
 /// The legend groups of the lines, apart from the names of the colours (PEtab ids have no `:`).
 const IDENTITY: &str = "line:identity";
@@ -106,6 +110,7 @@ pub(crate) fn panels(
         columns,
     );
     f.title = title;
+    f.grid.hspace = ROW_SPACE;
     if n == 0 {
         let mut p = plot("panel_0", 0, 0, axis(Some(axes.0)), axis(Some(axes.1)));
         empty(&mut p, "note", "no measurements");
