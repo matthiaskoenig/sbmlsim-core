@@ -258,7 +258,7 @@ The copy of `Boehm_JProteomeRes2014` has the noise formulas `noiseParameter1_<ob
 
 Some runs of `Fujita_SciSignal2010` end at a lower objective, -66.58, with `reaction_2_k1` at its lower bound `1e-8`: fides on the full problem from 1 (Gauss-Newton) and 2 (BFGS) of the 31 starts, pyPESTO with its FIM from 7. AMICI gives the same objective at that point. The success above counts them. The trust regions of the engine reached it from none of these starts before the cost tolerance was relative to the misfit ([below](#the-lower-optimum-of-fujita_scisignal2010)).
 
-The numbers above were measured with the cost tolerance relative to the whole cost, before 0.89, and the exact subproblem of the trust region, before 0.90.
+The numbers above were measured with the cost tolerance relative to the whole cost, before 0.89, and the exact subproblem of the trust region, before 0.91.
 
 ### The cost tolerance
 
@@ -335,7 +335,7 @@ The fits from three of the four optima of the hierarchical fit, each with `react
 | optimizer | ends at | `log10(reaction_2_k1)` | iterations |
 | --- | --- | --- | --- |
 | trust region of the engine, Gauss-Newton, exact subproblem (`"subproblem": "exact"`) | -66.46, -66.54, -66.56 | -7.77 to -7.95 | 82 to 192 |
-| trust region of the engine, Gauss-Newton, two-dimensional subspace (the default since 0.90) | -66.579, -66.580, -66.581 | -8.0 | 46 to 65 |
+| trust region of the engine, Gauss-Newton, two-dimensional subspace (the default since 0.91) | -66.579, -66.580, -66.581 | -8.0 | 46 to 65 |
 | the exact subproblem, integrator `1e-10` / `1e-14` | -66.577, -66.579, -66.580 | -7.99 to -7.998 | 259 to 385 |
 | fides, Gauss-Newton, its two-dimensional subspace | -66.578, -66.581, -66.581 | -8.0 | 66 to 85 |
 | fides, Gauss-Newton, the full subproblem (`subspace_solver: "full"`) | -66.50, -66.53, -66.55 | -7.84 to -7.92 | 129 to 212 |
