@@ -2,6 +2,10 @@
 
 sbmlsim-core reads a [PEtab](https://petab.readthedocs.io) v2 problem, simulates it, evaluates its likelihood and fits it, without Python or sympy (the crate `sbmlsim-petab`).
 
+!!! tip "PEtab in the browser"
+
+    **[Open the PEtab dashboard](https://matthiaskoenig.github.io/petab/)**: explore and fit a PEtab v2 problem in your browser, on the npm package of sbmlsim-core, with nothing to install.
+
 ## Running a problem
 
 The command line evaluates a problem at the nominal values of its parameter table, writes its simulation table, fits it, samples its posterior from the best fit (a request of [`sample/1`](mcmc.md)) and selects a model among candidates (a request of [`select/1`](selection.md)):
@@ -503,7 +507,7 @@ cargo test --release -p sbmlsim-petab --test benchmark -- --nocapture
 
 `SBMLSIM_BENCHMARK_PATH` names another directory of the collection; `SBMLSIM_PETAB_BENCHMARK_BASELINE=write` rewrites the baseline.
 
-The [PEtab dashboard](petab_dashboard.md) lists the problems of the collection with their outcome in this test: its repository takes the baseline, `crates/petab/tests/data/benchmark_baseline.json`, of the release it runs.
+The [PEtab dashboard](https://matthiaskoenig.github.io/petab/) lists the problems of the collection with their outcome in this test: its repository takes the baseline, `crates/petab/tests/data/benchmark_baseline.json`, of the release it runs.
 
 ## A fit of sbmlsim as PEtab
 
