@@ -1,6 +1,6 @@
 # PEtab
 
-sbmlsim-core reads a [PEtab](https://petab.readthedocs.io) v2 problem, simulates it, evaluates its likelihood and fits it, without Python or sympy (the crate `sbmlsim-petab`).
+sbmlsim-core reads a [PEtab](https://petab.readthedocs.io) v2 problem ([Schmiester et al. 2021](references.md#schmiester2021), [Pathirana et al. 2026a](references.md#pathirana2026a)), simulates it, evaluates its likelihood and fits it, without Python or sympy (the crate `sbmlsim-petab`).
 
 !!! tip "PEtab in the browser"
 
@@ -177,7 +177,7 @@ On the command line `sbmlsim-core petab problem.yaml --fit --starts 20 --seed 1 
 
 ## Hierarchical optimization
 
-Offsets, scaling factors and noise parameters of relative data enter the likelihood so simply that their optimum for given simulations has a closed form. A hierarchical fit solves them analytically at every evaluation, and the optimizer searches only the other estimated parameters, the "outer" ones ([Loos et al. 2018](https://doi.org/10.1093/bioinformatics/bty514), [Schmiester et al. 2020](https://doi.org/10.1093/bioinformatics/btz581), the analytical inner solver of pyPESTO). The optimizer has fewer parameters to search, and the inner parameters are always at their optimum for the outer ones.
+Offsets, scaling factors and noise parameters of relative data enter the likelihood so simply that their optimum for given simulations has a closed form. A hierarchical fit solves them analytically at every evaluation, and the optimizer searches only the other estimated parameters, the "outer" ones ([Loos et al. 2018](references.md#loos2018), [Schmiester et al. 2020](references.md#schmiester2020), the analytical inner solver of pyPESTO, [Schälte et al. 2023](references.md#schalte2023)). The optimizer has fewer parameters to search, and the inner parameters are always at their optimum for the outer ones.
 
 ```bash
 sbmlsim-core petab problem.yaml --fit --hierarchical
@@ -318,7 +318,7 @@ No start of `Fujita_SciSignal2010` ended at -66.58 with these optimizers. The ev
 
 ### The lower optimum of `Fujita_SciSignal2010`
 
-The global optimum of `Fujita_SciSignal2010` is -66.58, with `reaction_2_k1` at its lower bound `1e-8`. `reaction_2_k2` is almost free there: the objective changes by `2e-4` between `1e-8` and `1e-6`. AMICI gives the same objective there. The valley of -53.23, where most fits end, is a local optimum. Reached from the 31 starts above:
+The global optimum of `Fujita_SciSignal2010` ([Fujita et al. 2010](references.md#fujita2010)) is -66.58, with `reaction_2_k1` at its lower bound `1e-8`. `reaction_2_k2` is almost free there: the objective changes by `2e-4` between `1e-8` and `1e-6`. AMICI gives the same objective there. The valley of -53.23, where most fits end, is a local optimum. Reached from the 31 starts above:
 
 | optimizer | fit | ends at -66.58 |
 | --- | --- | --- |
@@ -403,7 +403,7 @@ fitplots.prediction_bands({**bands, "measurements": measurement_rows}).svg()
 
 **Batches.** The members are simulated `batch` simulations at a time (1024 by default), as many members in a batch as fit. Natively the summaries of the times run on every core, in a page in `compiler.wasm` with the simulations of a batch on the workers of a pool. A page gives the bands of `sbmlsim-core petab problem.yaml --ensemble request.json --browser` (the same ask/tell, its simulations on `engine.wasm` in wasmtime) to the bit; the native engine of `Executor::predict_ensemble` differs from `engine.wasm` within the tolerances of the integrator. The request is `{"members": [...], "settings": {...}}` with the settings `points`, `levels`, `quantiles`, `weights`, `noise` and `batch`.
 
-For 1000 members of the posterior of Boehm et al. 2014 (3 curves of 200 times) on a machine of 20 cores:
+For 1000 members of the posterior of [Boehm et al. 2014](references.md#boehm2014) (3 curves of 200 times) on a machine of 20 cores:
 
 | | prediction | with observation |
 | --- | --- | --- |
@@ -481,7 +481,7 @@ sbmlsim writes problems with the extension `sbmlsim` (`sbmlsim.fit.petab_v2`). I
 
 ## The PEtab test suite
 
-The [PEtab test suite](https://github.com/PEtab-dev/petab_test_suite) passes completely; the fit of every case is checked too.
+The [PEtab test suite](references.md#petabtestsuite) passes completely; the fit of every case is checked too.
 
 | group | cases | pass | the fit of the engine |
 | --- | --- | --- | --- |
@@ -498,7 +498,7 @@ cargo test -p sbmlsim-petab --test testsuite -- --nocapture
 
 ## The PEtab benchmark collection
 
-28 of the 34 problems of the [PEtab benchmark collection](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab) (converted to v2 by sbmlsim, `Froehlich_CellSystems2018` left out) match the simulations of the collection to `1e-3` and AMICI's log-likelihood. The six others fail as in sbmlsim: in four the reference simulations are wrong (`Fujita_SciSignal2010`, `Perelson_Science1996`, `Sneyd_PNAS2002`, `Zheng_PNAS2012`), `Chen_MSB2009` has a stale reference, and `Crauste_CellSystems2017` differs from AMICI's reference by `1.2e-3`. That reference is one of looser tolerances: at `1e-12` and `1e-14` AMICI 1.2.0 gives `-190.9639775736` and sbmlsim-core `-190.9639775724`.
+28 of the 34 problems of the [PEtab benchmark collection](https://github.com/Benchmarking-Initiative/Benchmark-Models-PEtab) ([Hass et al. 2019](references.md#hass2019); converted to v2 by sbmlsim, `Froehlich_CellSystems2018` left out) match the simulations of the collection to `1e-3` and AMICI's ([Fröhlich et al. 2021](references.md#frohlich2021)) log-likelihood. The six others fail as in sbmlsim: in four the reference simulations are wrong (`Fujita_SciSignal2010`, `Perelson_Science1996`, `Sneyd_PNAS2002`, `Zheng_PNAS2012`), `Chen_MSB2009` has a stale reference, and `Crauste_CellSystems2017` differs from AMICI's reference by `1.2e-3`. That reference is one of looser tolerances: at `1e-12` and `1e-14` AMICI 1.2.0 gives `-190.9639775736` and sbmlsim-core `-190.9639775724`.
 
 ```bash
 uv run scripts/petab_benchmark.py download   # the problems into ~/.cache/sbmlsim/petab-benchmark/<commit>

@@ -10,9 +10,9 @@
 [![python](https://img.shields.io/pypi/pyversions/sbmlsim-core.svg?logo=python&logoColor=white&label=python)](https://pypi.org/project/sbmlsim-core/)
 [![license](https://img.shields.io/badge/license-MIT%20AND%20BSD--3--Clause-blue.svg)](licenses.md)
 
-sbmlsim-core is an SBML to WebAssembly compiler and a CVODE/IDA simulation engine with its own sparse direct solver, written in Rust. It compiles an SBML core model of any level and version into a WebAssembly module and simulates it with the same `engine.wasm` in wasmtime, in Node and in browsers, with bitwise identical results on every host.
+sbmlsim-core is an SBML to WebAssembly compiler and a CVODE/IDA simulation engine with its own sparse direct solver, written in Rust. It compiles an SBML ([Hucka et al. 2003](references.md#hucka2003), [Keating et al. 2020](references.md#keating2020)) core model of any level and version into a WebAssembly module and simulates it with the same `engine.wasm` in [wasmtime](references.md#wasmtime), in Node and in browsers, with bitwise identical results on every host.
 
-It is the simulation core of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/) and its web apps: the semantics of a simulation are those of sbmlsim (PEtab v2), the integrator and the linear solvers those of libroadrunner (CVODE of SUNDIALS with a dense or a sparse direct solver; the sparse one is sbmlsim-core's own, `crates/sparse-lu`, in place of KLU of SuiteSparse).
+It is the simulation core of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/) and its web apps: the semantics of a simulation are those of sbmlsim (PEtab v2), the integrator and the linear solvers those of libroadrunner ([Welsh et al. 2023](references.md#welsh2023); CVODE of SUNDIALS, [Hindmarsh et al. 2005](references.md#hindmarsh2005), [Gardner et al. 2022](references.md#gardner2022), with a dense or a sparse direct solver; the sparse one is sbmlsim-core's own, `crates/sparse-lu`, in place of KLU of SuiteSparse, [Davis and Palamadai Natarajan 2010](references.md#davis2010)).
 
 - **Try it:** the [live repressilator](javascript.md#a-live-simulation-in-this-page) is compiled and integrated in your browser as you move its slider, by the same compiler and engine the command line and the python wheel run.
 - **See it in an app:** the [glimepiride app](https://matthiaskoenig.github.io/sbmlsim-web/examples/glimepiride/) of sbmlsim-web runs every simulation of a whole-body PBPK model in the browser, on a pool of workers ([the panel endpoint](javascript.md#the-panel-endpoint)).
@@ -29,6 +29,7 @@ It is the simulation core of [sbmlsim](https://matthiaskoenig.github.io/sbmlsim/
 | Figures and charts | [Figures](plot.md): the spec `figure/1` drawn to SVG and PNG; [Charts](chart.md): the python chart builder |
 | Language bindings | the API of each host: [Python](python.md), [JavaScript](javascript.md) (the loader, the worker pool, the panel endpoint), [Rust](rust.md) |
 | Testing | [Benchmarks](benchmarks.md) against roadrunner on every host, the [Test suite](testsuite.md) results case by case |
+| References | [References](references.md): the publications of the methods, standards and libraries the pages describe, and [how to cite](#how-to-cite) sbmlsim-core |
 
 ## Architecture
 
@@ -138,5 +139,15 @@ The JSON documents between the parts and the hosts are versioned contracts:
 
 - **The SBML Test Suite:** 1754 of 1789 cases pass, including 53 delay cases and 123 algebraic-rule cases. The remaining 35 cases are refused during preparation or compilation. See [Test suite](testsuite.md).
 - **roadrunner:** every benchmark model agrees with roadrunner at tight tolerances; [Benchmarks](benchmarks.md) compares the speed of the five models of sbmlsim on every host with roadrunner and the native engine of the wheel.
-- **libroadrunner, COPASI, AMICI and OpenCOR:** [sbmlsim-compare](https://github.com/matthiaskoenig/sbmlsim-compare) compares the results and the speed of integration over the test suites, the PEtab collections, a curated set of BioModels and complex models; its [dashboard](https://matthiaskoenig.github.io/sbmlsim-compare/dashboard/) shows every run.
+- **libroadrunner ([Somogyi et al. 2015](references.md#somogyi2015), [Welsh et al. 2023](references.md#welsh2023)), COPASI ([Hoops et al. 2006](references.md#hoops2006)), AMICI ([Fröhlich et al. 2021](references.md#frohlich2021)) and OpenCOR:** [sbmlsim-compare](https://github.com/matthiaskoenig/sbmlsim-compare) compares the results and the speed of integration over the test suites, the PEtab collections, a curated set of BioModels and complex models; its [dashboard](https://matthiaskoenig.github.io/sbmlsim-compare/dashboard/) shows every run.
 - **sbmlsim:** the known differences to roadrunner and sbmlsim are listed on [Semantics](semantics.md).
+
+## How to cite
+
+sbmlsim-core has no publication of its own. When you use it, please cite the standards and the methods it runs; [References](references.md) lists them with every other method of the pages:
+
+- SBML, the format of the models: [Hucka et al. 2003](references.md#hucka2003), [Keating et al. 2020](references.md#keating2020).
+- SUNDIALS, whose CVODES and IDA integrate every simulation: [Hindmarsh et al. 2005](references.md#hindmarsh2005), [Gardner et al. 2022](references.md#gardner2022); with forward sensitivities also [Serban and Hindmarsh 2005](references.md#serban2005).
+- PEtab, when you run PEtab problems: [Schmiester et al. 2021](references.md#schmiester2021) and, for PEtab v2, [Pathirana et al. 2026a](references.md#pathirana2026a); for a model selection PEtab Select, [Pathirana et al. 2026b](references.md#pathirana2026b).
+- sbmlsim, when you run sbmlsim-core through it: [sbmlsim](references.md#sbmlsim).
+- The methods of the analyses you run, such as the optimizer of a fit, the sampler of a posterior or the design and estimator of a sensitivity analysis, as their pages cite them.

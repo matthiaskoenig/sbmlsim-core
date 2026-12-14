@@ -213,7 +213,7 @@ The answer of `sample` (`sample/1`) as it is: the form of Rust and of the comman
 
 ## Gallery
 
-The figures of the test inputs of the crate: a fit of the PEtab benchmark problem of Boehm et al. 2014 with eight starts, with synthetic traces, profiles, correlations and indices of its parameters, three chains of 500 samples of its posterior by the adaptive Metropolis algorithm, started near the best fit, and the bands of an ensemble of 101 samples of its posterior.
+The figures of the test inputs of the crate: a fit of the PEtab benchmark problem of [Boehm et al. 2014](references.md#boehm2014) with eight starts, with synthetic traces, profiles, correlations and indices of its parameters, three chains of 500 samples of its posterior by the adaptive Metropolis algorithm, started near the best fit, and the bands of an ensemble of 101 samples of its posterior.
 
 ![Waterfall](images/fitplots/waterfall.svg)
 

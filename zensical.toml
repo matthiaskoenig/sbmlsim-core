@@ -52,6 +52,7 @@ nav = [
     { "Benchmarks" = "benchmarks.md" },
     { "Test suite" = "testsuite.md" },
   ] },
+  { "References" = "references.md" },
   { "Licenses" = "licenses.md" },
 ]
 

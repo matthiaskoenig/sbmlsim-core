@@ -23,7 +23,7 @@ Requests and results are those of ordinary ODE models. Prepared requests, repeat
 ## History and initialization
 
 - The first operand is evaluated at the historical time (state, parameters, assignment rules, compartment sizes); the duration in the calling context. Nested delays use the historical context of the outer delay. A zero duration reads the current state.
-- Before time zero, initial values and initial assignments define history as in the [SBML specification](https://sbml.org/documents/specifications/level-3/version-2/core/release-2/). Assignment rules still apply at the queried time, request pre-initialization values override initial values, and `rateOf` is zero.
+- Before time zero, initial values and initial assignments define history as in the [SBML specification](https://sbml.org/documents/specifications/level-3/version-2/core/release-2/) ([Hucka et al. 2019](references.md#hucka2019)). Assignment rules still apply at the queried time, request pre-initialization values override initial values, and `rateOf` is zero.
 - Historical algebraic unknowns are solved from their constraints at the queried time.
 - Events and request changes keep both sides of a history discontinuity; a query exactly at it uses the updated value. Steady-state phases keep their history when the following timecourse resets its clock.
 

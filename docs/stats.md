@@ -45,8 +45,8 @@ print(stats.decision(*sides, alpha=0.05))  # ('accepted', 73)
   - `fold_counts` and `fold_accepted` (`Fold(fold)`): points with a ratio (positive, finite value and prediction) within the fold factor;
   - `sd_accepted` (`Uncertainty(k)`): points with a standard deviation;
   - the fold errors `gmfe` and `afe`, and `nrmse` (`_rms`, the root mean square of the normalized residuals);
-  - `subset_agreement`: the Bland-Altman agreement of a subset (at least `MIN_POINTS_SUBSET_AGREEMENT` points with a ratio, the t quantile of `n - 1` degrees of freedom);
-  - `guest_limits` and `within_guest`: the limits of the predicted ratios of Guest et al.
+  - `subset_agreement`: the Bland-Altman agreement ([Bland and Altman 1999](references.md#bland1999)) of a subset (at least `MIN_POINTS_SUBSET_AGREEMENT` points with a ratio, the t quantile of `n - 1` degrees of freedom);
+  - `guest_limits` and `within_guest`: the limits of the predicted ratios of [Guest et al. 2011](references.md#guest2011)
 
 Sums are numpy's pairwise sums, so metrics match numpy to the bit.
 
@@ -128,7 +128,7 @@ stats.prediction_band(f, "log", [0.05, 0.95], s=0.3)  # f * exp(-+1.645 * 0.3)
 
 - `copula`: the Gaussian copula of `draw`, `Φ(Φ⁻¹(u) Fᵀ)` with the factor `F` of the correlation, points clipped to `EPS` from the ends.
 - `normal_score_rho`: the normal-score coefficient of a covariance of two normal or log-normal marginals.
-- Correlations of `sbmlsim.uncertainty.covariance`: `nearest_correlation` (nearest correlation matrix in the Frobenius norm, Higham 2002), `is_psd` (at tolerance `PSD_RTOL`) and `validate_covariance` (`Covariance._validate`).
+- Correlations of `sbmlsim.uncertainty.covariance`: `nearest_correlation` (nearest correlation matrix in the Frobenius norm, [Higham 2002](references.md#higham2002)), `is_psd` (at tolerance `PSD_RTOL`) and `validate_covariance` (`Covariance._validate`).
 
 ## The probability statements
 
@@ -157,7 +157,7 @@ Deterministic kernels match numpy, scipy and sbmlsim within `1e-12` relative; th
 
 One input and one seed give the same bits on every host, natively and in WebAssembly. This holds for every analysis ([sensitivity](sensitivity.md), [sampling](sampling.md), [uncertainty](uncertainty.md)).
 
-The streams are not numpy's or scipy's, so a seed gives other points than they draw for it. Sobol' points use the Joe and Kuo direction numbers ([Sensitivity analysis](sensitivity.md#the-designs)) with LMS+shift scrambling, not Owen scrambling. What a seed does not decide, such as the copula of given points or the statistics of given draws, matches python.
+The streams are not numpy's or scipy's, so a seed gives other points than they draw for it. Sobol' points use the [Joe and Kuo](references.md#joe2008) direction numbers ([Sensitivity analysis](sensitivity.md#the-designs)) with LMS+shift scrambling, not Owen scrambling. What a seed does not decide, such as the copula of given points or the statistics of given draws, matches python.
 
 ## JavaScript
 
