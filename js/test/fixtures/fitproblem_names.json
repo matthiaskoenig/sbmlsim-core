@@ -72,7 +72,8 @@
             "x_scale",
             "diff_step",
             "automatic_diff_step",
-            "hessian"
+            "hessian",
+            "subproblem"
           ],
           "options": [],
           "uses_start": true,
@@ -107,7 +108,8 @@
             "x_scale",
             "diff_step",
             "automatic_diff_step",
-            "hessian"
+            "hessian",
+            "subproblem"
           ],
           "options": [
             "seed",

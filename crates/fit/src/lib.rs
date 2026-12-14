@@ -77,6 +77,7 @@ mod reduction;
 mod request;
 mod scaling;
 pub mod solvers;
+mod subspace;
 mod svd;
 mod told;
 mod trf;
@@ -117,5 +118,5 @@ pub use request::{
 pub use scaling::XScale;
 pub use solvers::{METHODS, Method};
 pub use told::Telling;
-pub use trf::{CONVERGED, FAILED_RUN, Hessian};
+pub use trf::{CONVERGED, FAILED_RUN, Hessian, Subproblem};
 pub use walk::{DELTA_95, Walk};

@@ -33,6 +33,11 @@
 //! Coleman and Li, the reflections, the update of the radius and the tests of convergence are
 //! the same.
 //!
+//! The subproblem of a step is scipy's exact one, or with the `subproblem` `"two_dimensional"`
+//! of the settings ([`Subproblem`]) the one of fides in the subspace of the Newton step and
+//! the gradient ([`crate::subspace`]), the default of the Gauss-Newton model. Either step goes
+//! through the same choice of the reflection, the update of the radius and the tests.
+//!
 //! One rule is not scipy's, kept from the optimizer of basin before: the initial radius of a
 //! start whose norm is at most `1e-6` of the box of the finite bounds is one, the radius scipy
 //! takes for a start of zero, where scipy takes the scaled norm of the start, which collapses
@@ -162,6 +167,34 @@ impl Hessian {
     }
 }
 
+/// How the trust region solves the subproblem of a step, `min g's + s'Bs/2` within its
+/// radius in the space of the scaling of Coleman and Li.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Subproblem {
+    /// Exactly, scipy's `tr_solver="exact"`: the subproblem of Moré on one singular value
+    /// decomposition of the augmented rows of the model.
+    Exact,
+    /// In the subspace of the Newton step and the gradient (of the direction of negative
+    /// curvature and the scaled signs of the gradient for an indefinite model), the default of
+    /// fides, see [`crate::subspace`].
+    TwoDimensional,
+}
+
+impl Subproblem {
+    /// The subproblem of the settings, else the one of the model of the Hessian: the subspace
+    /// for the Gauss-Newton model (the default of a fit of every parameter), the exact one for
+    /// the BFGS model (the default of a hierarchical fit). Measured on the PEtab benchmark
+    /// problems, the subspace reaches the optimum from more starts with the Gauss-Newton model
+    /// and from fewer with the BFGS one, see `docs/fitting.md`.
+    pub(crate) fn of(settings: Option<Subproblem>, hessian: Hessian) -> Subproblem {
+        settings.unwrap_or(match hessian {
+            Hessian::GaussNewton => Subproblem::TwoDimensional,
+            Hessian::Bfgs => Subproblem::Exact,
+        })
+    }
+}
+
 /// What a trust region knows of the residuals of the problem it fits besides their values.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Rows {
@@ -206,6 +239,8 @@ pub(crate) struct Config {
     pub default_step: f64,
     /// The Hessian of the model of a step.
     pub hessian: Hessian,
+    /// How the subproblem of a step is solved.
+    pub subproblem: Subproblem,
     /// The rows of the data, whose cost the cost tolerance is relative to; `None` for every
     /// row.
     pub data_rows: Option<Vec<bool>>,
@@ -268,6 +303,10 @@ impl Config {
             diff_step,
             default_step,
             hessian: Hessian::of(settings.hessian, rows.profiled),
+            subproblem: Subproblem::of(
+                settings.subproblem,
+                Hessian::of(settings.hessian, rows.profiled),
+            ),
             data_rows: rows.data.clone(),
         })
     }
@@ -333,6 +372,17 @@ pub(crate) struct Ended {
     pub evaluations: u64,
     pub jacobians: u64,
     pub status: Status,
+}
+
+/// The solver of the subproblem of an iteration, made once for the radii it tries.
+enum Solver {
+    /// The singular value decomposition of the augmented rows of the model and `U'f`.
+    Exact {
+        decomposition: crate::svd::Svd,
+        uf: Vec<f64>,
+    },
+    /// The eigendecomposition of the matrix of the model.
+    Subspace(crate::subspace::Model),
 }
 
 /// The trust region reflective, one iteration per [`Trf::step`].
@@ -462,6 +512,18 @@ impl Trf {
                     .sum()
             })
             .collect();
+        let solver = match config.subproblem {
+            Subproblem::Exact => Solver::Exact { decomposition, uf },
+            // the matrix of the model in the hat space, `A'A` of the augmented rows
+            Subproblem::TwoDimensional => Solver::Subspace(crate::subspace::Model::of_rows(
+                augmented,
+                rows,
+                n,
+                &decomposition.s,
+                &decomposition.v,
+                &uf,
+            )),
+        };
         let theta = if unbounded {
             0.0
         } else {
@@ -471,16 +533,22 @@ impl Trf {
         let mut accepted: Option<(Vec<f64>, Vec<f64>, f64)> = None;
         let mut termination: Option<Status> = None;
         while actual_reduction <= 0.0 && state.nfev < config.max_nfev {
-            let (p_h, alpha) = solve_lsq_trust_region(
-                n,
-                m,
-                &uf,
-                &decomposition.s,
-                &decomposition.v,
-                state.delta,
-                state.alpha,
-            );
-            state.alpha = alpha;
+            let p_h = match &solver {
+                Solver::Exact { decomposition, uf } => {
+                    let (p_h, alpha) = solve_lsq_trust_region(
+                        n,
+                        m,
+                        uf,
+                        &decomposition.s,
+                        &decomposition.v,
+                        state.delta,
+                        state.alpha,
+                    );
+                    state.alpha = alpha;
+                    p_h
+                }
+                Solver::Subspace(model) => model.step(&g_h, &d, state.delta),
+            };
             let (step, step_h, predicted_reduction) = if unbounded {
                 let predicted = -evaluate_quadratic(&j_h, &g_h, &p_h, None);
                 let step: Vec<f64> = (0..n).map(|k| d[k] * p_h[k]).collect();

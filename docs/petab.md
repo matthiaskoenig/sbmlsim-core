@@ -258,13 +258,13 @@ The copy of `Boehm_JProteomeRes2014` has the noise formulas `noiseParameter1_<ob
 
 Some runs of `Fujita_SciSignal2010` end at a lower objective, -66.58, with `reaction_2_k1` at its lower bound `1e-8`: fides on the full problem from 1 (Gauss-Newton) and 2 (BFGS) of the 31 starts, pyPESTO with its FIM from 7. AMICI gives the same objective at that point. The success above counts them. The trust regions of the engine reached it from none of these starts before the cost tolerance was relative to the misfit ([below](#the-lower-optimum-of-fujita_scisignal2010)).
 
-The numbers above were measured with the cost tolerance relative to the whole cost, before 0.89.
+The numbers above were measured with the cost tolerance relative to the whole cost, before 0.89, and the exact subproblem of the trust region, before 0.90.
 
 ### The cost tolerance
 
 The cost of a fit is half the sum of the squares of its residuals, the negative log-likelihood plus `cost_offset`: the rows of the scales of the measurements carry `LIKELIHOOD_OFFSET / 2` each (`sqrt(2 (ln sigma + ln sqrt(2 pi)) + 100)`, see [the likelihood of a curve](fitting.md#the-likelihood-of-a-curve)). The cost tolerance of the trust region (`ftol`, `dF < ftol F`) is relative to the misfit `F` of the data, the half sum of squares of their rows (`(h - m) / sigma`), and not to that cost ([the cost tolerance of a likelihood](fitting.md#the-cost-tolerance-of-a-likelihood)). `Fujita_SciSignal2010` has 144 measurements: its cost at the optimum is 7147, 7200 of them the offset, over a negative log-likelihood of -53.23, while its misfit is 380. A tolerance relative to the cost was 19 times looser than the same tolerance of the misfit, and both fits stopped early in the flat valley of the optimum, where `init_EGFR` climbs to its upper bound and the objective falls by less than 0.2.
 
-Measured as above (forward sensitivities, tolerances `1e-8`, at most 1000 iterations, the nominal values and draws up to two decades from them, `seed` 1, the default model of each fit), before and after, the evaluations summed over the starts:
+Measured as above (forward sensitivities, tolerances `1e-8`, at most 1000 iterations, the nominal values and draws up to two decades from them, `seed` 1, the default model of each fit and the exact subproblem, see [the subproblem](fitting.md#the-subproblem-of-the-trust-region) for the subspace), before and after, the evaluations summed over the starts:
 
 | problem | fit | starts which succeed | evaluations | median iterations |
 | --- | --- | --- | --- | --- |
@@ -319,8 +319,9 @@ The global optimum of `Fujita_SciSignal2010` is -66.58, with `reaction_2_k1` at 
 | optimizer | fit | ends at -66.58 |
 | --- | --- | --- |
 | trust region of the engine, cost tolerance of the cost (0.88) | every parameter / hierarchical, BFGS / hierarchical, Gauss-Newton | 0 / 0 / 0 of 31 |
-| trust region of the engine, cost tolerance of the misfit | every parameter / hierarchical, BFGS / hierarchical, Gauss-Newton | 0 / 4 / 0 of 31 |
-| the same, 100 starts | every parameter / hierarchical, BFGS | 0 / 10 of 100 (0 / 2 with the cost tolerance of the cost) |
+| trust region of the engine, cost tolerance of the misfit, exact subproblem | every parameter / hierarchical, BFGS / hierarchical, Gauss-Newton | 0 / 4 / 0 of 31 |
+| the same, two-dimensional subspace ([the subproblem](fitting.md#the-subproblem-of-the-trust-region)) | every parameter / hierarchical, BFGS / hierarchical, Gauss-Newton | 0 / 2 / 2 of 31 |
+| 100 starts, the defaults (every parameter with the subspace, hierarchical with the exact subproblem) | every parameter / hierarchical, BFGS | 0 / 10 of 100 (0 / 2 with the cost tolerance of the cost) |
 | fides on the objective of the engine (0.88) | every parameter, Gauss-Newton / BFGS | 0 / 0 of 31 (1 / 2 when the numbers above were measured) |
 | pyPESTO with AMICI, fides | hierarchical, FIM / BFGS | 7 (3 within 0.01) / 0 of 31 |
 
@@ -333,12 +334,13 @@ The fits from three of the four optima of the hierarchical fit, each with `react
 
 | optimizer | ends at | `log10(reaction_2_k1)` | iterations |
 | --- | --- | --- | --- |
-| trust region of the engine, Gauss-Newton | -66.46, -66.54, -66.56 | -7.77 to -7.95 | 82 to 192 |
-| the same, integrator `1e-10` / `1e-14` | -66.577, -66.579, -66.580 | -7.99 to -7.998 | 259 to 385 |
+| trust region of the engine, Gauss-Newton, exact subproblem (`"subproblem": "exact"`) | -66.46, -66.54, -66.56 | -7.77 to -7.95 | 82 to 192 |
+| trust region of the engine, Gauss-Newton, two-dimensional subspace (the default since 0.90) | -66.579, -66.580, -66.581 | -8.0 | 46 to 65 |
+| the exact subproblem, integrator `1e-10` / `1e-14` | -66.577, -66.579, -66.580 | -7.99 to -7.998 | 259 to 385 |
 | fides, Gauss-Newton, its two-dimensional subspace | -66.578, -66.581, -66.581 | -8.0 | 66 to 85 |
 | fides, Gauss-Newton, the full subproblem (`subspace_solver: "full"`) | -66.50, -66.53, -66.55 | -7.84 to -7.92 | 129 to 212 |
 
-The trust region of the engine solves the subproblem exactly, as scipy does. In this valley its steps are good to about `1e-2`, and it creeps toward the bound until the noise of the objective exceeds the reductions its steps predict. Then the radius collapses and the step tolerance stops it. fides with the same exact subproblem stops in the same way. fides' default, the subspace of the Newton step and the gradient, takes longer steps there, and with less noise the exact subproblem reaches the bound as well. This is a property of the exact subproblem of scipy's trust region together with the accuracy of the integration, not a defect of the bounds, the reflections or the tests of convergence.
+The trust region of the engine solves the subproblem exactly, as scipy does. In this valley its steps are good to about `1e-2`, and it creeps toward the bound until the noise of the objective exceeds the reductions its steps predict. Then the radius collapses and the step tolerance stops it. fides with the same exact subproblem stops in the same way. fides' default, the subspace of the Newton step and the gradient, takes longer steps there, and with less noise the exact subproblem reaches the bound as well. This is a property of the exact subproblem of scipy's trust region together with the accuracy of the integration, not a defect of the bounds, the reflections or the tests of convergence. The trust region of the engine has the subspace as well (`"subproblem": "two_dimensional"`, [the subproblem of the trust region](fitting.md#the-subproblem-of-the-trust-region)), the default of its Gauss-Newton model: from the same three points it reaches -66.58 at the default tolerances of the integrator.
 
 ## Analyses at a point
 

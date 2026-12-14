@@ -539,6 +539,11 @@ pub struct Settings {
     /// over its inner parameters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hessian: Option<crate::Hessian>,
+    /// How the trust region (and the polish of an evolution) solves the subproblem of a
+    /// step: `"exact"`, scipy's, or `"two_dimensional"`, in the subspace of the Newton step and
+    /// the gradient, fides' default ([`crate::Subproblem`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subproblem: Option<crate::Subproblem>,
 }
 
 impl Default for Settings {
@@ -557,6 +562,7 @@ impl Default for Settings {
             diff_step: None,
             automatic_diff_step: None,
             hessian: None,
+            subproblem: None,
         }
     }
 }
@@ -1230,6 +1236,7 @@ fn set_fields(settings: &Settings) -> Vec<&'static str> {
         settings.diff_step.is_some(),
         settings.automatic_diff_step.is_some(),
         settings.hessian.is_some(),
+        settings.subproblem.is_some(),
     ];
     crate::solvers::FIELDS
         .iter()

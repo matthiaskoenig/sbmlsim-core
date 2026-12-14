@@ -208,6 +208,15 @@ test("a page fits a problem hierarchically as the command line does", async (t) 
       `${gaussNewton.objective} ${fit.objective}`,
     );
     await assert.rejects(problem.fit({ hierarchical: true, hessian: "newton" }), /hessian is "gaussNewton" or "bfgs"/);
+    // either subproblem of the trust region reaches the optimum
+    for (const subproblem of ["exact", "twoDimensional"]) {
+      const solved = await problem.fit({ hierarchical: true, maxIterations: 500, subproblem });
+      assert.ok(
+        Math.abs(solved.objective - fit.objective) < 1e-6 * Math.abs(fit.objective),
+        `${subproblem}: ${solved.objective} ${fit.objective}`,
+      );
+    }
+    await assert.rejects(problem.fit({ subproblem: "cg" }), /subproblem is "exact" or "twoDimensional"/);
     if (!cliHasPetab()) {
       if (process.env.SBMLSIM_CORE_REQUIRE_CASES) throw new Error("the command line has no command petab");
       t.diagnostic("the command line has no command petab (build it with --features native)");

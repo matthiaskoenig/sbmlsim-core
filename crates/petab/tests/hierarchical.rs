@@ -22,7 +22,9 @@
 use std::collections::HashMap;
 
 use sbmlsim_abi::{EngineError, IntegratorSettings, SimulationResult};
-use sbmlsim_fit::{Ask, Asking, Hessian, JacobianChoice, Opening, Settings, Simulation};
+use sbmlsim_fit::{
+    Ask, Asking, Hessian, JacobianChoice, Opening, Settings, Simulation, Subproblem,
+};
 use sbmlsim_host::{ModuleCache, NativeCRuntime};
 use sbmlsim_petab::{Executor, Hierarchical, InMemory, Options, PetabProblem, Plan};
 
@@ -769,6 +771,47 @@ fn the_trust_region_stays_at_an_optimum_on_a_bound_of_a_benchmark_problem() {
     assert!(fit.iterations < 20, "{} iterations", fit.iterations);
     assert!(objective <= start, "{objective} > {start}");
     assert!(fit.x[6] < -7.99, "reaction_2_k1 at {}", fit.x[6]);
+}
+
+/// The trust region of the fit of every parameter of `Fujita_SciSignal2010`, Gauss-Newton,
+/// started next to the lower optimum: at [`FUJITA_LOWER_OPTIMUM`] with `reaction_2_k1` moved
+/// from its bound `1e-8` to `1e-6`, an objective of 80000. The optimum lies at the end of a
+/// narrow curved valley whose objective has an integration noise of about `2e-3` at the
+/// default tolerances of the integrator. The subspace of the Newton step and the gradient
+/// (`two_dimensional`) reaches the optimum; the exact subproblem of scipy creeps along the
+/// valley until the noise exceeds the reductions it predicts, and stops at -66.56.
+#[test]
+fn the_subspace_reaches_the_lower_optimum_of_a_benchmark_problem_from_next_to_it() {
+    let Some(executor) = fujita() else {
+        eprintln!("the PEtab benchmark collection is not downloaded: skipped");
+        return;
+    };
+    let plan = executor.plan();
+    let offset = plan.cost_offset().unwrap();
+    let mut definition = plan.definition(&plan.nominal()).unwrap();
+    definition.jacobian = JacobianChoice::Sensitivities;
+    let full = executor.problem_of(definition, 8).unwrap();
+    let mut start = FUJITA_LOWER_OPTIMUM;
+    start[6] = -6.0;
+    let mut ends = Vec::new();
+    for subproblem in [Subproblem::TwoDimensional, Subproblem::Exact] {
+        let settings = Settings {
+            hessian: Some(Hessian::GaussNewton),
+            subproblem: Some(subproblem),
+            ..fujita_settings()
+        };
+        let fit = full.optimize_from(&settings, &start).unwrap();
+        let objective = fit.cost - offset;
+        eprintln!(
+            "{subproblem:?}: {objective} after {} iterations, {} evaluations ({}), \
+             reaction_2_k1 at {}",
+            fit.iterations, fit.evaluations, fit.status, fit.x[6]
+        );
+        ends.push((objective, fit.x[6]));
+    }
+    let (subspace, k1) = ends[0];
+    assert!(subspace < -66.575, "the subspace stopped at {subspace}");
+    assert!(k1 < -7.99, "reaction_2_k1 at {k1}");
 }
 
 /// The hierarchical fit of `Fujita_SciSignal2010` (as in the test above) from the nominal
